@@ -94,6 +94,23 @@ class QuoteLifeInsuranceTest extends TestCase
         );
     }
 
+    /**
+     * Revisão L-19 (LF-100211): uma célula Duração com dois números não é «em
+     * falta» — diz à GC que a corrija, e não chama o segurador.
+     */
+    public function test_a_duration_cell_with_two_numbers_says_what_to_fix(): void
+    {
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
+            $mock->shouldNotReceive('quoteMonthly');
+        });
+
+        foreach (['35 anos (420 meses)', '2 anos e 6 meses'] as $duracao) {
+            $this->quote($this->makeProposal(), ['duracao' => $duracao])
+                ->assertStatus(422)
+                ->assertJson(['success' => false, 'message' => 'A duração tem mais do que um valor — corrige a célula (ex.: 30).']);
+        }
+    }
+
     public function test_a_successful_quote_returns_the_formatted_premium_and_our_provenance(): void
     {
         $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
@@ -218,6 +235,64 @@ class QuoteLifeInsuranceTest extends TestCase
 
         $response->assertStatus(422)->assertJson(['success' => false]);
         $this->assertStringNotContainsString('internal-host', $response->json('message'));
+    }
+
+    /**
+     * MED (revisão 4 do #337) — o tipo da excepção do simulador VH decide em
+     * QUE ramo este endpoint cai, e os dois ramos mostram coisas diferentes:
+     * `\RuntimeException` são as NOSSAS frases em pt-PT e vão para o ecrã da
+     * Gestora de Crédito; tudo o resto leva um texto fixo, porque a mensagem
+     * pode trazer coisas do segurador.
+     *
+     * `InsurerHttpException` («VH API call failed: HTTP 500») é técnica e em
+     * inglês: tem de cair no segundo ramo, como caía a `\Exception` que
+     * substituiu. Se alguém lhe mudar a classe-base para `\RuntimeException`,
+     * a frase aparece no Mapa de Simulações — a mesma família de defeito que o
+     * LF-1153 foi remover dos simuladores, mudada de ecrã.
+     */
+    public function test_an_insurer_http_failure_never_puts_its_technical_message_on_the_gc_screen(): void
+    {
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
+            $mock->shouldReceive('quoteMonthly')->andThrow(new \App\Exceptions\InsurerHttpException(
+                500,
+                '<html><body>Server Error in Application — internal-host:8443</body></html>',
+                'VH API call failed: HTTP 500'
+            ));
+        });
+
+        $response = $this->quote($this->makeProposal());
+
+        $response->assertStatus(422)->assertJson([
+            'success' => false,
+            'message' => 'O simulador da Real Vida não respondeu. Preencha o valor do nosso seguro à mão.',
+        ]);
+        // As duas primeiras são o discriminador de hoje: estão na MENSAGEM, e
+        // é a mensagem que o ramo `\RuntimeException` mostraria.
+        //
+        // As duas últimas são do CORPO, que hoje vive só na propriedade e
+        // nunca entra na mensagem («VH API call failed: HTTP {status}») — não
+        // teriam caminho para o ecrã nem com a classe-base trocada. Ficam como
+        // guarda para a frente: até este PR o serviço lançava
+        // `new \Exception('VH API call failed: ' . $response->body())`, com o
+        // corpo DENTRO da mensagem, e é essa combinação — corpo na mensagem
+        // mais a classe-base errada — que põe um hostname interno no Mapa de
+        // Simulações.
+        foreach (['VH API call failed', 'HTTP 500', 'internal-host', 'Server Error'] as $leak) {
+            $this->assertStringNotContainsString($leak, $response->getContent(), "«{$leak}» chegou ao ecrã da GC");
+        }
+    }
+
+    /** O contrato por trás do teste acima, dito directamente. */
+    public function test_the_insurer_http_exception_is_not_a_runtime_exception(): void
+    {
+        $e = new \App\Exceptions\InsurerHttpException(500, 'corpo', 'VH API call failed: HTTP 500');
+
+        $this->assertInstanceOf(\Exception::class, $e);
+        $this->assertNotInstanceOf(
+            \RuntimeException::class,
+            $e,
+            'quoteLifeInsurance() separa por este tipo: uma RuntimeException põe a mensagem no ecrã da GC.'
+        );
     }
 
     public function test_a_missing_birth_date_is_a_422_before_any_soap_call(): void

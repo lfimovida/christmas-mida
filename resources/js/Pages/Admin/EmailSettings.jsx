@@ -25,7 +25,7 @@ const TEST_VARIANTS = {
     ],
 };
 
-export default function EmailSettings({ auth, notificationTypes, roles, userRelatedFields, categories }) {
+export default function EmailSettings({ auth, notificationTypes, roles, userRelatedFields, categories, whatsapp }) {
     const { flash } = usePage().props;
     const [expandedCategories, setExpandedCategories] = useState({});
     const [searchTerm, setSearchTerm] = useState("");
@@ -36,6 +36,8 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
     const [saving, setSaving] = useState(false);
     const [sendingTest, setSendingTest] = useState({});
     const [testModal, setTestModal] = useState({ open: false, typeId: null, typeKey: null, email: "", variant: "" });
+    const [savingWhatsApp, setSavingWhatsApp] = useState(false);
+    const [whatsAppModalOpen, setWhatsAppModalOpen] = useState(false);
 
     // Initialize settings state from props
     useEffect(() => {
@@ -44,6 +46,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         notificationTypes.forEach((type) => {
             let settingData = {
                 is_enabled: type.setting?.is_enabled ?? false,
+                channel: type.setting?.channel ?? "email",
                 recipient_type: type.setting?.recipient_type ?? "roles",
                 recipient_roles: type.setting?.recipient_roles ?? [],
                 recipient_emails: type.setting?.recipient_emails ?? [],
@@ -84,6 +87,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
             
             return (
                 current.is_enabled !== original.is_enabled ||
+                current.channel !== original.channel ||
                 current.recipient_type !== original.recipient_type ||
                 JSON.stringify(current.recipient_roles?.sort()) !== JSON.stringify(original.recipient_roles?.sort()) ||
                 JSON.stringify(current.recipient_emails?.sort()) !== JSON.stringify(original.recipient_emails?.sort()) ||
@@ -175,6 +179,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         const settingsToSave = Object.keys(settings).map((typeId) => ({
             id: parseInt(typeId),
             is_enabled: settings[typeId].is_enabled,
+            channel: settings[typeId].channel,
             recipient_type: settings[typeId].recipient_type,
             recipient_roles: settings[typeId].recipient_roles,
             recipient_emails: settings[typeId].recipient_emails,
@@ -211,6 +216,149 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
             }
         );
     };
+
+    // «Envio por WhatsApp» — saved on its own, straight away.
+    //
+    // The partial reload now INCLUDES notificationTypes. It used to exclude them
+    // to protect unsaved edits in the list below, which was right while the
+    // switch only changed itself. Since LF-152 it re-routes every capable type,
+    // so stale props would leave the page — and the list inside this very dialog
+    // — describing channels the server no longer has. And an unsaved edit to a
+    // channel that was just rewritten is itself out of date, so losing it is the
+    // lesser harm.
+    const toggleWhatsApp = (enabled) => {
+        if (!enabled && !window.confirm("Tem a certeza que quer desligar o envio por WhatsApp? Deixa de sair qualquer mensagem WhatsApp aos clientes.")) {
+            return;
+        }
+        setSavingWhatsApp(true);
+        router.put(
+            route("admin.email-settings.whatsapp"),
+            { enabled },
+            {
+                preserveScroll: true,
+                only: ["whatsapp", "notificationTypes", "flash"],
+                onError: (errors) => {
+                    handleToast({
+                        type: "error",
+                        message: "Erro ao guardar",
+                        description: Object.values(errors).flat().join(", "),
+                    });
+                },
+                onFinish: () => setSavingWhatsApp(false),
+            }
+        );
+    };
+
+    // Flipped almost never, so it sits as a status badge next to the title
+    // rather than a card pushing the notification list down; red when off so
+    // a channel left switched off is still noticed.
+    const whatsAppBadge = (
+        <button
+            type="button"
+            onClick={() => setWhatsAppModalOpen(true)}
+            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-sm font-medium transition-colors ${
+                whatsapp?.enabled
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                    : "border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
+            }`}
+        >
+            <span className={`h-2 w-2 rounded-full ${whatsapp?.enabled ? "bg-emerald-500" : "bg-red-500"}`}></span>
+            {whatsapp?.enabled ? "WhatsApp ligado" : "WhatsApp desligado"}
+            <span className="text-gray-400">·</span>
+            <span className="underline">Alterar</span>
+        </button>
+    );
+
+    // Os avisos que o interruptor geral arrasta consigo. Derivado dos tipos e
+    // não escrito à mão: no dia em que houver um nono, o diálogo acompanha sem
+    // ninguém se lembrar de o actualizar.
+    const whatsappCapableTypes = notificationTypes.filter((t) => t.has_whatsapp_template);
+    const whatsappCapableCount = whatsappCapableTypes.length;
+
+    const whatsAppModal = (
+        <Modal show={whatsAppModalOpen} onClose={() => setWhatsAppModalOpen(false)} maxWidth="lg">
+            <div className="p-6 space-y-4">
+                <div className="flex items-center justify-between gap-4">
+                    <h2 className="text-lg font-semibold text-gray-900">Envio por WhatsApp</h2>
+                    <label className="relative inline-flex items-center cursor-pointer">
+                        <input
+                            type="checkbox"
+                            checked={!!whatsapp?.enabled}
+                            disabled={savingWhatsApp}
+                            onChange={(e) => toggleWhatsApp(e.target.checked)}
+                            className="sr-only peer"
+                        />
+                        <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary/20 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
+                        <span className="ml-3 text-sm font-medium text-gray-700">
+                            {whatsapp?.enabled ? "Ligado" : "Desligado"}
+                        </span>
+                    </label>
+                </div>
+                <div className="text-gray-600 text-sm space-y-3">
+                    <p>
+                        Este é o interruptor geral do canal. <strong>Ao ligar</strong>, {whatsappCapableCount}
+                        {" "}avisos ao cliente passam automaticamente a «Email + WhatsApp» — são todos os que têm
+                        modelo aprovado na Meta. <strong>Ao desligar</strong>, esses mesmos avisos voltam a sair
+                        só por email.
+                    </p>
+                    <p>
+                        Não é preciso mexer em cada aviso: esta decisão chega. E se no futuro o WhatsApp for usado
+                        noutras áreas além da gestão de crédito, os avisos novos entram nesta lista sozinhos.
+                    </p>
+
+                    {/* O alcance da acção, à vista no momento de decidir. Mostra o
+                        estado ACTUAL de cada aviso e não só o nome: a pergunta de
+                        quem está com o dedo no interruptor não é "quais são", é "o
+                        que muda". Altura limitada com scroll para o diálogo
+                        continuar a ser um diálogo quando isto passar de 8 para 20. */}
+                    {whatsappCapableCount > 0 && (
+                        <div className="rounded-lg border border-gray-200 overflow-hidden">
+                            <p className="px-3 py-2 bg-gray-50 text-xs font-semibold text-gray-600 border-b border-gray-200">
+                                Avisos afetados ({whatsappCapableCount}) · estado atual
+                            </p>
+                            {/* O nome NÃO é truncado: era a informação principal a ser
+                                sacrificada pela etiqueta, e "Documentação Rejeitada
+                                (Notificação ao Cli…" pode ser o aviso ao cliente ou ao
+                                consultor. Envolve em duas linhas quando precisa. */}
+                            <ul className="max-h-52 overflow-y-auto divide-y divide-gray-100">
+                                {whatsappCapableTypes.map((type) => {
+                                    const viaWhatsApp = (type.setting?.channel ?? "email") !== "email";
+                                    return (
+                                        <li key={type.id} className="flex items-start justify-between gap-3 px-3 py-2">
+                                            <span className="text-sm text-gray-700 leading-snug">{type.name}</span>
+                                            <span
+                                                className={`mt-0.5 shrink-0 inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                                                    viaWhatsApp
+                                                        ? "bg-green-100 text-green-700"
+                                                        : "bg-gray-100 text-gray-500"
+                                                }`}
+                                            >
+                                                <span className={`w-1.5 h-1.5 rounded-full ${viaWhatsApp ? "bg-green-500" : "bg-gray-400"}`} />
+                                                {viaWhatsApp ? "WhatsApp" : "Só email"}
+                                            </span>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        </div>
+                    )}
+                    <p>
+                        Com o canal desligado <strong>não sai nenhuma mensagem WhatsApp aos clientes</strong>. O
+                        email continua a ser enviado na mesma, e as mensagens que os clientes enviarem continuam a
+                        ficar registadas no processo — só não é possível responder-lhes por WhatsApp.
+                    </p>
+                </div>
+                {whatsapp?.changed_by_name && whatsapp?.changed_at && (
+                    <p className="text-xs text-gray-500">
+                        Última alteração por {whatsapp.changed_by_name}, em {whatsapp.changed_at}
+                    </p>
+                )}
+                <div className="flex justify-end">
+                    <SecondaryButton onClick={() => setWhatsAppModalOpen(false)}>Fechar</SecondaryButton>
+                </div>
+            </div>
+        </Modal>
+    );
 
     const sendTestEmail = (typeId) => {
         setSendingTest((prev) => ({ ...prev, [typeId]: true }));
@@ -307,6 +455,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
             leads: "Leads e Simulações",
             proposals: "Propostas",
             financing: "Financiamentos",
+            real_estate: "Imobiliário",
             policies: "Apólices",
             commissions: "Comissões",
             system: "Sistema",
@@ -330,9 +479,12 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                 <div className="py-12">
                     <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
                         <div className="mb-6">
-                            <h1 className="text-3xl font-bold text-primary mb-4">
-                                Configurações de Email e Notificações
-                            </h1>
+                            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                                <h1 className="text-3xl font-bold text-primary">
+                                    Configurações de Email e Notificações
+                                </h1>
+                                {whatsAppBadge}
+                            </div>
                             <p className="text-gray-600">
                                 Configure quais emails são enviados e para quem. Pode configurar por funções, emails
                                 específicos ou utilizadores relacionados (ex: criador da proposta).
@@ -455,6 +607,45 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                             emails gravados ficam como cópias internas). Guarde as alterações para a aplicar.
                                                                             Até lá o sistema continua a enviar ao cliente e regista um aviso no log.
                                                                         </p>
+                                                                    </div>
+                                                                )}
+
+                                                                {/* Canal de Envio — LF-152. Só nos tipos que TÊM um
+                                                                    template WhatsApp aprovado: nos outros o envio
+                                                                    nunca é sequer tentado, e oferecer a opção
+                                                                    prometia um canal que não existe.
+
+                                                                    Duas opções, não três. O EmailNotificationService
+                                                                    não lê esta coluna, por isso o email sai sempre —
+                                                                    um "WhatsApp" sozinho comportava-se exatamente
+                                                                    como "Email + WhatsApp" e mentia a quem o
+                                                                    escolhesse para deixar de enviar emails. */}
+                                                                {type.has_whatsapp_template && (
+                                                                    <div>
+                                                                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                                                                            Canal de Envio
+                                                                        </label>
+                                                                        <select
+                                                                            value={setting.channel === "email" ? "email" : "both"}
+                                                                            onChange={(e) => {
+                                                                                updateSetting(
+                                                                                    type.id,
+                                                                                    "channel",
+                                                                                    e.target.value
+                                                                                );
+                                                                            }}
+                                                                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                                                                        >
+                                                                            <option value="email">Email</option>
+                                                                            <option value="both">Email + WhatsApp</option>
+                                                                        </select>
+                                                                        {setting.channel !== "email" && (
+                                                                            <p className="mt-1 text-xs text-gray-500">
+                                                                                O WhatsApp é enviado além do email, e só a clientes com consentimento, quando o envio por WhatsApp está ligado (no topo desta página, ao lado do título) e configurado.
+                                                                                {type.key.startsWith("rgpd_") &&
+                                                                                    " No RGPD, só chega por WhatsApp a quem a equipa já registou a autorização no cartão do titular — o cliente só a pode dar ele próprio ao assinar."}
+                                                                            </p>
+                                                                        )}
                                                                     </div>
                                                                 )}
 
@@ -605,7 +796,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                 )}
 
                                                                 {/* Responsável Hierárquico — só nas notificações de processo (Financiamentos, Propostas, Apólices) */}
-                                                                {["financing", "proposals", "policies"].includes(type.category) && (
+                                                                {["financing", "proposals", "policies", "real_estate"].includes(type.category) && (
                                                                     setting.user_related_field === "form_email" ? (
                                                                     <div className="border-t pt-4">
                                                                         <p className="text-xs text-gray-500 italic">
@@ -640,7 +831,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                 ))}
 
                                                                 {/* Responsável atribuído — só nas notificações de processo */}
-                                                                {["financing", "proposals", "policies"].includes(type.category) && setting.user_related_field !== "form_email" && (
+                                                                {["financing", "proposals", "policies", "real_estate"].includes(type.category) && setting.user_related_field !== "form_email" && (
                                                                     <div className="border-t pt-4">
                                                                         <label className="flex items-start gap-3 cursor-pointer">
                                                                             <input
@@ -690,7 +881,11 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
 
                 {/* Fixed Save Button at Bottom */}
                 {hasChanges && (
-                    <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-50">
+                    <div
+                        className="fixed lf-lift-above-cookies left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-50"
+                        // Colada ao fundo (base 0); a regra soma-lhe a altura do aviso de cookies.
+                        style={{ "--lf-lift-base": "0px" }}
+                    >
                         <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
                             <div>
                                 <p className="text-sm font-medium text-gray-700">
@@ -730,6 +925,8 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                         </div>
                     </div>
                 )}
+                {whatsAppModal}
+
                 <Modal show={testModal.open} onClose={closeTestModal} maxWidth="md">
                     <div className="p-6 space-y-4">
                         <h2 className="text-lg font-semibold text-gray-900">

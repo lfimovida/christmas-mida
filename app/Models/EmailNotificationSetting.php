@@ -12,6 +12,8 @@ class EmailNotificationSetting extends Model
     protected $fillable = [
         'email_notification_type_id',
         'is_enabled',
+        // Delivery channel for this type: 'email' (default), 'whatsapp' or 'both' (LF-152).
+        'channel',
         'recipient_type',
         'recipient_roles',
         'recipient_emails',

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { stripMarkdownForSpeech } from "./speechText";
 
 // Tier-1 voice support for Mida: browser-native Web Speech API only — no backend,
 // no Azure spend. Speech-to-text uses SpeechRecognition (webkit-prefixed in
@@ -27,40 +28,16 @@ if (ttsSupported) {
     window.speechSynthesis.addEventListener?.("voiceschanged", refreshVoices);
 }
 
-// Replies come back as markdown (tables, links, **bold**, `code`). Speaking the
-// raw source reads the symbols aloud ("asterisco", "barra barra…", whole URLs),
-// so flatten it to plain prose before handing it to the synthesiser.
-function stripMarkdownForSpeech(md) {
-    return String(md ?? "")
-        // fenced code blocks → drop entirely
-        .replace(/```[\s\S]*?```/g, " ")
-        // images ![alt](url) → keep nothing (alt is rarely useful spoken)
-        .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-        // links [text](url) → text
-        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-        // inline code `code` → code
-        .replace(/`([^`]*)`/g, "$1")
-        // table separator rows (| --- | :--: |) → drop the line
-        .replace(/^\s*\|?[\s:|-]+\|[\s:|-]*$/gm, " ")
-        // remaining table pipes → sentence breaks so columns don't run together
-        .replace(/\|/g, ", ")
-        // headings, blockquotes and list bullets at line start
-        .replace(/^\s{0,3}(#{1,6}|>|[-*+])\s+/gm, "")
-        // ordered list markers "1. "
-        .replace(/^\s{0,3}\d+\.\s+/gm, "")
-        // emphasis / strikethrough markers
-        .replace(/[*_~]/g, "")
-        // collapse whitespace
-        .replace(/\s+/g, " ")
-        .trim();
-}
-
 /**
  * @param {{ onTranscript?: (text: string) => void }} opts
  *   onTranscript fires once a final dictation result is recognised.
  */
 export function useMidaVoice({ onTranscript } = {}) {
     const [listening, setListening] = useState(false);
+    // True while a TTS utterance is actually being spoken (between the
+    // browser's onstart and onend/onerror/cancel), so callers can drive the
+    // avatar's "speaking" state without polling speechSynthesis themselves.
+    const [speaking, setSpeaking] = useState(false);
     const recognitionRef = useRef(null);
     // Keep the latest callback without rebuilding the recognition instance.
     const onTranscriptRef = useRef(onTranscript);
@@ -129,6 +106,7 @@ export function useMidaVoice({ onTranscript } = {}) {
 
     const cancelSpeech = useCallback(() => {
         if (ttsSupported) window.speechSynthesis.cancel();
+        setSpeaking(false);
     }, []);
 
     const speak = useCallback((text) => {
@@ -140,6 +118,9 @@ export function useMidaVoice({ onTranscript } = {}) {
         synth.cancel();
         const utterance = new SpeechSynthesisUtterance(clean);
         utterance.lang = VOICE_LANG;
+        utterance.onstart = () => setSpeaking(true);
+        utterance.onend = () => setSpeaking(false);
+        utterance.onerror = () => setSpeaking(false);
         // Prefer an installed Portuguese voice when one exists (pt-PT first, then
         // any pt-*). Voices are cached and refreshed on `voiceschanged`.
         const voices = cachedVoices.length ? cachedVoices : (refreshVoices(), cachedVoices);
@@ -158,6 +139,7 @@ export function useMidaVoice({ onTranscript } = {}) {
         sttSupported: !!SpeechRecognitionCtor,
         ttsSupported,
         listening,
+        speaking,
         startListening,
         stopListening,
         toggleListening,

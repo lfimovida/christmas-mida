@@ -1,4 +1,6 @@
 export const validateNIF = (nif, isForeign = false, isOptional = true) => {
+    // LF-1136 — só espaços conta como «não preenchido» (o servidor faz o mesmo).
+    nif = nif == null ? '' : String(nif).trim();
     if (!nif) return isOptional ? null : 'O NIF é obrigatório.';
 
     if (isForeign) {

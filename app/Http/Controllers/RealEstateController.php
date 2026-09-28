@@ -25,7 +25,7 @@ class RealEstateController extends Controller
         });
 
         // Get newest houses for "Novidades" section
-        $houses = House::active()
+        $houses = House::publiclyAdvertised()
             ->with(['images', 'agent', 'documents' => function ($query) {
                 $query->where('is_public', true);
             }])
@@ -51,7 +51,7 @@ class RealEstateController extends Controller
      */
     public function show($id)
     {
-        $house = House::active()
+        $house = House::publiclyAdvertised()
             ->with(['images', 'agent', 'documents' => function ($query) {
                 $query->where('is_public', true);
             }])
@@ -80,7 +80,7 @@ class RealEstateController extends Controller
             return response()->json(['error' => 'Search not available in simplified mode'], 403);
         }
 
-        $query = House::active()->with(['images', 'agent', 'documents' => function ($query) {
+        $query = House::publiclyAdvertised()->with(['images', 'agent', 'documents' => function ($query) {
             $query->where('is_public', true);
         }]);
 
@@ -157,7 +157,7 @@ class RealEstateController extends Controller
             
             $houses = [];
             if (!empty($favoriteIds)) {
-                $houses = House::active()
+                $houses = House::publiclyAdvertised()
                     ->with(['images', 'agent', 'documents' => function ($query) {
                         $query->where('is_public', true);
                     }])
@@ -176,25 +176,49 @@ class RealEstateController extends Controller
     }
 
     /**
+     * The responsible consultant of the process that advertises this house,
+     * or null when no process does (LF-100243).
+     */
+    private function advertisingConsultant(House $house): ?\App\Models\User
+    {
+        $advertising = $house->publicationState()['advertising_process'];
+
+        return $advertising
+            ? \App\Models\RealEstateProcess::with(['assignee', 'creator'])->find($advertising->id)?->responsibleConsultant()
+            : null;
+    }
+
+    /**
      * Format house data for frontend
      */
     private function formatHouse($house, $fullDetails = false)
     {
+        // LF-100243 — while a real-estate process advertises the house, the
+        // buyer's «Contacta-me» goes to that process's responsible consultant:
+        // `houses.agent_id` is whoever registered the house and does not
+        // follow a re-angariação. Houses without a process keep the old rule.
+        $contact = $this->advertisingConsultant($house);
+
         // Get agent name: use house agent_name if specified, otherwise use agent's profile name
-        $agentName = $house->agent_name;
+        $agentName = $contact ? $contact->name : $house->agent_name;
         if (empty($agentName) && $house->agent) {
             $agentName = $house->agent->name;
         }
-        
+
         // Get agent rating from profile only (not from house)
         $agentRating = null;
         $agentMaxRating = null;
-        if ($house->agent) {
+        $profile = $contact ?? $house->agent;
+        if ($profile) {
             // Check if agent has rating fields (we'll add these if they don't exist)
-            $agentRating = $house->agent->rating ?? null;
-            $agentMaxRating = $house->agent->max_rating ?? null;
+            $agentRating = $profile->rating ?? null;
+            $agentMaxRating = $profile->max_rating ?? null;
         }
-        
+        $agentPhone = $profile ? $profile->phone_number : null;
+        $agentPhoto = $contact
+            ? ($contact->photo ? (str_starts_with($contact->photo, '/') || str_starts_with($contact->photo, 'http') ? $contact->photo : '/storage/' . $contact->photo) : null)
+            : $house->agent_photo;
+
         $data = [
             'id' => $house->id,
             'listing_type' => $house->listing_type,
@@ -207,16 +231,19 @@ class RealEstateController extends Controller
             'bathrooms' => $house->bathrooms,
             'area' => $house->area,
             'formatted_area' => $house->formatted_area,
+            // ->url e nao ->image_path (LF-1421): as fotografias sairam do
+            // disco publico e sao servidas por uma rota que so as mostra
+            // enquanto o imovel estiver anunciado.
             'images' => $house->images->map(function ($image) {
-                return $image->image_path;
+                return $image->url;
             })->toArray(),
             'is_highlighted' => $house->is_highlighted,
             'highlight_message' => $house->highlight_message,
-            'agent_photo' => $house->agent_photo,
+            'agent_photo' => $agentPhoto,
             'agent_name' => $agentName,
                 'agent_rating' => $agentRating,
                 'agent_max_rating' => $agentMaxRating,
-                'agent_phone' => $house->agent ? $house->agent->phone_number : null,
+                'agent_phone' => $agentPhone,
                 'public_documents' => $house->documents->map(function ($document) {
                     return [
                         'id' => $document->id,
@@ -245,7 +272,7 @@ class RealEstateController extends Controller
                     'lng' => $house->longitude,
                 ],
                 'agent_id' => $house->agent_id,
-                'agent_phone' => $house->agent ? $house->agent->phone_number : null,
+                'agent_phone' => $agentPhone,
                 'public_documents' => $house->documents->map(function ($document) {
                     return [
                         'id' => $document->id,

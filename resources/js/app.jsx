@@ -8,9 +8,10 @@ import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './lib/react-query';
 import { Toaster } from 'sonner';
-import MidaWidget from '@/Components/Mida/MidaWidget';
+import MidaMount from '@/Components/Mida/MidaMount';
 import CookieConsentBanner from '@/Components/CookieConsent/CookieConsentBanner';
 import { initTracking } from './lib/tracking';
+import { initLivePageProps } from '@/lib/livePageProps';
 
 // Only initialise Glitchtip outside of local — set VITE_SENTRY_ENVIRONMENT to
 // development|production on the dev/prod servers to opt in.
@@ -49,11 +50,20 @@ createInertiaApp({
     setup({ el, App, props }) {
         const root = createRoot(el);
 
+        // LF-100276 — `props.initialPage` é a FOTOGRAFIA do primeiro
+        // carregamento. Quem vive fora do <App> (a Mida, para a voz não ser
+        // cortada a meio de uma navegação) tem de acompanhar a página actual,
+        // senão fica preso ao que era verdade quando a aba abriu.
+        initLivePageProps(props?.initialPage);
+
         root.render(
             <QueryClientProvider client={queryClient}>
                 <App {...props} />
                 <Toaster />
-                <MidaWidget enabled={!!props?.initialPage?.props?.midaEnabled} />
+                {/* Irmã do <App>, DE PROPÓSITO: é isso que deixa a Mida continuar
+                    a falar através de uma navegação Inertia. Os props dela vêm
+                    do store da página actual — ver MidaMount. */}
+                <MidaMount />
                 <CookieConsentBanner />
             </QueryClientProvider>
         )

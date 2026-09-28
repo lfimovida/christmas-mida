@@ -356,6 +356,32 @@ class SimMapImpostosEscrituraTest extends TestCase
     }
 
     /**
+     * 08/09 — o editor voltou a tratar os impostos COLUNA A COLUNA (o Selo sobre
+     * o crédito muda com o montante que cada banco aprova) e envia sempre o
+     * valor comum VAZIO. O servidor tem de guardar cada célula tal e qual: três
+     * bancos, três valores diferentes, nenhum a arrastar os outros.
+     */
+    public function test_editor_0809_valores_diferentes_por_coluna_persistem_tal_e_qual(): void
+    {
+        $p = $this->makeProcess();
+
+        $this->actingAs($this->cm)
+            ->patchJson($this->url($p), $this->payload([
+                $this->bank('CGD', ['impostosEscritura' => '10.822,02€']),
+                $this->bank('BPI', ['impostosEscritura' => '11.230,00€']),
+                $this->bank('SANTANDER'),
+            ], ''))
+            ->assertOk();
+
+        $this->assertEquals(
+            ['CGD' => '10.822,02€', 'BPI' => '11.230,00€', 'SANTANDER' => ''],
+            $this->taxes($p)
+        );
+        $scenarios = SimulationMapService::scenariosFor($p->fresh());
+        $this->assertNull($scenarios[0]['impostos_escritura_comum']);
+    }
+
+    /**
      * Cenários diferentes têm valores comuns diferentes — a propagação é DENTRO
      * do cenário, nunca entre separadores.
      */

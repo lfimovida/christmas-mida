@@ -23,6 +23,7 @@ use App\Services\PdfCompressionService;
 use App\Services\ProcessAssignmentService;
 use App\Support\BankEligibility;
 use App\Support\BankNameMatcher;
+use App\Support\ProcessManagementAccess;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -45,6 +46,33 @@ class ProcessManagementController extends Controller
      * is a no-op until proposals start being stamped with that stage.
      */
     private const COMPLETED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+
+    /**
+     * Roles whose credit scope is the whole company, in getFilteredProposalsQuery().
+     *
+     * Named because two places ask the same question: the scope itself, and
+     * whether a network-wide narrowing can possibly be honoured in full
+     * (networkNarrowingOutrunsScope). It also decides a sentence on screen —
+     * see the chip in activeListFilters().
+     *
+     * ── ADDING NationalCoordinator HERE IS NOT A ONE-LINE CHANGE ──
+     *
+     * That is LF-100236 / branch `task15`, and on that branch the very same
+     * commit that puts the role in this branch ALSO adds a `return false` for
+     * it to canViewProposalDocuments(), which is what keeps the client's
+     * documentation out of a coordinator's reach. Without that second half, a
+     * coordinator flagged `is_interno` picks up, through the generic rule, the
+     * COMPLETE dossier of ANY process in the company — identity documents,
+     * payslips, bank statements. The read and the guard that makes it safe are
+     * one change; shipping the read alone is shipping the leak.
+     *
+     * So: widening this list means bringing canViewProposalDocuments() with it,
+     * and re-checking the chip and the LF-100236 pin in
+     * CreditDrilldownScopeTest, which both read this constant through
+     * networkNarrowingOutrunsScope().
+     */
+    private const SEES_EVERY_PROCESS_ROLES = ['CreditManager', 'CEO', 'OperationsDirector', 'FinancialDirector'];
+
 
     /**
      * Stages whose value is owned exclusively by the system (set by the RGPD
@@ -115,27 +143,9 @@ class ProcessManagementController extends Controller
      */
     private function checkAccess(): void
     {
-        $user_role = Auth::user()->getRoleNames()->first();
-        $allowedRoles = [
-            'CreditManager',
-            'CreditTeamManager',
-            'CEO',
-            'Consultant',
-            'TeamDirector',
-            'JuniorDistrictDirector',
-            'Coordinator',
-            'NationalCoordinator',
-            'AdministrativeCoordinator',
-            'OperationsDirector',
-            'FinancialDirector',
-        ];
-
-        // Allow Trainee users - they're always in mock mode
-        if ($user_role == 'Trainee') {
-            return;
-        }
-
-        if (!in_array($user_role, $allowedRoles)) {
+        // LF-100338 — a lista vive em ProcessManagementAccess, que também
+        // decide se o cartão «Processos de Crédito» é desenhado.
+        if (! ProcessManagementAccess::allows(Auth::user())) {
             abort(404);
         }
     }
@@ -157,7 +167,7 @@ class ProcessManagementController extends Controller
         }
 
         // CreditManager, CEO, OperationsDirector and FinancialDirector see everything
-        if (in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'FinancialDirector'])) {
+        if (in_array($user_role, self::SEES_EVERY_PROCESS_ROLES, true)) {
             return $baseQuery;
         }
 
@@ -183,8 +193,9 @@ class ProcessManagementController extends Controller
             });
         }
 
-        // Other roles (DE, DDJ, Coordinator, etc.) see their own + team's processos
-        $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
+        // Other roles (DE, DDJ, Coordinator, etc.) see their own + team's processos.
+        // LF-100326 — os regionais: a sua estrutura, como o Coordenador.
+        $teamMemberIds = \App\Support\RegionalCoordinators::teamMembers($user)->pluck('id')->toArray();
         $teamMemberIds[] = $user->id; // Include themselves
 
         return $baseQuery->where(function ($q) use ($teamMemberIds) {
@@ -314,7 +325,7 @@ class ProcessManagementController extends Controller
         }
 
         // Team roles can edit their own + team's processos
-        $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
+        $teamMemberIds = \App\Support\RegionalCoordinators::teamMembers($user)->pluck('id')->toArray();
         $teamMemberIds[] = $user->id;
 
         if (!in_array($proposal->creator_id, $teamMemberIds) && !in_array($proposal->assigned_id, $teamMemberIds)) {
@@ -322,7 +333,7 @@ class ProcessManagementController extends Controller
         }
 
         // Team roles have some restrictions
-        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator'])) {
+        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])) {
             // Can't mark as final states (only CreditManager/CEO can)
             if ($action === 'stage') {
                 // This will be checked in the update method itself
@@ -508,8 +519,15 @@ class ProcessManagementController extends Controller
         if (!$holder) {
             return back()->withErrors(['rgpd_resend' => 'Titular não encontrado.']);
         }
-        if (!filter_var($holder->email, FILTER_VALIDATE_EMAIL)) {
-            return back()->withErrors(['rgpd_resend' => 'O titular não tem um email válido. Edita os dados e tenta novamente.']);
+        // A bad email only blocks the action when WhatsApp cannot carry it
+        // either. dispatchForHolder deliberately sends the WhatsApp BEFORE it
+        // looks at the address, so refusing up here threw away the one channel
+        // still open — and the titular whose email is wrong is exactly the one
+        // for whom WhatsApp is worth having.
+        $rgpdDelivery = \App\Services\WhatsAppService::deliveryPreviewFor('rgpd_consent_request', $holder);
+        $emailUsable = (bool) filter_var($holder->email, FILTER_VALIDATE_EMAIL);
+        if (! $emailUsable && ! $rgpdDelivery['whatsapp']) {
+            return back()->withErrors(['rgpd_resend' => 'O titular não tem um email válido e o WhatsApp não está disponível para ele. Edita os dados e tenta novamente.']);
         }
 
         // Look at the active (non-superseded) consent for this holder.
@@ -531,14 +549,41 @@ class ProcessManagementController extends Controller
         // Refreshes the active consent (or creates a fresh one when the previous
         // was superseded by an email edit) and puts the request in the holder's
         // inbox. sent_at stays null when the send failed.
+        // $rgpdWhatsApp comes back as the ledger row when the WhatsApp half was
+        // actually attempted, so the confirmation can name the channels the
+        // client was really written to instead of the vague "reenviado ao
+        // cliente" that left the gestor guessing whether one message went out or
+        // two. Reported AFTER the fact on purpose: the line under the button is
+        // a prediction and a send can still be refused by Meta.
+        $rgpdWhatsApp = null;
         $consent = \App\Models\ProposalRgpdConsent::dispatchForHolder(
             $proposal,
             $holder,
-            Auth::id() ?? $proposal->creator_id
+            Auth::id() ?? $proposal->creator_id,
+            $rgpdWhatsApp
         );
 
+        // Three outcomes, not two. The middle one — email failed, WhatsApp
+        // delivered — used to be reported as an outright failure, which had the
+        // gestor pressing the button again and sending the client a SECOND
+        // WhatsApp for a request he had already received.
         if ($consent->sent_at === null) {
-            return back()->withErrors(['rgpd_resend' => 'Falha ao enviar o email. Verifica a configuração.']);
+            if ($rgpdWhatsApp?->status === 'sent') {
+                if ($proposal->stage === 'Novo') {
+                    $proposal->stage = 'RGPD enviado';
+                    $proposal->save();
+                }
+
+                return back()->with('warning', 'O email para ' . $holder->name . ' não saiu, mas o pedido de RGPD chegou-lhe por WhatsApp.'
+                    . ' Corrige o email antes de reenviar — se reenviares agora, ele recebe um segundo WhatsApp.');
+            }
+
+            // LF-1133: o motivo real (relay / endereço) quando o houver.
+            $why = \App\Models\ProposalEmailLog::failureWarning(
+                \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+            );
+
+            return back()->withErrors(['rgpd_resend' => $why ?: 'Falha ao enviar o email. Verifica a configuração.']);
         }
 
         // If the proposal was still in "Novo", advance to RGPD enviado now that
@@ -548,7 +593,12 @@ class ProcessManagementController extends Controller
             $proposal->save();
         }
 
-        return back()->with('success', 'Pedido de RGPD reenviado a ' . $holder->name . '.');
+        // 'sent' and not merely "a row came back": sendToHolder returns the
+        // ledger row on any ATTEMPT, so a template Meta rejected comes back as a
+        // row with status 'failed'. Claiming WhatsApp on that would be the page
+        // telling the gestor a client was written to when he was not.
+        return back()->with('success', 'Pedido de RGPD reenviado a ' . $holder->name
+            . ($rgpdWhatsApp?->status === 'sent' ? ' por email e WhatsApp.' : ' por email.'));
     }
 
     /**
@@ -576,13 +626,33 @@ class ProcessManagementController extends Controller
             return back()->withErrors(['docs_resend' => 'O RGPD não está aceite por todos os titulares — não é possível enviar o pedido de documentos.']);
         }
 
-        $ok = \App\Services\FundingDocumentRequestService::dispatch($proposal);
+        $docsWhatsApp = null;
+        $ok = \App\Services\FundingDocumentRequestService::dispatch($proposal, $docsWhatsApp);
 
+        // dispatch() returns the EMAIL result, and the WhatsApp half is sent
+        // outside that guard — so "email failed" never meant "the client got
+        // nothing". Reporting it as a flat failure was how a client ended up
+        // with two identical WhatsApp messages: the gestor saw an error and
+        // clicked again.
         if (!$ok) {
-            return back()->withErrors(['docs_resend' => 'Não foi possível enviar o pedido de documentos. Verifica a configuração de email.']);
+            if ($docsWhatsApp?->status === 'sent') {
+                return back()->with('warning', 'O email do pedido de documentos não saiu, mas o cliente recebeu-o por WhatsApp.'
+                    . ' Corrige o email antes de reenviar — se reenviares agora, ele recebe um segundo WhatsApp.');
+            }
+
+            // LF-1133: quando a falha foi do lado do cliente (endereço
+            // inválido, relay a recusar), diz-se qual — já está no histórico.
+            $why = \App\Models\ProposalEmailLog::failureWarning(
+                \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+            );
+
+            return back()->withErrors(['docs_resend' => $why
+                ?: 'Não foi possível enviar o pedido de documentos. Verifica a configuração de email.']);
         }
 
-        return back()->with('success', 'Pedido de documentos reenviado ao cliente.');
+        // See resendRgpdForHolder: only a row that actually reached Meta counts.
+        return back()->with('success', 'Pedido de documentos reenviado ao cliente'
+            . ($docsWhatsApp?->status === 'sent' ? ' por email e WhatsApp.' : ' por email.'));
     }
 
     /**
@@ -772,9 +842,16 @@ class ProcessManagementController extends Controller
             $proposal->docs_last_rejection_note
         );
 
-        return $ok
-            ? back()->with('success', 'Email de devolução reenviado ao cliente.')
-            : back()->withErrors(['docs_validate' => 'Não foi possível reenviar — verifica o email do 1º titular.']);
+        if ($ok) {
+            return back()->with('success', 'Email de devolução reenviado ao cliente.');
+        }
+
+        // LF-1133: o motivo real (relay / endereço) quando o houver.
+        $why = \App\Models\ProposalEmailLog::failureWarning(
+            \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+        );
+
+        return back()->withErrors(['docs_validate' => $why ?: 'Não foi possível reenviar — verifica o email do 1º titular.']);
     }
 
     /**
@@ -869,8 +946,22 @@ class ProcessManagementController extends Controller
         if (!$ok) {
             // Nothing went out — release the claim so it can be retried today.
             \Illuminate\Support\Facades\Cache::forget($claimKey);
-            return back()->withErrors(['docs_reminder' => 'Não foi possível enviar o lembrete. Verifica em Definições › Emails se o tipo «Lembrete de Documentos em Falta» está ativo.']);
+            // LF-1133: quando foi o CLIENTE que não foi alcançado (relay a
+            // recusar, endereço inválido) diz-se o motivo — já está no
+            // histórico; «verifica a configuração» só vale quando não houve
+            // falha registada (tipo desligado).
+            $why = \App\Models\ProposalEmailLog::failureWarning(
+                \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+            );
+
+            return back()->withErrors(['docs_reminder' => $why
+                ?: 'Não foi possível enviar o lembrete. Verifica em Definições › Emails se o tipo «Lembrete de Documentos em Falta» está ativo.']);
         }
+
+        // Same reminder on WhatsApp (LF-152), through the sender the cron shares,
+        // so a lembrete sent by hand and one sent automatically never say
+        // different things.
+        SendCreditProcessReminders::sendDocumentsReminderWhatsApp($proposal, $firstHolder, $details);
 
         // Unlike the devolution resend, this one gets a history row: an email to
         // the client fired by a person should carry that person's name.
@@ -1519,16 +1610,30 @@ class ProcessManagementController extends Controller
     /**
      * Main processos index page
      * Returns counts for stages, priorities, issuers, and completed statuses
+     *
+     * LF-1374 — o quadro passa a RECEBER a Request.
+     *
+     * Não é uma mudança de assinatura cosmética: este método não tinha por onde
+     * ler um parâmetro, por isso o «Mais >>» do cartão «Pendentes» da
+     * Intermediação não podia ser honrado nem que o link o levasse. Os outros
+     * cinco contadores do mesmo bloco apontam a `process.stage` /
+     * `process.completed`, que passam pelo `getProposalsWithSearch()` e
+     * estreitam; este apontava para aqui e abria o quadro inteiro. Como Diretor
+     * de Equipa, cartão a 4 sobre um quadro de 6 — os dois a mais são os
+     * processos do próprio diretor, que o separador Equipa exclui.
+     *
+     * O narrowing é opt-in: sem parâmetros o quadro é exatamente o de antes.
      */
-    public function index(): Response
+    public function index(Request $request): Response
     {
         $this->checkAccess();
 
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
 
-        // Get filtered query based on user role
-        $baseQuery = $this->getFilteredProposalsQuery();
+        // Get filtered query based on user role, narrowed to the people the
+        // dashboard counter was built from when the link names them.
+        $baseQuery = $this->applyConsultantNarrowing($this->getFilteredProposalsQuery(), $request);
 
         // Active stages.
         //
@@ -1621,8 +1726,12 @@ class ProcessManagementController extends Controller
                 ->values();
         }
 
+        // Estreitado como todo o resto do quadro: o cartão e a fila que ele abre
+        // (showUnassigned, que passa pelo getProposalsWithSearch) têm de contar
+        // as mesmas pessoas, senão é o 4-contra-6 outra vez neste canto
+        // (LF-1374).
         $unassignedCount = $this->canViewCreditManagerGrouping()
-            ? $this->unassignedQuery()->count()
+            ? $this->applyConsultantNarrowing($this->unassignedQuery(), $request)->count()
             : 0;
 
         // Completed status counts
@@ -1696,9 +1805,13 @@ class ProcessManagementController extends Controller
             'unassignedCount' => $unassignedCount,
             'completed' => $completed,
             'userRole' => $user_role,
-            'canCreateProcesso' => in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']),
+            'canCreateProcesso' => in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']),
             'mockModeEnabled' => MockModeService::isMockModeEnabled(),
             'mockProcesses' => $mockProcesses,
+            // Um quadro estreitado em silêncio lê-se como o retrato completo —
+            // a mesma armadilha que as páginas de etapa e de concluídos já
+            // evitam com estes chips.
+            'activeFilters' => $this->activeListFilters($request),
         ]);
     }
 
@@ -1932,34 +2045,7 @@ class ProcessManagementController extends Controller
             });
         }
 
-        // Optional narrowing, used by the dashboard counters so a count of 6
-        // opens a list of 6. Both are opt-in: with neither parameter present the
-        // page behaves exactly as before.
-        //
-        // Same attribution as consultantGrouping() and showByIssuer(): the
-        // processes this person is Responsável for, plus the ones they submitted
-        // that nobody was made responsible for. The dashboard counters use it
-        // too, so a count and this list cannot disagree about whose process it is.
-        // consultant_ids is the same narrowing for a whole team: the Equipa tab
-        // counts the viewer's direct subordinates, which no single consultant_id
-        // can express, so "Todos" opened a list wider than the counter.
-        $consultantIds = null;
-
-        if ($request->filled('consultant_ids')) {
-            $consultantIds = array_values(array_unique(array_filter(
-                array_map('intval', explode(',', (string) $request->input('consultant_ids'))),
-                fn ($id) => $id > 0
-            )));
-        } elseif ($request->filled('consultant_id')) {
-            $consultantIds = [(int) $request->consultant_id];
-        }
-
-        if ($consultantIds !== null) {
-            $query->where(function ($q) use ($consultantIds) {
-                $q->whereIn('assigned_id', $consultantIds)
-                  ->orWhere(fn ($sub) => $sub->whereNull('assigned_id')->whereIn('creator_id', $consultantIds));
-            });
-        }
+        $this->applyConsultantNarrowing($query, $request);
 
         // No date filter here on purpose. This page groups the cards into folders
         // by the deed date, so filtering on created_at put a chip reading
@@ -2137,7 +2223,7 @@ class ProcessManagementController extends Controller
         // page to processes she can see, so an issuer outside that scope just
         // yields an empty list.
         if (!in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'CreditTeamManager'])) {
-            $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
+            $teamMemberIds = \App\Support\RegionalCoordinators::teamMembers($user)->pluck('id')->toArray();
             $teamMemberIds[] = $user->id;
 
             if (!in_array($issuerUser->id, $teamMemberIds)) {
@@ -2303,6 +2389,148 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * The people a dashboard counter was built from, or null when the query
+     * string names nobody.
+     *
+     * Same attribution as consultantGrouping() and showByIssuer(): the
+     * processes this person is Responsável for, plus the ones they submitted
+     * that nobody was made responsible for. The dashboard counters use it too,
+     * so a count and this list cannot disagree about whose process it is.
+     * `consultant_ids` is the same narrowing for a whole team: the Equipa tab
+     * counts the viewer's subordinates, which no single `consultant_id` can
+     * express, so "Todos" opened a list wider than the counter.
+     *
+     * Opt-in: with none of the parameters present the page behaves exactly as
+     * before. And it is only ever a NARROWING, applied on top of
+     * getFilteredProposalsQuery() — it can never show a process the viewer's
+     * role does not already reach.
+     *
+     * LF-1374: this used to live inside getProposalsWithSearch(), which the
+     * board at `/processos` does not call — so the board honoured none of it.
+     * The five other counters of the Intermediação block link to
+     * process.stage / process.completed and worked; "Pendentes" links to the
+     * board and did not. Extracted so the three destinations answer the same
+     * question.
+     */
+    private function narrowingIds(Request $request): ?array
+    {
+        if ($request->filled('consultant_ids')) {
+            return array_values(array_unique(array_filter(
+                array_map('intval', explode(',', (string) $request->input('consultant_ids'))),
+                fn ($id) => $id > 0
+            )));
+        }
+
+        if ($request->filled('consultant_id')) {
+            return [(int) $request->consultant_id];
+        }
+
+        return $this->networkScopeIds($request);
+    }
+
+    /**
+     * `scope=network&network_role=Consultant` — "every holder of that role in
+     * the company", resolved here instead of enumerated in the URL.
+     *
+     * LF-1374. The Coordenador Nacional's C's / DE's / DDJ's tabs count the
+     * whole network, and their "Mais >>" carries this marker rather than 378
+     * ids (4 478 characters on a small staging, 55% of nginx's default request
+     * line). ProposalsController::networkScopeIds() has implemented it since
+     * #340, which is why the INSURANCE links of those tabs work; this
+     * controller had no occurrence of either parameter and dropped both in
+     * silence, falling back to getTeamMembers(). Same viewer, same parameters,
+     * same page — one controller honoured them and the other did not.
+     *
+     * A marker is not a permission, exactly as on the insurance side: it is
+     * honoured only for the roles whose dashboard reports on the whole network
+     * (asked of DashboardController, the one place that decides) and only for
+     * the three roles those tabs are about. For anyone else it resolves to
+     * null, which means "no narrowing" and leaves the caller's own role scope
+     * untouched.
+     *
+     * KNOWN GAP, deliberately not closed here (LF-100236 / branch task15): for
+     * a Coordenador Nacional getFilteredProposalsQuery() is still the
+     * supervisor subtree, not the company, so this narrowing intersects with a
+     * set that is already smaller than the network. What changes today is that
+     * the parameter is READ and applied instead of dropped, and that the
+     * narrowing matches the counter's definition (consultants, not "everyone
+     * below me").
+     *
+     * Closing that gap means widening SEES_EVERY_PROCESS_ROLES — read its
+     * docblock first: on task15 the very same commit adds the
+     * canViewProposalDocuments() guard that keeps the client's dossier out of a
+     * coordinator's reach, and the read without that guard is a leak.
+     */
+    private function networkScopeIds(Request $request): ?array
+    {
+        $role = $this->networkMarkerRole($request);
+
+        return $role === null ? null : User::role($role)->orderBy('name')->pluck('id')->all();
+    }
+
+    /**
+     * The role a usable network marker names, or null when there is none.
+     *
+     * Split from networkScopeIds() so that asking "is this list on the network
+     * path?" costs nothing. The chip needs the question, not the answer, and
+     * resolving the answer means loading every consultant in the company —
+     * twice per page load, in a page that may show no rows at all.
+     */
+    private function networkMarkerRole(Request $request): ?string
+    {
+        if ($request->input('scope') !== 'network') {
+            return null;
+        }
+
+        // Not (string) on the raw input: `?network_role[]=x` arrives as an
+        // array and the cast raises "Array to string conversion", turning a
+        // hand-typed URL into a 500 for any logged-in user. Anything that is
+        // not a plain string is simply not one of the three roles.
+        $role = $request->input('network_role');
+
+        if (!is_string($role) || !in_array($role, \App\Http\Controllers\DashboardController::NETWORK_MARKER_ROLES, true)) {
+            return null;
+        }
+
+        return \App\Http\Controllers\DashboardController::readsWholeNetwork(Auth::user())
+            ? $role
+            : null;
+    }
+
+    /**
+     * Whether the network marker names MORE people than this viewer's credit
+     * role scope can ever return — the LF-100264 question, asked here.
+     *
+     * For a Coordenador Nacional getFilteredProposalsQuery() is still the
+     * supervisor subtree (LF-100236 / branch task15), so a marker meaning "the
+     * company's 378 consultants" opens a board holding a handful, or none.
+     * Computed rather than written down: the day LF-100236 puts the role in
+     * the "sees everything" branch this returns false by itself and the page
+     * stops warning, exactly as $drilldownLimited does on the dashboard.
+     */
+    private function networkNarrowingOutrunsScope(): bool
+    {
+        $role = Auth::user()?->getRoleNames()->first();
+
+        return !in_array($role, self::SEES_EVERY_PROCESS_ROLES, true);
+    }
+
+    /** Apply {@see narrowingIds()} to a query, if the request carries one. */
+    private function applyConsultantNarrowing($query, Request $request)
+    {
+        $consultantIds = $this->narrowingIds($request);
+
+        if ($consultantIds === null) {
+            return $query;
+        }
+
+        return $query->where(function ($q) use ($consultantIds) {
+            $q->whereIn('assigned_id', $consultantIds)
+              ->orWhere(fn ($sub) => $sub->whereNull('assigned_id')->whereIn('creator_id', $consultantIds));
+        });
+    }
+
+    /**
      * The narrowing currently applied by query string, so the page can SHOW it.
      *
      * A list silently reduced to a few people reads as the whole truth; these
@@ -2340,11 +2568,68 @@ class ProcessManagementController extends Controller
 
         $teamIds = $idList($request->input('consultant_ids'));
 
+        // LF-1374 — o caminho do marcador de rede.
+        //
+        // Com `scope=network` não há `consultant_ids` escritos no URL, mas houve
+        // estreitamento na mesma, e uma lista estreitada em silêncio lê-se como
+        // a verdade toda. O chip tem de aparecer.
+        //
+        // O que ele NÃO pode fazer é enumerar o marcador. Chamar aqui o
+        // networkScopeIds() dava uma etiqueta «378 consultores» por cima de um
+        // quadro a 0, porque o âmbito de crédito de um Coordenador Nacional
+        // continua a ser a sua subárvore (LF-100236): a lacuna passava de
+        // invisível a afirmada em voz alta e errada — exatamente o defeito que
+        // este componente existe para evitar, na funcionalidade que o vinha
+        // evitar. Também carregava os 378 utilizadores e mandava os 378 nomes
+        // no atributo `title`.
+        //
+        // Enquanto o marcador nomear mais gente do que o âmbito do papel
+        // alcança, o chip diz o conjunto SEM contagem e diz o MECANISMO.
+        //
+        // Não a comparação. A primeira frase aqui escrita dizia «esta lista é
+        // mais curta do que o contador do dashboard» — e é falsa exatamente no
+        // caso que ela existe para cobrir. A comparação tem DUAS variáveis por
+        // baixo, não uma: as pessoas (subárvore vs rede) E o período. O
+        // contador passa pelo applyDateRange do mês corrente; este quadro não
+        // tem filtro de data, por decisão de 5 de agosto. Com uma subárvore
+        // povoada de processos com mais de um mês — o caso normal de um
+        // processo de crédito — a segunda variável inverte a primeira: medido,
+        // contador 1 contra lista 3. O próprio
+        // CreditDrilldownScopeTest::test_the_equipa_pendentes_board_shows_more_than_the_card_counted
+        // afirma quadro 5 sobre cartão 4 por este mecanismo exato.
+        //
+        // O mecanismo — «só os consultores da tua estrutura, não os da rede
+        // toda» — é verdade em qualquer combinação de período e de subárvore,
+        // porque descreve o que a query fez em vez de prever o número que sai.
+        //
+        // Quando o LF-100236 entrar, networkNarrowingOutrunsScope() passa a
+        // false sozinho e o chip volta à etiqueta contada, sem nada para apagar
+        // aqui — mas ver o pin do LF-100236, que afirma esta etiqueta para as
+        // duas metades não poderem ser resolvidas em separado.
+        $networkRole = $this->networkMarkerRole($request);
+        $networkTeam = null;
+
+        if ($networkRole !== null && empty($teamIds) && !$request->filled('consultant_id')) {
+            if ($this->networkNarrowingOutrunsScope()) {
+                $noun = \App\Services\TeamFilterLabel::noun($networkRole) ?? 'pessoas';
+
+                $networkTeam = [
+                    'label' => "{$noun} da rede L&F",
+                    'names' => [],
+                    'note' => 'A tua visibilidade de processos é a tua estrutura: '
+                        . "esta lista mostra só os {$noun} da tua estrutura, não os da rede toda.",
+                ];
+            } else {
+                $teamIds = $this->networkScopeIds($request) ?? [];
+            }
+        }
+
         return [
             'consultant' => $consultant ? ['id' => $consultant->id, 'name' => $consultant->name] : null,
             // The roots decide the wording: which people the set grew from, and
             // whether their teams came along.
-            'team' => \App\Services\TeamFilterLabel::for($teamIds, $idList($request->input('team_roots'))),
+            'team' => $networkTeam
+                ?? \App\Services\TeamFilterLabel::for($teamIds, $idList($request->input('team_roots'))),
         ];
     }
 
@@ -2542,6 +2827,15 @@ class ProcessManagementController extends Controller
                     'email' => $holder['email'] ?? '',
                     'phone' => $holder['phone'] ?? $holder['phone_number'] ?? '',
                     'phone_number' => $holder['phone'] ?? $holder['phone_number'] ?? '',
+                    'whatsapp_opt_in' => (bool) ($holder['whatsapp_opt_in'] ?? false),
+                    // Evidence mirrored by updateAccountHolder's mock branch, so
+                    // the trainee card reads like the real one.
+                    'whatsapp_opt_in_at' => $holder['whatsapp_opt_in_at'] ?? null,
+                    'whatsapp_opt_in_by' => $holder['whatsapp_opt_in_by'] ?? null,
+                    'whatsapp_opt_in_source' => $holder['whatsapp_opt_in_source'] ?? null,
+                    'whatsapp_phone_usable' => \App\Support\PhoneNumber::toE164(
+                        $holder['phone'] ?? $holder['phone_number'] ?? null
+                    ) !== null,
                     'first_holder' => $holder['first_holder'] ?? ($index === 0),
                     'documents' => array_map(function($doc) {
                         return [
@@ -3031,6 +3325,14 @@ class ProcessManagementController extends Controller
         // Don't anonymize creator/supervisor - only anonymize account holders (titulares)
         $user_role = Auth::user()->getRoleNames()->first();
         $isCoordinator = in_array($user_role, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
+
+        // LF-100125: a credit process may have NO funding_proposals row (import,
+        // failed creation, deleted detail). Resolve the detail ONCE, typed, and
+        // build the fundingProposal payload from it — the page must open with
+        // an empty list of titulares, never 500 on a null dereference.
+        $fundingDetails = $proposal->proposalDetails instanceof FundingProposal
+            ? $proposal->proposalDetails
+            : null;
         $creatorName = $proposal->creator ? $proposal->creator->name : null;
         $creatorEmail = $proposal->creator ? $proposal->creator->email : null;
         $creatorPhone = $proposal->creator ? $proposal->creator->phone_number : null;
@@ -3179,15 +3481,17 @@ class ProcessManagementController extends Controller
             // processes at a glance (covers creator OR assignee membership).
             'gcTeamName' => $this->gcTeamNameFor($proposal),
             'fundingProposal' => [
-                'id' => $proposal->proposalDetails->id ?? null,
-                'requested_capital' => $proposal->proposalDetails->requested_capital ?? null,
-                'financing_type' => $proposal->proposalDetails->financing_type ?? null,
-                'notes' => $proposal->proposalDetails->notes ?? null,
-                'down_payment' => $proposal->proposalDetails->down_payment ?? null,
-                'loan_capital' => $proposal->proposalDetails->loan_capital ?? $proposal->proposalDetails->requested_capital ?? null,
-                'acquisition_value' => $proposal->proposalDetails->acquisition_value ?? null,
-                'acquisition_value_submitted' => $proposal->proposalDetails->acquisition_value_submitted ?? null,
-                'accountHolders' => $proposal->proposalDetails->accountHolders->map(function ($holder) use ($holderDocuments, $requiredChecklist, $isCoordinator) {
+                'id' => $fundingDetails?->id,
+                'requested_capital' => $fundingDetails?->requested_capital,
+                'financing_type' => $fundingDetails?->financing_type,
+                'notes' => $fundingDetails?->notes,
+                'down_payment' => $fundingDetails?->down_payment,
+                'loan_capital' => $fundingDetails?->loan_capital ?? $fundingDetails?->requested_capital,
+                'acquisition_value' => $fundingDetails?->acquisition_value,
+                'acquisition_value_submitted' => $fundingDetails?->acquisition_value_submitted,
+                // No detail row → no titulares. The frontend already treats a
+                // missing/empty list as "sem titulares" (Detail.jsx `|| []`).
+                'accountHolders' => ($fundingDetails?->accountHolders ?? collect())->map(function ($holder) use ($holderDocuments, $requiredChecklist, $isCoordinator) {
                     // Anonymize holder name for Coordinator
                     $holderName = $holder->name;
                     if ($isCoordinator) {
@@ -3200,6 +3504,38 @@ class ProcessManagementController extends Controller
                         'email' => $isCoordinator ? 'anonymized@example.com' : $holder->email,
                         'phone' => $isCoordinator ? 'N/A' : $holder->phone_number,
                         'phone_number' => $isCoordinator ? 'N/A' : $holder->phone_number,
+                        'whatsapp_opt_in' => (bool) $holder->whatsapp_opt_in,
+                        // Evidence for that consent, so the card can say when it
+                        // was recorded and by whom instead of only that it is on.
+                        'whatsapp_opt_in_at' => $holder->whatsapp_opt_in_at
+                            ? \Carbon\Carbon::parse($holder->whatsapp_opt_in_at)->format('d-m-Y H:i')
+                            : null,
+                        'whatsapp_opt_in_by' => $holder->whatsapp_opt_in_by
+                            ? \App\Models\User::find($holder->whatsapp_opt_in_by)?->name
+                            : null,
+                        // WHERE the consent was given. Needed because _by is null
+                        // whenever the client consented himself, and "Registado a
+                        // {data}" with no author reads as "registado por ninguém".
+                        'whatsapp_opt_in_source' => $holder->whatsapp_opt_in_source,
+                        // Would the channel actually be able to write to this
+                        // number? Computed at render time and never stored: the
+                        // RGPD page lets the client rewrite his phone, so a usable
+                        // number can stop being one (and the other way round).
+                        // Without this, a holder who authorised WhatsApp with an
+                        // unusable number looks identical to one who is reachable.
+                        'whatsapp_phone_usable' => \App\Support\PhoneNumber::toE164($holder->phone_number) !== null,
+                        // What the two "Reenviar" buttons would ACTUALLY send.
+                        // Both fire email + WhatsApp, and until now the page said
+                        // neither before the click nor after it, so the gestor
+                        // could not tell whether the client got one message or
+                        // two. Computed by WhatsAppService from the same gates
+                        // the send uses — see deliveryPreviewFor().
+                        'rgpd_resend_delivery' => \App\Services\WhatsAppService::deliveryPreviewFor(
+                            'rgpd_consent_request', $holder
+                        ),
+                        'docs_resend_delivery' => \App\Services\WhatsAppService::deliveryPreviewFor(
+                            'funding_documents_request', $holder
+                        ),
                         'nif' => $isCoordinator ? 'N/A' : $holder->nif,
                         'birth_date' => $holder->birth_date,
                         'first_holder' => $holder->first_holder,
@@ -3592,8 +3928,13 @@ class ProcessManagementController extends Controller
                     ->orderByDesc('sent_at')
                     ->limit(200)
                     ->get();
-                $typeNames = \App\Models\EmailNotificationType::whereIn('key', $logs->pluck('email_type_key')->unique())
-                    ->pluck('name', 'key');
+                // LF-1133: as linhas de falha guardam o tipo que TENTARAM ser
+                // em context.attempted_type_key — resolve-se o nome desse.
+                $attemptedKeys = $logs->map(fn ($l) => $l->context['attempted_type_key'] ?? null)->filter();
+                $typeNames = \App\Models\EmailNotificationType::whereIn(
+                    'key',
+                    $logs->pluck('email_type_key')->merge($attemptedKeys)->unique()
+                )->pluck('name', 'key')->all();
                 // Alguns emails são registados diretamente (não via
                 // email_notification_types), logo não têm nome nessa tabela.
                 // Damos-lhes um rótulo legível; qualquer outra key desconhecida
@@ -3602,13 +3943,34 @@ class ProcessManagementController extends Controller
                     'documents_sent_to_bank' => 'Documentação enviada ao banco',
                     'client_report_sent'     => 'Relatório enviado ao cliente',
                     self::BANK_EMAIL_FAILED_TYPE => 'Envio ao banco falhou',
+                    \App\Models\ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE => 'Envio ao cliente falhou',
+                    // As chaves da LF-100230 continuam mapeadas: as linhas que
+                    // ela já escreveu ficam na tabela e, sem rótulo, passariam
+                    // a aparecer em snake_case humanizado. Envios NOVOS usam a
+                    // maquinaria da LF-1133 (CLIENT_EMAIL_FAILED_TYPE).
+                    self::PROCESS_NOTE_EMAIL_TYPE => 'Nota do processo enviada',
+                    self::PROCESS_NOTE_EMAIL_FAILED_TYPE => 'Nota do processo NÃO enviada',
                 ];
+                $nameFor = fn (string $key) => $typeNames[$key]
+                    ?? $fallbackNames[$key]
+                    ?? \Illuminate\Support\Str::headline($key);
                 return $logs->map(fn ($log) => [
                     'id'                => $log->id,
                     'type_key'          => $log->email_type_key,
-                    'type_name'         => $typeNames[$log->email_type_key]
-                        ?? $fallbackNames[$log->email_type_key]
-                        ?? \Illuminate\Support\Str::headline($log->email_type_key),
+                    // Um envio ao cliente que falhou lê-se pelo que devia ter
+                    // sido: «Envio ao cliente falhou — Pedido de Documentos».
+                    'type_name'         => $log->email_type_key === \App\Models\ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE
+                        ? 'Envio ao cliente falhou — ' . \App\Models\ProposalEmailLog::attemptedTypeName(
+                            (string) ($log->context['attempted_type_key'] ?? ''),
+                            $typeNames
+                        )
+                        : $nameFor($log->email_type_key),
+                    // Porque não saiu (mensagem do relay / endereço inválido)
+                    // e quantas vezes se tentou — só nas linhas de falha.
+                    'error'             => $log->context['error']
+                        ?? $log->context['failure_reason']
+                        ?? null,
+                    'attempts'          => (int) ($log->context['attempts'] ?? 0) ?: null,
                     'recipient_email'   => $log->recipient_email,
                     'recipient_name'    => $log->recipient_name,
                     'subject'           => $log->subject,
@@ -3631,10 +3993,165 @@ class ProcessManagementController extends Controller
                     // registo geral — sem isto a linha lia-se como mais um
                     // email enviado.
                     'failed'            => $log->email_type_key === self::BANK_EMAIL_FAILED_TYPE
+                        || $log->email_type_key === \App\Models\ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE
+                        || $log->email_type_key === self::PROCESS_NOTE_EMAIL_FAILED_TYPE
                         || (bool) ($log->context['failed'] ?? false),
                     'sent_at_formatted' => $log->sent_at?->format('d-m-Y H:i'),
                 ])->values()->all();
             })(),
+            // The two-way WhatsApp conversation of this process (LF-152 Phase 2):
+            // outbound sends (with delivery/read status reconciled from Meta's
+            // status webhooks) AND inbound client replies, oldest→newest so the
+            // panel reads as a chat thread. Capped at the latest 200 messages.
+            'whatsappLogs' => (function () use ($proposal, $isCoordinator) {
+                $messages = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
+                    ->orderByDesc('created_at')
+                    ->orderByDesc('id')
+                    ->limit(200)
+                    ->get()
+                    ->reverse();
+                $typeNames = \App\Models\EmailNotificationType::whereIn('key', $messages->pluck('type_key')->filter()->unique())
+                    ->pluck('name', 'key');
+
+                // Which titular each message belongs to. "Cliente" alone is not
+                // an answer on a two-holder process: both titulares can write to
+                // the same number, and the team reads the thread to decide what
+                // to do next. Saying who wrote it is also what makes the reply
+                // rules legible — only the 1st titular has a WhatsApp channel.
+                $holders = \App\Models\AccountHolder::whereIn(
+                    'id',
+                    $messages->pluck('account_holder_id')->filter()->unique()
+                )->get()->keyBy('id');
+                return $messages->map(fn ($m) => [
+                    'id'                => $m->id,
+                    'direction'         => $m->direction,
+                    'type_key'          => $m->type_key,
+                    'type_name'         => $m->type_key ? ($typeNames[$m->type_key] ?? $m->type_key) : null,
+                    // Same anonymisation the holder cards get a few hundred lines
+                    // above: the coordination roles see "N/A" instead of the
+                    // client's phone, email and NIF. This panel is the only place
+                    // on the page that would hand them the real number back, on a
+                    // page that has already decided they may not have it.
+                    'phone'             => $isCoordinator ? 'N/A' : $m->phone,
+                    // Outbound bodies are OUR snapshot of a template, and the
+                    // two templates both end in a tokenised URL — the RGPD
+                    // signing link and the documents upload link. Rendering the
+                    // body verbatim put those tokens on screen for every role
+                    // that can open a process, and the RGPD one is enough to
+                    // sign the consent in the client's name (the public form
+                    // does not verify the name, email, NIF or phone it is given
+                    // — it writes them onto the holder). Staff never need the
+                    // link: the page already has "Reenviar pedido".
+                    //
+                    // Inbound bodies are left exactly as they arrived. That is
+                    // what the client wrote, and editing it would falsify the
+                    // record of the conversation.
+                    'body'              => $m->direction === 'outbound'
+                        ? self::withoutLinks($m->body)
+                        : $m->body,
+                    'status'            => $m->status,
+                    'sent_at_formatted' => $m->created_at?->format('d-m-Y H:i'),
+                    // Null when the phone matched nobody on this process — an
+                    // unlabelled message is honest there, and the panel says so.
+                    'holder_label'      => ($h = $holders->get($m->account_holder_id))
+                        ? ($h->first_holder ? '1.º titular' : '2.º titular')
+                        : null,
+                    'holder_name'       => $isCoordinator ? null : $holders->get($m->account_holder_id)?->name,
+                ])->values()->all();
+            })(),
+            // Reply-box state for the WhatsApp panel: whether free text may be
+            // sent right now (Meta's 24h customer-service window anchored on the
+            // client's last inbound message) and, when it may not, why — so the
+            // UI can hint that only approved templates remain available.
+            'whatsappMeta' => (function () use ($proposal) {
+                $state = \App\Services\WhatsAppService::replyStateFor($proposal);
+
+                // The OTHER live processes reachable on the same number.
+                //
+                // A phone is not a process identifier: the same client back for
+                // a second credit, or a couple sharing a handset, puts one
+                // number on two open processes. An inbound message is attached
+                // to one of them — by the message the client quoted when there
+                // is one, by the newest live process otherwise — and until now
+                // nothing on the screen said a choice had been made. Answering
+                // about the wrong credit is a real way to lose a client's trust,
+                // and the person reading the thread is the one who can tell.
+                //
+                // Only once the 1st titular has actually written in. The warning
+                // is about WHICH process a client message belongs to; with no
+                // message there is nothing to attribute and nothing to answer,
+                // and a banner saying "confirm before replying" on a thread the
+                // client never opened is noise the team learns to ignore.
+                //
+                // Only the 1st titular's number: the WhatsApp channel is his
+                // (see WhatsAppService::lastReplyableInboundFor), so a 2nd
+                // titular sharing a phone with some other process says nothing
+                // about this conversation.
+                //
+                // Compared as E.164, the same way the webhook attributes an
+                // inbound message (WhatsAppWebhookController::matchHolderByPhone):
+                // "912 345 678" and "+351912345678" are one handset, and a
+                // warning that misses the case the webhook catches is the
+                // warning that is missing when it matters.
+                $others = [];
+                $firstHolderPhone = \App\Support\PhoneNumber::toE164(
+                    $proposal->proposalDetails?->accountHolders
+                        ?->firstWhere('first_holder', true)?->phone_number
+                );
+
+                if ($firstHolderPhone !== null && \App\Services\WhatsAppService::lastReplyableInboundFor($proposal)) {
+                    $otherIds = collect();
+                    \App\Models\AccountHolder::with('fundingProposal')
+                        ->whereNotNull('phone_number')
+                        ->where('phone_number', '!=', '')
+                        ->chunk(500, function ($holders) use (&$otherIds, $firstHolderPhone) {
+                            foreach ($holders as $holder) {
+                                if (\App\Support\PhoneNumber::toE164($holder->phone_number) === $firstHolderPhone) {
+                                    $otherIds->push($holder->fundingProposal?->proposal_id);
+                                }
+                            }
+                        });
+                    $otherIds = $otherIds->filter()
+                        ->unique()
+                        ->reject(fn ($id) => (int) $id === (int) $proposal->id)
+                        ->values();
+
+                    $others = $otherIds->isEmpty() ? [] : \App\Models\Proposal::whereIn('id', $otherIds)
+                        ->where('business_sector_id', 2)
+                        ->get(['id', 'number', 'stage'])
+                        // array_key_exists, not ??: a terminal stage maps to NULL.
+                        ->filter(fn ($p) => ! array_key_exists($p->stage, \App\Models\Proposal::STAGE_TO_PENDING_SIDE)
+                            || \App\Models\Proposal::STAGE_TO_PENDING_SIDE[$p->stage] !== null)
+                        ->map(fn ($p) => [
+                            'id'     => $p->id,
+                            'number' => $p->number ? ('N° GC ' . $p->number) : ('#' . $p->id),
+                            'stage'  => $p->stage,
+                        ])->values()->all();
+                }
+
+                return [
+                    'reply_state'                 => $state['state'],
+                    'window_expires_at_formatted' => $state['window_expires_at']?->format('d-m-Y H:i'),
+                    'other_processes_same_phone'  => $others,
+                ];
+            })(),
+            // LF-1133: emails ao CLIENTE ainda por entregar — falhas que nenhum
+            // envio posterior do mesmo tipo para o mesmo endereço resolveu. É o
+            // que alimenta o aviso vermelho no topo do processo, o equivalente
+            // do lado do cliente ao chip «bank_email_failed» (LF-1118).
+            'clientEmailFailures' => \App\Models\ProposalEmailLog::pendingFor($proposal)
+                ->map(fn ($log) => [
+                    'id'                => $log->id,
+                    'type_key'          => $log->context['attempted_type_key'] ?? null,
+                    'type_name'         => \App\Models\ProposalEmailLog::attemptedTypeName(
+                        (string) ($log->context['attempted_type_key'] ?? '')
+                    ),
+                    'recipient_email'   => $log->recipient_email,
+                    'recipient_name'    => $log->recipient_name,
+                    'error'             => $log->context['error'] ?? null,
+                    'attempts'          => (int) ($log->context['attempts'] ?? 1),
+                    'sent_at_formatted' => $log->sent_at?->format('d-m-Y H:i'),
+                ])->values()->all(),
             // Grouped by scenario ("multiopções") — shared with the public
             // bank-choice page via SimulationMapService so both render the
             // exact same data.
@@ -3937,7 +4454,14 @@ class ProcessManagementController extends Controller
                     ->map(fn ($bc) => \App\Support\BankManagerPrecedence::merge($bc, $pm[$bc->bank_name] ?? null))
                     ->values();
             })(),
+            // LF-100232 — each bank's DPA parts, shown under its DPA cell.
+            'dpaCompositions' => (object) \App\Services\CreditSimulatorSettings::dpaCompositionsByBank(),
             'bankFines' => \App\Models\BankFine::where('proposal_id', $proposal->id)
+                // Uma FINE expurgada (LF-100183) já não tem ficheiro nem nome:
+                // listá-la seria uma linha "Removido" com um link para bytes
+                // que já não existem. A linha fica na base de dados para a
+                // auditoria, fora da lista de trabalho.
+                ->whereNull('purged_at')
                 ->orderBy('created_at')
                 ->get(['id', 'bank_contact_id', 'bank_name', 'scenario_type', 'original_name', 'path', 'created_at'])
                 ->map(fn ($f) => [
@@ -4121,6 +4645,63 @@ class ProcessManagementController extends Controller
     /**
      * Update proposal stage (drag-and-drop)
      */
+    /**
+     * The two client-facing stage messages on WhatsApp: "crédito aprovado" and
+     * "escriturado" (LF-152).
+     *
+     * Both guards mirror the email blocks above them exactly — fire only on the
+     * transition INTO the stage, never on a re-save of a process already there.
+     * They carry the same known limitation the email comments already record: a
+     * process that goes back a stage and forward again messages the client twice,
+     * because nothing persists "already told". Fixing that is one column applied
+     * to all three client stage messages at once, not to this one.
+     *
+     * The number is written the way the rest of the platform writes it —
+     * "N° GC 5002" — and not as the bare column value. What is stored is just
+     * "5002"; every screen, PDF and page title puts the prefix in front. A
+     * client who reads "o crédito do processo 5002" has to work out what that
+     * is, when the page he was sent to says "N° GC 5002" at the top.
+     *
+     * The `?: $id` inside is belt-and-braces, not a case we have seen:
+     * Proposal::saving() numbers every credit process, so the column is
+     * effectively never empty. It stays because the failure mode if that ever
+     * changes is silent — WhatsAppService refuses a template with an empty
+     * variable and only logs — and one expression is cheaper than that silence.
+     */
+    private function sendClientStageWhatsApp(
+        Proposal $proposal,
+        $firstHolder,
+        ?string $oldStage,
+        ?string $newStage
+    ): void {
+        if (! $firstHolder) {
+            return;
+        }
+
+        $clientName = $firstHolder->name;
+        $processNumber = 'N° GC ' . ($proposal->number ?: $proposal->id);
+
+        if ($newStage === 'Crédito Aprovado' && $oldStage !== 'Crédito Aprovado') {
+            \App\Services\WhatsAppService::sendToHolder(
+                $firstHolder,
+                $proposal,
+                'funding_approved_client',
+                [$clientName, $processNumber],
+                "Olá {$clientName}, boas notícias: o crédito do processo {$processNumber} foi aprovado pelo banco. A equipa de crédito do Grupo L&F entra em contacto para os próximos passos.",
+            );
+        }
+
+        if ($newStage === 'Escriturado' && $oldStage !== 'Escriturado') {
+            \App\Services\WhatsAppService::sendToHolder(
+                $firstHolder,
+                $proposal,
+                'funding_deeded_client',
+                [$clientName, $processNumber],
+                "Olá {$clientName}, o processo {$processNumber} foi escriturado com sucesso. Obrigado pela confiança no Grupo L&F.",
+            );
+        }
+    }
+
     public function updateStage(Request $request, $id)
     {
         $this->checkAccess();
@@ -4231,7 +4812,9 @@ class ProcessManagementController extends Controller
                     'cancel_reason'   => $cancelReason,
                 ];
                 \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal);
-                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                // LF-1133: o endereço segue tal como está — um email inválido
+                // é o serviço que o regista como falha visível no processo.
+                if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_cancelled_client', $cancelData, $proposal, $firstHolder->email);
                 }
             }
@@ -4255,7 +4838,9 @@ class ProcessManagementController extends Controller
                     'new_stage'       => $newStage,
                     'client_name'     => $clientName,
                 ];
-                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                // LF-1133: o endereço segue tal como está — um email inválido
+                // é o serviço que o regista como falha visível no processo.
+                if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_approved_client', $approvedData, $proposal, $firstHolder->email);
                 }
             }
@@ -4272,22 +4857,40 @@ class ProcessManagementController extends Controller
                     'client_name'     => $clientName,
                 ];
                 \App\Services\EmailNotificationService::send('funding_deeded', $deededData, $proposal);
-                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                // LF-1133: o endereço segue tal como está — um email inválido
+                // é o serviço que o regista como falha visível no processo.
+                if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_deeded_client', $deededData, $proposal, $firstHolder->email);
                 }
             }
+
+            // The two client-facing stage messages on WhatsApp (LF-152). One
+            // call, because this whole block is duplicated verbatim between
+            // updateStage and updateStageFromDetail — adding six lines twice per
+            // type would have doubled a duplication that already exists.
+            $this->sendClientStageWhatsApp($proposal, $firstHolder, $oldStage, $newStage);
         } catch (\Exception $e) {
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
         }
 
+        // LF-1133: a etapa mudou, mas se o email ao cliente que essa mudança
+        // dispara (aprovado / escriturado / cancelado) não saiu, quem gravou
+        // tem de o saber agora — não só no histórico.
+        $clientEmailWarning = \App\Models\ProposalEmailLog::failureWarning(
+            \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+        );
+
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
-            return redirect()->back();
+            return $clientEmailWarning
+                ? redirect()->back()->with('warning', $clientEmailWarning)
+                : redirect()->back();
         }
 
         // Otherwise return JSON (for API calls)
         return response()->json([
             'success' => true,
+            'warning' => $clientEmailWarning,
             'message' => 'Stage updated successfully',
             'number' => $proposal->number,
         ]);
@@ -4407,7 +5010,9 @@ class ProcessManagementController extends Controller
                     'cancel_reason'   => $cancelReason,
                 ];
                 \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal);
-                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                // LF-1133: o endereço segue tal como está — um email inválido
+                // é o serviço que o regista como falha visível no processo.
+                if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_cancelled_client', $cancelData, $proposal, $firstHolder->email);
                 }
             }
@@ -4431,7 +5036,9 @@ class ProcessManagementController extends Controller
                     'new_stage'       => $newStage,
                     'client_name'     => $clientName,
                 ];
-                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                // LF-1133: o endereço segue tal como está — um email inválido
+                // é o serviço que o regista como falha visível no processo.
+                if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_approved_client', $approvedData, $proposal, $firstHolder->email);
                 }
             }
@@ -4448,12 +5055,31 @@ class ProcessManagementController extends Controller
                     'client_name'     => $clientName,
                 ];
                 \App\Services\EmailNotificationService::send('funding_deeded', $deededData, $proposal);
-                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                // LF-1133: o endereço segue tal como está — um email inválido
+                // é o serviço que o regista como falha visível no processo.
+                if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_deeded_client', $deededData, $proposal, $firstHolder->email);
                 }
             }
+
+            // The two client-facing stage messages on WhatsApp (LF-152). One
+            // call, because this whole block is duplicated verbatim between
+            // updateStage and updateStageFromDetail — adding six lines twice per
+            // type would have doubled a duplication that already exists.
+            $this->sendClientStageWhatsApp($proposal, $firstHolder, $oldStage, $newStage);
         } catch (\Exception $e) {
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
+        }
+
+        // LF-1133: a etapa mudou, mas se o email ao cliente que essa mudança
+        // dispara (aprovado / escriturado / cancelado) não saiu, quem gravou
+        // tem de o saber agora — não só no histórico. 'warning' e não 'error':
+        // a gravação aconteceu; foi a notificação que falhou.
+        $clientEmailWarning = \App\Models\ProposalEmailLog::failureWarning(
+            \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+        );
+        if ($clientEmailWarning) {
+            return redirect()->back()->with('warning', $clientEmailWarning);
         }
 
         return redirect()->back()->with('success', 'Stage updated successfully');
@@ -4471,6 +5097,15 @@ class ProcessManagementController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255',
             'phone' => 'required|string|max:50',
+            // RGPD opt-in for the WhatsApp channel (LF-152). Optional — omitted
+            // requests leave the stored value untouched.
+            //
+            // 'boolean' and NOT 'nullable|boolean': under nullable, a request
+            // carrying an explicit null passed validation, satisfied the
+            // array_key_exists check below and was cast to false, silently
+            // WITHDRAWING a consent. Absent still means "leave alone"; present
+            // now has to say true or false.
+            'whatsapp_opt_in' => 'sometimes|boolean',
             // Nullable, NOT required, and deliberately so: the column was made
             // nullable by 2025_12_03_221256 and holders created before the field
             // was collected still have it empty. Requiring it here would block
@@ -4517,6 +5152,25 @@ class ProcessManagementController extends Controller
                 $accountHolders[$holderIndex]['email'] = $validated['email'];
                 $accountHolders[$holderIndex]['phone'] = $validated['phone'];
                 $accountHolders[$holderIndex]['phone_number'] = $validated['phone'];
+                if (array_key_exists('whatsapp_opt_in', $validated)) {
+                    $optIn = (bool) $validated['whatsapp_opt_in'];
+                    $accountHolders[$holderIndex]['whatsapp_opt_in'] = $optIn;
+                    // Mirror the evidence too, so a trainee's card reads the same
+                    // sentence a real gestor's does instead of falling into the
+                    // "sem registo" branch meant for pre-2026-09 rows. Stores the
+                    // NAME, not an id: the mock read path has no User lookup.
+                    // Same transition rule as the model — stamp on the way in,
+                    // clear on the way out.
+                    if ($optIn && empty($accountHolders[$holderIndex]['whatsapp_opt_in_at'])) {
+                        $accountHolders[$holderIndex]['whatsapp_opt_in_at'] = now()->format('d-m-Y H:i');
+                        $accountHolders[$holderIndex]['whatsapp_opt_in_by'] = Auth::user()?->name;
+                        $accountHolders[$holderIndex]['whatsapp_opt_in_source'] = \App\Models\AccountHolder::WHATSAPP_SOURCE_STAFF;
+                    } elseif (!$optIn) {
+                        $accountHolders[$holderIndex]['whatsapp_opt_in_at'] = null;
+                        $accountHolders[$holderIndex]['whatsapp_opt_in_by'] = null;
+                        $accountHolders[$holderIndex]['whatsapp_opt_in_source'] = null;
+                    }
+                }
                 $accountHolders[$holderIndex]['birth_date'] = $birthDate;
 
                 $mockProcess['proposal_details']['account_holders'] = $accountHolders;
@@ -4540,11 +5194,37 @@ class ProcessManagementController extends Controller
 
         $proposal->loadProposalDetails();
 
-        $holder = $proposal->proposalDetails->accountHolders()->findOrFail($holderId);
+        // LF-100125: no funding_proposals row → there is no titular to update.
+        // 404, same as an unknown holder id — not a 500 on a null dereference.
+        $details = $proposal->proposalDetails;
+        if (!$details instanceof FundingProposal) {
+            abort(404);
+        }
+
+        $holder = $details->accountHolders()->findOrFail($holderId);
         $oldEmail = $holder->email;
         $holder->name = $validated['name'];
         $holder->email = $validated['email'];
         $holder->phone_number = $validated['phone'];
+        if (array_key_exists('whatsapp_opt_in', $validated)) {
+            // The transition rule (stamp only on false→true, leave a standing
+            // consent alone, clear the whole evidence set on withdrawal) lives on
+            // the model, because this is one of THREE places that record this
+            // consent — the public financing form and the RGPD signing page are
+            // the others, and writing the rule out three times is how the "an
+            // unrelated re-save moved the Art. 7 date" bug gets back in.
+            //
+            // The staff label, not the client's first-person sentence: storing
+            // the latter here would claim the client read something he was never
+            // shown. whatsapp_opt_in_source is what tells the two apart later.
+            $holder->recordWhatsAppOptIn(
+                (bool) $validated['whatsapp_opt_in'],
+                \App\Models\AccountHolder::WHATSAPP_SOURCE_STAFF,
+                \App\Models\AccountHolder::WHATSAPP_CONSENT_TEXT_STAFF,
+                Auth::id(),
+                $request->ip(),
+            );
+        }
         $holder->birth_date = $birthDate;
         $holder->save();
 
@@ -4563,6 +5243,38 @@ class ProcessManagementController extends Controller
 
         return redirect()->back()->with('success', 'Account holder updated successfully');
     }
+
+    /**
+     * How long an identical free-text WhatsApp to the same process is treated as
+     * a repeat of the one already sent (L-12). Long enough to swallow a double
+     * click or a retried request, short enough that a deliberate "sim" typed
+     * twice a minute apart still goes out twice.
+     *
+     * Since LF-152 the only sender is a process note addressed to the client
+     * with the WhatsApp channel ticked — see addProcessNote().
+     */
+    private const WHATSAPP_REPLY_DEDUPE_SECONDS = 60;
+
+    /**
+     * Strip URLs out of a WhatsApp body before it is rendered in the backoffice.
+     *
+     * Used only on OUTBOUND rows, whose body is our own snapshot of a Meta
+     * template. Both templates end in a capability URL — the RGPD signing token
+     * and the documents upload token — and neither is something a member of
+     * staff needs in order to read the conversation.
+     *
+     * Replaced rather than truncated so the line still reads as the sentence
+     * that was sent, which is the whole point of showing the body at all.
+     */
+    private static function withoutLinks(?string $body): ?string
+    {
+        if ($body === null || $body === '') {
+            return $body;
+        }
+
+        return preg_replace('~https?://\S+~i', '[ligação]', $body);
+    }
+
 
     /**
      * Whether the current user may add a 2.º titular to a running process
@@ -4654,7 +5366,7 @@ class ProcessManagementController extends Controller
         $result = \App\Services\SecondHolderService::remove($proposal, $holder, Auth::user());
 
         $message = 'Titular ' . $result['holder_name'] . ' removido do processo,'
-            . ' juntamente com os documentos e o consentimento RGPD dele.';
+            . ' juntamente com os documentos, o consentimento RGPD e as mensagens de WhatsApp dele.';
 
         if ($result['restored_to']) {
             $message .= ' O processo voltou a «' . $result['restored_to'] . '».';
@@ -5046,7 +5758,10 @@ class ProcessManagementController extends Controller
             // Legacy value "ambos" is still accepted (= consultor + cliente).
             'assigned_to' => 'nullable|string|max:64',
             'delivery_channels' => 'nullable|array',
-            'delivery_channels.*' => 'in:email,site',
+            // "whatsapp" only reaches the CLIENT, and only inside Meta's 24h
+            // reply window — both enforced below, not here, because a note must
+            // still be SAVED when the channel cannot carry it.
+            'delivery_channels.*' => 'in:email,site,whatsapp',
         ]);
 
         // Normalise + whitelist the recipient tokens; drop anything unknown.
@@ -5111,7 +5826,31 @@ class ProcessManagementController extends Controller
         $authorRole = Auth::user()?->getRoleNames()->first();
         $authorIsConsultant = $authorRole === 'Consultant';
         $noteEmailsEnabled = \App\Services\EmailNotificationService::isEnabled('process_note_added');
-        if ($noteEmailsEnabled && in_array('email', $channels, true) && !empty($targets)) {
+        // LF-100230: um envio que não sai tem de se ver. Estes dois acumuladores
+        // são a diferença entre "a nota foi para o cliente" e "a nota ficou no
+        // processo": alimentam o aviso devolvido a quem escreveu e as linhas de
+        // "Emails enviados" (incluindo as que falharam). Antes o email podia não
+        // sair por qualquer razão — tipo desligado nas Definições de Email,
+        // titular sem email, erro do servidor de mail — e o único sinal era um
+        // Log::warning que ninguém lê: a equipa via "Nota adicionada" e ficava a
+        // pensar que o cliente tinha sido contactado.
+        $emailProblems = [];
+        $emailWentOut = false;
+        $emailRequested = in_array('email', $channels, true) && !empty($targets);
+        $targetLabels = [
+            'consultor' => $authorIsConsultant ? 'Gestor(a) de Crédito' : 'Consultor responsável',
+            'cliente'   => 'Cliente',
+            'parceiro'  => 'Parceiro(a) de Negócio',
+        ];
+        if ($emailRequested && !$noteEmailsEnabled) {
+            foreach ($targets as $target) {
+                $emailProblems[] = [
+                    'target' => $targetLabels[$target] ?? $target,
+                    'reason' => 'o tipo "Nova nota em processo de financiamento" está desligado em Admin → Definições de Email',
+                ];
+            }
+        }
+        if ($noteEmailsEnabled && $emailRequested) {
             try {
                 // proposalDetails carrega-se via método próprio (não é uma relação
                 // eager-loadable normal — loadMissing('proposalDetails...') rebenta).
@@ -5153,6 +5892,13 @@ class ProcessManagementController extends Controller
                         : ($proposal->assignee ?? $proposal->creator);
                     if ($internal && filter_var($internal->email, FILTER_VALIDATE_EMAIL)) {
                         $recipients[] = ['email' => $internal->email, 'name' => $internal->name];
+                    } else {
+                        $emailProblems[] = [
+                            'target' => $targetLabels['consultor'],
+                            'reason' => $authorIsConsultant
+                                ? 'o processo não tem Gestor(a) de Crédito com email válido'
+                                : 'o processo não tem consultor responsável com email válido',
+                        ];
                     }
                 }
                 if (in_array('cliente', $targets, true)) {
@@ -5163,28 +5909,219 @@ class ProcessManagementController extends Controller
                         // GC atribuída no rodapé (LF-100134); internos/parceiro
                         // mantêm os contactos genéricos da empresa.
                         $recipients[] = ['email' => $holder->email, 'name' => $holder->name, 'is_client' => true];
+                    } else {
+                        // O cliente é o único destinatário cuja falha alimenta o
+                        // aviso persistente no topo do processo e se resolve
+                        // sozinha quando o email corrigido sai (LF-1133) — por
+                        // isso não passa por $emailProblems, que serve os
+                        // destinatários sem essa maquinaria.
+                        //
+                        // Cobre também o processo SEM titulares ($holder null),
+                        // que a LF-1133 deixava passar em branco.
+                        \App\Models\ProposalEmailLog::recordClientFailure(
+                            $proposal,
+                            self::PROCESS_NOTE_EMAIL_TYPE,
+                            $holder?->email,
+                            $holder?->name,
+                            \App\Models\ProposalEmailLog::invalidAddressReason($holder?->email)
+                        );
                     }
                 }
                 if (in_array('parceiro', $targets, true)) {
                     $partner = $proposal->businessPartner;
                     if ($partner && filter_var($partner->email, FILTER_VALIDATE_EMAIL)) {
                         $recipients[] = ['email' => $partner->email, 'name' => $partner->name];
+                    } else {
+                        $emailProblems[] = [
+                            'target' => $targetLabels['parceiro'],
+                            'reason' => 'o Parceiro(a) de Negócio do processo não tem email válido',
+                        ];
                     }
                 }
 
                 $clientFooterContact = $proposal->footerContact();
+                $subject = "Nova nota no seu processo de crédito {$processNumber}";
+                // Um destinatário de cada vez: a falha de um não pode calar os
+                // outros — com o try a envolver o ciclo inteiro, um endereço
+                // recusado cancelava os envios seguintes (a nota ao cliente
+                // morria por causa da cópia interna, e vice-versa).
+                //
+                // A falha do CLIENTE passa pela maquinaria da LF-1133 (aviso
+                // persistente no processo, resolução automática quando o email
+                // corrigido sai, toast); a do consultor e a do parceiro ficam
+                // no registo (LF-100230), que de outro modo não mostrava nada
+                // quando uma nota ao parceiro não saía.
                 foreach ($recipients as $r) {
-                    \Illuminate\Support\Facades\Mail::to($r['email'])->send(new \App\Mail\ProcessNoteAlertMail(
-                        noteText: $processNote->note,
-                        processNumber: $processNumber,
-                        recipientName: $r['name'],
-                        authorLabel: $authorLabel,
-                        authorPreposition: $authorPreposition,
-                        footerContact: !empty($r['is_client']) ? $clientFooterContact : null,
-                    ));
+                    $isClient = !empty($r['is_client']);
+                    try {
+                        \Illuminate\Support\Facades\Mail::to($r['email'])->send(new \App\Mail\ProcessNoteAlertMail(
+                            noteText: $processNote->note,
+                            processNumber: $processNumber,
+                            recipientName: $r['name'],
+                            authorLabel: $authorLabel,
+                            authorPreposition: $authorPreposition,
+                            footerContact: $isClient ? $clientFooterContact : null,
+                        ));
+                        $emailWentOut = true;
+
+                        // O alerta de nota é um Mailable directo: não passa pelo
+                        // listener NotificationSent que alimenta "Emails
+                        // enviados". Sem esta linha o email que SAIU não deixava
+                        // rasto — e, pior, nunca resolvia uma falha anterior,
+                        // porque pendingFor() procura um sucesso com a mesma
+                        // chave e o mesmo endereço.
+                        $this->logProcessNoteEmail(
+                            $proposal,
+                            $processNote,
+                            $r['email'],
+                            $r['name'] ?? null,
+                            $subject,
+                            null
+                        );
+                    } catch (\Throwable $e) {
+                        if ($isClient) {
+                            \App\Models\ProposalEmailLog::recordClientFailure(
+                                $proposal,
+                                self::PROCESS_NOTE_EMAIL_TYPE,
+                                $r['email'],
+                                $r['name'] ?? null,
+                                $e->getMessage(),
+                                $subject
+                            );
+                        } else {
+                            $this->logProcessNoteEmail(
+                                $proposal,
+                                $processNote,
+                                $r['email'],
+                                $r['name'] ?? null,
+                                $subject,
+                                'o servidor de email recusou a mensagem'
+                            );
+                            $emailProblems[] = [
+                                'target' => $r['name'] ?: $r['email'],
+                                'reason' => 'o servidor de email recusou a mensagem',
+                                // Já registado aqui — a varredura no fim não
+                                // pode escrever uma segunda linha.
+                                'logged' => true,
+                            ];
+                        }
+                        Log::warning('Failed to send process note email alert', [
+                            'proposal_id' => $proposal->id,
+                            'recipient'   => $r['email'],
+                            'error'       => $e->getMessage(),
+                        ]);
+                    }
                 }
             } catch (\Throwable $e) {
+                $emailProblems[] = ['target' => 'Destinatários da nota', 'reason' => 'erro inesperado ao preparar o envio'];
                 Log::warning('Failed to send process note email alert: ' . $e->getMessage());
+            }
+        }
+
+        // Cada destinatário que NÃO recebeu deixa a sua própria linha vermelha em
+        // "Emails enviados". O aviso no ecrã desaparece assim que a página muda;
+        // o registo é o que fica, e é ali que a equipa vai perguntar "o cliente
+        // foi contactado?". Sem esta linha o painel mostrava só as cópias
+        // internas geridas e lia-se como se o envio ao cliente tivesse falhado
+        // em silêncio — que era exactamente o que acontecia.
+        foreach ($emailProblems as $problem) {
+            if (!empty($problem['logged'])) {
+                continue;
+            }
+            $this->logProcessNoteEmail(
+                $proposal,
+                $processNote,
+                null,
+                $problem['target'],
+                'Nova nota no seu processo de crédito ' . ($proposal->number ?: ('GC ' . $proposal->id)),
+                $problem['reason']
+            );
+        }
+
+        // ------------------------------------------------------------------
+        // Terceira via: WhatsApp ao cliente (LF-152).
+        //
+        // Esta é a ÚNICA rota de texto livre para o cliente. Vive aqui, e não
+        // num compositor próprio no painel da conversa, porque escrever ao
+        // cliente é escrever ao cliente: o destinatário e a via escolhem-se no
+        // mesmo sítio em que já se escolhem para o email.
+        //
+        // Só se aplica ao token "cliente": não há canal de WhatsApp para o
+        // consultor nem para o Parceiro(a) de Negócio. Uma nota dirigida a
+        // vários destinatários leva a cópia de WhatsApp só ao cliente.
+        $whatsappRequested = in_array('whatsapp', $channels, true)
+            && in_array('cliente', $targets, true);
+        $whatsappProblem = null;
+        $whatsappWentOut = false;
+
+        if ($whatsappRequested) {
+            try {
+                // O mesmo estado que o painel da conversa mostra — uma só fonte
+                // de verdade para "posso escrever ao cliente agora?".
+                $state = \App\Services\WhatsAppService::replyStateFor($proposal);
+
+                if ($state['state'] !== 'ok') {
+                    // A interface desactiva a opção nestes estados, por isso
+                    // chegar aqui é uma corrida: a janela fechou entre carregar
+                    // a página e guardar a nota. O texto explica o que mudou.
+                    $whatsappProblem = match ($state['state']) {
+                        'disabled'        => 'o envio por WhatsApp está desligado nas Definições de Email',
+                        'not_configured'  => 'faltam as credenciais Meta da integração',
+                        'no_conversation' => 'o cliente ainda não escreveu neste processo, e a Meta só permite texto livre nas 24 horas seguintes a uma mensagem dele',
+                        'window_closed'   => 'a janela de 24 horas fechou e só reabre quando o cliente voltar a escrever',
+                        'no_opt_in'       => 'o cliente não autorizou o contacto por WhatsApp',
+                        'phone_mismatch'  => 'o número que iniciou a conversa já não corresponde ao telefone do titular',
+                        default           => 'o canal não está disponível neste momento',
+                    };
+                } else {
+                    $lastInbound = \App\Services\WhatsAppService::lastInboundFor($proposal);
+                    $waHolder = \App\Models\AccountHolder::find($lastInbound->account_holder_id);
+                    $replyPhone = \App\Services\WhatsAppService::replyPhoneFor($waHolder);
+
+                    if ($replyPhone === null) {
+                        $whatsappProblem = 'o titular não tem um telefone utilizável no processo';
+                    } else {
+                        // Idempotência: o mesmo texto, para o mesmo processo,
+                        // dentro da janela de dedupe conta como UM envio. Uma
+                        // submissão repetida (duplo clique, POST reenviado)
+                        // punha duas mensagens iguais no telemóvel do cliente —
+                        // o envio é um efeito no mundo real, por isso o guarda
+                        // fica no servidor e não no estado do botão.
+                        $duplicate = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
+                            ->where('direction', 'outbound')
+                            ->where('type_key', \App\Services\WhatsAppService::MANUAL_REPLY_TYPE)
+                            ->where('body', $processNote->note)
+                            ->where('created_at', '>=', now()->subSeconds(self::WHATSAPP_REPLY_DEDUPE_SECONDS))
+                            ->exists();
+
+                        if ($duplicate) {
+                            $whatsappWentOut = true;
+                        } else {
+                            $sent = \App\Services\WhatsAppService::sendText(
+                                (bool) $waHolder?->whatsapp_opt_in,
+                                $replyPhone,
+                                $processNote->note,
+                                $proposal,
+                                $waHolder?->id,
+                                Auth::id(),
+                            );
+
+                            if (!$sent) {
+                                $whatsappProblem = 'o canal recusou o envio — verifica o consentimento e a configuração';
+                            } elseif ($sent->status === 'failed') {
+                                $whatsappProblem = 'a Meta recusou a mensagem (ver o registo na conversa do processo)';
+                            } else {
+                                $whatsappWentOut = true;
+                            }
+                        }
+                    }
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Failed to deliver a process note over WhatsApp: ' . $e->getMessage(), [
+                    'proposal_id' => $proposal->id,
+                    'note_id'     => $processNote->id,
+                ]);
+                $whatsappProblem = 'erro inesperado ao enviar por WhatsApp';
             }
         }
 
@@ -5224,14 +6161,47 @@ class ProcessManagementController extends Controller
             }
         }
 
+        // Quem escolheu o canal "Email" tem de saber se o email saiu. A nota é
+        // sempre guardada (por isso não é um erro de validação), mas um "Nota
+        // adicionada" seco depois de um envio que não aconteceu leva a equipa a
+        // dar o destinatário por contactado.
+        //
+        // Duas origens, um aviso só: as falhas do CLIENTE vêm do colector da
+        // LF-1133 (as mesmas que alimentam o aviso persistente no processo) e
+        // as dos restantes destinatários de $emailProblems (LF-100230).
+        $warningParts = array_filter([
+            \App\Models\ProposalEmailLog::failureWarning(
+                \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+            ),
+        ]);
+
+        if ($emailRequested && !empty($emailProblems)) {
+            $warningParts[] = ($emailWentOut
+                ? 'A nota foi guardada e o email seguiu para uns destinatários mas não para outros: '
+                : 'A nota foi guardada, mas o email NÃO foi enviado: ')
+                . implode('; ', $this->describeNoteEmailProblems($emailProblems)) . '.';
+        }
+
+        // O WhatsApp tem frase própria: dizer "o email NÃO foi enviado" quando o
+        // que falhou foi o WhatsApp mandaria a equipa corrigir o endereço errado.
+        if ($whatsappProblem !== null) {
+            $warningParts[] = 'A nota foi guardada, mas não seguiu por WhatsApp: ' . $whatsappProblem . '.';
+        }
+
+        $emailWarning = $warningParts ? implode(' ', $warningParts) : null;
+
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
-            return redirect()->back();
+            return $emailWarning
+                ? redirect()->back()->with('warning', $emailWarning)
+                : redirect()->back();
         }
 
         // Otherwise return JSON (for API calls)
         return response()->json([
             'success' => true,
+            'warning' => $emailWarning,
+            'whatsapp_sent' => $whatsappWentOut,
             'message' => 'Process note added successfully',
             'note' => [
                 'id' => $processNote->id,
@@ -5243,6 +6213,79 @@ class ProcessManagementController extends Controller
                 'created_at' => $processNote->created_at,
             ],
         ]);
+    }
+
+    /**
+     * "Cliente (o 1.º titular não tem email preenchido)" — um problema por
+     * destinatário, para o aviso dizer A QUEM não chegou e não só que algo
+     * correu mal. Com dois destinatários escolhidos, saber qual deles ficou
+     * por contactar é a diferença entre repetir o envio e telefonar.
+     *
+     * @param  list<array{target: string, reason: string}>  $problems
+     * @return list<string>
+     */
+    private function describeNoteEmailProblems(array $problems): array
+    {
+        if (empty($problems)) {
+            return ['não foi possível apurar um destinatário'];
+        }
+
+        return array_values(array_unique(array_map(
+            fn (array $p) => $p['target'] . ' (' . $p['reason'] . ')',
+            $problems
+        )));
+    }
+
+    /**
+     * Uma linha em "Emails enviados" por cada alerta de nota do processo.
+     *
+     * O alerta é um Mailable directo (Mail::to()->send()), não uma
+     * BaseNotification, por isso o listener LogProposalEmail — que escreve o
+     * registo para todo o resto do processo — nunca o vê. Sem esta escrita
+     * explícita o painel mostrava apenas as cópias internas geridas, e um email
+     * ao cliente ficava sem qualquer prova de ter saído.
+     *
+     * Best effort: o registo nunca pode quebrar o envio que o originou.
+     */
+    private function logProcessNoteEmail(
+        Proposal $proposal,
+        \App\Models\ProcessNote $processNote,
+        ?string $email,
+        ?string $name,
+        string $subject,
+        ?string $failureReason = null
+    ): void {
+        try {
+            \App\Models\ProposalEmailLog::create([
+                'proposal_id'     => $proposal->id,
+                // Chave distinta para o que não saiu, como já se faz com os
+                // bancos (BANK_EMAIL_FAILED_TYPE): uma tentativa falhada não
+                // pode ler-se como mais um email enviado.
+                'email_type_key'  => $failureReason
+                    ? self::PROCESS_NOTE_EMAIL_FAILED_TYPE
+                    : self::PROCESS_NOTE_EMAIL_TYPE,
+                // Sem endereço válido não há "Para: alguém" — fica o destinatário
+                // que a nota pretendia ("Cliente", "Parceiro(a) de Negócio"), que
+                // é a informação que interessa a quem lê o registo.
+                'recipient_email' => $email ?: '—',
+                'recipient_name'  => $name,
+                'subject'         => $subject,
+                'context'         => [
+                    'body_preview'   => mb_substr($processNote->note, 0, 200),
+                    'is_manual'      => true,
+                    'failed'         => $failureReason !== null,
+                    // `error` é o nome que a LF-1133 usa em todo o lado
+                    // (ProposalEmailLog, o painel, o aviso) — um campo só.
+                    'error'          => $failureReason,
+                ],
+                'sent_at'         => now(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to write process note email log', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
     }
 
     /**
@@ -5846,6 +6889,25 @@ class ProcessManagementController extends Controller
     public const BANK_EMAIL_FAILED_TYPE = 'bank_email_failed';
 
     /**
+     * Ledger key of the note alert sent from the process chat ("Notas sobre o
+     * processo"). Distinct from 'process_note_added' — that key belongs to the
+     * managed notification that goes to the credit team, while this one is the
+     * email the author explicitly addressed to the client, the consultant or
+     * the business partner. Keeping them apart is the whole point: the two rows
+     * answer different questions ("was the team told" vs "was the client told").
+     */
+    public const PROCESS_NOTE_EMAIL_TYPE = 'process_note_alert';
+
+    /**
+     * Ledger key of a note alert that did NOT reach its addressee — no valid
+     * address, the type switched off in Definições de Email, or the mail server
+     * refusing the message. Same reasoning as BANK_EMAIL_FAILED_TYPE: the panel
+     * is where the team asks "was the client told?", and an attempt that never
+     * left must not sit there looking like an email that did.
+     */
+    public const PROCESS_NOTE_EMAIL_FAILED_TYPE = 'process_note_alert_failed';
+
+    /**
      * Turn an SMTP sender rejection into something the Gestora can act on.
      *
      * The From of every bank email is the process's GC (decision 18/08, kept
@@ -5953,21 +7015,38 @@ class ProcessManagementController extends Controller
     }
 
     /**
-     * The first line of an email, for the process's email history.
+     * The text of an email, for the process's email history.
      *
      * Every row used to read "email enviado ao BPI" and nothing else, which
      * made a week of reminders and custom messages indistinguishable — both for
      * the GC scrolling the box and for the Mida reading the ledger to know what
      * has already been said to whom (LF-1085).
+     *
+     * It started as the first 160 characters on one line. That was enough to
+     * tell rows apart and not enough to read back what was said (LF-100174):
+     * a normal email to a bank runs to a few hundred characters and a couple
+     * of paragraphs. The limit is now 1000 and the paragraph breaks survive —
+     * horizontal whitespace still collapses, and a run of blank lines becomes
+     * one. Rows written before this keep their 160 characters.
+     *
+     * The body is PLAIN TEXT — what the GC typed in the box, sent to the bank
+     * escaped inside a pre-wrap cell — so it is not passed through
+     * strip_tags(): that treated "spread <1,2%" or "<joao@banco.pt>" as an
+     * unterminated tag and dropped everything after the "<". The limit is
+     * a display width (Str::limit → mb_strimwidth): a wide glyph counts 2.
      */
-    public static function emailBodyPreview(?string $body, int $limit = 160): ?string
+    public static function emailBodyPreview(?string $body, int $limit = 1000): ?string
     {
-        $stripped = strip_tags((string) $body);
+        $normalised = str_replace(["\r\n", "\r"], "\n", (string) $body);
         // preg_replace returns null on malformed UTF-8 (the /u modifier makes
         // the subject fail to compile as a string of code points). Falling
         // through with null lost the preview AND raised a deprecation inside
         // trim() — on the one email most likely to be worth reading back.
-        $collapsed = preg_replace('/\s+/u', ' ', $stripped) ?? preg_replace('/\s+/', ' ', $stripped) ?? $stripped;
+        $patterns = ['/[^\S\n]+/', '/ *\n */', '/\n{3,}/'];
+        $replacements = [' ', "\n", "\n\n"];
+        $collapsed = preg_replace(array_map(fn ($p) => $p . 'u', $patterns), $replacements, $normalised)
+            ?? preg_replace($patterns, $replacements, $normalised)
+            ?? $normalised;
         $text = trim($collapsed);
 
         if ($text === '') {
@@ -6555,6 +7634,135 @@ class ProcessManagementController extends Controller
     public const FINE_DISK = 'private';
 
     /**
+     * The one directory every FINE of a process lives in — the submitted ones
+     * (`bank_fines.path`) and the ones a GC only analysed
+     * (`fine_extractions.stored_path`), because analysing stores the PDF where
+     * submitting would promote it to, with no second copy.
+     */
+    public static function finesDirectory(Proposal|int $proposal): string
+    {
+        return 'fines/' . ($proposal instanceof Proposal ? $proposal->id : $proposal);
+    }
+
+    /**
+     * Where `fines:move-to-private` parks the public FINE files that had no
+     * `bank_fines` row: `fines-quarantine/{proposal_id}/…` on the private disk.
+     */
+    public const FINES_QUARANTINE_DIRECTORY = 'fines-quarantine';
+
+    /**
+     * Every FINE PDF this process ever stored. Used by the RGPD purge, which
+     * walks the `documents` table and would otherwise leave these behind — a
+     * FINE carries the client's name, NIF, loan amount, term and rates
+     * (LF-100183).
+     *
+     * The whole directory goes, on BOTH disks: the private one where FINEs
+     * live since LF-100074, and the public one, where installations that have
+     * not run `fines:move-to-private` may still hold a copy — the same pair
+     * `deleteFine` deletes from. Deleting the directory (rather than walking
+     * the rows) also catches an analysed FINE whose extraction row was already
+     * gone, and a file whose row was hard-deleted.
+     *
+     * Two other places hold this process's FINE bytes outside that directory,
+     * and both are reached too: the private quarantine folder
+     * `fines:move-to-private` fills with orphaned public copies, and any file a
+     * row still points at elsewhere — between 11/08 and 23/08 "Analisar FINE"
+     * stored under a flat `fine/` folder, and `submitAnalysedFine` promotes that
+     * same path into `bank_fines.path`. Callers must run this BEFORE clearing
+     * the rows: for those files the row is the only pointer.
+     */
+    public static function purgeFines(Proposal|int $proposal): void
+    {
+        $proposalId = $proposal instanceof Proposal ? $proposal->id : $proposal;
+        $directory  = self::finesDirectory($proposal);
+
+        $targets = [
+            [self::FINE_DISK, $directory],
+            ['public', $directory],
+            [self::FINE_DISK, self::FINES_QUARANTINE_DIRECTORY . '/' . $proposalId],
+        ];
+
+        foreach ($targets as [$disk, $directory]) {
+            try {
+                // Os discos locais estão configurados com `throw => false`
+                // (config/filesystems.php), por isso um deleteDirectory que
+                // falha NÃO lança: devolve `false`. Sem olhar para o valor de
+                // retorno, um expurgo falhado era MUDO — a linha da FINE ficava
+                // carimbada com purged_at, a FINE saía do detalhe e do Mapa, e o
+                // PDF com o nome, o NIF e as taxas do cliente continuava no
+                // disco sem uma única linha de log. Numa erradicação RGPD,
+                // falhar em silêncio é pior do que falhar.
+                $deleted = Storage::disk($disk)->deleteDirectory($directory);
+
+                if ($deleted && Storage::disk($disk)->directoryMissing($directory)) {
+                    continue;
+                }
+
+                Log::error('Expurgo RGPD: as FINEs do processo NÃO saíram do disco', [
+                    'proposal_id' => $proposalId,
+                    'disk'        => $disk,
+                    'directory'   => $directory,
+                ]);
+            } catch (\Throwable $e) {
+                // Continua alcançável: um symlink dentro da pasta faz o
+                // Flysystem lançar SymbolicLinkEncountered, que não é o
+                // UnableToDeleteDirectory que o `throw => false` engole.
+                Log::error('Falha ao expurgar as FINEs do processo', [
+                    'proposal_id' => $proposalId,
+                    'disk'        => $disk,
+                    'directory'   => $directory,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+
+        self::purgeFileFinesOutsideDirectory($proposalId, self::finesDirectory($proposal));
+    }
+
+    /**
+     * Deletes, one by one and on both disks, the FINE files this process's rows
+     * point at outside its own directory (the legacy flat `fine/{hash}.pdf`).
+     * Same failure handling as the directory delete: a file that stays on disk
+     * is logged as an error, never swallowed.
+     */
+    private static function purgeFileFinesOutsideDirectory(int $proposalId, string $directory): void
+    {
+        $paths = \App\Models\BankFine::where('proposal_id', $proposalId)->whereNotNull('path')->pluck('path')
+            ->merge(FineExtraction::where('proposal_id', $proposalId)->whereNotNull('stored_path')->pluck('stored_path'))
+            // Inside the directory they are already gone, and a path that
+            // climbs out of the disk root is never followed.
+            ->reject(fn (string $path) => str_starts_with($path, $directory . '/') || str_contains($path, '..'))
+            ->unique();
+
+        foreach ($paths as $path) {
+            foreach ([self::FINE_DISK, 'public'] as $disk) {
+                try {
+                    if (Storage::disk($disk)->missing($path)) {
+                        continue;
+                    }
+
+                    if (Storage::disk($disk)->delete($path) && Storage::disk($disk)->missing($path)) {
+                        continue;
+                    }
+
+                    Log::error('Expurgo RGPD: uma FINE do processo NÃO saiu do disco', [
+                        'proposal_id' => $proposalId,
+                        'disk'        => $disk,
+                        'path'        => $path,
+                    ]);
+                } catch (\Throwable $e) {
+                    Log::error('Falha ao expurgar uma FINE do processo', [
+                        'proposal_id' => $proposalId,
+                        'disk'        => $disk,
+                        'path'        => $path,
+                        'error'       => $e->getMessage(),
+                    ]);
+                }
+            }
+        }
+    }
+
+    /**
      * Upload a FINE PDF submitted to a specific bank for this process.
      */
     public function uploadFine(Request $request, $id)
@@ -6593,7 +7801,7 @@ class ProcessManagementController extends Controller
         // and rates. On the public disk it was reachable by anyone who knew (or
         // guessed) /storage/fines/{proposal_id}/{hash}.pdf — no auth at all.
         // Reads go through the authenticated stream routes instead.
-        $path = $file->store('fines/' . $proposal->id, self::FINE_DISK);
+        $path = $file->store(self::finesDirectory($proposal), self::FINE_DISK);
 
         \App\Models\BankFine::create([
             'proposal_id' => $proposal->id,
@@ -7152,6 +8360,17 @@ class ProcessManagementController extends Controller
         $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
 
         if (!$firstHolder || !filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+            // LF-1133: fica no histórico como qualquer outra falha de entrega.
+            if ($firstHolder) {
+                \App\Models\ProposalEmailLog::recordClientFailure(
+                    $proposal,
+                    'client_report_sent',
+                    $firstHolder->email,
+                    $firstHolder->name,
+                    \App\Models\ProposalEmailLog::invalidAddressReason($firstHolder->email)
+                );
+            }
+
             return redirect()->back()->withErrors(['body' => 'O cliente não tem um email válido para receber o relatório.']);
         }
 
@@ -7299,11 +8518,15 @@ class ProcessManagementController extends Controller
             array_filter($recipients, fn ($r) => $r['audience'] === 'internal')
         ));
 
-        try {
-            // LF-100134: a cópia do CLIENTE mostra os contactos da GC atribuída
-            // no rodapé; as cópias internas mantêm os contactos da empresa.
-            $clientFooterContact = $proposal->footerContact();
-            foreach ($recipients as $r) {
+        // LF-100134: a cópia do CLIENTE mostra os contactos da GC atribuída
+        // no rodapé; as cópias internas mantêm os contactos da empresa.
+        $clientFooterContact = $proposal->footerContact();
+        $reportSubject = "Relatório do seu processo de crédito {$processNumber}";
+        // Cópias internas que não saíram — o cliente recebeu, o relatório
+        // conta como enviado, mas quem enviou tem de saber quem ficou de fora.
+        $internalCopyFailures = [];
+        foreach ($recipients as $r) {
+            try {
                 \Illuminate\Support\Facades\Mail::to($r['email'])->send(new \App\Mail\ClientReportMail(
                     bodyText: $report->body,
                     processNumber: $processNumber,
@@ -7319,19 +8542,46 @@ class ProcessManagementController extends Controller
                     // Seguro de Vida quando ela segue mesmo anexada.
                     withInsurancePdf: $withInsurancePdf,
                 ));
+            } catch (\Throwable $e) {
+                Log::error('Falha ao enviar relatório ao cliente', [
+                    'proposal_id' => $proposal->id,
+                    'recipient'   => $r['email'],
+                    'audience'    => $r['audience'],
+                    'error'       => $e->getMessage(),
+                ]);
+
+                if ($r['audience'] !== 'client') {
+                    $internalCopyFailures[] = $r['name'] ?: $r['email'];
+                    continue;
+                }
+
+                // LF-1133: a cópia do CLIENTE — a única que faz o processo
+                // andar — não saiu. Fica no histórico do processo (endereço,
+                // tipo e motivo do relay), o relatório continua por enviar e a
+                // GC vê o motivo, não um "tente novamente" cego. O cliente é o
+                // primeiro da lista, por isso nada foi ainda para as cópias
+                // internas.
+                \App\Models\ProposalEmailLog::recordClientFailure(
+                    $proposal,
+                    'client_report_sent',
+                    $r['email'],
+                    $r['name'],
+                    $e->getMessage(),
+                    $reportSubject
+                );
+                if ($tempMapPath) {
+                    Storage::disk('local')->delete($tempMapPath);
+                }
+                if ($tempInsurancePath) {
+                    Storage::disk('local')->delete($tempInsurancePath);
+                }
+
+                return redirect()->back()->withErrors([
+                    'body' => 'O relatório NÃO foi enviado ao cliente (' . $r['email'] . '): '
+                        . $e->getMessage()
+                        . ' — a falha ficou registada em «Emails enviados». Verifica o email do 1.º titular e tenta de novo.',
+                ]);
             }
-        } catch (\Throwable $e) {
-            if ($tempMapPath) {
-                Storage::disk('local')->delete($tempMapPath);
-            }
-            if ($tempInsurancePath) {
-                Storage::disk('local')->delete($tempInsurancePath);
-            }
-            Log::error('Falha ao enviar relatório ao cliente', [
-                'proposal_id' => $proposal->id,
-                'error' => $e->getMessage(),
-            ]);
-            return redirect()->back()->withErrors(['body' => 'Falha no envio do relatório. Tente novamente.']);
         }
 
         if ($tempMapPath) {
@@ -7351,7 +8601,7 @@ class ProcessManagementController extends Controller
                 'email_type_key'  => 'client_report_sent',
                 'recipient_email' => $firstHolder->email,
                 'recipient_name'  => $firstHolder->name,
-                'subject'         => "Relatório do seu processo de crédito {$processNumber}",
+                'subject'         => $reportSubject,
                 // LF-1146: o histórico tem de dizer QUAL simulação de seguro
                 // seguiu — a carregada pela GC ou a gerada por nós. Sem isto,
                 // dois envios do mesmo processo liam-se exatamente da mesma
@@ -8066,7 +9316,7 @@ class ProcessManagementController extends Controller
         // — the exact place a submitted FINE lives — so that submitAnalysedFine can
         // promote it into a BankFine with no second copy. Until that promotion the
         // file is unreferenced by any BankFine, so no route can stream it.
-        $storedPath = $file->store('fines/' . $proposal->id, self::FINE_DISK);
+        $storedPath = $file->store(self::finesDirectory($proposal), self::FINE_DISK);
 
         $extraction = FineExtraction::create([
             'proposal_id' => $proposal->id,
@@ -8082,15 +9332,43 @@ class ProcessManagementController extends Controller
             $service = app(\App\Services\Fine\FineExtractionService::class);
             $result = $service->extractFromPdf(Storage::disk(self::FINE_DISK)->path($storedPath));
 
-            $extraction->update([
-                'status' => 'completed',
-                'extracted' => $result['extracted'],
-                'confidence' => $result['confidence'],
-                'mapped' => $result['mapped'],
-                // Um bloco por cenário descrito na FINE (LF-343).
-                'scenarios' => $result['scenarios'] ?? [],
-                'raw_response' => $result['raw_response'],
-            ]);
+            // The client can withdraw consent while the model is still reading
+            // the PDF (LF-100183). The purge then clears this row and stamps
+            // purged_at, and every later purge skips a stamped row — so writing
+            // the result blindly would put the client's name, NIF and rates back
+            // for good. The row lock orders this write against the purge's
+            // update: whichever commits second sees the other's result.
+            $written = \Illuminate\Support\Facades\DB::transaction(function () use ($extraction, $result) {
+                $row = FineExtraction::whereKey($extraction->id)->lockForUpdate()->first();
+                if (! $row || $row->purged_at) {
+                    return false;
+                }
+
+                $row->update([
+                    'status' => 'completed',
+                    'extracted' => $result['extracted'],
+                    'confidence' => $result['confidence'],
+                    'mapped' => $result['mapped'],
+                    // Um bloco por cenário descrito na FINE (LF-343).
+                    'scenarios' => $result['scenarios'] ?? [],
+                    'raw_response' => $result['raw_response'],
+                ]);
+
+                return true;
+            });
+
+            if (! $written) {
+                if (Storage::disk(self::FINE_DISK)->exists($storedPath)) {
+                    Storage::disk(self::FINE_DISK)->delete($storedPath);
+                }
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'O consentimento RGPD deste processo foi retirado: a FINE analisada foi apagada.',
+                ], 422);
+            }
+
+            $extraction->refresh();
 
             return response()->json([
                 'success' => true,
@@ -8121,11 +9399,15 @@ class ProcessManagementController extends Controller
             if (Storage::disk(self::FINE_DISK)->exists($storedPath)) {
                 Storage::disk(self::FINE_DISK)->delete($storedPath);
             }
-            $extraction->update([
-                'status' => 'failed',
-                'error_message' => $e->getMessage(),
-                'stored_path' => null,
-            ]);
+            // Guarded like the success path: the error message can cite the
+            // client's file name, and a purged row must stay empty.
+            FineExtraction::whereKey($extraction->id)
+                ->whereNull('purged_at')
+                ->update([
+                    'status' => 'failed',
+                    'error_message' => $e->getMessage(),
+                    'stored_path' => null,
+                ]);
 
             return response()->json([
                 'success' => false,
@@ -8256,6 +9538,16 @@ class ProcessManagementController extends Controller
         );
         $spread = \App\Services\Fine\FineFieldMapper::parsePercent($validated['spread'] ?? null);
         $euribor = \App\Services\Fine\FineFieldMapper::parsePercent($validated['euribor'] ?? null);
+
+        // Revisão L-19 (LF-100211): com a leitura estrita, uma Duração com dois
+        // números («35 anos (420 meses)») dá null e o simulador respondia «Falta
+        // a duração», com a célula preenchida. Diz o que corrigir.
+        if ($termYears === null && preg_match_all('/\d+(?:[.,]\d+)?/', (string) $validated['duracao']) > 1) {
+            return response()->json([
+                'success' => false,
+                'message' => 'A duração tem mais do que um valor — corrige a célula (ex.: 30).',
+            ], 422);
+        }
 
         $proposal->loadProposalDetails();
         $holders = $proposal->proposalDetails?->accountHolders;
@@ -8535,12 +9827,12 @@ class ProcessManagementController extends Controller
         $userRole = $user->getRoleNames()->first();
 
         // Roles that can create processes and associate agents (top management/coordinator roles)
-        $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']);
+        $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']);
 
         // For users who can create processes, get list of eligible users based on their role
         $users = [];
         if ($canCreateProcesso) {
-            if (in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'])) {
+            if (in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])) {
                 // Top roles can assign to all eligible roles
                 $users = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])
                     ->where('id', '!=', $user->id)
@@ -8598,7 +9890,7 @@ class ProcessManagementController extends Controller
         $userRole = $user->getRoleNames()->first();
 
         // Roles that can create processes and associate agents (top management/coordinator roles)
-        $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']);
+        $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']);
 
         if (!$canCreateProcesso) {
             abort(403, 'You do not have permission to create credit processes');
@@ -8680,7 +9972,7 @@ class ProcessManagementController extends Controller
 
                 if ($selectedUser) {
                     // Validate based on user role hierarchy
-                    if (in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'])) {
+                    if (in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])) {
                         // Top roles can assign to all eligible roles
                         $isValidCreator = $selectedUser->hasAnyRole(['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
                     } elseif ($userRole === 'JuniorDistrictDirector') {
@@ -9304,6 +10596,15 @@ class ProcessManagementController extends Controller
 
             // Delete proposal status history
             ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
+
+            // Delete the WhatsApp ledger (LF-152). The foreign key is
+            // nullOnDelete, so without this the rows SURVIVE the process with
+            // proposal_id nulled — orphaned, unreachable through any screen
+            // (every reader keys on proposal_id) and never pruned, while still
+            // holding the client's phone number and a body snapshot carrying
+            // their name and a live tokenised signing/upload URL. This method
+            // exists to erase the process's data; the table was simply missed.
+            \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
 
             // Delete the proposal
             $proposal->delete();

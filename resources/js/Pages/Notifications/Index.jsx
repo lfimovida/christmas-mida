@@ -36,11 +36,13 @@ export default function NotificationsIndex({ auth, notifications }) {
         const titles = {
             'new_lead_created': 'Nova Lead Criada',
             'lead_wants_contact': 'Lead Quer Ser Contactado',
+            'real_estate_campaign_lead': 'Nova Lead de Campanha',
             'contact_form_submitted': 'Formulário de Contacto',
             'recruitment_form_submitted': 'Formulário de Recrutamento',
             'recruitment_candidate_confirmation': 'Candidatura Recebida',
             'new_funding_proposal': 'Nova Proposta de Financiamento',
             'new_credit_simulation_lead': 'Nova Lead do Simulador de Crédito',
+            'new_financing_request_lead': 'Novo Pedido de Financiamento (site)',
             'credit_simulation_lead_assigned': 'Lead do Simulador Atribuída',
             'new_insurance_proposal': 'Nova Proposta de Seguro',
             'proposal_status_changed': 'Estado da Proposta Alterado',
@@ -52,6 +54,7 @@ export default function NotificationsIndex({ auth, notifications }) {
             'funding_deeded_client': 'Financiamento Escriturado',
             'process_assigned': 'Processo Atribuído',
             'process_note_added': 'Nova Nota no Processo',
+            'whatsapp_client_replied': 'Cliente Respondeu por WhatsApp',
             'policy_created': 'Apólice Criada',
             'policy_status_changed': 'Estado da Apólice Alterado',
             'funding_created': 'Financiamento Escriturado',
@@ -85,6 +88,9 @@ export default function NotificationsIndex({ auth, notifications }) {
         // The backend stores the email subject in data.title (new types always
         // stay readable); the map covers existing types and old notifications,
         // which don't have a stored title.
+        if (type === 'policy_payment_at_risk' && Number(notification.data?.data?.count ?? 1) > 1) {
+            return 'Apólices em Risco';
+        }
         return titles[type] || notification.data?.title || 'Notificação';
     };
 
@@ -103,6 +109,10 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return `Nova proposta de financiamento${data.client_name ? ` para ${data.client_name}` : ''}`;
             case 'new_credit_simulation_lead':
                 return `Nova lead do simulador de crédito${data.lead_name ? ` — ${data.lead_name}` : ''}`;
+            case 'new_financing_request_lead':
+                return data.assigned_name
+                    ? `Pedido de financiamento repetido no site${data.lead_name ? ` — ${data.lead_name}` : ''} (lead de ${data.assigned_name})`
+                    : `Novo pedido de financiamento no site${data.lead_name ? ` — ${data.lead_name}` : ''}`;
             case 'credit_simulation_lead_assigned':
                 return `Foi-lhe atribuída uma lead do simulador${data.lead_name ? ` — ${data.lead_name}` : ''}`;
             case 'new_insurance_proposal':
@@ -127,6 +137,15 @@ export default function NotificationsIndex({ auth, notifications }) {
                 const author = data.author_name ? ` por ${data.author_name}` : '';
                 const forClient = data.client_name ? ` — ${data.client_name}` : '';
                 return `Nova nota no processo ${processRef}${author}${forClient}`;
+            }
+            case 'whatsapp_client_replied': {
+                // O prazo vem à frente de propósito: a Meta só deixa responder
+                // em texto livre durante 24 horas, e é isso que decide se esta
+                // notificação ainda serve para alguma coisa quando for lida.
+                const processRef = data.proposal_number || `#${data.proposal_id || 'N/A'}`;
+                const who = data.client_name || 'O cliente';
+                const until = data.reply_until ? ` — responde até ${data.reply_until}` : '';
+                return `${who} escreveu por WhatsApp no processo ${processRef}${until}`;
             }
             case 'policy_created':
                 return `Nova apólice criada: ${data.policy_number || 'N/A'}`;
@@ -199,6 +218,11 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return `Hoje é o aniversário${who}`;
             }
             case 'policy_payment_at_risk': {
+                // LF-100307: uma notificação por sincronização RVS, com a lista.
+                const count = Number(data.count ?? 1);
+                if (count > 1) {
+                    return `${count} apólices da sua carteira entraram em risco de cancelamento`;
+                }
                 const ref = data.policy_number ? ` ${data.policy_number}` : '';
                 const who = data.holder_name ? ` — ${data.holder_name}` : '';
                 const days = (data.days_overdue ?? 0) > 0 ? ` (${data.days_overdue} dias em atraso)` : '';
@@ -291,6 +315,13 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return `Novo teste de avaliação disponível${data.quiz_title ? `: ${data.quiz_title}` : ''}`;
             case 'schedule_created':
                 return `Novo agendamento na Academia${data.schedule_title ? `: ${data.schedule_title}` : ''}`;
+            case 'real_estate_campaign_lead':
+                return `Nova lead da campanha «${data.campaign_name || ''}»${data.lead_name ? `: ${data.lead_name}` : ''} — Processo ${data.process_number || ''}`;
+            case 'real_estate_property_documents_submitted': {
+                const n = (data.submitted || []).length;
+                const docs = n === 1 ? '1 documento' : `${n} documentos`;
+                return `O proprietário enviou ${docs} para validar — Processo ${data.process_number || ''}`;
+            }
             case 'trainee_registered':
                 return 'Foste registado(a) na Academia L&F. Consulta os teus agendamentos e testes.';
             default: {
@@ -338,6 +369,16 @@ export default function NotificationsIndex({ auth, notifications }) {
                 router.visit(route('homepage'));
                 break;
 
+            case 'real_estate_campaign_lead':
+                router.visit(data.lead_id ? route('leads.show', { id: data.lead_id }) : route('leads.index'));
+                break;
+
+            case 'real_estate_property_documents_submitted': {
+                const processId = notification.data?.related_model_id;
+                router.visit(processId ? route('real-estate.process.detail', { id: processId }) : route('homepage'));
+                break;
+            }
+
             case 'recruitment_form_submitted': {
                 const candidateId = data.candidate_id || notification.data?.related_model_id;
                 if (candidateId) {
@@ -345,6 +386,12 @@ export default function NotificationsIndex({ auth, notifications }) {
                 } else {
                     router.visit(route('academy.candidates.index'));
                 }
+                break;
+            }
+
+            case 'new_financing_request_lead': {
+                const leadId = data.lead_id || notification.data?.related_model_id;
+                router.visit(leadId ? route('leads.show', leadId) : route('leads.index'));
                 break;
             }
 
@@ -378,6 +425,7 @@ export default function NotificationsIndex({ auth, notifications }) {
             case 'funding_deeded':
             case 'funding_rgpd_signed':
             case 'process_note_added':
+            case 'whatsapp_client_replied':
             case 'process_assigned':
             case 'rgpd_consent_expired':
             case 'rgpd_consent_confirmed':
@@ -435,7 +483,9 @@ export default function NotificationsIndex({ auth, notifications }) {
                 break;
 
             case 'policy_payment_at_risk':
-                router.visit(route('reminders.at-risk'));
+                // A apólice (quando é só uma) ou «Apólices em Risco» — o destino
+                // vem do servidor, como caminho relativo (LF-100307).
+                router.visit(data.url || route('reminders.at-risk'));
                 break;
 
             case 'new_user_registered':

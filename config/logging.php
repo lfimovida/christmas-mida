@@ -1,5 +1,6 @@
 <?php
 
+use App\Support\EnvDefault;
 use Monolog\Handler\NullHandler;
 use Monolog\Handler\StreamHandler;
 use Monolog\Handler\SyslogUdpHandler;
@@ -18,7 +19,7 @@ return [
     |
     */
 
-    'default' => env('LOG_CHANNEL', 'stack'),
+    'default' => EnvDefault::get('LOG_CHANNEL', 'stack'),
 
     /*
     |--------------------------------------------------------------------------
@@ -32,7 +33,7 @@ return [
     */
 
     'deprecations' => [
-        'channel' => env('LOG_DEPRECATIONS_CHANNEL', 'null'),
+        'channel' => EnvDefault::get('LOG_DEPRECATIONS_CHANNEL', 'null'),
         'trace' => env('LOG_DEPRECATIONS_TRACE', false),
     ],
 
@@ -54,13 +55,13 @@ return [
 
         'stack' => [
             'driver' => 'stack',
-            'channels' => explode(',', env('LOG_STACK', 'single')),
+            'channels' => explode(',', EnvDefault::get('LOG_STACK', 'single')),
             'ignore_exceptions' => false,
         ],
 
         'sentry' => [
             'driver' => 'sentry',
-            'level' => env('LOG_LEVEL_SENTRY', 'error'),
+            'level' => EnvDefault::get('LOG_LEVEL_SENTRY', 'error'),
             'bubble' => true,
         ],
 
