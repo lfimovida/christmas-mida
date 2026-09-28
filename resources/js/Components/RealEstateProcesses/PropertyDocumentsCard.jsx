@@ -314,13 +314,17 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                                 <button type="button" onClick={() => setRejectOpen(false)} className="text-red-700 p-1" aria-label="Fechar"><FaTimes className="w-3 h-3" /></button>
                             </div>
                             <p className="text-xs text-red-800 mt-1">O proprietário lê estes motivos no email da devolução.</p>
-                            <label htmlFor="rejeitar-todos" className="block text-[11px] font-bold text-red-900 mt-3 mb-1">Aplicar a todos</label>
-                            <input id="rejeitar-todos" type="text" value={allNote} onChange={(e) => setAllNote(e.target.value)} className="w-full rounded-lg border-none ring-1 ring-red-200 text-sm px-3 py-2 focus:ring-2 focus:ring-accent" placeholder="Ex.: a fotografia está desfocada, não se lê." />
+                            {pickedFiles.length > 1 && (
+                                <>
+                                    <label htmlFor="rejeitar-todos" className="block text-[11px] font-bold text-red-900 mt-3 mb-1">Aplicar a todos</label>
+                                    <input id="rejeitar-todos" type="text" value={allNote} onChange={(e) => setAllNote(e.target.value)} className="w-full rounded-lg border-none ring-1 ring-red-200 text-sm px-3 py-2 focus:ring-2 focus:ring-accent" placeholder="Ex.: a fotografia está desfocada, não se lê." />
+                                </>
+                            )}
                             <ul className="mt-3 space-y-2">
                                 {pickedFiles.map((f) => (
                                     <li key={f.id}>
                                         <label htmlFor={`rejeitar-${f.id}`} className="block text-[11px] font-bold text-red-900 mb-1 break-all">{f.rowTitle} — {f.name}</label>
-                                        <textarea id={`rejeitar-${f.id}`} rows={2} value={notes[f.id] ?? ""} onChange={(e) => setNotes((n) => ({ ...n, [f.id]: e.target.value }))} placeholder={allNote || "Motivo"} className="w-full rounded-lg border-none ring-1 ring-red-200 text-sm px-3 py-2 focus:ring-2 focus:ring-accent" />
+                                        <textarea id={`rejeitar-${f.id}`} rows={2} value={notes[f.id] ?? ""} onChange={(e) => setNotes((n) => ({ ...n, [f.id]: e.target.value }))} placeholder={allNote || "Ex.: a fotografia está desfocada, não se lê."} className="w-full rounded-lg border-none ring-1 ring-red-200 text-sm px-3 py-2 focus:ring-2 focus:ring-accent" />
                                     </li>
                                 ))}
                             </ul>

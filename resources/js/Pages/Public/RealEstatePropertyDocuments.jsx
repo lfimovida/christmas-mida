@@ -112,11 +112,8 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                                 <p className="font-bold">
                                     {toFix.length === 1 ? "Tens 1 documento a corrigir" : toFix.length > 1 ? `Tens ${toFix.length} documentos a corrigir` : "O teu consultor devolveu os documentos"}
                                 </p>
-                                {returnNote && (
-                                    <p className="mt-1 whitespace-pre-line break-words">
-                                        {returnedAt ? <>Em {formatDate(returnedAt)}: </> : null}{returnNote}
-                                    </p>
-                                )}
+                                {returnedAt && <p className="mt-1 text-xs">Devolvidos em {formatDate(returnedAt)}:</p>}
+                                {returnNote && <p className="mt-1 whitespace-pre-line break-words">{returnNote}</p>}
                                 <p className="mt-1">
                                     Envia outro ficheiro em cada um e volta a carregar em <strong>«Submeter documentos»</strong>. Podes remover o ficheiro rejeitado.
                                 </p>
@@ -175,7 +172,8 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                                                         <li key={file.id} className="flex flex-col gap-1 rounded-lg bg-[#F5F5F5] px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
                                                             <div className="min-w-0">
                                                                 <p className="break-all text-sm text-black">{file.name}</p>
-                                                                <p className={`text-xs ${fm.className}`}>{fm.label}</p>
+                                                                {/* The row badge already says «Aceite»: not repeated per file. */}
+                                                                {file.state !== "accepted" && <p className={`text-xs ${fm.className}`}>{fm.label}</p>}
                                                                 {file.state === "rejected" && file.note && (
                                                                     <p className="mt-0.5 text-xs text-red-700"><span className="font-bold">Motivo:</span> {file.note}</p>
                                                                 )}

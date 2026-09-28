@@ -48,6 +48,28 @@ return new class extends Migration
         DB::table('real_estate_processes')
             ->whereIn('stage', self::AFTER_DOCUMENTS)
             ->update(['property_docs_approved_at' => DB::raw('updated_at')]);
+
+        // Rejections made under the old flow were emailed to the owner on the
+        // spot: they count as already returned, or the owner's page would read
+        // them as «a aguardar validação» and «Devolver» would email him twice.
+        $rejected = DB::table('documents')
+            ->leftJoin('property_required_documents', 'property_required_documents.id', '=', 'documents.property_required_document_id')
+            ->whereNotNull('documents.real_estate_process_id')
+            ->whereNotNull('documents.property_required_document_id')
+            ->whereNull('documents.created_by')
+            ->where('documents.review_status', 'rejected')
+            ->orderBy('documents.id')
+            ->get(['documents.real_estate_process_id', 'documents.reviewed_at', 'documents.review_note', 'property_required_documents.title']);
+
+        foreach ($rejected->groupBy('real_estate_process_id') as $processId => $rows) {
+            DB::table('real_estate_processes')->where('id', $processId)->update([
+                'property_docs_returned_at' => $rows->max('reviewed_at') ?? now(),
+                'property_docs_return_note' => mb_substr($rows
+                    ->map(fn ($r) => '• ' . ($r->title ?? 'Documento') . ': ' . ($r->review_note ?: 'rejeitado pelo consultor.'))
+                    ->unique()
+                    ->implode("\n"), 0, 1000),
+            ]);
+        }
     }
 
     public function down(): void
