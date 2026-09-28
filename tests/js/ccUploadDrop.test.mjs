@@ -147,6 +147,15 @@ test("o CCUploader liga as três zonas ao fluxo partilhado, uma vez cada", async
     // documento à proposta seguinte. Sem DOM, é o que se consegue verificar.
     assert.match(src, /useEffect\(\(\) => \(\) =>/, "falta a limpeza ao desmontar");
     assert.match(src, /dismissToast\(uploadToastId\(side\)\)/, "a limpeza tem de fechar os avisos das três zonas");
+
+    // Revisão F1: trocar o tipo de documento fecha os avisos pendentes (o retry
+    // reenviaria com o tipo antigo). Um efeito que fecha as três zonas e que
+    // depende SÓ de documentType.
+    assert.match(
+        src,
+        /useEffect\(\(\) => \{\s*\['front', 'back', 'single'\]\.forEach\(\(side\) => dismissToast\(uploadToastId\(side\)\)\);\s*\}, \[documentType\]\);/,
+        "falta fechar os avisos pendentes quando muda o tipo de documento"
+    );
 });
 
 // Revisão F1 (merge-train): falha → novo ficheiro na MESMA zona → o aviso com

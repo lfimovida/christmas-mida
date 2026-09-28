@@ -2161,8 +2161,8 @@ class ProposalsController extends Controller
 
             // Revisão E2: o ecrã de revisão apaga por Inertia, e um 404 é renderizado
             // como PÁGINA (Errors/Private404), o que trocava o ecrã todo e não corria
-            // nem o onSuccess nem o onError. Para o Inertia volta-se atrás com a
-            // mensagem em pt-PT, como era antes desta correção.
+            // nem o onSuccess nem o onError. Para o Inertia vai-se para a lista com
+            // a mensagem em pt-PT (o porquê de não ser back() está logo abaixo).
             if (request()->header('X-Inertia')) {
                 // Revisão: back() NÃO serve aqui. O único chamador é a própria página
                 // do registo, por isso voltar atrás é voltar ao detalhe do que acabou
