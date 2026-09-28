@@ -39,8 +39,8 @@ class RealEstateLead extends Model
     ];
 
     protected $casts = [
-        'inquiry_date' => 'date',
-        'follow_up_date' => 'date',
+        'inquiry_date' => 'date:Y-m-d',
+        'follow_up_date' => 'date:Y-m-d',
     ];
     
     // Relationships
