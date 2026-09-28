@@ -868,6 +868,16 @@ class Proposal extends Model
      * existe para evitar. Um reenvio bem-sucedido limpa a flag e o prazo volta
      * a correr.
      *
+     * The third exception is the post-approval invalidation (LF-1097). When a
+     * GC invalidates a validated document on a process that had already LEFT
+     * the documentation phase, the cycle reopens in "Documentos requisitados"
+     * with a fresh 30-day window — but this is not a client who never
+     * delivered: the bank may already have approved the credit. Cancelling it
+     * over one late correction would close a live deal by cron, so a process
+     * carrying docs_stage_before_invalidation is off the track entirely. It
+     * still receives the reminder ladder; only the deadline threat is dropped,
+     * because this predicate is also what makes that copy truthful.
+     *
      * Requires proposalDetails to be loaded (the slot count reads them).
      *
      * $slotSummary is passed through to documentsSubmissionComplete() by callers
@@ -881,6 +891,7 @@ class Proposal extends Model
             && $this->docs_request_sent_at !== null
             && !$this->docs_request_send_failed
             && $this->docs_approved_at === null
+            && $this->docs_stage_before_invalidation === null
             && !$nothingOwed;
     }
 

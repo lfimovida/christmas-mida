@@ -641,6 +641,11 @@ Route::middleware('auth')->group(function () {
         Route::post('/{proposalId}/docs/reject-selected', [\App\Http\Controllers\ProcessManagementController::class, 'rejectSelectedDocs'])
             ->middleware('authz:canManageDocsValidation')
             ->name('process.docs.reject-selected');
+        // LF-1097 — invalidar um documento já validado após a aprovação da
+        // documentação: reabre o ciclo pelo caminho sancionado do serviço e
+        // devolve o processo a "Documentos requisitados".
+        Route::post('/{proposalId}/docs/invalidar', [\App\Http\Controllers\ProcessManagementController::class, 'invalidateValidatedDoc'])
+            ->name('process.docs.invalidate');
         Route::get('/{proposalId}/docs/download-selected', [\App\Http\Controllers\ProcessManagementController::class, 'downloadSelectedDocs'])
             ->name('process.docs.download-selected');
 
