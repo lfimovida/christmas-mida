@@ -1,5 +1,5 @@
 import { Head } from "@inertiajs/react";
-import { FaExclamationTriangle, FaPrint } from "react-icons/fa";
+import { FaExclamationTriangle, FaInfoCircle, FaPrint } from "react-icons/fa";
 
 /**
  * The CPCV on its own, ready to print or save as PDF — LF-100244.
@@ -13,7 +13,7 @@ import { FaExclamationTriangle, FaPrint } from "react-icons/fa";
  * visible on paper as «[a preencher]», on purpose — a blank line would read as
  * "nothing to add".
  */
-export default function CpcvPrint({ process, sections = [], clauses = [], deal_is_live, deal_status_label, changes_since_snapshot = [] }) {
+export default function CpcvPrint({ process, sections = [], clauses = [], deal_is_live, deal_status_label, changes_since_snapshot = [], viewer_is_validator = false }) {
     const missing = sections.flatMap((s) => s.lines).filter((l) => l.missing).length;
     // Place and date close the contract, under the signatures — not a section at the top.
     const signing = sections.find((s) => s.key === "signing");
@@ -51,16 +51,25 @@ export default function CpcvPrint({ process, sections = [], clauses = [], deal_i
                         </div>
                     </div>
 
-                    <p className="print:hidden mb-3 text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3 flex items-start gap-2">
-                        <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
-                        <span>
-                            <strong className="block">Minuta — não é para assinar tal como está.</strong>
-                            O texto tem de ser validado pelo Francisco antes de ser assinado.
-                            {missing > 0
-                                ? <> Faltam <strong>{missing}</strong> {missing === 1 ? "elemento" : "elementos"} marcados entre [parêntesis retos] — completam-se no bloco CPCV do processo.</>
-                                : <> Todos os elementos estão preenchidos.</>}
-                        </span>
-                    </p>
+                    {missing > 0 ? (
+                        <p className="print:hidden mb-3 text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3 flex items-start gap-2">
+                            <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                            <span>
+                                <strong className="block">Minuta — não é para assinar tal como está.</strong>
+                                O texto tem de ser validado pelo Francisco Barbosa antes de ser assinado.
+                                {" "}Faltam <strong>{missing}</strong> {missing === 1 ? "elemento" : "elementos"} marcados entre [parêntesis retos] — completam-se no bloco CPCV do processo.
+                            </span>
+                        </p>
+                    ) : (
+                        // Complete: nothing is wrong any more, only the validation is left — information, not an alert.
+                        <p className="print:hidden mb-3 text-sm text-blue-900 bg-blue-50 border-l-8 border-blue-500 rounded-xl px-4 py-3 flex items-start gap-2">
+                            <FaInfoCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                            <span>
+                                <strong>Minuta completa.</strong>{" "}
+                                {viewer_is_validator ? "Revê o texto antes da assinatura." : "Falta a validação do Francisco Barbosa antes da assinatura."}
+                            </span>
+                        </p>
+                    )}
 
                     {deal_is_live === false && (
                         <p className="print:hidden mb-3 text-sm text-red-800 bg-red-50 border-l-8 border-red-500 rounded-xl px-4 py-3 flex items-start gap-2">

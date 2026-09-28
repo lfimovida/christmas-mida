@@ -19,7 +19,7 @@ use Illuminate\Support\Str;
  * (`particulars`, LF-100386); until then it prints as `[a preencher]`. The
  * deposit and the deed deadline point to the clause that settles them. The clauses themselves are still written by the consultant, with
  * the Mida's help. No legal clause text is invented here: the draft must be
- * validated by Francisco before anyone signs it.
+ * validated by Francisco Barbosa (CEO) before anyone signs it.
  *
  * ## Snapshot e comparação
  *
@@ -81,6 +81,13 @@ class RealEstateCpcv extends Model
         'signing_date' => 'Data',
     ];
 
+    /**
+     * The buyer's own elements belong to the offer they were written for
+     * (`particulars.buyer_offer_id`): when the deal moves to another buyer
+     * they must not print next to the new name.
+     */
+    public const BUYER_PARTICULARS = ['buyer_marital_status', 'buyer_id_document', 'buyer_address'];
+
     public const PARTICULAR_MAX = 500;
 
     /** Example shown inside each empty field, so the consultant knows what the contract expects. */
@@ -118,7 +125,7 @@ class RealEstateCpcv extends Model
     public static function generatedSections(RealEstateProcess $process, ?RealEstateOffer $offer, ?self $cpcv = null): array
     {
         $house = $process->resolvedHouse();
-        $particulars = $cpcv ? $cpcv->particularValues() : [];
+        $particulars = $cpcv ? $cpcv->particularValuesFor($offer) : [];
         $line = function (string $label, $value, string $missing = self::MISSING, ?string $field = null, ?string $input = null): array {
             $value = is_string($value) ? trim($value) : $value;
             $absent = $value === null || $value === '';
@@ -237,6 +244,43 @@ class RealEstateCpcv extends Model
             array_intersect_key((array) ($this->particulars ?: []), self::PARTICULARS),
             fn ($v) => is_string($v) && trim($v) !== ''
         );
+    }
+
+    /**
+     * The particulars that still apply to this deal: the buyer's own elements
+     * are dropped when they were written for another offer.
+     *
+     * @return array<string, string>
+     */
+    public function particularValuesFor(?RealEstateOffer $offer): array
+    {
+        $values = $this->particularValues();
+
+        return $this->buyerElementsBelongElsewhere($offer)
+            ? array_diff_key($values, array_flip(self::BUYER_PARTICULARS))
+            : $values;
+    }
+
+    /**
+     * The buyer's name the dropped elements were written for, so the card can
+     * say whose they were; null when nothing was dropped.
+     */
+    public function previousBuyerName(?RealEstateOffer $offer): ?string
+    {
+        if (! $this->buyerElementsBelongElsewhere($offer)) {
+            return null;
+        }
+
+        return RealEstateOffer::whereKey($this->particulars['buyer_offer_id'])->value('buyer_name') ?: 'outro comprador';
+    }
+
+    private function buyerElementsBelongElsewhere(?RealEstateOffer $offer): bool
+    {
+        $writtenFor = $this->particulars['buyer_offer_id'] ?? null;
+
+        return $writtenFor !== null
+            && (int) $writtenFor !== $offer?->id
+            && array_intersect_key($this->particularValues(), array_flip(self::BUYER_PARTICULARS)) !== [];
     }
 
     public function process(): BelongsTo

@@ -233,12 +233,21 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                         <p className="text-xs text-gray-500 mt-1">
                             Nomes, NIF do proprietário, imóvel e preço vêm do processo e da proposta — para mudar, corrige-os lá. O resto do contrato completa-se aqui; o que ficar vazio sai <span className="font-bold text-amber-800">[a preencher]</span>.
                         </p>
+                        {cpcv.previous_buyer && (
+                            <p className="mt-2 text-sm text-amber-900 bg-amber-50 rounded-lg px-3 py-2 flex items-start gap-2">
+                                <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+                                <span>O estado civil, o documento e a morada do comprador eram de <strong>{cpcv.previous_buyer}</strong> — preenche-os para {cpcv.deal?.buyer_name ? <strong>{cpcv.deal.buyer_name}</strong> : "o comprador atual"}.</span>
+                            </p>
+                        )}
                         {missingCount > 0 ? (
                             <p className="mt-2 text-xs text-amber-800">{missingCount === 1 ? "Falta 1 elemento" : `Faltam ${missingCount} elementos`} para a minuta ficar completa.</p>
+                        ) : (particularsDirty || dirty) ? (
+                            // The saved draft is complete, but not what is on screen: printing now prints the saved one.
+                            <p className="mt-2 text-sm text-amber-900 bg-amber-50 rounded-lg px-3 py-2">Há alterações por guardar — guarda antes de imprimir.</p>
                         ) : (
                             <p className="mt-2 text-sm text-green-800 bg-green-50 rounded-lg px-3 py-2 flex items-start gap-2">
                                 <FaCheckCircle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
-                                <span><strong>Minuta completa.</strong> Está pronta para o Francisco validar antes da assinatura.</span>
+                                <span><strong>Minuta completa.</strong> {cpcv.viewer_is_validator ? "Revê o texto antes da assinatura." : "Está pronta para o Francisco Barbosa validar antes da assinatura."}</span>
                             </p>
                         )}
                         <div className="mt-3 grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -304,7 +313,7 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                     <div>
                         <p className="font-extrabold text-primary text-sm sm:text-base">Cláusulas acrescentadas por ti</p>
                         <p className="text-xs text-gray-500 mt-1">
-                            Sinal, prazos, condições — o que o negócio precisar. A Mida ajuda-te a passá-las a texto de contrato, mas não inventa cláusulas nem dá parecer jurídico. O texto final tem de ser validado pelo Francisco antes da assinatura.
+                            Sinal, prazos, condições — o que o negócio precisar. A Mida ajuda-te a passá-las a texto de contrato, mas não inventa cláusulas nem dá parecer jurídico. O texto final tem de ser validado pelo Francisco Barbosa antes da assinatura.
                         </p>
 
                         {clauses.length === 0 && <p className="text-sm text-gray-500 mt-4">Ainda não há cláusulas. Acrescenta a primeira.</p>}

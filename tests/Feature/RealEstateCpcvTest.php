@@ -377,6 +377,54 @@ class RealEstateCpcvTest extends TestCase
         $this->assertStringNotContainsString(RealEstateCpcv::MISSING_IN_CLAUSES, json_encode($page['sections'], JSON_UNESCAPED_UNICODE));
     }
 
+    public function test_the_previous_buyers_details_do_not_follow_a_new_buyer(): void
+    {
+        $ana = $this->makeRegisteredOffer($this->process, ['buyer_name' => 'Ana Compradora', 'buyer_nif' => '111111111']);
+        $this->acceptOffer($ana);
+        $this->saveParticulars(self::FULL_PARTICULARS + ['buyer_nif' => '111111111'])->assertSessionHasNoErrors();
+
+        // Ana withdraws; Bruno's offer (with his NIF) becomes the deal.
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.withdraw-offer', ['id' => $this->process->id, 'offerId' => $ana->id]))
+            ->assertSessionHasNoErrors();
+        $bruno = $this->makeRegisteredOffer($this->process, ['buyer_name' => 'Bruno Comprador', 'buyer_nif' => '222222222']);
+        $this->acceptOffer($bruno);
+
+        $payload = $this->cpcvPayload();
+        $buyer = collect(collect($payload['generated'])->firstWhere('key', 'buyer')['lines'])->keyBy('field');
+
+        $this->assertSame('Bruno Comprador', collect(collect($payload['generated'])->firstWhere('key', 'buyer')['lines'])->firstWhere('label', 'Nome')['value']);
+        foreach (RealEstateCpcv::BUYER_PARTICULARS as $field) {
+            $this->assertTrue($buyer[$field]['missing'], "$field still shows Ana's value next to Bruno");
+            $this->assertSame('', $buyer[$field]['input']);
+        }
+        $this->assertSame('Ana Compradora', $payload['previous_buyer']);
+        // The seller, property and signing elements are not the buyer's: they stay.
+        $seller = collect(collect($payload['generated'])->firstWhere('key', 'seller')['lines'])->keyBy('field');
+        $this->assertFalse($seller['seller_address']['missing']);
+
+        // Completing them for Bruno ties them to Bruno, and the notice goes.
+        $this->saveParticulars(['buyer_address' => 'Rua do Bruno, 1', 'buyer_nif' => '222222222'] + self::FULL_PARTICULARS)->assertSessionHasNoErrors();
+        $payload = $this->cpcvPayload();
+        $this->assertNull($payload['previous_buyer']);
+        $this->assertSame('Rua do Bruno, 1', collect(collect($payload['generated'])->firstWhere('key', 'buyer')['lines'])->firstWhere('field', 'buyer_address')['value']);
+    }
+
+    public function test_only_francisco_barbosa_is_told_to_review_rather_than_wait_for_his_validation(): void
+    {
+        $this->assertFalse($this->cpcvPayload()['viewer_is_validator']);
+
+        $ceo = $this->userWithRole('CEO');
+        $this->assertTrue(
+            $this->actingAs($ceo)->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+                ->viewData('page')['props']['process']['cpcv']['viewer_is_validator']
+        );
+        $this->assertTrue(
+            $this->actingAs($ceo)->get(route('real-estate.process.print-cpcv', ['id' => $this->process->id]))
+                ->viewData('page')['props']['viewer_is_validator']
+        );
+    }
+
     public function test_the_buyer_nif_waits_for_a_deal(): void
     {
         $this->saveParticulars(['buyer_nif' => '987654321', 'seller_address' => 'Rua Direita, 10'])

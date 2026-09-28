@@ -3063,6 +3063,7 @@ class RealEstateProcessController extends Controller
             'deal_is_live' => $deal ? $deal->isLive() : null,
             'deal_status_label' => $deal?->statusLabel(),
             'changes_since_snapshot' => $cpcv ? $cpcv->changesSinceSnapshot($process, $deal) : [],
+            'viewer_is_validator' => Auth::user()->hasRole('CEO'),
         ]);
     }
 
@@ -3589,6 +3590,9 @@ class RealEstateProcessController extends Controller
             // The part generated from the process data (24/09 meeting), derived
             // live — see RealEstateCpcv::generatedSections().
             'generated' => RealEstateCpcv::generatedSections($process, $deal, $cpcv),
+            'previous_buyer' => $cpcv?->previousBuyerName($deal),
+            // Francisco Barbosa validates the draft; he is not told to wait for himself.
+            'viewer_is_validator' => Auth::user()->hasRole('CEO'),
             'particular_placeholders' => RealEstateCpcv::PARTICULAR_PLACEHOLDERS,
             'particular_max' => RealEstateCpcv::PARTICULAR_MAX,
             'print_url' => route('real-estate.process.print-cpcv', ['id' => $process->id]),
@@ -3700,6 +3704,11 @@ class RealEstateProcessController extends Controller
             if ($value !== '') {
                 $particulars[$key] = $value;
             }
+        }
+        // The buyer's elements are this buyer's: remembered with the offer so
+        // they stop printing if the deal moves to someone else.
+        if ($deal && array_intersect_key($particulars, array_flip(RealEstateCpcv::BUYER_PARTICULARS))) {
+            $particulars['buyer_offer_id'] = $deal->id;
         }
 
         DB::transaction(function () use ($process, $deal, $particulars, $request, $buyerNif) {
