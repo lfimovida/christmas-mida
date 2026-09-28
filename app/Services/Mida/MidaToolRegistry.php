@@ -264,6 +264,14 @@ class MidaToolRegistry
     public const LEAD_LIST_TOOLS = ['list_leads'];
 
     /**
+     * Ferramentas que devolvem notificações em bruto: o `data` de uma
+     * notificação de processo traz o nome e o email do cliente (ex.:
+     * rgpd_consent_expired). Liga-se ao processo pelas mesmas chaves que o
+     * deleteStaffNotifications() da retirada usa.
+     */
+    public const NOTIFICATION_LIST_TOOLS = ['list_notifications'];
+
+    /**
      * Os processos que uma chamada de ferramenta tocou, para o MidaChatService
      * ligar o turno (LF-100199).
      *
@@ -312,9 +320,22 @@ class MidaToolRegistry
             }
         }
 
+        $processIds = [];
+        if (in_array($tool, self::NOTIFICATION_LIST_TOOLS, true)) {
+            foreach ($decoded['notifications'] ?? [] as $notification) {
+                $data = is_array($notification['data'] ?? null) ? $notification['data'] : [];
+                if (($data['related_model_type'] ?? null) === \App\Models\Proposal::class) {
+                    $processIds[] = (int) ($data['related_model_id'] ?? 0);
+                }
+                $processIds[] = (int) data_get($data, 'data.proposal_id', 0);
+                $processIds[] = (int) ($data['proposal_id'] ?? 0);
+            }
+        }
+        $processIds = array_values(array_unique(array_filter($processIds)));
+
         $leadIds = array_filter($leadIds);
         if ($leadIds === []) {
-            return [];
+            return $processIds;
         }
 
         return Lead::whereIn('id', $leadIds)

@@ -248,7 +248,9 @@ class RgpdPurgeGapsTest extends TestCase
         $this->assertSame(187500, (int) $meta['loan_amount']);
         $this->assertSame(35, $meta['term_years']);
         $this->assertSame('simulador_credito', $meta['source']);
-        foreach (RgpdConsentWithdrawalService::LEAD_ACTIVITY_PERSONAL_META_KEYS as $key) {
+        // Lista escrita aqui, não a constante do serviço: um teste que lê a
+        // constante do código afirma-se a si próprio.
+        foreach (['birth_date_1', 'birth_date_2', 'submitted_contacts'] as $key) {
             $this->assertArrayNotHasKey($key, $meta);
         }
 

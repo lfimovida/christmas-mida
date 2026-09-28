@@ -183,6 +183,53 @@ class MidaProcessLinkTest extends TestCase
     }
 
     /**
+     * As notificações vêm em bruto para a Mida, e as de processo trazem o nome e
+     * o email do cliente. A listagem liga os processos das notificações que
+     * devolveu (revisão do #309, 28/09); uma notificação sem processo não liga.
+     */
+    public function test_a_notification_listing_links_the_processes_it_returned(): void
+    {
+        $user = User::factory()->create();
+        $user->assignRole('CEO');
+        $proposal = $this->makeProcess();
+        $viaPayload = $this->makeProcess();
+        $now = now();
+        DB::table('notifications')->insert([
+            [
+                'id' => (string) \Illuminate\Support\Str::uuid(), 'type' => 'App\\Notifications\\RgpdConsentExpiredNotification',
+                'notifiable_type' => User::class, 'notifiable_id' => $user->id,
+                'data' => json_encode(['type' => 'rgpd_consent_expired', 'data' => ['client_name' => 'Joana Martins', 'client_email' => 'joana@teste.pt'],
+                    'related_model_type' => \App\Models\Proposal::class, 'related_model_id' => $proposal->id]),
+                'created_at' => $now, 'updated_at' => $now,
+            ],
+            [
+                'id' => (string) \Illuminate\Support\Str::uuid(), 'type' => 'App\\Notifications\\ProcessNoteAddedNotification',
+                'notifiable_type' => User::class, 'notifiable_id' => $user->id,
+                'data' => json_encode(['type' => 'process_note_added', 'data' => ['proposal_id' => $viaPayload->id, 'client_name' => 'Rui Costa'],
+                    'related_model_type' => null, 'related_model_id' => null]),
+                'created_at' => $now, 'updated_at' => $now,
+            ],
+            [
+                'id' => (string) \Illuminate\Support\Str::uuid(), 'type' => 'App\\Notifications\\NewsPublishedNotification',
+                'notifiable_type' => User::class, 'notifiable_id' => $user->id,
+                'data' => json_encode(['type' => 'news_published', 'data' => ['title' => 'Campanha'], 'related_model_type' => 'App\\Models\\News', 'related_model_id' => 999999]),
+                'created_at' => $now, 'updated_at' => $now,
+            ],
+        ]);
+
+        $this->fakeProvider([
+            $this->toolCall('list_notifications', ['limit' => 10]),
+            $this->finalAnswer('A Joana Martins (joana@teste.pt) não confirmou o RGPD.'),
+        ]);
+
+        $conversation = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        app(MidaChatService::class)->send($conversation, $user, 'Que notificações tenho?');
+
+        $links = DB::table('mida_message_proposals')->pluck('proposal_id')->unique()->sort()->values()->all();
+        $this->assertSame([$proposal->id, $viaPayload->id], $links, 'os dois processos, e não o id da notícia');
+    }
+
+    /**
      * O mapa de ligação não pode ficar para trás quando entra uma ferramenta
      * nova. Toda a ferramenta do catálogo com um parâmetro `process_id` (ou o
      * `id` do get_process) tem de estar em PROCESS_ARGUMENT — senão lê ou
