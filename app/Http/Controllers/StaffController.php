@@ -1040,9 +1040,17 @@ class StaffController extends Controller
         if ($canEditAgentCodeForValidation) {
             $merge['agent_code'] = $request->agent_code === '' ? null : $request->agent_code;
         }
+        // LF-278: normalizado ANTES da validação, como no store(): a regra de
+        // unicidade compara o valor que vai ser gravado.
+        if ($request->has('email')) {
+            $merge['email'] = Str::lower(trim((string) $request->email));
+        }
         $request->merge($merge);
 
         $validationRules = [
+            // `sometimes`: um pedido sem o campo (clientes parciais, testes do
+            // caminho completo) mantém o email; o formulário manda-o sempre.
+            'email' => ['sometimes', 'required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
             'role' => ['required', Rule::in($allowed_roles_names->pluck('id')->map(fn($id) => (string)$id)->toArray())],
             'birth_date' => 'required|date',
             'iban' => 'required|string',
@@ -1073,7 +1081,9 @@ class StaffController extends Controller
         }
 
         $data = [
-            // Note: name and email are not editable on update
+            // Note: name is not editable on update; email is (LF-278). Só chega
+            // aqui quem tem a edição completa (CEO): os outros cargos que abrem o
+            // formulário saem mais acima pelos seus ramos e não tocam no email.
             'agent_code' => $canEditAgentCodeForValidation ? $request->agent_code : $user->agent_code,
             'supervisor_id' => $request->supervisor,
             'phone_number' => $request->phone_number,
@@ -1086,6 +1096,9 @@ class StaffController extends Controller
             'can_access_insurance' => $request->has('can_access_insurance') ? (bool) $request->can_access_insurance : true,
             'morada' => $request->morada,
         ];
+        if ($request->has('email')) {
+            $data['email'] = $request->email; // já normalizado acima
+        }
 
         // Creation-time default only — never touches existing processes. Left
         // out of $data when absent so partial submits (e.g. the role+supervisor
