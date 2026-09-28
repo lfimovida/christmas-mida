@@ -3252,9 +3252,20 @@ class RealEstateProcessController extends Controller
             ]);
         }
 
+        // LF-100384 — the NIF typed here goes into the CPCV, so it follows the
+        // app's NIF rule (NifInput): 9 digits, or 5–20 letters/digits when the
+        // consultant marks it as foreign.
+        $foreign = $request->boolean('buyer_nif_foreign');
         $validated = $request->validate([
             'consultant_notes' => 'nullable|string|max:2000',
-            'buyer_nif' => 'nullable|string|max:20',
+            'buyer_nif_foreign' => 'nullable|boolean',
+            'buyer_nif' => $foreign
+                ? ['nullable', 'string', 'regex:/^[A-Za-z0-9]{5,20}$/']
+                : ['nullable', 'string', 'regex:/^\d{9}$/'],
+        ], [
+            'buyer_nif.regex' => $foreign
+                ? 'O NIF estrangeiro deve ter entre 5 e 20 letras ou números.'
+                : 'O NIF deve ter exatamente 9 dígitos.',
         ]);
 
         $offer->update([

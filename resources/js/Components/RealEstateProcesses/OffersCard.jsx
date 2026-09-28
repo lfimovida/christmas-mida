@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { router } from "@inertiajs/react";
 import { FaChevronDown, FaCopy, FaDownload, FaExclamationTriangle, FaLink, FaPaperPlane, FaPlus, FaTimes } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
+import { DialogShell, dialogButtonClass, useAskDialog } from "@/Components/AskDialog";
+import NifInput from "@/Components/NifInput";
 import { formatAskingPrice, formatEuros, hasPrice, hasReachedStage } from "@/lib/realEstateProcess";
 
 /**
@@ -46,6 +48,8 @@ export default function OffersCard({ process, constants = {}, canManage }) {
     const lockedReason = offers.locked_reason;
     const canWrite = canManage && !lockedReason;
     const [showForm, setShowForm] = useState(false);
+    const [ask, askDialog] = useAskDialog();
+    const [registering, setRegistering] = useState(null);
     const [selected, setSelected] = useState([]);
     // Only offers that can still go to the owner count. An offer rejected or
     // withdrawn after being ticked loses its checkbox, so it must also leave the
@@ -54,49 +58,62 @@ export default function OffersCard({ process, constants = {}, canManage }) {
     const picked = selected.filter((id) => sendable.has(id));
     const [busy, setBusy] = useState(false);
 
-    const post = (routeName, params, payload, okMsg, failMsg, onOk) => {
+    const post = (routeName, params, payload, okMsg, failMsg, onOk, onErrors) => {
         setBusy(true);
         router.post(route(routeName, params), payload, {
             preserveScroll: true,
             onSuccess: (page) => { toastFlash(page, okMsg); onOk?.(); },
-            onError: (e) => toastErrors(e, failMsg),
+            onError: (e) => { onErrors?.(e); toastErrors(e, failMsg); },
             onFinish: () => setBusy(false),
         });
     };
 
-    const registerOffer = (offer) => {
-        const notes = window.prompt(`Registar a proposta de ${offer.buyer_name} (${eur(offer.amount)})?\n\nNotas internas (opcional):`, offer.consultant_notes || "");
-        if (notes === null) return;
-        post("real-estate.process.register-offer", { id: process.id, offerId: offer.id }, { consultant_notes: notes || null }, "Proposta registada.", "Não foi possível registar a proposta.");
-    };
+    const registerOffer = (offer, { notes, nif, nifForeign }, onErrors) => post(
+        "real-estate.process.register-offer",
+        { id: process.id, offerId: offer.id },
+        { consultant_notes: notes || null, buyer_nif: nif || null, buyer_nif_foreign: nifForeign },
+        "Proposta registada.",
+        "Não foi possível registar a proposta.",
+        () => setRegistering(null),
+        onErrors,
+    );
 
-    const rejectOffer = (offer) => {
-        const reason = window.prompt(`Recusar a proposta de ${offer.buyer_name}?\n\nPorquê? (fica no registo)`);
+    const rejectOffer = async (offer) => {
+        const reason = await ask({
+            title: `Recusar a proposta de ${offer.buyer_name}?`,
+            input: { label: "Porquê? (fica no registo)", required: true },
+            confirmLabel: "Recusar proposta",
+            tone: "danger",
+        });
         if (!reason) return;
         post("real-estate.process.reject-offer", { id: process.id, offerId: offer.id }, { reason }, "Proposta recusada.", "Não foi possível recusar a proposta.");
     };
 
-    const withdrawOffer = (offer) => {
-        const reason = window.prompt(`Marcar a proposta de ${offer.buyer_name} como retirada pelo comprador?\n\nMotivo (opcional):`, "");
+    const withdrawOffer = async (offer) => {
+        const reason = await ask({
+            title: `Marcar a proposta de ${offer.buyer_name} como retirada pelo comprador?`,
+            input: { label: "Motivo" },
+            confirmLabel: "Marcar como retirada",
+        });
         if (reason === null) return;
         post("real-estate.process.withdraw-offer", { id: process.id, offerId: offer.id }, { reason: reason || null }, "Proposta marcada como retirada.", "Não foi possível marcar a proposta.");
     };
 
-    const acceptOffer = (offer) => {
+    const acceptOffer = async (offer) => {
         const chosen = offers.choice?.chosen_offer_id;
         // Aceitar uma proposta diferente da que o proprietário escolheu é
         // possível (pode ter sido decidido ao telefone), mas nunca em silêncio.
         const warning = chosen && Number(chosen) !== Number(offer.id)
-            ? "\n\nATENÇÃO: o proprietário escolheu outra proposta. Vais aceitar uma diferente."
-            : "";
-        if (!window.confirm(`Aceitar a proposta de ${offer.buyer_name} por ${eur(offer.amount)}?${warning}`)) return;
+            ? "ATENÇÃO: o proprietário escolheu outra proposta. Vais aceitar uma diferente."
+            : null;
+        if (!(await ask({ title: `Aceitar a proposta de ${offer.buyer_name} por ${eur(offer.amount)}?`, warning, confirmLabel: "Aceitar proposta" }))) return;
         post("real-estate.process.accept-offer", { id: process.id, offerId: offer.id }, {}, "Proposta aceite.", "Não foi possível aceitar a proposta.");
     };
 
     const createLink = () => post("real-estate.process.create-offer-link", { id: process.id }, {}, "Link de propostas criado.", "Não foi possível criar o link.");
 
-    const revokeLink = () => {
-        if (!window.confirm("Revogar o link? Deixa de aceitar propostas novas. As que já entraram ficam como estão.")) return;
+    const revokeLink = async () => {
+        if (!(await ask({ title: "Revogar o link?", message: "Deixa de aceitar propostas novas. As que já entraram ficam como estão.", confirmLabel: "Revogar link", tone: "danger" }))) return;
         setBusy(true);
         router.delete(route("real-estate.process.revoke-offer-link", { id: process.id, linkId: offers.link.id }), {
             preserveScroll: true,
@@ -130,6 +147,15 @@ export default function OffersCard({ process, constants = {}, canManage }) {
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            {askDialog}
+            {registering && (
+                <RegisterOfferDialog
+                    offer={registering}
+                    busy={busy}
+                    onCancel={() => setRegistering(null)}
+                    onConfirm={(values, onErrors) => registerOffer(registering, values, onErrors)}
+                />
+            )}
             <div className="flex items-center justify-between gap-3 mb-4">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">
                     Propostas para este processo
@@ -174,7 +200,7 @@ export default function OffersCard({ process, constants = {}, canManage }) {
                             <div className="mt-4 space-y-3">
                                 {pending.map((offer) => (
                                     <OfferRow key={offer.id} offer={offer} canManage={canManage} busy={busy}
-                                        onRegister={canWrite ? () => registerOffer(offer) : undefined} onReject={() => rejectOffer(offer)} />
+                                        onRegister={canWrite ? () => setRegistering(offer) : undefined} onReject={() => rejectOffer(offer)} />
                                 ))}
                             </div>
                         </div>
@@ -376,6 +402,79 @@ function OfferRow({ offer, canManage, busy, selectable, checked, onToggle, onReg
                 </div>
             )}
         </div>
+    );
+}
+
+// Same rule as the rest of the app (NifInput, SimulateController::validateNIF):
+// 9 digits, or 5–20 letters/digits when marked as foreign. Empty is allowed.
+const nifError = (nif, foreign) => {
+    if (!nif) return null;
+    if (foreign) return nif.length < 5 ? "O NIF estrangeiro deve ter pelo menos 5 caracteres." : null;
+    return /^\d{9}$/.test(nif) ? null : "O NIF deve ter exatamente 9 dígitos.";
+};
+
+/**
+ * LF-100384 — registering an offer received by link asks for the internal
+ * notes and, when the buyer did not give it, the buyer's NIF: the CPCV reads
+ * it from the offer (LF-100386), so it no longer comes out «[a preencher]».
+ */
+function RegisterOfferDialog({ offer, busy, onCancel, onConfirm }) {
+    const [notes, setNotes] = useState(offer.consultant_notes || "");
+    const [nif, setNif] = useState(offer.buyer_nif || "");
+    const [nifForeign, setNifForeign] = useState(!!offer.buyer_nif && !/^\d{9}$/.test(offer.buyer_nif));
+    const [serverError, setServerError] = useState(null);
+    const [tried, setTried] = useState(false);
+    const localError = nifError(nif, nifForeign);
+    const error = serverError || (tried ? localError : null);
+
+    const submit = () => {
+        setTried(true);
+        if (localError || busy) return;
+        onConfirm({ notes: notes.trim(), nif, nifForeign }, (errors) => setServerError(errors?.buyer_nif || null));
+    };
+
+    return (
+        <DialogShell
+            title={`Registar a proposta de ${offer.buyer_name} (${eur(offer.amount)})?`}
+            onCancel={() => !busy && onCancel()}
+            footer={(
+                <>
+                    <button type="button" onClick={onCancel} disabled={busy} className={dialogButtonClass.cancel}>Cancelar</button>
+                    <button type="button" onClick={submit} disabled={busy} className={dialogButtonClass.default}>{busy ? "A registar…" : "Registar proposta"}</button>
+                </>
+            )}
+        >
+            <div className="space-y-4">
+                <NifInput
+                    title="NIF do comprador"
+                    titleColor="text-gray-800"
+                    noUppercase
+                    optional
+                    value={nif}
+                    isForeign={nifForeign}
+                    onChange={(e) => { setNif(e.target.value); setServerError(null); }}
+                    onForeignChange={(foreign) => { setNifForeign(foreign); setNif(""); setServerError(null); }}
+                    errorMessage={error}
+                    errorPositionBottom
+                    hint="Vai para o CPCV. Se não o souberes agora, podes completá-lo depois no cartão do CPCV."
+                    disabled={busy}
+                />
+                <div>
+                    <label htmlFor="register-offer-notes" className="block text-sm font-semibold text-gray-800 mb-1">
+                        Notas internas <span className="font-normal text-gray-500">(opcional)</span>
+                    </label>
+                    <textarea
+                        id="register-offer-notes"
+                        rows={3}
+                        maxLength={2000}
+                        value={notes}
+                        onChange={(e) => setNotes(e.target.value)}
+                        disabled={busy}
+                        className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-accent focus:ring-2 focus:ring-accent"
+                    />
+                </div>
+            </div>
+        </DialogShell>
     );
 }
 
