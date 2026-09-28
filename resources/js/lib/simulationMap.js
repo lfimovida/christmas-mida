@@ -570,7 +570,9 @@ export function simScenarioFromBackend(sc, capital, acquisition = "") {
             seguroVidaFonte: col(b => b.seguro_vida_fonte),
             // LF-100233 — qual BankFine preencheu esta coluna, se alguma; usado
             // só para o aviso de "FINE apagada" (a exclusão real é no servidor).
-            sourceBankFineId: col(b => b.source_bank_fine_id),
+            // Sempre string: o frontend carimba String(id), e um número vindo do
+            // servidor mudava a chave do payload (simMapPayloadKey) sem mudar nada.
+            sourceBankFineId: col(b => (b.source_bank_fine_id == null ? "" : String(b.source_bank_fine_id))),
             multirriscos: col(b => b.multirriscos),
             outrasObrigacoes: col(b => b.outras_obrigacoes),
             custosOperacao: col(b => b.custos_operacao),

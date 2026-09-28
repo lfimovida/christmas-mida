@@ -64,6 +64,13 @@ test('o aviso só diz «excluído» do que o servidor excluiu deste rascunho', (
     assert.doesNotMatch(detail, /\{orphanedBankNames\.join\(/);
 });
 
+test('o id da FINE vindo do servidor é string, como o que o frontend carimba', () => {
+    // Um número (42) contra o "42" carimbado mudava a chave do payload sem mudar
+    // nada, e a guarda do separador pendente (#190) nunca se limpava.
+    const sc = lib.simScenarioFromBackend({ name: 'C1', banks: [{ bank_name: 'CGD', source_bank_fine_id: 42 }, { bank_name: 'BPI', source_bank_fine_id: null }] }, '100000');
+    assert.deepEqual(sc.expenses.sourceBankFineId, ['42', '']);
+});
+
 const refs = (saving = false, conflict = false, savedKey = 'old') => ({
     savingRef: { current: saving }, conflictRef: { current: conflict }, savedKeyRef: { current: savedKey },
 });

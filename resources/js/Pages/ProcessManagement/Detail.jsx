@@ -6086,7 +6086,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                         )}
                                         {draftFineNotice.stale.length > 0 && (
                                             <p data-testid="ai-draft-stale-banks" className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 mb-2">
-                                                Sem FINE válida no mapa: {draftFineNotice.stale.join(', ')}. Este rascunho foi gerado antes
+                                                Sem FINE válida no mapa: {draftFineNotice.stale.join(', ')}. Este rascunho pode ter sido gerado antes
                                                 disso e ainda os pode incluir — gera de novo antes de o usar.
                                             </p>
                                         )}
