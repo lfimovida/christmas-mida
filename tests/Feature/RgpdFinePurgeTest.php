@@ -193,7 +193,15 @@ class RgpdFinePurgeTest extends TestCase
      */
     public function test_the_purge_does_not_reach_another_processs_fine_or_draft(): void
     {
-        [, $consent] = $this->makeConsentedProcess();
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        // Âncora positiva: a FINE e o rascunho do PRÓPRIO processo têm de sair,
+        // senão um withdraw() que regressasse cedo deixava tudo o resto verde.
+        $ownFine = $this->plantSubmittedFine($proposal);
+        BankSendDraft::create([
+            'proposal_id' => $proposal->id,
+            'note'        => 'Nota sobre a Joana Martins',
+            'recipients'  => [],
+        ]);
 
         $foreign = $this->foreignCreditProposal();
         $foreignFine = BankFine::create([
@@ -211,7 +219,12 @@ class RgpdFinePurgeTest extends TestCase
             'recipients'  => [],
         ]);
 
-        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+        $this->assertSame(
+            RgpdConsentWithdrawalService::RESULT_OK,
+            RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST')),
+        );
+        $this->assertNotNull($ownFine->fresh()->purged_at);
+        $this->assertSame(0, BankSendDraft::where('proposal_id', $proposal->id)->count());
 
         $foreignFine->refresh();
         $this->assertNull($foreignFine->purged_at);
