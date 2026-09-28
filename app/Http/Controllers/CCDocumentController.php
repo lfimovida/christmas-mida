@@ -468,22 +468,29 @@ class CCDocumentController extends Controller
 
             $file = $request->file('file');
 
-            if ($existingDocument) {
-                // Replace existing document
-                $document = DocumentStorageService::replaceIdentityDocument($existingDocument, $file);
-                $message = 'Documento de identidade substituído com sucesso';
-            } else {
+            // LF-100200: o mesmo bloqueio e a mesma releitura da etapa que o
+            // uploadDocument — um CC carregado num processo já expurgado por
+            // retirada de consentimento não teria expurgo nenhum à frente.
+            [$document, $message] = \Illuminate\Support\Facades\DB::transaction(function () use ($proposal, $existingDocument, $file, $titular, $validated) {
+                if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
+                    abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.', ['X-Refusal-Reason' => '1']);
+                }
+
+                if ($existingDocument) {
+                    // Replace existing document
+                    return [DocumentStorageService::replaceIdentityDocument($existingDocument, $file), 'Documento de identidade substituído com sucesso'];
+                }
+
                 // Create new document
-                $document = DocumentStorageService::storeIdentityDocument(
+                return [DocumentStorageService::storeIdentityDocument(
                     $file,
                     $proposal,
                     $titular,
                     $validated['titular_type'],
                     $validated['document_type'],
                     $validated['side']
-                );
-                $message = 'Documento de identidade carregado com sucesso';
-            }
+                ), 'Documento de identidade carregado com sucesso'];
+            });
 
             // Return Inertia-compatible response with document data
             if ($request->header('X-Inertia')) {

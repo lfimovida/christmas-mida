@@ -8,6 +8,7 @@ use App\Models\MidaMessage;
 use App\Models\User;
 use App\Services\Mida\Contracts\MidaProvider;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Role;
 use Tests\Fixtures\MidaFakeProvider;
@@ -125,10 +126,16 @@ class MidaConversationHistoryTest extends TestCase
     public function test_delete_removes_the_messages_even_without_a_foreign_key_cascade(): void
     {
         $doomed = MidaConversation::create(['user_id' => $this->owner->id, 'title' => 'A apagar']);
-        $doomed->messages()->create(['role' => 'user', 'content' => 'Nota do processo do cliente']);
+        $doomedQuestion = $doomed->messages()->create(['role' => 'user', 'content' => 'Nota do processo do cliente']);
         $doomed->messages()->create(['role' => 'assistant', 'content' => 'Resposta com a nota']);
         $kept = MidaConversation::create(['user_id' => $this->owner->id, 'title' => 'A manter']);
-        $kept->messages()->create(['role' => 'user', 'content' => 'Pergunta que fica']);
+        $keptQuestion = $kept->messages()->create(['role' => 'user', 'content' => 'Pergunta que fica']);
+        // As ligações ao processo (LF-100199) também não têm chave estrangeira:
+        // `mida_messages` é MyISAM em dev e em produção.
+        DB::table('mida_message_proposals')->insert([
+            ['mida_message_id' => $doomedQuestion->id, 'proposal_id' => 4242],
+            ['mida_message_id' => $keptQuestion->id, 'proposal_id' => 4242],
+        ]);
 
         Schema::disableForeignKeyConstraints();
         try {
@@ -141,5 +148,9 @@ class MidaConversationHistoryTest extends TestCase
         $this->assertSame(['Pergunta que fica'], MidaMessage::where('conversation_id', $kept->id)->pluck('content')->all());
         $this->assertDatabaseMissing('mida_conversations', ['id' => $doomed->id]);
         $this->assertSame(0, MidaMessage::where('conversation_id', $doomed->id)->count());
+        $this->assertSame(
+            [$keptQuestion->id],
+            DB::table('mida_message_proposals')->where('proposal_id', 4242)->pluck('mida_message_id')->all(),
+        );
     }
 }
