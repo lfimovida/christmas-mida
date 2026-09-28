@@ -1293,6 +1293,27 @@ class RealEstateProcess extends Model
         return $this->belongsTo(Proposal::class, 'credit_proposal_id');
     }
 
+    /**
+     * Offers have reached the owner by email at least once — the event that
+     * moves «Anúncio do Imóvel» to «Propostas Recebidas» (LF-100385). A request
+     * whose email did not leave keeps `sent_at` null and does not count.
+     */
+    public function offersSentToOwner(): bool
+    {
+        return $this->offerChoiceRequests()->whereNotNull('sent_at')->exists();
+    }
+
+    /**
+     * The buyer's credit is handled by us and its credit process exists — the
+     * event that moves «CPCV» to «Processo em Análise de Crédito» (LF-100385).
+     */
+    public function creditHandedOffInternally(): bool
+    {
+        return $this->credit_mode === self::CREDIT_MODE_INTERNAL
+            && $this->credit_proposal_id !== null
+            && $this->creditProposal()->exists();
+    }
+
     public function creditOffer(): BelongsTo
     {
         return $this->belongsTo(RealEstateOffer::class, 'credit_offer_id');

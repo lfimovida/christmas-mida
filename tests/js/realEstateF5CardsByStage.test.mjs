@@ -127,5 +127,21 @@ test('CPCV: a página de impressão não tem «Voltar ao processo»', () => {
     assert.ok(!text.includes('Voltar ao processo'), 'o botão continua lá');
 });
 
+// ------------------------------------------------ 4. «CPCV» stays manual (LF-100385)
+const HINT = 'Quando o CPCV avançar, muda a etapa para «CPCV»';
+const accepted = { ...offer, status: 'aceite', status_label: 'Aceite' };
+
+test('propostas: com uma proposta aceite e o imóvel no site, sugere mudar para «CPCV»', () => {
+    const text = offersHtml(proc('Propostas Recebidas', { offers: { items: [accepted], still_advertised: true } }));
+    assert.ok(text.includes('Proposta aceite. ' + HINT), text.slice(0, 600));
+});
+
+test('propostas: sem proposta aceite, ou já fora do site, não sugere nada', () => {
+    const none = offersHtml(proc('Propostas Recebidas', { offers: { items: [offer], still_advertised: true } }));
+    assert.ok(!none.includes(HINT), 'sugeriu sem proposta aceite');
+    const past = offersHtml(proc('CPCV', { offers: { items: [accepted], still_advertised: false } }));
+    assert.ok(!past.includes(HINT), 'sugeriu depois de sair do site');
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exitCode = failed ? 1 : 0;

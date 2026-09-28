@@ -702,7 +702,9 @@ function RemindersCard({ process, canManage }) {
 }
 
 /**
- * «As etapas avançam sozinhas até ao Marketing do Imóvel» (LF-100242).
+ * «As etapas avançam sozinhas até ao Marketing do Imóvel» (LF-100242), and at
+ * two later events — offers sent to the owner, credit opened with us
+ * (LF-100385). The server's `pending_reason` also says where it is manual.
  *
  * Diz em que pé está o automatismo, o que falta para o próximo salto, e dá o
  * interruptor — a saída de emergência. Recuar a etapa à mão desliga-o sozinho.
@@ -733,8 +735,8 @@ function AutoAdvanceBand({ process, canManage }) {
                     </p>
                     <p className="text-sm text-gray-800 mt-1 ml-5">
                         {auto.enabled
-                            ? (auto.pending_reason || `As etapas avançam sozinhas até «${auto.stop_stage}», onde o processo espera por ti.`)
-                            : "As etapas deste processo só mudam à mão. Ligar volta a pô-lo a avançar sozinho até ao marketing."}
+                            ? (auto.pending_reason || "O processo avança sozinho assim que acontecer o passo seguinte.")
+                            : "As etapas deste processo só mudam à mão. Ligar volta a pô-lo a avançar sozinho a cada passo que acontece."}
                     </p>
                 </div>
                 {canManage && (
