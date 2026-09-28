@@ -181,6 +181,20 @@ class ComposeEnvDefaultsTest extends TestCase
         $this->assertSame([], $differences, "Defaults que o compose mata (usar App\\Support\\EnvDefault::get):\n".implode("\n", $differences));
     }
 
+    /**
+     * config/hashing.php repete o bloco `bcrypt` inteiro (o Laravel junta ao
+     * primeiro nível): uma chave do framework que falte aqui desaparece sem
+     * erro — sem `verify`, o BcryptHasher deixava de confirmar o algoritmo.
+     */
+    public function test_the_bcrypt_override_keeps_every_framework_key(): void
+    {
+        $framework = require self::basePath().'/vendor/laravel/framework/config/hashing.php';
+        $ours = require self::basePath().'/config/hashing.php';
+
+        $this->assertContains('verify', array_keys($framework['bcrypt']), 'O framework deixou de ter bcrypt.verify: rever este teste.');
+        $this->assertSame([], array_values(array_diff(array_keys($framework['bcrypt']), array_keys($ours['bcrypt']))), 'Chaves do bcrypt do framework em falta em config/hashing.php.');
+    }
+
     /** Uma exceção que já não difere é lixo e esconde a próxima regressão. */
     public function test_every_exception_still_differs(): void
     {
