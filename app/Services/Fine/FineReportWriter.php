@@ -719,6 +719,18 @@ PROMPT;
         }
 
         $lines[] = 'BANCOS PROPOSTOS:';
+        // LF-100380: duas propostas do mesmo banco («CGD» e «CGD – Aquisição +
+        // obras») são duas colunas. O texto tem de dizer de qual fala, pelo
+        // nome exato da coluna — senão o valor de uma parece ser da outra.
+        $byBank = [];
+        foreach ($banks as $bank) {
+            $byBank[BankNameMatcher::canonical((string) ($bank['bank_name'] ?? ''))][] = $this->sanitize($bank['bank_name'] ?? '', 60);
+        }
+        foreach ($byBank as $code => $names) {
+            if ($code !== '' && count($names) > 1) {
+                $lines[] = 'Atenção: há ' . count($names) . ' propostas do mesmo banco (' . implode(' e ', array_map(fn ($n) => "«{$n}»", $names)) . '). Refere cada uma SEMPRE pelo nome exato da coluna.';
+            }
+        }
         foreach ($banks as $bank) {
             $lines[] = '- Banco: ' . $this->sanitize($bank['bank_name'] ?? 's/ nome', 60);
             foreach ($this->rowLines($this->rowsFor($bank, includeAcquisition: ! $isTransfer)) as $line) {
@@ -845,10 +857,15 @@ PROMPT;
                 }
 
                 foreach ($resolved as $index) {
-                    $value = $this->mapNumber($banks[$index]['valor_aquisicao'] ?? null);
                     $matches = false;
-                    foreach ($amount as $candidate) {
-                        $matches = $matches || ($value !== null && abs($value - $candidate) < 0.005);
+                    // LF-100380: «CGD» sozinho, com duas propostas da CGD no
+                    // mapa, pode ser qualquer uma delas — o valor tem de ser o
+                    // de uma das colunas desse banco (nunca um valor inventado).
+                    foreach ($this->sameBankColumns($banks, $index) as $sibling) {
+                        $value = $this->mapNumber($banks[$sibling]['valor_aquisicao'] ?? null);
+                        foreach ($amount as $candidate) {
+                            $matches = $matches || ($value !== null && abs($value - $candidate) < 0.005);
+                        }
                     }
                     if (! $matches) {
                         throw new RuntimeException('A Mida escreveu um Valor de Aquisição que não é o do Banco '
@@ -997,6 +1014,29 @@ PROMPT;
         $before = "/({$number})\s*(?:€|EUR|euros?)?\s+de\s+{$phrase}/iu";
 
         return preg_match($before, $sentence, $found) ? $this->numberCandidates($found[1]) : [];
+    }
+
+    /**
+     * LF-100380 — as colunas que uma menção da coluna $index pode designar: ela
+     * própria e, quando é a coluna PRINCIPAL de um banco com mais propostas no
+     * mapa (a menção foi só «CGD»), também as outras colunas desse banco. Uma
+     * coluna de proposta a mais («CGD – Obras») só responde por si.
+     */
+    private function sameBankColumns(array $banks, int $index): array
+    {
+        $name = (string) ($banks[$index]['bank_name'] ?? '');
+        $code = BankNameMatcher::canonical($name);
+        if ($code === '' || ! isset(BankNameMatcher::lookup()[BankNameMatcher::normalize($name)])) {
+            return [$index];
+        }
+        $out = [];
+        foreach ($banks as $i => $bank) {
+            if (BankNameMatcher::canonical((string) ($bank['bank_name'] ?? '')) === $code) {
+                $out[] = $i;
+            }
+        }
+
+        return $out;
     }
 
     /** Revisão C-2 — o nome da coluna e os aliases do BankNameMatcher, normalizados. */

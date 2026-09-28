@@ -506,6 +506,15 @@ class RgpdConsentWithdrawalService
                 'error_message'     => null,
                 'purged_at'         => now(),
             ]);
+
+        // LF-100380: o banco escolhido pelo cliente é o cabeçalho da coluna, e
+        // o de uma oferta a mais é texto livre da GC («CGD – obras da casa da
+        // Maria»). Fica só o banco — é esse o facto que se guarda.
+        $chosen = trim((string) $proposal->selected_bank_name);
+        if ($chosen !== '' && ! \App\Services\SimulationMapService::isBareBankHeader($chosen)) {
+            $code = \App\Support\BankNameMatcher::canonical($chosen);
+            Proposal::whereKey($proposal->id)->update(['selected_bank_name' => $code !== '' ? $code : self::PURGED_PLACEHOLDER]);
+        }
     }
 
     /**

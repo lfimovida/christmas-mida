@@ -331,6 +331,7 @@ class SimulationMapService
             // falling back by name would hand the client the OTHER offer's FINE.
             // One of another scenario (a FINE applied to several tabs) is not
             // this tab's FINE; that column falls back to the name, as before.
+            $source = null;
             $sourceId = $bank['source_bank_fine_id'] ?? null;
             if ($sourceId !== null && $sourceId !== '') {
                 $source = $byId[(int) $sourceId] ?? null;
@@ -343,14 +344,41 @@ class SimulationMapService
                 }
             }
 
+            // By name. The bank's own FINE (the main offer) only answers a
+            // column whose header is JUST the bank («CGD», «Caixa Geral de
+            // Depósitos»): a header with more («CGD – Obras») is an extra offer
+            // and only its own FINE, matched by the whole header, may fill it —
+            // with that FINE gone, or recorded under another scenario, the
+            // column has none, never the other offer's.
             $offerKey = 'offer:' . BankNameMatcher::normalize($column);
-            $id = $exact[$offerKey] ?? $untyped[$offerKey] ?? $exact[$key] ?? $untyped[$key] ?? null;
+            $isExtraOffer = $source !== null && $source->offer_label !== null;
+            $id = $exact[$offerKey] ?? $untyped[$offerKey]
+                ?? (! $isExtraOffer && self::isBareBankHeader($column) ? ($exact[$key] ?? $untyped[$key] ?? null) : null);
             if ($id !== null) {
                 $out[$column] = $id;
             }
         }
 
         return $out;
+    }
+
+    /**
+     * LF-100380 — the column header names ONLY the bank (the bank's main offer),
+     * not an extra offer: an alias of a known bank («CGD», «Caixa Geral de
+     * Depósitos»), or — for a bank outside the alias table — a header whose whole
+     * name is its identity.
+     */
+    public static function isBareBankHeader(string $column): bool
+    {
+        $norm = BankNameMatcher::normalize($column);
+        if ($norm === '') {
+            return false;
+        }
+        if (isset(BankNameMatcher::lookup()[$norm])) {
+            return true;
+        }
+
+        return BankNameMatcher::canonical($column) === mb_strtoupper($norm);
     }
 
     /**

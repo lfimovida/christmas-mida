@@ -352,7 +352,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'proposals.number'                           => 'mantida: o número do processo',
         'proposals.stage'                            => 'mantida: a etapa (fica em Recusado RGPD)',
         'proposals.docs_stage_before_invalidation'   => 'mantida: nome da etapa memorizada ao invalidar um documento validado (LF-1097), sem dados da pessoa',
-        'proposals.selected_bank_name'               => 'mantida: que banco foi escolhido',
+        'proposals.selected_bank_name'               => 'mantida: que banco foi escolhido (o nome de uma oferta a mais fica reduzido ao banco — purgeFines, LF-100380)',
         'proposals.bank_choice_scenario_fingerprint' => 'mantida: impressão do cenário mostrado, sem dados da pessoa',
         'proposals.banks_daily_reminder_time'        => 'mantida: a que horas corre o lembrete aos bancos',
         'real_estate_leads.name'                     => 'expurgada (anonymiseOriginatingLeads)',

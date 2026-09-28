@@ -3396,6 +3396,12 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                         type: 'info',
                     });
                 } else {
+                    // A FINE a substituir já não existe (outra GC apagou-a): o
+                    // servidor devolve o lugar tal como está, e a escolha recomeça.
+                    if (Array.isArray(res?.data?.existing)) {
+                        setFineReview(prev => prev ? { ...prev, ...FINE_CHOICE_RESET, serverConflicts: res.data.existing } : prev);
+                        router.reload({ only: ['bankFines'] });
+                    }
                     handleToast({
                         message: 'Não foi possível submeter a FINE',
                         description: res?.data?.message || 'Tente novamente.',
@@ -3406,197 +3412,203 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 return;
             }
         }
-        const newFineId = data?.bank_fine?.id;
-        // Onde escreve: a coluna da FINE substituída, a da nova oferta (com o
-        // nome gravado pelo servidor), ou a coluna principal do banco.
-        const offerLabel = data?.bank_fine?.offer_label || target.offerLabel || null;
-        const columnTarget = { ...target, offerLabel: offerLabel === '\u0000' ? null : offerLabel };
-        const columnName = columnTarget.offerLabel || bankName;
+        // Revisão F5: aconteça o que acontecer ao aplicar, o botão volta a
+        // ficar ativo (um reenvio é idempotente: o mesmo ficheiro devolve a
+        // FINE já criada).
+        try {
+            const newFineId = data?.bank_fine?.id;
+            // Onde escreve: a coluna da FINE substituída, a da nova oferta (com o
+            // nome gravado pelo servidor), ou a coluna principal do banco.
+            const offerLabel = data?.bank_fine?.offer_label || target.offerLabel || null;
+            const columnTarget = { ...target, offerLabel: offerLabel === '\u0000' ? null : offerLabel };
+            const columnName = columnTarget.offerLabel || bankName;
 
-        // Quantos separadores novos isto criou. Contado no ciclo abaixo, onde a
-        // criação acontece de facto: contá-lo à cabeça passou a dar um número a
-        // mais desde que um separador vazio é reaproveitado em vez de duplicado.
-        let created = 0;
+            // Quantos separadores novos isto criou. Contado no ciclo abaixo, onde a
+            // criação acontece de facto: contá-lo à cabeça passou a dar um número a
+            // mais desde que um separador vazio é reaproveitado em vez de duplicado.
+            let created = 0;
 
-        // 2) Copy the checked values into the map (client-side; the map's own
-        //    auto-save persists them — there is no "Guardar" button since #186).
-        //    O separador ativo NÃO muda (LF-100211, U2), salvo quando fica vazio
-        //    e a FINE caiu noutro: o PDF e a página pública do cliente usam o
-        //    cenário ativo, e deixar uma aba vazia selecionada arriscava enviar
-        //    um mapa em branco ao cliente (validação #190, achado 3).
-        //    A aplicação é calculada FORA do updater do setScenarios: o updater
-        //    só corre na fase de render, por isso ler dele o índice aplicado era
-        //    uma corrida — o setActiveIdx a seguir podia ainda ver `null` e não
-        //    selecionar separador nenhum. `scenariosRef` traz sempre o estado
-        //    mais recente, e o resultado é aplicado de uma vez.
-        // Revisão L-17: uma coluna que a FINE cria nasce com os valores do
-        // processo (aquisição / empréstimo), como qualquer outra coluna — num
-        // separador novo só a ATUAL os herdava e o banco da FINE ficava sem eles.
-        const fineColumnSeeds = {
-            valorAquisicao: defaultAcquisition ? simFmtMoney(simParseNum(defaultAcquisition)) : '',
-            valorEmprestimo: defaultLoanCapital ? simFmtMoney(simParseNum(defaultLoanCapital)) : '',
-        };
-        let appliedIdx = null;
-        const appliedIdxs = [];
-        let next = [...scenariosRef.current];
-        // Uma FINE pode descrever DOIS cenários do mesmo tipo (duas ofertas
-        // diferentes caem ambas em "outros"), por isso cada grupo tem de ir
-        // para um separador distinto — senão o segundo escrevia por cima do
-        // primeiro e a segunda oferta do banco desaparecia.
-        // Revisão O-1: os destinos são os da pré-visualização (fineGroupTargets
-        // sobre a mesma lista de blocos); um bloco desmarcado não cria nada.
-        const targets = fineGroupTargets(next, groups || [], activeIdx);
-        // LF-1127: quando um separador de destino JÁ tinha valores antes desta
-        // aplicação, avisa-se depois — só informativo, nada é bloqueado.
-        let targetHadValues = false;
-        // LF-1099: cada coluna preenchida pela FINE dispara a simulação
-        // automática do NOSSO seguro de vida (Real Vida) para essa coluna.
-        const autoQuoteTargets = [];
-        for (const [gi, group] of (groups || []).entries()) {
-            if (!group.fields.some(f => f.checked)) continue;
+            // 2) Copy the checked values into the map (client-side; the map's own
+            //    auto-save persists them — there is no "Guardar" button since #186).
+            //    O separador ativo NÃO muda (LF-100211, U2), salvo quando fica vazio
+            //    e a FINE caiu noutro: o PDF e a página pública do cliente usam o
+            //    cenário ativo, e deixar uma aba vazia selecionada arriscava enviar
+            //    um mapa em branco ao cliente (validação #190, achado 3).
+            //    A aplicação é calculada FORA do updater do setScenarios: o updater
+            //    só corre na fase de render, por isso ler dele o índice aplicado era
+            //    uma corrida — o setActiveIdx a seguir podia ainda ver `null` e não
+            //    selecionar separador nenhum. `scenariosRef` traz sempre o estado
+            //    mais recente, e o resultado é aplicado de uma vez.
+            // Revisão L-17: uma coluna que a FINE cria nasce com os valores do
+            // processo (aquisição / empréstimo), como qualquer outra coluna — num
+            // separador novo só a ATUAL os herdava e o banco da FINE ficava sem eles.
+            const fineColumnSeeds = {
+                valorAquisicao: defaultAcquisition ? simFmtMoney(simParseNum(defaultAcquisition)) : '',
+                valorEmprestimo: defaultLoanCapital ? simFmtMoney(simParseNum(defaultLoanCapital)) : '',
+            };
+            let appliedIdx = null;
+            const appliedIdxs = [];
+            let next = [...scenariosRef.current];
+            // Uma FINE pode descrever DOIS cenários do mesmo tipo (duas ofertas
+            // diferentes caem ambas em "outros"), por isso cada grupo tem de ir
+            // para um separador distinto — senão o segundo escrevia por cima do
+            // primeiro e a segunda oferta do banco desaparecia.
+            // Revisão O-1: os destinos são os da pré-visualização (fineGroupTargets
+            // sobre a mesma lista de blocos); um bloco desmarcado não cria nada.
+            const targets = fineGroupTargets(next, groups || [], activeIdx);
+            // LF-1127: quando um separador de destino JÁ tinha valores antes desta
+            // aplicação, avisa-se depois — só informativo, nada é bloqueado.
+            let targetHadValues = false;
+            // LF-1099: cada coluna preenchida pela FINE dispara a simulação
+            // automática do NOSSO seguro de vida (Real Vida) para essa coluna.
+            const autoQuoteTargets = [];
+            for (const [gi, group] of (groups || []).entries()) {
+                if (!group.fields.some(f => f.checked)) continue;
 
-            const target = targets[gi];
-            let idx = target.idx;
-            if (target.kind === 'adopt') {
-                // The FINE's scenario type has no tab yet and an untyped tab is
-                // still empty: adopt it instead of appending beside it. Every
-                // process starts with exactly such a tab ("Cenário 1"), and
-                // appending left it behind for good — a permanently empty FIRST
-                // tab that read as "it deleted everything". Clearing the name
-                // lets simScenarioLabel name it after the type.
-                next[idx] = { ...next[idx], type: group.type, name: '' };
-            } else if (target.kind === 'new') {
-                // Cenário novo: só a coluna ATUAL (LF-100211 B1) — e numa
-                // Transferência a ATUAL existe sempre (fineNewScenario).
-                next = [...next, fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next })];
-                idx = next.length - 1;
-                created += 1;
-            }
-
-            // LF-1127: o aviso mede o destino ANTES desta aplicação.
-            // LF-100211 (U2): a COLUNA deste banco, não o separador — uma FINE
-            // numa coluna nova de um separador com outros bancos dizia que
-            // tinha substituído valores que nunca existiram.
-            const colBefore = fineTargetColumnIndex(next[idx], bankName, columnTarget);
-            if (colBefore >= 0 && simColumnIsFilled(next[idx], colBefore)) targetHadValues = true;
-
-            const clone = JSON.parse(JSON.stringify(next[idx]));
-            // H-1: a coluna é a do BANCO desta FINE dentro DESTE cenário. Se
-            // este separador ainda não tem esse banco, cria-se a coluna em vez
-            // de escrever às cegas por cima da coluna de outro banco. Uma FINE
-            // escreve SEMPRE numa única coluna por separador — a escolhida no
-            // dropdown de revisão (invariante verificado na LF-1127).
-            // LF-100380: a coluna da oferta escolhida no diálogo; uma nova
-            // oferta nasce aqui, com o nome dela como cabeçalho.
-            let col = fineTargetColumnIndex(clone, bankName, columnTarget);
-            if (col < 0) col = simAppendBankColumn(clone, columnName, fineColumnSeeds);
-            // LF-100233 — a coluna fica a saber que FINE a preencheu.
-            if (newFineId) {
-                if (!clone.expenses.sourceBankFineId) clone.expenses.sourceBankFineId = clone.banks.map(() => "");
-                clone.expenses.sourceBankFineId[col] = String(newFineId);
-            }
-            for (const f of group.fields) {
-                if (!f.checked) continue;
-                // Também os impostos de escritura: a FINE do BPI preenche a
-                // célula do BPI e só essa (08/09 — o Selo sobre o crédito muda
-                // com o montante que cada banco aprova). Para os levar às outras
-                // colunas há a ação "copiar para as outras colunas" na célula.
-                if (clone[f.bucket] && clone[f.bucket][f.col]) {
-                    clone[f.bucket][f.col][col] = f.proposed;
+                const target = targets[gi];
+                let idx = target.idx;
+                if (target.kind === 'adopt') {
+                    // The FINE's scenario type has no tab yet and an untyped tab is
+                    // still empty: adopt it instead of appending beside it. Every
+                    // process starts with exactly such a tab ("Cenário 1"), and
+                    // appending left it behind for good — a permanently empty FIRST
+                    // tab that read as "it deleted everything". Clearing the name
+                    // lets simScenarioLabel name it after the type.
+                    next[idx] = { ...next[idx], type: group.type, name: '' };
+                } else if (target.kind === 'new') {
+                    // Cenário novo: só a coluna ATUAL (LF-100211 B1) — e numa
+                    // Transferência a ATUAL existe sempre (fineNewScenario).
+                    next = [...next, fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next })];
+                    idx = next.length - 1;
+                    created += 1;
                 }
+
+                // LF-1127: o aviso mede o destino ANTES desta aplicação.
+                // LF-100211 (U2): a COLUNA deste banco, não o separador — uma FINE
+                // numa coluna nova de um separador com outros bancos dizia que
+                // tinha substituído valores que nunca existiram.
+                const colBefore = fineTargetColumnIndex(next[idx], bankName, columnTarget);
+                if (colBefore >= 0 && simColumnIsFilled(next[idx], colBefore)) targetHadValues = true;
+
+                const clone = JSON.parse(JSON.stringify(next[idx]));
+                // H-1: a coluna é a do BANCO desta FINE dentro DESTE cenário. Se
+                // este separador ainda não tem esse banco, cria-se a coluna em vez
+                // de escrever às cegas por cima da coluna de outro banco. Uma FINE
+                // escreve SEMPRE numa única coluna por separador — a escolhida no
+                // dropdown de revisão (invariante verificado na LF-1127).
+                // LF-100380: a coluna da oferta escolhida no diálogo; uma nova
+                // oferta nasce aqui, com o nome dela como cabeçalho.
+                let col = fineTargetColumnIndex(clone, bankName, columnTarget);
+                if (col < 0) col = simAppendBankColumn(clone, columnName, fineColumnSeeds);
+                // LF-100233 — a coluna fica a saber que FINE a preencheu.
+                if (newFineId) {
+                    if (!clone.expenses.sourceBankFineId) clone.expenses.sourceBankFineId = clone.banks.map(() => "");
+                    clone.expenses.sourceBankFineId[col] = String(newFineId);
+                }
+                for (const f of group.fields) {
+                    if (!f.checked) continue;
+                    // Também os impostos de escritura: a FINE do BPI preenche a
+                    // célula do BPI e só essa (08/09 — o Selo sobre o crédito muda
+                    // com o montante que cada banco aprova). Para os levar às outras
+                    // colunas há a ação "copiar para as outras colunas" na célula.
+                    if (clone[f.bucket] && clone[f.bucket][f.col]) {
+                        clone[f.bucket][f.col][col] = f.proposed;
+                    }
+                }
+                // Auto-simulação do seguro (LF-1099): com os dados ACABADOS de
+                // aplicar nesta coluna. Nunca por cima de um valor que a GC
+                // escreveu à mão (fonte vazia + célula preenchida) — recalcular é
+                // sempre possível pela ação discreta na célula.
+                const manualSeguro = String(clone.expenses.seguroVida?.[col] || '').trim() !== ''
+                    && !(clone.expenses.seguroVidaFonte?.[col]);
+                if (!manualSeguro) {
+                    autoQuoteTargets.push({
+                        idx,
+                        // LF-100380: pelo CABEÇALHO desta coluna — com duas ofertas
+                        // da CGD, o nome do banco apanhava a primeira.
+                        columnName: clone.banks[col],
+                        loan: clone.expenses.valorEmprestimo?.[col] || '',
+                        duracao: clone.expenses.duracao?.[col] || '',
+                        spread: clone.rates.spread?.[col] || '',
+                        euribor: clone.rates.euribor?.[col] || '',
+                    });
+                }
+                next[idx] = clone;
+                if (appliedIdx === null) appliedIdx = idx;
+                if (!appliedIdxs.includes(idx)) appliedIdxs.push(idx);
             }
-            // Auto-simulação do seguro (LF-1099): com os dados ACABADOS de
-            // aplicar nesta coluna. Nunca por cima de um valor que a GC
-            // escreveu à mão (fonte vazia + célula preenchida) — recalcular é
-            // sempre possível pela ação discreta na célula.
-            const manualSeguro = String(clone.expenses.seguroVida?.[col] || '').trim() !== ''
-                && !(clone.expenses.seguroVidaFonte?.[col]);
-            if (!manualSeguro) {
-                autoQuoteTargets.push({
-                    idx,
-                    // LF-100380: pelo CABEÇALHO desta coluna — com duas ofertas
-                    // da CGD, o nome do banco apanhava a primeira.
-                    columnName: clone.banks[col],
-                    loan: clone.expenses.valorEmprestimo?.[col] || '',
-                    duracao: clone.expenses.duracao?.[col] || '',
-                    spread: clone.rates.spread?.[col] || '',
-                    euribor: clone.rates.euribor?.[col] || '',
+            setScenarios(next);
+            // LF-100211 (U2): a GC fica no separador em que estava — o «Gerar
+            // rascunho» e o PDF usam o separador ativo, e mudá-lo sem aviso fazia-os
+            // seguir para outro cenário. Exceção, dita no toast: o separador aberto
+            // ficou VAZIO e a FINE caiu noutro (validação #190, achado 3).
+            let keepIdx = activeIdx;
+            if (appliedIdx !== null && !appliedIdxs.includes(activeIdx) && !simScenarioIsFilled(next[activeIdx])) {
+                keepIdx = appliedIdx;
+            }
+            const switchedTab = keepIdx !== activeIdx;
+            if (appliedIdx !== null) {
+                if (switchedTab) setActiveIdx(keepIdx);
+                // Segura a seleção contra o reload parcial que a submissão dispara
+                // já a seguir (ver pendingActiveIdxRef).
+                pendingActiveIdxRef.current = { proposalId, idx: keepIdx };
+            }
+            const tabLabels = simScenarioLabels(next);
+            const appliedNote = appliedIdxs.length
+                ? ` Valores aplicados em: ${appliedIdxs.map(i => `«${tabLabels[i]}»`).join(', ')}.`
+                    + (switchedTab ? ` Mudámos para «${tabLabels[keepIdx]}» porque o separador aberto está vazio.` : '')
+                : '';
+            if (targetHadValues) {
+                // LF-1127 — informativo apenas: nada foi apagado sem confirmação
+                // (os campos que sobrescrevem valores começam desmarcados), mas a
+                // GC deve saber que a coluna deste banco não estava vazia.
+                handleToast({
+                    message: 'A coluna deste banco já tinha valores',
+                    description: 'Os campos assinalados na revisão substituíram os valores da coluna deste banco; os restantes ficaram como estavam.',
+                    type: 'info',
                 });
             }
-            next[idx] = clone;
-            if (appliedIdx === null) appliedIdx = idx;
-            if (!appliedIdxs.includes(idx)) appliedIdxs.push(idx);
-        }
-        setScenarios(next);
-        // LF-100211 (U2): a GC fica no separador em que estava — o «Gerar
-        // rascunho» e o PDF usam o separador ativo, e mudá-lo sem aviso fazia-os
-        // seguir para outro cenário. Exceção, dita no toast: o separador aberto
-        // ficou VAZIO e a FINE caiu noutro (validação #190, achado 3).
-        let keepIdx = activeIdx;
-        if (appliedIdx !== null && !appliedIdxs.includes(activeIdx) && !simScenarioIsFilled(next[activeIdx])) {
-            keepIdx = appliedIdx;
-        }
-        const switchedTab = keepIdx !== activeIdx;
-        if (appliedIdx !== null) {
-            if (switchedTab) setActiveIdx(keepIdx);
-            // Segura a seleção contra o reload parcial que a submissão dispara
-            // já a seguir (ver pendingActiveIdxRef).
-            pendingActiveIdxRef.current = { proposalId, idx: keepIdx };
-        }
-        const tabLabels = simScenarioLabels(next);
-        const appliedNote = appliedIdxs.length
-            ? ` Valores aplicados em: ${appliedIdxs.map(i => `«${tabLabels[i]}»`).join(', ')}.`
-                + (switchedTab ? ` Mudámos para «${tabLabels[keepIdx]}» porque o separador aberto está vazio.` : '')
-            : '';
-        if (targetHadValues) {
-            // LF-1127 — informativo apenas: nada foi apagado sem confirmação
-            // (os campos que sobrescrevem valores começam desmarcados), mas a
-            // GC deve saber que a coluna deste banco não estava vazia.
-            handleToast({
-                message: 'A coluna deste banco já tinha valores',
-                description: 'Os campos assinalados na revisão substituíram os valores da coluna deste banco; os restantes ficaram como estavam.',
-                type: 'info',
-            });
-        }
-        // Dispara as cotações do seguro em fundo — o resultado cai nas células
-        // quando chegar; falhas mostram toast e a célula fica manual com
-        // "recalcular" (LF-1099).
-        runAutoLifeQuotes(autoQuoteTargets);
+            // Dispara as cotações do seguro em fundo — o resultado cai nas células
+            // quando chegar; falhas mostram toast e a célula fica manual com
+            // "recalcular" (LF-1099).
+            runAutoLifeQuotes(autoQuoteTargets);
 
-        if (!extractionId) {
+            if (!extractionId) {
+                setFineReview(null);
+                handleToast({
+                    message: 'Valores aplicados ao mapa',
+                    description: (created > 0
+                        ? `${created} cenário(s) criado(s) a partir da FINE. Reveja os valores antes de seguirem para o cliente. As alterações são guardadas automaticamente.`
+                        : 'Reveja os valores aplicados antes de seguirem para o cliente. As alterações são guardadas automaticamente.') + appliedNote,
+                    type: 'success',
+                });
+                return;
+            }
+
+            // Now (and only now) is there a BankFine — refresh "FINEs submetidas".
+            router.reload({ only: ['bankFines'] });
+            // Reenvio que substitui uma FINE: o servidor apagou-a e devolve os ids
+            // substituídos. Toda a coluna que lhes apontava passa para a nova, com
+            // ou sem campos marcados — senão reenviar sem marcar nada deixava a
+            // coluna «sem FINE válida». (As colunas preenchidas agora já foram
+            // carimbadas com a nova FINE acima.)
+            const replacedIds = data?.replaced_fine_ids || [];
+            if (newFineId && replacedIds.length) {
+                setScenarios(prev => simRemapSourceFineIds(prev, replacedIds, newFineId));
+            }
             setFineReview(null);
             handleToast({
-                message: 'Valores aplicados ao mapa',
+                message: 'FINE submetida',
                 description: (created > 0
-                    ? `${created} cenário(s) criado(s) a partir da FINE. Reveja os valores antes de seguirem para o cliente. As alterações são guardadas automaticamente.`
-                    : 'Reveja os valores aplicados antes de seguirem para o cliente. As alterações são guardadas automaticamente.') + appliedNote,
+                    ? `Adicionada a “FINEs submetidas”. ${created} cenário(s) criado(s) a partir da FINE; reveja os valores antes de seguirem para o cliente.`
+                    : 'Adicionada a “FINEs submetidas”. Os valores assinalados foram copiados para o mapa e são guardados automaticamente.')
+                    + (data?.bank_fine?.offer_label && !replacedIds.length ? ` Novo cenário de comparação: «${data.bank_fine.offer_label}».` : '')
+                    + appliedNote,
                 type: 'success',
             });
-            return;
+        } finally {
+            setFineSubmitting(false);
         }
-
-        // Now (and only now) is there a BankFine — refresh "FINEs submetidas".
-        router.reload({ only: ['bankFines'] });
-        // Reenvio que substitui uma FINE: o servidor apagou-a e devolve os ids
-        // substituídos. Toda a coluna que lhes apontava passa para a nova, com
-        // ou sem campos marcados — senão reenviar sem marcar nada deixava a
-        // coluna «sem FINE válida». (As colunas preenchidas agora já foram
-        // carimbadas com a nova FINE acima.)
-        const replacedIds = data?.replaced_fine_ids || [];
-        if (newFineId && replacedIds.length) {
-            setScenarios(prev => simRemapSourceFineIds(prev, replacedIds, newFineId));
-        }
-        setFineReview(null);
-        setFineSubmitting(false);
-        handleToast({
-            message: 'FINE submetida',
-            description: (created > 0
-                ? `Adicionada a “FINEs submetidas”. ${created} cenário(s) criado(s) a partir da FINE; reveja os valores antes de seguirem para o cliente.`
-                : 'Adicionada a “FINEs submetidas”. Os valores assinalados foram copiados para o mapa e são guardados automaticamente.')
-                + (data?.bank_fine?.offer_label && !replacedIds.length ? ` Novo cenário de comparação: «${data.bank_fine.offer_label}».` : '')
-                + appliedNote,
-            type: 'success',
-        });
     };
 
     // ---- Seguro de vida: sempre o NOSSO (Excel linha 340) ----

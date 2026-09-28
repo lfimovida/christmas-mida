@@ -216,6 +216,21 @@ export function fineTargetColumnIndex(scenario, bankName, { fineId = null, offer
     const extraIds = new Set(extra.map((f) => String(f.id)));
     return banks.findIndex((b, i) => simBankCanonical(b) === target
         && simBankIsCurrentLoan(b) === isCurrent
+        // Só um cabeçalho que é SÓ o banco: «CGD – Obras» sem FINE viva (foi
+        // apagada) continua a ser a coluna de outra oferta.
+        && (isCurrent || fineIsBareBankHeader(b))
         && !extraNames.has(simBankNormalize(b))
         && !(ids[i] && extraIds.has(String(ids[i]))));
+}
+
+/**
+ * O cabeçalho designa SÓ o banco (a oferta principal)? Um alias de um banco
+ * conhecido, ou — banco fora da tabela — o nome inteiro é a identidade.
+ * Espelho de SimulationMapService::isBareBankHeader() (PHP).
+ */
+export function fineIsBareBankHeader(name) {
+    const norm = simBankNormalize(name);
+    if (norm === "") return false;
+    if (fineIsBareBankName(norm)) return true;
+    return simBankCanonical(name) === norm.toUpperCase();
 }

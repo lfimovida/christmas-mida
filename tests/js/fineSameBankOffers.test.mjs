@@ -72,6 +72,9 @@ test('coluna de destino: a FINE principal nunca escreve na coluna da outra ofert
     // Nova oferta cuja coluna já existe (sem proveniência): pelo cabeçalho.
     const manual = { banks: ['CGD', 'cgd – aquisição + obras'], expenses: {} };
     assert.equal(fineTargetColumnIndex(manual, 'CGD', { offerLabel: 'CGD – Aquisição + obras', fines }), 1);
+    // Revisão r2 L2: uma coluna de oferta que ficou sem FINE viva (apagada)
+    // continua a não ser a coluna principal — cria-se uma «CGD».
+    assert.equal(fineTargetColumnIndex({ banks: ['CGD – OBRAS'], expenses: {} }, 'CGD', { fines: [fines[0]] }), -1);
     // Sem ofertas a mais, continua a ser a coluna do banco (comportamento de antes).
     assert.equal(fineTargetColumnIndex({ banks: ['BPI', 'Caixa Geral'], expenses: {} }, 'CGD', { fines: [] }), 1);
 });
