@@ -212,10 +212,33 @@ class WhatsAppMediaService
     {
         return WhatsAppMessage::where('media_status', self::STATUS_PENDING)
             ->whereNotNull('proposal_id')
+            // Só o que claim() aceita: uma linha que já gastou as tentativas e
+            // ficou presa (processo morto a meio da última) é de
+            // finishAbandoned(), e aqui ocuparia um lugar do limite para sempre.
+            ->where('media_attempts', '<', self::MAX_ATTEMPTS)
             ->where(fn ($q) => $q->whereNull('media_next_attempt_at')->orWhere('media_next_attempt_at', '<=', now()))
             ->orderBy('id')
             ->limit($limit)
             ->pluck('id');
+    }
+
+    /**
+     * Linhas `pending` que já gastaram as tentativas e cuja última reserva
+     * expirou — o processo que as tinha morreu a meio (deploy, reinício). Sem
+     * isto ficavam a dizer «a guardar…» para sempre. Devolve quantas fechou.
+     */
+    public static function finishAbandoned(): int
+    {
+        $rows = WhatsAppMessage::where('media_status', self::STATUS_PENDING)
+            ->where('media_attempts', '>=', self::MAX_ATTEMPTS)
+            ->where(fn ($q) => $q->whereNull('media_next_attempt_at')->orWhere('media_next_attempt_at', '<=', now()))
+            ->get();
+
+        foreach ($rows as $row) {
+            self::finishFailed($row, 'lease_expired');
+        }
+
+        return $rows->count();
     }
 
     /**
@@ -403,41 +426,53 @@ class WhatsAppMediaService
         $path = self::DIRECTORY . '/' . (int) $message->proposal_id . '/' . Str::uuid() . '.' . $ext;
         $disk = Storage::disk(DocumentStorageService::DISK);
 
-        $stored = DB::transaction(function () use ($message, $tmp, $mime, $size, $sha, $path, $disk) {
-            $stage = Proposal::whereKey($message->proposal_id)->lockForUpdate()->value('stage');
-            $fresh = WhatsAppMessage::whereKey($message->id)->lockForUpdate()->first();
+        $written = false;
+        try {
+            $stored = DB::transaction(function () use ($message, $tmp, $mime, $size, $sha, $path, $disk, &$written) {
+                $stage = Proposal::whereKey($message->proposal_id)->lockForUpdate()->value('stage');
+                $fresh = WhatsAppMessage::whereKey($message->id)->lockForUpdate()->first();
 
-            if ($stage === null || $stage === 'Recusado RGPD' || ! $fresh || $fresh->media_status !== self::STATUS_PENDING) {
-                return false;
-            }
-
-            $in = fopen($tmp, 'rb');
-            try {
-                if (! $disk->writeStream($path, $in)) {
-                    throw new \RuntimeException('writeStream falhou');
+                if ($stage === null || $stage === 'Recusado RGPD' || ! $fresh || $fresh->media_status !== self::STATUS_PENDING) {
+                    return false;
                 }
-            } finally {
-                if (is_resource($in)) {
-                    fclose($in);
+
+                $in = fopen($tmp, 'rb');
+                try {
+                    if (! $disk->writeStream($path, $in)) {
+                        throw new \RuntimeException('writeStream falhou');
+                    }
+                    $written = true;
+                } finally {
+                    if (is_resource($in)) {
+                        fclose($in);
+                    }
                 }
+                @chmod($disk->path($path), 0600);
+
+                $fresh->update([
+                    'media_status'          => self::STATUS_STORED,
+                    'media_path'            => $path,
+                    'media_mime'            => $mime,
+                    'media_size'            => $size,
+                    'media_sha256'          => $sha,
+                    'media_next_attempt_at' => null,
+                    'media_error'           => null,
+                    // O marcador «a descarregar» sai; fica a legenda do cliente, se
+                    // a escreveu (o que ele escreveu, tal e qual).
+                    'body'                  => self::captionOf($fresh),
+                ]);
+
+                return true;
+            });
+        } catch (\Throwable $e) {
+            // A transação voltou atrás mas o ficheiro já estava escrito: sem
+            // linha que aponte para ele, sai já (a tentativa seguinte escreve
+            // outro uuid).
+            if ($written) {
+                $disk->delete($path);
             }
-            @chmod($disk->path($path), 0600);
-
-            $fresh->update([
-                'media_status'          => self::STATUS_STORED,
-                'media_path'            => $path,
-                'media_mime'            => $mime,
-                'media_size'            => $size,
-                'media_sha256'          => $sha,
-                'media_next_attempt_at' => null,
-                'media_error'           => null,
-                // O marcador «a descarregar» sai; fica a legenda do cliente, se
-                // a escreveu (o que ele escreveu, tal e qual).
-                'body'                  => self::captionOf($fresh),
-            ]);
-
-            return true;
-        });
+            throw $e;
+        }
 
         if (! $stored) {
             Log::info('WhatsApp media: descarga descartada (processo com consentimento retirado ou linha já tratada)', [
@@ -503,10 +538,14 @@ class WhatsAppMediaService
         return false;
     }
 
-    /** 429 e 5xx repetem; os outros 4xx (id expirado, sem permissão) não. */
+    /**
+     * 429 e 5xx repetem, e também 401/403: um token expirado ou trocado é uma
+     * falha de configuração que alguém corrige, e o ficheiro continua na Meta
+     * cerca de 30 dias. Os outros 4xx (id inexistente ou expirado) não.
+     */
     private static function afterHttpFailure(WhatsAppMessage $message, int $status): void
     {
-        if ($status === 429 || $status >= 500) {
+        if ($status === 429 || $status === 401 || $status === 403 || $status >= 500) {
             self::retryLater($message, 'http_' . $status);
 
             return;
@@ -634,9 +673,13 @@ class WhatsAppMediaService
             return 'too_large';
         }
 
+        // Sem extensão («Documento digitalizado», o nome que muitos scanners
+        // de telemóvel dão) não há nada a contradizer o tipo: decidem o tipo
+        // declarado e a assinatura do conteúdo. Uma extensão que existe tem de
+        // ser a do tipo.
         if ($filename !== null && $filename !== '') {
             $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
-            if (! in_array($ext, $allowed[$mime], true)) {
+            if ($ext !== '' && ! in_array($ext, $allowed[$mime], true)) {
                 return 'extension_mismatch';
             }
         }
@@ -833,6 +876,41 @@ class WhatsAppMediaService
             && in_array($message->media_mime, self::DOCUMENT_MIMES, true)
             && (int) $message->media_size > 0
             && (int) $message->media_size <= self::DOCUMENT_MAX_BYTES;
+    }
+
+    /** O que fica numa linha cujo ficheiro foi apagado (retirada, titular removido). */
+    public const PURGED_COLUMNS = [
+        'media_status'          => self::STATUS_PURGED,
+        'media_path'            => null,
+        'media_original_name'   => null,
+        'media_sha256'          => null,
+        'media_id'              => null,
+        'media_error'           => null,
+        'media_next_attempt_at' => null,
+    ];
+
+    /**
+     * Os ficheiros de UM titular (SecondHolderService::remove): ficheiro a
+     * ficheiro, porque a pasta do processo tem também os do titular que fica.
+     * Um `pending` dele também fecha — a descarga não volta a ir buscá-lo.
+     */
+    public static function purgeFilesOfHolder(int $holderId): void
+    {
+        $disk = Storage::disk(DocumentStorageService::DISK);
+
+        WhatsAppMessage::where('account_holder_id', $holderId)
+            ->whereNotNull('media_type')
+            ->get()
+            ->each(function (WhatsAppMessage $m) use ($disk) {
+                $path = self::safePathFor($m);
+                if ($path !== null && $disk->exists($path) && (! $disk->delete($path) || $disk->exists($path))) {
+                    Log::error('Remoção de titular: um ficheiro WhatsApp NÃO saiu do disco', ['message_id' => $m->id]);
+                }
+            });
+
+        WhatsAppMessage::where('account_holder_id', $holderId)
+            ->whereNotNull('media_type')
+            ->update(self::PURGED_COLUMNS + ['updated_at' => now()]);
     }
 
     /**

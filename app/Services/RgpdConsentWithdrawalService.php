@@ -1249,15 +1249,7 @@ class RgpdConsentWithdrawalService
         DB::table('whatsapp_messages')
             ->where('proposal_id', $proposal->id)
             ->whereNotNull('media_type')
-            ->update([
-                'media_status'          => WhatsAppMediaService::STATUS_PURGED,
-                'media_path'            => null,
-                'media_original_name'   => null,
-                'media_sha256'          => null,
-                'media_id'              => null,
-                'media_error'           => null,
-                'media_next_attempt_at' => null,
-            ]);
+            ->update(WhatsAppMediaService::PURGED_COLUMNS);
 
         // `error` guarda até 2000 caracteres da resposta da Meta, ou a mensagem
         // de uma exceção: texto que não controlamos e que pode citar o número ou

@@ -92,7 +92,19 @@ class WhatsAppWebhookController extends Controller
             }
         }
 
-        return response()->json(['received' => true]);
+        // Resposta fechada de propósito (LF-100371). A descarga dos ficheiros
+        // corre depois desta resposta (dispatchAfterResponse, fila `sync`), e a
+        // app corre em mod_php: aí o PHP só descarrega a resposta, não fecha a
+        // ligação, e a Meta ficava à espera do fim de cada descarga — até 2
+        // minutos por ficheiro. Com o tamanho declarado e «Connection: close»
+        // o pedido da Meta termina aqui.
+        $body = json_encode(['received' => true]);
+
+        return response($body, 200, [
+            'Content-Type'   => 'application/json',
+            'Content-Length' => (string) strlen($body),
+            'Connection'     => 'close',
+        ]);
     }
 
     /**

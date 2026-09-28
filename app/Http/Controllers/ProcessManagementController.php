@@ -8289,7 +8289,8 @@ class ProcessManagementController extends Controller
             'Content-Disposition'     => \Symfony\Component\HttpFoundation\HeaderUtils::makeDisposition(
                 $disposition,
                 $name,
-                Str::ascii($name) !== '' ? str_replace(['/', '\\', '%'], '_', Str::ascii($name)) : 'ficheiro'
+                Str::ascii($name) !== '' ? str_replace(['/', '\\', '%'], '_', Str::ascii($name))
+                    : 'ficheiro.' . \App\Services\WhatsAppMediaService::extensionFor((string) $message->media_mime)
             ),
             'X-Content-Type-Options'  => 'nosniff',
             'Content-Security-Policy' => 'sandbox',
@@ -11639,6 +11640,10 @@ class ProcessManagementController extends Controller
             $proposal->delete();
 
             DB::commit();
+
+            // E os ficheiros da conversa (LF-100371), depois do commit: sem as
+            // linhas e sem o processo, nenhuma retirada os voltaria a alcançar.
+            \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
 
             Log::info('Credit process deleted by CEO', [
                 'proposal_id' => $id,

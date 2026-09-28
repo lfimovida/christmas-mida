@@ -113,13 +113,14 @@ Schedule::command('whatsapp:purge-unmatched')
     ->withoutOverlapping();
 
 // Ficheiros WhatsApp por descarregar (LF-100371). O webhook pede a descarga logo
-// a seguir a responder à Meta; uma falha de rede, um 5xx ou um 429 deixam a
+// a seguir a responder à Meta (e, se esse pedido morrer, é isto que a apanha no
+// minuto seguinte); uma falha de rede, um 5xx, um 429 ou um 401 deixam a
 // mensagem à espera, com a hora da próxima tentativa, e é isto que a cumpre. A
 // Meta guarda o ficheiro cerca de 30 dias, mas o URL de descarga dura minutos —
 // cada tentativa volta a pedi-lo. Sem worker de filas (dev e prod usam `sync`),
 // é este agendamento que dá as repetições.
 Schedule::command('whatsapp:retry-media')
-    ->everyFiveMinutes()
+    ->everyMinute()
     ->onOneServer()
     ->withoutOverlapping();
 

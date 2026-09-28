@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Services\WhatsAppMediaService;
+use App\Services\WhatsAppService;
 use Illuminate\Console\Command;
 
 /**
@@ -10,7 +11,7 @@ use Illuminate\Console\Command;
  * (LF-100371): uma falha de rede, um 5xx ou um 429 da Meta deixam a linha em
  * `pending` com a hora da próxima tentativa, e é este comando que a cumpre.
  *
- * Corre de 5 em 5 minutos (routes/console.php). Cada linha tem no máximo
+ * Corre a cada minuto (routes/console.php). Cada linha tem no máximo
  * WhatsAppMediaService::MAX_ATTEMPTS tentativas; depois disso fica `failed` e a
  * conversa mostra o marcador de sempre (pedir o envio pela página de documentos).
  */
@@ -22,6 +23,17 @@ class RetryWhatsAppMedia extends Command
 
     public function handle(): int
     {
+        // Com o interruptor desligado ou sem credenciais nada é descarregado:
+        // as linhas ficam à espera até o canal voltar (e continuam a dizer «a
+        // guardar…»), em vez de serem reservadas e recusadas a cada execução.
+        if (! WhatsAppService::enabled() || ! WhatsAppService::configured()) {
+            $this->info('WhatsApp desligado ou sem credenciais: nada a fazer.');
+
+            return self::SUCCESS;
+        }
+
+        $abandoned = WhatsAppMediaService::finishAbandoned();
+
         $ids = WhatsAppMediaService::dueForRetry(max(1, (int) $this->option('limit')));
 
         foreach ($ids as $id) {
@@ -30,7 +42,7 @@ class RetryWhatsAppMedia extends Command
             WhatsAppMediaService::attempt((int) $id);
         }
 
-        $this->info('Tentativas: ' . count($ids));
+        $this->info('Tentativas: ' . count($ids) . '; abandonadas fechadas: ' . $abandoned);
 
         return self::SUCCESS;
     }

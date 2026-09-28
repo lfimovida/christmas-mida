@@ -659,9 +659,22 @@ class WhatsAppService
                 return null;
             }
 
+            // Relida antes de o ficheiro sair: uma retirada de consentimento
+            // que tenha acabado entre a gravação e aqui já expurgou a linha e a
+            // pasta, e o ficheiro não segue para o cliente.
+            if (Proposal::whereKey($proposal->id)->value('stage') === 'Recusado RGPD') {
+                return null;
+            }
+
             $version = config('services.whatsapp.api_version', 'v21.0');
             $phoneNumberId = config('services.whatsapp.phone_number_id');
             $token = config('services.whatsapp.token');
+
+            // As escritas daqui para a frente só tocam numa linha que continua
+            // a ter o ficheiro: uma linha expurgada entretanto não recebe de
+            // volta o id da Meta nem o estado.
+            $stillStored = fn () => WhatsAppMessage::whereKey($message->id)
+                ->where('media_status', WhatsAppMediaService::STATUS_STORED);
 
             $handle = fopen($file->getRealPath(), 'rb');
             try {
@@ -680,16 +693,16 @@ class WhatsAppService
 
             $mediaId = data_get($upload->json(), 'id');
             if (! $upload->successful() || ! WhatsAppMediaService::validMediaId(is_scalar($mediaId) ? (string) $mediaId : null)) {
-                $message->update([
+                $stillStored()->update([
                     'status' => 'failed',
                     'error'  => substr($upload->body(), 0, 2000),
                 ]);
                 Log::warning('WhatsApp media upload failed', ['status' => $upload->status()]);
 
-                return $message;
+                return $message->fresh();
             }
             $mediaId = (string) $mediaId;
-            $message->update(['media_id' => $mediaId]);
+            $stillStored()->update(['media_id' => $mediaId]);
 
             $object = $spec['type'] === 'document'
                 ? ['id' => $mediaId, 'filename' => $displayName]
@@ -706,19 +719,19 @@ class WhatsAppService
                 ]);
 
             if ($response->successful()) {
-                $message->update([
+                $stillStored()->update([
                     'wa_message_id' => data_get($response->json(), 'messages.0.id'),
                     'status'        => 'sent',
                 ]);
             } else {
-                $message->update([
+                $stillStored()->update([
                     'status' => 'failed',
                     'error'  => substr($response->body(), 0, 2000),
                 ]);
                 Log::warning('WhatsApp media send failed', ['status' => $response->status()]);
             }
 
-            return $message;
+            return $message->fresh();
         } catch (\Throwable $e) {
             Log::warning('Error sending WhatsApp media: ' . $e->getMessage());
 
@@ -726,9 +739,11 @@ class WhatsAppService
             // shows) and must not sit on "Em fila" forever: a timeout talking to
             // Meta is a failed send, and the gestor has to see it as one.
             if ($message instanceof WhatsAppMessage) {
-                $message->update(['status' => 'failed', 'error' => substr($e->getMessage(), 0, 2000)]);
+                WhatsAppMessage::whereKey($message->id)
+                    ->where('media_status', WhatsAppMediaService::STATUS_STORED)
+                    ->update(['status' => 'failed', 'error' => substr($e->getMessage(), 0, 2000)]);
 
-                return $message;
+                return $message->fresh();
             }
 
             // A file with no row behind it is removed here, since nothing points to it.
