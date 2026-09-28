@@ -491,6 +491,17 @@ class DocsAvisosCountersSyncTest extends TestCase
         $this->assertNotContains($attachedDoc->id, $ids, 'Process-attached document leaked into the library listing.');
         $this->assertNotContains($candidateDoc->id, $ids, 'Candidate document leaked into the library listing.');
         $this->assertNotContains($sensitiveDoc->id, $ids, 'Sensitive document leaked into the library listing.');
+
+        // E pelo ecrã, não só pelo método: a revisão do merge train (28/09)
+        // viu que reverter o index() para Document::with(...) ficava verde.
+        $ceo = User::factory()->create(['is_interno' => true]);
+        $ceo->assignRole('CEO');
+        $listed = collect(
+            $this->actingAs($ceo)->get(route('documents'))->assertOk()->viewData('page')['props']['documents']
+        )->pluck('id')->all();
+        $this->assertContains($libraryDoc->id, $listed, 'âncora: o documento da biblioteca aparece');
+        $this->assertNotContains($clientDoc->id, $listed);
+        $this->assertNotContains($candidateDoc->id, $listed);
     }
 
     // -- LF-299 -------------------------------------------------------------

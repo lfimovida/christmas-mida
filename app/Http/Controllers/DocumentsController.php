@@ -102,6 +102,9 @@ class DocumentsController extends Controller
             ->whereNull('candidate_id')
             ->whereNull('trainee_id')
             ->whereNull('salary_payment_id')
+            // Os ficheiros de um processo imobiliário (o marketing não é
+            // sensível) também vivem no ecrã do processo, não na biblioteca.
+            ->whereNull('real_estate_process_id')
             ->where('is_sensitive', false);
     }
 

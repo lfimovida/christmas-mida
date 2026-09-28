@@ -91,12 +91,15 @@ function deleteDocumentDescription(name, { clientVisible = true, canReject = tru
                     {docsApproved ? (
                         /* Documentação já aprovada: a página do cliente recusa
                            reenvios, por isso o servidor NÃO manda o email
-                           «Reenviar documento» — dizê-lo aqui seria mentir. */
+                           «Reenviar documento» — dizê-lo aqui seria mentir. O
+                           caminho para pedir um ficheiro novo é «Invalidar»
+                           (LF-1097): reabre a documentação, avisa o cliente com
+                           o motivo e cancela os envios aos bancos pendentes. */
                         <>
                             Este documento <strong>já foi validado</strong> e a documentação está
                             aprovada. O cliente <strong>não é notificado</strong> — a página dele
-                            está fechada a novos envios. Se precisas de um ficheiro novo, terás de
-                            lho pedir por outro meio.
+                            está fechada a novos envios. Se precisas de um ficheiro novo, usa antes
+                            <strong> Invalidar</strong>: reabre a documentação e avisa o cliente com o motivo.
                         </>
                     ) : (
                         <>

@@ -677,9 +677,11 @@ class FundingDocumentRequestService
         // Documentação já APROVADA: a página pública recusa carregar, apagar e
         // submeter ("A documentação já foi aprovada. Não é possível alterar."),
         // por isso um email «Reenviar documento» mandava o cliente para um beco
-        // sem saída. Até o pedido poder ser reaberto (invalidateApproved(), PR
-        // #228), a eliminação fica sem aviso ao cliente. Antes da aprovação a
-        // página aceita reenvios e o aviso segue.
+        // sem saída. A eliminação fica sem aviso ao cliente de propósito: o
+        // caminho para lhe pedir um ficheiro novo depois da aprovação é
+        // «Invalidar» (invalidateApproved(), LF-1097), que reabre o pedido e
+        // o avisa com o motivo. Antes da aprovação a página aceita reenvios e
+        // o aviso segue.
         if ($proposal->docs_approved_at !== null) {
             return false;
         }
