@@ -57,7 +57,9 @@ const cardHtml = (complete, canManage = true) => renderPage(CpcvCard, { process:
 // ------------------------------------------------ 1. fields on the card
 test('quem gere o CPCV vê campos nas linhas a completar, com o exemplo lá dentro', () => {
     const html = cardHtml(false);
-    assert.ok(/<input[^>]*id="cpcv-seller_address"[^>]*placeholder="Ex.: Rua Direita, 10, 5000-000 Vila Real"/.test(html), html.slice(0, 800));
+    // Addresses run long: a text box that wraps, with the example inside.
+    assert.ok(/<textarea[^>]*id="cpcv-seller_address"[^>]*placeholder="Ex.: Rua Direita, 10, 5000-000 Vila Real"/.test(html), html.slice(0, 800));
+    assert.ok(/<input[^>]*id="cpcv-signing_place"[^>]*placeholder="Ex.: Vila Real"/.test(html), 'o local deixou de ser um campo de uma linha');
     assert.ok(/<input[^>]*id="cpcv-signing_date"[^>]*type="date"|<input[^>]*type="date"[^>]*id="cpcv-signing_date"/.test(html), 'a data não é um seletor de data');
     assert.ok(plain(html).includes('Guardar elementos'), 'falta o botão de guardar');
     // What comes from the process stays read-only.
@@ -66,7 +68,7 @@ test('quem gere o CPCV vê campos nas linhas a completar, com o exemplo lá dent
 
 test('um campo já preenchido traz o valor guardado', () => {
     const html = cardHtml(true);
-    assert.ok(/<input[^>]*id="cpcv-seller_address"[^>]*value="Rua Direita, 10"/.test(html) || /value="Rua Direita, 10"[^>]*id="cpcv-seller_address"/.test(html), html.slice(0, 800));
+    assert.ok(/<textarea[^>]*id="cpcv-seller_address"[^>]*>Rua Direita, 10<\/textarea>/.test(html), html.slice(0, 800));
     assert.ok(/value="2026-10-15"/.test(html), 'a data não voltou ao formato do seletor');
 });
 

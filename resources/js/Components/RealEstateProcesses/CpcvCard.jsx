@@ -33,6 +33,10 @@ const CLAUSE_HINTS = {
     "Prazo para a escritura": "Fica definido quando uma cláusula tiver «Escritura» no título.",
 };
 
+/** The elements that run long (addresses, documents, registry): a growing text box, not one line. */
+const LONG_PARTICULARS = /_address$|_id_document$|^land_registry$|^use_licence$|^tax_registration$/;
+const PARTICULAR_INPUT = "w-full rounded-xl border-0 bg-white px-3 py-2 text-sm font-bold text-gray-900 placeholder:font-normal placeholder:text-gray-400 focus:ring-2 focus:ring-accent";
+
 /** {field: saved value} for every line the card can complete. */
 const particularsOf = (generated) => Object.fromEntries(
     (generated || []).flatMap((s) => s.lines).filter((l) => l.field).map((l) => [l.field, l.input ?? ""]),
@@ -246,15 +250,29 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                                             <div key={line.label} className="text-sm min-w-0 pt-1">
                                                 <dt><label htmlFor={`cpcv-${line.field}`} className="block text-gray-500 mb-1">{line.label}</label></dt>
                                                 <dd>
-                                                    <input
-                                                        id={`cpcv-${line.field}`}
-                                                        type={line.field === "signing_date" ? "date" : "text"}
-                                                        value={particulars[line.field] ?? ""}
-                                                        onChange={setParticular(line.field)}
-                                                        maxLength={line.field === "buyer_nif" ? 20 : (cpcv.particular_max || 500)}
-                                                        placeholder={line.field === "buyer_nif" ? "NIF do comprador" : (cpcv.particular_placeholders || {})[line.field] || ""}
-                                                        className="w-full rounded-xl border-0 bg-white px-3 py-2 text-sm font-bold text-gray-900 placeholder:font-normal placeholder:text-gray-400 focus:ring-2 focus:ring-accent"
-                                                    />
+                                                    {LONG_PARTICULARS.test(line.field) ? (
+                                                        // Long values wrap instead of hiding their end, so the
+                                                        // consultant reads the whole line before printing.
+                                                        <textarea
+                                                            id={`cpcv-${line.field}`}
+                                                            rows={2}
+                                                            value={particulars[line.field] ?? ""}
+                                                            onChange={setParticular(line.field)}
+                                                            maxLength={cpcv.particular_max || 500}
+                                                            placeholder={(cpcv.particular_placeholders || {})[line.field] || ""}
+                                                            className={`${PARTICULAR_INPUT} resize-y [field-sizing:content] min-h-[2.5rem]`}
+                                                        />
+                                                    ) : (
+                                                        <input
+                                                            id={`cpcv-${line.field}`}
+                                                            type={line.field === "signing_date" ? "date" : "text"}
+                                                            value={particulars[line.field] ?? ""}
+                                                            onChange={setParticular(line.field)}
+                                                            maxLength={line.field === "buyer_nif" ? 20 : (cpcv.particular_max || 500)}
+                                                            placeholder={line.field === "buyer_nif" ? "NIF do comprador" : (cpcv.particular_placeholders || {})[line.field] || ""}
+                                                            className={PARTICULAR_INPUT}
+                                                        />
+                                                    )}
                                                 </dd>
                                             </div>
                                         ) : (
