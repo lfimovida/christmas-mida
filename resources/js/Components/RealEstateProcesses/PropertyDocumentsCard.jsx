@@ -239,16 +239,20 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
 
             {!collapsed && (
                 <>
-                    <div className={`rounded-xl px-4 py-2.5 mb-4 text-sm flex items-start gap-2 ${approvedRound ? "bg-green-50 text-green-800" : "bg-yellow-50 text-amber-800"}`}>
-                        {approvedRound ? <FaCheck className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" /> : <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />}
-                        <span>
-                            {approvedRound
-                                ? `Documentos concluídos e aprovados${round.approved_at_formatted ? ` em ${round.approved_at_formatted}` : ""}.`
-                                : missing > 0
-                                    ? `${missing === 1 ? "Falta 1 documento obrigatório" : `Faltam ${missing} documentos obrigatórios`} com ficheiro aprovado.`
-                                    : "Todos os documentos obrigatórios têm ficheiro aprovado. Falta concluir, em baixo."}
-                        </span>
-                    </div>
+                    {/* The round's state. For whoever can close it, the closing
+                        block below says it (with the button) — not repeated here. */}
+                    {(approvedRound || !canManage) && (
+                        <div className={`rounded-xl px-4 py-2.5 mb-4 text-sm flex items-start gap-2 ${approvedRound ? "bg-green-50 text-green-800" : "bg-yellow-50 text-amber-800"}`}>
+                            {approvedRound ? <FaCheck className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" /> : <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />}
+                            <span>
+                                {approvedRound
+                                    ? `Documentos concluídos e aprovados${round.approved_at_formatted ? ` em ${round.approved_at_formatted}` : ""}.`
+                                    : missing > 0
+                                        ? `${missing === 1 ? "Falta 1 documento obrigatório" : `Faltam ${missing} documentos obrigatórios`} com ficheiro aprovado.`
+                                        : "Todos os documentos obrigatórios têm ficheiro aprovado. Falta concluir."}
+                            </span>
+                        </div>
+                    )}
 
                     {/* The owner's link: when it went out, and a way to send it
                         again (same token, so a link he already has keeps working). */}
@@ -294,6 +298,28 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                                     Devolver ao proprietário
                                 </button>
                             )}
+                        </div>
+                    )}
+
+                    {/* Closing the round, on top like the rejections alert
+                        (Ricardo, 28/09/2026): «Concluir e aprovar», or why it is
+                        not available yet. Hidden while rejections wait to be
+                        returned — the red alert above is then the next step. */}
+                    {canManage && !approvedRound && round.ready !== "return" && (
+                        <div className={`rounded-xl px-4 py-3 mb-4 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${round.ready === "approve" ? "bg-green-50 ring-1 ring-green-200 text-green-900" : "bg-gray-50 text-gray-700"}`}>
+                            <span>
+                                {round.ready === "approve"
+                                    ? "Tudo validado. Concluir fecha o link do proprietário e leva o processo para «Marketing do Imóvel»."
+                                    : notReadyReason || "Ainda não há nada para concluir."}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={finalize}
+                                disabled={busy || round.ready !== "approve"}
+                                className="w-full sm:w-auto flex-shrink-0 text-xs font-bold text-white px-4 py-1.5 rounded-full disabled:opacity-40 bg-green-600 hover:bg-green-700"
+                            >
+                                Concluir e aprovar
+                            </button>
                         </div>
                     )}
 
@@ -433,26 +459,6 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                             );
                         })}
                     </ul>
-
-                    {/* ------------------------------------------ closing the round
-                        «Devolver» lives in the alert on top (not repeated here). */}
-                    {canManage && !approvedRound && round.ready !== "return" && (
-                        <div className="mt-4 rounded-xl bg-gray-50 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                            <p className="text-sm text-gray-700">
-                                {round.ready === "approve"
-                                    ? "Tudo validado. Concluir fecha o link do proprietário e leva o processo para «Marketing do Imóvel»."
-                                    : notReadyReason || "Ainda não há nada para concluir."}
-                            </p>
-                            <button
-                                type="button"
-                                onClick={finalize}
-                                disabled={busy || round.ready !== "approve"}
-                                className="w-full sm:w-auto text-sm font-bold text-white px-5 py-2 rounded-full disabled:opacity-40 bg-green-600 hover:bg-green-700"
-                            >
-                                Concluir e aprovar
-                            </button>
-                        </div>
-                    )}
 
                     {delivered.length > 0 && (
                         <div className="mt-5 pt-4 border-t border-gray-100">

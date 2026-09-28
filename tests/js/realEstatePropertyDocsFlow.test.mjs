@@ -105,7 +105,13 @@ test('cartão: ficheiro da equipa marcado «Equipa», sem caixa de seleção', (
 });
 
 test('cartão: botão de fecho segue o `ready`', () => {
-    assert.ok(cardText(proc([], { ready: 'approve', missing_required: 0 })).includes('Concluir e aprovar'));
+    const ok = cardText(proc([file({ status: 'approved' })], { ready: 'approve', missing_required: 0 }));
+    assert.ok(ok.includes('Concluir e aprovar'));
+    // On top, before the first document (Ricardo, 28/09/2026).
+    assert.ok(ok.indexOf('Concluir e aprovar') < ok.indexOf('Caderneta Predial'), 'o fecho tem de vir antes do primeiro documento');
+    const missing = cardText(proc([], { missing_required: 2 }));
+    assert.strictEqual(missing.split('Faltam').length - 1, 1, 'o «Faltam» não se repete');
+    assert.ok(missing.indexOf('Faltam 2 documentos obrigatórios.') > -1 && missing.indexOf('Faltam 2 documentos obrigatórios.') < missing.indexOf('Caderneta Predial'));
     const ret = cardText(proc([file({ status: 'rejected', note: 'x' })], { ready: 'return', rejected: 1 }));
     assert.ok(ret.includes('Devolver ao proprietário'), ret.slice(-600));
     assert.ok(ret.includes('1 documento rejeitado por devolver'));
