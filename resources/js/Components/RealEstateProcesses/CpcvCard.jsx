@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { router } from "@inertiajs/react";
-import { FaArrowDown, FaArrowUp, FaChevronDown, FaCopy, FaPrint, FaExclamationTriangle, FaFilePdf, FaMagic, FaPlus, FaSpinner, FaTimes } from "react-icons/fa";
+import { FaArrowDown, FaArrowUp, FaCheckCircle, FaChevronDown, FaCopy, FaPrint, FaExclamationTriangle, FaFilePdf, FaMagic, FaPlus, FaSpinner, FaTimes } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
 import { formatEuros, hasReachedStage } from "@/lib/realEstateProcess";
 
@@ -10,7 +10,9 @@ import { formatEuros, hasReachedStage } from "@/lib/realEstateProcess";
  *
  * **Generated from the process data, plus the consultant's clauses** (meeting
  * of 24/09). The parties, the property and the price come from the process
- * (`cpcv.generated`, read-only here, gaps shown as «[a preencher]»); below
+ * (`cpcv.generated`); what the process cannot know — addresses, identity
+ * documents, land registry, place and date — is completed here (LF-100386),
+ * and the gaps left print as «[a preencher]»; below
  * them, the clauses the consultant writes, with a button that turns **the
  * consultant's own instruction** into clause language. No instruction, no
  * draft. «Ver CPCV / Imprimir» opens the whole contract ready to print.
@@ -24,6 +26,21 @@ import { formatEuros, hasReachedStage } from "@/lib/realEstateProcess";
  * negócio.
  */
 const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
+
+/** Where the consultant settles the lines that come from a clause. */
+const CLAUSE_HINTS = {
+    "Sinal e forma de pagamento": "Fica definido quando uma cláusula tiver «Sinal» no título.",
+    "Prazo para a escritura": "Fica definido quando uma cláusula tiver «Escritura» no título.",
+};
+
+/** The elements that run long (addresses, documents, registry): a growing text box, not one line. */
+const LONG_PARTICULARS = /_address$|_id_document$|^land_registry$|^use_licence$|^tax_registration$/;
+const PARTICULAR_INPUT = "w-full rounded-xl border-0 bg-white px-3 py-2 text-sm font-bold text-gray-900 placeholder:font-normal placeholder:text-gray-400 focus:ring-2 focus:ring-accent";
+
+/** {field: saved value} for every line the card can complete. */
+const particularsOf = (generated) => Object.fromEntries(
+    (generated || []).flatMap((s) => s.lines).filter((l) => l.field).map((l) => [l.field, l.input ?? ""]),
+);
 
 const fmt = (v) => {
     if (v === null || v === undefined || v === "") return "—";
@@ -46,9 +63,32 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
     const [uploading, setUploading] = useState(false);
     const [showRequest, setShowRequest] = useState(false);
 
-    useEffect(() => setClauses(cpcv.clauses || []), [cpcv.clauses]);
+    // Keyed on the content, not the array: saving the elements reloads the
+    // props with an equal but new `clauses` array, which must not wipe the
+    // clause edits still unsaved (LF-100386).
+    const savedClausesKey = JSON.stringify(cpcv.clauses || []);
+    useEffect(() => setClauses(JSON.parse(savedClausesKey)), [savedClausesKey]);
 
     const missingCount = (cpcv.generated || []).flatMap((s) => s.lines).filter((l) => l.missing).length;
+
+    // LF-100386 — the lines with a `field` are completed here, all saved at once.
+    const savedParticulars = particularsOf(cpcv.generated);
+    const [particulars, setParticulars] = useState(savedParticulars);
+    const [savingParticulars, setSavingParticulars] = useState(false);
+    const savedParticularsKey = JSON.stringify(savedParticulars);
+    useEffect(() => setParticulars(JSON.parse(savedParticularsKey)), [savedParticularsKey]);
+    const particularsDirty = JSON.stringify(particulars) !== savedParticularsKey;
+    const setParticular = (field) => (e) => setParticulars((p) => ({ ...p, [field]: e.target.value }));
+
+    const saveParticulars = () => {
+        setSavingParticulars(true);
+        router.post(route("real-estate.process.save-cpcv-particulars", { id: process.id }), particulars, {
+            preserveScroll: true,
+            onSuccess: (page) => toastFlash(page, "Elementos guardados."),
+            onError: (e) => toastErrors(e, "Não foi possível guardar os elementos."),
+            onFinish: () => setSavingParticulars(false),
+        });
+    };
     const dirty = JSON.stringify(clauses) !== JSON.stringify(cpcv.clauses || []);
 
     const setClause = (i, key, value) => setClauses((c) => c.map((cl, idx) => (idx === i ? { ...cl, [key]: value } : cl)));
@@ -191,33 +231,91 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                             )}
                         </div>
                         <p className="text-xs text-gray-500 mt-1">
-                            Partes, imóvel e preço vêm do processo e da proposta — para mudar, corrige-os lá. O que o sistema não sabe fica <span className="font-bold text-amber-800">[a preencher]</span>.
+                            Nomes, NIF do proprietário, imóvel e preço vêm do processo e da proposta — para mudar, corrige-os lá. O resto do contrato completa-se aqui; o que ficar vazio sai <span className="font-bold text-amber-800">[a preencher]</span>.
                         </p>
-                        {missingCount > 0 && (
-                            <p className="mt-2 text-xs text-amber-800">{missingCount === 1 ? "Falta 1 elemento" : `Faltam ${missingCount} elementos`} — preenche-os nas cláusulas ou à mão antes da assinatura.</p>
+                        {cpcv.previous_buyer && (
+                            <p className="mt-2 text-sm text-amber-900 bg-amber-50 rounded-lg px-3 py-2 flex items-start gap-2">
+                                <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+                                <span>O estado civil, o documento e a morada do comprador eram de <strong>{cpcv.previous_buyer}</strong>{cpcv.deal?.buyer_name
+                                    ? <> — preenche-os para <strong>{cpcv.deal.buyer_name}</strong>.</>
+                                    : ". Preenche-os quando houver uma proposta aceite."}</span>
+                            </p>
+                        )}
+                        {missingCount > 0 ? (
+                            <p className="mt-2 text-xs text-amber-800">{missingCount === 1 ? "Falta 1 elemento" : `Faltam ${missingCount} elementos`} para a minuta ficar completa.</p>
+                        ) : (particularsDirty || dirty) ? (
+                            // The saved draft is complete, but not what is on screen: printing now prints the saved one.
+                            <p className="mt-2 text-sm text-amber-900 bg-amber-50 rounded-lg px-3 py-2">Há alterações por guardar — guarda antes de imprimir.</p>
+                        ) : (
+                            <p className="mt-2 text-sm text-green-800 bg-green-50 rounded-lg px-3 py-2 flex items-start gap-2">
+                                <FaCheckCircle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+                                <span><strong>Minuta completa.</strong> {cpcv.viewer_is_validator ? "Revê o texto antes da assinatura." : "Está pronta para o Francisco Barbosa validar antes da assinatura."}</span>
+                            </p>
                         )}
                         <div className="mt-3 grid grid-cols-1 lg:grid-cols-2 gap-3">
                             {(cpcv.generated || []).map((section) => (
                                 <div key={section.key} className="rounded-2xl bg-gray-50 px-4 py-3 min-w-0">
                                     <p className="text-[11px] font-black uppercase tracking-wide text-accent">{section.title}</p>
                                     <dl className="mt-2 space-y-1.5">
-                                        {section.lines.map((line) => (
-                                            <div key={line.label} className="flex flex-col sm:flex-row sm:gap-2 text-sm min-w-0">
-                                                <dt className="text-gray-500 sm:w-40 flex-shrink-0">{line.label}</dt>
-                                                <dd className={`min-w-0 break-words ${line.missing ? "text-amber-800 italic" : "font-bold text-gray-900"}`}>{line.value}</dd>
+                                        {section.lines.map((line) => (canManage && line.field ? (
+                                            <div key={line.label} className="text-sm min-w-0 pt-1">
+                                                <dt><label htmlFor={`cpcv-${line.field}`} className="block text-gray-500 mb-1">{line.label}</label></dt>
+                                                <dd>
+                                                    {LONG_PARTICULARS.test(line.field) ? (
+                                                        // Long values wrap instead of hiding their end, so the
+                                                        // consultant reads the whole line before printing.
+                                                        <textarea
+                                                            id={`cpcv-${line.field}`}
+                                                            rows={2}
+                                                            value={particulars[line.field] ?? ""}
+                                                            onChange={setParticular(line.field)}
+                                                            maxLength={cpcv.particular_max || 500}
+                                                            placeholder={(cpcv.particular_placeholders || {})[line.field] || ""}
+                                                            className={`${PARTICULAR_INPUT} resize-y [field-sizing:content] min-h-[2.5rem]`}
+                                                        />
+                                                    ) : (
+                                                        <input
+                                                            id={`cpcv-${line.field}`}
+                                                            type={line.field === "signing_date" ? "date" : "text"}
+                                                            value={particulars[line.field] ?? ""}
+                                                            onChange={setParticular(line.field)}
+                                                            maxLength={line.field === "buyer_nif" ? 20 : (cpcv.particular_max || 500)}
+                                                            placeholder={line.field === "buyer_nif" ? "NIF do comprador" : (cpcv.particular_placeholders || {})[line.field] || ""}
+                                                            className={PARTICULAR_INPUT}
+                                                        />
+                                                    )}
+                                                </dd>
                                             </div>
-                                        ))}
+                                        ) : (
+                                            <div key={line.label} className="text-sm min-w-0">
+                                                <div className="flex flex-col sm:flex-row sm:gap-2 min-w-0">
+                                                    <dt className="text-gray-500 sm:w-40 flex-shrink-0">{line.label}</dt>
+                                                    <dd className={`min-w-0 break-words ${line.missing ? "text-amber-800 italic" : "font-bold text-gray-900"}`}>{line.value}</dd>
+                                                </div>
+                                                {line.missing && CLAUSE_HINTS[line.label] && (
+                                                    <p className="text-xs text-gray-500 sm:pl-[10.5rem]">{CLAUSE_HINTS[line.label]}</p>
+                                                )}
+                                            </div>
+                                        )))}
                                     </dl>
                                 </div>
                             ))}
                         </div>
+                        {canManage && Object.keys(savedParticulars).length > 0 && (
+                            <div className="mt-3 flex flex-col sm:flex-row sm:flex-wrap gap-2">
+                                <button type="button" onClick={saveParticulars} disabled={savingParticulars || !particularsDirty} className="w-full sm:w-auto bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-40">
+                                    {savingParticulars ? "A guardar…" : "Guardar elementos"}
+                                </button>
+                                {particularsDirty && <span className="self-center text-xs text-amber-700">Há alterações por guardar.</span>}
+                            </div>
+                        )}
                     </div>
 
                     {/* ---------------------------------------- as cláusulas */}
                     <div>
                         <p className="font-extrabold text-primary text-sm sm:text-base">Cláusulas acrescentadas por ti</p>
                         <p className="text-xs text-gray-500 mt-1">
-                            Sinal, prazos, condições — o que o negócio precisar. A Mida ajuda-te a passá-las a texto de contrato, mas não inventa cláusulas nem dá parecer jurídico. O texto final tem de ser validado pelo Francisco antes da assinatura.
+                            Sinal, prazos, condições — o que o negócio precisar. A Mida ajuda-te a passá-las a texto de contrato, mas não inventa cláusulas nem dá parecer jurídico. O texto final tem de ser validado pelo Francisco Barbosa antes da assinatura.
                         </p>
 
                         {clauses.length === 0 && <p className="text-sm text-gray-500 mt-4">Ainda não há cláusulas. Acrescenta a primeira.</p>}

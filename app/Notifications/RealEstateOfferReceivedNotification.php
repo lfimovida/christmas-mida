@@ -6,7 +6,7 @@ class RealEstateOfferReceivedNotification extends BaseNotification
 {
     protected function getSubject(): string
     {
-        return 'Proposta de compra recebida — Processo de Imobiliário Grupo L&F';
+        return 'Imobiliário: proposta de compra recebida — Processo ' . ($this->data['process_number'] ?? '');
     }
 
     protected function getView(): string
