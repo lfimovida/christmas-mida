@@ -2,9 +2,9 @@
 
 namespace Tests\Feature;
 
-use App\Http\Controllers\ProcessManagementController;
 use App\Models\Role;
 use App\Models\User;
+use App\Support\ProcessManagementAccess;
 use Database\Seeders\RolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -13,7 +13,7 @@ use Tests\TestCase;
  * Quem entra em `/processos` — a matriz (L3 da revisão da LF-100244).
  *
  * A LF-100244 extraiu a lista de papéis do `checkAccess()` para uma
- * `public const ACCESS_ROLES`, porque o módulo de Imobiliário precisa de fazer
+ * `public const ACCESS_ROLES` (desde a LF-100338, `ProcessManagementAccess::ROLES`), porque o módulo de Imobiliário precisa de fazer
  * a mesma pergunta antes de desenhar um link para lá. A extracção preserva o
  * comportamento — mas passou a haver uma **lista de controlo de acesso editável
  * a partir de outro módulo**, e a suite inteira não tinha um único teste que
@@ -24,7 +24,7 @@ use Tests\TestCase;
  * A rede são **dois** testes, e é preciso dizer o que cada um apanha, porque um
  * sozinho dava uma falsa sensação de segurança:
  *
- *  - `test_the_access_role_list_is_exactly_the_eleven_it_replaced` fixa o
+ *  - `test_the_access_role_list_is_exactly_the_one_checkaccess_uses` fixa o
  *    **conteúdo** da constante, entrada a entrada e pela mesma ordem. É este
  *    que apanha a mutação acima — foi verificado: retirar `'FinancialDirector'`
  *    põe-no vermelho.
@@ -81,9 +81,11 @@ class ProcessManagementAccessMatrixTest extends TestCase
             $user->assignRole($role);
 
             $status = $this->actingAs($user->fresh())->get('/processos')->getStatusCode();
-            $entered = $status !== 404;
+            // 200 only: the Inactive role (main) is redirected away (302) before
+            // it ever reaches the door, and that is not "entering" either.
+            $entered = $status === 200;
 
-            $expected = in_array($role, ProcessManagementController::ACCESS_ROLES, true);
+            $expected = in_array($role, ProcessManagementAccess::ROLES, true);
 
             if ($expected) {
                 $shouldEnter[] = $role;
@@ -95,8 +97,8 @@ class ProcessManagementAccessMatrixTest extends TestCase
                 $expected,
                 $entered,
                 $expected
-                    ? "«{$role}» está em ACCESS_ROLES e devia entrar em /processos (recebeu {$status})."
-                    : "«{$role}» NÃO está em ACCESS_ROLES e não devia entrar em /processos (recebeu {$status})."
+                    ? "«{$role}» está em ProcessManagementAccess::ROLES e devia entrar em /processos (recebeu {$status})."
+                    : "«{$role}» NÃO está em ProcessManagementAccess::ROLES e não devia entrar em /processos (recebeu {$status})."
             );
         }
 
@@ -108,12 +110,13 @@ class ProcessManagementAccessMatrixTest extends TestCase
 
     /**
      * A lista é a MESMA que o `checkAccess()` tinha lá dentro — as onze
-     * entradas, e só essas.
+     * entradas — mais as que a LF-100326 (Coordenadores Norte/Sul) e a
+     * LF-100338 (o Trainee, antes uma excepção à parte) lhe juntaram, e só essas.
      *
      * Verificar duas pertenças (como fazia o teste original da F5) não protege
      * nada: bastava tirar uma terceira entrada para o defeito passar.
      */
-    public function test_the_access_role_list_is_exactly_the_eleven_it_replaced(): void
+    public function test_the_access_role_list_is_exactly_the_one_checkaccess_uses(): void
     {
         $this->assertSame([
             'CreditManager',
@@ -124,10 +127,13 @@ class ProcessManagementAccessMatrixTest extends TestCase
             'JuniorDistrictDirector',
             'Coordinator',
             'NationalCoordinator',
+            'NorthCoordinator',
+            'SouthCoordinator',
             'AdministrativeCoordinator',
             'OperationsDirector',
             'FinancialDirector',
-        ], ProcessManagementController::ACCESS_ROLES);
+            'Trainee',
+        ], ProcessManagementAccess::ROLES);
     }
 
     /**
@@ -153,8 +159,8 @@ class ProcessManagementAccessMatrixTest extends TestCase
         // As duas premissas, afirmadas: primeiro papel fora da lista, segundo
         // dentro. Se a ordenação mudar, isto fica vermelho em vez de vazio.
         $this->assertSame('SuperAdmin', $user->getRoleNames()->first());
-        $this->assertNotContains('SuperAdmin', ProcessManagementController::ACCESS_ROLES);
-        $this->assertTrue($user->hasAnyRole(ProcessManagementController::ACCESS_ROLES));
+        $this->assertNotContains('SuperAdmin', ProcessManagementAccess::ROLES);
+        $this->assertTrue($user->hasAnyRole(ProcessManagementAccess::ROLES));
 
         $this->actingAs($user)->get('/processos')->assertNotFound();
     }
@@ -167,7 +173,7 @@ class ProcessManagementAccessMatrixTest extends TestCase
      */
     public function test_the_real_estate_agent_is_still_kept_out(): void
     {
-        $this->assertNotContains('RealEstateAgent', ProcessManagementController::ACCESS_ROLES);
+        $this->assertNotContains('RealEstateAgent', ProcessManagementAccess::ROLES);
 
         $agent = User::factory()->create();
         $agent->assignRole('RealEstateAgent');

@@ -5,7 +5,7 @@ import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
 import SimulatorResultError from "./SimulatorResultError";
-import { resultsSlotState } from "@/lib/simulatorResultsSlot";
+import { resultsSlotState, contactPromptToken } from "@/lib/simulatorResultsSlot";
 import DateInput from "../DateInput";
 import PaymentSplittingSelector from "./PaymentSplittingSelector";
 import InsuredPeople from "./InsuredPeople";
@@ -17,19 +17,26 @@ import { useReactToPrint } from "react-to-print";
 import Loader from "../Loader";
 import PrintableVPResult from "./PrintableVPResult";
 import { handleToast } from "@/Components/toast";
-import ContactPreferenceModal from "./ContactPreferenceModal";
+import CapitalAdjustmentNotice from "./CapitalAdjustmentNotice";
+import ContactPreferenceModal, { useContactPreference } from "./ContactPreferenceModal";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import InputError from "../InputError";
-import { validateVpForm, erroredFieldLabels } from "@/lib/vpFormRules";
+import { validateVpForm, erroredFieldLabels, serverFieldErrors } from "@/lib/vpFormRules";
 
 export default function SimulatorVP({
     paymentSplittings,
     coverages,
     paymentOptions,
     isPublic = false,
+    minCapital = null,
+    ageLimits = null,
+    consultor = null,
 }) {
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
+    // LF-1154 — set when the insurer answered with a capital other than the
+    // one requested; rendered above the result (CapitalAdjustmentNotice).
+    const [capitalAdjustment, setCapitalAdjustment] = useState(null);
     const [formData, setFormData] = useState({
         policyHolderNIF: "",
         policyHolderNIFIsForeign: false,
@@ -77,6 +84,11 @@ export default function SimulatorVP({
     // so the footer never jumps and nothing scrolls past the results.
     const resultsRef = useRef(null);
     const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    // LF-100310 — o pedido de contacto (modal temporizado + botão dos
+    // resultados) só existe no simulador público, com uma simulação gravada
+    // E com o slot a mostrá-la: re-submeter (loading) ou falhar (erro) limpa o
+    // temporizador — ver contactPromptToken.
+    const contact = useContactPreference(contactPromptToken({ isPublic, slot: resultsSlot, resultData }));
     // Post-Chrome fix (05/09): skeleton and error panel take the result block's
     // own spacing — the `mt-8 pb-12` wrapper (pb as mb here: PrintableVPResult
     // has no bottom padding, the gradient ends where the content ends) plus
@@ -131,6 +143,7 @@ export default function SimulatorVP({
     const handleSubmit = async (e) => {
         e.preventDefault();
         setSimulationError(null);
+        setCapitalAdjustment(null);
 
         // LF-100259 — as regras (campos obrigatórios, NIF, data de início,
         // riscos 18/52) vivem em @/lib/vpFormRules e devolvem um erro por campo.
@@ -198,7 +211,7 @@ export default function SimulatorVP({
         try {
             const routeName = isPublic ? "simulate-vp-public" : "simulate-vp";
             const response = await fetchWithCsrfRetry(
-                route(routeName),
+                route(routeName, consultor ? { consultor: consultor.slug } : {}), // LF-100313
                 {
                     method: "POST",
                     headers: {
@@ -232,7 +245,7 @@ export default function SimulatorVP({
                 setSimulationFailed(true);
                 const errorType = result.error_type || null;
                 const errorMessage = result.error || `Erro: ${response.statusText}`;
-                // Show inline error for specific cases so the user sees actionable guidance
+                setFieldErrors(serverFieldErrors(result.errors)); // LOW-1
                 setSimulationError({ message: errorMessage, type: errorType });
                 handleToast({
                     type: 'error',
@@ -253,6 +266,7 @@ export default function SimulatorVP({
                 simulation_id: result.simulation_id || null,
                 simulation_token: result.simulation_token || null
             };
+            setCapitalAdjustment(result.capital_adjustment || null);
             setResultData(resultDataWithId);
             setIsResult(true);
 
@@ -268,7 +282,7 @@ export default function SimulatorVP({
         } catch (error) {
             setLoading(false);
             setSimulationFailed(true);
-            console.error("Simulation error:", error);
+            console.error("Simulation error:", error?.message);
             setSimulationError({ message: 'Não foi possível contactar a seguradora. Verifique a sua ligação e tente novamente.', type: null });
             handleToast({
                 type: 'error',
@@ -612,10 +626,12 @@ export default function SimulatorVP({
                             </section>
                         )}
                         <section className="mb-8">
+                            {/* LOW-2: a prop chegava da página e nunca era desenhada. */}
                             <InsuredPeople
                                 formData={formData}
                                 onChange={handleInsuredPeopleChange}
                                 errors={fieldErrors}
+                                ageLimits={ageLimits}
                             />
                         </section>
                         <div className="w-full flex flex-col md:flex-row p-4 md:p-8 bg-white rounded-3xl">
@@ -637,6 +653,11 @@ export default function SimulatorVP({
                                             errorMessage={fieldErrors.capital}
                                             errorPositionBottom
                                         ></NumberInput>
+                                        {minCapital && (
+                                            <small className="text-gray-500 text-xs mt-1 block">
+                                                Mínimo: {new Intl.NumberFormat("pt-PT").format(minCapital)} €
+                                            </small>
+                                        )}
                                     </div>
                                 </div>
                                 <div className="w-full mt-4 pb-2 text-primary flex justify-between ">
@@ -922,17 +943,19 @@ export default function SimulatorVP({
                 {resultsSlot === "error" && <SimulatorResultError {...resultsSlotProps} />}
                 {resultsSlot === "results" && (
                     <div className="mt-8 pb-12">
-                        <PrintableVPResult 
+                        <CapitalAdjustmentNotice adjustment={capitalAdjustment} className="mx-4 md:mx-8 lg:mx-40 mb-4" />
+                        <PrintableVPResult
                             formData={formData} 
                             resultData={resultData}
                             paymentOptions={paymentOptions}
                             onPrint={handlePrint}
+                            contact={contact}
                             onNewSimulation={() => {
                                 setIsResult(false);
                                 setResultData(null);
                                 // Restore original URL for Google Analytics tracking (public simulator only)
                                 if (isPublic) {
-                                    window.history.pushState({}, '', '/simular/vida-pleno');
+                                    window.history.pushState({}, '', '/publico/simular/vida-pleno');
                                 }
                             }}
                             ref={printRef} 
@@ -941,9 +964,7 @@ export default function SimulatorVP({
                 )}
                 </div>
             </GuestLayout>
-            {isResult && resultData && resultData.simulation_token && isPublic && (
-                <ContactPreferenceModal simulationToken={resultData.simulation_token} />
-            )}
+            {contact.enabled && <ContactPreferenceModal {...contact.modalProps} />}
         </>
     );
 }

@@ -213,6 +213,7 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                                             type="date"
                                             value={form.starts_at || ""}
                                             onChange={(e) => setForm({ ...form, starts_at: e.target.value })}
+                                            min={process.campaigns_min_date || undefined}
                                             className="mt-1 w-full rounded-xl bg-white border-none text-sm focus:ring-2 focus:ring-accent"
                                         />
                                     </label>
@@ -222,6 +223,7 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                                             type="date"
                                             value={form.ends_at || ""}
                                             onChange={(e) => setForm({ ...form, ends_at: e.target.value })}
+                                            min={form.starts_at || process.campaigns_min_date || undefined}
                                             className="mt-1 w-full rounded-xl bg-white border-none text-sm focus:ring-2 focus:ring-accent"
                                         />
                                     </label>
@@ -314,12 +316,16 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                                         <div className="mt-3 flex flex-col sm:flex-row sm:flex-wrap gap-2">
                                             <a
                                                 href={c.leads_url}
+                                                // New tab (Ricardo, 25/09): the consultant keeps the
+                                                // process open while looking at the leads.
+                                                target="_blank"
+                                                rel="noopener noreferrer"
                                                 className="text-xs font-bold text-primary border border-primary px-4 py-2 rounded-full hover:bg-primary hover:text-white inline-flex items-center justify-center gap-2"
                                             >
                                                 <FaExternalLinkAlt className="w-3 h-3" />
                                                 Analisar leads no Centro de Leads
                                             </a>
-                                            {canManage && leadFor !== c.id && (
+                                            {canWrite && leadFor !== c.id && (
                                                 <button
                                                     type="button"
                                                     onClick={() => setLeadFor(c.id)}
@@ -340,7 +346,7 @@ export default function CampaignsCard({ process, constants = {}, canManage }) {
                                                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                                     <input value={lead.name} onChange={(e) => setLead({ ...lead, name: e.target.value })} placeholder="Nome" className="w-full rounded-xl bg-white border-none text-sm focus:ring-2 focus:ring-accent" />
                                                     <input value={lead.email} onChange={(e) => setLead({ ...lead, email: e.target.value })} placeholder="Email" className="w-full rounded-xl bg-white border-none text-sm focus:ring-2 focus:ring-accent" />
-                                                    <input value={lead.phone} onChange={(e) => setLead({ ...lead, phone: e.target.value })} placeholder="Telefone" className="w-full rounded-xl bg-white border-none text-sm focus:ring-2 focus:ring-accent" />
+                                                    <input type="tel" inputMode="tel" value={lead.phone} onChange={(e) => setLead({ ...lead, phone: e.target.value })} placeholder="Telefone (9 dígitos)" className="w-full rounded-xl bg-white border-none text-sm focus:ring-2 focus:ring-accent" />
                                                 </div>
                                                 <textarea rows={2} value={lead.notes} onChange={(e) => setLead({ ...lead, notes: e.target.value })} placeholder="Notas (opcional)" className="w-full rounded-xl bg-white border-none text-sm resize-y focus:ring-2 focus:ring-accent" />
                                                 <div className="flex flex-col sm:flex-row gap-2 sm:justify-end">

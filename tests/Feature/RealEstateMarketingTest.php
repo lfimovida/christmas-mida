@@ -175,6 +175,9 @@ class RealEstateMarketingTest extends TestCase
             'real_estate_process_id' => $this->process->id,
             'property_required_document_id' => $item->id,
             'created_by' => $this->consultant->id,
+            // A consultant upload counts straight away (only what the owner
+            // sends waits for validation) — as the controller stores it.
+            'review_status' => 'approved',
         ]);
 
         $writer = new RealEstateListingTextWriter(new FakeListingProvider('x'));
@@ -349,6 +352,9 @@ class RealEstateMarketingTest extends TestCase
             'real_estate_process_id' => $this->process->id,
             'property_required_document_id' => $item->id,
             'created_by' => $this->consultant->id,
+            // A consultant upload counts straight away (only what the owner
+            // sends waits for validation) — as the controller stores it.
+            'review_status' => 'approved',
         ]);
 
         // A lista deste tipo de imóvel deixa de pedir esse documento.

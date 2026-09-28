@@ -396,8 +396,20 @@ class AcademyDocumentsController extends Controller
                 ->with('assignedUsers')
                 ->findOrFail($id);
 
+            // Candidate identity documents (CC, certidão de registo criminal…) also
+            // carry academy_specific=true but are NOT academy training material.
+            // They are served only through the scoped documents.view path
+            // (DocumentsController → AcademyCandidatePolicy::viewDocuments); refusing
+            // them here keeps this route from becoming a policy-free back door for
+            // the "top management" tier below — and for a formando guessing ids
+            // (AcademyTraineeDocumentAccessTest expects 403, same as the
+            // traineeCanAccessDocument() scope). Mirrors index()/traineeDocuments().
+            if ($document->candidate_id !== null) {
+                abort(403, 'Não tem permissão para visualizar este documento.');
+            }
+
             // Check access: top management sees all; Academy Director only sees assigned + formandos/formadores; others only if assigned
-            $isTopManagement = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'Coordinator', 'AdministrativeCoordinator']);
+            $isTopManagement = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'Coordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator']);
             $isAcademyDirectorOnly = $user->hasRole('AcademyDirector') && !$isTopManagement;
             $hasAccess = $isTopManagement
                 || ($isAcademyDirectorOnly && $this->academyDirectorCanAccessDocument($document, $user))
@@ -439,6 +451,9 @@ class AcademyDocumentsController extends Controller
                 'X-Content-Type-Options' => 'nosniff',
                 'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
             ]);
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+            // No such academy document — a genuine 404, not a server error.
+            abort(404, 'Documento não encontrado.');
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
             // Let genuine 403/404 responses through instead of masking them as 500.
             throw $e;
@@ -459,8 +474,14 @@ class AcademyDocumentsController extends Controller
             ->with('assignedUsers')
             ->findOrFail($id);
 
+        // See view(): candidate identity documents are refused here so they are
+        // served only through the scoped documents.download path, never this one.
+        if ($document->candidate_id !== null) {
+            abort(403, 'Não tem permissão para descarregar este documento.');
+        }
+
         // Check access: top management sees all; Academy Director only sees assigned + formandos/formadores; others only if assigned
-        $isTopManagement = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'Coordinator', 'AdministrativeCoordinator']);
+        $isTopManagement = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'Coordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator']);
         $isAcademyDirectorOnly = $user->hasRole('AcademyDirector') && !$isTopManagement;
         $hasAccess = $isTopManagement
             || ($isAcademyDirectorOnly && $this->academyDirectorCanAccessDocument($document, $user))

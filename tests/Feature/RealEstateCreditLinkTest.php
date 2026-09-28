@@ -2,10 +2,10 @@
 
 namespace Tests\Feature;
 
-use App\Http\Controllers\ProcessManagementController;
 use App\Models\Proposal;
 use App\Models\RealEstateProcess;
 use App\Models\User;
+use App\Support\ProcessManagementAccess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -246,8 +246,8 @@ class RealEstateCreditLinkTest extends TestCase
         // A premissa do teste, afirmada e não assumida: se a ordem dos papéis
         // mudar, isto fica vermelho em vez de o teste ficar vazio.
         $this->assertSame('SuperAdmin', $twoRoles->getRoleNames()->first());
-        $this->assertNotContains('SuperAdmin', ProcessManagementController::ACCESS_ROLES);
-        $this->assertTrue($twoRoles->hasAnyRole(ProcessManagementController::ACCESS_ROLES));
+        $this->assertNotContains('SuperAdmin', ProcessManagementAccess::ROLES);
+        $this->assertTrue($twoRoles->hasAnyRole(ProcessManagementAccess::ROLES));
 
         // **É ELE o responsável do processo**, e é ele que abre o crédito: o
         // `getFilteredProposalsQuery()` diria que sim (a proposta é dele), por
@@ -286,9 +286,9 @@ class RealEstateCreditLinkTest extends TestCase
      */
     public function test_this_slice_did_not_widen_the_credit_access_list(): void
     {
-        $this->assertContains('Consultant', ProcessManagementController::ACCESS_ROLES);
-        $this->assertNotContains('RealEstateAgent', ProcessManagementController::ACCESS_ROLES);
-        $this->assertNotContains('RealEstateManager', ProcessManagementController::ACCESS_ROLES);
+        $this->assertContains('Consultant', ProcessManagementAccess::ROLES);
+        $this->assertNotContains('RealEstateAgent', ProcessManagementAccess::ROLES);
+        $this->assertNotContains('RealEstateManager', ProcessManagementAccess::ROLES);
     }
 
     /**

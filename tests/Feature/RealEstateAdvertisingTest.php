@@ -7,7 +7,6 @@ use App\Models\HouseImage;
 use App\Models\RealEstateProcess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Tests\Concerns\MakesRealEstateProcesses;
 use Tests\TestCase;
@@ -38,6 +37,29 @@ class RealEstateAdvertisingTest extends TestCase
         $this->seedRealEstateWorld();
         Storage::fake('private');
         Storage::fake('public');
+    }
+
+    /**
+     * LF-100335 — nenhum teste desta classe pode cometer a transacção.
+     *
+     * Uma instrução de esquema (um `down()`, um `Schema::table`) comete a
+     * transacção do RefreshDatabase, e o teste seguinte paga um `migrate:fresh`
+     * inteiro (~8 min sob carga). Foi assim que esta classe passou os 1500 s.
+     * Um teste desses vai para RealEstateAdvertisingMigrationRollbackTest (grupo
+     * `migrations`); aqui fica vermelho, com o nome do teste, em vez de lento.
+     */
+    protected function tearDown(): void
+    {
+        $committed = ! \Illuminate\Support\Facades\DB::connection()->getPdo()->inTransaction();
+
+        parent::tearDown();
+
+        if ($committed) {
+            $this->fail(
+                $this->name() . ' cometeu a transacção do RefreshDatabase (instrução de esquema?): o teste seguinte '
+                . 'teria de correr migrate:fresh. Move-o para RealEstateAdvertisingMigrationRollbackTest.'
+            );
+        }
     }
 
     /**
@@ -435,62 +457,12 @@ class RealEstateAdvertisingTest extends TestCase
         $this->assertFalse(Storage::disk('public')->exists($image->stored_path));
     }
 
-    /**
-     * E a saída que a mensagem oferece **existe mesmo**.
-     *
-     * Uma mensagem de erro que aconselha sem dar o comando é como não a ter:
-     * quem a lê sob pressão inventa o seu próprio remédio, e o remédio óbvio
-     * aqui seria apagar fotografias. Com o sinalizador, o esquema é revertido
-     * e **nenhum ficheiro é movido** — a apresentação parte, que é reversível;
-     * publicar não seria.
-     */
-    public function test_the_escape_the_message_offers_reverts_without_publishing_anything(): void
-    {
-        $house = $this->makeHouse();
-        $image = $this->photoFor($house);
-        $path = $image->stored_path;
-
-        $_SERVER['LF1421_ROLLBACK_KEEP_PRIVATE'] = '1';
-
-        try {
-            $this->photoMigration()->down();
-        } finally {
-            unset($_SERVER['LF1421_ROLLBACK_KEEP_PRIVATE']);
-        }
-
-        // Reverteu (as colunas foram-se)…
-        $this->assertFalse(Schema::hasColumn('house_images', 'stored_path'));
-        // …e não publicou nada: os bytes continuam no disco privado.
-        $this->assertTrue(Storage::disk('private')->exists($path));
-        $this->assertFalse(Storage::disk('public')->exists($path));
-    }
-
-    /**
-     * Com apenas linhas herdadas, o `down()` reverte **exactamente** o que o
-     * `up()` moveu — que é o que uma reversão honesta é.
-     */
-    public function test_rolling_back_restores_only_what_was_public_before(): void
-    {
-        $house = $this->makeHouse();
-        $legacy = 'houses/' . $house->id . '/legado.jpg';
-        Storage::disk('private')->put($legacy, 'bytes-antigos');
-
-        // Uma linha como o up() a deixa: veio do disco público (image_path
-        // preenchido) e foi movida para o privado.
-        HouseImage::create([
-            'house_id' => $house->id,
-            'image_path' => '/storage/' . $legacy,
-            'stored_path' => $legacy,
-            'disk' => 'private',
-            'order' => 0,
-        ]);
-
-        $this->photoMigration()->down();
-
-        $this->assertTrue(Storage::disk('public')->exists($legacy));
-        $this->assertFalse(Storage::disk('private')->exists($legacy));
-        $this->assertSame('bytes-antigos', Storage::disk('public')->get($legacy));
-    }
+    // Os dois testes que correm o `down()` até ao fim (a saída não destrutiva e
+    // a reversão com linhas herdadas) estão em
+    // RealEstateAdvertisingMigrationRollbackTest, no grupo `migrations`: o
+    // `dropColumn` do `down()` comete a transacção do RefreshDatabase e obriga o
+    // teste seguinte a um `migrate:fresh` inteiro (LF-100335). O teste acima fica
+    // aqui porque o `down()` recusa-se antes de tocar no esquema.
 
     /** O comando de auditoria falha quando sobra alguma coisa. */
     public function test_the_audit_command_fails_when_something_is_still_public(): void
@@ -603,6 +575,257 @@ class RealEstateAdvertisingTest extends TestCase
 
         $this->assertFalse(Storage::disk('private')->exists($path));
         $this->assertDatabaseMissing('house_images', ['id' => $image->id]);
+    }
+
+    /**
+     * A house created with the process is born `pending` + inactive. Entering
+     * «Anúncio do Imóvel» must publish it with nobody touching Gestão de
+     * Imóveis — otherwise «published as soon as it enters the stage» is false
+     * for every house this module creates (and the card said so on screen).
+     */
+    public function test_entering_the_advertising_stage_publishes_a_house_nobody_reviewed_yet(): void
+    {
+        $consultant = $this->userWithRole('RealEstateAgent');
+        $process = $this->makeProcess($consultant);
+        $this->signRgpd($process);
+        $this->registerContract($process);
+        $house = $process->house;
+        $house->update(['status' => 'pending', 'is_active' => false]);
+        $photo = $this->photoFor($house);
+
+        $manager = $this->manager ??= $this->userWithRole('RealEstateManager');
+        $this->actingAs($manager)
+            ->patch(route('real-estate.process.update-stage', ['id' => $process->id]), ['stage' => 'Anúncio do Imóvel'], ['X-Inertia' => 'true'])
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('success', fn ($m) => str_contains($m, 'O imóvel foi aprovado e publicado no site.'));
+
+        $house->refresh();
+        $this->assertSame('approved', $house->status);
+        $this->assertTrue((bool) $house->is_active);
+
+        $this->asAnonymous();
+        $this->get(route('property-details', ['id' => $house->id]))->assertOk();
+        $this->get(route('house-images.show', ['id' => $photo->id]))->assertOk();
+    }
+
+    /** A manager's deliberate «off» survives the stage: the switch is a veto. */
+    public function test_an_approved_and_deactivated_house_keeps_the_veto(): void
+    {
+        $consultant = $this->userWithRole('RealEstateAgent');
+        $process = $this->makeProcess($consultant);
+        $this->signRgpd($process);
+        $this->registerContract($process);
+        $house = $process->house;
+        $house->update(['status' => 'approved', 'is_active' => false]);
+        $photo = $this->photoFor($house);
+
+        $this->moveStage($process, 'Anúncio do Imóvel');
+
+        $this->assertFalse((bool) $house->fresh()->is_active);
+        $this->asAnonymous();
+        $this->get(route('property-details', ['id' => $house->id]))->assertNotFound();
+        $this->get(route('house-images.show', ['id' => $photo->id]))->assertNotFound();
+    }
+
+    /** An agent's edit still waiting for a manager is not approved by the stage. */
+    public function test_a_pending_edit_is_not_approved_by_the_stage(): void
+    {
+        $consultant = $this->userWithRole('RealEstateAgent');
+        $process = $this->makeProcess($consultant);
+        $this->signRgpd($process);
+        $this->registerContract($process);
+        $house = $process->house;
+        $house->update([
+            'status' => 'pending',
+            'is_active' => false,
+            'pending_changes' => ['price' => ['old' => 240000, 'new' => 1]],
+        ]);
+
+        $this->moveStage($process, 'Anúncio do Imóvel');
+
+        $house->refresh();
+        $this->assertSame('pending', $house->status);
+        $this->assertFalse((bool) $house->is_active);
+        $this->assertEquals(240000, (float) $house->price);
+    }
+
+    /**
+     * The public «Contacta-me» follows the consultant of the process that is
+     * advertising the house, not whoever registered it in Gestão de Imóveis
+     * (`houses.agent_id`). A house with no process keeps its agent.
+     */
+    public function test_the_public_contact_is_the_advertising_processs_consultant(): void
+    {
+        $registrar = $this->userWithRole('RealEstateAgent', null, ['name' => 'Quem Registou', 'phone_number' => '910000001']);
+        $consultant = $this->userWithRole('RealEstateAgent', null, ['name' => 'Consultora Do Processo', 'phone_number' => '910000002']);
+        $house = $this->makeHouse(['agent_id' => $registrar->id, 'agent_name' => null, 'status' => 'approved', 'is_active' => true]);
+        $process = $this->makeProcess($consultant, ['house_id' => $house->id]);
+        $this->signRgpd($process);
+        $this->registerContract($process);
+        $this->moveStage($process, 'Anúncio do Imóvel');
+
+        $this->asAnonymous();
+        $property = $this->get(route('property-details', ['id' => $house->id]))
+            ->assertOk()->viewData('page')['props']['property'];
+        $this->assertSame('Consultora Do Processo', $property['agent_name']);
+        $this->assertSame('910000002', $property['agent_phone']);
+
+        // Control: a house with no process still shows its agent.
+        $plain = $this->makeHouse(['agent_id' => $registrar->id, 'agent_name' => null, 'status' => 'approved', 'is_active' => true, 'location' => 'Rua Sem Processo 1']);
+        $property = $this->get(route('property-details', ['id' => $plain->id]))
+            ->assertOk()->viewData('page')['props']['property'];
+        $this->assertSame('Quem Registou', $property['agent_name']);
+        $this->assertSame('910000001', $property['agent_phone']);
+    }
+
+    /**
+     * «Suspender anúncio» takes the house off the site without leaving the
+     * stage, with the reason in the notes; «Voltar a publicar» puts it back.
+     */
+    public function test_the_advertisement_can_be_suspended_and_resumed_without_changing_the_stage(): void
+    {
+        $process = $this->advertisedProcess();
+        $house = $process->house;
+        $photo = $this->photoFor($house);
+        $consultant = $process->assignee;
+
+        $ad = $this->actingAs($consultant)->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->viewData('page')['props']['process']['advertising'];
+        $this->assertTrue($ad['can_suspend']);
+        $this->assertFalse($ad['can_resume']);
+
+        // The reason is required.
+        $this->actingAs($consultant)
+            ->patch(route('real-estate.process.suspend-advertising', ['id' => $process->id]), ['reason' => ''])
+            ->assertSessionHasErrors('reason');
+        $this->assertTrue((bool) $house->fresh()->is_active);
+
+        $this->actingAs($consultant)
+            ->patch(route('real-estate.process.suspend-advertising', ['id' => $process->id]), ['reason' => 'O proprietário pediu uma pausa.'])
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('Anúncio do Imóvel', $process->fresh()->stage);
+        $this->assertFalse((bool) $house->fresh()->is_active);
+        $this->assertDatabaseHas('real_estate_process_notes', [
+            'real_estate_process_id' => $process->id,
+            'user_id' => $consultant->id,
+            'note' => 'Anúncio suspenso — o imóvel saiu do site público. Motivo: O proprietário pediu uma pausa.',
+        ]);
+
+        $ad = $this->actingAs($consultant)->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->viewData('page')['props']['process']['advertising'];
+        $this->assertFalse($ad['can_suspend']);
+        $this->assertTrue($ad['can_resume']);
+        $this->assertStringContainsString('o anúncio está suspenso', mb_strtolower($ad['blocked_reason']));
+
+        $this->asAnonymous();
+        $this->get(route('property-details', ['id' => $house->id]))->assertNotFound();
+        $this->get(route('house-images.show', ['id' => $photo->id]))->assertNotFound();
+
+        $this->actingAs($consultant)
+            ->patch(route('real-estate.process.resume-advertising', ['id' => $process->id]))
+            ->assertSessionHasNoErrors();
+        $this->assertTrue((bool) $house->fresh()->is_active);
+        $this->assertDatabaseHas('real_estate_process_notes', [
+            'real_estate_process_id' => $process->id,
+            'note' => 'Anúncio retomado — o imóvel voltou ao site público.',
+        ]);
+
+        // «Desde …» must not claim the ad has been up since the stage began.
+        $ad = $this->actingAs($consultant)->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->viewData('page')['props']['process']['advertising'];
+        $this->assertSame('resumed', $ad['since_kind']);
+
+        $this->asAnonymous();
+        $this->get(route('property-details', ['id' => $house->id]))->assertOk();
+        $this->get(route('house-images.show', ['id' => $photo->id]))->assertOk();
+    }
+
+    /**
+     * The confirmation before entering the stage must know when the house will
+     * NOT go up (a manager's veto) — and must not say so for a house that is
+     * only pending review, which the stage approves.
+     */
+    public function test_the_payload_says_when_entering_the_stage_will_not_publish(): void
+    {
+        $consultant = $this->userWithRole('RealEstateAgent');
+        $process = $this->makeProcess($consultant);
+        $this->signRgpd($process);
+        $this->registerContract($process);
+
+        $flag = fn () => $this->actingAs($consultant)->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->viewData('page')['props']['process']['advertising']['house_vetoed'];
+
+        $process->house->update(['status' => 'pending', 'is_active' => false]);
+        $this->assertFalse($flag());
+
+        $process->house->update(['status' => 'approved', 'is_active' => false]);
+        $this->assertTrue($flag());
+    }
+
+    /** Nothing to suspend before the stage; nothing to resume after leaving it. */
+    public function test_suspend_and_resume_only_apply_in_the_advertising_stage(): void
+    {
+        $consultant = $this->userWithRole('RealEstateAgent');
+        $process = $this->makeProcess($consultant);
+        $this->signRgpd($process);
+        $this->registerContract($process);
+        $process->house->update(['status' => 'approved', 'is_active' => true]);
+
+        $this->actingAs($consultant)
+            ->patch(route('real-estate.process.suspend-advertising', ['id' => $process->id]), ['reason' => 'x'])
+            ->assertSessionHasErrors('reason');
+
+        $process->house->update(['is_active' => false]);
+        $this->actingAs($consultant)
+            ->patch(route('real-estate.process.resume-advertising', ['id' => $process->id]))
+            ->assertSessionHasErrors('reason');
+        $this->assertFalse((bool) $process->house->fresh()->is_active);
+    }
+
+    /** Someone who cannot edit the process cannot take its house off the site. */
+    public function test_a_stranger_cannot_suspend_the_advertisement(): void
+    {
+        $process = $this->advertisedProcess();
+        $stranger = $this->userWithRole('RealEstateAgent');
+
+        $this->actingAs($stranger)
+            ->patch(route('real-estate.process.suspend-advertising', ['id' => $process->id]), ['reason' => 'x'])
+            ->assertStatus(404);
+        $this->assertTrue((bool) $process->house->fresh()->is_active);
+    }
+
+    /**
+     * Editing house A in Gestão de Imóveis cannot delete a photo of house B by
+     * slipping its id into `deleted_images[]` — the id is resolved within the
+     * house being edited, as `image_orders` already was.
+     */
+    public function test_editing_one_house_cannot_delete_another_houses_photo(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $mine = $this->makeHouse();
+        $theirs = $this->makeHouse(['location' => 'Rua de Outra Casa 1']);
+        $myPhoto = $this->photoFor($mine);
+        $theirPhoto = $this->photoFor($theirs);
+
+        $this->actingAs($ceo)
+            ->post(route('admin.houses.update', ['id' => $mine->id]), [
+                'listing_type' => 'buy',
+                'location' => $mine->location,
+                'city' => $mine->city,
+                'property_type' => $mine->property_type,
+                'price' => 240000,
+                'bedrooms' => 3,
+                'bathrooms' => 2,
+                'area' => 108,
+                'deleted_images' => [$theirPhoto->id, $myPhoto->id],
+            ])
+            ->assertSessionHasNoErrors();
+
+        // Control: the photo of the house being edited IS deleted.
+        $this->assertDatabaseMissing('house_images', ['id' => $myPhoto->id]);
+        $this->assertDatabaseHas('house_images', ['id' => $theirPhoto->id]);
+        $this->assertTrue(Storage::disk('private')->exists($theirPhoto->stored_path));
     }
 
     // ------------------------------------------------------- o que o ecrã diz

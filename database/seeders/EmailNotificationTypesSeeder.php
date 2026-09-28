@@ -461,6 +461,20 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'form_email',
                 ],
             ],
+            [
+                'key' => 'funding_document_removed_client',
+                'name' => 'Documento Validado Removido (Notificação ao Cliente)',
+                'description' => 'Email ao cliente quando a equipa de crédito elimina um documento que já tinha sido validado. Avisa o cliente, pelo nome do documento, que precisa de o reenviar (LF-100101).',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
 
             // Financing
             [
@@ -559,6 +573,24 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => null,
                     'recipient_emails' => [],
                     'user_related_field' => 'form_email',
+                ],
+            ],
+            // LF-152 — recipients are resolved in code (the assigned GC AND the
+            // responsible consultant, two fields), so this row exists for the
+            // on/off switch in Definições de Email. Empty roles on purpose:
+            // filled roles would send a second, duplicate copy.
+            [
+                'key' => 'whatsapp_client_replied',
+                'name' => 'Cliente respondeu por WhatsApp',
+                'description' => 'Quando um cliente envia uma mensagem de WhatsApp num processo de crédito. Avisa quem trata do processo, com a hora até à qual é possível responder — a Meta só permite resposta em texto livre durante 24 horas.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
                 ],
             ],
             [
@@ -759,7 +791,7 @@ class EmailNotificationTypesSeeder extends Seeder
             [
                 'key' => 'policy_payment_at_risk',
                 'name' => 'Apólice em Risco de Cancelamento',
-                'description' => 'Dispara quando uma apólice passa a ter pagamentos pendentes/em cobrança (risco de cancelamento) após uma Sincronização RVS. Notifica o consultor responsável.',
+                'description' => 'Depois de cada Sincronização RVS, avisa o consultor responsável das apólices que entraram em atraso de pagamento, em processo de anulação ou com recibos anulados — um email por consultor, com a lista. Desligado, o aviso fica só no sininho.',
                 'category' => 'reminders',
                 'is_active' => true,
                 'default_setting' => [
@@ -1041,6 +1073,34 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                'key' => 'real_estate_property_documents_request',
+                'name' => 'Imobiliário — Pedido de Documentos do Imóvel ao Proprietário',
+                'description' => 'Email ao proprietário do imóvel com a lista de documentos pedidos e o link público para os enviar.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'real_estate_property_document_rejected',
+                'name' => 'Imobiliário — Documento do Imóvel Rejeitado',
+                'description' => 'Email ao proprietário quando o consultor rejeita um documento do imóvel, com o motivo e o link para enviar outro.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
                 'key' => 'real_estate_rgpd_consent_confirmed',
                 'name' => 'Imobiliário — Confirmação de Consentimento RGPD ao Proprietário',
                 'description' => 'Recibo enviado ao proprietário depois de assinar o consentimento RGPD (prova, Art. 7.º).',
@@ -1052,6 +1112,20 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => null,
                     'recipient_emails' => [],
                     'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'real_estate_property_documents_submitted',
+                'name' => 'Imobiliário — Proprietário Submeteu Documentos (Notificação ao Consultor)',
+                'description' => 'Avisa o consultor responsável quando o proprietário submete documentos do imóvel para validação.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'assigned_user_id',
                 ],
             ],
             [

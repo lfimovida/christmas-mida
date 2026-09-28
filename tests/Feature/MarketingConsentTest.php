@@ -178,7 +178,6 @@ class MarketingConsentTest extends TestCase
             'simulador vida pleno' => ['js/Components/Simulator/SimulatorVP.jsx'],
             'simulador vida habitação' => ['js/Components/Simulator/SimulatorVH.jsx'],
             'simulador saúde' => ['js/Components/Simulator/SimulatorHealth.jsx'],
-            'simulador saúde RVS' => ['js/Components/Simulator/SimulatorHealthRVS.jsx'],
             'simulador acidentes pessoais' => ['js/Components/Simulator/SimulatorPersonalAccidents.jsx'],
         ];
     }

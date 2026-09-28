@@ -6,7 +6,7 @@
 //      a comparação do cônjuge tem de ser NUMÉRICA: um `=== 2` deixava passar
 //      um cônjuge de 15 anos sempre que o grau chegava como "2" (string), e só
 //      o servidor o apanhava (LF-100177);
-//   2. a ligação nos componentes (SimulatorHealth.jsx / SimulatorHealthRVS.jsx),
+//   2. a ligação no componente (SimulatorHealth.jsx),
 //      lida do código-fonte como faz simulatorResultsSlotWiring.test.mjs:
 //      desmarcar o agregado esvazia `houseHolders`, «−» remove a linha do
 //      estado e validateForm() usa as regras partilhadas.
@@ -192,7 +192,7 @@ test("cenário do card: cônjuge adicionado, agregado desmarcado, simular → s�
 // 2. Ligação nos componentes (código-fonte)
 // ---------------------------------------------------------------------------
 
-for (const file of ["SimulatorHealth.jsx", "SimulatorHealthRVS.jsx"]) {
+for (const file of ["SimulatorHealth.jsx"]) {
     const src = readFileSync(join(root, "resources/js/Components/Simulator", file), "utf8");
 
     test(`${file}: validateForm() usa as regras partilhadas, sem cópia local`, () => {

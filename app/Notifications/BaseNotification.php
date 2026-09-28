@@ -29,6 +29,7 @@ abstract class BaseNotification extends Notification implements ShouldQueue
         'funding_documents_reminder',
         'funding_documents_expired',
         'funding_documents_rejected',
+        'funding_document_removed_client',
         'funding_documents_approved',
         'funding_approved_client',
         'funding_cancelled_client',
@@ -53,16 +54,63 @@ abstract class BaseNotification extends Notification implements ShouldQueue
     }
 
     /**
+     * Notificações que PODEM sair de um processo já expurgado: são as da
+     * própria retirada de consentimento — a confirmação ao titular, o aviso à
+     * equipa e o aviso aos restantes titulares. Todas as outras deixam de ter
+     * destinatário e de ter base.
+     */
+    public const RGPD_WITHDRAWAL_KEYS = [
+        'rgpd_consent_rejected',
+        'rgpd_consent_expired',
+        'funding_cancelled_client',
+    ];
+
+    /**
      * Get the notification's delivery channels.
      */
     public function via($notifiable): array
     {
+        // Um processo já retirado quando a notificação é despachada (LF-100200).
+        // ATENÇÃO: isto só apanha o dispatch — o via() é avaliado nesse momento e
+        // os canais ficam gravados DENTRO do job. Quem trava o job que já estava
+        // na fila é o shouldSend() abaixo, avaliado quando o job corre.
+        if ($this->blockedByRgpdWithdrawal()) {
+            return [];
+        }
+
         // Only send database notifications to User models
         // Email addresses (strings) only get email notifications
         if ($notifiable instanceof \App\Models\User) {
             return ['mail', 'database'];
         }
         return ['mail'];
+    }
+
+    /**
+     * Avaliado NO ENVIO, e é por isso que existe além do via(): com
+     * QUEUE_CONNECTION=database, uma notificação despachada ANTES da retirada
+     * fica em `jobs` com os canais já escolhidos, e quando o job corre — depois
+     * do expurgo — o via() já não é consultado. Sem isto, o canal `database`
+     * reescrevia a linha com o nome do cliente que o deleteStaffNotifications()
+     * tinha apagado dentro da transação, e o email seguia para um titular que
+     * pediu para ser esquecido (revisão de 11/09).
+     *
+     * O SerializesModels vai buscar o processo à base de dados no momento em que
+     * o job corre, por isso a etapa lida aqui é a etapa REAL.
+     */
+    public function shouldSend($notifiable, string $channel): bool
+    {
+        return ! $this->blockedByRgpdWithdrawal();
+    }
+
+    /** O processo desta notificação foi expurgado e ela não é da própria retirada. */
+    protected function blockedByRgpdWithdrawal(): bool
+    {
+        $proposal = $this->relatedModel instanceof \App\Models\Proposal ? $this->relatedModel : null;
+
+        return $proposal
+            && $proposal->stage === 'Recusado RGPD'
+            && ! in_array($this->getTypeKey(), self::RGPD_WITHDRAWAL_KEYS, true);
     }
 
     /**

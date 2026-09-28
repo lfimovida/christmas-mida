@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
-import { FaChevronDown, FaExclamationTriangle, FaExternalLinkAlt, FaEyeSlash, FaGlobe, FaLock } from "react-icons/fa";
+import { router } from "@inertiajs/react";
+import { FaChevronDown, FaExclamationTriangle, FaExternalLinkAlt, FaEyeSlash, FaGlobe, FaLock, FaPause, FaPlay } from "react-icons/fa";
 import { hasReachedStage } from "@/lib/realEstateProcess";
+import { handleToast, toastFlash } from "@/Components/toast";
+
+const toastErrors = (errors, fallback) =>
+    handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
 
 /**
  * «Anúncio do Imóvel» — a publicação no site público (LF-100243).
@@ -15,7 +20,7 @@ import { hasReachedStage } from "@/lib/realEstateProcess";
  * foi um dos quatro defeitos da F3), e quando não está, o cartão diz porquê —
  * a frase vem do servidor, da mesma função que decide.
  */
-export default function AdvertisingCard({ process, constants }) {
+export default function AdvertisingCard({ process, constants, canManage = false }) {
     const ad = process.advertising || {};
     // Começa recolhido até o processo chegar a «Anúncio do Imóvel» — a etapa a
     // que este bloco pertence — e abre-se sozinho quando lá chegar. É o padrão
@@ -41,6 +46,32 @@ export default function AdvertisingCard({ process, constants }) {
     // mentira sobre o processo que se estava a ver.
     const mine = !!ad.published_by_this_process;
     const byOther = ad.published_by_other_process;
+    // Suspend / resume without changing the stage (Ricardo, 25/09). The
+    // reason is required: it goes to the process notes.
+    const [suspending, setSuspending] = useState(false);
+    const [reason, setReason] = useState("");
+    const [busy, setBusy] = useState(false);
+
+    const suspend = () => {
+        setBusy(true);
+        router.patch(route("real-estate.process.suspend-advertising", { id: process.id }), { reason }, {
+            preserveScroll: true,
+            onSuccess: (page) => { setSuspending(false); setReason(""); toastFlash(page, "Anúncio suspenso."); },
+            onError: (e) => toastErrors(e, "Não foi possível suspender o anúncio."),
+            onFinish: () => setBusy(false),
+        });
+    };
+
+    const resume = () => {
+        if (!window.confirm("Voltar a publicar o imóvel no site público?")) return;
+        setBusy(true);
+        router.patch(route("real-estate.process.resume-advertising", { id: process.id }), {}, {
+            preserveScroll: true,
+            onSuccess: (page) => toastFlash(page, "Anúncio retomado."),
+            onError: (e) => toastErrors(e, "Não foi possível voltar a publicar."),
+            onFinish: () => setBusy(false),
+        });
+    };
 
     // Agrupado pela palavra da Margarida, não etapa a etapa: «reservado
     // («CPCV»), reservado («Processo em Análise de Crédito»), …» repetia a
@@ -80,7 +111,9 @@ export default function AdvertisingCard({ process, constants }) {
 
                         {mine && ad.since_formatted && (
                             <p className="text-sm text-green-900 mt-1.5 ml-6">
-                                Desde {ad.since_formatted}, quando o processo entrou em «{ad.advertising_stage}».
+                                {ad.since_kind === "resumed"
+                                    ? `Desde ${ad.since_formatted}, quando o anúncio foi retomado.`
+                                    : `Desde ${ad.since_formatted}, quando o processo entrou em «${ad.advertising_stage}».`}
                             </p>
                         )}
 
@@ -109,6 +142,55 @@ export default function AdvertisingCard({ process, constants }) {
                                 <FaExternalLinkAlt className="w-3 h-3" />
                                 Ver no site público
                             </a>
+                        )}
+
+                        {canManage && ad.can_suspend && !suspending && (
+                            <button
+                                type="button"
+                                onClick={() => setSuspending(true)}
+                                className="mt-3 ml-6 inline-flex items-center gap-2 rounded-full border border-gray-300 px-4 py-1.5 text-sm font-bold text-gray-700 hover:bg-white"
+                            >
+                                <FaPause className="w-3 h-3" />
+                                Suspender anúncio
+                            </button>
+                        )}
+                        {canManage && ad.can_suspend && suspending && (
+                            <div className="mt-3 ml-6 space-y-2">
+                                <label className="block text-sm font-bold text-black" htmlFor="ad-suspend-reason">
+                                    Porque é que o anúncio fica suspenso?
+                                </label>
+                                <textarea
+                                    id="ad-suspend-reason"
+                                    value={reason}
+                                    onChange={(e) => setReason(e.target.value)}
+                                    rows={2}
+                                    maxLength={500}
+                                    placeholder="Ex.: o proprietário pediu uma pausa; vamos refazer as fotografias."
+                                    className="w-full rounded-xl border-gray-300 text-sm"
+                                />
+                                <p className="text-xs text-gray-500">
+                                    O imóvel sai do site já, e o processo continua em «{process.stage}». O motivo fica nas notas do processo.
+                                </p>
+                                <div className="flex flex-wrap gap-2">
+                                    <button type="button" onClick={() => { setSuspending(false); setReason(""); }} className="rounded-full px-4 py-1.5 text-sm font-bold text-gray-600 hover:bg-gray-100">
+                                        Anular
+                                    </button>
+                                    <button type="button" onClick={suspend} disabled={busy || !reason.trim()} className="rounded-full bg-accent px-4 py-1.5 text-sm font-bold text-white hover:bg-accent-hover disabled:opacity-50">
+                                        {busy ? "A suspender…" : "Suspender e retirar do site"}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+                        {canManage && ad.can_resume && (
+                            <button
+                                type="button"
+                                onClick={resume}
+                                disabled={busy}
+                                className="mt-3 ml-6 inline-flex items-center gap-2 rounded-full bg-accent px-4 py-1.5 text-sm font-bold text-white hover:bg-accent-hover disabled:opacity-50"
+                            >
+                                <FaPlay className="w-3 h-3" />
+                                {busy ? "A publicar…" : "Voltar a publicar"}
+                            </button>
                         )}
                     </div>
 
@@ -155,6 +237,10 @@ export default function AdvertisingCard({ process, constants }) {
                                 </ul>
                             </li>
                         </ul>
+                        <p className="text-sm text-gray-700 mt-3">
+                            <strong>Para tirar do site sem mudar de etapa</strong> usa «Suspender anúncio», acima; o motivo fica
+                            nas notas. Voltar a etapa para trás também o retira do site.
+                        </p>
                         <p className="text-xs text-gray-500 mt-3 flex items-start gap-2">
                             <FaLock className="w-3 h-3 mt-0.5 flex-shrink-0" />
                             <span>

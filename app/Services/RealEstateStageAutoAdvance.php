@@ -162,6 +162,18 @@ class RealEstateStageAutoAdvance
      */
     private static function applyAdvance(RealEstateProcess $process, string $stage, string $reason): void
     {
+        self::recordAdvance($process, $stage, $reason);
+
+        // Entering the documents stage asks the owner for them by link
+        // (Ricardo, 23/09/2026). Outside the transaction: an email that fails
+        // must not undo the move.
+        if ($stage === \App\Models\RealEstatePropertyDocsRequest::STAGE) {
+            \App\Models\RealEstatePropertyDocsRequest::dispatchIfNotSent($process);
+        }
+    }
+
+    private static function recordAdvance(RealEstateProcess $process, string $stage, string $reason): void
+    {
         DB::transaction(function () use ($process, $stage, $reason) {
             $from = $process->stage;
             $process->stage = $stage;
@@ -175,6 +187,13 @@ class RealEstateStageAutoAdvance
                 'trigger_type' => self::TRIGGER_AUTO,
                 'description' => $reason,
             ]);
+
+            // Same rule as the manual move (RealEstateProcessController::
+            // updateStage). The automatism stops before the advertising stage
+            // today; this keeps the two paths from diverging if that changes.
+            if (RealEstateProcess::stageAdvertises($stage) && ! RealEstateProcess::stageAdvertises($from)) {
+                $process->resolvedHouse()?->approveForAdvertising();
+            }
         });
     }
 

@@ -3,6 +3,7 @@
 namespace App\Services\Mida;
 
 use App\Models\User;
+use App\Support\ReviewProposalsAccess;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -418,11 +419,11 @@ class MidaNavigation
         if (in_array($destination, ['policies', 'at_risk_policies'], true) && !$user->can_access_insurance) {
             return $this->failure('Não tem acesso a esta página: a área de seguros não está disponível para o seu perfil.');
         }
-        // Match ProposalsController::reviewProposals: insurance access alone is not enough.
-        if ($destination === 'policies' && !in_array($user->getRoleNames()->first(), [
-            'CEO', 'Coordinator', 'FinancialDirector', 'AdministrativeCoordinator',
-            'TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager', 'Consultant', 'Trainee',
-        ], true)) {
+        // O destino abre /proposta/revisao. Quem lá entra decide-o UMA fonte —
+        // a mesma que o controlador (404) e o cartão da página inicial usam.
+        // LF-100322: aqui havia uma lista própria que esqueceu o
+        // NationalCoordinator quando a rota o passou a aceitar (LF-1374).
+        if ($destination === 'policies' && !ReviewProposalsAccess::allows($user)) {
             return $this->failure('Não tem acesso a esta página com o seu perfil.');
         }
         // A rota exige email confirmado; o produto restringe ainda mais quem vê

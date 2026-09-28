@@ -157,3 +157,25 @@ export function erroredFieldLabels(errors) {
         .filter((field) => errors && errors[field])
         .map((field) => VP_FIELD_LABELS[field]);
 }
+
+/**
+ * Os `errors` de uma resposta 422 do Laravel ({ campo: ["mensagem", …] }) na
+ * forma que o formulário desenha ({ campo: "mensagem" }). De cada campo fica a
+ * primeira mensagem — a mesma que o servidor põe em `error`.
+ *
+ * LOW-1 (revisão #337): o servidor já mandava estes erros (capital abaixo do
+ * mínimo do produto, idade fora dos limites) e ninguém os lia — a mensagem
+ * aparecia só no painel e no toast, nunca debaixo do campo, ao contrário do
+ * que o cartão e o PR diziam. As chaves do servidor (`capital`,
+ * `birthDay1Insurance`, `birthDay2Insurance`, …) são as mesmas que o
+ * formulário usa em `fieldErrors`, por isso mapeiam-se directamente.
+ */
+export function serverFieldErrors(errors) {
+    if (!errors || typeof errors !== "object" || Array.isArray(errors)) return {};
+
+    return Object.fromEntries(
+        Object.entries(errors)
+            .map(([field, messages]) => [field, Array.isArray(messages) ? messages[0] : messages])
+            .filter(([, message]) => typeof message === "string" && message !== "")
+    );
+}

@@ -22,6 +22,9 @@ class ProfileController extends Controller
         return Inertia::render('Profile/Edit', [
             'mustVerifyEmail' => $request->user() instanceof MustVerifyEmail,
             'status' => session('status'),
+            // LF-100331 — o link do microsite vem do helper (hasLiveMicrosite),
+            // não do slug cru: um slug antigo de quem saiu da venda abria 404.
+            'micrositeUrl' => $request->user()->micrositeUrl(),
         ]);
     }
 

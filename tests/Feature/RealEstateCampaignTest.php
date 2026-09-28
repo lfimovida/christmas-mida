@@ -51,8 +51,10 @@ class RealEstateCampaignTest extends TestCase
                 'name' => 'Meta — Moradia Vila Real',
                 'channel' => 'meta',
                 'investment' => 150.50,
-                'starts_at' => '2026-09-01',
-                'ends_at' => '2026-09-30',
+                // Relative to today: a campaign cannot predate its process,
+                // and the process is opened now.
+                'starts_at' => now()->toDateString(),
+                'ends_at' => now()->addDays(29)->toDateString(),
                 'notes' => 'Público: 30-55, raio 40 km.',
             ])
             ->assertSessionHasNoErrors();
@@ -85,10 +87,12 @@ class RealEstateCampaignTest extends TestCase
             ->post(route('real-estate.process.store-campaign', ['id' => $process->id]), [
                 'name' => 'Campanha',
                 'channel' => 'meta',
-                'starts_at' => '2026-09-10',
-                'ends_at' => '2026-09-01',
+                // Both after the process opened, so the only error is the order.
+                'starts_at' => now()->addDays(10)->toDateString(),
+                'ends_at' => now()->addDay()->toDateString(),
             ])
-            ->assertSessionHasErrors('ends_at');
+            ->assertSessionHasErrors(['ends_at' => 'A data de fim não pode ser anterior à de início nem à abertura do processo (' . $process->created_at->format('d-m-Y') . ').']);
+        $this->assertSame(0, $process->campaigns()->count());
     }
 
     /**
@@ -145,6 +149,148 @@ class RealEstateCampaignTest extends TestCase
         $this->assertSame($process->assigned_user_id, $lead->assigned_consultant_id);
         // E é mesmo uma lead do Centro de Leads, não uma tabela paralela.
         $this->assertSame(1, Lead::count());
+    }
+
+    /**
+     * The lead is the process consultant's. When someone else registers it,
+     * the consultant hears about it in the bell — once; registering your own
+     * lead notifies nobody.
+     */
+    public function test_the_consultant_is_told_when_someone_else_registers_a_campaign_lead(): void
+    {
+        $process = $this->openProcess();
+        $campaign = $process->campaigns()->create(['name' => 'Meta Setembro', 'channel' => 'meta']);
+        $manager = $this->userWithRole('RealEstateManager');
+
+        $this->actingAs($manager)
+            ->post(route('real-estate.process.store-campaign-lead', ['id' => $process->id, 'campaignId' => $campaign->id]), [
+                'name' => 'Rita Compradora',
+                'phone' => '912345678',
+            ])
+            ->assertSessionHasNoErrors();
+
+        $consultant = $process->assignee->fresh();
+        $bell = $consultant->notifications()->where('data->type', 'real_estate_campaign_lead')->get();
+        $this->assertCount(1, $bell);
+        $this->assertSame('Meta Setembro', $bell->first()->data['data']['campaign_name']);
+        $this->assertSame(0, $manager->notifications()->count());
+
+        // Registering your own lead notifies nobody.
+        $this->actingAs($consultant)
+            ->post(route('real-estate.process.store-campaign-lead', ['id' => $process->id, 'campaignId' => $campaign->id]), [
+                'name' => 'Outra Pessoa',
+                'phone' => '913000000',
+            ])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(1, $consultant->notifications()->where('data->type', 'real_estate_campaign_lead')->count());
+    }
+
+    /**
+     * A campaign lead reads «Campanha de Imobiliário» as its origin — on the
+     * lead page and in the CSV — not «Pessoais», and keeps it after the
+     * campaign is deleted. Its `source` stays `pessoal` (tabs and reports).
+     */
+    public function test_a_campaign_lead_reads_campanha_de_imobiliario_as_its_origin(): void
+    {
+        $process = $this->openProcess();
+        $campaign = $process->campaigns()->create(['name' => 'C', 'channel' => 'meta']);
+        $ceo = $this->userWithRole('CEO');
+
+        $this->actingAs($process->assignee)
+            ->post(route('real-estate.process.store-campaign-lead', ['id' => $process->id, 'campaignId' => $campaign->id]),
+                ['name' => 'Da Campanha', 'phone' => '912345678'])
+            ->assertSessionHasNoErrors();
+        $lead = Lead::where('name', 'Da Campanha')->firstOrFail();
+        $this->assertSame('pessoal', $lead->source);
+        $other = Lead::create(['name' => 'Pessoal Normal', 'phone' => '913333333', 'source' => 'pessoal', 'status' => 'novo']);
+
+        $label = fn (Lead $l) => $this->actingAs($ceo)->get(route('leads.show', ['id' => $l->id]))
+            ->viewData('page')['props']['lead']['source_label'];
+        $this->assertSame('Campanha de Imobiliário', $label($lead));
+        $this->assertSame('Pessoais', $label($other));
+
+        $csv = $this->actingAs($ceo)->get(route('leads.export', ['origin' => 'todas']))->streamedContent();
+        $this->assertMatchesRegularExpression('/"?Da Campanha"?;[^\n]*;"?Campanha de Imobiliário"?;/', $csv);
+        $this->assertMatchesRegularExpression('/"?Pessoal Normal"?;[^\n]*;Pessoais;/', $csv);
+
+        // Deleting the campaign does not turn it back into «Pessoais».
+        $campaign->delete();
+        $this->assertSame('Campanha de Imobiliário', $label($lead->fresh()));
+    }
+
+    /** The CSV export follows the campaign banner: only that campaign's leads. */
+    public function test_the_export_follows_the_campaign_filter(): void
+    {
+        $process = $this->openProcess();
+        $campaign = $process->campaigns()->create(['name' => 'C', 'channel' => 'meta']);
+        $ceo = $this->userWithRole('CEO');
+        Lead::create(['name' => 'Da Campanha', 'phone' => '911111111', 'source' => 'pessoal', 'status' => 'novo', 'real_estate_campaign_id' => $campaign->id]);
+        Lead::create(['name' => 'Fora Da Campanha', 'phone' => '922222222', 'source' => 'pessoal', 'status' => 'novo']);
+
+        $csv = $this->actingAs($ceo)->get(route('leads.export', ['origin' => 'todas', 'campanha' => $campaign->id]))->streamedContent();
+        $this->assertStringContainsString('Da Campanha', $csv);
+        $this->assertStringNotContainsString('Fora Da Campanha', $csv);
+
+        // Control: without the filter both are exported.
+        $all = $this->actingAs($ceo)->get(route('leads.export', ['origin' => 'todas']))->streamedContent();
+        $this->assertStringContainsString('Fora Da Campanha', $all);
+    }
+
+    /**
+     * A campaign cannot start (or end) before the process existed — 2020 on a
+     * process opened this week was accepted — but it CAN start before today:
+     * campaigns are registered by hand, often after they are already running.
+     */
+    public function test_campaign_dates_cannot_predate_the_process(): void
+    {
+        $process = $this->openProcess();
+        $opened = $process->created_at->copy();
+        $store = fn (array $dates) => $this->actingAs($process->assignee)
+            ->post(route('real-estate.process.store-campaign', ['id' => $process->id]), ['name' => 'C', 'channel' => 'meta'] + $dates);
+
+        $store(['starts_at' => '2020-01-01', 'ends_at' => '2020-02-01'])
+            ->assertSessionHasErrors(['starts_at', 'ends_at']);
+        $store(['ends_at' => $opened->copy()->subDay()->toDateString()])
+            ->assertSessionHasErrors('ends_at');
+        $this->assertSame(0, $process->campaigns()->count());
+
+        // The day the process opened is fine, and so is any day after it —
+        // including days already in the past by the time it is registered.
+        $this->travel(10)->days();
+        $store(['starts_at' => $opened->toDateString(), 'ends_at' => $opened->copy()->addDays(3)->toDateString()])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(1, $process->campaigns()->count());
+
+        $this->assertSame($opened->toDateString(), $this->actingAs($process->assignee)
+            ->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->viewData('page')['props']['process']['campaigns_min_date']);
+    }
+
+    /**
+     * A campaign lead's phone is a Portuguese number: 9 digits once spaces and
+     * a +351 / 00351 prefix are removed. An 8-digit number was accepted and
+     * stored as «+91111111».
+     */
+    public function test_a_campaign_lead_phone_must_have_nine_digits(): void
+    {
+        $process = $this->openProcess();
+        $campaign = $process->campaigns()->create(['name' => 'C', 'channel' => 'meta']);
+        $post = fn (string $phone) => $this->actingAs($process->assignee)
+            ->post(route('real-estate.process.store-campaign-lead', ['id' => $process->id, 'campaignId' => $campaign->id]),
+                ['name' => 'Pessoa', 'phone' => $phone]);
+
+        foreach (['91111111', '9123456789', '+44 20 7946 0958'] as $bad) {
+            $post($bad)->assertSessionHasErrors(['phone' => 'O telefone tem de ter 9 dígitos (ex.: 912 345 678).']);
+        }
+        $this->assertSame(0, Lead::count());
+
+        foreach (['912 345 678', '+351 912 345 679', '00351912345670'] as $good) {
+            $post($good)->assertSessionHasNoErrors();
+        }
+        $this->assertSame(
+            ['+351912345678', '+351912345679', '+351912345670'],
+            Lead::orderBy('id')->pluck('phone')->all()
+        );
     }
 
     public function test_a_lead_with_no_contact_at_all_is_refused(): void

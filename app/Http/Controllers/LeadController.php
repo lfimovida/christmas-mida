@@ -84,7 +84,7 @@ class LeadController extends Controller
     ];
 
     /** XD "Origem da Lead" sub-nav buckets (Todas + the origins). */
-    private const ORIGINS = ['todas', 'pessoais', 'centro_lf', 'microsite', 'simulador', 'resgatadas'];
+    private const ORIGINS = ['todas', 'centro_lf', 'microsite'];
 
     /**
      * LF-1137 — quem exporta a base de contactos em CSV e quem apaga uma lead
@@ -269,6 +269,22 @@ class LeadController extends Controller
         return $lead;
     }
 
+    /**
+     * The `?campanha=` filter, resolved only for someone who sees the campaign's
+     * process (LF-100243). Shared by index() and export() so the CSV exports
+     * exactly the list the campaign banner is showing.
+     */
+    private function visibleCampaignFilter(Request $request, User $user): ?\App\Models\RealEstateCampaign
+    {
+        $campaignId = ctype_digit((string) $request->get('campanha')) ? (int) $request->get('campanha') : null;
+
+        return $campaignId
+            ? \App\Models\RealEstateCampaign::whereKey($campaignId)
+                ->whereHas('process', fn ($p) => $p->visibleTo($user))
+                ->first()
+            : null;
+    }
+
     /** Whether this user may distribute pool leads to other consultants. */
     private function canDistribute(string $role): bool
     {
@@ -353,12 +369,7 @@ class LeadController extends Controller
         // campanha a adivinhar ids — e o nome de uma campanha diz de que
         // imóvel e de que proprietário se trata. As leads em si nunca
         // estiveram expostas (o escopo abaixo trata disso); o nome estava.
-        $campaignId = ctype_digit((string) $request->get('campanha')) ? (int) $request->get('campanha') : null;
-        $campaign = $campaignId
-            ? \App\Models\RealEstateCampaign::whereKey($campaignId)
-                ->whereHas('process', fn ($p) => $p->visibleTo($user))
-                ->first()
-            : null;
+        $campaign = $this->visibleCampaignFilter($request, $user);
 
         $filters = [
             'interest' => $request->get('interest'),
@@ -427,6 +438,9 @@ class LeadController extends Controller
             'origins' => $this->originOptions($originCounts, $origins),
             'assignableUsers' => $this->assignableUsers($user, $scopeIds),
             'filters' => $filters,
+            // O link do microsite do próprio utilizador, para ele o abrir/partilhar
+            // a partir do Centro de Leads. null quando não tem microsite.
+            'micrositeUrl' => $user->micrositeUrl(),
             // #286 validation 17/09 (A9) — the GDPR deletion log the old
             // simulator list showed; only for whoever may delete leads.
             'deletionLog' => $this->canManageLeads($user) ? $this->recentDeletions() : [],
@@ -493,7 +507,7 @@ class LeadController extends Controller
                 'id' => $other->id,
                 'reference' => $other->reference(),
                 'origin_label' => $this->originLabel($other->origin()),
-                'source_label' => $this->sourceLabel($other->source),
+                'source_label' => $other->displaySourceLabel(),
                 'status' => $other->status,
                 'status_label' => Lead::statusLabel($other->status),
                 'is_closed' => $other->isClosed(),
@@ -1314,6 +1328,9 @@ class LeadController extends Controller
         $query = Lead::query()->with(['assignedConsultant:id,name', 'creditSimulation']);
         $query = $this->applyScope($query, $scopeIds);
         $this->applyOrigin($query, $origin);
+        if ($campaign = $this->visibleCampaignFilter($request, $user)) {
+            $query->where('real_estate_campaign_id', $campaign->id);
+        }
         if ($search !== '') {
             $query->where(function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
@@ -1358,7 +1375,7 @@ class LeadController extends Controller
                         ]);
                     } else {
                         $row = array_merge($row, [
-                            Lead::sourceLabel($lead->source),
+                            $lead->displaySourceLabel(),
                             $this->interestLabel($lead->interest),
                         ]);
                     }
@@ -1454,7 +1471,7 @@ class LeadController extends Controller
         ]);
 
         return redirect()
-            ->route('leads.index', ['origin' => $lead->isFromCreditSimulator() ? 'simulador' : 'todas'])
+            ->route('leads.index', ['origin' => 'todas'])
             ->with('success', 'Lead apagada. O apagamento ficou registado.');
     }
 
@@ -1614,7 +1631,7 @@ class LeadController extends Controller
             'email' => $lead->email,
             'phone' => $lead->phone,
             'source' => $lead->source,
-            'source_label' => $this->sourceLabel($lead->source),
+            'source_label' => $lead->displaySourceLabel(),
             'interest' => $lead->interest,
             'interest_label' => $this->interestLabel($lead->interest),
             'status' => $lead->status,

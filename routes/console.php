@@ -94,6 +94,23 @@ Schedule::command('bancos:indice-numero-processo --quiet-when-ok')
     ->onOneServer()
     ->withoutOverlapping();
 
+// Retenção das mensagens WhatsApp por associar (LF-152 fase 2). A tabela de
+// espera guarda o número e o texto de quem escreveu sem que o processo o
+// reconheça — gente sem relação connosco e sem consentimento — e ninguém a lê
+// dentro do produto. Sem esta limpeza cresceria para sempre, em silêncio. A
+// janela está em services.whatsapp.unmatched_retention_days (90 dias).
+// Ver PurgeWhatsAppUnmatchedMessages e a LF-1132 (vista de administração).
+// NOTE (prod): on prod, schedule:run does not fire (proc_open disabled) — this
+// entry must be mirrored as a direct artisan cron entry on the host, exactly
+// like banks:send-* and academy:auto-send-tests. See the PR deploy-checklist.
+// It matters more here than anywhere else: this is the only table in the app
+// holding the words of people who never consented to anything, and the sweep
+// is the only thing that ever removes them.
+Schedule::command('whatsapp:purge-unmatched')
+    ->dailyAt('06:30')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
 
 // Lembrete diário ao proprietário dos processos de imobiliário (LF-1166).
 // Corre a cada minuto para respeitar a hora escolhida em cada processo; o

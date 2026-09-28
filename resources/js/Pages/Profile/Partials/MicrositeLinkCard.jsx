@@ -6,16 +6,16 @@ import TextInput from '@/Components/TextInput';
  * Leads Fase 2 (LF-100053) — "O meu microsite": shows the agent their public
  * lead-generation page (/consultor/{slug}) with a one-click copy button, so
  * they can share the link on social media / WhatsApp. Only rendered when the
- * logged-in user has a microsite_slug (i.e. belongs to the selling structure).
+ * logged-in user has a live microsite. LF-100331: the URL comes from the
+ * server (User::micrositeUrl, same rule as the public page), never from the raw
+ * slug — a stale slug of someone who left sales opened a 404.
  */
-export default function MicrositeLinkCard({ slug, className = '' }) {
+export default function MicrositeLinkCard({ url, className = '' }) {
     const [copied, setCopied] = useState(false);
 
-    if (!slug) {
+    if (!url) {
         return null;
     }
-
-    const url = route('microsite.show', slug);
 
     const copyLink = async () => {
         try {

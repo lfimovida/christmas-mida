@@ -499,6 +499,20 @@ class Lead extends Model
         };
     }
 
+    /**
+     * The «Origem» a person reads for THIS lead (LF-100243). A lead registered
+     * from a real-estate campaign keeps `source = pessoal` — the Centro de
+     * Leads tabs, reports and filters are built on that taxonomy and stay
+     * untouched — but it reads «Campanha de Imobiliário», not «Pessoais».
+     * Keyed on `capture_channel`, which survives the campaign being deleted.
+     */
+    public function displaySourceLabel(): string
+    {
+        return $this->capture_channel === \App\Http\Controllers\RealEstateProcessController::CAMPAIGN_LEAD_CHANNEL
+            ? 'Campanha de Imobiliário'
+            : self::sourceLabel((string) $this->source);
+    }
+
     public static function poolStateLabel(?string $state): string
     {
         return match ($state) {
