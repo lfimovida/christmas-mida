@@ -6,6 +6,9 @@
 // Assere o HTML REAL da página.
 //
 // Correr: `node tests/js/anniversariesColumns.test.mjs`.
+// As datas formatam-se no fuso do browser (new Date('YYYY-MM-DD')); o teste
+// fixa o dos utilizadores para não depender do fuso da máquina que o corre.
+process.env.TZ = 'Europe/Lisbon';
 import assert from 'node:assert';
 import { test } from 'node:test';
 import { build } from 'esbuild';
@@ -85,6 +88,9 @@ test('com a equipa à vista: o consultor leva o seu contacto por baixo, sem colu
 test('o selo do lembrete antecipado só aparece quando o dia útil difere do aniversário', () => {
     const shifted = render([row({ next_birthday: '2026-10-04', observed_date: '2026-10-02', is_weekend_or_holiday: true })], false);
     assert.ok(shifted.includes('lembrete 02/10/2026'), 'a data do lembrete antecipado tem de aparecer');
+    // A célula da data mostra o ANIVERSÁRIO (04/10), não o lembrete: 02/10 só no selo.
+    assert.ok(shifted.includes('04/10/2026'), 'a data do aniversário aparece na linha com lembrete antecipado');
+    assert.strictEqual(shifted.split('02/10/2026').length - 1, 1, 'a data do lembrete só aparece no selo');
     const sameDay = render([row({})], false);
     assert.ok(sameDay.includes('04/10/2026'), 'âncora: a data do aniversário aparece');
     assert.ok(!sameDay.includes('lembrete '), 'sem antecipação não há selo');
