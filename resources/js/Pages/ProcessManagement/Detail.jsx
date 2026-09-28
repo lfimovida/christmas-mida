@@ -2,13 +2,14 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router, usePage } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
 import { useCallback, useState, useEffect, useRef, useMemo } from "react";
-import { createPortal } from "react-dom";
 import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft, FaTimes, FaEye, FaGlobe, FaChevronDown, FaEnvelope } from "react-icons/fa";
 import { Trash2 } from "lucide-react";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/SimulationMapPdfGenerator";
 import { handleToast } from "@/Components/toast";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
+import Modal from "@/Components/Modal";
+import { Button } from "@/Components/ui/button";
 import { maybeCompressImage } from "@/lib/compressImage";
 import { csrfHeaders } from "@/lib/csrfToken";
 import { CollapseMemoryProvider, useCollapseMemory } from "@/lib/collapseMemory";
@@ -276,12 +277,18 @@ function RgpdConsentProofModal({ consent, onClose }) {
         </div>
     );
 
-    // Rendered through a portal to <body> (sibling of Inertia's #app) so the
-    // print stylesheet can collapse the whole app to the clean proof pages.
-    return createPortal(
-        <div
-            className="rgpd-print-overlay fixed inset-0 z-50 bg-black/50 flex items-start justify-center overflow-y-auto p-4"
-            onClick={onClose}
+    // O Modal partilhado (Headless UI) desenha-se num portal no <body>, irmão do
+    // #app do Inertia, e é isso que deixa a folha de impressão esconder a app
+    // inteira e ficar só com as páginas da prova. O painel leva a classe
+    // `rgpd-print-panel` e o diálogo é apanhado por `:has()` para a impressão
+    // lhe tirar o posicionamento fixo, o fundo escuro e o bloqueio de scroll.
+    return (
+        <Modal
+            show
+            onClose={onClose}
+            maxWidth="3xl"
+            labelledBy="rgpd-proof-title"
+            panelClassName="rgpd-print-panel my-auto"
         >
             {/* Print-only CSS: hide the app behind the modal, neutralise the
                 overlay, force A4 and honour the section page-break. */}
@@ -289,6 +296,28 @@ function RgpdConsentProofModal({ consent, onClose }) {
                 @media print {
                     @page { size: A4; margin: 0; }
                     #app { display: none !important; }
+                    /* O Headless UI bloqueia o scroll da página (overflow: hidden
+                       no <html>) enquanto o diálogo está aberto; na impressão isso
+                       podia cortar a segunda folha. */
+                    html, body { overflow: visible !important; height: auto !important; }
+                    [role="dialog"]:has(.rgpd-print-panel) {
+                        position: static !important;
+                        display: block !important;
+                        overflow: visible !important;
+                        padding: 0 !important;
+                    }
+                    [role="dialog"]:has(.rgpd-print-panel) > [aria-hidden="true"] {
+                        display: none !important;
+                    }
+                    .rgpd-print-panel {
+                        box-shadow: none !important;
+                        border-radius: 0 !important;
+                        max-width: none !important;
+                        width: 100% !important;
+                        margin: 0 !important;
+                        overflow: visible !important;
+                        transform: none !important;
+                    }
                     /* Browsers default "Background graphics" OFF when printing, which
                        would drop the gold band, table headers and black footer and
                        render the white text near-invisible. Force colour fidelity. */
@@ -296,13 +325,6 @@ function RgpdConsentProofModal({ consent, onClose }) {
                     #rgpd-proof-printable * {
                         -webkit-print-color-adjust: exact;
                         print-color-adjust: exact;
-                    }
-                    .rgpd-print-overlay {
-                        position: static !important;
-                        background: none !important;
-                        padding: 0 !important;
-                        display: block !important;
-                        overflow: visible !important;
                     }
                     #rgpd-proof-printable {
                         box-shadow: none !important;
@@ -330,8 +352,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
                 }
             `}</style>
             <div
-                className="bg-white rounded-xl w-full max-w-3xl shadow-xl my-4"
-                onClick={(e) => e.stopPropagation()}
+                className="bg-white w-full"
                 id="rgpd-proof-printable"
             >
                 {/* Toolbar — screen only */}
@@ -372,7 +393,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
                     </div>
 
                     {/* Faixa-título */}
-                    <div className="mt-6 inline-block rounded-full bg-accent px-6 py-2.5">
+                    <div id="rgpd-proof-title" className="mt-6 inline-block rounded-full bg-accent px-6 py-2.5">
                         <span className="text-accent-foreground text-xl font-extrabold">
                             Prova de consentimento –{' '}
                         </span>
@@ -629,8 +650,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
                     <p>Este registo serve como prova do consentimento dado pelo cliente ao abrigo do RGPD</p>
                 </div>
             </div>
-        </div>,
-        document.body
+        </Modal>
     );
 }
 
@@ -774,10 +794,16 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
-            {offerResponsible && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
-                    <div className="bg-white rounded-2xl shadow-lg max-w-md w-full p-5 sm:p-6">
-                        <h4 className="text-primary font-extrabold text-base sm:text-lg mb-2">Definir também como responsável?</h4>
+            <Modal
+                show={!!offerResponsible}
+                onClose={() => setOfferResponsible(null)}
+                closeable={!savingResponsible}
+                maxWidth="md"
+                labelledBy="gc-offer-responsible-title"
+            >
+                {offerResponsible && (
+                    <div className="p-5 sm:p-6">
+                        <h4 id="gc-offer-responsible-title" className="text-primary font-extrabold text-base sm:text-lg mb-2">Definir também como responsável?</h4>
                         <p className="text-gray-700 text-sm sm:text-base">
                             Este processo ainda não tem responsável atribuído. Queres que <strong>{offerResponsible.name}</strong> fique também como responsável pelo acompanhamento?
                         </p>
@@ -800,8 +826,8 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                             </button>
                         </div>
                     </div>
-                </div>
-            )}
+                )}
+            </Modal>
             <div className="flex items-center justify-between gap-2 mb-4">
                 <h3 className="text-primary font-extrabold text-sm sm:text-base">Gestor(a) de Crédito</h3>
                 {canAssign && !isEditing && (
@@ -2184,10 +2210,14 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 autorização acompanha o titular, por isso tudo passa a sair para
                 o número novo. Âmbar pela mesma razão do diálogo de baixo: é uma
                 ação legítima (o cliente mudou de número), só pede atenção. */}
-            {phoneChangeConfirmOpen && (
-                <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
-                    <div className="bg-white rounded-xl p-6 sm:p-8 max-w-lg w-full shadow-xl">
-                        <h3 className="text-lg font-bold text-gray-900 mb-2">
+            <Modal
+                show={phoneChangeConfirmOpen}
+                onClose={() => setPhoneChangeConfirmOpen(false)}
+                maxWidth="lg"
+                labelledBy={`holdercard-${holderId ?? holderNumber}-phone-change-title`}
+            >
+                    <div className="p-6 sm:p-8">
+                        <h3 id={`holdercard-${holderId ?? holderNumber}-phone-change-title`} className="text-lg font-bold text-gray-900 mb-2">
                             Mudar o número do WhatsApp?
                         </h3>
 
@@ -2218,6 +2248,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                             <button
                                 type="button"
                                 autoFocus
+                                data-autofocus
                                 onClick={() => setPhoneChangeConfirmOpen(false)}
                                 className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50"
                             >
@@ -2235,13 +2266,16 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                             </button>
                         </div>
                     </div>
-                </div>
-            )}
+            </Modal>
 
-            {withdrawConsentOpen && (
-                <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
-                    <div className="bg-white rounded-xl p-6 sm:p-8 max-w-lg w-full shadow-xl">
-                        <h3 className="text-lg font-bold text-gray-900 mb-2">
+            <Modal
+                show={withdrawConsentOpen}
+                onClose={() => setWithdrawConsentOpen(false)}
+                maxWidth="lg"
+                labelledBy={`holdercard-${holderId ?? holderNumber}-withdraw-whatsapp-title`}
+            >
+                    <div className="p-6 sm:p-8">
+                        <h3 id={`holdercard-${holderId ?? holderNumber}-withdraw-whatsapp-title`} className="text-lg font-bold text-gray-900 mb-2">
                             Retirar a autorização de WhatsApp?
                         </h3>
 
@@ -2309,6 +2343,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                             <button
                                 type="button"
                                 autoFocus
+                                data-autofocus
                                 onClick={() => setWithdrawConsentOpen(false)}
                                 className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50"
                             >
@@ -2326,8 +2361,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                             </button>
                         </div>
                     </div>
-                </div>
-            )}
+            </Modal>
 
             <ResendDocsRequestModal
                 open={resendChoiceOpen}
@@ -5066,11 +5100,16 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 />
             )}
 
-            {/* FINE review modal — GC confirms the suggestion before it hits the map. */}
-            {removeScenarioAsk && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setRemoveScenarioAsk(null)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-md shadow-xl" data-testid="remove-scenario-confirm">
-                        <h3 className="text-lg font-black text-primary mb-3">Remover o cenário «{removeScenarioAsk.label}»?</h3>
+            <Modal
+                show={!!removeScenarioAsk}
+                onClose={() => setRemoveScenarioAsk(null)}
+                maxWidth="md"
+                labelledBy="remove-scenario-title"
+                panelClassName="p-6"
+            >
+                {removeScenarioAsk && (
+                    <div data-testid="remove-scenario-confirm">
+                        <h3 id="remove-scenario-title" className="text-lg font-black text-primary mb-3">Remover o cenário «{removeScenarioAsk.label}»?</h3>
                         <p className="text-sm text-gray-600 mb-4">
                             Este cenário tem {removeScenarioAsk.count === 1 ? '1 FINE' : `${removeScenarioAsk.count} FINEs`}: voltam ao cenário base do mesmo tipo de taxa
                             como ofertas extra («banco – {removeScenarioAsk.label}»), sem tocar nas colunas que lá estão: a
@@ -5078,26 +5117,32 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             separador fica como oferta extra (sem coluna). O resto da tabela deste separador é apagado.
                         </p>
                         <div className="flex justify-end gap-2">
-                            <button type="button" onClick={() => setRemoveScenarioAsk(null)}
-                                className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50">
+                            <Button type="button" variant="secondary" onClick={() => setRemoveScenarioAsk(null)}>
                                 Cancelar
-                            </button>
-                            <button type="button" onClick={() => { const i = removeScenarioAsk.index; setRemoveScenarioAsk(null); removeScenarioNow(i); }}
-                                className="px-6 py-2 rounded-lg bg-red-600 text-white font-bold hover:bg-red-700">
+                            </Button>
+                            <Button type="button" variant="danger" onClick={() => { const i = removeScenarioAsk.index; setRemoveScenarioAsk(null); removeScenarioNow(i); }}>
                                 Remover cenário
-                            </button>
+                            </Button>
                         </div>
                     </div>
-                </div>
-            )}
+                )}
+            </Modal>
+
+            {/* FINE review modal — GC confirms the suggestion before it hits the map. */}
+            <Modal
+                show={!!fineReview}
+                onClose={closeFineReview}
+                maxWidth="lg"
+                labelledBy="fine-review-title"
+                panelClassName="my-auto"
+            >
             {fineReview && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={closeFineReview}>
-                    <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[85vh] overflow-y-auto p-5 sm:p-6" onClick={(e) => e.stopPropagation()}>
+                    <div className="max-h-[85vh] overflow-y-auto p-5 sm:p-6">
                         <div className="flex items-start justify-between mb-1">
-                            <h4 className="text-primary font-extrabold text-base sm:text-lg">
+                            <h4 id="fine-review-title" className="text-primary font-extrabold text-base sm:text-lg">
                                 Análise da FINE{fineReview.bankName ? ` — ${fineReview.bankName}` : ''}
                             </h4>
-                            <button onClick={closeFineReview} className="text-neutral-600 hover:text-gray-700 text-lg leading-none">×</button>
+                            <button type="button" onClick={closeFineReview} aria-label="Fechar" className="text-neutral-600 hover:text-gray-700 text-lg leading-none">×</button>
                         </div>
 
                         <FineSourceWarning source={fineReview.source} />
@@ -5304,8 +5349,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             </button>
                         </div>
                     </div>
-                </div>
             )}
+            </Modal>
         </div>
     );
 }
@@ -5696,12 +5741,16 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                 Mandatory outcome: either change the type AND resend, or cancel and
                 revert the type — never leave it half-done. Backdrop click does not
                 dismiss (must choose). */}
-            {resendModalOpen && (
-                <div
-                    className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
-                >
-                    <div className="bg-white rounded-xl p-6 sm:p-8 max-w-lg w-full shadow-xl">
-                        <h3 className="text-lg font-bold text-gray-900 mb-2">Tipo de financiamento alterado</h3>
+            {/* closeable={false}: nem o Esc nem o clique fora fecham — é preciso
+                escolher uma das duas saídas. */}
+            <Modal
+                show={resendModalOpen}
+                closeable={false}
+                maxWidth="lg"
+                labelledBy="type-change-resend-title"
+            >
+                    <div className="p-6 sm:p-8">
+                        <h3 id="type-change-resend-title" className="text-lg font-bold text-gray-900 mb-2">Tipo de financiamento alterado</h3>
                         <p className="text-sm text-gray-600 mb-4">
                             {docsAlreadySubmitted ? (
                                 <>O cliente já tinha submetido documentos para o tipo anterior. Ao confirmar,
@@ -5733,8 +5782,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                             </button>
                         </div>
                     </div>
-                </div>
-            )}
+            </Modal>
         </div>
     );
 }
@@ -6811,10 +6859,17 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             )}
 
             {/* A que banco pertence a FINE acabada de escolher. */}
+            {/* Esc/clique fora = Cancelar, mas não a meio do envio (como antes). */}
+            <Modal
+                show={!!pendingFine}
+                onClose={cancelFine}
+                closeable={!uploading}
+                maxWidth="lg"
+                labelledBy="pending-fine-title"
+            >
             {pendingFine && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !uploading && cancelFine()}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
-                        <h3 className="text-lg font-black text-primary mb-3">A que banco e cenário corresponde esta FINE?</h3>
+                    <div className="p-6">
+                        <h3 id="pending-fine-title" className="text-lg font-black text-primary mb-3">A que banco e cenário corresponde esta FINE?</h3>
                         <p className="text-sm text-gray-600 mb-4">
                             <strong>{pendingFine.name}</strong> — o banco escolhido é o que liga esta FINE à coluna
                             correspondente na página de simulações do cliente, e o cenário é o que a coloca no
@@ -6866,14 +6921,18 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             </button>
                         </div>
                     </div>
-                </div>
             )}
+            </Modal>
 
             {/* Confirmação de reabertura da escolha do banco. */}
-            {reopenChoiceOpen && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setReopenChoiceOpen(false)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
-                        <h3 className="text-lg font-black text-primary mb-3">Reabrir a escolha do banco?</h3>
+            <Modal
+                show={reopenChoiceOpen}
+                onClose={() => setReopenChoiceOpen(false)}
+                maxWidth="lg"
+                labelledBy="reopen-bank-choice-title"
+            >
+                    <div className="p-6">
+                        <h3 id="reopen-bank-choice-title" className="text-lg font-black text-primary mb-3">Reabrir a escolha do banco?</h3>
                         <p className="text-sm text-gray-600 mb-4">
                             A escolha registada (<strong>{bankChoice?.selected_bank_name}</strong>) é apagada e a página pública volta a
                             aceitar uma nova escolha do cliente. A etapa do processo não é alterada — ajusta-a no seletor de etapas se for preciso.
@@ -6889,19 +6948,24 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             </button>
                         </div>
                     </div>
-                </div>
-            )}
+            </Modal>
             </div>
 
             {/* Editor do relatório (modal) */}
-            {showReport && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !busy && setShowReport(false)}>
-                    {/* max-w-4xl + scroll próprio (LF-100174): o relatório é o
-                        texto mais longo que a GC escreve no processo, e com o
-                        rascunho da Mida por baixo o modal já não cabia num
-                        portátil sem scroll — que antes não tinha. */}
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-4xl max-h-[92vh] overflow-y-auto shadow-xl">
-                        <h3 className="text-lg font-black text-primary mb-4">Relatório para o cliente</h3>
+            {/* Esc/clique fora fecham, mas não a meio de um pedido (como antes).
+                max-w-4xl + scroll próprio (LF-100174): o relatório é o texto mais
+                longo que a GC escreve no processo, e com o rascunho da Mida por
+                baixo o modal já não cabia num portátil sem scroll. */}
+            <Modal
+                show={showReport}
+                onClose={() => setShowReport(false)}
+                closeable={!busy}
+                maxWidth="4xl"
+                labelledBy="client-report-title"
+                panelClassName="my-auto max-h-[92vh] overflow-y-auto"
+            >
+                    <div className="p-6">
+                        <h3 id="client-report-title" className="text-lg font-black text-primary mb-4">Relatório para o cliente</h3>
                         <MessageTextarea
                             variant="outlined"
                             rows={12}
@@ -7024,8 +7088,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             </button>
                         </div>
                     </div>
-                </div>
-            )}
+            </Modal>
             <SendWithoutFineDialog
                 warnings={sendFineWarnings}
                 onCancel={() => setSendFineWarnings(null)}
