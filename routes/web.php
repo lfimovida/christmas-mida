@@ -674,6 +674,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/{proposalId}/whatsapp/mensagens/{messageId}/guardar-documento', [\App\Http\Controllers\ProcessManagementController::class, 'saveWhatsAppMediaAsDocument'])
             ->whereNumber('proposalId')
             ->whereNumber('messageId')
+            ->middleware('authz:canViewProposalDocuments,canEditProposal')
             ->middleware('throttle:30,1')
             ->name('process.whatsapp.media.save-document');
 
