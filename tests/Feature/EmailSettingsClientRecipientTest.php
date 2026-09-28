@@ -246,6 +246,40 @@ class EmailSettingsClientRecipientTest extends TestCase
         );
     }
 
+    /**
+     * «Por Funções»/«Por Emails» ignoram o user_related_field, mesmo que venha
+     * «form_email»: continua a ser retirar o cliente. E vale para os tipos do
+     * Imobiliário que entraram em main depois do LF-100152.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('formEmailIgnoredPayloads')]
+    public function test_a_type_that_ignores_the_field_is_refused_even_with_form_email(string $key, string $recipientType): void
+    {
+        $type = $this->type($key);
+        $this->assertTrue($type->isClientFacing(), "{$key} tem de ser um tipo que serve o cliente.");
+
+        $response = $this->actingAs($this->ceo)
+            ->from(route('admin.email-settings.index'))
+            ->put(route('admin.email-settings.update', $type->id), [
+                'recipient_type'     => $recipientType,
+                'recipient_roles'    => ['CreditManager'],
+                'recipient_emails'   => ['interno@lfimovida.pt'],
+                'user_related_field' => 'form_email',
+            ] + $this->staffOnlyPayload());
+
+        $response->assertSessionHasErrors('user_related_field');
+        $this->assertSame('form_email', $type->setting->fresh()->user_related_field);
+        $this->assertTrue($type->setting->fresh()->includesFormEmail(), 'A linha gravada continua a chegar ao cliente.');
+    }
+
+    public static function formEmailIgnoredPayloads(): array
+    {
+        return [
+            'RGPD crédito, por funções' => ['rgpd_consent_request', 'roles'],
+            'RGPD crédito, por emails' => ['rgpd_consent_request', 'emails'],
+            'RGPD imobiliário, por funções' => ['real_estate_rgpd_consent_request', 'roles'],
+        ];
+    }
+
     public function test_client_facing_type_still_accepts_internal_copies_via_mixed(): void
     {
         // A única forma legítima de juntar staff a um email do cliente: 'mixed'

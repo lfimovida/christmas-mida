@@ -78,14 +78,35 @@ class ClientFacingKeysCoverageTest extends TestCase
                 if (!isset($args[3]) || strtolower($args[3]) === 'null') {
                     continue;
                 }
-                if (!preg_match("/^['\"]([a-z0-9_]+)['\"]$/", $args[0], $m)) {
+                $key = $this->literalKey($args[0], $src);
+                if ($key === null) {
                     $this->fail("Chave de notificação não literal em {$file->getPathname()}: {$args[0]}");
                 }
-                $keys[$m[1]] = true;
+                $keys[$key] = true;
             }
         }
 
         return array_keys($keys);
+    }
+
+    /**
+     * A chave como texto: literal, ou `self::X`/`static::X` resolvida contra a
+     * classe do próprio ficheiro (ex.: RealEstateOwnerReminderService::TYPE_KEY).
+     */
+    private function literalKey(string $arg, string $src): ?string
+    {
+        if (preg_match("/^['\"]([a-z0-9_]+)['\"]$/", $arg, $m)) {
+            return $m[1];
+        }
+        if (preg_match('/^(?:self|static)::([A-Z][A-Z0-9_]*)$/', $arg, $m)
+            && preg_match('/^namespace\s+([^;]+);/m', $src, $ns)
+            && preg_match('/^(?:final\s+|abstract\s+)?class\s+(\w+)/m', $src, $cls)) {
+            $value = constant($ns[1] . '\\' . $cls[1] . '::' . $m[1]);
+
+            return is_string($value) && preg_match('/^[a-z0-9_]+$/', $value) ? $value : null;
+        }
+
+        return null;
     }
 
     /** @return string[] argumentos de topo, já sem espaços à volta */

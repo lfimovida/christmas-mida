@@ -62,6 +62,17 @@ class EmailNotificationType extends Model
         'schedule_created',
         'academy_day_document_issued',
         'academy_absence_advanced',
+        'trainee_enrolled_in_class',
+        // Imobiliário — o proprietário do imóvel (entraram em main depois do
+        // LF-100152; o ClientFacingKeysCoverageTest apanhou-os no merge)
+        'real_estate_rgpd_consent_request',
+        'real_estate_rgpd_consent_confirmed',
+        'real_estate_owner_reminder',
+        'real_estate_listing_contract_request',
+        'real_estate_property_documents_request',
+        'real_estate_property_document_rejected',
+        // Simulador de crédito — quem pediu a simulação
+        'credit_simulation_sent',
     ];
 
     public static function isClientFacingKey(string $key): bool
