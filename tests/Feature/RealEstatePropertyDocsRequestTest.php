@@ -599,6 +599,33 @@ class RealEstatePropertyDocsRequestTest extends TestCase
         Notification::assertSentToTimes($ceo, RealEstatePropertyDocumentsSubmittedNotification::class, 1);
     }
 
+    public function test_concluding_emails_the_owner_once_and_approving_by_selection_does_not(): void
+    {
+        $request = $this->enterDocumentsStage();
+        foreach ($this->rows() as $row) {
+            $this->ownerUpload($request->token, $row->id);
+        }
+        $this->ownerSubmit($request->token);
+
+        $this->approve($this->process->propertyDocuments()->pluck('id')->all());
+        Notification::assertSentOnDemandTimes(\App\Notifications\RealEstatePropertyDocumentsApprovedNotification::class, 0);
+
+        $this->finalize()->assertSessionHasNoErrors();
+
+        Notification::assertSentOnDemandTimes(\App\Notifications\RealEstatePropertyDocumentsApprovedNotification::class, 1);
+        Notification::assertSentOnDemand(\App\Notifications\RealEstatePropertyDocumentsApprovedNotification::class, function ($n, $channels, $notifiable) {
+            return ($notifiable->routes['mail'] ?? null) === $this->process->owner_email
+                && $n->logData()['client_name'] === $this->process->owner_name;
+        });
+
+        // The email renders (the view exists and takes the data).
+        $html = view('emails.notifications.real-estate-property-documents-approved', ['data' => [
+            'client_name' => 'Maria', 'property_label' => 'Rua X', 'consultant_name' => 'Ana',
+        ]])->render();
+        $this->assertStringContainsString('Recebemos e aprovámos todos os documentos', $html);
+        $this->assertStringContainsString('Rua X', $html);
+    }
+
     // ------------------------------------------------------------- helpers
 
     private function approve(array $ids)

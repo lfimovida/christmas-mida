@@ -1962,9 +1962,32 @@ class RealEstateProcessController extends Controller
 
             $moved = RealEstateStageAutoAdvance::evaluate($process->fresh());
 
-            return redirect()->back()->with('success', $moved
+            // The owner hears the round is over (as credit's «documentos
+            // aprovados»); a failed email never undoes the approval.
+            $told = false;
+            if (filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)) {
+                try {
+                    $told = \App\Services\EmailNotificationService::send(
+                        'real_estate_property_documents_approved',
+                        [
+                            'client_name' => $process->owner_name,
+                            'client_email' => $process->owner_email,
+                            'process_number' => $process->number,
+                            'property_label' => $process->resolvedHouse()?->location,
+                            'consultant_name' => $process->responsibleConsultant()?->name,
+                        ],
+                        $process,
+                        (string) $process->owner_email
+                    );
+                } catch (\Throwable $e) {
+                    Log::warning('real_estate_property_documents_approved não enviado', ['process_id' => $process->id, 'error' => $e->getMessage()]);
+                }
+            }
+
+            return redirect()->back()->with('success', ($moved
                 ? 'Documentos concluídos e aprovados. O processo avançou para «' . end($moved) . '».'
-                : 'Documentos concluídos e aprovados.');
+                : 'Documentos concluídos e aprovados.')
+                . ($told ? ' O proprietário foi avisado por email.' : ' O email ao proprietário não saiu — avisa-o por outra via.'));
         }
 
         if ($summary['ready'] === 'return') {

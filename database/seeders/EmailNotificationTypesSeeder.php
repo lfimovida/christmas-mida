@@ -1101,6 +1101,21 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-100383 — the round closed with «Concluir e aprovar».
+                'key' => 'real_estate_property_documents_approved',
+                'name' => 'Imobiliário — Documentos do Imóvel Aprovados',
+                'description' => 'Email ao proprietário quando o consultor conclui e aprova os documentos do imóvel.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
                 'key' => 'real_estate_rgpd_consent_confirmed',
                 'name' => 'Imobiliário — Confirmação de Consentimento RGPD ao Proprietário',
                 'description' => 'Recibo enviado ao proprietário depois de assinar o consentimento RGPD (prova, Art. 7.º).',
