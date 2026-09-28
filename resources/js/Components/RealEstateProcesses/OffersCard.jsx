@@ -182,7 +182,7 @@ export default function OffersCard({ process, constants = {}, canManage }) {
 
                     {suggestCpcv && (
                         <p className="text-sm text-blue-900 bg-blue-50 rounded-xl px-4 py-3">
-                            <strong>Proposta aceite.</strong> Quando o CPCV avançar, muda a etapa para «CPCV» em «Em que etapa se encontra o processo?» — o imóvel sai do site e o link de propostas fecha.
+                            <strong>Proposta aceite.</strong> Quando o CPCV avançar, muda a etapa para «CPCV» em «Em que etapa se encontra o processo?» — o imóvel sai do site{offers.link ? " e o link de propostas fecha" : ""}.
                         </p>
                     )}
 

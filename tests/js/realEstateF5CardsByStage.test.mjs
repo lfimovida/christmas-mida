@@ -143,5 +143,15 @@ test('propostas: sem proposta aceite, ou já fora do site, não sugere nada', ()
     assert.ok(!past.includes(HINT), 'sugeriu depois de sair do site');
 });
 
+// Only an open link closes: without one the hint must not promise it.
+test('propostas: a sugestão só fala do link de propostas quando há link', () => {
+    const LINK = 'e o link de propostas fecha';
+    const withLink = offersHtml(proc('Anúncio do Imóvel', { offers: { items: [accepted], still_advertised: true, link: { id: 3, url: '#', collecting: true } } }));
+    assert.ok(withLink.includes('o imóvel sai do site ' + LINK), withLink.slice(0, 600));
+    const noLink = offersHtml(proc('Anúncio do Imóvel', { offers: { items: [accepted], still_advertised: true } }));
+    assert.ok(noLink.includes('o imóvel sai do site.'), noLink.slice(0, 600));
+    assert.ok(!noLink.includes(LINK), 'prometeu fechar um link que não existe');
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exitCode = failed ? 1 : 0;
