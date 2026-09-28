@@ -735,6 +735,34 @@ class Proposal extends Model
     }
 
     /**
+     * O consentimento foi RETIRADO (ou recusado) neste processo.
+     *
+     * Distinto de `rgpdFullyAccepted()`: esse é false enquanto um titular ainda
+     * não assinou — estado normal, em que a página pública dos documentos ainda
+     * tem de abrir para explicar o que falta. Aqui a pergunta é outra: o titular
+     * já esteve dentro e saiu, o processo foi expurgado e o estado é terminal.
+     * Nada que venha do link público pode voltar a entrar (LF-100200): o
+     * `withdraw()` responde `already_withdrawn` a uma segunda passagem, por isso
+     * um ficheiro que entrasse agora não teria expurgo nenhum à frente.
+     */
+    public function rgpdWithdrawn(): bool
+    {
+        if ($this->stage === 'Recusado RGPD') {
+            return true;
+        }
+
+        // Retirada = assinou e depois saiu. Uma recusa SEM assinatura de um
+        // titular acrescentado a meio (LF-100084) também tem `rejected_at`, mas
+        // o processo continua vivo de propósito (RgpdConsentController::reject)
+        // e os links públicos do 1.º titular têm de continuar a abrir.
+        return $this->proposalRgpdConsents()
+            ->whereNull('superseded_at')
+            ->whereNotNull('signed_at')
+            ->whereNotNull('rejected_at')
+            ->exists();
+    }
+
+    /**
      * Whether RGPD is CURRENTLY fully accepted for this proposal: there is at
      * least one active (non-superseded) consent, every active consent is signed,
      * and none is rejected/withdrawn. Mirrors the "pendingCount === 0" check in
@@ -849,6 +877,16 @@ class Proposal extends Model
      * existe para evitar. Um reenvio bem-sucedido limpa a flag e o prazo volta
      * a correr.
      *
+     * The third exception is the post-approval invalidation (LF-1097). When a
+     * GC invalidates a validated document on a process that had already LEFT
+     * the documentation phase, the cycle reopens in "Documentos requisitados"
+     * with a fresh 30-day window — but this is not a client who never
+     * delivered: the bank may already have approved the credit. Cancelling it
+     * over one late correction would close a live deal by cron, so a process
+     * carrying docs_stage_before_invalidation is off the track entirely. It
+     * still receives the reminder ladder; only the deadline threat is dropped,
+     * because this predicate is also what makes that copy truthful.
+     *
      * Requires proposalDetails to be loaded (the slot count reads them).
      *
      * $slotSummary is passed through to documentsSubmissionComplete() by callers
@@ -862,6 +900,7 @@ class Proposal extends Model
             && $this->docs_request_sent_at !== null
             && !$this->docs_request_send_failed
             && $this->docs_approved_at === null
+            && $this->docs_stage_before_invalidation === null
             && !$nothingOwed;
     }
 

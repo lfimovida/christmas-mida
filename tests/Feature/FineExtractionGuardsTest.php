@@ -125,6 +125,37 @@ class FineExtractionGuardsTest extends TestCase
         $this->assertGreaterThan(0.0, $threshold, 'A 0.0 threshold silently disables the low-confidence flag.');
     }
 
+    /**
+     * LF-100211 (R1): o Azure desconta `max_tokens` da quota por minuto antes
+     * de responder — 16000 fazia uma única FINE passar os 30k TPM. O limite por
+     * omissão é 4000, também com a env presente-mas-vazia.
+     */
+    public function test_empty_max_tokens_env_resolves_to_4000_at_config_level(): void
+    {
+        $fine = $this->fineConfigWithEmptyEnv('FINE_MAX_TOKENS');
+
+        $this->assertSame(4000, $fine['max_tokens']);
+        $this->assertSame(120, $this->fineConfigWithEmptyEnv('FINE_RATE_LIMIT_BUDGET_SECONDS')['rate_limit_budget_seconds']);
+        $this->assertSame(5, $this->fineConfigWithEmptyEnv('FINE_RATE_LIMIT_MAX_ATTEMPTS')['rate_limit_max_attempts']);
+    }
+
+    /** Revisão L-9: um 0 explícito desliga a espera (com `?:` virava 120/5). */
+    public function test_an_explicit_zero_switches_the_rate_limit_wait_off(): void
+    {
+        foreach (['FINE_RATE_LIMIT_BUDGET_SECONDS' => 'rate_limit_budget_seconds', 'FINE_RATE_LIMIT_MAX_ATTEMPTS' => 'rate_limit_max_attempts'] as $var => $key) {
+            $orig = getenv($var);
+            try {
+                $_ENV[$var] = '0';
+                $_SERVER[$var] = '0';
+                putenv("$var=0");
+                $this->assertSame(0, (require config_path('services.php'))['fine'][$key], $var);
+            } finally {
+                unset($_ENV[$var], $_SERVER[$var]);
+                $orig === false ? putenv($var) : putenv("$var=" . $orig);
+            }
+        }
+    }
+
     public function test_form_feed_only_pdf_hits_sem_ocr_guard_without_calling_the_provider(): void
     {
         $dir = sys_get_temp_dir() . '/fine_ocr_' . uniqid();

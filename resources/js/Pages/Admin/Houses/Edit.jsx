@@ -69,6 +69,14 @@ export default function HousesEdit({ auth, house, agents }) {
         return ['MarketingDirector', 'RealEstateManager', 'OperationsDirector'].includes(roleName);
     });
 
+    // LF-100348: o servidor ignora o «Propriedade Ativa» de um agente numa casa
+    // ainda não aprovada (pôr no ar é a aprovação, e é da gestão).
+    const isRealEstateAgent = auth.user?.roles?.some(role => {
+        const roleName = typeof role === 'string' ? role : role?.name;
+        return roleName === 'RealEstateAgent';
+    });
+    const agentCannotActivate = isRealEstateAgent && (house.status ?? 'approved') !== 'approved';
+
     const { data: rejectData, setData: setRejectData, post: rejectPost, processing: rejecting, reset: resetReject } = useForm({
         rejection_reason: '',
     });
@@ -858,14 +866,22 @@ export default function HousesEdit({ auth, house, agents }) {
                             <div className="border-t pt-6">
                                 <h3 className="text-lg font-bold text-primary mb-4">Estado</h3>
                                 <div className="space-y-4">
-                                    <CheckboxInput
-                                        name="Propriedade Ativa"
-                                        checked={data.is_active}
-                                        onChange={(e) => setData("is_active", e.target.checked)}
-                                    />
-                                    <p className="text-sm text-gray-600">
-                                        Propriedades inativas não serão exibidas no site público.
-                                    </p>
+                                    {agentCannotActivate ? (
+                                        <p className="text-sm text-gray-600">
+                                            A casa fica ativa quando um gestor a aprovar.
+                                        </p>
+                                    ) : (
+                                        <>
+                                            <CheckboxInput
+                                                name="Propriedade Ativa"
+                                                checked={data.is_active}
+                                                onChange={(e) => setData("is_active", e.target.checked)}
+                                            />
+                                            <p className="text-sm text-gray-600">
+                                                Propriedades inativas não serão exibidas no site público.
+                                            </p>
+                                        </>
+                                    )}
                                 </div>
                             </div>
 
@@ -981,7 +997,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                     <input
                                         type="file"
                                         name="agent_photo"
-                                        accept="image/*"
+                                        accept=".jpg,.jpeg,.png,.webp"
                                         onChange={async (e) => {
                                             const file = e.target.files[0] || null;
                                             if (file) {
@@ -1111,7 +1127,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                     </label>
                                     <input
                                         type="file"
-                                        accept="image/*"
+                                        accept=".jpg,.jpeg,.png,.webp"
                                         multiple
                                         onChange={handleImageChange}
                                         className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"

@@ -70,7 +70,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                     router.reload();
                 },
                 onError: (errors) => {
-                    console.error('Error updating statistic:', errors);
+                    console.error('Error updating statistic:', Object.keys(errors ?? {}).join(', '));
                     const errorMessage = errors.image?.[0] || errors.message || 'Ocorreu um erro ao atualizar a estatística. Por favor, tente novamente.';
                     handleToast({
                         message: 'Erro ao atualizar estatística',
@@ -120,7 +120,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                     router.reload();
                 },
                 onError: (errors) => {
-                    console.error('Error creating statistic:', errors);
+                    console.error('Error creating statistic:', Object.keys(errors ?? {}).join(', '));
                     const errorMessage = errors.image?.[0] || errors.message || 'Ocorreu um erro ao criar a estatística. Por favor, tente novamente.';
                     handleToast({
                         message: 'Erro ao criar estatística',
@@ -208,7 +208,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
             setDragOverIndex(null);
             router.reload();
         }).catch((error) => {
-            console.error('Error updating statistics order:', error);
+            console.error('Error updating statistics order:', error?.message, error?.response?.status);
             setDraggedIndex(null);
             setDragOverIndex(null);
         });

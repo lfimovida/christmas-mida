@@ -260,3 +260,191 @@ textarea::placeholder {
 }
 
 
+
+/* Mida em ecrã inteiro: o palco cobre o ecrã, por isso o body não deve fazer scroll
+   por baixo. Feito por classe e não pelo style inline do <body> de propósito — o
+   react-remove-scroll do Radix (usado pela Sheet quando volta a ser modal) fotografa e
+   repõe o style inline, e um "hidden" nosso apanhado nessa fotografia deixava a página
+   presa depois de fechar a Mida. Ver resources/js/Components/Mida/MidaWidget.jsx. */
+body.mida-stage-open {
+    overflow: hidden;
+}
+
+/* LF-100296 — o aviso de cookies é `fixed` ao fundo e não ocupa espaço nenhum
+   no fluxo: assenta por cima do que estiver no fundo da página. Numa página
+   pública curta isso é a própria acção da página (na proposta do comprador o
+   botão «Enviar proposta» fica no fundo de um contentor `min-h-screen`, o
+   `elementFromPoint` devolvia o aviso e o clique não fazia nada). Descer não
+   era saída: numa janela alta o documento tem exactamente a altura da janela
+   e não há scroll nenhum.
+
+   Enquanto o aviso está à vista — e só enquanto está: a marca é posta e
+   retirada pelo próprio componente (CookieConsentBanner.jsx) — reserva-se a
+   sua altura real em dois sítios, que resolvem casos diferentes:
+
+     - o `padding-bottom` do body estica o documento, para que uma página
+       longa possa ser descida até o fundo do conteúdo ficar acima do aviso;
+     - o `min-height` encolhido tira a faixa à altura da janela, para que uma
+       página curta (que não tem scroll por onde fugir) já nasça com o seu
+       fundo acima do aviso.
+
+   Numa página curta as duas somam ao que o documento media antes, por isso
+   isto não faz aparecer scroll onde não havia. */
+html.lf-cookie-notice-open body {
+    padding-bottom: var(--lf-cookie-notice-height, 0px);
+}
+
+html.lf-cookie-notice-open .min-h-screen {
+    min-height: calc(100vh - var(--lf-cookie-notice-height, 0px));
+}
+
+/* LF-100298 — o que a reserva de cima NÃO alcança: elementos `position: fixed`
+   ancorados ao fundo (o botão da Mida, os toasts, a barra «Guardar» das
+   definições, o botão do WhatsApp). São posicionados contra a JANELA, não
+   contra o documento, por isso nenhum `padding` do body lhes chega — ficavam
+   por baixo do aviso, e o aviso (z-[60]) ganhava o `elementFromPoint`.
+
+   A saída é consumirem a mesma medida: enquanto a marca está no <html>, somam
+   a altura real do aviso ao seu próprio `bottom`. Quando o aviso é dispensado
+   a marca sai e voltam ao sítio — nada de folga permanente.
+
+   Uma regra só, partilhada. Cada elemento declara a sua distância ao fundo em
+   `--lf-lift-base` (por omissão 0) em vez de uma classe `bottom-*` do Tailwind
+   ou de um `bottom` inline: com duas fontes para o `bottom`, uma delas perde
+   (o inline ganha a qualquer regra sem !important), e é a regra que tem de
+   mandar. */
+.lf-lift-above-cookies {
+    bottom: var(--lf-lift-base, 0px);
+}
+
+html.lf-cookie-notice-open .lf-lift-above-cookies {
+    bottom: calc(var(--lf-lift-base, 0px) + var(--lf-cookie-notice-height, 0px));
+}
+
+/* Painel que ocupa a altura toda da janela (a Sheet da Mida aberta): o fundo
+   dele é o compositor, onde se escreve à Mida. Com `top` e `height` fixos o
+   `bottom` é ignorado, por isso aqui encolhe-se a altura em vez de subir. */
+/* LF-100327 — o piso. Encolher tem limite: a 390×600 a área de mensagens da
+   Mida ficava com ~32 px (só o padding), porque o cabeçalho e o compositor
+   levavam o que sobrava acima do aviso. Duas regras, por esta ordem:
+
+     1. a área de mensagens guarda sempre ≥ 40 % da altura da Sheet
+        (`.lf-keep-above-cookies`, mais abaixo) e o cabeçalho cede o resto;
+     2. se a faixa acima do aviso nem isso comporta — título + compositor +
+        40 % — a Sheet deixa de encolher: fica com o piso
+        `--lf-fit-min` e passa a COBRIR o aviso (z-index acima do z-[60] dele).
+
+   Decisão de desenho: cobrir o aviso é aceitável porque com a Sheet aberta
+   ele já não é clicável — a Sheet é modal Radix, que põe
+   `pointer-events: none` em tudo o que está fora dela. O aviso volta a ficar
+   inteiro à vista quando a Sheet fecha. O piso é: linha do título (pt-3 +
+   h-8 = 2,75 rem) + compositor (~4 rem) = ~6,75 rem = 60 % da Sheet →
+   11,25 rem; arredonda-se para 12 rem. É o piso que garante que o cabeçalho,
+   ao ceder, nunca corta o título nem o fecho. O z-index só conta quando o piso é atingido: acima dele a
+   Sheet acaba antes do aviso e não há sobreposição. */
+html.lf-cookie-notice-open .lf-fit-above-cookies {
+    --lf-fit-min: min(100dvh, 12rem);
+    --lf-fit-height: max(calc(100dvh - var(--lf-cookie-notice-height, 0px)), var(--lf-fit-min));
+    height: var(--lf-fit-height);
+    max-height: var(--lf-fit-height);
+    z-index: 61;
+}
+
+/* Revisão do #377: encolher a Sheet não chega se o cabeçalho não encolher com
+   ela. O cabeçalho da Mida (título + avatar) mede ~219 px a 390 de largura, e
+   o aviso ~377 px (435 com «Personalizar»): a 390×600, ou a 390×700 com as
+   categorias abertas, sobra menos do que cabeçalho + compositor, e como o
+   cabeçalho não descia abaixo do seu conteúdo (min-height: auto) empurrava o
+   compositor para fora da Sheet, por baixo do aviso. Enquanto o aviso está à
+   vista o cabeçalho cede primeiro — corta-se por baixo (o avatar), o título e
+   o fecho ficam no topo. Sem aviso nada muda. */
+html.lf-cookie-notice-open .lf-fit-above-cookies > .lf-shrink-above-cookies {
+    min-height: 0;
+    overflow: hidden;
+}
+
+/* LF-100327 — a área de mensagens não cede abaixo de 40 % da Sheet enquanto o
+   aviso está à vista. É `flex-1` com base 0: sem este mínimo o flexbox tirava
+   o encolhimento todo ao cabeçalho… e depois a ela, até ao padding.
+
+   LF-1424 — o histórico (#407) meteu as mensagens e o compositor dentro de um
+   invólucro, ao lado da gaveta. Um `40%` na área de mensagens passaria a ser
+   40 % do invólucro, não da Sheet; e posto no invólucro contava o compositor
+   dentro dos 40 %: a 844×390 as mensagens ficavam com 32 px (só o padding) e o
+   compositor saía 8 px pelo fundo da Sheet. Por isso o piso diz-se em altura
+   da Sheet (`--lf-fit-height`), que não depende de quantos níveis há pelo
+   meio, e o invólucro (`lf-hold-above-cookies`) deixa de ter `min-height: 0`:
+   o mínimo dele passa a ser o que tem dentro — piso das mensagens + compositor
+   — e é o cabeçalho que cede o resto.
+
+   `contain: size` na área de mensagens e na gaveta: o mínimo automático do
+   invólucro soma o CONTEÚDO dos filhos, e sem isto uma conversa comprida (ou
+   uma lista de conversas comprida) fazia o invólucro crescer até ao tamanho
+   do conteúdo, empurrando o compositor para fora outra vez. Com a contenção a
+   altura deles vem só do flexbox e do piso; o conteúdo continua a rolar lá
+   dentro. */
+html.lf-cookie-notice-open .lf-fit-above-cookies .lf-keep-above-cookies {
+    min-height: calc(var(--lf-fit-height) * 0.4);
+    contain: size;
+}
+
+html.lf-cookie-notice-open .lf-fit-above-cookies > .lf-hold-above-cookies {
+    min-height: auto;
+}
+
+html.lf-cookie-notice-open .lf-fit-above-cookies > .lf-hold-above-cookies > .lf-drawer-above-cookies {
+    contain: size;
+}
+
+/* Toasts (sonner). Não são nossos: o sonner põe `--offset-bottom` (e
+   `--mobile-offset-bottom` até 600 px) inline no <ol> e posiciona com
+   `[data-sonner-toaster][data-y-position=bottom] { bottom: var(...) }`.
+   Soma-se a altura do aviso a essas mesmas variáveis — a especificidade
+   desta regra (html + classe + 2 atributos) ganha à dele sem !important. O
+   bloco estreito repete o limiar de 600 px do próprio sonner (v2). */
+html.lf-cookie-notice-open [data-sonner-toaster][data-y-position='bottom'] {
+    bottom: calc(var(--offset-bottom, 24px) + var(--lf-cookie-notice-height, 0px));
+}
+
+@media (max-width: 600px) {
+    html.lf-cookie-notice-open [data-sonner-toaster][data-y-position='bottom'] {
+        bottom: calc(var(--mobile-offset-bottom, 16px) + var(--lf-cookie-notice-height, 0px));
+    }
+}
+
+/* LF-100327 — os toasts e o botão da Mida partilham o canto inferior direito;
+   até 600 px o sonner estica os toasts à largura toda. Enquanto o botão está à
+   vista (a marca `lf-mida-fab-open` e a altura `--lf-mida-fab-height` são
+   postas pelo MidaWidget) a pilha de toasts sobe por cima dele, com 0,75 rem
+   de folga, somando também o aviso de cookies se estiver aberto. Soma-se a
+   `safe-area-inset-bottom` porque a base do botão também a soma (MidaWidget):
+   sem ela, num iPhone com barra inferior o botão subia e os toasts não.
+
+   Porquê subir os toasts e não mudar-lhes o canto: a 390 px o sonner ocupa a
+   largura toda em QUALQUER posição (bottom-center incluído), por isso só a
+   altura resolve o ecrã estreito; e em ecrã largo manter o canto de sempre
+   evita mudar onde a equipa está habituada a ler os avisos. Em ecrã largo só
+   a pilha ancorada à direita colide; a partir de 601 px uma pilha à esquerda
+   ou ao centro fica onde está. Os dois blocos são disjuntos (≤ 600 / ≥ 601,
+   o limiar do sonner): o largo tem mais um atributo e, sem o `min-width`,
+   ganhava ao estreito por especificidade e trocava a margem de 16 pela de 24.
+   Vêm DEPOIS das regras do aviso: no bloco estreito têm a mesma
+   especificidade e é a ordem que decide. */
+@media (min-width: 601px) {
+    html.lf-mida-fab-open [data-sonner-toaster][data-y-position='bottom'][data-x-position='right'] {
+        bottom: calc(
+            var(--offset-bottom, 24px) + env(safe-area-inset-bottom, 0px) + var(--lf-mida-fab-height, 0px) + 0.75rem +
+                var(--lf-cookie-notice-height, 0px)
+        );
+    }
+}
+
+@media (max-width: 600px) {
+    html.lf-mida-fab-open [data-sonner-toaster][data-y-position='bottom'] {
+        bottom: calc(
+            var(--mobile-offset-bottom, 16px) + env(safe-area-inset-bottom, 0px) + var(--lf-mida-fab-height, 0px) +
+                0.75rem +
+                var(--lf-cookie-notice-height, 0px)
+        );
+    }
+}

@@ -242,10 +242,6 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
         // Use ref to get the latest values
         const currentInputValues = inputValuesRef.current;
 
-        // Debug: log current input values
-        console.log('Current inputValues:', currentInputValues);
-        console.log('Current inputValuesRef:', inputValuesRef.current);
-
         const manuallyGradedAnswers = answers
             .filter(answer => {
                 // Find the question from quiz.questions to check type
@@ -267,15 +263,11 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
 
                 const finalScore = parseFloat(score);
 
-                console.log(`Answer ${answer.id}: hasValue=${hasValue}, currentValue=${currentValue}, score=${score}, finalScore=${finalScore}`);
-
                 return {
                     answer_id: answer.id,
                     pontuacao_obtida: isNaN(finalScore) ? 0 : finalScore,
                 };
             });
-
-        console.log('Manually graded answers to submit:', manuallyGradedAnswers);
 
         // Calculate final score before submission
         const totalScore = calculateTotalScore();

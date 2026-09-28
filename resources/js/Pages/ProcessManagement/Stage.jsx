@@ -10,6 +10,8 @@ import DropZone from "@/Components/ProcessManagement/DropZone";
 import SortSelect, { sortConsultants } from "@/Components/ProcessManagement/SortSelect";
 import ActiveListFilters from "@/Components/ProcessManagement/ActiveListFilters";
 import { handleToast } from "@/Components/toast";
+// LF-1374 — a navegação da área de crédito leva consigo o estreitamento do URL atual.
+import { creditRoute } from "@/lib/creditListScope";
 
 // Priority Icon Components for Cards
 function PriorityHighIconCard({ className = "" }) {
@@ -173,8 +175,15 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
             e.preventDefault();
             return;
         }
-        const url = route('process.detail', { processId: consultant.processId });
-        router.visit(`${url}?from=stage&filter=${encodeURIComponent(consultant.stage)}`);
+        // LF-1374 — a ida para o detalhe leva o estreitamento, senão o Voltar
+        // lá de dentro não tem por onde o reconstruir e a volta cai no quadro
+        // inteiro. `from`/`filter` já viajavam pela mesma razão: são a mesma
+        // migalha de pão, uma para a PÁGINA e outra para as PESSOAS.
+        router.visit(creditRoute('process.detail', {
+            processId: consultant.processId,
+            from: 'stage',
+            filter: consultant.stage,
+        }));
     };
 
     const handleMobileMenuClick = (e) => {
@@ -504,6 +513,19 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
     const [cancelReason, setCancelReason] = useState('');
     const [cancelSaving, setCancelSaving] = useState(false);
 
+    // LF-1133: a etapa mudou, mas o email ao cliente que ela dispara (aprovado /
+    // escriturado / cancelado) pode não ter saído — o servidor di-lo no flash
+    // 'warning'. O Kanban compunha «Processo movido» às cegas e o motivo
+    // perdia-se (só o detalhe o lia).
+    const movedToast = (page, stage) => {
+        const warning = page?.props?.flash?.warning;
+        if (warning) {
+            handleToast({ message: `Processo movido para "${stage}", mas o email ao cliente falhou`, description: warning, type: 'warning' });
+        } else {
+            handleToast({ message: `Processo movido para "${stage}"`, type: 'success' });
+        }
+    };
+
     const patchStage = (consultant, newStage, extra = {}, callbacks = {}) => {
         router.patch(route('process.update-stage', { id: consultant.id }), {
             stage: newStage,
@@ -511,7 +533,7 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
         }, {
             preserveScroll: true,
             preserveState: false,
-            onSuccess: () => handleToast({ message: `Processo movido para "${newStage}"`, type: 'success' }),
+            onSuccess: (page) => movedToast(page, newStage),
             onError: (errors) => handleToast({ message: errors?.cancel_reason || errors?.stage || 'Falha ao mover o processo. Tenta novamente.', type: 'error' }),
             ...callbacks,
         });
@@ -523,8 +545,8 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
         // O modal só fecha no sucesso — num erro (permissões, validação) o
         // motivo escrito mantém-se para o utilizador corrigir e reenviar.
         patchStage(cancelModal.consultant, cancelModal.stage, { cancel_reason: cancelReason.trim() }, {
-            onSuccess: () => {
-                handleToast({ message: `Processo movido para "${cancelModal.stage}"`, type: 'success' });
+            onSuccess: (page) => {
+                movedToast(page, cancelModal.stage);
                 setCancelModal(null);
                 setCancelReason('');
             },
@@ -562,7 +584,7 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
                 await patchStage(consultant, newStage);
             }
         } catch (error) {
-            console.error('Error updating proposal:', error);
+            console.error('Error updating proposal:', error?.message);
             handleToast({ message: 'Erro inesperado ao mover o processo.', type: 'error' });
         }
     };
@@ -621,7 +643,7 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
                                     {/* Top Row: Back Button + Menu Button */}
                                     <div className="flex justify-between items-center">
                                         <button
-                                            onClick={() => router.visit(route('processes'))}
+                                            onClick={() => router.visit(creditRoute('processes'))}
                                             className="flex items-center gap-2 text-primary font-bold text-base hover:underline transition-colors"
                                         >
                                             <FaArrowLeft className="w-4 h-4" />
