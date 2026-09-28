@@ -1,5 +1,7 @@
 import { forwardRef, useId, useEffect, useRef } from "react";
 import TitleWithErrorInput from "./TitleWithErrorInput";
+import { cn } from "@/lib/utils";
+import { fieldClass } from "@/lib/fieldStyles";
 
 export default forwardRef(function TextInput(
     {
@@ -50,16 +52,7 @@ export default forwardRef(function TextInput(
                 aria-describedby={errorMessage ? errorId : props["aria-describedby"]}
                 type={type}
                 disabled={disabled}
-                className={
-                    className +
-                    " rounded-3xl h-full w-full bg-primary-light text-black " +
-                    (errorMessage
-                        ? "border border-red-500 focus:border-red-500 focus:ring-2 focus:ring-red-300 "
-                        : className.includes('border')
-                            ? "focus:ring-2 focus:ring-accent "
-                            : "border border-transparent focus:border-primary focus:ring-2 focus:ring-accent ") +
-                    (disabled ? " opacity-50 cursor-not-allowed " : " ")
-                }
+                className={cn(fieldClass({ size: "md", invalid: !!errorMessage }), className)}
                 ref={input}
             />
         </div>

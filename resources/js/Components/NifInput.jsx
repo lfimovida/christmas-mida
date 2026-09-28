@@ -2,6 +2,8 @@ import { forwardRef, useId, useRef } from "react";
 import InputError from "./InputError";
 import TitleWithErrorInput from "./TitleWithErrorInput";
 import CheckboxInput from "./CheckboxInput";
+import { cn } from "@/lib/utils";
+import { fieldClass } from "@/lib/fieldStyles";
 
 export default forwardRef(function NifInput(
     {
@@ -81,15 +83,7 @@ export default forwardRef(function NifInput(
                 aria-invalid={errorMessage ? true : undefined}
                 type="text"
                 inputMode={isForeign ? "text" : "numeric"}
-                className={
-                    "rounded-3xl min-h-[3rem] h-12 mt-1 block w-full bg-primary-light text-black " +
-                    (errorMessage
-                        ? "border border-red-500 focus:border-red-500 focus:ring-2 focus:ring-red-300 "
-                        : "border border-transparent focus:border-primary focus:ring-2 focus:ring-accent ") +
-                    (disabled ? " opacity-50 cursor-not-allowed " : " ") +
-                    " " +
-                    className
-                }
+                className={cn(fieldClass({ size: "lg", invalid: !!errorMessage }), "mt-1", className)}
                 ref={input}
                 onChange={handleInputChange}
                 disabled={disabled}

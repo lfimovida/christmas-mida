@@ -1,6 +1,8 @@
 import { forwardRef, useId, useEffect, useRef } from "react";
 import InputError from "./InputError";
 import TitleWithErrorInput from "./TitleWithErrorInput";
+import { cn } from "@/lib/utils";
+import { fieldClass } from "@/lib/fieldStyles";
 
 export default forwardRef(function SelectInput(
     {
@@ -66,7 +68,7 @@ export default forwardRef(function SelectInput(
                 value={value || ""}
                 onChange={handleChange}
                 disabled={disabled}
-                className={`${errorMessage ? 'border border-red-500 focus:border-red-500 focus:ring-red-300' : 'border border-transparent focus:border-primary focus:ring-accent'} focus:ring-2 rounded-3xl h-full block w-full bg-primary-light text-black ${disabled ? 'cursor-not-allowed' : ''} ${className}`}
+                className={cn(fieldClass({ invalid: !!errorMessage }), "pr-10", className)}
             >
                 {/* If children are provided, render them directly */}
                 {hasChildren ? (

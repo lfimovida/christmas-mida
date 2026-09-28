@@ -3,7 +3,6 @@ import forms from "@tailwindcss/forms";
 
 /** @type {import('tailwindcss').Config} */
 export default {
-    darkMode: ["class"],
     content: [
         "./vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php",
         "./storage/framework/views/*.php",
@@ -66,24 +65,30 @@ export default {
     			white: '#FFFFFF',
     			// Semânticas sóbrias: os valores antigos eram neon (#00FF00 dava
     			// 1,37:1 sobre branco). Todos passam 4,5:1 sobre branco (LF-100369).
-    			success: '#15803D',
-    			warning: '#C2410C',
-    			error: '#B91C1C',
-    			danger: '#B91C1C',
+    			// `light` = fundo suave do mesmo estado (badges, avisos); o texto
+    			// por cima usa o DEFAULT. Mapa de estados: `lib/statusStyles.js`.
+    			success: { DEFAULT: '#15803D', light: '#DCFCE7' },
+    			warning: { DEFAULT: '#C2410C', light: '#FFEDD5' },
+    			error: { DEFAULT: '#B91C1C', light: '#FEE2E2' },
+    			danger: { DEFAULT: '#B91C1C', hover: '#991B1B', light: '#FEE2E2' },
+    			info: { DEFAULT: '#1D4ED8', light: '#DBEAFE' },
     		},
     		// O BwModelica não tem ficheiro 600: `font-semibold` era desenhado com
     		// o 700 na mesma. Declarado aqui para a escala dizer a verdade.
     		fontWeight: {
     			semibold: '700',
     		},
+    		// 4 raios (DESIGN-proposta §4): none (tabelas), lg 8 px (células,
+    		// menus), 2xl 16 px (cartões, modais), full (botões, campos, badges).
+    		// 2 sombras (§5): sm (cartões) e lg (modais, menus, toasts); right e
+    		// below só no cabeçalho fixo. A guarda tests/js/designTokensGuard
+    		// recusa os outros (LF-100369 F7).
     		boxShadow: {
     			right: '10px 0 15px -3px rgba(0, 0, 0, 0.1)',
     			below: '0 10px 15px -3px rgba(0, 0, 0, 0.1)'
     		},
     		borderRadius: {
     			lg: 'var(--radius)',
-    			md: 'calc(var(--radius) - 2px)',
-    			sm: 'calc(var(--radius) - 4px)'
     		}
     	}
     },

@@ -1,5 +1,7 @@
 import { forwardRef, useId, useEffect, useRef, useState } from "react";
 import TitleWithErrorInput from "./TitleWithErrorInput";
+import { cn } from "@/lib/utils";
+import { fieldClass } from "@/lib/fieldStyles";
 
 // Parse a permissive money string ("1.234,56", "1234,56", "1234.56", "1234")
 // into a canonical "1234.56" with `.` as decimal separator. The last `,` or
@@ -124,15 +126,7 @@ export default forwardRef(function MonetaryInput(
                 type="text"
                 inputMode="decimal"
                 ref={input}
-                className={
-                    "rounded-3xl min-h-[3rem] h-12 mt-1 block w-full bg-primary-light text-black " +
-                    (errorMessage
-                        ? "border border-red-500 focus:border-red-500 focus:ring-2 focus:ring-red-300 "
-                        : "border border-transparent focus:border-primary focus:ring-2 focus:ring-accent ") +
-                    (disabled ? " opacity-50 cursor-not-allowed " : " ") +
-                    " " +
-                    className
-                }
+                className={cn(fieldClass({ size: "lg", invalid: !!errorMessage }), "mt-1", className)}
                 value={draft}
                 onChange={handleChange}
                 onFocus={handleFocus}

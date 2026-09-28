@@ -236,7 +236,7 @@ test("DateInput com errorPositionBottom: a mensagem sai debaixo do input, uma ve
     const h = html(DateInput, { name: "date", value: "", onChange() {}, errorMessage: REQUIRED, errorPositionBottom: true });
     assert.equal(count(text(h), REQUIRED), 1);
     assert.ok(h.indexOf("<input") < h.indexOf(REQUIRED), "a mensagem vem depois do input");
-    assert.match(h, /<input[^>]*border-red-500/);
+    assert.match(h, /<input[^>]*aria-invalid="true"[^>]*border-danger/, "o campo fica com contorno vermelho (estilo único dos campos)");
     const above = html(DateInput, { name: "date", value: "", onChange() {}, errorMessage: REQUIRED });
     assert.equal(count(text(above), REQUIRED), 1, "sem a flag continua a sair uma vez (por cima, como sempre)");
     assert.ok(above.indexOf(REQUIRED) < above.indexOf("<input"));

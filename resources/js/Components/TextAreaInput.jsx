@@ -1,5 +1,7 @@
 import { forwardRef, useId, useEffect, useRef } from "react";
 import TitleWithErrorInput from "./TitleWithErrorInput";
+import { cn } from "@/lib/utils";
+import { fieldClass } from "@/lib/fieldStyles";
 
 export default forwardRef(function TextAreaInput(
     {
@@ -46,17 +48,7 @@ export default forwardRef(function TextAreaInput(
                 aria-invalid={errorMessage ? true : props["aria-invalid"]}
                 aria-describedby={errorMessage ? errorId : props["aria-describedby"]}
                 type={type}
-                className={
-                    "rounded-3xl min-h-[6rem] mt-1 block w-full bg-primary-light text-black " +
-                    (errorMessage
-                        ? "border border-red-500 focus:border-red-500 focus:ring-2 focus:ring-red-300 "
-                        : className.includes('border')
-                            ? "focus:ring-2 focus:ring-accent "
-                            : "border border-transparent focus:border-primary focus:ring-2 focus:ring-accent ") +
-                    (disabled ? " opacity-50 cursor-not-allowed " : " ") +
-                    " " +
-                    className
-                }
+                className={cn(fieldClass({ multiline: true, invalid: !!errorMessage }), "mt-1", className)}
                 ref={input}
                 disabled={disabled}
             />

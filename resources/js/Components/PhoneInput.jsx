@@ -80,15 +80,18 @@ export default function PhoneInput({
     const wrapperClasses = [
         'w-full',
         'px-4',
-        'py-3',
-        rounded || 'rounded-lg',
-        backgroundColor || 'bg-secondary',
+        'py-2',
+        'min-h-10',
+        // Estilo único dos campos (LF-100369 F5): pílula, #F5F5F5, borda escura
+        // + anel dourado no foco.
+        rounded || 'rounded-full',
+        backgroundColor || 'bg-neutral-50',
         textColor || 'text-neutral-900',
         // Show error ring if error exists, otherwise no border
-        error ? 'ring-2 ring-red-500' : 'border-none',
+        error ? 'border border-danger' : 'border border-transparent focus-within:border-neutral-800',
         'focus-within:outline-none',
         'focus-within:ring-2',
-        error ? (errorRingColor || 'focus-within:ring-error') : (focusRingColor || 'focus-within:ring-accent'),
+        error ? (errorRingColor || 'focus-within:ring-accent') : (focusRingColor || 'focus-within:ring-accent'),
         'transition-all',
         // Only apply custom borderColor if no error (error border takes precedence)
         !error && borderColor,

@@ -1,6 +1,8 @@
 import { forwardRef, useId, useEffect, useRef } from "react";
 import InputError from "./InputError";
 import TitleWithErrorInput from "./TitleWithErrorInput";
+import { cn } from "@/lib/utils";
+import { fieldClass } from "@/lib/fieldStyles";
 
 export default forwardRef(function DateInput(
     {
@@ -56,14 +58,7 @@ export default forwardRef(function DateInput(
                 aria-describedby={errorMessage ? errorId : props["aria-describedby"]}
                 type="date"
                 max={maxDateValue || props.max}
-                className={
-                    "rounded-3xl h-full mt-1 block w-full bg-primary-light text-black " +
-                    (errorMessage
-                        ? "border border-red-500 focus:border-red-500 focus:ring-2 focus:ring-red-300 " // Keep red border on focus
-                        : "border border-transparent focus:border-primary focus:ring-2 focus:ring-accent ") +
-                    " " +
-                    className + (disabled ? ' text-opacity-50 cursor-not-allowed' : '')
-                }
+                className={cn(fieldClass({ size: "md", invalid: !!errorMessage }), "mt-1", className)}
                 ref={input}
                 placeholder={errorMessage || props.placeholder}
                 disabled={disabled}
