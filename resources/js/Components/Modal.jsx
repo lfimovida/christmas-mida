@@ -25,6 +25,16 @@ export default function Modal({
     panelClassName = '',
     zIndex = 'z-50',
 }) {
+    // O Headless UI calcula o aria-labelledby a partir de um <DialogTitle> e
+    // deita fora o que se lhe passa: o diálogo ficava sem nome (medido no
+    // modalA11y). As páginas dão o id do seu próprio título, por isso o
+    // atributo é posto aqui, no elemento com role="dialog".
+    const nameDialog = (el) => {
+        if (!el) return;
+        if (labelledBy) el.setAttribute('aria-labelledby', labelledBy);
+        if (describedBy) el.setAttribute('aria-describedby', describedBy);
+    };
+
     const close = () => {
         if (closeable) {
             onClose();
@@ -51,8 +61,7 @@ export default function Modal({
             <Dialog
                 as="div"
                 id="modal"
-                aria-labelledby={labelledBy}
-                aria-describedby={describedBy}
+                ref={nameDialog}
                 initialFocus={initialFocus}
                 className={cn('fixed inset-0 flex overflow-y-auto px-4 py-6 sm:px-0 items-center', zIndex)}
                 onClose={close}

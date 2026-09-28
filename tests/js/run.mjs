@@ -75,6 +75,9 @@ const HELPERS = new Set([
     // LF-100387 — a página das notificações do imobiliário (o sininho que abre
     // o processo); quem a corre é o realEstateNotificationsClick.
     'fixtures/realEstateNotificationsPage.jsx',
+    // LF-100369 B4 — um modal migrado real, montado no browser; quem a corre é
+    // o modalA11y.
+    'fixtures/modalA11yPage.jsx',
 ]);
 
 const SUFFIX = '.test.mjs';
