@@ -1,10 +1,15 @@
-import PrimaryButton from "@/Components/PrimaryButton";
+import Pagination from "@/Components/Pagination";
+import { Button } from "@/Components/ui/button";
 import SearchInput from "@/Components/SearchInput";
 import SimpleDropdown from "@/Components/SimpleDropdown";
 import TeamDisplay from "@/Components/Staff/TeamDisplay";
 import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
 import { Link, usePage } from "@inertiajs/react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { paginate, readPageParam, withPageParam } from "@/lib/clientPagination";
+
+// LF-100369 F6 — 24 pessoas por página (divide as grelhas de 2, 3 e 4 colunas).
+const STAFF_PAGE_SIZE = 24;
 
 export default function Display({
     auth,
@@ -87,29 +92,24 @@ export default function Display({
 
     const [selectedCategoryIndex, setSelectedCategoryIndex] = useState(0);
     const [searchQuery, setSearchQuery] = useState("");
+    // LF-100369 F6 — página atual, lida da URL (?pagina=N) ao abrir, para o
+    // recarregar e o «voltar» manterem a página.
+    const [page, setPage] = useState(() =>
+        typeof window === "undefined" ? 1 : readPageParam(window.location.search)
+    );
+    const listTopRef = useRef(null);
 
     const normalize = (str) =>
-        str?.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "") ?? "";
+        str?.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") ?? "";
 
     const handleSearch = (query) => {
         setSearchQuery(normalize(query));
+        setPage(1);
     };
 
-    const renderTeamSection = (title, members, categoryIndex) => {
-        const membersArray = members || [];
-        const filtered = membersArray.filter((person) =>
-            normalize(person.name).includes(searchQuery)
-        );
-        
-        if (filtered.length === 0) return null;
-
-        return (
-            <TeamDisplay
-                title={title}
-                people={filtered}
-                currentUser={auth.user}
-            />
-        );
+    const handleCategorySelect = (index) => {
+        setSelectedCategoryIndex(index);
+        setPage(1);
     };
 
     const shouldShowCategory = (categoryIndex) => {
@@ -120,6 +120,51 @@ export default function Display({
     const visibleCategories = memberCategories.filter(
         (cat, idx) => idx === 0 || cat.members.length > 0
     );
+
+    // As secções, pela ordem de sempre (índice = posição em memberCategories).
+    // Achatadas numa lista (secção, pessoa) para paginar; depois cada página
+    // volta a ser agrupada pela secção, com o título por cima.
+    const sectionTitles = {
+        1: "Os membros da equipa interna",
+    };
+    const entries = memberCategories.flatMap((category, categoryIndex) => {
+        if (categoryIndex === 0 || !shouldShowCategory(categoryIndex)) return [];
+        const title = sectionTitles[categoryIndex] ?? category.label;
+        return category.members
+            .filter((person) => normalize(person.name).includes(searchQuery))
+            .map((person) => ({ categoryIndex, title, person }));
+    });
+
+    const pageData = paginate(entries, page, STAFF_PAGE_SIZE);
+    const pageGroups = pageData.items.reduce((groups, entry) => {
+        const lastGroup = groups[groups.length - 1];
+        if (lastGroup && lastGroup.categoryIndex === entry.categoryIndex) {
+            lastGroup.people.push(entry.person);
+        } else {
+            groups.push({ categoryIndex: entry.categoryIndex, title: entry.title, people: [entry.person] });
+        }
+        return groups;
+    }, []);
+
+    // A URL segue a página (replaceState: sem uma entrada no histórico por
+    // clique). Guarda o estado do Inertia que já está no histórico. Se a lista
+    // encolheu e a página pedida já não existe, escreve a página corrigida.
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+        const next = withPageParam(window.location.href, pageData.page);
+        if (next !== window.location.href) {
+            window.history.replaceState(window.history.state, "", next);
+        }
+    }, [pageData.page]);
+
+    const handlePageChange = (next) => {
+        setPage(next);
+        const top = listTopRef.current;
+        if (top?.scrollIntoView) {
+            const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+            top.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+        }
+    };
 
     return (
         <GenericResponsibilityLayout
@@ -135,16 +180,14 @@ export default function Display({
                             id: memberCategories.indexOf(category),
                             name: category.label,
                         }))}
-                        optionSelectCallback={setSelectedCategoryIndex}
+                        optionSelectCallback={handleCategorySelect}
                     />
 
                     {/* LF-100308 — só a quem a rota /equipa/criar deixa passar. */}
                     {canRegisterStaff && (
-                        <Link href={route("staff.create")}>
-                            <button className="inline-flex items-center bg-primary rounded-lg px-4 py-2 uppercase font-semibold text-white">
-                                Criar user
-                            </button>
-                        </Link>
+                        <Button asChild variant="dark" className="uppercase">
+                            <Link href={route("staff.create")}>Criar user</Link>
+                        </Button>
                     )}
                 </div>
 
@@ -154,48 +197,34 @@ export default function Display({
                 />
             </div>
 
-            <div className="py-10 flex flex-col gap-10">
-                {shouldShowCategory(1) && renderTeamSection("Os membros da equipa interna", safeArray(internal_members), 1)}
-                {shouldShowCategory(2) && renderTeamSection("Consultores", safeArray(consultants), 2)}
-                {shouldShowCategory(3) && renderTeamSection("Diretores de Equipa", safeArray(team_directors), 3)}
-                {shouldShowCategory(4) && renderTeamSection("Diretores de Distrito Júnior", safeArray(junior_district_directors), 4)}
-                {shouldShowCategory(5) && renderTeamSection("Coordenadores", safeArray(coordinators), 5)}
-                {shouldShowCategory(6) && renderTeamSection("Coordenadores Norte", safeArray(north_coordinators), 6)}
-                {shouldShowCategory(7) && renderTeamSection("Coordenadores Sul", safeArray(south_coordinators), 7)}
-                {shouldShowCategory(8) && renderTeamSection("CEO", safeArray(ceos), 8)}
-                {shouldShowCategory(9) && renderTeamSection("Diretores de Operações", safeArray(operations_directors), 9)}
-                {shouldShowCategory(10) && renderTeamSection("Coordenadores Nacionais", safeArray(national_coordinators), 10)}
-                {shouldShowCategory(11) && renderTeamSection("Diretores Financeiros", safeArray(financial_directors), 11)}
-                {shouldShowCategory(12) && renderTeamSection("Coordenadores Administrativos", safeArray(administrative_coordinators), 12)}
-                {shouldShowCategory(13) && renderTeamSection("Diretores de Marketing", safeArray(marketing_directors), 13)}
-                {shouldShowCategory(14) && renderTeamSection("Diretores da Academia", safeArray(academy_directors), 14)}
-                {shouldShowCategory(15) && renderTeamSection("Super Gestor(a) de Crédito", safeArray(credit_managers), 15)}
-                {shouldShowCategory(16) && renderTeamSection("Gestor(a) de Crédito", safeArray(credit_team_managers), 16)}
-                {shouldShowCategory(17) && renderTeamSection("Formadores", safeArray(trainers), 17)}
-                {shouldShowCategory(18) && renderTeamSection("Formandos", safeArray(trainees), 18)}
-                {shouldShowCategory(19) && renderTeamSection("Inativos", safeArray(inactive_members), 19)}
-                {shouldShowCategory(20) && renderTeamSection("Designers 3D", safeArray(designers), 20)}
+            <div ref={listTopRef} className="scroll-mt-6 py-8 flex flex-col gap-8">
+                {pageData.total > 0 && (
+                    <p className="text-sm text-neutral-700">
+                        A mostrar {pageData.from}–{pageData.to} de {pageData.total} utilizadores
+                    </p>
+                )}
+
+                {pageGroups.map((group) => (
+                    <TeamDisplay
+                        key={`${group.categoryIndex}-${pageData.page}`}
+                        title={group.title}
+                        people={group.people}
+                        currentUser={auth.user}
+                    />
+                ))}
 
                 {/* Show "No users found" if nothing matches the search */}
-                {selectedCategoryIndex !== 0 &&
-                    memberCategories[selectedCategoryIndex].members.filter(
-                        (person) =>
-                            normalize(person.name).includes(searchQuery)
-                    ).length === 0 && (
-                        <div className="text-center text-primary font-bold">
-                            Nenhum utilizador encontrado.
-                        </div>
-                    )}
+                {pageData.total === 0 && (
+                    <div className="text-center text-primary font-bold">
+                        Nenhum utilizador encontrado.
+                    </div>
+                )}
 
-                {selectedCategoryIndex === 0 &&
-                    memberCategories[0].members.filter(
-                        (person) =>
-                            normalize(person.name).includes(searchQuery)
-                    ).length === 0 && (
-                        <div className="text-center text-primary font-bold">
-                            Nenhum utilizador encontrado.
-                        </div>
-                    )}
+                <Pagination
+                    page={pageData.page}
+                    pageCount={pageData.pageCount}
+                    onPageChange={handlePageChange}
+                />
             </div>
         </GenericResponsibilityLayout>
     );
