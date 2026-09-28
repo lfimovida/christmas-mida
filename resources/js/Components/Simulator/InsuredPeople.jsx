@@ -2,7 +2,14 @@ import ButtonStyle1 from "./ButtonStyle1";
 import TextInput from "../TextInput";
 import DateInput from "../DateInput";
 
-export default function InsuredPeople({ formData, onChange }) {
+// `errors` (LF-100259): { birthDay1Insurance?, birthDay2Insurance? } — a
+// mensagem de cada data sai por baixo do respectivo título.
+// `ageLimits` ({ min, max }, LF-1153): limites que o servidor aplica antes de
+// chamar a seguradora, ditos debaixo da data de nascimento — como o simulador
+// de Acidentes Pessoais faz. Valem nos DOIS formulários, público e interno
+// (decisão do André, 22/09/2026): uma cotação fora dos limites de subscrição
+// não é emitível, e quem cota tem de o saber antes de a mostrar ao cliente.
+export default function InsuredPeople({ formData, onChange, errors = {}, ageLimits = null }) {
     const handleFieldChange = (fields) => {
         onChange({ ...formData, ...fields });
     };
@@ -61,8 +68,14 @@ export default function InsuredPeople({ formData, onChange }) {
                                     birthDay1Insurance: e.target.value,
                                 })
                             }
+                            errorMessage={errors.birthDay1Insurance}
                             optional
                         ></DateInput>
+                        {ageLimits && (
+                            <small className="text-white/80 text-xs block">
+                                Idade entre {ageLimits.min} e {ageLimits.max} anos
+                            </small>
+                        )}
                         <TextInput
                             title="Nome da 1º Pessoa Segura"
                             titleColor="text-white"
@@ -119,6 +132,7 @@ export default function InsuredPeople({ formData, onChange }) {
                                 })
                             }
                             value={formData.birthDay2Insurance}
+                            errorMessage={errors.birthDay2Insurance}
                         ></DateInput>
                         <TextInput
                             title="Nome da 2º Pessoa Segura"

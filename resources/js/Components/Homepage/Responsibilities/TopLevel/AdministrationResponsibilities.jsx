@@ -1,4 +1,3 @@
-import { usePage } from "@inertiajs/react";
 import ResponsibilityContainer from "../../ResponsibilityContainer";
 import DashboardCard from "../../ResponsibilityCards/Dashboard";
 import CustomerSupportCard from "../../ResponsibilityCards/CustomerSupport";
@@ -9,9 +8,9 @@ import MarketingConsentsCard from "../../ResponsibilityCards/MarketingConsents";
 import GeneralSettingsCard from "../../ResponsibilityCards/GeneralSettings";
 import CreditSimulatorSettingsCard from "../../ResponsibilityCards/CreditSimulatorSettings";
 import HomepageContentCard from "../../ResponsibilityCards/HomepageContent";
+import RequiredDocumentsCard from "../../ResponsibilityCards/RequiredDocuments";
 import PostTrainingFollowupCard from "../../ResponsibilityCards/PostTrainingFollowup";
 import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
-import CreditLeadsCard from "../../ResponsibilityCards/CreditLeads";
 
 export default function AdministrationResponsibilities({ isOpen, user, userRole }) {
     const getAdministrationDashboardTile = () => (
@@ -32,8 +31,6 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
 
     const isAdministrativeCoordinator = userRole === 'AdministrativeCoordinator';
 
-    const canSeeCreditLeads = usePage().props.creditLeadsVisible;
-
     return (
         <ResponsibilityContainer isOpen={isOpen}>
             {<DashboardCard
@@ -53,12 +50,14 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
             {canManageHomepageContent && <HomepageContentCard />}
             {isCEO && <GeneralSettingsCard />}
             {isCEO && <CreditSimulatorSettingsCard />}
+            {/* Stays here, and not under Gestão Imobiliário, because the screen
+                governs BOTH checklists — the property one and the funding one.
+                Filing it under real estate would say it is a real-estate
+                setting, and whoever needed to change the credit checklist would
+                look in the wrong area (Ricardo, 22/09/2026, reverting the move
+                made earlier the same day). */}
+            {isCEO && <RequiredDocumentsCard />}
             {isCEO && <PostTrainingFollowupCard />}
-            {/* LF-1131 — a condição é a do SERVIDOR, partilhada como
-                `creditLeadsVisible` (CreditLeadsManagementAccess::canAccess):
-                os papéis com acesso total OU quem tem leads atribuídas. Assim
-                deixa de haver duas listas de papéis a divergir uma da outra. */}
-            {canSeeCreditLeads && <CreditLeadsCard />}
         </ResponsibilityContainer>
     );
 }

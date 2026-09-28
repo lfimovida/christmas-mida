@@ -233,7 +233,7 @@ class MoveFinesToPrivateDisk extends Command
                 continue; // belongs to a row (or a failed copy) — not an orphan
             }
 
-            $dest = 'fines-quarantine/' . ltrim(substr($file, strlen('fines/')), '/');
+            $dest = ProcessManagementController::FINES_QUARANTINE_DIRECTORY . '/' . ltrim(substr($file, strlen('fines/')), '/');
             $private->put($dest, $public->get($file));
             if (! $private->exists($dest)) {
                 $this->error("Orphan {$file}: quarantine copy failed, leaving it in place");

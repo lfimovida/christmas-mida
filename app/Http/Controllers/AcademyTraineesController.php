@@ -305,21 +305,51 @@ class AcademyTraineesController extends Controller
         }
         $modules = $query->orderBy('ordem')->get();
 
-        $progress = \App\Models\AcademyVideoProgress::where('user_id', $user->id)
-            ->get()
-            ->keyBy('video_id');
+        // LF-10 — o progresso só conta a partir do momento em que o formando está
+        // inscrito numa turma E a formação arrancou. Sem este corte, vídeos vistos
+        // ANTES da inscrição (como candidato ou numa turma anterior) faziam uma
+        // turma nova aparecer 100% concluída antes de a formação começar. O corte
+        // é a data mais tardia entre a inscrição e o início da turma ATIVA; sem
+        // inscrição ativa mantém-se o histórico completo (não esconde progresso
+        // legítimo de quem já concluiu uma formação).
+        $activeEnrollment = $trainee->enrollments
+            ->where('status', 'enrolled')
+            ->sortByDesc('enrollment_date')
+            ->first();
+        $progressSince = null;
+        if ($activeEnrollment) {
+            $dates = array_filter([
+                $activeEnrollment->enrollment_date ? \Carbon\Carbon::parse($activeEnrollment->enrollment_date) : null,
+                $activeEnrollment->academyClass?->start_date ? \Carbon\Carbon::parse($activeEnrollment->academyClass->start_date) : null,
+            ]);
+            $progressSince = empty($dates) ? null : max($dates);
+        }
+
+        $progressQuery = \App\Models\AcademyVideoProgress::where('user_id', $user->id);
+        if ($progressSince !== null) {
+            // Só os vídeos concluídos a partir do arranque da formação.
+            $progressQuery->where('completed_at', '>=', $progressSince);
+        }
+        $progress = $progressQuery->get()->keyBy('video_id');
 
         $attempts = $trainee->quizAttempts;
 
-        $modulesPayload = $modules->map(function ($module) use ($progress, $attempts) {
+        $modulesPayload = $modules->map(function ($module) use ($progress, $attempts, $progressSince) {
             $totalVideos = $module->videos->count();
             $doneVideos = $module->videos
                 ->filter(fn ($v) => $progress->get($v->id)?->completed_at !== null)
                 ->count();
             $videoPct = $totalVideos > 0 ? round($doneVideos / $totalVideos * 100) : null;
 
-            // Melhor tentativa avaliada por quiz deste módulo.
-            $moduleAttempts = $attempts->filter(fn ($a) => $a->quiz?->module_id === $module->id);
+            // Melhor tentativa avaliada por quiz deste módulo. LF-10 — testes
+            // concluídos antes do arranque da formação não contam para o progresso.
+            $moduleAttempts = $attempts->filter(function ($a) use ($module, $progressSince) {
+                if ($a->quiz?->module_id !== $module->id) {
+                    return false;
+                }
+                return $progressSince === null
+                    || ($a->completed_at !== null && $a->completed_at->gte($progressSince));
+            });
             $bestByQuiz = $moduleAttempts
                 ->where('status', 'graded')
                 ->filter(fn ($a) => $a->score !== null)

@@ -24,7 +24,8 @@ Route::middleware(['auth'])->group(function () {
         });
 
         Route::patch('/propostas/{id}/atribuir', [ProposalsController::class, 'updateAssignment'])
-            ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,JuniorDistrictDirector,TeamDirector')
+            // LF-1374 — coordinators out: read-only on this page (ProcessAssignmentService::REASSIGN_ROLES).
+            ->middleware('role:CreditManager,CEO,JuniorDistrictDirector,TeamDirector')
             ->name('proposals.update-assignment');
 
         Route::get('/revisao/proposta/financiamentos/{id}', [ProposalsController::class, 'reviewFundingProposal'])->name('proposal.review-funding-specific');

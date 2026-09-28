@@ -3,11 +3,15 @@ import ResponsibilityCard from "../ResponsibilityCard";
 import { usePage } from "@inertiajs/react";
 
 export default function ReviewProposalsCard({ ...props }) {
-    // Hide the insurance "Rever Propostas" entry for credit-only users
-    // (can_access_insurance defaults to true, so this only affects accounts
-    // explicitly flagged credit-only, e.g. under a Gestor(a) de Crédito).
-    const user = usePage().props?.auth?.user;
-    if (user && user.can_access_insurance === false) {
+    // LF-100272 — o cartão só existe para quem a rota deixa entrar. A decisão
+    // vem do servidor (routeAccess.reviewProposals = ReviewProposalsAccess::allows,
+    // a mesma regra que ProposalsController::reviewProposals aplica, incluindo
+    // o muro dos utilizadores só-crédito). Nada de lista de papéis aqui: era a
+    // falta dela que desenhava o cartão ao Diretor de Operações e ao SuperAdmin,
+    // a quem a rota devolve 404. Sem a prop, não se desenha — um cartão a mais
+    // leva a um erro, um a menos não.
+    const canReview = usePage().props?.routeAccess?.reviewProposals === true;
+    if (!canReview) {
         return null;
     }
 

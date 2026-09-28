@@ -148,5 +148,15 @@ return [
     |
     */
 
-    'attributes' => [],
+    'attributes' => [
+        // LF-100235 — os campos NOVOS do simulador de crédito. Sem isto o
+        // utilizador lia «O campo "income 1" deve ser um número» e «O campo
+        // "financing type" selecionado é inválido»: o nome da coluna em inglês,
+        // à frente de quem está a preencher um formulário em português.
+        // (A lista vazia é anterior a este PR; estes três nomes são os que
+        // chegaram agora ao ecrã.)
+        'income_1' => 'rendimento do 1.º tomador',
+        'income_2' => 'rendimento do 2.º tomador',
+        'financing_type' => 'tipo de financiamento',
+    ],
 ];
