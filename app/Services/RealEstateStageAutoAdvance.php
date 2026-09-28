@@ -7,7 +7,9 @@ use App\Models\RealEstateProcessStageHistory;
 use Illuminate\Support\Facades\DB;
 
 /**
- * As etapas iniciais do imobiliário avançam sozinhas até ao marketing.
+ * As etapas iniciais do imobiliário avançam sozinhas até ao marketing, e mais
+ * à frente em dois acontecimentos da F5 (propostas enviadas ao proprietário,
+ * crédito aberto connosco — LF-100385).
  *
  * Requisito do Francisco (18/09, épico LF-1148): «Os processos iniciais do
  * Imobiliário terão de ser automáticos até ao marketing do imóvel […] não pode
@@ -41,9 +43,22 @@ use Illuminate\Support\Facades\DB;
  *   Marketing do Imóvel                 → PARA AQUI. Nunca avança sozinho.
  *
  * **Onde NÃO há acontecimento, não se inventa um.** De «Marketing do Imóvel»
- * em diante cada passagem depende de trabalho humano ou de coisas que só
- * existem nas fatias seguintes (anúncio publicado, propostas recebidas, CPCV
- * assinado, escritura) — essas continuam manuais, e é assim de propósito.
+ * em diante cada passagem depende de trabalho humano, com duas exceções que
+ * a F5 trouxe (LF-100385, Ricardo 28/09/2026):
+ *
+ *   Anúncio do Imóvel                   → Propostas Recebidas
+ *       acontecimento: propostas enviadas ao proprietário. Não a primeira
+ *       proposta registada: esta etapa põe a bola do lado do proprietário, e
+ *       os lembretes dele não podem começar antes de ele ter as propostas.
+ *
+ *   CPCV                                → Processo em Análise de Crédito
+ *       acontecimento: processo de crédito aberto connosco. Só a partir do
+ *       CPCV: um crédito aberto antes espera que o consultor mude para
+ *       «CPCV» — o automatismo nunca salta o CPCV nem tira o imóvel do site.
+ *
+ * Continuam manuais: «Marketing» → «Anúncio» (publicar é uma decisão),
+ * «Propostas Recebidas» → «CPCV» (reservar o imóvel também) e o que vem
+ * depois da análise de crédito.
  *
  * **Saída de emergência.** O avanço manual (updateStage) nunca desaparece.
  * Recuar a etapa à mão desliga o automatismo DESTE processo
@@ -114,10 +129,9 @@ class RealEstateStageAutoAdvance
     {
         $current = $process->stage;
 
-        // Fora do funil (terminais) ou já na paragem/à frente dela: nada a fazer.
-        $currentIndex = array_search($current, RealEstateProcess::STAGES, true);
-        $stopIndex = array_search(self::STOP_STAGE, RealEstateProcess::STAGES, true);
-        if ($currentIndex === false || $currentIndex >= $stopIndex) {
+        // Fora do funil (terminais): nada a fazer. As etapas manuais caem no
+        // `default` do match.
+        if (array_search($current, RealEstateProcess::STAGES, true) === false) {
             return null;
         }
 
@@ -136,6 +150,14 @@ class RealEstateStageAutoAdvance
 
             'Requisição de Documentos do Imóvel' => $process->propertyDocumentsComplete()
                 ? [self::STOP_STAGE, 'Documentos do imóvel concluídos e aprovados.']
+                : null,
+
+            'Anúncio do Imóvel' => $process->offersSentToOwner()
+                ? ['Propostas Recebidas', 'Propostas enviadas ao proprietário.']
+                : null,
+
+            'CPCV' => $process->creditHandedOffInternally()
+                ? ['Processo em Análise de Crédito', 'Processo de crédito aberto connosco e entregue à Gestora de Crédito.']
                 : null,
 
             default => null,
@@ -189,8 +211,9 @@ class RealEstateStageAutoAdvance
             ]);
 
             // Same rule as the manual move (RealEstateProcessController::
-            // updateStage). The automatism stops before the advertising stage
-            // today; this keeps the two paths from diverging if that changes.
+            // updateStage). The automatism never enters the advertising run
+            // from outside it («Anúncio» → «Propostas Recebidas» stays inside);
+            // this keeps the two paths from diverging if that changes.
             if (RealEstateProcess::stageAdvertises($stage) && ! RealEstateProcess::stageAdvertises($from)) {
                 $process->resolvedHouse()?->approveForAdvertising();
             }
@@ -225,7 +248,26 @@ class RealEstateStageAutoAdvance
                 ? null
                 : 'Assim que os documentos do imóvel forem concluídos e aprovados («Concluir e aprovar»), o processo avança sozinho para «Marketing do Imóvel».',
 
-            self::STOP_STAGE => 'O avanço automático para aqui: daqui para a frente é o consultor que decide quando o processo segue.',
+            // LF-100385 — from here on the card also says where the steps are
+            // manual, so the consultant always knows whether to wait or act.
+            self::STOP_STAGE => 'Passar a «Anúncio do Imóvel» é contigo, quando o anúncio estiver pronto. Depois disso, enviar as propostas ao proprietário leva o processo sozinho para «Propostas Recebidas».',
+
+            // Already met but still here (it happened with the automatism off,
+            // or before LF-100385): say what to do instead of promising a move
+            // that no event will trigger again.
+            'Anúncio do Imóvel' => $process->offersSentToOwner()
+                ? 'As propostas já foram enviadas ao proprietário — muda a etapa para «Propostas Recebidas».'
+                : 'Assim que enviares propostas ao proprietário («Enviar a proprietário»), o processo avança sozinho para «Propostas Recebidas».',
+
+            'Propostas Recebidas' => $process->creditHandedOffInternally()
+                ? 'Passar a «CPCV» é contigo, quando o CPCV avançar. Como o processo de crédito já está aberto connosco, a seguir avança sozinho para «Processo em Análise de Crédito».'
+                : 'Passar a «CPCV» é contigo, quando o CPCV avançar. Depois disso, abrir o processo de crédito connosco leva o processo sozinho para «Processo em Análise de Crédito».',
+
+            'CPCV' => $process->creditHandedOffInternally()
+                ? 'O processo de crédito já está aberto connosco — muda a etapa para «Processo em Análise de Crédito».'
+                :'Assim que abrires o processo de crédito connosco («Abrir processo de crédito»), o processo avança sozinho para «Processo em Análise de Crédito». Com o crédito tratado fora, és tu que mudas a etapa.',
+
+            'Processo em Análise de Crédito' => 'O avanço automático termina aqui: passar a «Escriturado» é contigo.',
 
             default => null,
         };

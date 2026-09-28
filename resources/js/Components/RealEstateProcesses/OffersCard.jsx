@@ -124,6 +124,9 @@ export default function OffersCard({ process, constants = {}, canManage }) {
 
     const pending = items.filter((o) => o.awaits_registration);
     const rest = items.filter((o) => !o.awaits_registration);
+    // «CPCV» never moves on its own (LF-100385): after an accepted offer, say
+    // that the next stage is the consultant's call, while it is still listed.
+    const suggestCpcv = canManage && offers.still_advertised && rest.some((o) => o.status === "aceite");
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
@@ -175,6 +178,12 @@ export default function OffersCard({ process, constants = {}, canManage }) {
                                 ))}
                             </div>
                         </div>
+                    )}
+
+                    {suggestCpcv && (
+                        <p className="text-sm text-blue-900 bg-blue-50 rounded-xl px-4 py-3">
+                            <strong>Proposta aceite.</strong> Quando o CPCV avançar, muda a etapa para «CPCV» em «Em que etapa se encontra o processo?» — o imóvel sai do site{offers.link ? " e o link de propostas fecha" : ""}.
+                        </p>
                     )}
 
                     {/* ------------------------------------ as propostas */}

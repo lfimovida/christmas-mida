@@ -980,6 +980,9 @@ class RealEstateProcessController extends Controller
                     'enabled' => (bool) $process->auto_advance_enabled,
                     'stop_stage' => RealEstateStageAutoAdvance::STOP_STAGE,
                     'pending_reason' => RealEstateStageAutoAdvance::pendingReason($process),
+                    // LF-100385 — the «CPCV» confirmation says the process goes
+                    // straight on to «Processo em Análise de Crédito».
+                    'credit_handed_off' => $process->creditHandedOffInternally(),
                 ],
                 'notes' => $process->notes->map(fn ($n) => [
                     'id' => $n->id,
@@ -3131,6 +3134,9 @@ class RealEstateProcessController extends Controller
             // Same sentence the refused actions return: the card hides the
             // create/send buttons instead of offering a click that fails.
             'locked_reason' => $process->offersBlockReason(),
+            // LF-100385 — «CPCV» stays manual; the card suggests it after an
+            // accepted offer, while the property is still advertised.
+            'still_advertised' => $process->advertises(),
             'link' => $link ? [
                 'id' => $link->id,
                 'url' => $link->publicUrl(),
@@ -3451,10 +3457,15 @@ class RealEstateProcessController extends Controller
 
         $choice = RealEstateOfferChoiceRequest::dispatchForProcess($process, $offers, Auth::id());
 
+        // LF-100385 — offers reaching the owner move «Anúncio do Imóvel» to
+        // «Propostas Recebidas». Only once the email left (sent_at).
+        $moved = $choice->sent_at ? RealEstateStageAutoAdvance::evaluate($process->fresh()) : [];
+
         return redirect()->back()->with(
             $choice->sent_at ? 'success' : 'error',
             $choice->sent_at
                 ? 'Propostas enviadas ao proprietário (' . $offers->count() . ').'
+                    . ($moved ? ' O processo avançou para «' . end($moved) . '».' : '')
                 : 'O pedido foi criado mas o email não saiu. Confirma o email do proprietário e tenta de novo.'
         );
     }
@@ -4006,9 +4017,14 @@ class RealEstateProcessController extends Controller
             ]);
         }
 
+        // LF-100385 — from «CPCV», the credit handed off moves the process to
+        // «Processo em Análise de Crédito»; opened earlier, it waits for «CPCV».
+        $moved = RealEstateStageAutoAdvance::evaluate($process->fresh());
+
         return redirect()->back()->with(
             'success',
             'Processo de crédito ' . ($proposal->number ?: ('#' . $proposal->id)) . ' aberto e entregue à Gestora de Crédito.'
+                . ($moved ? ' O processo avançou para «' . end($moved) . '».' : '')
         );
     }
 

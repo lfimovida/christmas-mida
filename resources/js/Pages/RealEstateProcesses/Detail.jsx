@@ -702,7 +702,9 @@ function RemindersCard({ process, canManage }) {
 }
 
 /**
- * «As etapas avançam sozinhas até ao Marketing do Imóvel» (LF-100242).
+ * «As etapas avançam sozinhas até ao Marketing do Imóvel» (LF-100242), and at
+ * two later events — offers sent to the owner, credit opened with us
+ * (LF-100385). The server's `pending_reason` also says where it is manual.
  *
  * Diz em que pé está o automatismo, o que falta para o próximo salto, e dá o
  * interruptor — a saída de emergência. Recuar a etapa à mão desliga-o sozinho.
@@ -733,8 +735,8 @@ function AutoAdvanceBand({ process, canManage }) {
                     </p>
                     <p className="text-sm text-gray-800 mt-1 ml-5">
                         {auto.enabled
-                            ? (auto.pending_reason || `As etapas avançam sozinhas até «${auto.stop_stage}», onde o processo espera por ti.`)
-                            : "As etapas deste processo só mudam à mão. Ligar volta a pô-lo a avançar sozinho até ao marketing."}
+                            ? (auto.pending_reason || "O processo avança sozinho assim que acontecer o passo seguinte.")
+                            : "As etapas deste processo só mudam à mão. Ligar volta a pô-lo a avançar sozinho a cada passo que acontece."}
                     </p>
                 </div>
                 {canManage && (
@@ -819,8 +821,13 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
         // published_by_this_process, not published: when another process of the
         // same house is the one advertising it, this change takes nothing off the site.
         if (exitWord && process.advertising?.published_by_this_process) {
+            // LF-100385 — with the credit already open with us, «CPCV» carries
+            // straight on; say so before the click, not only in the toast.
+            const carriesOn = selectedStage === "CPCV" && process.auto_advance?.enabled && process.auto_advance?.credit_handed_off
+                ? "\n\nComo o processo de crédito já está aberto connosco, segue logo para «Processo em Análise de Crédito»."
+                : "";
             const ok = window.confirm(
-                `Ao mudar para «${selectedStage}», o imóvel passa a ${exitWord} e SAI do site público — deixa de aparecer em /imobiliario e as fotografias deixam de estar acessíveis a quem não tem o processo.\n\nContinuar?`,
+                `Ao mudar para «${selectedStage}», o imóvel passa a ${exitWord} e SAI do site público — deixa de aparecer em /imobiliario e as fotografias deixam de estar acessíveis a quem não tem o processo.${carriesOn}\n\nContinuar?`,
             );
             if (!ok) return;
         }
