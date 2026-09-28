@@ -130,6 +130,26 @@ class SecondHolderService
         $needsRewind = !in_array($oldStage, ['Novo', 'RGPD enviado'], true);
 
         $holder = DB::transaction(function () use ($proposal, $details, $data, $actor, $oldStage, $needsRewind) {
+            // A linha do PROCESSO primeiro, sempre: o RgpdConsentWithdrawalService
+            // bloqueia-a à entrada da retirada e só depois mexe nos titulares.
+            // Esta transação fazia o contrário (titulares primeiro, processo no
+            // fim) — dois bloqueios sobre as mesmas duas tabelas em ordem oposta,
+            // que é um ciclo de deadlock: o InnoDB desfaz uma das transações, e
+            // se a vítima fosse a retirada o apagamento do titular falhava
+            // (revisão de 11/09).
+            $lockedStage = Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage');
+
+            // A etapa lida no início do pedido pode já não ser a de agora: uma
+            // retirada de consentimento que acabou enquanto esperávamos pelo
+            // bloqueio deixou o processo expurgado em «Recusado RGPD». Escrever
+            // aqui os dados de um titular novo, repor «RGPD enviado» e mandar-lhe
+            // o pedido de RGPD ressuscitava o processo (revisão do #309, 28/09).
+            if (in_array($lockedStage, self::CLOSED_STAGES, true)) {
+                throw ValidationException::withMessages([
+                    'titular' => 'Este processo já está fechado (' . $lockedStage . '). Não é possível adicionar um titular.',
+                ]);
+            }
+
             // Re-check under a row lock: the count above is advisory, and two
             // gestoras clicking at the same moment would otherwise both pass it
             // and leave the process with three titulares — a state no other
@@ -288,6 +308,19 @@ class SecondHolderService
         $restoredTo = null;
 
         DB::transaction(function () use ($proposal, $holder, $actor, $holderName, &$restoredTo) {
+            // A linha do PROCESSO primeiro, sempre: o RgpdConsentWithdrawalService
+            // bloqueia-a à entrada da retirada e só depois mexe nos titulares.
+            // Esta transação fazia o contrário (titulares primeiro, processo no
+            // fim) — dois bloqueios sobre as mesmas duas tabelas em ordem oposta,
+            // que é um ciclo de deadlock: o InnoDB desfaz uma das transações, e
+            // se a vítima fosse a retirada o apagamento do titular falhava
+            // (revisão de 11/09).
+            // Relida debaixo do bloqueio: o stageAfterRemoval() e a reposição da
+            // etapa decidem sobre ESTE estado, não sobre o do início do pedido.
+            // (setRawAttributes e não refresh(): o proposalDetails é uma relação
+            // posta à mão, que o refresh() não sabe recarregar.)
+            $proposal->setRawAttributes(Proposal::whereKey($proposal->id)->lockForUpdate()->first()->getAttributes(), true);
+
             foreach (Document::where('account_holder_id', $holder->id)->get() as $document) {
                 DocumentStorageService::deleteDocument($document);
             }
@@ -296,9 +329,16 @@ class SecondHolderService
                 ->where('account_holder_id', $holder->id)
                 ->delete();
 
+            self::anonymiseWhatsAppMessages($proposal, $holder);
+
             $holder->delete();
 
-            $restoredTo = self::stageAfterRemoval($proposal);
+            // Um processo fechado (ex.: expurgado por retirada) fica fechado:
+            // remover o titular acrescentado apaga os dados dele, mas nunca
+            // tira o processo de «Recusado RGPD».
+            $restoredTo = in_array($proposal->stage, self::CLOSED_STAGES, true)
+                ? null
+                : self::stageAfterRemoval($proposal);
             if ($restoredTo !== null && $restoredTo !== $proposal->stage) {
                 $proposal->stage = $restoredTo;
                 $proposal->save();
@@ -360,5 +400,78 @@ class SecondHolderService
         return $base
             . ' Processo recuado de «' . $oldStage . '» para «RGPD enviado»'
             . ' — a documentação já submetida e as validações do 1.º titular mantêm-se.';
+    }
+
+    /**
+     * Scrub the WhatsApp trail of the titular being removed (LF-152).
+     *
+     * whatsapp_messages.account_holder_id is nullOnDelete, so without this the
+     * rows simply lost their owner and stayed in the process conversation —
+     * carrying his phone number and whatever he had typed, on a process he is no
+     * longer part of. The confirmation already promises the removal takes "os
+     * documentos e o consentimento RGPD dele" with it; his messages belong in
+     * that same sentence.
+     *
+     * Anonymised and not deleted, exactly like the RGPD withdrawal path does it
+     * (RgpdConsentWithdrawalService::anonymiseWhatsAppMessages): the ledger is
+     * also the record that we messaged somebody, and that record has to survive
+     * the personal data inside it.
+     *
+     * Scoped to THIS holder's rows — the other titular's conversation on the
+     * same process must not be touched.
+     *
+     * MUST run before $holder->delete(), or account_holder_id is already null
+     * and there is nothing left to select on.
+     */
+    private static function anonymiseWhatsAppMessages(Proposal $proposal, AccountHolder $holder): void
+    {
+        $placeholder = RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+
+        DB::table('whatsapp_messages')
+            ->where('account_holder_id', $holder->id)
+            ->update([
+                'phone'      => $placeholder,
+                'body'       => $placeholder,
+                'updated_at' => now(),
+            ]);
+
+        // Messages held before the matcher could recognise him carry no
+        // account_holder_id at all, so they are reached by number instead.
+        $phone = \App\Support\PhoneNumber::toE164($holder->phone_number);
+        if (! $phone) {
+            return;
+        }
+
+        // A couple sharing one handset is ordinary, and the held messages from
+        // that number are not necessarily his. If a titular who STAYS on the
+        // process has the same number, the holding table is left alone: wiping
+        // it would destroy the remaining client's messages to settle the other
+        // one's removal.
+        // Queried, not read off $proposal->proposalDetails->accountHolders:
+        // Model::preventLazyLoading() is armed outside production, and that
+        // relation is not guaranteed loaded on every caller of remove(). A
+        // LazyLoadingViolationException here would abort the whole removal
+        // transaction over a number comparison.
+        $sharedWithRemaining = AccountHolder::where('funding_proposal_id', $holder->funding_proposal_id)
+            ->where('id', '!=', $holder->id)
+            ->get(['id', 'phone_number'])
+            ->contains(fn ($h) => \App\Support\PhoneNumber::toE164($h->phone_number) === $phone);
+
+        if ($sharedWithRemaining) {
+            Log::info('WhatsApp held messages kept — the removed titular shared his number with one who stays', [
+                'proposal_id' => $proposal->id,
+                'holder_id'   => $holder->id,
+            ]);
+
+            return;
+        }
+
+        DB::table('whatsapp_unmatched_messages')
+            ->where('phone', $phone)
+            ->update([
+                'phone'      => $placeholder,
+                'body'       => $placeholder,
+                'updated_at' => now(),
+            ]);
     }
 }

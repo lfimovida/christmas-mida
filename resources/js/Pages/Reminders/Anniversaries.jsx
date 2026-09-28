@@ -12,7 +12,7 @@ const fmtDate = (d) => {
     }
 };
 
-export default function Anniversaries({ auth, clients = [], leadDays = 7, windowDays = 60, canSeeAll = false, showOwner = false, initialSearch = "" }) {
+export default function Anniversaries({ auth, clients = [], leadDays = 7, windowDays = 15, canSeeAll = false, showOwner = false, initialSearch = "" }) {
     const [query, setQuery] = useState(initialSearch);
 
     const filtered = useMemo(() => {

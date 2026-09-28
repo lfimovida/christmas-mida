@@ -1,9 +1,10 @@
-import { router } from "@inertiajs/react";
+import { router, usePage } from "@inertiajs/react";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import ProductionChart from "@/Components/Dashboard/ProductionChart";
 import NavigatePerObjective from "@/Components/Dashboard/NavigatePerObjective";
 import PolicyStatusCounter from "@/Components/Dashboard/PolicyStatusCounter";
 import TeamProduction from "@/Components/Dashboard/TeamProduction";
+import { structureChip } from "@/Components/Dashboard/structureChip";
 import TeamMemberCarousel from "@/Components/Dashboard/TeamMemberCarousel";
 import FilterBadge from "@/Components/Dashboard/FilterBadge";
 import SegmentedToggle, { PERIOD_OPTIONS } from "@/Components/Dashboard/SegmentedToggle";
@@ -24,19 +25,35 @@ import { format, startOfMonth, endOfMonth } from "date-fns";
  * The same tab is the DE's consultants, the DDJ's directors and the CEO's
  * DE's / DDJ's / C's tabs, so the heading is derived from who is actually on
  * the rail rather than hard-coded per role.
+ *
+ * On the Coordenador Nacional's tabs (team.network) the rail is not a team at
+ * all but every holder of the role in the company, so the heading says so and
+ * says how many — the one fact that tells a whole-network figure apart from a
+ * branch's (LF-1374).
  */
-function pickerCopy(members) {
+function pickerCopy(members, network = false, plural = null) {
     const roles = new Set(members.map((member) => member.role).filter(Boolean));
     if (roles.size !== 1) {
         return {
-            label: "Equipa",
-            hint: "Seleciona o membro da equipa que queres analisar",
+            label: network ? "Rede L&F" : "Equipa",
+            hint: network
+                ? `Todas as pessoas com este papel na L&F (${members.length}), seja qual for a sua equipa. Seleciona uma para veres só os números dela.`
+                : "Seleciona o membro da equipa que queres analisar",
             searchPlaceholder: "Procura aqui um membro da equipa...",
         };
     }
 
     const role = [...roles][0];
     const lower = role.toLowerCase();
+
+    if (network) {
+        const noun = plural ?? `${lower}s`;
+        return {
+            label: "Rede L&F",
+            hint: `Todos os ${noun} da L&F (${members.length}), seja qual for a sua equipa. Seleciona um para veres só os números dessa pessoa.`,
+            searchPlaceholder: `Procura aqui um ${lower}...`,
+        };
+    }
 
     return {
         label: "Equipa",
@@ -45,13 +62,57 @@ function pickerCopy(members) {
     };
 }
 
+// The ⓘ texts of this tab, in one place so the reference tables in
+// docs/dashboards/*.md and the screen cannot drift apart (LF-1390 / LF-1374).
+// Each one says WHAT is counted, WHOSE it is and over WHICH period. `whose` is
+// the only part that changes with the viewer: "da equipa" on a director's
+// Equipa tab, "de todos os consultores da L&F" on the Coordenador Nacional's
+// network tabs, "de <nome>" once someone is picked in the carousel — the same
+// card makes a different claim on each, and the ⓘ has to make the right one.
+const PERIOD_NOTE = "Por defeito conta o mês atual; «Desde sempre» retira o limite de datas e o seletor do bloco permite escolher outro período.";
+
+const hintsFor = (whose) => ({
+    activePolicies:
+        `Apólices ${whose} no estado «Ativa» e sem data de cancelamento. Período pela data de início da apólice. ${PERIOD_NOTE}`,
+    cancelledPolicies:
+        `Apólices ${whose} com data de cancelamento — é esse o campo que a Real Vida atualiza todos os meses e que as comissões usam; o estado «Cancelada» sozinho não chega. Período pela data de cancelamento. ${PERIOD_NOTE}`,
+    refusedProposals:
+        `Propostas de seguro submetidas ${whose} no estado «Recusada». Período pela data de submissão. ${PERIOD_NOTE}`,
+    pendingProposals:
+        `Propostas de seguro submetidas ${whose} num dos seis estados pendentes: validação, aceitação, pagamento, elementos, motivos médicos ou motivos genéricos. Período pela data de submissão — para veres todas as que continuam abertas, escolhe «Desde sempre».`,
+    deedsDone:
+        `Escrituras ${whose} já realizadas E registadas pela Direção Financeira — são estas que contam para a produção. Período pela data da escritura. ${PERIOD_NOTE}`,
+    deedsAwaitingRegistration:
+        `Processos ${whose} na fase «Escriturado» mas ainda sem escritura registada pela Direção Financeira. Contam em «Escriturados» na Intermediação, mas ainda não em «Efetuadas» nem na produção, porque o valor da escritura só entra no sistema com o registo. Período pela data em que o processo passou a «Escriturado».`,
+    deedsScheduled:
+        `Processos de crédito ${whose} (de que são responsáveis, ou que submeteram sem responsável atribuído) na fase «Escrituras Agendada» — escritura marcada, ainda por realizar. Período pela data de submissão. Também contam em «Pendentes» na Intermediação.`,
+    deeded:
+        `Processos de crédito ${whose} (de que são responsáveis, ou que submeteram sem responsável atribuído) na fase «Escriturado», com ou sem escritura registada. Período pela data de submissão da proposta. ${PERIOD_NOTE}`,
+    discontinued:
+        `Processos de crédito ${whose} (de que são responsáveis, ou que submeteram sem responsável atribuído) na fase «Descontinuado». Período pela data de submissão da proposta. ${PERIOD_NOTE}`,
+    cancelledProcesses:
+        `Processos de crédito ${whose} (de que são responsáveis, ou que submeteram sem responsável atribuído) na fase «Cancelado». Período pela data de submissão da proposta. ${PERIOD_NOTE}`,
+    rgpdRefused:
+        `Processos de crédito ${whose} (de que são responsáveis, ou que submeteram sem responsável atribuído) na fase «Recusado RGPD» — o cliente não aceitou o consentimento. Período pela data de submissão da proposta. ${PERIOD_NOTE}`,
+    pendingProcesses:
+        `Processos de crédito ${whose} (de que são responsáveis, ou que submeteram sem responsável atribuído) que ainda estão em curso — tudo o que não está em «Escriturado», «Descontinuado», «Cancelado» nem «Recusado RGPD»: RGPD, documentos, simulações, crédito aprovado e escritura agendada. Período pela data de submissão da proposta — para veres todos os que continuam em curso, escolhe «Desde sempre».`,
+    insuranceChart:
+        `API (base + complementar) das apólices ${whose} no estado «Ativa» e sem data de cancelamento, somada por mês da data de início, no ano escolhido. Uma apólice cancelada deixa de contar no mês em que começou — é produção líquida de cancelamentos, a mesma regra das comissões.`,
+    fundingChart:
+        `Valor das escrituras ${whose} registadas pela Direção Financeira, somado por mês da data da escritura, no ano escolhido. Escrituras por registar não entram.`,
+});
+
 export default function TeamDashboard({ resultados }) {
     const urlParams = new URLSearchParams(window.location.search);
     const [sector, changeSector] = useSector();
 
     const members = resultados?.team?.members ?? [];
     const selectedMember = resultados?.team?.selected ?? null;
-    const copy = pickerCopy(members);
+    // Whole network (every holder of the role in the company) rather than the
+    // viewer's branch — the Coordenador Nacional's tabs. See DashboardController.
+    const network = resultados?.team?.network === true;
+    const membersNoun = resultados?.team?.members_noun ?? null;
+    const copy = pickerCopy(members, network, membersNoun);
 
     // The charts belong to whoever the carousel is pointing at, so they say so —
     // "Produção Pessoal" was left over from the personal tab and was wrong here
@@ -61,8 +122,8 @@ export default function TeamDashboard({ resultados }) {
     // dangling at the end of the first.
     //
     // WHO the charts are about — and only that. How it is counted travels
-    // separately, in the one vocabulary the switch and the production list
-    // already use ("Individual" / "Com equipa").
+    // separately, in the chip the production list also uses («Inclui a
+    // estrutura», see structureChip.js).
     //
     // This line used to carry both and needed three phrasings to do it: "A
     // equipa" / "Toda a estrutura" with nobody picked, and "Sandra Vilela e
@@ -71,7 +132,8 @@ export default function TeamDashboard({ resultados }) {
     // "Toda a estrutura" was only ever true with nobody selected: with one
     // director picked it is that director's structure, not the district's.
     const selectedName = members.find((member) => member.id === selectedMember)?.name;
-    const productionSubject = selectedName ?? "A equipa";
+    const productionSubject = selectedName
+        ?? (network ? `Todos os ${membersNoun ?? "membros"} da L&F` : "A equipa");
 
     // The podiums are team-wide by nature — a top 3 of one person is not a top.
     // With someone picked, every other block narrows to them, so a team-scoped
@@ -157,25 +219,23 @@ export default function TeamDashboard({ resultados }) {
     };
 
     // Whether each person in the carousel stands for themselves or for their
-    // structure. Only offered when it changes something — see team.scope_available.
-    //
-    // Unlike setScope above this does NOT clear the per-block ranges: changing
-    // WHO is counted does not change WHEN, so a block left on its own period
-    // keeps it.
+    // structure. Not a choice any more (the #367 retired the switch): the
+    // server decides — the Equipa tab counts structures, the branch and network
+    // tabs count each person alone — and scope_available says whether anyone on
+    // the rail has a structure at all. The chips read it through structureChip.
     const teamScope = resultados?.team?.scope === 'team';
     const scopeAvailable = resultados?.team?.scope_available ?? false;
 
-    const setTeamScope = (scope) => {
-        const params = new URLSearchParams(window.location.search);
-
-        if (scope === 'team') {
-            params.set('team_scope', 'team');
-        } else {
-            params.delete('team_scope');
-        }
-
-        reload(params);
-    };
+    // WHOSE numbers every ⓘ on this tab describes — see hintsFor. Picking
+    // someone narrows every block to that person, so the hints follow; when the
+    // Equipa tab counts their structures, the hints say that too.
+    const whose = (selectedName
+        ? `de ${selectedName}`
+        : (network ? `de todos os ${membersNoun ?? "membros"} da L&F` : "da equipa"))
+        + (teamScope && scopeAvailable
+            ? (selectedName ? " e da respetiva equipa" : " e das respetivas equipas")
+            : "");
+    const HINTS = hintsFor(whose);
 
     // Every destination list keeps its own date filter, defaulting to the
     // current month, so the tab's period has to travel with the link — otherwise
@@ -217,23 +277,49 @@ export default function TeamDashboard({ resultados }) {
     const scopeIds = resultados?.team?.scope_ids ?? members.map((member) => member.id);
     const rootIds = resultados?.team?.roots ?? [];
 
+    // On a network tab the set is "every consultant in the company", so the
+    // link says that in two parameters and the server resolves it back to the
+    // same people. Enumerating them was 4 478 characters on a small staging —
+    // 55% of nginx's default 8 KB request line — and breaks outright somewhere
+    // above ~700 consultants. With someone picked it is one id either way.
+    const networkRole = resultados?.team?.network_role ?? null;
+    const networkParam = { scope: "network", network_role: networkRole };
+
     // A single id keeps the old parameter, so the list can name the person; more
     // than one needs the plural form. team_roots only ever words the narrowing.
     const rootsParam = rootIds.length ? { team_roots: rootIds.join(",") } : {};
-    const memberParam = scopeIds.length === 1
+    const branchParam = scopeIds.length === 1
         ? { user_id: scopeIds[0], ...rootsParam }
         : (scopeIds.length ? { user_ids: scopeIds.join(","), ...rootsParam } : {});
+    const memberParam = network && networkRole
+        ? (selectedMember ? { user_id: selectedMember } : networkParam)
+        : branchParam;
 
-    const policiesLink = (policyStatusId = null) => route('proposal.review', {
+    // No link where «Rever Propostas» refuses the viewer (the Coordenador
+    // Nacional — NationalCoordinatorBlockedRoutes): the counter stays, unlinked.
+    const canReview = usePage().props?.routeAccess?.reviewProposals !== false;
+
+    const policiesLink = (policyStatusId = null) => canReview && route('proposal.review', {
         view: 'policies',
         ...memberParam,
         ...(policyStatusId ? { policy_status_id: policyStatusId } : {}),
         ...periodParams('team_policies'),
     });
 
-    // "Pendentes" spans several statuses and the list filters by a single one,
-    // so it passes none and shows every proposal in the period.
-    const proposalsLink = (statusId = null) => route('proposal.review', {
+    // The status id pre-selects the list's own filter — same as on the Pessoal
+    // tab (Personal.jsx), and the two must stay the same link with a different
+    // "whose".
+    //
+    // "Pendentes" IS several statuses, and until 10 Aug that was the reason
+    // this link passed none: no single id could express the group, so it opened
+    // the list on every status in the period. That stopped being true with
+    // cb38d3e29 — ProposalStatus::PENDING_FILTER_VALUE ('pending') travels as a
+    // sentinel the list expands into the six ids, exactly the ones the counter
+    // used. The comment that said otherwise outlived its own premise here by
+    // six weeks and contradicted the model's docblock, which already promised
+    // that the counter, this list's filter and the "pendentes de meses
+    // anteriores" banner all read the same rule (LF-1374).
+    const proposalsLink = (statusId = null) => canReview && route('proposal.review', {
         ...memberParam,
         ...(statusId ? { status_id: statusId } : {}),
         ...periodParams('team_insurance_proposals'),
@@ -252,12 +338,33 @@ export default function TeamDashboard({ resultados }) {
     // Every destination is a state the process area already has, and each end
     // state has its own counter. "Pendentes" is the exception: it spans every
     // open stage and no single page shows that, so it opens the process index.
+    //
+    // The exception is about the DESTINATION, never about the audience. It sent
+    // route("processes") bare while its five siblings went through here, so a
+    // Diretor de Equipa read a card of 4 over a board of 6 — the two extra were
+    // the director's own processes, which this tab deliberately excludes. The
+    // note above drops the PERIOD and says why; nothing here ever justified
+    // dropping the PEOPLE. It goes through creditLink() like the rest now
+    // (LF-1374).
     const creditLink = (routeName, params) => route(routeName, {
         ...params,
-        ...(scopeIds.length === 1
-            ? { consultant_id: scopeIds[0] }
-            : (scopeIds.length ? { consultant_ids: scopeIds.join(",") } : {})),
-        ...rootsParam,
+        // Same marker as the insurance links — see networkParam. It IS resolved
+        // now: ProcessManagementController::networkScopeIds() reads it exactly
+        // as ProposalsController does, so the parameter is no longer dropped in
+        // silence (LF-1374). What it still cannot do is widen — for a
+        // Coordenador Nacional the credit role scope is the supervisor subtree,
+        // not the company, so the list stays shorter than a network counter
+        // until LF-100236 / branch task15 lands. That is a visibility decision
+        // travelling with its own document guards; half of it must not ship
+        // from here.
+        ...(network && networkRole
+            ? (selectedMember ? { consultant_id: selectedMember } : networkParam)
+            : {
+                ...(scopeIds.length === 1
+                    ? { consultant_id: scopeIds[0] }
+                    : (scopeIds.length ? { consultant_ids: scopeIds.join(",") } : {})),
+                ...rootsParam,
+            }),
     });
 
     // Header for a counter block: title, "Filtrado" badge and its own picker.
@@ -317,9 +424,10 @@ export default function TeamDashboard({ resultados }) {
                 label={copy.label}
                 hint={copy.hint}
                 searchPlaceholder={copy.searchPlaceholder}
-                scope={teamScope ? 'team' : 'personal'}
-                scopeAvailable={scopeAvailable}
-                onScopeChange={setTeamScope}
+                emptyMessage={network
+                    ? "Ainda não há ninguém com este papel na L&F."
+                    : "Ainda não há ninguém para analisar aqui."}
+                drilldownLimited={resultados?.team?.drilldown_limited ?? false}
             />
 
             {/* Sector switch on the left, page-level period scope on the right —
@@ -366,14 +474,14 @@ export default function TeamDashboard({ resultados }) {
                     <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-x-5">
                         <PolicyStatusCounter
                             status="Ativas"
-                            hint="Apólices da equipa ativas e não canceladas. Período pela data de início da apólice."
+                            hint={HINTS.activePolicies}
                             numberOfPolicies={resultados?.policies?.aprovadas ?? 0}
                             plusHyperLinkRoute={policiesLink(resultados?.policies?.active_status_id)}
                             Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
                         />
                         <PolicyStatusCounter
                             status="Canceladas"
-                            hint="Apólices da equipa com data de cancelamento — é esse o campo que a Real Vida atualiza todos os meses e que as comissões usam. Período pela data de cancelamento."
+                            hint={HINTS.cancelledPolicies}
                             numberOfPolicies={resultados?.policies?.canceladas ?? 0}
                             plusHyperLinkRoute={policiesLink(resultados?.policies?.cancelled_status_id)}
                             Icon={<MdCancel size="20" color="#FF0000" />}
@@ -386,16 +494,16 @@ export default function TeamDashboard({ resultados }) {
                     <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-x-5">
                         <PolicyStatusCounter
                             status="Recusadas"
-                            hint="Propostas de seguro da equipa recusadas. Período pela data de submissão."
+                            hint={HINTS.refusedProposals}
                             numberOfPolicies={resultados?.proposals_insurance?.negadas ?? 0}
 plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_status_id)}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                         <PolicyStatusCounter
                             status="Pendentes"
-                            hint="Propostas de seguro da equipa que estão neste momento em alguma fase pendente: validação, aceitação, elementos, informação médica ou pagamento. Período pela data de submissão — para veres todas as que continuam abertas, escolhe «Desde sempre»."
+                            hint={HINTS.pendingProposals}
                             numberOfPolicies={resultados?.proposals_insurance?.pendentes ?? 0}
-                            plusHyperLinkRoute={proposalsLink()}
+                            plusHyperLinkRoute={proposalsLink('pending')}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                     </div>
@@ -413,7 +521,8 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         <ProductionChart
                             title="Produção · Seguros"
                             subtitle={productionSubject}
-                            scope={scopeAvailable ? (teamScope ? "team" : "personal") : null}
+                            hint={HINTS.insuranceChart}
+                            scopeLabel={structureChip(resultados?.team?.scope, scopeAvailable)}
                             inputData={resultados?.production?.insurance?.yearly || resultados?.production?.yearly || []}
                             selectedYear={urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : null}
                         />
@@ -439,20 +548,20 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                     <div className="mt-5 grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-x-5 gap-y-6">
                         <PolicyStatusCounter
                             status="Efetuadas"
-                            hint="Escrituras da equipa já realizadas E registadas pela Direção Financeira — são estas que contam para a produção. Período pela data da escritura."
+                            hint={HINTS.deedsDone}
                             numberOfPolicies={resultados?.fundings?.efetuadas ?? 0}
                             Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
                         />
                         <PolicyStatusCounter
                             status="Por registar"
-                            hint="Escrituras da equipa já feitas mas ainda por registar pela Direção Financeira. Contam em «Escriturados» na Intermediação, mas ainda não em «Efetuadas» nem na produção, porque o valor da escritura só entra no sistema com o registo. Período pela data da escritura."
+                            hint={HINTS.deedsAwaitingRegistration}
                             numberOfPolicies={resultados?.fundings?.aguardam_registo ?? 0}
                             plusHyperLinkRoute={resultados?.fundings?.aguardam_registo_route ?? undefined}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                         <PolicyStatusCounter
                             status="Agendadas"
-                            hint="Processos da equipa na fase «Escrituras Agendada» — escritura marcada, ainda por realizar."
+                            hint={HINTS.deedsScheduled}
                             numberOfPolicies={resultados?.fundings?.agendadas ?? 0}
                             plusHyperLinkRoute={creditLink("process.stage", { stage: "Escrituras Agendada" })}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
@@ -471,21 +580,21 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                     <div className="mt-5 grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-x-5 gap-y-6">
                         <PolicyStatusCounter
                             status="Escriturados"
-                            hint="Processos da equipa na fase «Escriturado». Período pela data de submissão da proposta."
+                            hint={HINTS.deeded}
                             numberOfPolicies={resultados?.proposals_funding?.escriturados ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "escriturados" })}
                             Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
                         />
                         <PolicyStatusCounter
                             status="Descontinuados"
-                            hint="Processos da equipa na fase «Descontinuado». Período pela data de submissão da proposta."
+                            hint={HINTS.discontinued}
                             numberOfPolicies={resultados?.proposals_funding?.descontinuados ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "descontinuados" })}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                         <PolicyStatusCounter
                             status="Cancelados"
-                            hint="Processos da equipa na fase «Cancelado». Período pela data de submissão da proposta."
+                            hint={HINTS.cancelledProcesses}
                             numberOfPolicies={resultados?.proposals_funding?.cancelados ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "cancelados" })}
                             Icon={<MdCancel size="20" color="#FF0000" />}
@@ -494,16 +603,16 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             — see the note on the Pessoal tab. */}
                         <PolicyStatusCounter
                             status="RGPD recusado"
-                            hint="Processos da equipa recusados no consentimento RGPD. Período pela data de submissão da proposta."
+                            hint={HINTS.rgpdRefused}
                             numberOfPolicies={resultados?.proposals_funding?.recusados_rgpd ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "recusados-rgpd" })}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                         <PolicyStatusCounter
                             status="Pendentes"
-                            hint="Processos da equipa que estão neste momento em curso — os que ainda não foram escriturados, descontinuados, cancelados nem recusados por RGPD. Abrange as fases de RGPD, documentos, simulações, crédito aprovado e escritura agendada. Período pela data de submissão da proposta — para veres todos os que continuam em curso, escolhe «Desde sempre»."
+                            hint={HINTS.pendingProcesses}
                             numberOfPolicies={resultados?.proposals_funding?.pendentes ?? 0}
-                            plusHyperLinkRoute={route("processes")}
+                            plusHyperLinkRoute={creditLink("processes", {})}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                     </div>
@@ -517,7 +626,8 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         <ProductionChart
                             title="Produção · Financiamentos"
                             subtitle={productionSubject}
-                            scope={scopeAvailable ? (teamScope ? "team" : "personal") : null}
+                            hint={HINTS.fundingChart}
+                            scopeLabel={structureChip(resultados?.team?.scope, scopeAvailable)}
                             inputData={resultados?.production?.funding?.yearly || []}
                             yearParam="production_funding_yearly_year"
                             selectedYear={urlParams.get('production_funding_yearly_year') ? parseInt(urlParams.get('production_funding_yearly_year')) : null}

@@ -73,7 +73,7 @@ class SimulatorLogPrivacyTest extends TestCase
         return [
             'numberOfInsurances'        => 1,
             'birthDay1Insurance'        => self::BIRTH_DATE,
-            'capital'                   => 100000,
+            'capital'                   => 150000,
             'deadLine'                  => 30,
             'policyHolderName'          => self::HOLDER_NAME,
             'policyHolderNIF'           => self::NIF,
@@ -110,7 +110,7 @@ class SimulatorLogPrivacyTest extends TestCase
         $this->assertStringContainsString('policyHolderNIF', $log, 'Field names are the diagnostic and must still be logged.');
         $this->assertStringContainsString('birthDay1Insurance', $log);
         $this->assertStringContainsString('field_count', $log);
-        $this->assertStringContainsString('100000', $log, 'The allowlisted capital should still be logged by value.');
+        $this->assertStringContainsString('150000', $log, 'The allowlisted capital should still be logged by value.');
     }
 
     public function test_public_health_simulation_does_not_write_the_health_questionnaire_to_the_log(): void
@@ -135,6 +135,38 @@ class SimulatorLogPrivacyTest extends TestCase
         $this->assertStringNotContainsString(self::HOLDER_NAME, $log);
         $this->assertStringNotContainsString('SIM_TEM_DIABETES', $log, 'A health-questionnaire answer (Art. 9 RGPD) was written to laravel.log.');
         $this->assertStringNotContainsString('FUMADOR_HA_20_ANOS', $log, 'A health-questionnaire answer (Art. 9 RGPD) was written to laravel.log.');
+
+        $this->assertStringContainsString('Health Public Simulation Request', $log);
+    }
+
+    /**
+     * LF-100177 added a 422 path (validateHealthRequest) in front of the four
+     * health endpoints. A rejected request is still the visitor's form: the
+     * ages, the NIF and the contact must not land in the log on that path
+     * either (revisão #272).
+     */
+    public function test_a_rejected_health_simulation_does_not_write_the_form_to_the_log(): void
+    {
+        $response = $this->postJson(route('simulate-health-public'), [
+            'policyHolderNIF'          => self::NIF,
+            'policyHolderNIFIsForeign' => false,
+            'policyHolderAge'          => '67',
+            'amount'                   => '0',
+            'houseHolders'             => [['age' => '15', 'relationship' => '2']],
+            'email'                    => self::EMAIL,
+            'phone'                    => self::PHONE,
+            'marketing_consent'        => false,
+        ]);
+
+        $response->assertStatus(422);
+
+        $log = $this->logContents();
+
+        $this->assertStringNotContainsString(self::NIF, $log, 'The NIF was written to laravel.log on the 422 path.');
+        $this->assertStringNotContainsString(self::EMAIL, $log, 'The email was written to laravel.log on the 422 path.');
+        $this->assertStringNotContainsString(self::PHONE, $log, 'The phone was written to laravel.log on the 422 path.');
+        $this->assertStringNotContainsString('"67"', $log, 'The policyholder age was written to laravel.log on the 422 path.');
+        $this->assertStringNotContainsString('"15"', $log, 'A household member age was written to laravel.log on the 422 path.');
 
         $this->assertStringContainsString('Health Public Simulation Request', $log);
     }

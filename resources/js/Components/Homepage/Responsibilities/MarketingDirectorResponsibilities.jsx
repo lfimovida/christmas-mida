@@ -16,8 +16,8 @@ import HomepageContentCard from "../ResponsibilityCards/HomepageContent";
 import HousesCard from "../ResponsibilityCards/Houses";
 import RealEstateSettingsCard from "../ResponsibilityCards/RealEstateSettings";
 import RealEstateAnalyticsCard from "../ResponsibilityCards/RealEstateAnalytics";
-import { hasStaffManagementAccess, hasNewsManagementAccess } from "@/Utils/permissions";
-import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
+import { hasNewsManagementAccess } from "@/Utils/permissions";
+import SimulateCard from "../ResponsibilityCards/Simulate";
 
 export default function MarketingDirectorResponsibilities({ user }) {
     return (
@@ -28,7 +28,7 @@ export default function MarketingDirectorResponsibilities({ user }) {
             {<NationalRankingCard invertColors />}
             {<LeadsCard invertColors />}
             {<SettingsCard invertColors />}
-            {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
+            <StaffRegistrationsCard invertColors />
             {hasNewsManagementAccess(user) && <NewsManagementCard invertColors />}
             {<AnnouncementsCard invertColors />}
             {<ProductivityCampaignsCard invertColors onClick={`${route("coming-soon")}?feature=${encodeURIComponent("Campanhas de Produtividade")}`} />}
@@ -39,7 +39,7 @@ export default function MarketingDirectorResponsibilities({ user }) {
             <HousesCard invertColors />
             <RealEstateSettingsCard invertColors />
             <RealEstateAnalyticsCard invertColors />
-            <CreditSimulatorCard invertColors />
+            <SimulateCard invertColors />
         </ResponsibilityContainer>
     );
 }

@@ -21,6 +21,7 @@ import { handleToast } from '@/Components/toast';
 import DeleteConfirmationDialog from '@/Components/DeleteConfirmationDialog';
 import { maybeCompressImage } from '@/lib/compressImage';
 import { useCollapseMemory, useCollapsedSectionsMemory } from '@/lib/collapseMemory';
+import { uploadDisabledNotice } from '@/Utils/uploadDisabledNotice';
 
 // Cores da marca: accent (#EAB849, dourado), primary (#333, escuro).
 const STATUS = {
@@ -1361,7 +1362,12 @@ export default function ClientSubmittedDocsCard({
                 the upload confirmation above. */}
             {rejectOpen && (
                 <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !busy && setRejectOpen(false)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl max-h-[85vh] flex flex-col">
+                    {/* max-w-2xl e caixas redimensionáveis (LF-100174): o motivo
+                        é o que o cliente lê no email, e em duas linhas de
+                        max-w-lg a GC escrevia às cegas. Os motivos são curtos
+                        por natureza (um por documento), por isso ficam mais
+                        pequenos do que as caixas de mensagem — mas puxam-se. */}
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-2xl shadow-xl max-h-[85vh] flex flex-col">
                         <h3 className="text-lg font-black text-primary mb-3">
                             Rejeitar {selectedForReject.length} documento{selectedForReject.length === 1 ? '' : 's'}
                         </h3>
@@ -1377,10 +1383,10 @@ export default function ClientSubmittedDocsCard({
                                 <textarea
                                     value={rejectCommonNote}
                                     onChange={(e) => setRejectCommonNote(e.target.value)}
-                                    rows={2}
+                                    rows={4}
                                     maxLength={1000}
                                     placeholder="Ex.: Os documentos estão ilegíveis. Volta a submeter com melhor qualidade."
-                                    className="w-full border border-gray-300 rounded-lg p-2 text-sm focus:border-accent focus:ring-accent"
+                                    className="w-full border border-gray-300 rounded-lg p-2 text-sm resize-y focus:border-accent focus:ring-accent"
                                 />
                                 <div className="flex justify-end mt-2">
                                     <button
@@ -1409,10 +1415,10 @@ export default function ClientSubmittedDocsCard({
                                         <textarea
                                             value={value}
                                             onChange={(e) => setRejectNotes((prev) => ({ ...prev, [row.id]: e.target.value }))}
-                                            rows={2}
+                                            rows={3}
                                             maxLength={1000}
                                             placeholder="Motivo desta rejeição…"
-                                            className={`w-full border rounded-lg p-2 text-sm focus:border-accent focus:ring-accent ${short ? 'border-red-400' : 'border-gray-300'}`}
+                                            className={`w-full border rounded-lg p-2 text-sm resize-y focus:border-accent focus:ring-accent ${short ? 'border-red-400' : 'border-gray-300'}`}
                                         />
                                         {short && <p className="text-xs text-red-500">Mínimo 5 caracteres.</p>}
                                     </div>
@@ -1635,6 +1641,10 @@ export function OtherDocumentsCard({
     // category-destination copy: pre-submission, open cycle, or post-approval.
     docsSubmitted = false,
     docsApproved = false,
+    // LF-100200: um processo apagado por retirada de consentimento não é um
+    // processo aprovado — a caixa desativada tem de dizer o que aconteceu.
+    rgpdWithdrawn = false,
+    rgpdRejectionKind = null,
 }) {
     // A caixa arranca aberta; o que se guarda é o estado recolhido (LF-1086).
     const [collapsed, setCollapsed] = useCollapseMemory('other-documents');
@@ -1946,8 +1956,8 @@ export function OtherDocumentsCard({
                     ) : (
                         <div className="mt-4 rounded-2xl border-2 border-dashed border-gray-200 bg-gray-50 px-4 py-10 text-center cursor-not-allowed">
                             <FaPlus className="mx-auto text-2xl text-gray-300" />
-                            <p className="mt-2 text-sm font-bold text-gray-400">Não é possível carregar documentos</p>
-                            <p className="text-xs text-gray-400">Os documentos deste processo já foram aprovados.</p>
+                            <p className="mt-2 text-sm font-bold text-gray-400">{uploadDisabledNotice({ rgpdWithdrawn, rgpdRejectionKind }).title}</p>
+                            <p className="text-xs text-gray-400">{uploadDisabledNotice({ rgpdWithdrawn, rgpdRejectionKind }).detail}</p>
                         </div>
                     )}
 

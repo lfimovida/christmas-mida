@@ -1,5 +1,7 @@
 <?php
 
+use App\Support\EnvDefault;
+
 return [
 
     /*
@@ -13,7 +15,7 @@ return [
     |
     */
 
-    'name' => env('APP_NAME', 'Grupo L&F'),
+    'name' => EnvDefault::get('APP_NAME', 'Grupo L&F'),
 
     /*
     |--------------------------------------------------------------------------
@@ -26,7 +28,7 @@ return [
     |
     */
 
-    'env' => env('APP_ENV', 'production'),
+    'env' => EnvDefault::get('APP_ENV', 'production'),
 
     /*
     |--------------------------------------------------------------------------
@@ -52,6 +54,8 @@ return [
     |
     */
 
+    // LF-100120 — env() de propósito: aqui vazio é melhor do que o default.
+    // Razão em EMPTY_IS_NOT_UNSET, tests/Unit/ComposeEnvDefaultsTest.php.
     'url' => env('APP_URL', 'http://localhost'),
 
     /*
@@ -65,7 +69,14 @@ return [
     |
     */
 
-    'timezone' => env('APP_TIMEZONE', 'UTC'),
+    // LF-100120 (revisão HIGH-1) — 'Europe/Lisbon', não o 'UTC' de fábrica: é o
+    // valor que os ambientes reais definem, e é o que já está em vigor quando a
+    // variável chega vazia (o date_default_timezone_set('') falha e fica a valer o
+    // date.timezone=Europe/Lisbon do php.ini da imagem). Com o 'UTC' escrito, uma
+    // APP_TIMEZONE vazia passava o relógio da aplicação para UTC: −1 h no verão em
+    // todos os created_at novos, nas datas mostradas e nas janelas dos lembretes,
+    // deixando o histórico misturado e irrecuperável sem saber a data do deploy.
+    'timezone' => EnvDefault::get('APP_TIMEZONE', 'Europe/Lisbon'),
 
     /*
     |--------------------------------------------------------------------------
@@ -78,11 +89,17 @@ return [
     |
     */
 
-    'locale' => env('APP_LOCALE', 'en'),
+    // LF-100120 (revisão HIGH-2) — 'pt', não o 'en' de fábrica do Laravel: esta
+    // aplicação é pt-PT, o lang/pt está completo e os ambientes reais definem
+    // APP_LOCALE=pt. Com o 'en' escrito, uma APP_LOCALE vazia (e uma
+    // APP_FALLBACK_LOCALE definida a pt, combinação normal no Coolify) trocava o
+    // ecrã de login, as mensagens de validação e os emails de recuperação de
+    // password de português para inglês.
+    'locale' => EnvDefault::get('APP_LOCALE', 'pt'),
 
-    'fallback_locale' => env('APP_FALLBACK_LOCALE', 'en'),
+    'fallback_locale' => EnvDefault::get('APP_FALLBACK_LOCALE', 'pt'),
 
-    'faker_locale' => env('APP_FAKER_LOCALE', 'en_US'),
+    'faker_locale' => EnvDefault::get('APP_FAKER_LOCALE', 'en_US'),
 
     /*
     |--------------------------------------------------------------------------
@@ -119,8 +136,8 @@ return [
     */
 
     'maintenance' => [
-        'driver' => env('APP_MAINTENANCE_DRIVER', 'file'),
-        'store' => env('APP_MAINTENANCE_STORE', 'database'),
+        'driver' => EnvDefault::get('APP_MAINTENANCE_DRIVER', 'file'),
+        'store' => EnvDefault::get('APP_MAINTENANCE_STORE', 'database'),
     ],
 
     'base_path' => env('BASE_PATH', '/'),
