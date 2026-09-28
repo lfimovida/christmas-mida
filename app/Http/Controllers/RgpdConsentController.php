@@ -99,6 +99,13 @@ class RgpdConsentController extends Controller
     {
         $consent = ProposalRgpdConsent::with('accountHolder')->where('token', $token)->firstOrFail();
 
+        // Um processo retirado já foi expurgado e o withdraw() não volta a
+        // correr: aceitar aqui o consentimento pendente de um co-titular
+        // reescrevia nome, NIF e telefone no processo erradicado (LF-100200).
+        if ($consent->proposal?->rgpdWithdrawn()) {
+            abort(404);
+        }
+
         if ($consent->isPending()) {
             $validated = $request->validate([
                 'name'  => ['required', 'string', 'max:255'],
@@ -545,6 +552,12 @@ class RgpdConsentController extends Controller
         // A refused or expired consent has no channel to speak of, and a page
         // showing that state must not be able to turn one on.
         if (! $consent->isSigned()) {
+            abort(404);
+        }
+
+        // Assinado não chega: num processo retirado (pelo outro titular, por
+        // exemplo) o opt-in gravava a prova — IP incluído — depois do expurgo.
+        if ($consent->proposal?->rgpdWithdrawn()) {
             abort(404);
         }
 

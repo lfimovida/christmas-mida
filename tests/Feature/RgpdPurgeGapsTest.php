@@ -261,6 +261,66 @@ class RgpdPurgeGapsTest extends TestCase
     }
 
     /**
+     * Revisão de varredura do #309 (28/09): o que ficava à volta da lead de
+     * origem. Os alertas internos sobre a lead (e sobre as simulações de seguro
+     * dela) guardam o nome, o email e o telefone e apontam para a Lead ou a
+     * Simulation — não para o processo; as simulações ligadas guardam email,
+     * telefone e NIF; o consentimento de marketing pode estar registado contra a
+     * Lead. Tudo isto sai; o equivalente de outro processo fica.
+     */
+    public function test_withdrawal_reaches_the_notifications_simulations_and_marketing_consent_of_the_originating_lead(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        [$neighbour] = $this->makeConsentedProcess('LFS.09.902');
+
+        $lead = Lead::create(['source' => 'simulador_credito', 'name' => 'Joana Martins', 'email' => 'joana.lead@teste.pt', 'interest' => 'financiamento', 'proposal_id' => $proposal->id]);
+        $other = Lead::create(['source' => 'simulador_credito', 'name' => 'Rui Costa', 'email' => 'rui.lead@teste.pt', 'interest' => 'financiamento', 'proposal_id' => $neighbour->id]);
+
+        $simulation = fn (Lead $l, string $email) => DB::table('simulations')->insertGetId([
+            'simulation_type' => 'health', 'email' => $email, 'phone' => '912345678', 'lead_id' => $l->id,
+            'form_data' => json_encode(['nif' => '245678913', 'name' => $l->name]), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $ownSimulation = $simulation($lead, 'joana.lead@teste.pt');
+        $otherSimulation = $simulation($other, 'rui.lead@teste.pt');
+
+        $notification = fn (string $type, ?string $model, ?int $modelId, array $data) => DB::table('notifications')->insertGetId([
+            'id' => $uuid = (string) \Illuminate\Support\Str::uuid(), 'type' => 'App\\Notifications\\Teste',
+            'notifiable_type' => User::class, 'notifiable_id' => $proposal->creator_id,
+            'data' => json_encode(['type' => $type, 'data' => $data, 'related_model_type' => $model, 'related_model_id' => $modelId]),
+            'created_at' => now(), 'updated_at' => now(),
+        ]) ?: $uuid;
+        $ids = [
+            'processo'   => $notification('funding_rgpd_signed', Proposal::class, $proposal->id, ['client_name' => 'Joana Martins']),
+            'payload'    => $notification('process_note_added', null, null, ['proposal_id' => $proposal->id, 'client_name' => 'Joana Martins']),
+            'lead'       => $notification('new_credit_simulation_lead', (new Lead())->getMorphClass(), $lead->id, ['lead_name' => 'Joana Martins', 'lead_email' => 'joana.lead@teste.pt']),
+            'simulacao'  => $notification('simulation_contact_request', (new \App\Models\Simulation())->getMorphClass(), $ownSimulation, ['email' => 'joana.lead@teste.pt']),
+        ];
+        $kept = [
+            $notification('new_credit_simulation_lead', (new Lead())->getMorphClass(), $other->id, ['lead_name' => 'Rui Costa']),
+            $notification('simulation_contact_request', (new \App\Models\Simulation())->getMorphClass(), $otherSimulation, ['email' => 'rui.lead@teste.pt']),
+            $notification('funding_rgpd_signed', Proposal::class, $neighbour->id, ['client_name' => 'Rui Costa']),
+        ];
+
+        \App\Models\MarketingConsent::query()->insert([
+            ['email' => 'outro.email@teste.pt', 'name' => 'Joana Martins', 'source' => 'simulador_credito', 'consent_text' => 'Aceito receber comunicações.', 'consentable_type' => (new Lead())->getMorphClass(), 'consentable_id' => $lead->id, 'created_at' => now(), 'updated_at' => now()],
+            ['email' => 'rui.outro@teste.pt', 'name' => 'Rui Costa', 'source' => 'simulador_credito', 'consent_text' => 'Aceito receber comunicações.', 'consentable_type' => (new Lead())->getMorphClass(), 'consentable_id' => $other->id, 'created_at' => now(), 'updated_at' => now()],
+        ]);
+
+        $this->withdraw($consent);
+
+        // Âncora: o equivalente do outro processo fica todo.
+        $this->assertSame(3, DB::table('notifications')->whereIn('id', $kept)->count());
+        $this->assertTrue(DB::table('simulations')->where('id', $otherSimulation)->exists());
+        $this->assertSame(1, \App\Models\MarketingConsent::where('email', 'rui.outro@teste.pt')->count());
+
+        foreach ($ids as $shape => $id) {
+            $this->assertFalse(DB::table('notifications')->where('id', $id)->exists(), "a notificação ({$shape}) sobreviveu à retirada");
+        }
+        $this->assertFalse(DB::table('simulations')->where('id', $ownSimulation)->exists());
+        $this->assertSame(0, \App\Models\MarketingConsent::where('email', 'outro.email@teste.pt')->count());
+    }
+
+    /**
      * A memória da Mida recusa identificadores, mas não um nome solto. A que
      * cita o número do processo sai em qualquer utilizador; a que cita o nome
      * completo do titular sai nas memórias de quem teve conversas do processo;

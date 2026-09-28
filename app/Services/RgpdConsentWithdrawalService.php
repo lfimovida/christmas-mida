@@ -101,7 +101,8 @@ class RgpdConsentWithdrawalService
                 : [],
         ];
 
-        DB::transaction(function () use ($consent, $request, $proposal) {
+        $alreadyWithdrawn = false;
+        DB::transaction(function () use ($consent, $request, $proposal, &$alreadyWithdrawn) {
             // A linha do processo fica bloqueada durante toda a retirada. Os
             // endpoints que escrevem dados do cliente bloqueiam a mesma linha
             // antes de escrever e relêem a etapa: assim, ou a escrita termina
@@ -118,9 +119,20 @@ class RgpdConsentWithdrawalService
                 // ficava anonimizado sem rejected_at e o processo fora da etapa
                 // terminal (revisão do #309, 28/09). setRawAttributes e não
                 // refresh(): o proposalDetails é uma relação posta à mão.
-                $proposal->setRawAttributes($locked->getAttributes(), true);
+                if ($locked) {
+                    $proposal->setRawAttributes($locked->getAttributes(), true);
+                }
             }
             $consent->refresh();
+
+            // Duas retiradas do mesmo consentimento em simultâneo passavam as duas
+            // a verificação antes do bloqueio; a segunda repetia o expurgo (inócuo)
+            // mas reescrevia rejected_at/rejected_ip e reenviava os avisos.
+            if ($consent->isRejected()) {
+                $alreadyWithdrawn = true;
+
+                return;
+            }
 
             self::markConsentRejected($consent, $request);
             // First, while the emails are still readable: the two steps below
@@ -157,6 +169,10 @@ class RgpdConsentWithdrawalService
         // cada tentativa (acima), por isso repetir a transação inteira é seguro.
         // Os apagamentos no disco não voltam com o rollback: ver o corpo do PR.
         }, 3);
+
+        if ($alreadyWithdrawn) {
+            return self::RESULT_ALREADY_WITHDRAWN;
+        }
 
         // Best-effort post-transaction notifications.
         self::notifyClient($consent, $proposal, $context);
@@ -238,6 +254,16 @@ class RgpdConsentWithdrawalService
                         $inner->where('consentable_type', $proposal->getMorphClass())
                             ->where('consentable_id', $proposal->getKey());
                     });
+
+                    // E o registado contra a lead que originou o processo (o
+                    // simulador grava-o na Lead), mesmo que o email seja outro.
+                    $leadIds = \App\Models\Lead::where('proposal_id', $proposal->id)->pluck('id');
+                    if ($leadIds->isNotEmpty()) {
+                        $q->orWhere(function ($inner) use ($leadIds) {
+                            $inner->where('consentable_type', (new \App\Models\Lead())->getMorphClass())
+                                ->whereIn('consentable_id', $leadIds->all());
+                        });
+                    }
                 }
             })
             ->delete();
@@ -660,6 +686,29 @@ class RgpdConsentWithdrawalService
             ]);
 
         self::anonymiseLeadPeople($leads->pluck('id'));
+
+        // Os alertas internos sobre a lead (nova lead do simulador, lead
+        // atribuída, pedido de financiamento) guardam no `data` o nome, o email e
+        // o telefone da pessoa, e apontam para a Lead, não para o processo — o
+        // deleteStaffNotifications() não os via. Mesmo par que o
+        // LeadController::purgeStaffNotifications() apaga.
+        DB::table('notifications')
+            ->where('data->related_model_type', (new \App\Models\Lead())->getMorphClass())
+            ->whereIn('data->related_model_id', $leads->pluck('id')->all())
+            ->delete();
+
+        // As simulações de seguro ligadas à lead (LF-100249) guardam o email, o
+        // telefone e o NIF (colunas, form_data e a resposta da seguradora), e os
+        // alertas sobre elas apontam para a Simulation. Saem as duas, como no
+        // LeadController::purgeLinkedSimulations().
+        $simulationIds = DB::table('simulations')->whereIn('lead_id', $leads->pluck('id'))->pluck('id');
+        if ($simulationIds->isNotEmpty()) {
+            DB::table('notifications')
+                ->where('data->related_model_type', (new \App\Models\Simulation())->getMorphClass())
+                ->whereIn('data->related_model_id', $simulationIds->all())
+                ->delete();
+            DB::table('simulations')->whereIn('id', $simulationIds->all())->delete();
+        }
 
         $inquiries = $leads->pluck('real_estate_lead_id')->filter()->values();
         if ($inquiries->isNotEmpty()) {
