@@ -19,6 +19,17 @@ abstract class BaseNotification extends Notification implements ShouldQueue
      * Gestor(a) de Crédito atribuída ao processo (fallback por campo para os
      * contactos da empresa). Emails de staff, bancos, seguros, etc. (outras
      * keys) mantêm sempre os contactos genéricos.
+     *
+     * ATENÇÃO — esta lista é por KEY, não por DESTINATÁRIO. Também é ela que
+     * decide o remetente dos financiamentos e o Reply-To (LF-308), e o
+     * critério é o tipo de email, não quem o recebe. As 12 keys são hoje
+     * exclusivamente de cliente porque a sua configuração em Definições de
+     * Email as manda só ao cliente. Se um administrador puser uma delas em
+     * `mixed` ou `roles`, as cópias que forem para staff passam a sair
+     * igualmente do endereço dos financiamentos e com o Reply-To da GC. Não é
+     * um bug de segurança — é uma consequência a saber antes de mexer nessa
+     * configuração; separar remetente de audiência exigiria uma segunda
+     * dimensão em EmailNotificationSetting.
      */
     public const CLIENT_CREDIT_KEYS = [
         'rgpd_consent_request',
@@ -137,9 +148,36 @@ abstract class BaseNotification extends Notification implements ShouldQueue
             $viewData['footerContact'] = $this->relatedModel->footerContact();
         }
 
-        return (new MailMessage)
+        $mail = (new MailMessage)
             ->subject($this->getSubject())
             ->view($this->getView(), $viewData);
+
+        // LF-308: os emails de CLIENTE do processo de crédito saem do endereço
+        // dos financiamentos (config mail.credit_from, com override por env) em
+        // vez do noreply genérico. A audiência é a mesma das keys acima: as
+        // keys de staff/banco/seguros nunca estão na lista e mantêm o default.
+        // Ver a nota em CLIENT_CREDIT_KEYS: o critério é a KEY, não o
+        // destinatário.
+        if (in_array($this->getTypeKey(), self::CLIENT_CREDIT_KEYS, true)) {
+            $creditFrom = config('mail.credit_from');
+            if (!empty($creditFrom['address'])) {
+                $mail->from($creditFrom['address'], $creditFrom['name'] ?? null);
+            }
+
+            // Reply-To = o contacto que o próprio email mostra no rodapé
+            // (LF-100134: a GC atribuída, ou os contactos da empresa quando não
+            // há GC). Sem isto o "Responder" ia para a caixa partilhada dos
+            // financiamentos enquanto o rodapé mandava o cliente escrever à GC
+            // — responder e "o contacto indicado" davam a sítios diferentes.
+            if ($this->relatedModel instanceof \App\Models\Proposal) {
+                $replyTo = $this->relatedModel->footerContact()['email'] ?? null;
+                if ($replyTo && filter_var($replyTo, FILTER_VALIDATE_EMAIL)) {
+                    $mail->replyTo($replyTo);
+                }
+            }
+        }
+
+        return $mail;
     }
 
     /**

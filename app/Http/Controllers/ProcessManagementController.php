@@ -6483,6 +6483,9 @@ class ProcessManagementController extends Controller
                             authorLabel: $authorLabel,
                             authorPreposition: $authorPreposition,
                             footerContact: $isClient ? $clientFooterContact : null,
+                            // LF-308: só a perna do cliente sai do endereço dos
+                            // financiamentos; internos/parceiro mantêm o default.
+                            forClient: $isClient,
                         ));
                         $emailWentOut = true;
 
