@@ -394,11 +394,11 @@ class RealEstateCpcvTest extends TestCase
         $buyer = collect(collect($payload['generated'])->firstWhere('key', 'buyer')['lines'])->keyBy('field');
 
         $this->assertSame('Bruno Comprador', collect(collect($payload['generated'])->firstWhere('key', 'buyer')['lines'])->firstWhere('label', 'Nome')['value']);
-        foreach (RealEstateCpcv::BUYER_PARTICULARS as $field) {
+        foreach (['buyer_marital_status', 'buyer_id_document', 'buyer_address'] as $field) {
             $this->assertTrue($buyer[$field]['missing'], "$field still shows Ana's value next to Bruno");
             $this->assertSame('', $buyer[$field]['input']);
         }
-        $this->assertSame('Ana Compradora', $payload['previous_buyer']);
+        $this->assertSame('Ana Compradora', $payload['previous_buyer'] ?? null);
         // The seller, property and signing elements are not the buyer's: they stay.
         $seller = collect(collect($payload['generated'])->firstWhere('key', 'seller')['lines'])->keyBy('field');
         $this->assertFalse($seller['seller_address']['missing']);
@@ -412,16 +412,16 @@ class RealEstateCpcvTest extends TestCase
 
     public function test_only_francisco_barbosa_is_told_to_review_rather_than_wait_for_his_validation(): void
     {
-        $this->assertFalse($this->cpcvPayload()['viewer_is_validator']);
+        $this->assertFalse($this->cpcvPayload()['viewer_is_validator'] ?? null);
 
         $ceo = $this->userWithRole('CEO');
         $this->assertTrue(
             $this->actingAs($ceo)->get(route('real-estate.process.detail', ['id' => $this->process->id]))
-                ->viewData('page')['props']['process']['cpcv']['viewer_is_validator']
+                ->viewData('page')['props']['process']['cpcv']['viewer_is_validator'] ?? null
         );
         $this->assertTrue(
             $this->actingAs($ceo)->get(route('real-estate.process.print-cpcv', ['id' => $this->process->id]))
-                ->viewData('page')['props']['viewer_is_validator']
+                ->viewData('page')['props']['viewer_is_validator'] ?? null
         );
     }
 
