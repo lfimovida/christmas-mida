@@ -119,6 +119,11 @@ return Application::configure(basePath: dirname(__DIR__))
             'insurance.access' => \App\Http\Middleware\CanAccessInsurance::class,
             'dashboard.access' => \App\Http\Middleware\DashboardAccess::class,
             'role' => \App\Http\Middleware\RoleMiddleware::class,
+            // LF-100159 — declara que a autorização desta rota vive no
+            // controlador porque depende do recurso. Não autoriza nada; torna a
+            // superfície de escrita auditável em `route:list` e é verificada
+            // estaticamente por Tests\Feature\WriteRouteAuthorizationTest.
+            'authz' => \App\Http\Middleware\AuthorizedInController::class,
             'national-coordinator.blocked' => \App\Http\Middleware\BlockNationalCoordinator::class,
         ]);
     })

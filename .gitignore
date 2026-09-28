@@ -28,3 +28,10 @@ yarn-error.log
 /.cursor
 # Ephemeral worktrees created by parallel agents
 .claude/worktrees/
+
+# Playwright E2E (LF-100370)
+/.env.e2e
+/e2e/.auth/
+/playwright-report/
+/test-results/
+/blob-report/
