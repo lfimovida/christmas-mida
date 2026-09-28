@@ -11,7 +11,6 @@ import CalendarCard from "../ResponsibilityCards/Calendar";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
 import CreditCard from "../ResponsibilityCards/Credit";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
-import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
 
 export default function MockConsultantResponsibilities() {
     const handleCardClick = (routeName) => {
@@ -40,7 +39,7 @@ export default function MockConsultantResponsibilities() {
                         <DashboardCard invertColors />
                     </div>
                 )}
-                <SimulateCard invertColors forceInternal />
+                <SimulateCard invertColors />
                 <div onClick={() => handleCardClick('simulations.index')}>
                     <SimulationsCard invertColors />
                 </div>
@@ -64,7 +63,6 @@ export default function MockConsultantResponsibilities() {
                 <div onClick={() => handleCardClick('credit.index')}>
                     <CreditCard invertColors />
                 </div>
-                <CreditSimulatorCard invertColors />
             </ResponsibilityContainer>
         </div>
     );

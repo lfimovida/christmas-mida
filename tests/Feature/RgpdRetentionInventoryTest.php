@@ -85,6 +85,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'proposals'                 => "DB::table('proposals')",
         'real_estate_leads'         => "DB::table('real_estate_leads')",
         'scheduled_bank_sends'      => 'ScheduledBankSend::where',
+        'whatsapp_messages'         => "'whatsapp_messages'",
     ];
 
     /**
@@ -125,6 +126,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'anonymiseStatusHistories',
         'deleteSimulationMaps',
         'deleteStaffNotifications',
+        'anonymiseWhatsAppMessages',
     ];
 
     /**
@@ -159,10 +161,12 @@ class RgpdRetentionInventoryTest extends TestCase
         'policyholders'           => 'tomador de uma proposta de seguro (setor Seguros) — LF-100135',
         'policies'                => 'apólice = contrato concretizado (setor Seguros), retenção 10 anos',
         'reminder_logs'           => 'ledger de lembretes chaveado por NIF de apólice, sem ligação a um processo de crédito — LF-100135',
+        'real_estate_rgpd_consents' => 'consentimento de um processo IMOBILIÁRIO (outro setor); a retirada do crédito não o alcança — retenção do imobiliário é o LF-100135',
         // --- outro registo, fora do processo ---
         'academy_candidates'      => 'candidato da academia, não titular de um processo — LF-100185 / LF-100129',
         'business_partners'       => 'parceiro de negócio (entidade), não titular',
         'users'                   => 'colaboradores da L&F, não clientes',
+        'consultant_contracts'    => 'contrato do próprio consultor (colaborador), não de um cliente',
         // --- nada de cliente, apanhadas pela heurística de ficheiro ---
         'academy_module_videos'   => 'vídeo de formação interno',
         'house_images'            => 'fotografias de imóveis',

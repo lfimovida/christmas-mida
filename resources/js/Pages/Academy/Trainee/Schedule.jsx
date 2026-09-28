@@ -1,7 +1,7 @@
 import React from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head } from '@inertiajs/react';
-import { FaCalendarAlt, FaMapMarkerAlt, FaChalkboardTeacher, FaBook, FaUserTie } from 'react-icons/fa';
+import { Head, Link } from '@inertiajs/react';
+import { FaArrowLeft, FaCalendarAlt, FaMapMarkerAlt, FaChalkboardTeacher, FaBook, FaUserTie } from 'react-icons/fa';
 
 export default function Schedule({ auth, schedules }) {
     const getStatusLabel = (status) => {
@@ -46,7 +46,14 @@ export default function Schedule({ auth, schedules }) {
             <Head title="Meu Calendário" />
 
             <div className="py-12">
-                <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                    {/* LF-11 — navegação de regresso ao início do formando. */}
+                    <Link
+                        href={route('homepage')}
+                        className="inline-flex items-center gap-2 mb-4 text-sm font-semibold text-gray-500 hover:text-primary transition-colors"
+                    >
+                        <FaArrowLeft /> Voltar ao Início
+                    </Link>
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
                         {schedules && schedules.length > 0 ? (
                             <div className="space-y-4">

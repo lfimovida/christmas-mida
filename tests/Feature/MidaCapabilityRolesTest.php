@@ -205,6 +205,114 @@ class MidaCapabilityRolesTest extends TestCase
         $this->assertProps($this->superAdmin, enabled: true, avatar: false, voice: false, speech: false);
     }
 
+    // ------------------------------------------------------------- LF-100276 --
+    // A identidade de quem está autenticado, como prop partilhado. Encontrado
+    // por Francisco em testes: trocar de utilizador sem recarregar deixava o
+    // histórico visível da conversa da Mida da pessoa anterior à vista, porque
+    // o widget não é remontado e nada lhe dizia que a PESSOA tinha mudado.
+
+    public function test_the_shared_props_carry_who_is_logged_in(): void
+    {
+        $this->actingAs($this->ceo)
+            ->get('/painel')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('authUserId', $this->ceo->id));
+
+        // E é mesmo a PESSOA, não o cargo: dois CEOs são dois ids diferentes.
+        $outroCeo = $this->userWith('CEO');
+        $this->assertNotSame($this->ceo->id, $outroCeo->id);
+
+        $this->actingAs($outroCeo)
+            ->get('/painel')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('authUserId', $outroCeo->id));
+    }
+
+    public function test_a_guest_has_no_identity(): void
+    {
+        $this->get(route('login'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('authUserId', null));
+    }
+
+    /**
+     * Porque é que isto é um prop só para si e não se lê do `auth.user.id`.
+     *
+     * O `auth` é partilhado, mas algumas páginas SUBSTITUEM-NO com uma forma
+     * própria — o InsuranceProposalEmissionController manda `Auth::user()`
+     * direto, sem o nível `user`. Quem lesse a identidade de `auth.user.id`
+     * via-a desaparecer ao navegar para uma dessas páginas e concluía «mudou de
+     * utilizador», apagando a conversa a meio — uma navegação a fazer o que só
+     * uma troca de pessoa pode fazer.
+     *
+     * Este teste guarda a propriedade de que o `authUserId` depende: é o
+     * middleware que o põe, ao nível de cima, e nenhuma página o substitui.
+     */
+    public function test_the_identity_prop_is_not_the_overridable_auth_prop(): void
+    {
+        // Ao nível de cima, não dentro do `auth`.
+        $this->actingAs($this->ceo)
+            ->get('/painel')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('authUserId', $this->ceo->id));
+
+        // E nenhuma página manda um prop com este nome — ao contrário do `auth`,
+        // que várias mandam.
+        $offenders = [];
+        $overrideAuth = 0;
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(app_path('Http/Controllers'))) as $file) {
+            if (! $file->isFile() || ! str_ends_with($file->getFilename(), '.php')) {
+                continue;
+            }
+            $code = file_get_contents($file->getPathname());
+            if (str_contains($code, "'authUserId'")) {
+                $offenders[] = $file->getFilename();
+            }
+            if (str_contains($code, "'auth' =>")) {
+                $overrideAuth++;
+            }
+        }
+
+        $this->assertSame([], $offenders, 'o authUserId é do middleware; uma página a substituí-lo mentiria sobre quem está autenticado');
+        $this->assertGreaterThan(0, $overrideAuth, 'se nenhuma página substituísse o `auth`, a razão de este prop existir tinha de ser reescrita');
+    }
+
+    /**
+     * O 404 privado NÃO traz os props partilhados — e o cliente tem de contar
+     * com isso.
+     *
+     * O `Errors/Private404` é renderizado a partir do tratador de excepções, em
+     * `bootstrap/app.php`, que está FORA do `HandleInertiaRequests`: chega com o
+     * `auth` passado à mão e mais nada. Como o URL muda, o Inertia dispara
+     * `navigate` na mesma — e é por isso que o store do lado do cliente ignora
+     * páginas sem a chave `authUserId` (ver `resources/js/lib/livePageProps.js`).
+     * Sem isso, ir parar a um 404 apagava a conversa da Mida e cortava-lhe a voz
+     * a meio: uma navegação a fazer o que só uma troca de pessoa pode fazer.
+     *
+     * MEDIÇÃO LIMPA, de propósito: o `Inertia::share()` acumula no singleton ao
+     * longo do MESMO método de teste, por isso um pedido normal antes deste
+     * deixava lá os props partilhados e o 404 parecia trazê-los. Este é o
+     * primeiro render Inertia do método. (Mesma família da armadilha da config
+     * que o `freshProcess()` do CreditSimulatorSettingsTest documenta.)
+     */
+    public function test_the_private_404_carries_no_shared_props(): void
+    {
+        $response = $this->actingAs($this->ceo)->get('/uma-rota-que-de-certeza-nao-existe');
+        $response->assertStatus(404);
+
+        $body = $response->getContent();
+        $this->assertTrue(
+            (bool) preg_match('/data-page="([^"]*)"/', $body, $matches),
+            'a resposta tem de transportar uma página Inertia'
+        );
+        $page = json_decode(html_entity_decode($matches[1], ENT_QUOTES), true);
+
+        $this->assertSame('Errors/Private404', $page['component']);
+        // A chave que o cliente usa para saber se pode acreditar nesta página.
+        $this->assertArrayNotHasKey('authUserId', $page['props']);
+        $this->assertArrayNotHasKey('midaEnabled', $page['props']);
+    }
+
     public function test_the_speech_token_endpoint_is_gated_by_the_voice_role(): void
     {
         config()->set('services.mida.speech.key', 'k');

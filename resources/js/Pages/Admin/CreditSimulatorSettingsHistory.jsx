@@ -22,6 +22,7 @@ const KEY_LABELS = {
     taeg_exemplo_representativo: "Exemplo representativo",
     show_total_cost_public: "Custo total na página pública",
     simulador_publico_ativo: "Simulador público ativo",
+    dpa_composicao: "Composição do DPA por banco",
 };
 
 const label = (key) => KEY_LABELS[key] || key;

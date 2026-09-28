@@ -119,6 +119,15 @@ class BankChoiceTest extends TestCase
                 'seguro_vida'    => '40,00€',
                 'multirriscos'   => '20,00€',
             ]);
+            // LF-100234: um banco sem FINE deixou de ser uma opção selecionável.
+            // Este ficheiro testa outras coisas (avanço de etapa, reabertura,
+            // ...) — dar FINE às duas colunas por omissão mantém esses testes a
+            // testar o que sempre testaram.
+            BankFine::create([
+                'proposal_id' => $proposal->id,
+                'bank_name'   => $bank,
+                'path'        => 'test/fake-fine.pdf',
+            ]);
         }
 
         $proposal->forceFill([

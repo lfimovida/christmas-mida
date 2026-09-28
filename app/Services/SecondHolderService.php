@@ -314,6 +314,8 @@ class SecondHolderService
                 ->where('account_holder_id', $holder->id)
                 ->delete();
 
+            self::anonymiseWhatsAppMessages($proposal, $holder);
+
             $holder->delete();
 
             $restoredTo = self::stageAfterRemoval($proposal);
@@ -378,5 +380,78 @@ class SecondHolderService
         return $base
             . ' Processo recuado de «' . $oldStage . '» para «RGPD enviado»'
             . ' — a documentação já submetida e as validações do 1.º titular mantêm-se.';
+    }
+
+    /**
+     * Scrub the WhatsApp trail of the titular being removed (LF-152).
+     *
+     * whatsapp_messages.account_holder_id is nullOnDelete, so without this the
+     * rows simply lost their owner and stayed in the process conversation —
+     * carrying his phone number and whatever he had typed, on a process he is no
+     * longer part of. The confirmation already promises the removal takes "os
+     * documentos e o consentimento RGPD dele" with it; his messages belong in
+     * that same sentence.
+     *
+     * Anonymised and not deleted, exactly like the RGPD withdrawal path does it
+     * (RgpdConsentWithdrawalService::anonymiseWhatsAppMessages): the ledger is
+     * also the record that we messaged somebody, and that record has to survive
+     * the personal data inside it.
+     *
+     * Scoped to THIS holder's rows — the other titular's conversation on the
+     * same process must not be touched.
+     *
+     * MUST run before $holder->delete(), or account_holder_id is already null
+     * and there is nothing left to select on.
+     */
+    private static function anonymiseWhatsAppMessages(Proposal $proposal, AccountHolder $holder): void
+    {
+        $placeholder = RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+
+        DB::table('whatsapp_messages')
+            ->where('account_holder_id', $holder->id)
+            ->update([
+                'phone'      => $placeholder,
+                'body'       => $placeholder,
+                'updated_at' => now(),
+            ]);
+
+        // Messages held before the matcher could recognise him carry no
+        // account_holder_id at all, so they are reached by number instead.
+        $phone = \App\Support\PhoneNumber::toE164($holder->phone_number);
+        if (! $phone) {
+            return;
+        }
+
+        // A couple sharing one handset is ordinary, and the held messages from
+        // that number are not necessarily his. If a titular who STAYS on the
+        // process has the same number, the holding table is left alone: wiping
+        // it would destroy the remaining client's messages to settle the other
+        // one's removal.
+        // Queried, not read off $proposal->proposalDetails->accountHolders:
+        // Model::preventLazyLoading() is armed outside production, and that
+        // relation is not guaranteed loaded on every caller of remove(). A
+        // LazyLoadingViolationException here would abort the whole removal
+        // transaction over a number comparison.
+        $sharedWithRemaining = AccountHolder::where('funding_proposal_id', $holder->funding_proposal_id)
+            ->where('id', '!=', $holder->id)
+            ->get(['id', 'phone_number'])
+            ->contains(fn ($h) => \App\Support\PhoneNumber::toE164($h->phone_number) === $phone);
+
+        if ($sharedWithRemaining) {
+            Log::info('WhatsApp held messages kept — the removed titular shared his number with one who stays', [
+                'proposal_id' => $proposal->id,
+                'holder_id'   => $holder->id,
+            ]);
+
+            return;
+        }
+
+        DB::table('whatsapp_unmatched_messages')
+            ->where('phone', $phone)
+            ->update([
+                'phone'      => $placeholder,
+                'body'       => $placeholder,
+                'updated_at' => now(),
+            ]);
     }
 }
