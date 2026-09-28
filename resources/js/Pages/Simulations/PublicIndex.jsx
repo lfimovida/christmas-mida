@@ -64,13 +64,7 @@ export default function PublicSimulationsIndex() {
             <Head title="Consultar Simulações" />
             <GuestLayout title="Consultar Simulações">
                 <div className="pt-6 md:pt-12 px-4 md:px-8 lg:px-40">
-                    <section className="flex justify-center mb-8">
-                        <div className="w-full flex justify-between items-center">
-                            <h1 className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                CONSULTAR SIMULAÇÕES
-                            </h1>
-                        </div>
-                    </section>
+                    {/* LF-100369 F2 — o título é o <h1> do GuestLayout; o repetido saiu. */}
 
                     <form onSubmit={handleSearch} className="mb-8">
                         <div className="bg-white rounded-3xl p-6 md:p-8">

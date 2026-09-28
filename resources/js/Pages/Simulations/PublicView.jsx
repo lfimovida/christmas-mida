@@ -57,13 +57,7 @@ export default function PublicSimulationView({ simulation }) {
                         </Link>
                     </div>
 
-                    <section className="flex justify-center mb-8">
-                        <div className="w-full flex justify-between items-center">
-                            <h1 className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                DETALHES DA SIMULAÇÃO
-                            </h1>
-                        </div>
-                    </section>
+                    {/* LF-100369 F2 — o título é o <h1> do GuestLayout; o repetido saiu. */}
 
                     <div className="bg-white rounded-3xl p-6 md:p-8 mb-6">
                         <h2 className="text-xl md:text-2xl font-bold text-primary mb-6">
