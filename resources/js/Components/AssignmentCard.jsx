@@ -87,7 +87,7 @@ export default function AssignmentCard({
                 }
             },
             onError: (errors) => {
-                console.error(`Error reassigning ${itemType}:`, errors);
+                console.error(`Error reassigning ${itemType}:`, Object.keys(errors ?? {}).join(', '));
                 handleToast({ message: `Erro ao reatribuir ${itemType}`, type: 'error' });
             },
             onFinish: () => {

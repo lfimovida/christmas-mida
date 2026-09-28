@@ -1,4 +1,4 @@
-import { router } from "@inertiajs/react";
+import { router, usePage } from "@inertiajs/react";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import ProductionChart from "@/Components/Dashboard/ProductionChart";
 // Kept: the "Produção Pessoal Mensal" charts are hidden further down, ready to
@@ -20,6 +20,47 @@ import { MdCancel } from "react-icons/md";
 import { TbClockHour9Filled } from "react-icons/tb";
 import { format, startOfMonth, endOfMonth } from "date-fns";
 import FilterBadge from "@/Components/Dashboard/FilterBadge";
+import InfoTip from "@/Components/InfoTip";
+
+// The ⓘ texts of this tab, in one place so the reference table in
+// docs/dashboards/consultor.md and the screen cannot drift apart (LF-1390).
+// Each one says WHAT is counted, WHOSE it is, and over WHICH period.
+const PERIOD_NOTE = "Por defeito conta o mês atual; «Desde sempre» retira o limite de datas e o seletor do bloco permite escolher outro período.";
+
+const HINTS = {
+    wallet:
+        "Soma da API (base + complementar) de todas as tuas apólices sem data de cancelamento, desde a data de início da tua carteira, sem limite de período. O valor à direita é o limiar de desbloqueio da carteira pessoal (20 000 API por defeito; pode ter um valor individual). O desbloqueio propriamente dito é calculado na geração de comissões sobre os 12 meses a partir dessa data — por isso a barra pode encher antes de a carteira desbloquear.",
+    fundingTarget:
+        "Soma do valor das escrituras registadas pela Direção Financeira em teu nome no ano civil em curso, comparada com a meta anual da L&F de financiamentos (375 000 € por defeito). Escrituras feitas mas ainda por registar não entram.",
+    activePolicies:
+        `Apólices tuas no estado «Ativa» e sem data de cancelamento. Período pela data de início da apólice. ${PERIOD_NOTE}`,
+    cancelledPolicies:
+        `Apólices tuas com data de cancelamento — é esse o campo que a Real Vida atualiza todos os meses e que as comissões usam; o estado «Cancelada» sozinho não chega. Período pela data de cancelamento. ${PERIOD_NOTE}`,
+    refusedProposals:
+        `Propostas de seguro submetidas por ti no estado «Recusada». Período pela data de submissão. ${PERIOD_NOTE}`,
+    pendingProposals:
+        `Propostas de seguro submetidas por ti num dos seis estados pendentes: validação, aceitação, pagamento, elementos, motivos médicos ou motivos genéricos. Período pela data de submissão — para veres todas as que continuam abertas, escolhe «Desde sempre».`,
+    deedsDone:
+        `Escrituras já realizadas E registadas pela Direção Financeira em teu nome — são estas que contam para a produção e para a meta. Período pela data da escritura. ${PERIOD_NOTE}`,
+    deedsAwaitingRegistration:
+        "Processos de crédito de que és responsável (ou que submeteste sem responsável atribuído) na fase «Escriturado» mas ainda sem escritura registada pela Direção Financeira. Contam em «Escriturados» na Intermediação, mas ainda não em «Efetuadas» nem na produção, porque o valor da escritura só entra no sistema com o registo. Período pela data em que o processo passou a «Escriturado».",
+    deedsScheduled:
+        "Processos de crédito de que és responsável (ou que submeteste sem responsável atribuído) na fase «Escrituras Agendada» — escritura marcada, ainda por realizar. Período pela data de submissão. Também contam em «Pendentes» na Intermediação.",
+    deeded:
+        `Processos de crédito de que és responsável (ou que submeteste sem responsável atribuído) na fase «Escriturado», com ou sem escritura registada. Período pela data de submissão da proposta. ${PERIOD_NOTE}`,
+    discontinued:
+        `Processos de crédito de que és responsável (ou que submeteste sem responsável atribuído) na fase «Descontinuado». Período pela data de submissão da proposta. ${PERIOD_NOTE}`,
+    cancelledProcesses:
+        `Processos de crédito de que és responsável (ou que submeteste sem responsável atribuído) na fase «Cancelado». Período pela data de submissão da proposta. ${PERIOD_NOTE}`,
+    rgpdRefused:
+        `Processos de crédito de que és responsável (ou que submeteste sem responsável atribuído) na fase «Recusado RGPD» — o cliente não aceitou o consentimento. Período pela data de submissão da proposta. ${PERIOD_NOTE}`,
+    pendingProcesses:
+        "Processos de crédito de que és responsável (ou que submeteste sem responsável atribuído) que ainda estão em curso — tudo o que não está em «Escriturado», «Descontinuado», «Cancelado» nem «Recusado RGPD»: RGPD, documentos, simulações, crédito aprovado e escritura agendada. Período pela data de submissão da proposta — para veres todos os que continuam em curso, escolhe «Desde sempre».",
+    insuranceChart:
+        "API (base + complementar) das tuas apólices no estado «Ativa» e sem data de cancelamento, somada por mês da data de início, no ano escolhido. Uma apólice cancelada deixa de contar no mês em que começou — é produção líquida de cancelamentos, a mesma regra das comissões.",
+    fundingChart:
+        "Valor das escrituras registadas pela Direção Financeira em teu nome, somado por mês da data da escritura, no ano escolhido. Escrituras por registar não entram.",
+};
 
 export default function PersonalDashboard({ resultados }) {
     const urlParams = new URLSearchParams(window.location.search);
@@ -136,7 +177,11 @@ export default function PersonalDashboard({ resultados }) {
     // it defaults to the whole team, so a personal count of 5 opened a list of 6.
     // The status id pre-selects the list's own status filter, so "Canceladas"
     // lands on cancelled policies rather than on everything.
-    const policiesLink = (policyStatusId = null) => route('proposal.review', {
+    // No link where «Rever Propostas» refuses the viewer (the Coordenador
+    // Nacional — NationalCoordinatorBlockedRoutes): the counter stays, unlinked.
+    const canReview = usePage().props?.routeAccess?.reviewProposals !== false;
+
+    const policiesLink = (policyStatusId = null) => canReview && route('proposal.review', {
         view: 'policies',
         user_id: resultados?.viewer_id,
         ...(policyStatusId ? { policy_status_id: policyStatusId } : {}),
@@ -148,7 +193,7 @@ export default function PersonalDashboard({ resultados }) {
     // expands — see ProposalStatus::PENDING_FILTER_VALUE. Like every other
     // counter here it carries the period, which periodParams() renders as the
     // month or as the unbounded range the picker labels "Desde sempre".
-    const proposalsLink = (statusId = null) => route('proposal.review', {
+    const proposalsLink = (statusId = null) => canReview && route('proposal.review', {
         user_id: resultados?.viewer_id,
         ...(statusId ? { status_id: statusId } : {}),
         ...periodParams('insurance_proposals'),
@@ -167,6 +212,13 @@ export default function PersonalDashboard({ resultados }) {
     // Every destination is a state the process area already has, and each end
     // state has its own counter. "Pendentes" is the exception: it spans every
     // open stage and no single page shows that, so it opens the process index.
+    //
+    // The exception is about the DESTINATION, never about the audience. It sent
+    // route("processes") bare, so this tab's counter — the viewer's OWN
+    // processes — opened a board scoped by role: invisible to a consultant,
+    // whose board is already only theirs, and wrong for anyone with a team. A
+    // Diretora de Equipa read 2 and opened 4. It goes through creditLink() like
+    // the rest now (LF-1374).
     const creditLink = (routeName, params) => route(routeName, {
         ...params,
         consultant_id: resultados?.viewer_id,
@@ -195,7 +247,7 @@ export default function PersonalDashboard({ resultados }) {
 
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col">
-            <div className="w-full h-full flex flex-col items-center">
+            <div className="w-full h-full flex flex-col items-center" data-dashboard-card="Carteira pessoal">
                 {/* Both states are STATEMENTS, deliberately — not the question
                     this used to ask ("Quanto falta para o desbloqueio da tua
                     carteira?"). That question can sit on top of a FULL bar,
@@ -217,15 +269,20 @@ export default function PersonalDashboard({ resultados }) {
                     and the bar is left with one number on it.
                     While it is still a target it stays on the bar, because
                     that is the only place it is shown. */}
-                {walletUnlocked ? (
-                    <span className="text-center text-xs text-green-600 font-bold">
-                        ✓ Carteira pessoal desbloqueada aos {maxValueAPI.toLocaleString("de-DE")} API
-                    </span>
-                ) : (
-                    <span className="text-center text-xs">
-                        Carteira pessoal por desbloquear
-                    </span>
-                )}
+                <span className="inline-flex items-center gap-1.5">
+                    {walletUnlocked ? (
+                        <span className="text-center text-xs text-green-600 font-bold">
+                            ✓ Carteira pessoal desbloqueada aos {maxValueAPI.toLocaleString("de-DE")} API
+                        </span>
+                    ) : (
+                        <span className="text-center text-xs">
+                            Carteira pessoal por desbloquear
+                        </span>
+                    )}
+                    <InfoTip label='O que conta em "Carteira pessoal"' side="bottom">
+                        {HINTS.wallet}
+                    </InfoTip>
+                </span>
                 <div className="mt-5 relative w-full h-8 sm:h-10 rounded-full bg-secondary">
                     <div
                         className="absolute top-0 left-0 h-full"
@@ -268,28 +325,30 @@ export default function PersonalDashboard({ resultados }) {
                 </div>
             </div>
 
-            <div className="mt-6 sm:mt-8 md:mt-10 w-full h-full flex flex-col items-center">
-                {/* Deliberately NOT "meta anual", though the setting behind the
-                    375.000 is called annual_amount and resolved by
-                    getFundingAnnualTarget(): the value on the left is
-                    `$user->fundings()->sum('deed_amount')` with NO date filter,
-                    so it is every deed ever, not this year's. The two agree only
-                    because the database has no deeds before 2026 — from January
-                    2027 the bar starts adding last year's production to a
-                    one-year target. Say "anual" only after the sum is scoped to
-                    the year. */}
+            <div className="mt-6 sm:mt-8 md:mt-10 w-full h-full flex flex-col items-center" data-dashboard-card="Meta de financiamentos">
+                {/* "Anual" is now true: the value on the left is the deeds of
+                    the current calendar year (DashboardController::index scopes
+                    the sum since LF-1390), measured against the annual_amount
+                    setting getFundingAnnualTarget() resolves. Before that the
+                    sum was every deed ever, and the caption deliberately avoided
+                    the word. */}
                 {/* Same rule as the wallet bar: once the target is met it stops
                     being a target, so it moves off the bar and into the
                     sentence. Left where it was, the question "quanto te falta?"
                     would sit on top of a full bar and never be answered — the
                     exact fault the wallet caption had. */}
-                {fundingReached ? (
-                    <span className="text-center text-xs text-green-600 font-bold">
-                        ✓ Meta da L&amp;F de financiamentos atingida — {maxValueFunding.toLocaleString("de-DE")} €
-                    </span>
-                ) : (
-                    <span className="text-center text-xs">Quanto te falta para atingir a meta da L&amp;F de financiamentos</span>
-                )}
+                <span className="inline-flex items-center gap-1.5">
+                    {fundingReached ? (
+                        <span className="text-center text-xs text-green-600 font-bold">
+                            ✓ Meta anual da L&amp;F de financiamentos atingida — {maxValueFunding.toLocaleString("de-DE")} €
+                        </span>
+                    ) : (
+                        <span className="text-center text-xs">Quanto te falta para atingir a meta anual da L&amp;F de financiamentos</span>
+                    )}
+                    <InfoTip label='O que conta em "Meta de financiamentos"' side="bottom">
+                        {HINTS.fundingTarget}
+                    </InfoTip>
+                </span>
                 <div className="mt-5 relative w-full h-8 sm:h-10 rounded-full bg-secondary">
                     <div
                         className="absolute top-0 left-0 h-full"
@@ -378,14 +437,14 @@ export default function PersonalDashboard({ resultados }) {
                     <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-x-5">
                         <PolicyStatusCounter
                             status="Ativas"
-                            hint="Apólices ativas e não canceladas. Período pela data de início da apólice."
+                            hint={HINTS.activePolicies}
                             numberOfPolicies={resultados?.policies?.aprovadas ?? 0}
                             plusHyperLinkRoute={policiesLink(resultados?.policies?.active_status_id)}
                             Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
                         />
                         <PolicyStatusCounter
                             status="Canceladas"
-                            hint="Apólices com data de cancelamento — é esse o campo que a Real Vida atualiza todos os meses e que as comissões usam. Período pela data de cancelamento."
+                            hint={HINTS.cancelledPolicies}
                             numberOfPolicies={resultados?.policies?.canceladas ?? 0}
                             plusHyperLinkRoute={policiesLink(resultados?.policies?.cancelled_status_id)}
                             Icon={<MdCancel size="20" color="#FF0000" />}
@@ -413,14 +472,14 @@ export default function PersonalDashboard({ resultados }) {
                     <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-x-5">
                         <PolicyStatusCounter
                             status="Recusadas"
-                            hint="Propostas de seguro recusadas. Período pela data de submissão."
+                            hint={HINTS.refusedProposals}
                             numberOfPolicies={resultados?.proposals_insurance?.negadas ?? 0}
 plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_status_id)}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                         <PolicyStatusCounter
                             status="Pendentes"
-                            hint="Propostas de seguro que estão neste momento em alguma fase pendente: validação, aceitação, elementos, informação médica ou pagamento. Período pela data de submissão — para veres todas as que continuam abertas, escolhe «Desde sempre»."
+                            hint={HINTS.pendingProposals}
                             numberOfPolicies={resultados?.proposals_insurance?.pendentes ?? 0}
                             plusHyperLinkRoute={proposalsLink('pending')}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
@@ -441,6 +500,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         <ProductionChart
                             title="Produção · Seguros"
                             subtitle="Pessoal"
+                            hint={HINTS.insuranceChart}
                             inputData={resultados?.production?.insurance?.yearly || resultados?.production?.yearly || []}
                             selectedYear={urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : null}
                         />
@@ -493,7 +553,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                     <div className="mt-5 grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-x-5 gap-y-6">
                         <PolicyStatusCounter
                             status="Efetuadas"
-                            hint="Escrituras já realizadas E registadas pela Direção Financeira — são estas que contam para a produção. Período pela data da escritura."
+                            hint={HINTS.deedsDone}
                             numberOfPolicies={resultados?.fundings?.efetuadas ?? 0}
                             Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
                         />
@@ -501,7 +561,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             link only exists for whoever can open that queue. */}
                         <PolicyStatusCounter
                             status="Por registar"
-                            hint="Escrituras já feitas mas ainda por registar pela Direção Financeira. Contam em «Escriturados» na Intermediação, mas ainda não em «Efetuadas» nem na produção, porque o valor da escritura só entra no sistema com o registo. Período pela data da escritura."
+                            hint={HINTS.deedsAwaitingRegistration}
                             numberOfPolicies={resultados?.fundings?.aguardam_registo ?? 0}
                             plusHyperLinkRoute={resultados?.fundings?.aguardam_registo_route ?? undefined}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
@@ -510,7 +570,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             clock icon as every other "Pendentes" counter. */}
                         <PolicyStatusCounter
                             status="Agendadas"
-                            hint="Processos na fase «Escrituras Agendada» — escritura marcada, ainda por realizar."
+                            hint={HINTS.deedsScheduled}
                             numberOfPolicies={resultados?.fundings?.agendadas ?? 0}
                             plusHyperLinkRoute={creditLink("process.stage", { stage: "Escrituras Agendada" })}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
@@ -545,21 +605,21 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             show fewer rows than the number above it. */}
                         <PolicyStatusCounter
                             status="Escriturados"
-                            hint="Processos na fase «Escriturado». Período pela data de submissão da proposta."
+                            hint={HINTS.deeded}
                             numberOfPolicies={resultados?.proposals_funding?.escriturados ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "escriturados" })}
                             Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
                         />
                         <PolicyStatusCounter
                             status="Descontinuados"
-                            hint="Processos na fase «Descontinuado». Período pela data de submissão da proposta."
+                            hint={HINTS.discontinued}
                             numberOfPolicies={resultados?.proposals_funding?.descontinuados ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "descontinuados" })}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                         <PolicyStatusCounter
                             status="Cancelados"
-                            hint="Processos na fase «Cancelado». Período pela data de submissão da proposta."
+                            hint={HINTS.cancelledProcesses}
                             numberOfPolicies={resultados?.proposals_funding?.cancelados ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "cancelados" })}
                             Icon={<MdCancel size="20" color="#FF0000" />}
@@ -573,16 +633,16 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             last to go. */}
                         <PolicyStatusCounter
                             status="RGPD recusado"
-                            hint="Processos recusados no consentimento RGPD. Período pela data de submissão da proposta."
+                            hint={HINTS.rgpdRefused}
                             numberOfPolicies={resultados?.proposals_funding?.recusados_rgpd ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "recusados-rgpd" })}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                         <PolicyStatusCounter
                             status="Pendentes"
-                            hint="Processos que estão neste momento em curso — os que ainda não foram escriturados, descontinuados, cancelados nem recusados por RGPD. Abrange as fases de RGPD, documentos, simulações, crédito aprovado e escritura agendada. Período pela data de submissão da proposta — para veres todos os que continuam em curso, escolhe «Desde sempre»."
+                            hint={HINTS.pendingProcesses}
                             numberOfPolicies={resultados?.proposals_funding?.pendentes ?? 0}
-                            plusHyperLinkRoute={route("processes")}
+                            plusHyperLinkRoute={creditLink("processes", {})}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                     </div>
@@ -595,6 +655,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         <ProductionChart
                             title="Produção · Financiamentos"
                             subtitle="Pessoal"
+                            hint={HINTS.fundingChart}
                             inputData={resultados?.production?.funding?.yearly || []}
                             yearParam="production_funding_yearly_year"
                             selectedYear={urlParams.get('production_funding_yearly_year') ? parseInt(urlParams.get('production_funding_yearly_year')) : null}

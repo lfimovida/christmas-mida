@@ -40,8 +40,22 @@ export default function Index({
     pool,
     can,
     deletionLog = [],
+    micrositeUrl = null,
 }) {
     const { flash = {} } = usePage().props;
+    const [micrositeCopied, setMicrositeCopied] = useState(false);
+
+    const copyMicrosite = async () => {
+        if (!micrositeUrl) return;
+        try {
+            await navigator.clipboard.writeText(micrositeUrl);
+            setMicrositeCopied(true);
+            setTimeout(() => setMicrositeCopied(false), 2000);
+        } catch {
+            // Clipboard bloqueado (contexto não seguro): o link continua
+            // visível e clicável, por isso não há nada a recuperar aqui.
+        }
+    };
     const [view, setView] = useState(filters?.view || "board");
     const [deletionLogOpen, setDeletionLogOpen] = useState(false);
     const [showCreate, setShowCreate] = useState(false);
@@ -68,9 +82,14 @@ export default function Index({
     });
 
     const applyFilter = (patch) => {
+        // `filters` traz o filtro de campanha já resolvido (campaign_id +
+        // campaign_name); o servidor espera-o como `campanha`. Sem esta
+        // tradução, mudar de origem perdia o filtro em silêncio — e o
+        // ecrã continuava a dizer que estava filtrado. LF-100243.
+        const { campaign_id: campaignId, campaign_name: _name, ...rest } = filters || {};
         router.get(
             route("leads.index"),
-            { ...filters, view, ...patch },
+            { ...rest, campanha: campaignId || undefined, view, ...patch },
             { preserveState: true, preserveScroll: true, replace: true }
         );
     };
@@ -130,11 +149,11 @@ export default function Index({
                         >
                             Relatório
                         </Link>
-                        {/* LF-1137 — exportação CSV da origem/pesquisa ativas (a do
+                        {/* LF-1137 — exportação CSV da origem/pesquisa (e campanha, LF-100243) ativas (a do
                             LF-1131 para as leads do simulador, agora aqui). */}
                         {can?.export && (
                             <a
-                                href={route("leads.export", { origin: activeOrigin, search: filters?.search || "" })}
+                                href={route("leads.export", { origin: activeOrigin, search: filters?.search || "", ...(filters?.campaign_id ? { campanha: filters.campaign_id } : {}) })}
                                 className="inline-flex items-center rounded-3xl border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
                             >
                                 Exportar CSV
@@ -147,6 +166,65 @@ export default function Index({
                 {flash?.success && (
                     <div className="mt-4 rounded-2xl bg-green-50 border border-green-200 text-green-800 px-4 py-2 text-sm">
                         {flash.success}
+                    </div>
+                )}
+
+                {/* LF-100243 — chegou-se aqui de uma campanha de imobiliário.
+                    A frase nomeia a campanha e a contagem é a das leads que
+                    estão mesmo na lista, não um número guardado noutro sítio. */}
+                {filters?.campaign_id && (
+                    <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-accent/30 bg-accent/5 px-4 py-3">
+                        <span className="text-sm text-primary">
+                            A mostrar apenas as leads da campanha <strong>{filters.campaign_name}</strong>
+                            {" "}({leads.length}).
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => applyFilter({ campanha: undefined })}
+                            className="text-xs font-bold text-accent hover:underline"
+                        >
+                            Ver todas as leads
+                        </button>
+                    </div>
+                )}
+
+                {/* O microsite do próprio utilizador: a página pública que gera
+                    leads diretamente para este cesto. Só aparece a quem tem um
+                    (papel da estrutura comercial) — micrositeUrl vem null aos
+                    restantes. */}
+                {micrositeUrl && (
+                    <div className="mt-4 rounded-2xl border border-primary/15 bg-primary-light/40 px-4 py-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0">
+                            <p className="text-sm font-semibold text-primary">O teu microsite</p>
+                            <p className="text-xs text-gray-500">
+                                Partilha esta página — as leads que a preencherem entram direitas no teu cesto.
+                            </p>
+                            <a
+                                href={micrositeUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="mt-1 inline-block max-w-full truncate text-sm text-accent hover:underline"
+                            >
+                                {micrositeUrl}
+                            </a>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                            <a
+                                href={micrositeUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center rounded-3xl bg-accent px-4 py-2 text-sm font-semibold text-white hover:opacity-90 transition"
+                            >
+                                Ver página
+                            </a>
+                            <button
+                                type="button"
+                                onClick={copyMicrosite}
+                                className="inline-flex items-center rounded-3xl border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
+                            >
+                                {micrositeCopied ? "Link copiado!" : "Copiar link"}
+                            </button>
+                        </div>
                     </div>
                 )}
 

@@ -26,6 +26,40 @@ export function hasStaffManagementAccess(user) {
 	});
 }
 
+// LF-1398 — quem pode entrar em Recrutamento (lista + adicionar candidato).
+// Espelha o grupo de rotas «candidatos» em routes/academy.php e os três níveis
+// da AcademyCandidatePolicy; o que cada papel pode fazer lá dentro (só recrutar
+// para baixo, nunca converter em formando) é decidido pelo servidor.
+export function hasRecruitmentAccess(user) {
+	if (!user || !user.roles) {
+		return false;
+	}
+
+	const allowedRoles = [
+		'CEO',
+		'SuperAdmin',
+		'AcademyDirector',
+		'OperationsDirector',
+		'NationalCoordinator',
+		'Coordinator',
+		'NorthCoordinator', // LF-100326
+		'SouthCoordinator',
+		'AdministrativeCoordinator',
+		'JuniorDistrictDirector',
+		'TeamDirector',
+	];
+
+	return user.roles.some((role) => {
+		if (typeof role === 'string') {
+			return allowedRoles.includes(role);
+		}
+		if (role && typeof role === 'object' && 'name' in role) {
+			return allowedRoles.includes(role.name);
+		}
+		return false;
+	});
+}
+
 // Helper function to check if user has news management access
 export function hasNewsManagementAccess(user) {
 	if (!user || !user.roles) {

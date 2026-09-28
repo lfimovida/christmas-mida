@@ -18,6 +18,10 @@ class HomepageController extends Controller
         // Simulação DEV dos pop-ups: quem os vê e em que data. Null em produção.
         $sim = $this->devSim();
 
+        // LF-100326/LF-100349 — um colaborador arquivado (Inactive) com a
+        // sessão ainda aberta já não chega aqui: o middleware EnsureUserIsActive
+        // (grupo web) desliga-o antes, com a mesma frase do login.
+
         $user_role = Auth::user()->roles->first()?->name;
 
         if ($user_role == 'SuperAdmin') {
@@ -25,7 +29,7 @@ class HomepageController extends Controller
         }
 
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will be DiretorDeEquipa
-        $user_role = str_replace(' ', '', $user_role);
+        $user_role = str_replace(' ', '', (string) $user_role);
         
         // Get homepage welcome section settings
         $homepageWelcomeSection = [
@@ -45,7 +49,7 @@ class HomepageController extends Controller
             'image' => GeneralSetting::getValue('homepage_news_image', ''),
         ];
         
-        return Inertia::render('Homepage/' . $user_role, [
+        return Inertia::render('Homepage/' . self::pageFor($user_role), [
             'userRole' => $user_role,
             'homepageWelcomeSection' => $homepageWelcomeSection,
             'homepageNewsSection' => $homepageNewsSection,
@@ -58,6 +62,30 @@ class HomepageController extends Controller
             // Simulador DEV dos pop-ups (nunca em produção) — ver devSimProps().
             'devPopupSim' => $this->devSimProps($sim),
         ]);
+    }
+
+    /** A mesma frase que LoginRequest::authenticate() mostra a quem tem Inactive. */
+    public const INACTIVE_MESSAGE = \App\Http\Middleware\EnsureUserIsActive::MESSAGE;
+
+    /** Página usada quando o papel não tem Homepage/<Papel>.jsx. */
+    public const FALLBACK_PAGE = 'Default';
+
+    /**
+     * LF-100326 — a página inicial é Homepage/<Papel>.jsx. Um papel sem esse
+     * ficheiro (ou um utilizador sem papel) fazia o Vite manifest rebentar:
+     * 500. Agora recebe a página por omissão, sem cartões. Não é o caminho
+     * normal: todos os papéis do RolesSeeder têm página, e o
+     * HomepagePerRoleTest pára quando um deixa de ter.
+     */
+    public static function pageFor(string $role): string
+    {
+        if ($role !== ''
+            && preg_match('/^[A-Za-z]+$/', $role)
+            && file_exists(resource_path("js/Pages/Homepage/{$role}.jsx"))) {
+            return $role;
+        }
+
+        return self::FALLBACK_PAGE;
     }
 
     /**

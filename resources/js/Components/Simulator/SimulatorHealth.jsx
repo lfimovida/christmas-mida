@@ -17,8 +17,9 @@ import { resultsSlotState } from "@/lib/simulatorResultsSlot";
 import MonetaryInput from "../MonetaryInput";
 import { handleToast } from "@/Components/toast";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
+import { validateHealthForm, householdWithoutRow, clearedHousehold } from "@/lib/healthFormRules";
 
-export default function SimulatorHealth({ familyRelationships, isPublic = false }) {
+export default function SimulatorHealth({ familyRelationships, isPublic = false, consultor = null }) {
     const [loading, setLoading] = useState(false);
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
@@ -50,10 +51,31 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
         setNextId((prev) => prev + 1);
     };
 
-    const handleRemove = (idToRemove) => {
-        setHouseholdInputs((prev) =>
-            prev.filter((item) => item.id !== idToRemove)
-        );
+    // LF-1152 — «−» tira a linha do ESTADO e não só do ecrã: antes o
+    // `formData.houseHolders[index]` ficava e seguia no pedido (422 sobre um
+    // cônjuge que o visitante já não via). As linhas são indexadas por
+    // posição (HouseholdInput chama onChange(index, …)), por isso remove-se
+    // por índice nas duas listas — o filtro antigo por `id` nem sequer batia
+    // com o índice que o botão passava depois de um remover+adicionar.
+    const handleRemove = (index) => {
+        setHouseholdInputs((prev) => prev.filter((_, i) => i !== index));
+        setFormData((prev) => ({
+            ...prev,
+            houseHolders: householdWithoutRow(prev.houseHolders, index),
+        }));
+    };
+
+    // LF-1152 — marcar/desmarcar «Adicione o seu agregado familiar». Desmarcar
+    // esvazia `houseHolders`; marcar recomeça com uma linha em branco. (O
+    // Checkbox e a linha que o envolve chamam isto os dois no mesmo clique, por
+    // isso tudo aqui é idempotente para o mesmo `householdSelected`.)
+    const toggleHousehold = () => {
+        if (!householdSelected) {
+            setHouseholdInputs([{ id: 0 }]);
+            setNextId(1);
+        }
+        setFormData((prev) => ({ ...prev, houseHolders: clearedHousehold() }));
+        setHouseholdSelected(!householdSelected);
     };
 
     const [formData, setFormData] = useState({
@@ -90,50 +112,14 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
         });
     };
 
+    // LF-1152 — as regras vivem em @/lib/healthFormRules (com teste JS).
     const validateForm = () => {
-        const newErrors = {
-            policyHolderAge: "",
-            houseHolders: [],
-        };
-        let isValid = true;
-        if (!hasPolicyholder && !householdSelected) {
-            newErrors.generic = "Seleccione uma das opções";
-            isValid = false;
-        }
-
-        // Policyholder validation
-        if (hasPolicyholder) {
-            const age = parseInt(formData.policyHolderAge);
-            if (!formData.policyHolderAge) {
-                newErrors.policyHolderAge = "Indique a idade do tomador";
-                isValid = false;
-            } else if (isNaN(age) || age < 18 || age > 66) {
-                newErrors.policyHolderAge =
-                    "Limite de idade entre os 18 e os 66 anos";
-                isValid = false;
-            }
-        }
-
-        if (householdSelected) {
-            formData.houseHolders.forEach((item, index) => {
-                const entryErrors = {};
-                if (!item.age) {
-                    entryErrors.age = "Introduza a idade";
-                    isValid = false;
-                } else if (parseInt(item.age) < 16 && parseInt(item.relationship, 10) === 2) {
-                    entryErrors.age =
-                        "Idade do cônjuge deve ser igual ou superior a 16 anos";
-                    isValid = false;
-                }
-                if (!item.relationship) {
-                    entryErrors.relationship = "Selecione o grau de parentesco";
-                    isValid = false;
-                }
-
-                newErrors.houseHolders[index] = entryErrors;
-            });
-        }
-
+        const { isValid, errors: newErrors } = validateHealthForm({
+            hasPolicyholder,
+            householdSelected,
+            policyHolderAge: formData.policyHolderAge,
+            houseHolders: formData.houseHolders,
+        });
         setErrors(newErrors);
         return isValid;
     };
@@ -223,29 +209,11 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                             )}
                         </div>
                         <div className="p-2 md:p-4 mt-2 pb-2 text-primary">
-                            <div className="flex items-center cursor-pointer" onClick={() => {
-                                if (!householdSelected) {
-                                    setHouseholdInputs([{ id: 0 }]);
-                                    setNextId(1);
-                                }
-
-                                setHouseholdSelected(
-                                    !householdSelected
-                                );
-                            }}>
+                            <div className="flex items-center cursor-pointer" onClick={toggleHousehold}>
                                 <Checkbox
                                     className="bg-gray-100 p-3 checked:bg-lf-blue flex-shrink-0"
                                     checked={householdSelected}
-                                    onChange={() => {
-                                        if (!householdSelected) {
-                                            setHouseholdInputs([{ id: 0 }]);
-                                            setNextId(1);
-                                        }
-
-                                        setHouseholdSelected(
-                                            !householdSelected
-                                        );
-                                    }}
+                                    onChange={toggleHousehold}
                                 ></Checkbox>
                                 <span className="p-2 md:p-4 flex-1">
                                     Adicione o seu agregado familiar e beneficie
@@ -327,7 +295,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                             : formData;
                                         
                                         const response = await fetchWithCsrfRetry(
-                                            route(routeName),
+                                            route(routeName, consultor ? { consultor: consultor.slug } : {}), // LF-100313
                                             {
                                                 method: "POST",
                                                 headers: {
@@ -400,7 +368,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                         
                                     } catch (error) {
                                         setLoading(false);
-                                        console.error("Simulation error:", error);
+                                        console.error("Simulation error:", error?.message);
                                         handleToast({
                                             type: 'error',
                                             message: 'Erro ao enviar simulação',
@@ -425,7 +393,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                 {resultsSlot === "results" && <SimulatorHealthResult data={resultData} simulationToken={resultData.simulation_token} isPublic={isPublic} onNewSimulation={() => {
                     // Restore original URL for Google Analytics tracking (public simulator only)
                     if (isPublic) {
-                        window.history.pushState({}, '', '/simular/saude');
+                        window.history.pushState({}, '', '/publico/simular/saude');
                     }
                 }} />}
                 </div>

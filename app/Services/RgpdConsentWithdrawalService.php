@@ -102,8 +102,14 @@ class RgpdConsentWithdrawalService
             // Before anonymiseAccountHolders(), which is what it reads to tell
             // a row addressed to the client from one addressed to a bank.
             self::anonymiseEmailLogs($proposal);
+            // Also before anonymiseAccountHolders(): the holders' real phone
+            // numbers are the only link from this proposal to the inbound
+            // WhatsApp messages that never matched a process.
+            self::anonymiseWhatsAppMessages($proposal);
             self::anonymiseAccountHolders($proposal);
             self::purgeDocuments($proposal);
+            self::purgeFines($proposal);
+            self::deleteBankSendDrafts($proposal);
             self::anonymiseProcessNotes($proposal);
             self::anonymiseStatusHistories($proposal);
             self::deleteSimulationMaps($proposal);
@@ -259,11 +265,21 @@ class RgpdConsentWithdrawalService
         }
         AccountHolder::where('funding_proposal_id', $proposal->proposalDetails->id)
             ->each(function ($holder) {
-                $holder->name         = self::PURGED_PLACEHOLDER;
-                $holder->email        = 'removido@removido.local';
-                $holder->phone_number = self::PURGED_PLACEHOLDER;
-                $holder->nif          = null;
-                $holder->birth_date   = null;
+                $holder->name            = self::PURGED_PLACEHOLDER;
+                $holder->email           = 'removido@removido.local';
+                $holder->phone_number    = self::PURGED_PLACEHOLDER;
+                $holder->nif             = null;
+                $holder->birth_date      = null;
+                $holder->whatsapp_opt_in = false;
+                // The evidence goes with the consent it evidences (fase 1).
+                // whatsapp_opt_in_text especially: it is the only column that
+                // would survive the purge still asserting, in words, that a
+                // person now called "Removido" authorised contact by WhatsApp.
+                $holder->whatsapp_opt_in_at = null;
+                $holder->whatsapp_opt_in_by = null;
+                $holder->whatsapp_opt_in_source = null;
+                $holder->whatsapp_opt_in_text = null;
+                $holder->whatsapp_opt_in_ip = null;
                 $holder->save();
             });
     }
@@ -329,6 +345,13 @@ class RgpdConsentWithdrawalService
                 'note'    => self::PURGED_PLACEHOLDER,
                 'subject' => self::PURGED_PLACEHOLDER,
                 'error'   => null,
+                // `attachments` guarda [{path, name, mime}] dos ficheiros que
+                // foram anexados: o `name` é o nome do ficheiro do cliente
+                // ("CC Joana Martins.pdf") e o `path` aponta para bytes que o
+                // purgeBankEmailAttachments() acima já apagou. O que fica é a
+                // linha do histórico — banco, quando, estado —, não a lista dos
+                // papéis do cliente.
+                'attachments' => null,
             ]);
 
         // Nothing may still be queued to go out to a bank from a process whose
@@ -342,6 +365,93 @@ class RgpdConsentWithdrawalService
                 'note'        => self::PURGED_PLACEHOLDER,
                 'subject'     => self::PURGED_PLACEHOLDER,
             ]);
+    }
+
+    /**
+     * FINEs (LF-100183).
+     *
+     * A FINE — Ficha de Informação Normalizada Europeia — is the bank's own
+     * offer document, and it carries the client's NAME, NIF, loan amount, term
+     * and rates. It lives in its own table (`bank_fines`), outside `documents`,
+     * with the PDF on the private disk, so `purgeDocuments()` never saw it: a
+     * withdrawal reported a complete erasure while the file and the row stayed.
+     * `fine_extractions` is the same data a second time — the model's reading
+     * of the PDF (name, NIF, amounts, rates) in `extracted`/`mapped`/
+     * `scenarios`/`raw_response`, plus the uploaded filename — and it exists
+     * even for a FINE the GC only analysed and never submitted.
+     *
+     * The rows are kept, not deleted, following `purgeDocuments()`: `purged_at`
+     * says the FINE existed and was expurged for RGPD reasons, and what stays
+     * (which bank, which rate scenario, when) is a fact about the process, not
+     * about the person — the same line `anonymiseEmailLogs()` draws when it
+     * keeps `bank_name` and drops everything else.
+     */
+    private static function purgeFines(?Proposal $proposal): void
+    {
+        if (!$proposal) {
+            return;
+        }
+
+        // Bytes first, and by directory: every FINE of the process — submitted
+        // or merely analysed — is stored under the same per-process folder, so
+        // one delete covers both tables plus any file whose row is already gone.
+        \App\Http\Controllers\ProcessManagementController::purgeFines($proposal);
+
+        // `whereNull('purged_at')` as in purgeDocuments(): a second withdrawal
+        // must not restamp a row that was already expurged.
+        \App\Models\BankFine::where('proposal_id', $proposal->id)
+            ->whereNull('purged_at')
+            ->update([
+                // O nome do ficheiro é escolhido pelo banco ou pela GC e traz,
+                // quase sempre, o nome do cliente.
+                'original_name' => self::PURGED_PLACEHOLDER,
+                'path'          => null,
+                'size'          => null,
+                'purged_at'     => now(),
+            ]);
+
+        \App\Models\FineExtraction::where('proposal_id', $proposal->id)
+            ->whereNull('purged_at')
+            ->update([
+                'original_filename' => self::PURGED_PLACEHOLDER,
+                'stored_path'       => null,
+                // Tudo o que o modelo leu da FINE: nome, NIF, montante, prazo,
+                // taxas — em três formatos (normalizado, mapeado para o Mapa de
+                // Simulações, por cenário) mais a resposta em bruto.
+                'extracted'         => null,
+                'confidence'        => null,
+                'mapped'            => null,
+                'scenarios'         => null,
+                'raw_response'      => null,
+                // A mensagem de erro de uma extração falhada cita o ficheiro.
+                'error_message'     => null,
+                'purged_at'         => now(),
+            ]);
+    }
+
+    /**
+     * `bank_send_drafts` (LF-100186).
+     *
+     * The draft of the note the Gestora de Crédito is writing to the banks,
+     * saved per process until it is sent or discarded. The text is free-form
+     * and routinely names the client and describes their financial situation.
+     *
+     * Deleted, not anonymised: a draft is something that never happened. It has
+     * no audit value — nothing references its id, and the record of what WAS
+     * sent lives in `proposal_email_logs` and `scheduled_bank_sends`, both of
+     * which this service purges and keeps. Same reasoning as
+     * `deleteMarketingConsents()`.
+     *
+     * The row holds no file paths of its own: `document_ids` points at
+     * `documents` rows, whose bytes `purgeDocuments()` has already deleted.
+     */
+    private static function deleteBankSendDrafts(?Proposal $proposal): void
+    {
+        if (!$proposal) {
+            return;
+        }
+
+        \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->delete();
     }
 
     /**
@@ -466,6 +576,73 @@ class RgpdConsentWithdrawalService
         // Same keep-list as the first pass: these rows are about the process,
         // never about the person.
         self::purgeEmailLogRows($proposal, $clientEmails, self::EMAIL_LOG_KEEP_CONTEXT_KEYS);
+    }
+
+    /**
+     * The WhatsApp channel (LF-152) is the newest place client data lands, and
+     * it lands there in the two worst forms: the client's mobile number on
+     * every row, and — since Phase 2 made the conversation two-way — whatever
+     * the client typed with his own thumbs. Free text on WhatsApp is where a
+     * NIF, an income figure or an IBAN actually shows up, because that is how
+     * people answer "manda-me os teus dados". A withdrawal that walked
+     * `documents` and `proposal_email_logs` but not this table reported a
+     * complete erasure while the whole conversation stayed readable on the
+     * process detail page.
+     *
+     * Follows anonymiseEmailLogs' convention exactly: the row survives, the
+     * personal content does not.
+     *
+     * What is removed: the phone number and the message body, in both
+     * directions — an outbound row quotes the client back at himself just as
+     * readily as an inbound one.
+     *
+     * What stays, on purpose: that a message existed, its direction, its
+     * delivery status, which notification type or template it was, and when.
+     * That is the audit trail of something that really happened — the same
+     * facts anonymiseEmailLogs keeps for the email channel — and none of it is
+     * about the person.
+     *
+     * The `whatsapp_unmatched_messages` holding table is swept too. Its rows
+     * carry no proposal_id (that is what makes them unmatched), so the reach is
+     * by phone number: every held message from a number belonging to one of
+     * this proposal's holders. It is the same client writing from the same
+     * handset before the process could recognise him, and RGPD Art. 17 does not
+     * care that our matcher missed. MUST therefore run while the holders still
+     * have their real numbers.
+     */
+    private static function anonymiseWhatsAppMessages(?Proposal $proposal): void
+    {
+        if (!$proposal) {
+            return;
+        }
+
+        DB::table('whatsapp_messages')
+            ->where('proposal_id', $proposal->id)
+            ->update([
+                'phone'      => self::PURGED_PLACEHOLDER,
+                'body'       => self::PURGED_PLACEHOLDER,
+                'updated_at' => now(),
+            ]);
+
+        // Held messages from any of this proposal's holders' numbers. Compared
+        // in normalised E.164, which is the form the webhook writes.
+        $proposal->loadProposalDetails();
+        $holderPhones = collect($proposal->proposalDetails?->accountHolders ?? [])
+            ->pluck('phone_number')
+            ->map(fn ($p) => \App\Support\PhoneNumber::toE164($p))
+            ->filter()
+            ->unique()
+            ->all();
+
+        if ($holderPhones) {
+            DB::table('whatsapp_unmatched_messages')
+                ->whereIn('phone', $holderPhones)
+                ->update([
+                    'phone'      => self::PURGED_PLACEHOLDER,
+                    'body'       => self::PURGED_PLACEHOLDER,
+                    'updated_at' => now(),
+                ]);
+        }
     }
 
     private static function anonymiseProcessNotes(?Proposal $proposal): void

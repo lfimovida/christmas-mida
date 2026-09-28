@@ -11,6 +11,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -33,10 +34,39 @@ class MidaController extends Controller
         }
     }
 
+    /** Cache partilhada por todos os separadores do token de voz do Azure. */
+    private const SPEECH_TOKEN_CACHE = 'mida.speech.token';
+
+    /**
+     * Margem de segurança, em segundos: nunca entregamos — nem guardamos — um
+     * token com menos vida do que isto. Dá folga para a viagem até ao browser e
+     * para o handshake com o Azure.
+     */
+    private const SPEECH_TOKEN_SAFETY = 120;
+
+    /**
+     * Quanto assumir de validade quando o token não for um JWT legível. O mínimo
+     * plausível, nunca o máximo: se não sabemos quando morre, pedimos outro cedo.
+     */
+    private const SPEECH_TOKEN_ASSUMED_TTL = 300;
+
     /**
      * Mint a short-lived Azure Speech authorization token for the browser.
-     * The subscription key stays server-side; the token is valid for 10 minutes
-     * and is cached for 9 so a chatty user does not hammer the STS endpoint.
+     * The subscription key stays server-side.
+     *
+     * LF-100278 — a validade tem de vir do PRÓPRIO token, e ser dita ao browser.
+     * Isto guardava o token numa cache de 9 minutos fixos «para um utilizador
+     * conversador não martelar o STS», e o browser, do outro lado, assumia
+     * «9 minutos a contar de agora». Só que a cache é PARTILHADA: quem abria a
+     * página quando a entrada já tinha 8 minutos recebia um token com ~2 minutos
+     * de vida real e acreditava nele durante 9. Nesse intervalo cada ligação ao
+     * Azure levava 401 no upgrade do websocket — que o browser reporta como um
+     * fecho 1006 sem razão nenhuma, sem SSML enviado e sem uma linha na consola.
+     * A Mida emudecia durante minutos e voltava sozinha, que é exactamente o que
+     * o cartão descreve: a cura era a renovação dos 9 minutos do lado do cliente.
+     *
+     * Agora a entrada guarda o `exp` do JWT, a cache nunca sobrevive ao token, e
+     * a resposta leva `expires_at` absoluto para o cliente não ter de adivinhar.
      */
     public function speechToken(): JsonResponse
     {
@@ -52,19 +82,28 @@ class MidaController extends Controller
             return response()->json(['message' => 'Voz Azure não configurada neste ambiente.'], 404);
         }
 
-        $token = Cache::remember('mida.speech.token', now()->addMinutes(9), function () use ($key, $region) {
-            $response = Http::withHeaders([
-                'Ocp-Apim-Subscription-Key' => $key,
-                'Content-Length' => '0',
-            ])->timeout(10)->post("https://{$region}.api.cognitive.microsoft.com/sts/v1.0/issueToken");
+        $now = now()->getTimestamp();
+        $entry = Cache::get(self::SPEECH_TOKEN_CACHE);
 
-            if (! $response->successful()) {
-                Log::warning('Mida speech token request failed', ['status' => $response->status(), 'body' => mb_substr($response->body(), 0, 300)]);
-                throw new RuntimeException('Azure Speech token request failed');
+        // A entrada em cache só serve enquanto sobrar mais do que a margem. Um
+        // token guardado não é um token válido — foi essa a confusão do bug.
+        if (! is_array($entry)
+            || ! is_string($entry['token'] ?? null)
+            || ! is_int($entry['expires_at'] ?? null)
+            || $entry['expires_at'] - self::SPEECH_TOKEN_SAFETY <= $now) {
+            $raw = $this->mintSpeechToken($key, $region);
+            $entry = [
+                'token' => $raw,
+                'expires_at' => $this->jwtExpiry($raw) ?? ($now + self::SPEECH_TOKEN_ASSUMED_TTL),
+            ];
+
+            $ttl = $entry['expires_at'] - self::SPEECH_TOKEN_SAFETY - $now;
+            if ($ttl > 0) {
+                Cache::put(self::SPEECH_TOKEN_CACHE, $entry, $ttl);
             }
+        }
 
-            return $response->body();
-        });
+        $token = $entry['token'];
 
         // The voice is a business setting (Definições Gerais), not a deploy-time constant. The
         // setting stores an OPTION id, because two options can be the same Azure voice with
@@ -94,6 +133,16 @@ class MidaController extends Controller
 
         return response()->json([
             'token' => $token,
+            // Absoluto, em segundos unix, e vindo do próprio token: é isto que
+            // impede o browser de confiar num token que o Azure já não aceita.
+            'expires_at' => $entry['expires_at'],
+            // E a MESMA coisa em relativo, porque o absoluto sozinho promoveria
+            // o relógio do browser a terceiro árbitro: um portátil atrasado
+            // calcularia vida positiva num token já recusado — o bug original de
+            // volta, só para esse utilizador e ainda mais difícil de acreditar.
+            // O cliente fica com o MÍNIMO dos dois, por isso nenhum relógio mal
+            // acertado pode ALARGAR a validade; só encurtá-la.
+            'expires_in' => max(0, $entry['expires_at'] - $now),
             'region' => $region,
             'voice' => $voice,
             'style' => $style ?: null,
@@ -102,11 +151,53 @@ class MidaController extends Controller
         ]);
     }
 
+    /** Pede um token novo ao STS do Azure. Lança quando o Azure recusa. */
+    private function mintSpeechToken(string $key, string $region): string
+    {
+        $response = Http::withHeaders([
+            'Ocp-Apim-Subscription-Key' => $key,
+            'Content-Length' => '0',
+        ])->timeout(10)->post("https://{$region}.api.cognitive.microsoft.com/sts/v1.0/issueToken");
+
+        if (! $response->successful()) {
+            Log::warning('Mida speech token request failed', ['status' => $response->status(), 'body' => mb_substr($response->body(), 0, 300)]);
+            throw new RuntimeException('Azure Speech token request failed');
+        }
+
+        return $response->body();
+    }
+
+    /**
+     * O `exp` do JWT que o STS devolve, em segundos unix.
+     *
+     * Lê-se em vez de se assumir «10 minutos»: o prazo é do Azure e pode mudar,
+     * e foi precisamente uma constante nossa sobre um prazo deles que criou o
+     * LF-100278. null quando o corpo não for um JWT que se consiga ler.
+     */
+    private function jwtExpiry(string $jwt): ?int
+    {
+        $parts = explode('.', $jwt);
+        if (count($parts) !== 3) {
+            return null;
+        }
+
+        $b64 = strtr($parts[1], '-_', '+/');
+        $payload = base64_decode($b64.str_repeat('=', (4 - strlen($b64) % 4) % 4), true);
+        if ($payload === false) {
+            return null;
+        }
+
+        $claims = json_decode($payload, true);
+        $exp = is_array($claims) ? ($claims['exp'] ?? null) : null;
+
+        return is_numeric($exp) ? (int) $exp : null;
+    }
+
     public function index(): JsonResponse
     {
         $conversations = MidaConversation::where('user_id', Auth::id())
             ->orderByDesc('updated_at')
-            ->limit(50)
+            ->orderByDesc('id')
             ->get(['id', 'title', 'updated_at']);
 
         return response()->json(['conversations' => $conversations]);
@@ -166,6 +257,7 @@ class MidaController extends Controller
                 'role' => 'assistant',
                 'content' => $assistant->content,
                 'created_at' => $assistant->created_at,
+                'navigation' => $assistant->navigation,
             ],
             'conversation' => $conversation->fresh()->only(['id', 'title']),
         ]);
@@ -218,6 +310,7 @@ class MidaController extends Controller
                     'message_id' => $assistant->id,
                     'content' => (string) $assistant->content,
                     'tokens' => (int) ($assistant->tokens_used ?? 0),
+                    'navigation' => $assistant->navigation,
                 ]);
             } catch (RuntimeException $e) {
                 // Expected, user-facing failures (timeout, provider down). Already
@@ -268,7 +361,11 @@ class MidaController extends Controller
 
     public function destroy(int $id): JsonResponse
     {
-        $this->ownedConversation($id)->delete();
+        $conversation = $this->ownedConversation($id);
+        // As mensagens saem com a conversa (MidaConversation::booted). A
+        // transacção só vale onde a tabela for InnoDB; em MyISAM a ordem
+        // (mensagens primeiro) é o que evita texto órfão.
+        DB::transaction(fn () => $conversation->delete());
 
         return response()->json(['deleted' => true]);
     }

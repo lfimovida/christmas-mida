@@ -25,14 +25,25 @@ class BancoMutuanteSeeder extends Seeder
         ['tipo' => 'TAEG', 'anos' => ''],
     ];
 
-    /** migration short code => [display name, logo path] */
+    /**
+     * migration short code => [display name, logo path]
+     *
+     * UCI and Bankinter have no logo file in public/img/bancos, so they seed
+     * with a null logo and the frontend renders the wordmark fallback (LF-1103).
+     */
     private const BANKS = [
         'CGD' => ['Caixa Geral de Depósitos', '/img/bancos/cgd.png'],
         'BPI' => ['Banco BPI', '/img/bancos/bpi.jpg'],
         'SANTANDER' => ['Santander', '/img/bancos/santander.png'],
-        'UCI' => ['UCI', '/img/bancos/uci.png'],
+        'UCI' => ['UCI', null],
         'CA' => ['Crédito Agrícola', '/img/bancos/credito-agricola.png'],
-        'BANKINTER' => ['Bankinter', '/img/bancos/bankinter.png'],
+        'BANKINTER' => ['Bankinter', null],
+    ];
+
+    /** Logo paths a previous seeder run may have stored but whose files never existed. */
+    private const BROKEN_LOGOS = [
+        '/img/bancos/uci.png',
+        '/img/bancos/bankinter.png',
     ];
 
     public function run(): void
@@ -49,7 +60,10 @@ class BancoMutuanteSeeder extends Seeder
             }
 
             $bank->bank_name = $displayName;
-            if (empty($bank->logo)) {
+            if (in_array($bank->logo, self::BROKEN_LOGOS, true)) {
+                $bank->logo = null; // heal paths seeded before LF-1103 whose files never existed
+            }
+            if (empty($bank->logo) && $logo !== null) {
                 $bank->logo = $logo;
             }
             $bank->save();

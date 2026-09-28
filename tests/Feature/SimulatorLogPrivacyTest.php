@@ -73,7 +73,7 @@ class SimulatorLogPrivacyTest extends TestCase
         return [
             'numberOfInsurances'        => 1,
             'birthDay1Insurance'        => self::BIRTH_DATE,
-            'capital'                   => 100000,
+            'capital'                   => 150000,
             'deadLine'                  => 30,
             'policyHolderName'          => self::HOLDER_NAME,
             'policyHolderNIF'           => self::NIF,
@@ -110,7 +110,7 @@ class SimulatorLogPrivacyTest extends TestCase
         $this->assertStringContainsString('policyHolderNIF', $log, 'Field names are the diagnostic and must still be logged.');
         $this->assertStringContainsString('birthDay1Insurance', $log);
         $this->assertStringContainsString('field_count', $log);
-        $this->assertStringContainsString('100000', $log, 'The allowlisted capital should still be logged by value.');
+        $this->assertStringContainsString('150000', $log, 'The allowlisted capital should still be logged by value.');
     }
 
     public function test_public_health_simulation_does_not_write_the_health_questionnaire_to_the_log(): void

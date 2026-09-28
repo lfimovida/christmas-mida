@@ -377,11 +377,11 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
     <View key={index} style={styles.tableRow}>
       <View style={styles.tableCol1}>
         <Text style={styles.tableRowText}>{commission.policy_number}</Text>
-        {commission.policy_creator && commission.policy_creator.name && (
+        {commission?.policy_creator?.name ? (
           <Text style={[styles.tableRowText, { fontSize: 10, color: '#AAA', marginTop: 2 }]}>
             Gerado por: {commission.policy_creator.name}
           </Text>
-        )}
+        ) : null}
       </View>
       <Text style={[styles.tableRowText, styles.tableCol2]}>{formatDatePt(commission.start_date, 'dd/MM/yyyy')}</Text>
       <Text style={[styles.tableRowText, styles.tableCol3]}>{commission.insurance_type}</Text>
@@ -699,11 +699,11 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             <View key={index} style={styles.tableRow}>
               <View style={styles.tableCol1}>
                 <Text style={styles.tableRowText}>{commission.policy_number}</Text>
-                {commission.policy_creator && commission.policy_creator.name && (
+                {commission?.policy_creator?.name ? (
                   <Text style={[styles.tableRowText, { fontSize: 10, color: '#AAA', marginTop: 2 }]}>
                     Gerado por: {commission.policy_creator.name}
                   </Text>
-                )}
+                ) : null}
                 {commission.months_paid > 1 && (
                   <Text style={[styles.tableRowText, { fontSize: 9, color: '#E67E22', marginTop: 2 }]}>
                     Recuperação de {commission.months_paid} meses (reativação)
@@ -1195,7 +1195,7 @@ const ComissionPdfGenerator = ({ groupData, commissions, fundings = [], fundingT
         description: 'O PDF foi gerado e aberto em uma nova aba.'
       });
     } catch (error) {
-      console.error('Erro ao gerar o PDF:', error);
+      console.error('Erro ao gerar o PDF:', error?.message, error?.response?.status);
       handleToast({
         message: 'Erro ao gerar o PDF',
         type: 'error',
@@ -1226,7 +1226,7 @@ const ComissionPdfGenerator = ({ groupData, commissions, fundings = [], fundingT
         description: 'O PDF foi baixado para o seu dispositivo.'
       });
     } catch (error) {
-      console.error('Erro ao baixar o PDF:', error);
+      console.error('Erro ao baixar o PDF:', error?.message, error?.response?.status);
       handleToast({
         message: 'Erro ao baixar o PDF',
         type: 'error',

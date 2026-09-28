@@ -16,8 +16,10 @@ import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal"
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
+import MessageTextarea, { MessagePreview } from "@/Components/ProcessManagement/MessageTextarea";
 import AssignmentCard from "@/Components/AssignmentCard";
 import { FINANCING_TYPES, financingTypeLabel } from "@/lib/financingTypes";
+import { holdersIntegrityBanner, holderDocsStatusLine, DOCS_LINE_PENDING } from "@/lib/processHolderIntegrity";
 import axios from "axios";
 import {
     SIM_DEFAULT_BANKS,
@@ -66,11 +68,13 @@ import {
 } from '@/lib/simulationMap';
 import { fineBankOptions, fineGroupTargets, fineNewScenario } from '@/lib/fineReview';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
+// LF-1374 — a navegação da área de crédito leva consigo o estreitamento do URL atual.
+import { creditRoute } from "@/lib/creditListScope";
 
 // RGPD per-holder status pill shown next to each holder card.
 // Data-driven: the consent prop is null when no record exists yet (legacy case
 // for a 2nd holder of an old proposal — we never backfill those).
-function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof }) {
+function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof, delivery = null }) {
     if (!consent || consent.status === 'missing') {
         return (
             <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-100 text-gray-600 text-xs sm:text-sm">
@@ -161,14 +165,24 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof }) {
                 )}
             </div>
             {onResend && (
-                <button
-                    type="button"
-                    onClick={onResend}
-                    disabled={resending}
-                    className="px-3 py-1 rounded-md bg-primary text-white text-xs font-semibold hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
-                >
-                    {resending ? 'A enviar…' : (isSuperseded || isEmailInvalid ? 'Enviar novo pedido' : 'Reenviar pedido')}
-                </button>
+                <div className="flex flex-col items-start sm:items-end gap-0.5">
+                    <button
+                        type="button"
+                        onClick={onResend}
+                        disabled={resending}
+                        className="px-3 py-1 rounded-md bg-primary text-white text-xs font-semibold hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
+                    >
+                        {resending ? 'A enviar…' : (isSuperseded || isEmailInvalid ? 'Enviar novo pedido' : 'Reenviar pedido')}
+                    </button>
+                    {/* Uma linha, não um modal: reenviar é barato e reversível, e
+                        um diálogo numa ação de rotina é atrito que se aprende a
+                        despachar sem ler. */}
+                    {deliveryNote(delivery, true) && (
+                        <span className="text-[11px] font-normal opacity-80 whitespace-nowrap">
+                            {deliveryNote(delivery, true)}
+                        </span>
+                    )}
+                </div>
             )}
         </div>
     );
@@ -925,11 +939,12 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
 
 // Parceiro(a) de Negócio Card (LF-242 / decisão de 13/08)
 // The partner is a reusable CONTACT (memória de contactos, como os bancos) —
-// not a platform user. When none is associated the card renders "Sem parceiro
-// associado". The credit team (permissions.canAssignPartner) can pick an
-// existing contact from the memory OR add a new one inline (nome/email/
-// telefone); everyone else sees the current partner read-only. The channel note
-// composer can then direct a note (email) to this partner.
+// not a platform user. When none is associated the card shows a quiet empty
+// state (LF-100111) and only renders at all for users who can assign one. The
+// credit team (permissions.canAssignPartner) can pick an existing contact from
+// the memory OR add a new one inline (nome/email/telefone); everyone else sees
+// the current partner read-only. The channel note composer can then direct a
+// note (email) to this partner.
 function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], proposalId }) {
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
@@ -1070,22 +1085,25 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
                     </div>
                 </div>
             ) : (
-                <div className="flex items-start gap-3">
-                    <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
-                        <PersonIcon className="w-6 h-6 text-black" />
+                partner ? (
+                    <div className="flex items-start gap-3">
+                        <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
+                            <PersonIcon className="w-6 h-6 text-black" />
+                        </div>
+                        <div className="flex flex-col gap-1 min-w-0">
+                            <p className="text-black font-medium text-sm sm:text-base break-words">{partner.name}</p>
+                            <p className="text-gray-600 text-xs sm:text-sm">{partner.phone}</p>
+                            <p className="text-gray-600 text-xs sm:text-sm break-words">{partner.email}</p>
+                        </div>
                     </div>
-                    <div className="flex flex-col gap-1 min-w-0">
-                        {partner ? (
-                            <>
-                                <p className="text-black font-medium text-sm sm:text-base break-words">{partner.name}</p>
-                                <p className="text-gray-600 text-xs sm:text-sm">{partner.phone}</p>
-                                <p className="text-gray-600 text-xs sm:text-sm break-words">{partner.email}</p>
-                            </>
-                        ) : (
-                            <p className="text-black font-medium text-sm sm:text-base">Sem parceiro associado</p>
-                        )}
-                    </div>
-                </div>
+                ) : (
+                    // LF-100111: no partner associated. The card only reaches this
+                    // branch for users who CAN assign one (the render guard hides it
+                    // entirely otherwise), so instead of a fake contact shell with an
+                    // empty avatar we show a quiet empty state; the "Associar" action
+                    // lives in the header.
+                    <p className="text-gray-400 text-sm italic">Ainda sem Parceiro de Negócio associado.</p>
+                )
             )}
         </div>
     );
@@ -1484,7 +1502,99 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
 // shown only after the client has submitted (gated by the caller).
 
 // Holder Card Component
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, addedAt = null, addedBy = null, onRemove = null, removing = false }) {
+/**
+ * Quem registou o consentimento de WhatsApp, em palavras.
+ *
+ * Vem da ORIGEM e não do `_by`, porque o `_by` é null sempre que foi o próprio
+ * cliente a autorizar (as rotas públicas não têm utilizador autenticado) — e
+ * «Registado a {data}» sem autor lê-se como «registado por ninguém».
+ *
+ * Fora do componente de propósito: uma função declarada no corpo remontava a
+ * subárvore a cada tecla.
+ */
+function whatsappConsentActor(source, byName) {
+    switch (source) {
+        case 'staff':
+            return byName ? `por ${byName}` : 'pela equipa';
+        case 'rgpd_page':
+            return 'pelo próprio cliente, na página de consentimento RGPD';
+        default:
+            // Linhas anteriores à coluna de origem: o _by ainda diz o nome.
+            return byName ? `por ${byName}` : '';
+    }
+}
+
+/**
+ * A autorização que se está prestes a retirar, em uma frase.
+ *
+ * Reaproveita o mesmo texto que o cartão já mostra por baixo da caixa: quem
+ * confirma tem de reconhecer a linha que estava a ler, não uma reescrita dela.
+ */
+function whatsappConsentOrigin(source, byName, at) {
+    if (!at) {
+        return 'Esta autorização foi registada antes de passarmos a guardar a data — não há registo de quando nem por quem foi dada.';
+    }
+    return `Esta autorização foi dada a ${at} ${whatsappConsentActor(source, byName)}`.trim().replace(/\s+$/, '') + '.';
+}
+
+/** O consentimento partiu do cliente (e não de quem o registou por ele). */
+function isClientGivenWhatsAppConsent(source) {
+    return source === 'rgpd_page';
+}
+
+/**
+ * Por onde vai sair um reenvio, em palavras, por baixo do botão que o dispara.
+ *
+ * Os botões de "Reenviar" disparam email E WhatsApp, e se o WhatsApp sai depende
+ * de cinco portas (flag do ambiente, canal do tipo nas definições, consentimento
+ * do titular, número utilizável, credenciais Meta) — ou seja, o MESMO botão faz
+ * coisas diferentes em processos diferentes e nada no ecrã os distinguia.
+ *
+ * A resposta vem inteira do servidor (WhatsAppService::deliveryPreviewFor) e aqui
+ * só se escolhe a frase: recalcular as portas em JS era garantir que a etiqueta
+ * passa a mentir assim que uma delas mudar.
+ *
+ * O motivo só aparece quando há alguma coisa a fazer com ele. "O canal está
+ * desligado nas definições" ou "faltam credenciais Meta" são verdade e não são
+ * problema de quem carrega no botão — apareceriam em todos os processos e
+ * ensinariam a não ler a linha.
+ */
+/**
+ * O resultado de um reenvio, tal como o servidor o descreve.
+ *
+ * Um envio pode correr PARCIALMENTE bem — o email falha e o WhatsApp chega — e
+ * isso não é nem sucesso nem erro. Dizer-lhe "falhou" era o que levava a gestora
+ * a carregar outra vez e o cliente a receber um segundo WhatsApp.
+ *
+ * O aviso tem precedência sobre o sucesso: quando ambos vierem, é o aviso que
+ * traz a parte que ainda é preciso resolver.
+ */
+function resendToast(page, fallback) {
+    const warning = page?.props?.flash?.warning;
+    if (warning) return { message: warning, type: 'warning' };
+    return { message: page?.props?.flash?.success || fallback, type: 'success' };
+}
+
+// `forRgpd`: o pedido de RGPD vai a quem ainda não assinou, e a página de
+// assinatura é o primeiro sítio onde o cliente pode autorizar o WhatsApp (o
+// formulário público cria uma lead, não um titular). "Não autorizou" diria que
+// recusou algo que nunca lhe foi perguntado.
+function deliveryNote(delivery, forRgpd = false) {
+    if (!delivery) return null;
+    if (delivery.whatsapp) return 'Vai por email e WhatsApp';
+    switch (delivery.reason) {
+        case 'no_opt_in':
+            return forRgpd
+                ? 'Vai só por email — o cliente só pode autorizar o WhatsApp ao assinar o RGPD'
+                : 'Vai só por email — o cliente não autorizou o WhatsApp ao assinar o RGPD';
+        case 'no_usable_phone':
+            return 'Vai só por email — o número não é utilizável pelo WhatsApp';
+        default:
+            return 'Vai só por email';
+    }
+}
+
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, firstHolderOptIn = false, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, fundingProposal = null, addedAt = null, addedBy = null, onRemove = null, removing = false }) {
     const [isEditing, setIsEditing] = useState(false);
     // Uma caixa por titular: a chave leva o id para as duas se lembrarem em
     // separado (LF-1086).
@@ -1493,6 +1603,13 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
     const [nameValue, setNameValue] = useState(holderName);
     const [emailValue, setEmailValue] = useState(email);
     const [phoneValue, setPhoneValue] = useState(phone);
+    const [whatsappOptInValue, setWhatsappOptInValue] = useState(!!whatsappOptIn);
+    const [withdrawConsentOpen, setWithdrawConsentOpen] = useState(false);
+    const [phoneChangeConfirmOpen, setPhoneChangeConfirmOpen] = useState(false);
+
+    // Só 'pending': em 'missing' não há pedido de RGPD nenhum, logo não há
+    // lembretes a perder, e prometer que os há seria o mesmo erro outra vez.
+    const rgpdAwaitingSignature = rgpdConsent?.status === 'pending';
     const [birthDateValue, setBirthDateValue] = useState(birthDate || '');
     const [isSaving, setIsSaving] = useState(false);
 
@@ -1508,28 +1625,68 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
     // Resumo do estado dos documentos pedidos (para a barra no card).
     const docsMissing = (requiredDocuments || []).filter((d) => !d.satisfied).length;
     const docsTotal = (requiredDocuments || []).length;
+    // LF-100332: sem ficha de financiamento a linha verde não se desenha.
+    const docsLine = holderDocsStatusLine({ fundingProposal, docsSubmitted, docsMissing });
 
     const handleResendDocsRequest = () => {
         if (!proposalId) return;
         setResendingDocs(true);
         router.post(route('process.docs-request.resend', { proposalId }), {}, {
             preserveScroll: true,
-            onSuccess: () => handleToast({ message: 'Pedido de documentos reenviado ao cliente', type: 'success' }),
+            // resendToast surfaces the flash warning the server sets when the
+            // email failed but the WhatsApp went out (LF-152).
+            onSuccess: (page) => handleToast(resendToast(page, 'Pedido de documentos reenviado ao cliente')),
             // LF-1133: o servidor diz PORQUÊ (endereço inválido, relay…).
             onError: (errors) => handleToast({ message: 'Não foi possível reenviar o pedido', description: errors?.docs_resend, type: 'error' }),
             onFinish: () => setResendingDocs(false),
         });
     };
 
-    // Update name, email, phone, birth date when props change
+    // Update name, email, phone, birth date and the WhatsApp opt-in when props
+    // change.
+    //
+    // The opt-in was missing from this list, and it is the one field here that
+    // records a CONSENT: the card kept showing the local value while the server
+    // had another, so after a rejected save (or an edit by someone else) the box
+    // read "authorised" on a holder whose consent had been withdrawn — with the
+    // name two lines above already refreshed from the same props.
     useEffect(() => {
         setNameValue(holderName);
         setEmailValue(email);
         setPhoneValue(phone);
+        setWhatsappOptInValue(!!whatsappOptIn);
         setBirthDateValue(birthDate || '');
-    }, [holderName, email, phone, birthDate]);
+        // Um refresh de props por baixo de um diálogo aberto deixaria-o a
+        // descrever um consentimento que já não é o que está no ecrã.
+        setWithdrawConsentOpen(false);
+        setPhoneChangeConfirmOpen(false);
+    }, [holderName, email, phone, whatsappOptIn, birthDate]);
 
-    const handleSave = async () => {
+    // A new number on a 1st titular who authorised WhatsApp: the consent
+    // follows the titular, not the number, so every message from the next one
+    // on goes to the new handset. The client authorised "o número indicado
+    // acima" — the OLD one — and a mistyped digit would send process data to a
+    // stranger with nobody the wiser. So the save asks first.
+    //
+    // Guarded on the PROP, like the withdrawal dialog: a consent ticked inside
+    // this same edit has not reached the server yet and is being given for the
+    // number now on screen. Compared as digits without the country code, so
+    // re-typing "912 345 678" as "+351912345678" is not mistaken for a change.
+    const whatsappPhoneKey = (value) => (value || '').replace(/\D+/g, '').replace(/^00/, '').replace(/^351(?=\d{9}$)/, '');
+    const phoneChangeNeedsConfirm = holderNumber === 1
+        && !!whatsappOptIn
+        && whatsappOptInValue
+        && whatsappPhoneKey(phoneValue) !== whatsappPhoneKey(phone);
+
+    const handleSave = () => {
+        if (phoneChangeNeedsConfirm) {
+            setPhoneChangeConfirmOpen(true);
+            return;
+        }
+        saveHolder();
+    };
+
+    const saveHolder = async () => {
         if (!holderId || !proposalId) return;
 
         setIsSaving(true);
@@ -1538,6 +1695,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 name: nameValue,
                 email: emailValue,
                 phone: phoneValue,
+                whatsapp_opt_in: whatsappOptInValue,
                 birth_date: birthDateValue || null
             }, {
                 preserveScroll: true,
@@ -1719,6 +1877,85 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                         />
                     </div>
                 </div>
+
+                {/* WhatsApp opt-in (RGPD) — LF-152. Nothing is sent via WhatsApp
+                    unless this is checked (and the integration is active).
+                    A prova de quando e por quem fica por baixo: é um
+                    consentimento, e o Art. 7.º pede que se possa demonstrar.
+
+                    Só no 1.º titular. O canal escreve ao 1.º titular e a mais
+                    ninguém: de todas as mensagens ao cliente, a única dirigida
+                    a cada titular é o pedido de RGPD, e esse sai por email,
+                    antes de existir consentimento nenhum. Uma caixa aqui no 2.º
+                    titular recolhia uma autorização que nunca seria usada — e,
+                    pior, dizia a quem lê a página que aquele titular é
+                    contactável por WhatsApp. */}
+                {holderNumber !== 1 ? (
+                    /* A nota diz a REGRA e o ESTADO, e a regra sozinha mentia:
+                       "é a ele que o canal escreve" deixa de ser verdade no
+                       instante em que o 1.º titular retira a autorização, e a
+                       caixa dele — que fica ali por cima, desmarcada — passava a
+                       contradizer este texto. Quem lê o processo acreditaria que
+                       há mensagens a sair para alguém. */
+                    <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-600">
+                        {firstHolderOptIn ? (
+                            <>
+                                O contacto por WhatsApp é acordado com o <span className="font-bold">1.º titular</span>,
+                                que é quem o canal contacta. O pedido de documentos é único e cobre os dois titulares;
+                                este titular recebe tudo por email.
+                            </>
+                        ) : (
+                            <>
+                                <span className="font-bold">Este processo não usa WhatsApp</span> — o 1.º titular não
+                                autorizou o contacto por essa via. O WhatsApp, quando existe, é acordado só com ele;
+                                este titular recebe sempre tudo por email.
+                            </>
+                        )}
+                    </div>
+                ) : (
+                <div>
+                    <label className={`flex items-center gap-2 text-sm ${isEditing ? 'text-gray-700 cursor-pointer' : 'text-gray-500'}`}>
+                        <input
+                            type="checkbox"
+                            checked={whatsappOptInValue}
+                            onChange={(e) => {
+                                // Desmarcar apaga o consentimento E a prova dele, de
+                                // forma irreversível — por isso pede confirmação.
+                                //
+                                // A guarda é a PROP, não o valor local: uma caixa
+                                // marcada e desmarcada dentro da mesma edição nunca
+                                // chegou ao servidor, não há prova nenhuma a apagar, e
+                                // avisar aí seria ruído que ensina a carregar em
+                                // "Retirar" sem ler.
+                                if (!e.target.checked && whatsappOptIn) {
+                                    setWithdrawConsentOpen(true);
+                                    return;
+                                }
+                                setWhatsappOptInValue(e.target.checked);
+                            }}
+                            disabled={!isEditing}
+                            className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary disabled:opacity-60"
+                        />
+                        <span>O cliente autorizou o contacto via WhatsApp (RGPD)</span>
+                    </label>
+                    {whatsappOptIn && (
+                        <p className="mt-1 ml-6 text-xs text-gray-500">
+                            {whatsappOptInAt
+                                ? `Registado a ${whatsappOptInAt} ${whatsappConsentActor(whatsappOptInSource, whatsappOptInBy)}`.trim()
+                                : 'Registado antes de passarmos a guardar a data — sem registo de quando nem por quem'}
+                        </p>
+                    )}
+                    {/* Autorizou, mas o canal não conseguiria escrever-lhe. Sem
+                        este aviso é indistinguível de um titular contactável, e
+                        o WhatsApp limita-se a não sair. */}
+                    {whatsappOptIn && !whatsappPhoneUsable && (
+                        <p className="mt-1 ml-6 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-800">
+                            Autorizou o contacto por WhatsApp, mas o número não é utilizável pelo canal.
+                            Corrige o contacto acima para o WhatsApp poder sair.
+                        </p>
+                    )}
+                </div>
+                )}
             </div>
 
             {/* RGPD — estado do consentimento (dentro do card). */}
@@ -1730,6 +1967,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                         onResend={onRgpdResend}
                         resending={rgpdResending}
                         onShowProof={onShowRgpdProof}
+                        delivery={rgpdResendDelivery}
                     />
                 </div>
             )}
@@ -1738,10 +1976,10 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 It carries the whole story so nothing is duplicated elsewhere: waiting
                 on the client, returned to the client, or missing pieces to validate.
                 Validation itself happens in the panel further down. */}
-            {canViewDocuments && docsRequestHasToken && (
+            {canViewDocuments && docsRequestHasToken && docsLine !== null && (
                 <div className="mb-2">
                     <label className="block text-sm font-bold text-gray-700 mb-2">Documentos</label>
-                    {docsMissing > 0 || !docsSubmitted ? (
+                    {docsLine === DOCS_LINE_PENDING ? (
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 rounded-lg bg-amber-50 text-amber-800 text-sm">
                             <span className="flex items-center gap-2">
                                 <span>{docsReturnedAt ? '↩️' : '⚠️'}</span>
@@ -1770,14 +2008,21 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                                 link plus what has to be corrected — so there the resend
                                 lives in the panel below instead. */}
                             {onRgpdResend !== undefined && holderNumber === 1 && !docsReturnedAt && (
-                                <button
-                                    type="button"
-                                    onClick={handleResendDocsRequest}
-                                    disabled={resendingDocs}
-                                    className="px-4 py-1.5 rounded-full bg-accent text-white text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
-                                >
-                                    {resendingDocs ? 'A reenviar…' : 'Reenviar Pedido'}
-                                </button>
+                                <div className="flex flex-col items-start sm:items-end gap-0.5">
+                                    <button
+                                        type="button"
+                                        onClick={handleResendDocsRequest}
+                                        disabled={resendingDocs}
+                                        className="px-4 py-1.5 rounded-full bg-accent text-white text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
+                                    >
+                                        {resendingDocs ? 'A reenviar…' : 'Reenviar Pedido'}
+                                    </button>
+                                    {deliveryNote(docsResendDelivery) && (
+                                        <span className="text-[11px] text-gray-500 whitespace-nowrap">
+                                            {deliveryNote(docsResendDelivery)}
+                                        </span>
+                                    )}
+                                </div>
                             )}
                         </div>
                     ) : (
@@ -1791,6 +2036,166 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
 
 
             </>)}
+
+            {/* Retirar o consentimento de WhatsApp — LF-152.
+                Desmarcar a caixa não é um campo a mais: o servidor limpa com ele
+                a data, a origem, o IP e o texto aceite, e é essa a prova que o
+                Art. 7.º do RGPD nos obriga a poder demonstrar. Nada disto se
+                recupera, e a linha que a mostrava desaparece no mesmo instante —
+                sem aviso, dois cliques distraídos apagam-na sem deixar rasto.
+
+                Âmbar e não vermelho: retirar um consentimento é uma ação legítima
+                e frequente (o cliente pediu para deixarmos de escrever). O que se
+                pede é consciência, não medo — e é o mesmo âmbar do aviso do número
+                não utilizável, duas linhas acima. */}
+            {/* Mudar o número de um 1.º titular com WhatsApp autorizado — a
+                autorização acompanha o titular, por isso tudo passa a sair para
+                o número novo. Âmbar pela mesma razão do diálogo de baixo: é uma
+                ação legítima (o cliente mudou de número), só pede atenção. */}
+            {phoneChangeConfirmOpen && (
+                <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+                    <div className="bg-white rounded-xl p-6 sm:p-8 max-w-lg w-full shadow-xl">
+                        <h3 className="text-lg font-bold text-gray-900 mb-2">
+                            Mudar o número do WhatsApp?
+                        </h3>
+
+                        <p className="text-sm text-gray-600 mb-3">
+                            {holderName || 'Este titular'} autorizou o contacto por WhatsApp no número
+                            {' '}<strong>{phone || '—'}</strong>. Ao guardar, as mensagens de WhatsApp deste
+                            processo passam a ser enviadas para <strong>{phoneValue || '—'}</strong>.
+                        </p>
+
+                        <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 mb-3">
+                            <ul className="list-disc pl-4 space-y-1.5 text-sm text-amber-900">
+                                <li>
+                                    Confirma que o número está certo e que é do cliente — as mensagens levam
+                                    dados do processo.
+                                </li>
+                                <li>
+                                    Se já houver uma conversa em curso, deixa de ser possível responder-lhe
+                                    por aqui até o cliente escrever a partir do número novo.
+                                </li>
+                                <li>
+                                    Se o cliente não autorizou este número, desmarca a autorização de WhatsApp
+                                    antes de guardar.
+                                </li>
+                            </ul>
+                        </div>
+
+                        <div className="flex justify-end gap-2 mt-4">
+                            <button
+                                type="button"
+                                autoFocus
+                                onClick={() => setPhoneChangeConfirmOpen(false)}
+                                className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50"
+                            >
+                                Rever o número
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setPhoneChangeConfirmOpen(false);
+                                    saveHolder();
+                                }}
+                                className="px-4 py-2 rounded-md bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700"
+                            >
+                                Confirmar e guardar
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {withdrawConsentOpen && (
+                <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+                    <div className="bg-white rounded-xl p-6 sm:p-8 max-w-lg w-full shadow-xl">
+                        <h3 className="text-lg font-bold text-gray-900 mb-2">
+                            Retirar a autorização de WhatsApp?
+                        </h3>
+
+                        <p className="text-sm text-gray-600 mb-3">
+                            {whatsappConsentOrigin(whatsappOptInSource, whatsappOptInBy, whatsappOptInAt)}
+                        </p>
+
+                        {/* Dois eixos independentes, e o pior caso é os dois ao
+                            mesmo tempo: QUEM deu a autorização (o que se perde
+                            agora) e o estado do RGPD (o que deixa de acontecer a
+                            seguir). Um painel só, com os pontos que se aplicam —
+                            duas caixas âmbar empilhadas leem-se como uma mancha e
+                            perde-se justamente o que as distingue. */}
+                        {(isClientGivenWhatsAppConsent(whatsappOptInSource) || rgpdAwaitingSignature) && (
+                            <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 mb-3">
+                                <p className="text-sm font-bold text-amber-900 mb-1">Antes de retirar</p>
+                                <ul className="list-disc pl-4 space-y-1.5 text-sm text-amber-900">
+                                    {isClientGivenWhatsAppConsent(whatsappOptInSource) && (
+                                        <li>
+                                            Foi o <strong>próprio cliente</strong> que a deu. Se for retirada por
+                                            engano, a equipa pode voltar a marcar a caixa, mas isso fica registado
+                                            como uma autorização dada pela equipa — a prova de que partiu do
+                                            cliente não se recupera.
+                                        </li>
+                                    )}
+                                    {/* O caso de maior risco: o WhatsApp é um dos dois
+                                        canais por onde o pedido de assinatura vai
+                                        insistindo (SendCreditProcessReminders). Cortá-lo
+                                        agora deixa a assinatura dependente só do email —
+                                        e o titular para quem o WhatsApp mais vale é
+                                        precisamente aquele cujo email não chega. */}
+                                    {rgpdAwaitingSignature && (
+                                        <li>
+                                            O <strong>RGPD deste titular ainda está por assinar</strong>. O pedido
+                                            de assinatura e os lembretes seguem hoje por email <em>e</em> por
+                                            WhatsApp; sem esta autorização passam a sair só por email. Se o RGPD
+                                            é para avançar, convém deixar assinar primeiro e retirar a
+                                            autorização depois.
+                                        </li>
+                                    )}
+                                </ul>
+                            </div>
+                        )}
+
+                        {/* Âmbito: o TITULAR, não o processo. O gate do canal é
+                            lido por titular (WhatsAppService::sendToHolder) e a
+                            resposta é decidida pelo titular da última mensagem
+                            recebida (replyStateFor) — num processo com dois
+                            titulares, retirar a autorização de um não cala o
+                            outro, e prometer que cala é uma garantia que o
+                            código não dá. */}
+                        <p className="text-sm text-gray-600 mb-4">
+                            Ao guardar o titular, apaga-se também tudo o que comprova o consentimento — a
+                            data, a origem, o texto que foi aceite e o IP — que o RGPD nos obriga a poder
+                            demonstrar. É <strong>irreversível</strong>. A partir daí,
+                            {' '}<strong>{holderName || 'este titular'}</strong> deixa de receber mensagens
+                            por WhatsApp, e se a conversa do processo for com ele deixa de ser possível
+                            responder-lhe.
+                        </p>
+
+                        {/* "Manter" em vez de "Cancelar": aqui há duas ações a
+                            decorrer (a caixa e a edição do titular) e "Cancelar"
+                            não diria qual das duas se estava a anular. */}
+                        <div className="flex justify-end gap-2 mt-4">
+                            <button
+                                type="button"
+                                autoFocus
+                                onClick={() => setWithdrawConsentOpen(false)}
+                                className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50"
+                            >
+                                Manter a autorização
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setWhatsappOptInValue(false);
+                                    setWithdrawConsentOpen(false);
+                                }}
+                                className="px-4 py-2 rounded-md bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700"
+                            >
+                                Retirar autorização
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
@@ -1944,7 +2349,7 @@ function AddSecondHolderCard({ proposalId, currentStage, firstHolderName }) {
 }
 
 // Process Notes Card Component (Comment List)
-function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false, hasPartner = false }) {
+function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false, hasPartner = false, whatsappMeta = null }) {
     const [notes, setNotes] = useState(initialNotes || []);
     const [newNote, setNewNote] = useState("");
     const [isSaving, setIsSaving] = useState(false);
@@ -1952,7 +2357,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     // Atribuição da nota + canais de entrega do alerta.
     const [assign, setAssign] = useState({ consultor: false, cliente: false, parceiro: false });
     const [assignOpen, setAssignOpen] = useState(true);
-    const [channels, setChannels] = useState({ email: false, site: false });
+    const [channels, setChannels] = useState({ email: false, site: false, whatsapp: false });
     const [channelsOpen, setChannelsOpen] = useState(true);
 
     // O "outro" interlocutor interno depende de quem escreve a nota: se o autor
@@ -1980,6 +2385,33 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
         }
     }, [siteDisabled]);
 
+    // O WhatsApp só chega ao CLIENTE — não há canal para o consultor nem para o
+    // Parceiro(a) de Negócio — e só dentro da janela de 24 horas que a Meta abre
+    // depois de uma mensagem do cliente. O servidor é o portão (replyStateFor);
+    // isto é a mesma verdade mostrada antes de a pessoa escrever, para não
+    // escrever uma mensagem que não vai sair.
+    const whatsappDisabled = !assign.cliente || whatsappMeta?.reply_state !== 'ok';
+    useEffect(() => {
+        if (whatsappDisabled) {
+            setChannels((c) => (c.whatsapp ? { ...c, whatsapp: false } : c));
+        }
+    }, [whatsappDisabled]);
+
+    // Porque é que o WhatsApp está cinzento. A falta de "Cliente" é nossa e
+    // explica-se aqui; tudo o resto é o estado que o servidor calcula e que o
+    // painel da conversa já explica por palavras — reaproveitadas, para as duas
+    // partes do ecrã não dizerem o mesmo de maneiras diferentes.
+    const whatsappChannelHint = !assign.cliente
+        ? 'O WhatsApp só chega ao cliente — atribui a nota ao Cliente para ativares esta via.'
+        : (whatsappReplyHint(whatsappMeta) || 'O canal de WhatsApp não está disponível neste momento.');
+
+    // "Todos" só pode marcar o que está disponível.
+    const availableChannels = [
+        'email',
+        ...(siteDisabled ? [] : ['site']),
+        ...(whatsappDisabled ? [] : ['whatsapp']),
+    ];
+
     // Sem Parceiro de Negócio associado ao processo não há para quem enviar —
     // a opção fica desativada e desmarcada.
     useEffect(() => {
@@ -1991,7 +2423,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     const resetForm = () => {
         setNewNote("");
         setAssign({ consultor: false, cliente: false, parceiro: false });
-        setChannels({ email: false, site: false });
+        setChannels({ email: false, site: false, whatsapp: false });
     };
 
     const assignedTo = () => {
@@ -2062,7 +2494,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
         return `${day}/${month}/${year} às ${hours}h${minutes}`;
     };
 
-    const CHANNEL_LABELS = { email: "Email", site: "Site" };
+    const CHANNEL_LABELS = { email: "Email", site: "Site", whatsapp: "WhatsApp" };
     const channelsSummary = (list) => (list && list.length ? list.map((c) => CHANNEL_LABELS[c] || c).join(", ") : null);
     // O slot "consultor" representa o interlocutor interno (#159 chat): se o
     // autor da nota é o Consultor (role_code "CO"), esse interlocutor é a
@@ -2096,7 +2528,9 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
             {!collapsed && (
                 <>
                     {/* Lista de notas */}
-                    <div className="space-y-4 max-h-[400px] overflow-y-auto">
+                    {/* Mais alto em desktop (LF-100174): as notas ao cliente são
+                        parágrafos, não uma linha, e 400px mostravam duas. */}
+                    <div className="space-y-4 max-h-[400px] lg:max-h-[640px] overflow-y-auto">
                         {notes.length === 0 ? (
                             <p className="text-gray-500 text-sm py-4">Ainda não há notas. Adiciona a primeira abaixo.</p>
                         ) : (
@@ -2107,7 +2541,10 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                         <div className="bg-accent text-black text-xs font-black w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0">
                                             {note.user.role_code || (note.user.name?.[0] || "?").toUpperCase()}
                                         </div>
-                                        <div className="flex-1 bg-gray-100 rounded-full px-4 py-2.5 text-sm text-gray-700 min-w-0">
+                                        {/* rounded-2xl e não rounded-full (LF-100174): numa
+                                            nota de vários parágrafos o raio da pílula crescia
+                                            com a altura e comia o texto nos cantos. */}
+                                        <div className="flex-1 bg-gray-100 rounded-2xl px-4 py-2.5 text-sm text-gray-700 min-w-0">
                                             <span className="whitespace-pre-wrap break-words">{note.note}</span>
                                         </div>
                                         <span className="text-xs text-gray-500 whitespace-nowrap">{formatDatePt(note.created_at)}</span>
@@ -2126,12 +2563,11 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                     {/* Nova nota */}
                     {canAdd && (
                         <div className="border-t border-gray-100 pt-5 mt-5 space-y-4">
-                            <textarea
+                            {/* 8 linhas e redimensionável (LF-100174). */}
+                            <MessageTextarea
                                 value={newNote}
                                 onChange={(e) => setNewNote(e.target.value)}
-                                rows={4}
                                 placeholder="Insere aqui as tuas observações…"
-                                className="w-full px-4 py-3 bg-gray-100 rounded-xl text-sm text-gray-700 placeholder-gray-400 min-h-[110px] resize-none border-0 focus:outline-none focus:ring-2 focus:ring-accent"
                             />
 
                             {/* Atribuição */}
@@ -2166,17 +2602,28 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                 </button>
                                 {channelsOpen && (
                                     <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
-                                        {[["email", "Email"], ["site", `Site (apenas ${counterpartLabel.toLowerCase()})`]].map(([k, lbl]) => {
-                                            const disabled = k === "site" && siteDisabled;
-                                            return (
-                                                <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-gray-400 cursor-not-allowed" : "text-gray-700 cursor-pointer"}`} title={disabled ? `O Site só se aplica ao interlocutor interno — inclui ${counterpartLabel} na atribuição para o ativar.` : undefined}>
-
-                                                    <input type="checkbox" disabled={disabled} checked={disabled ? false : channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> {lbl}
-                                                </label>
-                                            );
-                                        })}
+                                        {[
+                                            ["email", "Email", false, undefined],
+                                            ["site", `Site (apenas ${counterpartLabel.toLowerCase()})`, siteDisabled, `O Site só se aplica ao interlocutor interno — inclui ${counterpartLabel} na atribuição para o ativar.`],
+                                            ["whatsapp", "WhatsApp (só ao cliente)", whatsappDisabled, whatsappChannelHint],
+                                        ].map(([k, lbl, disabled, why]) => (
+                                            <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-gray-400 cursor-not-allowed" : "text-gray-700 cursor-pointer"}`} title={disabled ? why : undefined}>
+                                                <input type="checkbox" disabled={disabled} checked={disabled ? false : channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> {lbl}
+                                            </label>
+                                        ))}
+                                        {/* "Todos" = todas as vias DISPONÍVEIS. Enumera-se a partir do
+                                            estado em vez de as listar à mão: com os canais escritos um a
+                                            um, o terceiro ficava de fora sem ninguém dar por isso. */}
                                         <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-                                            <input type="checkbox" checked={channels.email && (siteDisabled || channels.site)} onChange={(e) => setChannels({ email: e.target.checked, site: siteDisabled ? false : e.target.checked })} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Todos
+                                            <input
+                                                type="checkbox"
+                                                checked={availableChannels.length > 0 && availableChannels.every((k) => channels[k])}
+                                                onChange={(e) => setChannels((c) => ({
+                                                    ...c,
+                                                    ...Object.fromEntries(availableChannels.map((k) => [k, e.target.checked])),
+                                                }))}
+                                                className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent"
+                                            /> Todos
                                         </label>
                                     </div>
                                 )}
@@ -4501,9 +4948,11 @@ function EmailLogCard({ logs = [] }) {
                                     {log.subject && (
                                         <p className="text-xs font-medium text-gray-700 truncate" title={log.subject}>{log.subject}</p>
                                     )}
-                                    {log.body_preview && (
-                                        <p className="text-xs text-gray-500 line-clamp-2" title={log.body_preview}>{log.body_preview}</p>
-                                    )}
+                                    {/* O mesmo leitor da Comunicação com os Bancos
+                                        (LF-100174): o resumo tem agora até 1000
+                                        caracteres com parágrafos, e um line-clamp-2
+                                        só os mostrava no tooltip do rato. */}
+                                    <MessagePreview text={log.body_preview} className="text-xs text-gray-500" />
                                     <p className="text-[11px] text-gray-400 truncate">
                                         Para: {log.recipient_name ? `${log.recipient_name} — ` : ''}{log.recipient_email}
                                     </p>
@@ -4572,6 +5021,170 @@ function EmailLogCard({ logs = [] }) {
                     )}
                 </>
             ))}
+        </div>
+    );
+}
+
+// "Conversa WhatsApp" — the two-way thread of the process (LF-152 Phase 2):
+// outbound sends carry a per-message delivery/read status reconciled from
+// Meta's status webhooks; inbound client replies arrive via the webhook and
+// render on the left, chat-style. The reply box only accepts free text inside
+// Meta's 24h customer-service window (anchored on the client's last message) —
+// outside it, only pre-approved templates are allowed, and the hint says so.
+const WHATSAPP_STATUS_STYLES = {
+    queued:    { label: 'Em fila',   className: 'bg-gray-100 text-gray-600' },
+    sent:      { label: 'Enviado',   className: 'bg-blue-100 text-blue-700' },
+    delivered: { label: 'Entregue',  className: 'bg-emerald-100 text-emerald-700' },
+    read:      { label: 'Lido',      className: 'bg-green-100 text-green-700' },
+    failed:    { label: 'Falhou',    className: 'bg-red-100 text-red-700' },
+};
+
+// Hints for every reply_state except 'ok' (server-computed; the server is the
+// gate — this is only the explanation shown instead of the reply box).
+function whatsappReplyHint(meta) {
+    switch (meta?.reply_state) {
+        case 'disabled':
+            return 'O envio por WhatsApp está desligado nas Definições de Email.';
+        case 'not_configured':
+            return 'A integração WhatsApp está ativa mas ainda faltam as credenciais Meta.';
+        // Nenhum destes textos nomeia modelos. A lista que aqui estava — oito
+        // identificadores Meta, iguais em todos os processos — respondia a "que
+        // modelos estão aprovados?", uma pergunta de integração, e não à que a
+        // gestora tem à frente: "não posso escrever ao cliente, e agora?".
+        //
+        // Não havia sequer como agir sobre ela: a única rota de envio manual é
+        // a resposta em texto livre, e um modelo nunca se dispara daqui. Traduzir
+        // os keys para português deixava a lista legível e na mesma inútil.
+        case 'no_conversation':
+            return 'O cliente ainda não escreveu neste processo. Só é possível escrever-lhe texto livre nas 24 horas seguintes a uma mensagem dele — é uma regra da Meta, não uma definição nossa. As mensagens automáticas do processo continuam a sair normalmente; para falar com ele agora, usa o email ou o telefone no cartão do titular.';
+        case 'window_closed':
+            return `A janela de 24 horas fechou${meta?.window_expires_at_formatted ? ` (terminou a ${meta.window_expires_at_formatted})` : ''} e só reabre quando o cliente voltar a escrever. As mensagens automáticas do processo continuam a sair normalmente; para falar com ele agora, usa o email ou o telefone no cartão do titular.`;
+        // Escreveu o 2.º titular, e só ele. O canal fala com o 1.º titular, por
+        // isso não há para onde responder aqui — mas a mensagem está no fio e
+        // tem de ser respondida por alguma via.
+        case 'second_holder_only':
+            return 'Quem escreveu foi o 2.º titular. O WhatsApp do processo é o do 1.º titular, por isso a resposta não pode sair por aqui — responde-lhe por email ou telefone, pelo cartão do titular.';
+        case 'no_opt_in':
+            return 'O cliente ainda não autorizou o WhatsApp, por isso não é possível responder-lhe aqui. Pode autorizar ao assinar o RGPD; se te deu autorização por outra via, regista-a no cartão do titular.';
+        // A conversa foi aberta por um número que não é o contacto atual do
+        // titular — ou o contacto foi corrigido depois de o cliente escrever,
+        // ou a mensagem nunca foi do cliente. Responder por ali mandaria os
+        // dados do processo para o telemóvel errado.
+        case 'phone_mismatch':
+            return 'O número que iniciou esta conversa não corresponde ao telefone do titular no processo, por isso a resposta está bloqueada — para não responder à pessoa errada. Confirma o contacto no cartão do titular.';
+        default:
+            return null;
+    }
+}
+
+// Read-only thread. Writing to the client lives in "Notas sobre o processo"
+// (LF-152): the recipient and the delivery channel are chosen together there,
+// next to Email and Site, instead of in a second composer hidden inside this
+// panel. What stays here is the explanation of WHY the channel is unavailable,
+// which is the question this panel can answer and the notes card cannot.
+function WhatsAppLogCard({ logs = [], meta = null }) {
+    const [expanded, setExpanded] = useState(false);
+    // Thread is oldest→newest; when collapsed show the most recent 10.
+    const visibleLogs = expanded ? logs : logs.slice(-10);
+    const hint = whatsappReplyHint(meta);
+
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-4">
+                Conversa WhatsApp
+            </h3>
+
+            {/* O mesmo número em mais do que um processo aberto — o cliente que
+                volta para um segundo crédito, ou um casal com um telemóvel. A
+                mensagem foi atribuída a UM deles (pela mensagem que o cliente
+                citou, se citou; pelo processo aberto mais recente, se não), e
+                até aqui nada no ecrã dizia que tinha havido escolha. Quem lê a
+                conversa é quem consegue perceber de que processo se trata. */}
+            {meta?.other_processes_same_phone?.length > 0 && (
+                <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    <span className="font-bold">Este número está noutro{meta.other_processes_same_phone.length > 1 ? "s" : ""} processo{meta.other_processes_same_phone.length > 1 ? "s" : ""} em curso.</span>{" "}
+                    Confirma de qual o cliente está a falar antes de responder:{" "}
+                    {meta.other_processes_same_phone.map((p, i) => (
+                        <span key={p.id}>
+                            {i > 0 && ", "}
+                            <a href={creditRoute("process.detail", { processId: p.id })} className="font-bold underline underline-offset-2">
+                                {p.number}
+                            </a>{" "}
+                            ({p.stage})
+                        </span>
+                    ))}
+                    .
+                </div>
+            )}
+            {logs.length === 0 ? (
+                <p className="text-sm text-gray-500">
+                    Ainda não há mensagens WhatsApp neste processo. (Requer a integração ativa e o consentimento do cliente.)
+                </p>
+            ) : (
+                <>
+                    {logs.length > 10 && (
+                        <button
+                            type="button"
+                            onClick={() => setExpanded((v) => !v)}
+                            className="mb-3 text-sm font-semibold text-primary hover:underline"
+                        >
+                            {expanded ? 'Mostrar menos' : `Mostrar conversa completa (${logs.length})`}
+                        </button>
+                    )}
+                    <div className="space-y-2">
+                        {visibleLogs.map((log) => {
+                            const isInbound = log.direction === 'inbound';
+                            const status = WHATSAPP_STATUS_STYLES[log.status] || WHATSAPP_STATUS_STYLES.queued;
+                            // Quem escreveu, não só "o cliente": num processo com
+                            // dois titulares ambos podem escrever, e a equipa lê
+                            // este fio para decidir o passo seguinte. É também o
+                            // que torna legível a regra de resposta — só o 1.º
+                            // titular tem canal de WhatsApp.
+                            const who = [log.holder_label, log.holder_name].filter(Boolean).join(' · ');
+                            const heading = isInbound
+                                ? (who || 'Cliente')
+                                : (log.type_key === 'manual_reply' ? 'Resposta manual' : log.type_name);
+                            return (
+                                <div key={log.id} className={`flex ${isInbound ? 'justify-start' : 'justify-end'}`}>
+                                    <div className={`max-w-[85%] sm:max-w-[70%] rounded-xl px-3 py-2 ${isInbound ? 'bg-gray-100' : 'bg-emerald-50'}`}>
+                                        <p className="text-[11px] font-bold text-gray-500 mb-0.5">
+                                            {heading}
+                                            {!isInbound && who && <span className="font-normal"> (para {who})</span>}
+                                            <span className="font-normal"> · {log.phone}</span>
+                                        </p>
+                                        {log.body ? (
+                                            <p className="text-sm text-gray-800 whitespace-pre-wrap break-words">{log.body}</p>
+                                        ) : (
+                                            <p className="text-sm text-gray-500 italic">{isInbound ? 'Mensagem sem texto' : `Modelo: ${log.type_name || log.type_key}`}</p>
+                                        )}
+                                        <p className="text-[11px] text-gray-500 mt-1 flex items-center gap-2 justify-end">
+                                            <span>{log.sent_at_formatted}</span>
+                                            {!isInbound && (
+                                                <span className={`font-bold px-1.5 py-0.5 rounded-full ${status.className}`}>
+                                                    {status.label}
+                                                </span>
+                                            )}
+                                        </p>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </>
+            )}
+
+            {/* The window is open: say so and point to where one writes. */}
+            {meta?.reply_state === 'ok' ? (
+                <p className="mt-4 border-t border-gray-100 pt-4 text-xs text-gray-500">
+                    Podes escrever ao cliente em <strong>Notas sobre o processo</strong>, atribuindo
+                    a nota ao Cliente e escolhendo a via <strong>WhatsApp</strong>
+                    {meta?.window_expires_at_formatted
+                        ? ` — a janela de 24 horas está aberta até ${meta.window_expires_at_formatted}.`
+                        : '.'}
+                </p>
+            ) : hint ? (
+                <p className="mt-4 border-t border-gray-100 pt-4 text-xs text-gray-500">{hint}</p>
+            ) : null}
         </div>
     );
 }
@@ -4663,112 +5276,9 @@ function DevReminderDebugCard({ proposalId }) {
     );
 }
 
-// Send documents to banks with a personalised note (GC / SGC / CEO).
-function SendToBanksCard({ proposalId, bankContacts = [] }) {
-    const toRows = (list) => (list || []).map((b) => ({
-        bank_name: b.bank_name,
-        email: b.email || "",
-        include: !!(b.email && String(b.email).trim()),
-    }));
-
-    const [note, setNote] = useState("");
-    const [rows, setRows] = useState(() => toRows(bankContacts));
-    const [isSending, setIsSending] = useState(false);
-
-    useEffect(() => {
-        setRows(toRows(bankContacts));
-    }, [bankContacts]);
-
-    const setRow = (idx, patch) => setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
-    const addBank = () => setRows((prev) => [...prev, { bank_name: "", email: "", include: true }]);
-    const removeBank = (idx) => setRows((prev) => prev.filter((_, i) => i !== idx));
-
-    const handleSend = () => {
-        if (!proposalId) return;
-        if (!note.trim()) {
-            handleToast({ message: 'Escreve a nota a enviar aos bancos.', type: 'error' });
-            return;
-        }
-        const recipients = rows
-            .filter((r) => r.include && r.bank_name.trim() && r.email.trim())
-            .map((r) => ({ bank_name: r.bank_name.trim(), email: r.email.trim() }));
-        if (recipients.length === 0) {
-            handleToast({ message: 'Seleciona pelo menos um banco com email.', type: 'error' });
-            return;
-        }
-        setIsSending(true);
-        router.post(route('process.send-documents-to-banks', { id: proposalId }), { note, recipients }, {
-            preserveScroll: true,
-            preserveState: false,
-            onSuccess: () => {
-                setNote("");
-                handleToast({ message: `Documentos enviados a ${recipients.length} banco(s).`, type: 'success' });
-            },
-            onError: (errors) => {
-                handleToast({ message: 'Falha no envio', description: Object.values(errors)[0] || 'Tente novamente.', type: 'error' });
-            },
-            onFinish: () => setIsSending(false),
-        });
-    };
-
-    return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
-            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-1">Enviar documentos aos bancos</h3>
-            <p className="text-xs text-gray-500 mb-4">
-                Escreve uma nota e envia os documentos do processo (em anexo) aos bancos selecionados, num email personalizado.
-            </p>
-
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Nota para os bancos</label>
-            <textarea
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                rows={4}
-                placeholder="Ex.: Exmos. Senhores, junto envio a documentação do processo do cliente para análise…"
-                className="w-full rounded-lg border border-gray-300 text-sm p-3 focus:outline-none focus:ring-2 focus:ring-accent mb-4"
-            />
-
-            <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-semibold text-gray-700">Bancos</span>
-                <button type="button" onClick={addBank} className="text-xs font-medium text-accent hover:underline">+ Adicionar banco</button>
-            </div>
-            <div className="flex flex-col gap-2 mb-4">
-                {rows.map((r, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
-                        <input type="checkbox" checked={r.include} onChange={(e) => setRow(idx, { include: e.target.checked })} className="flex-shrink-0" />
-                        <input
-                            type="text"
-                            value={r.bank_name}
-                            onChange={(e) => setRow(idx, { bank_name: e.target.value })}
-                            placeholder="Banco"
-                            className="w-28 sm:w-32 rounded-lg border border-gray-300 text-sm px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-accent"
-                        />
-                        <input
-                            type="email"
-                            value={r.email}
-                            onChange={(e) => setRow(idx, { email: e.target.value })}
-                            placeholder="email@banco.pt"
-                            className="flex-1 rounded-lg border border-gray-300 text-sm px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-accent"
-                        />
-                        <button type="button" onClick={() => removeBank(idx)} title="Remover" className="text-red-400 hover:text-red-600 text-base font-bold flex-shrink-0">×</button>
-                    </div>
-                ))}
-            </div>
-
-            <button
-                type="button"
-                onClick={handleSend}
-                disabled={isSending}
-                className="bg-accent text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2"
-            >
-                {isSending ? (<><FaSpinner className="animate-spin" /> A enviar…</>) : 'Enviar aos bancos'}
-            </button>
-        </div>
-    );
-}
-
 // Gestão dos Bancos Mutuantes (Fase 3): a matrix of the banks' commercial-manager
 // details (columns match the Mapa de Simulações), the submitted FINES and the
-// client report. Placed right after the Simulation Map. Replaces SendToBanksCard.
+// client report. Placed right after the Simulation Map. Replaces the former SendToBanksCard (dead code, removed in LF-100178).
 const FINE_BANK_SHORT = {
     "caixa geral de depositos": "CGD",
     "banco bpi": "BPI",
@@ -5428,14 +5938,19 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             {/* Editor do relatório (modal) */}
             {showReport && (
                 <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !busy && setShowReport(false)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-2xl shadow-xl">
+                    {/* max-w-4xl + scroll próprio (LF-100174): o relatório é o
+                        texto mais longo que a GC escreve no processo, e com o
+                        rascunho da Mida por baixo o modal já não cabia num
+                        portátil sem scroll — que antes não tinha. */}
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-4xl max-h-[92vh] overflow-y-auto shadow-xl">
                         <h3 className="text-lg font-black text-primary mb-4">Relatório para o cliente</h3>
-                        <textarea
+                        <MessageTextarea
+                            variant="outlined"
+                            rows={12}
                             value={body}
                             onChange={(e) => setBody(e.target.value)}
-                            rows={8}
                             placeholder="Insere aqui as tuas observações…"
-                            className="w-full rounded-lg border border-gray-300 text-sm p-3 focus:outline-none focus:ring-2 focus:ring-accent mb-4"
+                            className="mb-4"
                         />
 
                         {/* LF-100091 — a Mida escreve um rascunho a partir do mapa APROVADO.
@@ -5463,8 +5978,10 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                                 Rascunho anterior — a nova geração falhou, este não é um rascunho novo.
                                             </p>
                                         )}
-                                        <textarea readOnly value={aiDraft} rows={6}
-                                            className={`w-full rounded-lg border text-sm p-3 mb-2 ${aiDraftIsPrevious ? 'border-amber-200 bg-amber-50/40 text-gray-500' : 'border-gray-200 bg-white text-gray-700'}`} />
+                                        {/* Lado da leitura (LF-100174): o rascunho lê-se
+                                            sem scroll interno e puxa-se se for preciso. */}
+                                        <MessageTextarea readOnly variant="outlined" value={aiDraft} rows={10}
+                                            className={`mb-2 ${aiDraftIsPrevious ? '!border-amber-200 !bg-amber-50/40 !text-gray-500' : ''}`} />
                                         <div className="flex justify-end">
                                             <button type="button" onClick={insertAiDraft}
                                                 className="px-3 py-1.5 rounded-lg bg-accent text-white text-xs font-bold hover:bg-accent/90">
@@ -5880,6 +6397,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // inside the message are rendered as clickable links that smooth-scroll to
     // the matching card. Returns null when the proposal is in a terminal state.
     const proposalStatusBanner = (() => {
+        // LF-100125: um processo de crédito sem ficha de financiamento (sem
+        // linha em funding_proposals) ou sem titulares abre em vez de dar 500 —
+        // mas tem de o dizer em voz alta, antes de qualquer estado de RGPD/
+        // documentos (que, sem titulares, seria mudo) e mesmo numa etapa
+        // terminal: é um problema de dados, não de fluxo.
+        const integrity = holdersIntegrityBanner({ fundingProposal: proposal?.fundingProposal });
+        if (integrity) return integrity;
+
         const terminalStages = ['Recusado RGPD', 'Escriturado', 'Cancelado', 'Descontinuado'];
         if (terminalStages.includes(proposal?.stage)) return null;
 
@@ -6519,7 +7044,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 onFinish: () => {
                     setRgpdResending(prev => ({ ...prev, [holderId]: false }));
                 },
-                onSuccess: () => handleToast({ message: 'Pedido de RGPD reenviado ao cliente', type: 'success' }),
+                // A frase vem do servidor porque só ele sabe o que saiu mesmo: a
+                // linha por baixo do botão é uma previsão, e um envio ainda pode
+                // ser recusado pela Meta depois de a página a ter escrito.
+                onSuccess: (page) => handleToast(resendToast(page, 'Pedido de RGPD reenviado ao cliente')),
                 onError: (errors) => handleToast({ message: errors?.rgpd_resend || 'Falha ao reenviar pedido de RGPD', type: 'error' }),
             }
         );
@@ -6564,7 +7092,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 preserveScroll: true,
                 preserveState: false,
                 onFinish: () => setDocsResending(false),
-                onSuccess: () => handleToast({ message: 'Pedido de documentos reenviado ao cliente', type: 'success' }),
+                onSuccess: (page) => handleToast(resendToast(page, 'Pedido de documentos reenviado ao cliente')),
                 onError: (errors) => handleToast({ message: errors?.docs_resend || 'Falha ao reenviar pedido de documentos', type: 'error' }),
             }
         );
@@ -6685,7 +7213,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 setCancelReason('');
             },
             onError: (errors) => {
-                console.error('Error saving stage:', errors);
+                console.error('Error saving stage:', Object.keys(errors ?? {}).join(', '));
                 // The "RGPD já enviado" case ships a confirmation flag — give the
                 // user a chance to confirm a resend instead of dead-ending in a toast.
                 if (errors?.requires_rgpd_resend_confirmation) {
@@ -6748,7 +7276,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const handleBack = useCallback(() => {
         if (!from || !filter) {
             // Default: go to processes index
-            router.visit(route('processes'));
+            router.visit(creditRoute('processes'));
             return;
         }
 
@@ -6756,25 +7284,25 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
         switch (from) {
             case 'priority':
-                router.visit(route('process.priority', { priority: decodedFilter }));
+                router.visit(creditRoute('process.priority', { priority: decodedFilter }));
                 break;
             case 'stage':
                 const encodedStage = encodeURIComponent(decodedFilter);
-                router.visit(route('process.stage', { stage: encodedStage }));
+                router.visit(creditRoute('process.stage', { stage: encodedStage }));
                 break;
             case 'completed':
-                router.visit(route('process.completed', { status: decodedFilter }));
+                router.visit(creditRoute('process.completed', { status: decodedFilter }));
                 break;
             case 'issuer':
-                router.visit(route('process.issuer', { issuerId: decodedFilter }));
+                router.visit(creditRoute('process.issuer', { issuerId: decodedFilter }));
                 break;
             case 'gc':
                 router.visit(decodedFilter === 'por-atribuir'
-                    ? route('process.credit-manager.unassigned')
-                    : route('process.credit-manager', { gcId: decodedFilter }));
+                    ? creditRoute('process.credit-manager.unassigned')
+                    : creditRoute('process.credit-manager', { gcId: decodedFilter }));
                 break;
             default:
-                router.visit(route('processes'));
+                router.visit(creditRoute('processes'));
         }
     }, [from, filter]);
 
@@ -6789,7 +7317,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                     message: 'Processo eliminado com sucesso',
                     type: 'success',
                 });
-                router.visit(route('processes'));
+                router.visit(creditRoute('processes'));
             },
             onError: (errors) => {
                 handleToast({
@@ -6961,12 +7489,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 proposalId={proposal?.id}
                                             />
                                         )}
-                                        <ContactCard
-                                            title="Superior Hierárquico"
-                                            name={superiorData.name}
-                                            phone={superiorData.phone}
-                                            email={superiorData.email}
-                                        />
+                                        {hasSuperior && (
+                                            <ContactCard
+                                                title="Superior Hierárquico"
+                                                name={superiorData.name}
+                                                phone={superiorData.phone}
+                                                email={superiorData.email}
+                                            />
+                                        )}
                                     </div>
                                 )}
                             </div>
@@ -7062,12 +7592,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 proposalId={proposal?.id}
                                             />
                                         )}
-                                        <ContactCard
-                                            title="Superior Hierárquico"
-                                            name={superiorData.name}
-                                            phone={superiorData.phone}
-                                            email={superiorData.email}
-                                        />
+                                        {hasSuperior && (
+                                            <ContactCard
+                                                title="Superior Hierárquico"
+                                                name={superiorData.name}
+                                                phone={superiorData.phone}
+                                                email={superiorData.email}
+                                            />
+                                        )}
                                     </div>
                                 )}
                             </div>
@@ -7284,6 +7816,13 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             birthDate={holder1Data.birth_date}
                                             holderId={holder1Data.id}
                                             proposalId={proposal?.id}
+                                            rgpdResendDelivery={holder1Data.rgpd_resend_delivery}
+                                            docsResendDelivery={holder1Data.docs_resend_delivery}
+                                            whatsappOptIn={holder1Data.whatsapp_opt_in}
+                                            whatsappOptInAt={holder1Data.whatsapp_opt_in_at}
+                                            whatsappOptInBy={holder1Data.whatsapp_opt_in_by}
+                                            whatsappOptInSource={holder1Data.whatsapp_opt_in_source}
+                                            whatsappPhoneUsable={holder1Data.whatsapp_phone_usable !== false}
                                             requiredDocuments={holder1RequiredDocuments}
                                             docsSubmitted={docsSubmitted}
                                             docsHasToken={docsRequest.has_token}
@@ -7293,6 +7832,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             canEdit={effectivePermissions.canEditAccountHolder}
                                             canViewDocuments={effectivePermissions.canViewDocuments}
                                             docsRequestHasToken={docsRequest.has_token}
+                                            fundingProposal={proposal?.fundingProposal}
                                             rgpdConsent={holder1Data.id ? getRgpdConsentForHolder(holder1Data.id) : null}
                                             onRgpdResend={holder1Data.id ? (() => handleRgpdResend(holder1Data.id)) : null}
                                             rgpdResending={!!rgpdResending[holder1Data.id]}
@@ -7310,6 +7850,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 birthDate={holder2Data.birth_date}
                                                 holderId={holder2Data.id}
                                                 proposalId={proposal?.id}
+                                                firstHolderOptIn={!!holder1Data.whatsapp_opt_in}
+                                                rgpdResendDelivery={holder2Data.rgpd_resend_delivery}
+                                            docsResendDelivery={holder2Data.docs_resend_delivery}
+                                            whatsappOptIn={holder2Data.whatsapp_opt_in}
+                                                whatsappOptInAt={holder2Data.whatsapp_opt_in_at}
+                                                whatsappOptInBy={holder2Data.whatsapp_opt_in_by}
+                                                whatsappOptInSource={holder2Data.whatsapp_opt_in_source}
+                                                whatsappPhoneUsable={holder2Data.whatsapp_phone_usable !== false}
                                                 requiredDocuments={holder2Data.required_documents || []}
                                                 docsSubmitted={docsSubmitted}
                                                 docsHasToken={docsRequest.has_token}
@@ -7319,6 +7867,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 canEdit={effectivePermissions.canEditAccountHolder}
                                                 canViewDocuments={effectivePermissions.canViewDocuments}
                                                 docsRequestHasToken={docsRequest.has_token}
+                                                fundingProposal={proposal?.fundingProposal}
                                                 rgpdConsent={getRgpdConsentForHolder(holder2Data.id)}
                                                 onRgpdResend={() => handleRgpdResend(holder2Data.id)}
                                                 rgpdResending={!!rgpdResending[holder2Data.id]}
@@ -7345,9 +7894,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         onConfirm={() => handleRemoveHolder(holderToRemove?.id)}
                                         title={`Remover ${holderToRemove?.name || 'o titular'} do processo`}
                                         description={
-                                            'Este titular foi acrescentado a meio do processo. Ao removê-lo, os documentos '
-                                            + 'e o consentimento RGPD dele são apagados — o RGPD e os documentos do 1.º titular '
-                                            + 'não são tocados, e o processo volta ao ponto onde estava. Esta ação não pode ser desfeita.'
+                                            'Este titular foi acrescentado a meio do processo. Ao removê-lo, os documentos, '
+                                            + 'o consentimento RGPD e as mensagens de WhatsApp dele são apagados — o RGPD, os documentos '
+                                            + 'e a conversa do 1.º titular não são tocados, e o processo volta ao ponto onde estava. '
+                                            + 'Esta ação não pode ser desfeita.'
                                         }
                                         confirmText="Remover titular"
                                         loading={!!holderRemoving[holderToRemove?.id]}
@@ -7513,6 +8063,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 auth={auth}
                                 canAdd={effectivePermissions.canAddProcessNote}
                                 hasPartner={!!businessPartnerData}
+                                whatsappMeta={proposal?.whatsappMeta || null}
                             />
                         </section>
 
@@ -7602,7 +8153,22 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         </section>
                         )}
 
-                        {/* Sent Emails Registry */}
+                        {/* WhatsApp conversation — read-only thread (LF-152). Writing
+                            to the client is in "Notas sobre o processo". */}
+                        {!proposal?.is_mock && (
+                            <section className="mb-6 sm:mb-8">
+                                <WhatsAppLogCard
+                                    logs={proposal?.whatsappLogs || []}
+                                    meta={proposal?.whatsappMeta || null}
+                                />
+                            </section>
+                        )}
+
+                        {/* Sent Emails Registry.
+                            Below the conversation, not above it: the bottom
+                            margin is the one that has to stay conditional,
+                            because whichever card sits last here is followed by
+                            the DEV simulator only outside production. */}
                         {!proposal?.is_mock && (
                             <section className={devDebug?.remindersEnabled ? "mb-6 sm:mb-8" : ""}>
                                 <EmailLogCard logs={proposal?.emailLogs || []} />
