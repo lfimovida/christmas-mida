@@ -195,7 +195,7 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof, deliv
             </div>
             {onResend && (
                 <div className="flex flex-col items-start sm:items-end gap-0.5">
-                    <Button variant="secondary" size="sm"
+                    <Button variant="dark" className="whitespace-nowrap" size="sm"
                         type="button"
                         onClick={onResend}
                         disabled={resending}
@@ -1446,7 +1446,7 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
                 </label>
             )}
             {canEdit && (
-                <Button variant="secondary" className="w-full lg:w-auto lg:self-start mt-auto"
+                <Button variant="primary" className="w-full lg:w-auto lg:self-start mt-auto"
                     onClick={onSave}
                     disabled={isSaving}
 
@@ -2161,7 +2161,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                             )}
                             {onRgpdResend !== undefined && holderNumber === 1 && !docsReturnedAt && docsBannerAction({ docsSubmitted, docsMissing, canRemind: canRemindDocs }) === 'resend' && (
                                 <div className="flex flex-col items-start sm:items-end gap-0.5">
-                                    <Button variant="secondary" size="sm"
+                                    <Button variant="primary" className="whitespace-nowrap" size="sm"
                                         type="button"
                                         onClick={onResendClick}
                                         disabled={resendingDocs}
@@ -6814,7 +6814,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             {/* Relatório para o cliente */}
             {canManage && (
                 <div className="mt-8">
-                    <Button variant="secondary" className="w-full" type="button" onClick={() => setShowReport(true)}>
+                    <Button variant="primary" className="w-full" type="button" onClick={() => setShowReport(true)}>
                         <FaEnvelope /> Escrever relatório para enviar ao cliente
                     </Button>
                     {clientReport?.status === 'sent' && (
@@ -9097,7 +9097,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                                 Visualizar
                                                             </a>
                                                         </Button>
-                                                        <Button variant="secondary" size="sm" className="shrink-0" asChild>
+                                                        <Button variant="dark" size="sm" className="shrink-0" asChild>
                                                             <a href={route('documents.download', d.id)}>
                                                                 Descarregar
                                                             </a>

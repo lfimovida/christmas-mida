@@ -214,7 +214,7 @@ export default function SalaryReceiptUploader({
                                 {(previewFile.size / 1024).toFixed(2)} KB
                             </p>
                         </div>
-                        <Button variant="secondary" size="sm"
+                        <Button variant="primary" size="sm"
                             onClick={() => {
                                 if (!amount && !receiptAmount) {
                                     setShowAmountDialog(true);

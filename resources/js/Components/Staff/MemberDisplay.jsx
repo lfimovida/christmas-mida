@@ -55,7 +55,7 @@ export default function MemberDisplay({ user, currentUser }) {
                     </Link>
                 )}
                 {hasStaffManagementAccess(currentUser) && user?.id && (
-                    <Button variant="secondary" size="sm" className="mt-2"
+                    <Button variant="dark" size="sm" className="mt-2"
                         onClick={handleEditClick}
                         type="button"
                     >

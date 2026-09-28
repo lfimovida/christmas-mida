@@ -55,7 +55,7 @@ export default function ApprovalSuccessModal({
 
             {/* Action Buttons */}
             <div className="flex flex-col gap-3">
-                <Button variant="secondary" size="lg" className="w-full" asChild>
+                <Button variant="primary" size="lg" className="w-full" asChild>
                     <Link href={route("proposal.review")}>
                         Voltar para Propostas
                     </Link>

@@ -189,7 +189,7 @@ export default function Display({
 
                     {/* LF-100308 — só a quem a rota /equipa/criar deixa passar. */}
                     {canRegisterStaff && (
-                        <Button variant="secondary" className="uppercase" asChild>
+                        <Button variant="dark" className="uppercase" asChild>
                             <Link href={route("staff.create")}>Criar user</Link>
                         </Button>
                     )}

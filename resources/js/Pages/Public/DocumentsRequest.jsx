@@ -948,7 +948,7 @@ export default function DocumentsRequest({
                             >
                                 Continuar a carregar
                             </Button>
-                            <Button variant="secondary" size="lg" className="flex-1"
+                            <Button variant="primary" size="lg" className="flex-1"
                                 type="button"
                                 onClick={postSubmit}
                                 disabled={isSubmitting}
@@ -991,7 +991,7 @@ export default function DocumentsRequest({
                                 </div>
                             )}
                         </div>
-                        <Button variant="secondary" size="lg" className="w-full mt-6"
+                        <Button variant="primary" size="lg" className="w-full mt-6"
                             type="button"
                             onClick={() => setShowInfo(false)}
                         >

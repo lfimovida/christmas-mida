@@ -281,7 +281,8 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                                                     setData('trainee_ids', uniqueSelected);
                                                 }}
                                                 required
-                                                className={cn(fieldClass(), "pr-10 w-full")}
+                                                // lista de escolha múltipla: caixa alta (16 px de raio), não pílula
+                                                className={cn(fieldClass({ multiline: true }), "w-full min-h-[150px] py-2")}
                                             >
                                                 {trainees.map((trainee) => {
                                             // Check if trainee is already assigned

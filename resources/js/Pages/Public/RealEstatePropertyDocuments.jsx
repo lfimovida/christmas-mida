@@ -236,7 +236,7 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                                         <Button variant="secondary" size="lg" className="flex-1" type="button" onClick={() => setShowConfirm(false)}>
                                             Continuar a carregar
                                         </Button>
-                                        <Button variant="secondary" size="lg" className="flex-1" type="button" onClick={postSubmit} disabled={submitting}>
+                                        <Button variant="primary" size="lg" className="flex-1" type="button" onClick={postSubmit} disabled={submitting}>
                                             {submitting ? "A submeter…" : "Submeter assim mesmo"}
                                         </Button>
                                     </div>

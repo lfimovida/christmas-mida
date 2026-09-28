@@ -202,7 +202,7 @@ export default function ReceiptUploader({
                             {(previewFile.size / 1024).toFixed(2)} KB
                         </p>
                     </div>
-                    <Button variant="secondary" size="sm"
+                    <Button variant="primary" size="sm"
                         onClick={handleConfirmUpload}
                         disabled={isUploading}
                     >

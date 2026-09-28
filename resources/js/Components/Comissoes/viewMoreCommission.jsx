@@ -755,7 +755,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                         </p>
                       </div>
                       <div className="flex gap-2 flex-shrink-0">
-                        <Button variant="secondary" size="sm"
+                        <Button variant="primary" size="sm"
                           onClick={handleConfirmUpload}
                           disabled={isUploading}
                         >
