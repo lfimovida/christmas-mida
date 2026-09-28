@@ -77,10 +77,13 @@ class WriteRouteAuthorizationTest extends TestCase
         'POST simular/acidentes-pessoais' => 'Simulador interno; sem alvo, a simulação fica de quem a pede.',
 
         // --- ferramentas DEV (404 em produção) ---
-        // O simulador de pop-ups só grava na PRÓPRIA sessão «por quem» e «em que
-        // data» a homepage se desenha; o portão é o ambiente (abort_if production
-        // no controlador e no HomepageController::devSim), sem cargo.
-        'POST dev/popups' => 'DEV-only (404 em produção): escreve só na sessão do próprio.',
+        // O simulador de pop-ups grava na sessão do próprio «por quem» e «em que
+        // data» a homepage se desenha; o portão é SÓ o ambiente (abort_if
+        // production no controlador e no HomepageController::devSim), sem cargo.
+        // ATENÇÃO: «por quem» é um utilizador-alvo — fora de produção qualquer
+        // autenticado vê os pop-ups (clientes) de outra pessoa. Anterior a este
+        // PR; fica registado aqui tal como é, a fechar num cartão próprio.
+        'POST dev/popups' => 'DEV-only (404 em produção), SEM cargo: permite ver a homepage de outro utilizador — por fechar.',
         'DELETE dev/popups' => 'DEV-only (404 em produção): limpa só a sessão do próprio.',
 
         // --- assistente de emissão de propostas ---
@@ -92,7 +95,6 @@ class WriteRouteAuthorizationTest extends TestCase
         // propósito: um passo novo do assistente tem de ser acrescentado aqui
         // por decisão de alguém, não herdado por um wildcard.
         'POST proposta/sector-de-negocio-post' => 'Passo do assistente; escreve no rascunho da própria sessão.',
-        'POST proposta/restaurar-rascunho' => 'Retoma um rascunho do próprio utilizador para a sessão.',
         'POST proposta/upload-cc' => 'CC carregado para o rascunho em sessão (disco privado), ainda sem proposta.',
         'DELETE proposta/delete-cc' => 'Remove o CC do rascunho em sessão, ainda sem proposta.',
         'POST proposta/upload-documento-importante' => 'Documento carregado para o rascunho em sessão.',

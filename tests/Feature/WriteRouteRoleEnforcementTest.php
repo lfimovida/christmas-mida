@@ -148,6 +148,22 @@ class WriteRouteRoleEnforcementTest extends TestCase
         $onMissing->assertStatus(403);
     }
 
+    /**
+     * O mesmo, só com a defesa do controlador (sem o `role:` da rota, que
+     * recusa primeiro e esconderia a ordem cargo→registo do markPaid/markUnpaid).
+     */
+    public function test_the_controller_checks_the_role_before_looking_the_commission_up(): void
+    {
+        $intruder = $this->userWithRole('TeamDirector');
+
+        foreach (['mark-paid', 'mark-unpaid'] as $action) {
+            $this->actingAs($intruder)
+                ->withoutMiddleware(\App\Http\Middleware\RoleMiddleware::class)
+                ->post("/api/commissions/999999/{$action}")
+                ->assertStatus(403);
+        }
+    }
+
     public function test_marking_a_commission_paid_is_not_denied_to_the_financial_director(): void
     {
         $commission = $this->makeCommission($this->userWithRole('Consultant'));
@@ -464,6 +480,38 @@ class WriteRouteRoleEnforcementTest extends TestCase
             ->assertStatus(403);
 
         $this->assertNull(session('proposal.creator_id'));
+    }
+
+    /** O passo irmão: restaurar um rascunho escreve a MESMA chave de autoria. */
+    public function test_a_consultant_cannot_restore_a_draft_in_someone_elses_name(): void
+    {
+        $someoneElse = $this->userWithRole('Consultant');
+        $draft = ['steps' => ['proposal.business-sector' => ['business_sector' => 2]], 'creator_id' => $someoneElse->id];
+
+        $this->actingAs($this->userWithRole('Consultant'))
+            ->withSession($this->startedWizardSession())
+            ->postJson('/proposta/restaurar-rascunho', ['draft_data' => $draft])
+            ->assertStatus(403);
+
+        $this->assertNotSame($someoneElse->id, session('proposal.creator_id'));
+    }
+
+    public function test_a_consultant_still_restores_their_own_draft_and_a_coordinator_one_made_for_someone_else(): void
+    {
+        $consultant = $this->userWithRole('Consultant');
+        $draft = ['steps' => ['proposal.business-sector' => ['business_sector' => 2]], 'creator_id' => $consultant->id];
+
+        $this->actingAs($consultant)
+            ->withSession($this->startedWizardSession())
+            ->post('/proposta/restaurar-rascunho', ['draft_data' => $draft])
+            ->assertRedirect();
+        $this->assertSame($consultant->id, session('proposal.creator_id'));
+
+        $this->actingAs($this->userWithRole('NorthCoordinator'))
+            ->withSession($this->startedWizardSession())
+            ->post('/proposta/restaurar-rascunho', ['draft_data' => $draft])
+            ->assertRedirect();
+        $this->assertSame($consultant->id, session('proposal.creator_id'));
     }
 
     public function test_a_consultant_may_still_name_themselves_as_the_creator(): void

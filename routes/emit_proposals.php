@@ -108,7 +108,7 @@ Route::middleware(['auth', 'proposal'])->group(function () {
 
         Route::get('/rascunhos', [ProposalEmissionController::class, 'drafts'])->name('proposal.drafts');
         Route::get('/session-data', [ProposalEmissionController::class, 'getSessionData'])->name('proposal.session-data');
-        Route::post('/restaurar-rascunho', [ProposalEmissionController::class, 'restoreDraft'])->name('proposal.restore-draft');
+        Route::post('/restaurar-rascunho', [ProposalEmissionController::class, 'restoreDraft'])->middleware('authz:assertCanIssueAs')->name('proposal.restore-draft');
 
         // CC Document upload routes
         Route::post('/upload-cc', [CCDocumentController::class, 'uploadDuringCreation'])->name('proposal.upload-cc');

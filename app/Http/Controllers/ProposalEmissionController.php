@@ -297,6 +297,14 @@ class ProposalEmissionController extends Controller
             }
         }
 
+        // LF-100159 (revisão dupla do merge-train) — o rascunho vem do
+        // localStorage do browser, logo do cliente: o `creator_id` que traz
+        // decide a autoria (e a comissão) tal como no selectCreatorPost(), por
+        // isso passa pela mesma regra. Um rascunho do próprio passa sempre.
+        if (isset($draftData['creator_id']) && $draftData['creator_id'] !== '') {
+            $this->assertCanIssueAs((int) $draftData['creator_id']);
+        }
+
         // Restore proposal session
         session()->put('proposal', $draftData);
         if (isset($draftData['creator_id'])) {
