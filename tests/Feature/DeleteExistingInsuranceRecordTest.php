@@ -166,4 +166,30 @@ class DeleteExistingInsuranceRecordTest extends TestCase
         $this->assertDatabaseMissing('insurance_proposals', ['proposal_id' => $proposal->id]);
         $this->assertNoDebugLogWasWritten();
     }
+
+    /**
+     * Revisão do merge-train (F3): quem não é CEO leva 403 ANTES de se procurar
+     * o registo — o mesmo para um id que existe e para um que não existe, senão
+     * o 404 do LF-100206 dizia a qualquer um se uma apólice/proposta existe.
+     */
+    public function test_a_non_ceo_gets_the_same_403_for_an_existing_and_a_missing_record(): void
+    {
+        $consultant = User::factory()->create(['can_access_insurance' => true]);
+        $consultant->assignRole('Consultant');
+
+        $proposal = $this->makeInsuranceProposal();
+        $policy = $this->makePolicy($proposal);
+
+        foreach ([
+            ['policy.delete', $policy->id],
+            ['policy.delete', 987654321],
+            ['proposal.delete-insurance', $proposal->id],
+            ['proposal.delete-insurance', 987654321],
+        ] as [$route, $id]) {
+            $this->actingAs($consultant)->deleteJson(route($route, $id))->assertForbidden();
+        }
+
+        $this->assertDatabaseHas('policies', ['id' => $policy->id]);
+        $this->assertDatabaseHas('proposals', ['id' => $proposal->id]);
+    }
 }

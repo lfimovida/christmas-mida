@@ -1,4 +1,4 @@
-import { notifyUnfinishedUpload } from './networkError.js';
+import { notifyUnfinishedUpload, uploadToastId } from './networkError.js';
 
 // LF-100070 / revisão E1 — UM só caminho para as três zonas de upload do CC
 // (frente, verso, documento único).
@@ -22,6 +22,7 @@ export async function runUploadDrop(args) {
         side,
         compress,
         toast,
+        dismiss,
         upload,
         setUploading,
         onUploaded,
@@ -30,6 +31,11 @@ export async function runUploadDrop(args) {
 
     const file = acceptedFiles?.[0];
     if (!file) return 'skipped';
+
+    // Um ficheiro novo nesta zona substitui o que falhou: o aviso anterior, com
+    // o «Tentar novamente» preso ao ficheiro ANTIGO, fecha-se já — senão, depois
+    // de um upload bom, o botão ainda reenviava o antigo por cima (revisão F1).
+    if (dismiss) dismiss(uploadToastId(side));
 
     // Um PDF grande não passa pela compressão, por isso é aqui que se corta.
     if (!file.type.startsWith('image/') && file.size > maxBytes) {

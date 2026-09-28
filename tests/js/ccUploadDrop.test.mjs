@@ -20,13 +20,15 @@ function harness(overrides = {}) {
     const uploading = [];
     const uploaded = [];
     const uploads = [];
+    const dismissed = [];
     return {
-        toasts, uploading, uploaded, uploads,
+        toasts, uploading, uploaded, uploads, dismissed,
         args: {
             acceptedFiles: [file()],
             side: "front",
             compress: async (f) => f,
             toast: (o) => toasts.push(o),
+            dismiss: (id) => dismissed.push(id),
             upload: async (f) => { uploads.push(f); },
             setUploading: (v) => uploading.push(v),
             onUploaded: (f) => uploaded.push(f),
@@ -145,4 +147,19 @@ test("o CCUploader liga as três zonas ao fluxo partilhado, uma vez cada", async
     // documento à proposta seguinte. Sem DOM, é o que se consegue verificar.
     assert.match(src, /useEffect\(\(\) => \(\) =>/, "falta a limpeza ao desmontar");
     assert.match(src, /dismissToast\(uploadToastId\(side\)\)/, "a limpeza tem de fechar os avisos das três zonas");
+});
+
+// Revisão F1 (merge-train): falha → novo ficheiro na MESMA zona → o aviso com
+// o «Tentar novamente» do ficheiro antigo fecha-se antes do novo envio.
+test("um novo ficheiro na mesma zona fecha o aviso do que falhou", async () => {
+    for (const side of ["front", "back", "single"]) {
+        const h = harness({ side, upload: async () => { const e = new Error("x"); e.uploadUnfinished = "network"; throw e; } });
+        await quiet(() => runUploadDrop(h.args));
+        assert.equal(h.toasts.filter((t) => t.id === uploadToastId(side) && t.action).length, 1, `${side}: a falha avisa com retry`);
+
+        const good = { ...h.args, acceptedFiles: [file({ name: "melhor.jpg" })], upload: async (f) => { h.uploads.push(f); } };
+        const before = h.dismissed.length;
+        assert.equal(await runUploadDrop(good), "uploaded");
+        assert.deepEqual(h.dismissed.slice(before), [uploadToastId(side)], `${side}: o aviso antigo fecha-se`);
+    }
 });

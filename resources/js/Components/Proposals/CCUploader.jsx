@@ -214,6 +214,13 @@ export default function CCUploader({
         ['front', 'back', 'single'].forEach((side) => dismissToast(uploadToastId(side)));
     }, []);
 
+    // Revisão do merge-train (F1): o retry repete o upload com o tipo de
+    // documento em que falhou. Trocar o tipo (CC → Passaporte) fecha os avisos
+    // pendentes, senão «Tentar novamente» gravava um CC a quem é passaporte.
+    useEffect(() => {
+        ['front', 'back', 'single'].forEach((side) => dismissToast(uploadToastId(side)));
+    }, [documentType]);
+
     // Revisão E1 — uma zona de upload = uma chamada ao fluxo partilhado. O aviso
     // de falha com «Tentar novamente» vive lá dentro (runUploadDrop), por isso
     // nenhuma das três se pode voltar a esquecer dele: era o que acontecia à
@@ -223,6 +230,7 @@ export default function CCUploader({
         side,
         compress: maybeCompressImage,
         toast: handleToast,
+        dismiss: dismissToast,
         upload: (file) => uploadFile(file, side),
         setUploading,
         onUploaded: (file) => {
