@@ -139,6 +139,42 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * Does the current user actually get to OPEN this credit process?
+     *
+     * LF-100244. The Imobiliário module renders an "Aceder aqui" link into the
+     * credit analysis, and a link that 404s is the F3 defect family («Ver» with
+     * no destination). Role access is not enough: a Consultant may open
+     * /processos and still 404 on a process that is not his, because the
+     * per-process gate is the visibility query.
+     *
+     * So the question is answered HERE, with the same query the detail page
+     * uses, instead of being re-derived on the other side — one source, no
+     * second list to drift.
+     *
+     * **The role test has to be the one checkAccess() makes** — both ask
+     * ProcessManagementAccess (LF-100338), which reads `getRoleNames()->first()`,
+     * not `hasAnyRole()`. Users in this code
+     * base hold more than one role by design (see canEditProposal), so a
+     * MarketingDirector + CEO passes `hasAnyRole` and is still turned away by
+     * checkAccess: the link rendered and then 404ed. Asking a different question
+     * from the door is how the «Ver» with no destination comes back.
+     */
+    public static function userSeesProposal(?int $proposalId): bool
+    {
+        $user = Auth::user();
+
+        if (! $proposalId || ! $user) {
+            return false;
+        }
+
+        if (! ProcessManagementAccess::allows($user)) {
+            return false;
+        }
+
+        return (new self)->getFilteredProposalsQuery()->whereKey($proposalId)->exists();
+    }
+
+    /**
      * Check if user has access to processos management
      */
     private function checkAccess(): void
