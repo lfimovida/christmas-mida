@@ -606,6 +606,19 @@ class RgpdConsentWithdrawalService
                 'updated_at' => now(),
             ]);
 
+        // A simulação que trouxe a lead (#286, 1:1 com a lead): as datas de
+        // nascimento dos proponentes são da pessoa e saem, como saem as dos
+        // titulares em anonymiseAccountHolders(). Montante, valor de aquisição,
+        // prazo, tipo de financiamento e os consentimentos dados ficam: são os
+        // números do funil e a prova do que foi aceite, sem a pessoa.
+        DB::table('lead_credit_simulations')
+            ->whereIn('lead_id', $leads->pluck('id'))
+            ->update([
+                'birth_date_1' => null,
+                'birth_date_2' => null,
+                'updated_at'   => now(),
+            ]);
+
         self::anonymiseLeadPeople($leads->pluck('id'));
 
         $inquiries = $leads->pluck('real_estate_lead_id')->filter()->values();
@@ -627,12 +640,11 @@ class RgpdConsentWithdrawalService
     /**
      * A PESSOA por trás da lead (LF-1137 / #286).
      *
-     * O #286 move o nome, o email e o telefone da lead para `lead_people` e
-     * deixa em `leads.person_id` o ponteiro. Sem isto, no dia em que esse PR
-     * entrar, o expurgo continuava a limpar as colunas da lead — já vazias — e a
-     * pessoa ficava com os contactos intactos. O código é inerte enquanto a
-     * tabela não existir, por isso pode entrar antes do #286 e é ele o ponto de
-     * encontro dos dois PRs, em vez de uma nota num cartão.
+     * O #286 guarda o nome, o email e o telefone da pessoa em `lead_people` e
+     * deixa em `leads.person_id` o ponteiro (toda a lead nova nasce ligada à sua
+     * pessoa — Lead::booted). Limpar só as colunas da lead deixava a pessoa com
+     * os contactos intactos, e o dedupe da captura voltava a colar-lhe a
+     * próxima lead.
      *
      * A pessoa é anonimizada mesmo quando tem OUTRAS leads: quem pediu para ser
      * esquecido é a pessoa, e é o mesmo raciocínio do deleteMarketingConsents(),
@@ -644,11 +656,6 @@ class RgpdConsentWithdrawalService
      */
     private static function anonymiseLeadPeople($leadIds): void
     {
-        if (! \Illuminate\Support\Facades\Schema::hasTable('lead_people')
-            || ! \Illuminate\Support\Facades\Schema::hasColumn('leads', 'person_id')) {
-            return;
-        }
-
         $personIds = DB::table('leads')
             ->whereIn('id', $leadIds)
             ->whereNotNull('person_id')

@@ -7,6 +7,7 @@ use App\Models\BusinessSector;
 use App\Models\Document;
 use App\Models\FundingProposal;
 use App\Models\Lead;
+use App\Models\LeadCreditSimulation;
 use App\Models\MidaConversation;
 use App\Models\Proposal;
 use App\Models\ProposalClientReport;
@@ -366,44 +367,55 @@ class RgpdPurgeGapsTest extends TestCase
     }
 
     /**
-     * #286 (LF-1137) move o nome, o email e o telefone da lead para
-     * `lead_people`. O expurgo tem de alcançar a PESSOA no dia em que essa
-     * tabela existir — este teste constrói a forma que o #286 cria.
+     * #286 (LF-1137): a PESSOA da lead vive em `lead_people` (a lead nasce
+     * ligada a ela pelo Lead::booted) e a simulação que a trouxe em
+     * `lead_credit_simulations`. O expurgo tem de alcançar as duas quando a
+     * lead originou o processo — e só essa: a pessoa e a simulação de outra
+     * lead ficam como estavam.
      */
-    public function test_the_purge_reaches_the_lead_person_shape_that_pr_286_creates(): void
+    public function test_the_purge_reaches_the_lead_person_and_its_simulation(): void
     {
-        \Illuminate\Support\Facades\Schema::create('lead_people', function ($table) {
-            $table->id();
-            $table->string('name')->nullable();
-            $table->string('email')->nullable();
-            $table->string('phone')->nullable();
-            $table->string('phone_normalized', 32)->nullable();
-            $table->timestamps();
-        });
-        \Illuminate\Support\Facades\Schema::table('leads', function ($table) {
-            $table->unsignedBigInteger('person_id')->nullable();
-        });
-
         [$proposal, $consent] = $this->makeConsentedProcess();
+        [$neighbour] = $this->makeConsentedProcess('LFS.09.902');
 
-        $personId = DB::table('lead_people')->insertGetId([
-            'name' => 'Joana Martins', 'email' => 'joana@teste.pt',
-            'phone' => '912345678', 'phone_normalized' => '912345678',
-            'created_at' => now(), 'updated_at' => now(),
-        ]);
         $lead = Lead::create([
-            'source' => 'site_simulador', 'name' => 'Joana Martins', 'email' => 'joana@teste.pt',
-            'interest' => 'financiamento', 'proposal_id' => $proposal->id,
+            'source' => Lead::SOURCE_CREDIT_SIMULATOR, 'name' => 'Joana Martins', 'email' => 'joana@teste.pt',
+            'phone' => '912345678', 'interest' => 'financiamento', 'proposal_id' => $proposal->id,
         ]);
-        DB::table('leads')->where('id', $lead->id)->update(['person_id' => $personId]);
+        $other = Lead::create([
+            'source' => Lead::SOURCE_CREDIT_SIMULATOR, 'name' => 'Rui Costa', 'email' => 'rui@teste.pt',
+            'phone' => '913000000', 'interest' => 'financiamento', 'proposal_id' => $neighbour->id,
+        ]);
+        $this->assertNotNull($lead->person_id, 'a lead nova nasce ligada à sua pessoa (Lead::booted)');
+        $this->assertNotSame($lead->person_id, $other->person_id);
+
+        foreach ([$lead, $other] as $l) {
+            LeadCreditSimulation::create([
+                'lead_id' => $l->id, 'loan_amount' => 150000, 'acquisition_value' => 200000,
+                'term_years' => 35, 'financing_type' => 'aquisicao',
+                'birth_date_1' => '1985-03-14', 'birth_date_2' => '1987-11-02',
+            ]);
+        }
 
         $this->withdraw($consent);
 
-        $person = DB::table('lead_people')->find($personId);
+        $person = DB::table('lead_people')->find($lead->person_id);
         $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $person->name);
         $this->assertNull($person->email);
         $this->assertNull($person->phone);
         $this->assertNull($person->phone_normalized);
+
+        $simulation = DB::table('lead_credit_simulations')->where('lead_id', $lead->id)->first();
+        $this->assertNull($simulation->birth_date_1);
+        $this->assertNull($simulation->birth_date_2);
+        $this->assertSame(35, (int) $simulation->term_years, 'os números do funil ficam');
+        $this->assertSame('aquisicao', $simulation->financing_type);
+
+        $untouched = DB::table('lead_people')->find($other->person_id);
+        $this->assertSame('Rui Costa', $untouched->name);
+        $this->assertSame('rui@teste.pt', $untouched->email);
+        $this->assertNotNull($untouched->phone_normalized);
+        $this->assertSame('1985-03-14', (string) DB::table('lead_credit_simulations')->where('lead_id', $other->id)->value('birth_date_1'));
     }
 
     /**

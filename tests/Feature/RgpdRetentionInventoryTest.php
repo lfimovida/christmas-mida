@@ -71,6 +71,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'funding_proposals'         => "DB::table('funding_proposals')",
         'funding_simulation_maps'   => "DB::table('funding_simulation_maps')->where('proposal_id', \$proposal->id)->delete();",
         'lead_activities'           => "DB::table('lead_activities')",
+        'lead_credit_simulations'   => "DB::table('lead_credit_simulations')",
         'leads'                     => "DB::table('leads')",
         'marketing_consents'        => 'MarketingConsent::query',
         'mida_conversations'        => 'MidaConversation::whereIn',
@@ -86,6 +87,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'real_estate_leads'         => "DB::table('real_estate_leads')",
         'scheduled_bank_sends'      => 'ScheduledBankSend::where',
         'whatsapp_messages'         => "'whatsapp_messages'",
+        'whatsapp_unmatched_messages' => "DB::table('whatsapp_unmatched_messages')",
     ];
 
     /**
@@ -133,16 +135,11 @@ class RgpdRetentionInventoryTest extends TestCase
      * Tabelas que ainda NÃO existem nesta base de dados mas cuja classificação
      * já está escrita, para o inventário não chegar tarde.
      *
-     * `lead_people` é a tabela que o #286 (LF-1137) cria: `name`, `email`,
-     * `phone`, `phone_normalized` — tudo varchar e sem `proposal_id`. Antes de a
-     * rede passar a olhar para varchar, essa tabela atravessava as DUAS redes
-     * sem uma queixa (medido na revisão de 11/09). A classificação fica aqui
-     * desde já; o `anonymiseLeadPeople()` do serviço trata dela no dia em que
-     * aparecer, e estes testes deixam de a dispensar.
+     * Vazia desde a reconciliação com o main (28/09): a única que aqui esteve,
+     * `lead_people` (#286, LF-1137), já existe e é verificada como as outras —
+     * o teste do fundo desta classe obriga a tirá-la daqui no dia em que aparece.
      */
-    private const PENDING_TABLES = [
-        'lead_people' => '#286 (LF-1137) ainda não fez merge',
-    ];
+    private const PENDING_TABLES = [];
 
     /** Tabela => porquê não há nada a expurgar (uma linha). */
     private const ALLOWLIST = [
@@ -181,9 +178,12 @@ class RgpdRetentionInventoryTest extends TestCase
      */
     private const GAPS = [
         // As três lacunas do #291 fecharam no LF-1158 (`funding_proposals.notes`,
-        // o texto do relatório ao cliente e a lead de origem). Fica esta, que a
-        // rede varchar trouxe à superfície:
-        'credit_simulation_leads' => 'nome/email/telefone de quem usou o simulador público; não tem ligação a um processo, e o #286 (LF-1137) apaga a tabela ao mover estas leads para o Centro de Leads — expurgá-la aqui era escrever código para uma tabela que vai desaparecer (ver LF-100199)',
+        // o texto do relatório ao cliente e a lead de origem). A que a rede
+        // varchar trouxe à superfície, `credit_simulation_leads`, fechou com o
+        // #286 (LF-1137): a tabela desapareceu e as leads do simulador vivem no
+        // Centro de Leads — `leads`, `lead_people` e `lead_credit_simulations`,
+        // que o anonymiseOriginatingLeads() alcança quando a lead originou o
+        // processo. Vazia na reconciliação com o main de 28/09.
     ];
 
     /**
@@ -240,6 +240,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'scheduled_bank_sends.error'               => self::PURGED_TEXT . ' (purgeDocuments)',
         'scheduled_bank_sends.note'                => self::PURGED_TEXT . ' (purgeDocuments)',
         'scheduled_bank_sends.recipients'          => 'mantida: contactos profissionais dos bancos',
+        'whatsapp_messages.body'                   => self::PURGED_TEXT . ' (anonymiseWhatsAppMessages)',
+        'whatsapp_messages.error'                  => 'mantida: resposta de erro da API da Meta (código/título), não o corpo nem o número da mensagem',
+        'whatsapp_unmatched_messages.body'         => self::PURGED_TEXT . ' (anonymiseWhatsAppMessages, pelo telefone de um titular)',
 
         // --- colunas varchar/char (a rede passou a olhar para elas em 11/09) ---
         'account_holders.name'                       => 'expurgada (anonymiseAccountHolders)',
@@ -344,12 +347,36 @@ class RgpdRetentionInventoryTest extends TestCase
         'real_estate_leads.source'                   => 'mantida: por onde entrou o pedido',
         'scheduled_bank_sends.subject'               => 'expurgada (purgeDocuments)',
         'scheduled_bank_sends.status'                => 'mantida: se a mensagem chegou a sair',
+
+        // --- reconciliação com o main (28/09): WhatsApp, Centro de Leads (#286) ---
+        'account_holders.whatsapp_opt_in_source'     => 'expurgada (anonymiseAccountHolders): a prova vai com o consentimento que prova',
+        'account_holders.whatsapp_opt_in_text'       => 'expurgada (anonymiseAccountHolders)',
+        'account_holders.whatsapp_opt_in_ip'         => 'expurgada (anonymiseAccountHolders)',
+        'lead_credit_simulations.financing_type'     => 'mantida: que tipo de financiamento foi simulado — número do funil (as datas de nascimento saem em anonymiseOriginatingLeads)',
+        'lead_people.name'                           => 'expurgada (anonymiseLeadPeople)',
+        'lead_people.email'                          => 'expurgada (anonymiseLeadPeople)',
+        'lead_people.phone'                          => 'expurgada (anonymiseLeadPeople)',
+        'lead_people.phone_normalized'               => 'expurgada (anonymiseLeadPeople)',
+        'leads.capture_channel'                      => 'mantida: por que formulário entrou a lead — metadado, sem a pessoa',
+        'leads.financing_type'                       => 'mantida: que tipo de crédito foi pedido — facto do funil',
+        'whatsapp_messages.phone'                    => 'expurgada (anonymiseWhatsAppMessages)',
+        'whatsapp_messages.direction'                => 'mantida: entrada/saída',
+        'whatsapp_messages.wa_message_id'            => 'mantida: identificador técnico da Meta, sem dados da pessoa',
+        'whatsapp_messages.type_key'                 => 'mantida: que notificação foi',
+        'whatsapp_messages.template_name'            => 'mantida: que modelo aprovado foi usado',
+        'whatsapp_messages.status'                   => 'mantida: se foi entregue/lida',
+        'whatsapp_unmatched_messages.phone'          => 'expurgada (anonymiseWhatsAppMessages) quando é o número de um titular do processo',
+        'whatsapp_unmatched_messages.wa_message_id'  => 'mantida: identificador técnico da Meta',
+        'whatsapp_unmatched_messages.message_type'   => 'mantida: texto/imagem/…',
+        'whatsapp_unmatched_messages.reason'         => 'mantida: porque ficou retida (código fixo do webhook)',
     ];
 
     private const ACADEMIA = 'Academia/pós-formação: formandos e colaboradores, não titulares de um processo (LF-100185 / LF-100129)';
     private const CONFIG = 'configuração da plataforma, sem pessoas';
     private const SEGUROS = 'setor Seguros; a retirada de consentimento é do processo de crédito (retenção dos seguros = LF-100135)';
     private const SITE = 'conteúdo editorial do site/manual/base de conhecimento';
+    private const IMOBILIARIO = 'setor Imobiliário (proprietário/imóvel, LF-1148); a retirada de consentimento é do processo de crédito — retenção do imobiliário = LF-100135';
+    private const REFERENCIA_LEGAL = 'documentos públicos de referência da Mida (DRE, entidades oficiais), sem pessoas';
 
     /** Tabelas com texto livre que não guardam dados de um titular de crédito. */
     private const FREE_TEXT_ALLOWLIST = [
@@ -411,8 +438,6 @@ class RgpdRetentionInventoryTest extends TestCase
         'commission_statuses'                   => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'commission_team_overrides'             => 'dados de colaboradores da L&F, não de titulares',
         'commission_types'                      => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
-        'credit_simulation_lead_assignments'    => 'dados de colaboradores da L&F, não de titulares — quem passou a lead a quem',
-        'credit_simulation_lead_deletions'      => 'ledger de apagamentos do simulador: email mascarado + quem apagou',
         'family_relationships'                  => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'feature_visits'                        => 'telemetria de utilização por colaborador',
         'full_life_proposals'                   => self::SEGUROS,
@@ -438,6 +463,24 @@ class RgpdRetentionInventoryTest extends TestCase
         'proposal_statuses'                     => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'roles'                                 => 'papéis e permissões (Spatie), sem pessoas',
         'wallet_threshold_history'              => 'dados de colaboradores da L&F, não de titulares',
+        // --- reconciliação com o main (28/09) ---
+        'lead_deletions'                        => 'ledger de apagamentos de leads (ex-credit_simulation_lead_deletions): email MASCARADO, quem apagou e o motivo — prova do Art. 17, não o dado apagado',
+        'mida_dre_document_chunks'              => self::REFERENCIA_LEGAL,
+        'mida_dre_documents'                    => self::REFERENCIA_LEGAL,
+        'mida_external_document_chunks'         => self::REFERENCIA_LEGAL,
+        'mida_external_documents'               => self::REFERENCIA_LEGAL,
+        'policy_risk_alerts'                    => self::SEGUROS . ' — idempotência do aviso «apólice em risco» (número da apólice + consultor)',
+        'property_checklist_confirmations'      => self::CONFIG . ' — quem da equipa confirmou a checklist de documentos do imóvel',
+        'property_required_documents'           => self::CONFIG . ' — checklist de documentos do imóvel',
+        'real_estate_campaigns'                 => self::IMOBILIARIO,
+        'real_estate_flyers'                    => self::IMOBILIARIO,
+        'real_estate_listing_contract_requests' => self::IMOBILIARIO,
+        'real_estate_process_notes'             => self::IMOBILIARIO,
+        'real_estate_process_stage_histories'   => self::IMOBILIARIO,
+        'real_estate_processes'                 => self::IMOBILIARIO,
+        'real_estate_property_docs_requests'    => self::IMOBILIARIO,
+        'real_estate_reminder_logs'             => self::IMOBILIARIO,
+        'rvs_cancelled_receipts'                => self::SEGUROS . ' — recibos anulados vistos na RVS',
     ];
 
     public function test_every_free_text_column_is_classified(): void
