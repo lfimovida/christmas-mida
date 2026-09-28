@@ -97,6 +97,10 @@ test('cartão: botão de fecho segue o `ready`', () => {
     const ret = cardText(proc([file({ status: 'rejected', note: 'x' })], { ready: 'return', rejected: 1 }));
     assert.ok(ret.includes('Devolver ao proprietário'), ret.slice(-600));
     assert.ok(ret.includes('1 documento rejeitado por devolver'));
+    // On top, before the first document — not only at the bottom (Ricardo, 28/09/2026).
+    const top = ret.indexOf('1 documento rejeitado por devolver');
+    assert.ok(top > -1 && top < ret.indexOf('Caderneta Predial'), 'o aviso tem de vir antes do primeiro documento');
+    assert.strictEqual(ret.split('Devolver ao proprietário').length - 1, 2, 'botão no aviso de cima e no fecho de baixo');
 });
 
 test('cartão: «Invalidar» só num ficheiro do proprietário aprovado', () => {

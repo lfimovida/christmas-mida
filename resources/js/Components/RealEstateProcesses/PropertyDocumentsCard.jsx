@@ -275,6 +275,28 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                         </div>
                     )}
 
+                    {/* Turned down and not sent back yet: the owner knows nothing
+                        until «Devolver». On top, not only at the bottom of the
+                        list, so it is not forgotten (Ricardo, 28/09/2026). */}
+                    {canManage && !approvedRound && round.ready === "return" && (
+                        <div className="rounded-xl px-4 py-3 mb-4 text-sm bg-red-50 ring-1 ring-red-200 text-red-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <span className="flex items-start gap-2">
+                                <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+                                <span>
+                                    <strong>{round.rejected === 1 ? "1 documento rejeitado por devolver ao proprietário." : `${round.rejected} documentos rejeitados por devolver ao proprietário.`}</strong>{" "}
+                                    {round.can_return
+                                        ? "O proprietário só é avisado quando devolveres."
+                                        : "Só se devolvem na etapa «Requisição de Documentos do Imóvel»."}
+                                </span>
+                            </span>
+                            {round.can_return && (
+                                <button type="button" onClick={finalize} disabled={busy} className="w-full sm:w-auto flex-shrink-0 text-xs font-bold text-white px-4 py-1.5 rounded-full bg-red-600 hover:bg-red-700 disabled:opacity-40">
+                                    Devolver ao proprietário
+                                </button>
+                            )}
+                        </div>
+                    )}
+
                     {!approvedRound && round.return_open && round.returned_at_formatted && (
                         <div className="rounded-xl px-4 py-2.5 mb-4 text-sm bg-red-50 text-red-800 flex items-start gap-2">
                             <FaUndo className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
