@@ -1,4 +1,4 @@
-import { Link, router } from "@inertiajs/react";
+import { Link, router, usePage } from "@inertiajs/react";
 import { useState, useRef, useEffect } from "react";
 import { FaUser, FaPhone, FaHeart, FaChevronLeft, FaChevronRight, FaTimes } from "react-icons/fa";
 import { FaWhatsapp } from "react-icons/fa";
@@ -7,8 +7,12 @@ import GuestFooter from "@/Components/Guest/GuestFooter";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SeoHead from "@/Components/SeoHead";
 import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
+import { areaLabel, priceLabel, roomCountLabel } from "@/lib/propertyDisplay";
 
 export default function RealEstate({ settings, statistics, houses }) {
+    // «Fala connosco» goes to the real-estate team's WhatsApp, the same number
+    // as this page's footer (config/real_estate_mediator.php).
+    const realEstateWhatsapp = usePage().props.realEstateMediator?.whatsapp;
     const [searchTab, setSearchTab] = useState("buy"); // "buy" or "rent"
     const [location, setLocation] = useState("");
     const [propertyType, setPropertyType] = useState("");
@@ -218,7 +222,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                 resultsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }, 100);
         } catch (error) {
-            console.error('Search error:', error);
+            console.error('Search error:', error?.message);
             // Fallback to client-side filtering
             const searchCriteria = {
                 searchTab,
@@ -603,7 +607,7 @@ export default function RealEstate({ settings, statistics, houses }) {
 
                                     {/* Call to Action Card - Ao lado direito */}
                                     <a
-                                        href="https://wa.me/351912653866?text=Olá, gostaria de obter mais informações sobre as propriedades disponíveis."
+                                        href={`https://wa.me/${realEstateWhatsapp}?text=Olá, gostaria de obter mais informações sobre as propriedades disponíveis.`}
                                         target="_blank"
                                         rel="noopener noreferrer"
                                         className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0 hover:shadow-xl transition-shadow cursor-pointer"
@@ -628,7 +632,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                         {isSimplifiedMode && (
                             <div className="flex flex-col lg:flex-row items-stretch gap-4 sm:gap-6 w-full max-w-6xl">
                                 <a
-                                    href="https://wa.me/351912653866?text=Olá, gostaria de obter mais informações sobre as propriedades disponíveis."
+                                    href={`https://wa.me/${realEstateWhatsapp}?text=Olá, gostaria de obter mais informações sobre as propriedades disponíveis.`}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0 hover:shadow-xl transition-shadow cursor-pointer"
@@ -1001,7 +1005,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                             <div className="bg-white p-4 xl:pr-40 relative z-0 flex items-start justify-between gap-4">
                                                                 <div className="flex-1">
                                                                     <h3 className="text-2xl sm:text-3xl font-bold text-neutral-900 mb-2">
-                                                                        {property.formatted_price || property.price}
+                                                                        {priceLabel(property)}
                                                                     </h3>
                                                                     <p className="text-neutral-900 text-sm sm:text-base">
                                                                         {property.location}
@@ -1040,18 +1044,26 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                                 {/* Property Features Icons - Top right when badge exists */}
                                                                 {property.is_highlighted && (
                                                                     <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base">
-                                                                        <div className="flex items-center gap-1.5 sm:gap-2">
-                                                                            <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                                            <span>{property.formatted_area || property.area}</span>
-                                                                        </div>
-                                                                        <div className="flex items-center gap-1.5 sm:gap-2">
-                                                                            <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                                            <span>{property.bedrooms}</span>
-                                                                        </div>
-                                                                        <div className="flex items-center gap-1.5 sm:gap-2">
-                                                                            <ShowerIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                                            <span>{property.bathrooms}</span>
-                                                                        </div>
+                                                                        {/* Sem área preenchida a estatística desaparece — LF-100295. */}
+                                                                        {areaLabel(property) && (
+                                                                            <div className="flex items-center gap-1.5 sm:gap-2">
+                                                                                <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                                <span>{areaLabel(property)}</span>
+                                                                            </div>
+                                                                        )}
+                                                                        {/* Sem quartos preenchidos a estatística desaparece — LF-100301. */}
+                                                                        {roomCountLabel(property.bedrooms) && (
+                                                                            <div className="flex items-center gap-1.5 sm:gap-2">
+                                                                                <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                                <span>{roomCountLabel(property.bedrooms)}</span>
+                                                                            </div>
+                                                                        )}
+                                                                        {roomCountLabel(property.bathrooms) && (
+                                                                            <div className="flex items-center gap-1.5 sm:gap-2">
+                                                                                <ShowerIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                                <span>{roomCountLabel(property.bathrooms)}</span>
+                                                                            </div>
+                                                                        )}
                                                                     </div>
                                                                 )}
                                                             </div>
@@ -1067,18 +1079,26 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                             ) : (
                                                                 /* Icons at the bottom when no badge */
                                                                 <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base mt-auto">
-                                                                    <div className="flex items-center gap-1.5 sm:gap-2">
-                                                                        <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                                        <span>{property.formatted_area || property.area}</span>
-                                                                    </div>
-                                                                    <div className="flex items-center gap-1.5 sm:gap-2">
-                                                                        <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                                        <span>{property.bedrooms}</span>
-                                                                    </div>
-                                                                    <div className="flex items-center gap-1.5 sm:gap-2">
-                                                                        <ShowerIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                                        <span>{property.bathrooms}</span>
-                                                                    </div>
+                                                                    {/* Sem área preenchida a estatística desaparece — LF-100295. */}
+                                                                    {areaLabel(property) && (
+                                                                        <div className="flex items-center gap-1.5 sm:gap-2">
+                                                                            <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                            <span>{areaLabel(property)}</span>
+                                                                        </div>
+                                                                    )}
+                                                                    {/* Sem quartos preenchidos a estatística desaparece — LF-100301. */}
+                                                                    {roomCountLabel(property.bedrooms) && (
+                                                                        <div className="flex items-center gap-1.5 sm:gap-2">
+                                                                            <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                            <span>{roomCountLabel(property.bedrooms)}</span>
+                                                                        </div>
+                                                                    )}
+                                                                    {roomCountLabel(property.bathrooms) && (
+                                                                        <div className="flex items-center gap-1.5 sm:gap-2">
+                                                                            <ShowerIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                            <span>{roomCountLabel(property.bathrooms)}</span>
+                                                                        </div>
+                                                                    )}
                                                                 </div>
                                                             )}
                                                         </div>
@@ -1192,7 +1212,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                         <div className="bg-white p-4 xl:pr-40 relative z-0 flex items-start justify-between gap-4">
                                             <div className="flex-1">
                                                 <h3 className="text-2xl sm:text-3xl font-bold text-neutral-900 mb-2">
-                                                    {property.formatted_price || property.price}
+                                                    {priceLabel(property)}
                                                 </h3>
                                                 <p className="text-neutral-900 text-sm sm:text-base">
                                                     {property.location}
@@ -1231,18 +1251,26 @@ export default function RealEstate({ settings, statistics, houses }) {
                                             {/* Property Features Icons - Top right when badge exists */}
                                             {property.is_highlighted && (
                                             <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base">
-                                                <div className="flex items-center gap-1.5 sm:gap-2">
-                                                    <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                    <span>{property.formatted_area || property.area}</span>
-                                                </div>
-                                                <div className="flex items-center gap-1.5 sm:gap-2">
-                                                    <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                    <span>{property.bedrooms}</span>
-                                                </div>
-                                                <div className="flex items-center gap-1.5 sm:gap-2">
-                                                    <ShowerIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                    <span>{property.bathrooms}</span>
-                                                </div>
+                                                {/* Sem área preenchida a estatística desaparece — LF-100295. */}
+                                                {areaLabel(property) && (
+                                                    <div className="flex items-center gap-1.5 sm:gap-2">
+                                                        <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                        <span>{areaLabel(property)}</span>
+                                                    </div>
+                                                )}
+                                                {/* Sem quartos preenchidos a estatística desaparece — LF-100301. */}
+                                                {roomCountLabel(property.bedrooms) && (
+                                                    <div className="flex items-center gap-1.5 sm:gap-2">
+                                                        <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                        <span>{roomCountLabel(property.bedrooms)}</span>
+                                                    </div>
+                                                )}
+                                                {roomCountLabel(property.bathrooms) && (
+                                                    <div className="flex items-center gap-1.5 sm:gap-2">
+                                                        <ShowerIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                        <span>{roomCountLabel(property.bathrooms)}</span>
+                                                    </div>
+                                                )}
                                             </div>
                                             )}
                                         </div>
@@ -1258,18 +1286,26 @@ export default function RealEstate({ settings, statistics, houses }) {
                                         ) : (
                                             /* Icons at the bottom when no badge */
                                             <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base mt-auto">
-                                                <div className="flex items-center gap-1.5 sm:gap-2">
-                                                    <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                    <span>{property.formatted_area || property.area}</span>
-                                                </div>
-                                                <div className="flex items-center gap-1.5 sm:gap-2">
-                                                    <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                    <span>{property.bedrooms}</span>
-                                                </div>
-                                                <div className="flex items-center gap-1.5 sm:gap-2">
-                                                    <ShowerIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                    <span>{property.bathrooms}</span>
-                                                </div>
+                                                {/* Sem área preenchida a estatística desaparece — LF-100295. */}
+                                                {areaLabel(property) && (
+                                                    <div className="flex items-center gap-1.5 sm:gap-2">
+                                                        <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                        <span>{areaLabel(property)}</span>
+                                                    </div>
+                                                )}
+                                                {/* Sem quartos preenchidos a estatística desaparece — LF-100301. */}
+                                                {roomCountLabel(property.bedrooms) && (
+                                                    <div className="flex items-center gap-1.5 sm:gap-2">
+                                                        <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                        <span>{roomCountLabel(property.bedrooms)}</span>
+                                                    </div>
+                                                )}
+                                                {roomCountLabel(property.bathrooms) && (
+                                                    <div className="flex items-center gap-1.5 sm:gap-2">
+                                                        <ShowerIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                        <span>{roomCountLabel(property.bathrooms)}</span>
+                                                    </div>
+                                                )}
                                             </div>
                                         )}
                                     </div>
@@ -1290,7 +1326,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                     </div>
                 </section>
 
-                <GuestFooter />
+                <GuestFooter variant="real-estate" />
             </div>
         </>
     );

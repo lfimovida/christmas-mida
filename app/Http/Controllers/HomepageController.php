@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\GeneralSetting;
 use App\Services\Reminders\BirthdayReminderService;
 use App\Services\Reminders\AtRiskPolicyService;
+use App\Services\Reminders\ClientContactResolver;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
@@ -17,6 +18,10 @@ class HomepageController extends Controller
         // Simulação DEV dos pop-ups: quem os vê e em que data. Null em produção.
         $sim = $this->devSim();
 
+        // LF-100326/LF-100349 — um colaborador arquivado (Inactive) com a
+        // sessão ainda aberta já não chega aqui: o middleware EnsureUserIsActive
+        // (grupo web) desliga-o antes, com a mesma frase do login.
+
         $user_role = Auth::user()->roles->first()?->name;
 
         if ($user_role == 'SuperAdmin') {
@@ -24,11 +29,7 @@ class HomepageController extends Controller
         }
 
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will be DiretorDeEquipa
-        $user_role = str_replace(' ', '', $user_role);
-        
-        // Get homepage simulate URL settings
-        $homepageSimulateUrlNormal = GeneralSetting::getValue('homepage_simulate_url_normal', 'simulate');
-        $homepageSimulateUrlGod = GeneralSetting::getValue('homepage_simulate_url_god', 'simulate');
+        $user_role = str_replace(' ', '', (string) $user_role);
         
         // Get homepage welcome section settings
         $homepageWelcomeSection = [
@@ -48,10 +49,8 @@ class HomepageController extends Controller
             'image' => GeneralSetting::getValue('homepage_news_image', ''),
         ];
         
-        return Inertia::render('Homepage/' . $user_role, [
+        return Inertia::render('Homepage/' . self::pageFor($user_role), [
             'userRole' => $user_role,
-            'homepageSimulateUrlNormal' => $homepageSimulateUrlNormal,
-            'homepageSimulateUrlGod' => $homepageSimulateUrlGod,
             'homepageWelcomeSection' => $homepageWelcomeSection,
             'homepageNewsSection' => $homepageNewsSection,
             // Pop-ups de prioridade alta — clientes do utilizador que fazem anos
@@ -63,6 +62,30 @@ class HomepageController extends Controller
             // Simulador DEV dos pop-ups (nunca em produção) — ver devSimProps().
             'devPopupSim' => $this->devSimProps($sim),
         ]);
+    }
+
+    /** A mesma frase que LoginRequest::authenticate() mostra a quem tem Inactive. */
+    public const INACTIVE_MESSAGE = \App\Http\Middleware\EnsureUserIsActive::MESSAGE;
+
+    /** Página usada quando o papel não tem Homepage/<Papel>.jsx. */
+    public const FALLBACK_PAGE = 'Default';
+
+    /**
+     * LF-100326 — a página inicial é Homepage/<Papel>.jsx. Um papel sem esse
+     * ficheiro (ou um utilizador sem papel) fazia o Vite manifest rebentar:
+     * 500. Agora recebe a página por omissão, sem cartões. Não é o caminho
+     * normal: todos os papéis do RolesSeeder têm página, e o
+     * HomepagePerRoleTest pára quando um deixa de ter.
+     */
+    public static function pageFor(string $role): string
+    {
+        if ($role !== ''
+            && preg_match('/^[A-Za-z]+$/', $role)
+            && file_exists(resource_path("js/Pages/Homepage/{$role}.jsx"))) {
+            return $role;
+        }
+
+        return self::FALLBACK_PAGE;
     }
 
     /**
@@ -90,15 +113,41 @@ class HomepageController extends Controller
             $uid = (int) ($sim['viewer_user_id'] ?? Auth::id());
             $from = !empty($sim['date']) ? Carbon::parse($sim['date'])->startOfDay() : null;
 
-            return app(BirthdayReminderService::class)
+            $service = app(BirthdayReminderService::class);
+            $birthdays = $service
                 ->upcoming(1, $from)
                 ->filter(fn ($c) => (int) ($c['days_until'] ?? -1) === 0 && (int) ($c['owner_user_id'] ?? 0) === $uid)
-                ->map(fn ($c) => [
-                    'name'   => $c['name'] ?? 'Cliente',
-                    'phone'  => $c['client_phone'] ?? null,
-                    'number' => $c['policies'][0]['number'] ?? null,
-                ])
-                ->values()
+                ->values();
+
+            // Same resolution as the at-risk pop-ups (LF-100239): the policy's
+            // own proposal before the NIF, name and phone from one record, and
+            // the fuller of that name and Real Vida's. The birthday itself was
+            // found NIF-first, so the resolved record is only used when it is
+            // the person born that day; otherwise the service's own record.
+            $contacts = ClientContactResolver::for(
+                $birthdays->pluck('nif'),
+                $birthdays->map(fn ($c) => $c['policies'][0]['id'] ?? null),
+            );
+
+            return $birthdays
+                ->map(function ($c) use ($contacts, $service) {
+                    $contact = $contacts->contact($c['nif'] ?? null, $c['policies'][0]['id'] ?? null, $c['holder_name'] ?? null);
+
+                    if ($service->parseBirthDate($contact['birth_date'])?->format('Y-m-d') !== ($c['birth_date'] ?? null)) {
+                        $contact = [
+                            'name'  => ClientContactResolver::fullerName($c['name'] ?? null, $c['holder_name'] ?? null),
+                            'phone' => $c['client_phone'] ?? null,
+                        ];
+                    }
+
+                    return [
+                        'name'   => $contact['name'] ?? $c['name'] ?? 'Cliente',
+                        'phone'  => $contact['phone'],
+                        'number' => $c['policies'][0]['number'] ?? null,
+                        // «Acede ao processo» opens this policy directly (LF-100240).
+                        'process_url' => self::processUrl($c['policies'][0]['id'] ?? null, $c['policies'][0]['number'] ?? null),
+                    ];
+                })
                 ->all();
         } catch (\Throwable $e) {
             return [];
@@ -146,13 +195,18 @@ class HomepageController extends Controller
                     $level = $fixedLevel ?? ($days >= 21 ? 3 : ($days >= 11 ? 2 : 1));
                     $byPolicy[$num] = [
                         'number' => $num,
-                        'name'   => $row['holder_name'] ?? 'Cliente',
+                        'name'   => $row['client_name'] ?? 'Cliente',
+                        // Real Vida sends no phone; this one comes from the
+                        // client's record on the platform, when there is one.
+                        'phone'  => $row['client_phone'] ?? null,
                         'days'   => $days,
                         'amount' => $row['amount'] ?? null,
                         'level'  => $level,
                         // Referência MB para o cliente regularizar (LF-100229).
                         'entity'    => $row['entity_mb'] ?? null,
                         'reference' => $row['reference_mb'] ?? null,
+                        // «Acede ao processo» opens this policy, not the whole list (LF-100240).
+                        'process_url' => self::processUrl($row['policy_id'] ?? null, $num),
                     ];
                 }
             }
@@ -161,6 +215,23 @@ class HomepageController extends Controller
         } catch (\Throwable $e) {
             return [];
         }
+    }
+
+    /**
+     * Where a pop-up's «Acede ao processo» lands (LF-100240): the policy's own
+     * page when the platform knows the policy; otherwise — a policy only Real
+     * Vida reports — "Apólices em Risco" already searched for that number, so
+     * the consultant still lands on that one client and never on the full list.
+     */
+    private static function processUrl(int|string|null $policyId, int|string|null $number): ?string
+    {
+        if ((int) $policyId > 0) {
+            return route('proposal.review-policy', ['id' => (int) $policyId]);
+        }
+
+        $number = trim((string) $number);
+
+        return $number !== '' ? route('reminders.at-risk', ['search' => $number]) : null;
     }
 
     /**

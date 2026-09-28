@@ -679,7 +679,8 @@ Campos de CADA cenário (usa exatamente estas chaves):
 - prestacao: montante da prestação do período INICIAL (Secção 6), valor numérico
 - seguro_multirriscos: prémio do seguro multirriscos exigido (Secção 8), TAL
   COMO está no documento, sempre com a chave "basis" — ver "Seguro multirriscos"
-- despesas_escritura: despesas da escritura/registo suportadas pelo cliente
+- despesas_escritura: despesas da escritura/registo suportadas pelo cliente (o
+  «DPA») — ver "Despesas da escritura (DPA)"
 - impostos_escritura: impostos da escritura (IMT, Imposto do Selo), valor numérico
 - comissoes_iniciais: comissões iniciais do banco (dossier, avaliação, Secção 4)
 
@@ -715,6 +716,21 @@ junta a chave "parcelas" com a lista dos valores de cada parcela, copiados do
 documento, e em "value" o total só se o próprio documento o indicar (ex.:
 { "value": null, "confidence": 0.9, "parcelas": [3542.02, 1600, 1080] }). O
 sistema soma as parcelas.
+
+Despesas da escritura (DPA): cada banco compõe esta despesa com parcelas
+diferentes (registos, certificados, solicitadoria, Casa Pronta…). Tal como nos
+impostos, NÃO somes tu — junta a chave "parcelas" com o valor de cada parcela
+copiado do documento, e em "value" o total só se o próprio documento o indicar.
+Não incluas aqui comissões do banco (dossier, avaliação, formalização do
+crédito) — essas vão em comissoes_iniciais — nem impostos (IMT, Imposto do
+Selo), que vão em impostos_escritura. Nunca contes a mesma parcela em dois
+campos.
+
+Comissões iniciais: da mesma forma, se a FINE apresentar várias comissões do
+banco (ex.: avaliação, dossier, formalização do crédito), NÃO somes tu — junta
+a chave "parcelas" com o valor de cada comissão copiado do documento (já com o
+imposto que o documento lhe acrescenta), e em "value" o total só se o próprio
+documento o indicar.
 PROMPT;
     }
 

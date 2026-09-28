@@ -695,7 +695,7 @@ export const useSimulationMapPdfGenerator = ({
     try {
       return await buildBlob();
     } catch (error) {
-      console.error('Erro ao gerar o PDF do mapa:', error);
+      console.error('Erro ao gerar o PDF do mapa:', error?.message);
       return null;
     }
   };
@@ -711,7 +711,7 @@ export const useSimulationMapPdfGenerator = ({
         description: 'O PDF foi baixado para o seu dispositivo.',
       });
     } catch (error) {
-      console.error('Erro ao baixar o PDF:', error);
+      console.error('Erro ao baixar o PDF:', error?.message);
       handleToast({
         message: 'Erro ao baixar o PDF',
         type: 'error',
