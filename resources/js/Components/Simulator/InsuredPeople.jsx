@@ -54,7 +54,7 @@ export default function InsuredPeople({ formData, onChange, errors = {}, ageLimi
                             1.ª PESSOA SEGURA
                         </span>
                     </p>
-                    <div className="flex flex-col space-y-4 bg-primary p-4 mt-8 rounded-3xl">
+                    <div className="flex flex-col space-y-4 bg-primary p-4 mt-8 rounded-3xl [&_[aria-live]]:text-red-300">
                         <DateInput
                             title="Data de nascimento da 1.ª Pessoa Segura"
                             titleColor="text-white"
@@ -103,7 +103,7 @@ export default function InsuredPeople({ formData, onChange, errors = {}, ageLimi
                     <div
                         className={`${
                             formData.numberOfInsurances == 2
-                                ? "bg-primary  text-white"
+                                ? "bg-primary  text-white [&_[aria-live]]:text-red-300"
                                 : "bg-gray-100 text-neutral-600"
                         } p-4 mt-8 rounded-3xl flex flex-col space-y-4`}
                     >

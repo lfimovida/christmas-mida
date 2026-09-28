@@ -103,7 +103,7 @@ test("2.ª pessoa segura: a data só é obrigatória com 2 pessoas — número o
     for (const n of [2, "2"]) {
         const r = validateVpForm(valid({ numberOfInsurances: n }), { now: NOW });
         assert.equal(r.errors.birthDay2Insurance, REQUIRED, `numberOfInsurances=${JSON.stringify(n)}`);
-        assert.match(r.toast.description, /2º titular/);
+        assert.match(r.toast.description, /2.ª pessoa segura/);
     }
     assert.equal(validateVpForm(valid({ numberOfInsurances: 2, birthDay2Insurance: "1990-01-01" }), { now: NOW }).isValid, true);
 });
@@ -112,7 +112,7 @@ test("todos os erros de uma vez, pela ordem do ecrã, e o toast é o do primeiro
     const r = validateVpForm(valid({ birthDay1Insurance: "", capital: "", parcel: "", date: "" }), { now: NOW });
     assert.deepEqual(Object.keys(r.errors), ["birthDay1Insurance", "capital", "parcel", "date"]);
     assert.equal(r.firstField, "birthDay1Insurance");
-    assert.match(r.toast.description, /1º titular/);
+    assert.match(r.toast.description, /1.ª pessoa segura/);
     assert.deepEqual(erroredFieldLabels(r.errors), [
         VP_FIELD_LABELS.birthDay1Insurance,
         VP_FIELD_LABELS.capital,
