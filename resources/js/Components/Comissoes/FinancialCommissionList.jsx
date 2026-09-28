@@ -27,7 +27,7 @@ import { handleToast } from '@/Components/toast';
 import { apiUrl } from '@/Utils/apiUrl';
 import { cn } from '@/lib/utils';
 import { fieldClass } from '@/lib/fieldStyles';
-import { autoOpenIds, isCommissionOpen, setAllOverrides } from '@/lib/commissionCollapse';
+import { autoOpenIds, isCommissionOpen, setAllOverrides, toggleOverride } from '@/lib/commissionCollapse';
 import { COMMISSION_STATUS_TONE, statusBadge, statusLeftBorder } from "@/lib/statusStyles";
 
 const getMonthName = (month) => {
@@ -225,7 +225,7 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
     const autoOpen = autoOpenIds(commissionsData, { search: filters.search });
     const pageIds = commissionsData.map((c) => c.id);
     const isOpen = (id) => isCommissionOpen(id, openOverrides, autoOpen);
-    const toggleOpen = (id) => setOpenOverrides((prev) => ({ ...prev, [id]: !isOpen(id) }));
+    const toggleOpen = (id) => setOpenOverrides((prev) => toggleOverride(prev, id, autoOpen));
     const allOpen = pageIds.length > 0 && pageIds.every(isOpen);
 
     const toggleSelectAll = () => {

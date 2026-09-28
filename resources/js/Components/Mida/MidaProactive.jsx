@@ -182,7 +182,7 @@ export default function MidaProactive({ enabled = false, userId = null, onOpen =
                                     type="button"
                                     onClick={() => dismiss(item.key)}
                                     aria-label="Dispensar este aviso"
-                                    className="text-neutral-200 hover:text-neutral-600"
+                                    className="text-neutral-600 hover:text-neutral-800"
                                 >
                                     <FaTimes size={10} />
                                 </button>

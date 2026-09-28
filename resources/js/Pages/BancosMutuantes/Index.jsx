@@ -289,7 +289,7 @@ function BankDetail({ bank, onBack }) {
                         {data.rates.map((r, i) => (
                             <tr key={i}>
                                 <td className="pr-3">
-                                    <input type="text" value={r.tipo} onChange={(e) => setRate(i, "tipo", e.target.value)} placeholder="Tipo" className="w-full bg-transparent border-0 px-0 py-2 text-neutral-900 focus:ring-0 placeholder-neutral-200" />
+                                    <input type="text" value={r.tipo} onChange={(e) => setRate(i, "tipo", e.target.value)} placeholder="Tipo" className="w-full bg-transparent border-0 px-0 py-2 text-neutral-900 focus:ring-0 placeholder-neutral-600" />
                                 </td>
                                 <td className="pr-3">
                                     <input type="text" value={r.anos} onChange={(e) => setRate(i, "anos", e.target.value)} className={`${PILL_SM} text-center`} />

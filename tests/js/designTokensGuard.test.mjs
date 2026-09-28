@@ -141,3 +141,58 @@ test('resources/js segue a paleta e as formas da proposta, e não tem overlays f
     const why = RULES.map((r) => `  ${r.id}: ${r.why}`).join('\n');
     assert.deepEqual(all, [], `\n${all.join('\n')}\n\nRegras (LF-100369, DESIGN-proposta):\n${why}`);
 });
+
+// ── Variantes do Button que existem (revisão rev-a do PR 2) ─────────────────
+// A renomeação default/outline/destructive → dark/secondary/danger deixou um
+// `variant={activo ? 'default' : 'outline'}` para trás: o cva não conhece o
+// nome, o botão fica sem cor nenhuma e o filtro de datas das comissões deixou
+// de mostrar qual estava activo. Um nome de variante que não existe falha aqui.
+const BUTTON_VARIANTS = ['primary', 'secondary', 'dark', 'danger', 'ghost', 'link'];
+const BUTTON_SIZES = ['sm', 'md', 'lg', 'icon'];
+
+export function unknownButtonProps(src) {
+    const ast = parse(src, { sourceType: 'module', plugins: ['jsx'], errorRecovery: true });
+    let local = null;
+    for (const n of ast.program.body) {
+        if (n.type === 'ImportDeclaration' && /(^|\/)ui\/button$/.test(n.source.value)) {
+            for (const sp of n.specifiers) if (sp.imported?.name === 'Button') local = sp.local.name;
+        }
+    }
+    if (!local) return [];
+    const out = [];
+    traverse(ast, {
+        JSXAttribute(p) {
+            const el = p.parentPath.node.name;
+            if (el.type !== 'JSXIdentifier' || el.name !== local) return;
+            const prop = p.node.name.name;
+            const allowed = prop === 'variant' ? BUTTON_VARIANTS : prop === 'size' ? BUTTON_SIZES : null;
+            if (!allowed || !p.node.value) return;
+            const check = (node) => { if (!allowed.includes(node.value)) out.push(`${prop}="${node.value}" (linha ${node.loc.start.line})`); };
+            // só os literais que podem SER o valor (não os de uma comparação)
+            const results = (e) => {
+                if (!e) return [];
+                if (e.type === 'StringLiteral') return [e];
+                if (e.type === 'JSXExpressionContainer') return results(e.expression);
+                if (e.type === 'ConditionalExpression') return [...results(e.consequent), ...results(e.alternate)];
+                if (e.type === 'LogicalExpression') return e.operator === '&&' ? results(e.right) : [...results(e.left), ...results(e.right)];
+                return [];
+            };
+            results(p.node.value).forEach(check);
+        },
+    });
+    return out;
+}
+
+test('âncora: uma variante ou tamanho que o Button não tem é apanhado', () => {
+    const src = `import { Button } from "@/Components/ui/button";
+        export default () => <><Button variant={on ? 'default' : 'outline'} size="default" /><Button variant="primary" size="sm" /></>;`;
+    assert.deepEqual(unknownButtonProps(src).map((x) => x.split(' ')[0]), ['variant="default"', 'variant="outline"', 'size="default"']);
+});
+
+test('resources/js: todos os <Button> usam variantes e tamanhos que existem', () => {
+    const bad = [];
+    for (const f of walk(join(root, 'resources', 'js'))) {
+        for (const v of unknownButtonProps(readFileSync(f, 'utf8'))) bad.push(`${relative(root, f)}: ${v}`);
+    }
+    assert.deepEqual(bad, []);
+});

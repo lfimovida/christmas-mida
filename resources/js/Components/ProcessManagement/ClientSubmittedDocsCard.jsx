@@ -974,7 +974,7 @@ export default function ClientSubmittedDocsCard({
             {/* Cabeçalho */}
             <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
                 <div>
-                    <h3 className="text-primary font-extrabold text-lg sm:text-xl">{title}</h3>
+                    <h2 className="text-xl font-bold text-neutral-900">{title}</h2>
                     {showSubmissionChrome && (
                         <p className="text-accent-ink font-bold text-sm mt-1">{validatedCats}/{totalCats} Categorias Validadas</p>
                     )}
@@ -2208,7 +2208,7 @@ export function OtherDocumentsCard({
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             <div className="flex items-center justify-between">
-                <h3 className="text-primary font-extrabold text-lg sm:text-xl">Outros Documentos</h3>
+                <h2 className="text-xl font-bold text-neutral-900">Outros Documentos</h2>
                 <button type="button" onClick={() => setCollapsed((v) => !v)} className="p-1">
                     <FaChevronDown className={`text-accent-ink transition-transform ${open ? '' : '-rotate-90'}`} />
                 </button>

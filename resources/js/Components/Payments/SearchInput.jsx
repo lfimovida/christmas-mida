@@ -37,7 +37,7 @@ export default forwardRef(function SearchInput(
                 type={type}
                 className={
                     className +
-                    " rounded-full h-full mt-1 p-4 block w-full bg-white text-black placeholder:text-neutral-200" +
+                    " rounded-full h-full mt-1 p-4 block w-full bg-white text-black placeholder:text-neutral-600" +
                     " " +
                     (errorMessage
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 "

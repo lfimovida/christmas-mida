@@ -74,7 +74,7 @@ test('a Equipa desenha a fatia paginada, com a navegação e a página 1 ao filt
     assert.match(src, /<Pagination[\s\S]*?onPageChange=\{handlePageChange\}/);
     assert.match(src, /handleSearch = \(query\) => \{[^}]*setPage\(1\);/, 'pesquisar volta à página 1');
     assert.match(src, /handleCategorySelect = \(index\) => \{[^}]*setPage\(1\);/, 'filtrar volta à página 1');
-    assert.match(src, /history\.replaceState\(/);
+    assert.match(src, /replaceUrlKeepingInertia\(next, router\)/, 'o URL passa pelo router do Inertia (lib/inertiaUrl)');
     const nav = readFileSync(new URL('../../resources/js/Components/Pagination.jsx', import.meta.url), 'utf8');
     assert.match(nav, /aria-label=\{label\}/);
     assert.match(nav, /label = "Paginação"/);

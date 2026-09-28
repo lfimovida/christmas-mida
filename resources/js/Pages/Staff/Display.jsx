@@ -4,9 +4,10 @@ import SearchInput from "@/Components/SearchInput";
 import SimpleDropdown from "@/Components/SimpleDropdown";
 import TeamDisplay from "@/Components/Staff/TeamDisplay";
 import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
-import { Link, usePage } from "@inertiajs/react";
+import { Link, router, usePage } from "@inertiajs/react";
 import { useEffect, useRef, useState } from "react";
 import { paginate, readPageParam, withPageParam } from "@/lib/clientPagination";
+import { replaceUrlKeepingInertia } from "@/lib/inertiaUrl";
 
 // LF-100369 F6 — 24 pessoas por página (divide as grelhas de 2, 3 e 4 colunas).
 const STAFF_PAGE_SIZE = 24;
@@ -153,7 +154,10 @@ export default function Display({
         if (typeof window === "undefined") return;
         const next = withPageParam(window.location.href, pageData.page);
         if (next !== window.location.href) {
-            window.history.replaceState(window.history.state, "", next);
+            // Pelo router do Inertia: só com o history, a visita seguinte
+            // (p. ex. «Editar») repunha o URL sem ?pagina= e o «voltar» caía
+            // na página 1 (lib/inertiaUrl).
+            replaceUrlKeepingInertia(next, router);
         }
     }, [pageData.page]);
 

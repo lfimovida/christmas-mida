@@ -36,3 +36,9 @@ export function setAllOverrides(overrides, ids, open) {
     for (const id of Array.isArray(ids) ? ids : []) next[id] = open === true;
     return next;
 }
+
+// O botão de cada comissão: inverte o que se vê AGORA (regra incluída) e
+// guarda-o como escolha manual.
+export function toggleOverride(overrides, id, autoOpen) {
+    return { ...(overrides || {}), [id]: !isCommissionOpen(id, overrides, autoOpen) };
+}

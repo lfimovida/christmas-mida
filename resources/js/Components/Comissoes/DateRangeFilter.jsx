@@ -86,7 +86,8 @@ export default function DateRangeFilter({ onFilterChange, initialStartDate = nul
                 {presets.map((p) => (
                     <Button
                         key={p.value}
-                        variant={preset === p.value ? 'default' : 'outline'}
+                        variant={preset === p.value ? 'dark' : 'secondary'}
+                        aria-pressed={preset === p.value}
                         size="sm"
                         onClick={() => applyPreset(p.value)}
                         className="h-8 text-xs"

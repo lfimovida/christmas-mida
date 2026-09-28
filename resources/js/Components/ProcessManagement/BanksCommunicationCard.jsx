@@ -957,7 +957,7 @@ export default function BanksCommunicationCard({
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             {/* Header */}
             <div className="flex items-center justify-between mb-4">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">Comunicação com os Bancos</h3>
+                <h2 className="text-xl font-bold text-neutral-900">Comunicação com os Bancos</h2>
                 <div className="flex items-center gap-2">
                     <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? 'Expandir' : 'Recolher'}>
                         <FaChevronDown className={`transition-transform ${collapsed ? '-rotate-90' : ''}`} />
