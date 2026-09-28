@@ -63,6 +63,8 @@ class MidaChatLoopTest extends TestCase
         foreach ([
             '2026_06_07_000001_create_mida_conversations_table.php',
             '2026_06_07_000002_create_mida_messages_table.php',
+            // LF-100199: o MidaChatService liga cada turno ao processo que tocou.
+            '2026_09_11_100100_create_mida_message_proposals_table.php',
         ] as $migration) {
             (require database_path('migrations/' . $migration))->up();
         }

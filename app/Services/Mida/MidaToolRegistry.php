@@ -218,6 +218,135 @@ class MidaToolRegistry
      */
     private const FINE_VIEW_ROLES = ['CreditManager', 'CEO', 'OperationsDirector', 'FinancialDirector'];
 
+    /**
+     * Ferramentas que leem ou escrevem UM processo => o argumento com o id.
+     *
+     * A resposta da Mida repete o que estas ferramentas devolvem (notas do
+     * processo, estado dos documentos, a leitura da FINE, os dados de um
+     * titular) — texto sobre o cliente —, por isso o MidaChatService liga o turno
+     * ao processo em `mida_message_proposals` e a retirada de consentimento sabe
+     * que mensagens expurgar (LF-100199). `list_processes` e as contagens do
+     * pipeline ficam de fora: devolvem números, etapas e nomes da equipa.
+     *
+     * Um teste (MidaProcessLinkTest) obriga qualquer ferramenta com um parâmetro
+     * `process_id` a estar aqui, para uma ferramenta nova não escapar calada.
+     */
+    public const PROCESS_ARGUMENT = [
+        'get_process' => 'id',
+        'get_process_documents_status' => 'process_id',
+        'get_fine_summary' => 'process_id',
+        'add_process_note' => 'process_id',
+        'update_process_priority' => 'process_id',
+        'update_process_stage' => 'process_id',
+        'assign_process' => 'process_id',
+        'update_process_funding_details' => 'process_id',
+        'update_process_pending_side' => 'process_id',
+        'add_process_account_holder' => 'process_id',
+        'update_process_credit_manager' => 'process_id',
+    ];
+
+    /**
+     * Ferramentas que CRIAM um processo: o id não vem nos argumentos, vem no
+     * resultado (`process_id`), e a conversa passa a ser desse processo.
+     */
+    public const PROCESS_RESULT = ['create_credit_process', 'convert_lead'];
+
+    /** Ferramentas que tocam UMA lead => o argumento com o id. */
+    public const LEAD_ARGUMENT = [
+        'add_lead_note' => 'lead_id',
+        'update_lead_status' => 'lead_id',
+        'record_lead_contact_attempt' => 'lead_id',
+        'claim_lead' => 'lead_id',
+        'convert_lead' => 'lead_id',
+    ];
+
+    /** Ferramentas que devolvem uma LISTA de leads — com nome, telefone e email. */
+    public const LEAD_LIST_TOOLS = ['list_leads'];
+
+    /**
+     * Ferramentas que devolvem notificações em bruto: o `data` de uma
+     * notificação de processo traz o nome e o email do cliente (ex.:
+     * rgpd_consent_expired). Liga-se ao processo pelas mesmas chaves que o
+     * deleteStaffNotifications() da retirada usa.
+     */
+    public const NOTIFICATION_LIST_TOOLS = ['list_notifications'];
+
+    /**
+     * Os processos que uma chamada de ferramenta tocou, para o MidaChatService
+     * ligar o turno (LF-100199).
+     *
+     * As leads entram por aqui porque a conversa que só usou ferramentas de
+     * leads não tinha ligação nenhuma e escapava inteira à retirada — e o
+     * `list_leads` devolve nome, telefone e email (achado da re-verificação de
+     * 11/09). A lead resolve-se pelo `leads.proposal_id`: é a mesma ligação que o
+     * expurgo usa para anonimizar a lead de origem. Uma lead que ainda não deu
+     * processo não liga nada — não há processo a que pertença.
+     *
+     * Uma listagem liga TODOS os processos das leads devolvidas: a resposta pode
+     * repetir qualquer uma delas, e deixar de fora o titular que pediu para ser
+     * esquecido é pior do que apagar, com ele, uma frase sobre outra lead.
+     *
+     * @return array<int, int>
+     */
+    public static function proposalsTouched(string $tool, array $args, array $result): array
+    {
+        if (! ($result['ok'] ?? false)) {
+            return [];
+        }
+
+        if ($argument = self::PROCESS_ARGUMENT[$tool] ?? null) {
+            $id = (int) ($args[$argument] ?? 0);
+
+            return $id > 0 ? [$id] : [];
+        }
+
+        $decoded = json_decode((string) ($result['content'] ?? ''), true);
+        $decoded = is_array($decoded) ? $decoded : [];
+
+        if (in_array($tool, self::PROCESS_RESULT, true)) {
+            $id = (int) ($decoded['process_id'] ?? 0);
+            if ($id > 0) {
+                return [$id];
+            }
+        }
+
+        $leadIds = [];
+        if ($argument = self::LEAD_ARGUMENT[$tool] ?? null) {
+            $leadIds[] = (int) ($args[$argument] ?? 0);
+        }
+        if (in_array($tool, self::LEAD_LIST_TOOLS, true)) {
+            foreach ($decoded['leads'] ?? [] as $lead) {
+                $leadIds[] = (int) ($lead['id'] ?? 0);
+            }
+        }
+
+        $processIds = [];
+        if (in_array($tool, self::NOTIFICATION_LIST_TOOLS, true)) {
+            foreach ($decoded['notifications'] ?? [] as $notification) {
+                $data = is_array($notification['data'] ?? null) ? $notification['data'] : [];
+                if (($data['related_model_type'] ?? null) === \App\Models\Proposal::class) {
+                    $processIds[] = (int) ($data['related_model_id'] ?? 0);
+                }
+                $processIds[] = (int) data_get($data, 'data.proposal_id', 0);
+                $processIds[] = (int) ($data['proposal_id'] ?? 0);
+            }
+        }
+        $processIds = array_values(array_unique(array_filter($processIds)));
+
+        $leadIds = array_filter($leadIds);
+        if ($leadIds === []) {
+            return $processIds;
+        }
+
+        return Lead::whereIn('id', $leadIds)
+            ->whereNotNull('proposal_id')
+            ->pluck('proposal_id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+    }
+
     private const WRITE_TOOLS = [
         'add_process_note', 'update_process_priority', 'update_process_stage',
         'assign_process', 'cancel_policy', 'reactivate_policy',
