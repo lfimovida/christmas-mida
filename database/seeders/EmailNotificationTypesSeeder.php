@@ -461,6 +461,20 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'form_email',
                 ],
             ],
+            [
+                'key' => 'funding_document_removed_client',
+                'name' => 'Documento Validado Removido (Notificação ao Cliente)',
+                'description' => 'Email ao cliente quando a equipa de crédito elimina um documento que já tinha sido validado. Avisa o cliente, pelo nome do documento, que precisa de o reenviar (LF-100101).',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
 
             // Financing
             [

@@ -45,7 +45,7 @@ class ProcessManagementController extends Controller
      * the 7-day RGPD window lapses unsigned. Listing it here ahead of that PR
      * is a no-op until proposals start being stamped with that stage.
      */
-    private const COMPLETED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+    private const COMPLETED_STAGES = \App\Models\Proposal::COMPLETED_STAGES;
 
     /**
      * Roles whose credit scope is the whole company, in getFilteredProposalsQuery().
@@ -707,15 +707,63 @@ class ProcessManagementController extends Controller
         });
         }
 
-        // The type changed: discard the documents uploaded for the PREVIOUS type.
-        // Their slots (funding_required_document_id) belong to the old type and
-        // would otherwise surface under "Outros documentos". Genuine ad-hoc
-        // attachments (no slot, funding_required_document_id NULL) are kept.
+        // The type changed. LF-298: a document the client already submitted that
+        // is ALSO required by the new type must be kept — only documents whose
+        // slot is exclusive to the old type are removed. The required-document
+        // rows are per-type (same title exists once per financing_type), so a
+        // kept document is RE-LINKED to the new type's matching slot; otherwise
+        // its FK would still point at the old type and it would fall out of the
+        // validation cycle into "Outros documentos". Genuine ad-hoc attachments
+        // (no slot, funding_required_document_id NULL) are always kept.
         if (($validated['old_financing_type'] ?? null) !== $newType) {
-            $staleDocs = \App\Models\Document::where('proposal_id', $proposal->id)
+            // Titles required by the NEW type → the new required-document ROW
+            // (its id AND is_per_holder). Keyed by title, which is the natural
+            // cross-type identity of a slot.
+            $newRows = \App\Models\FundingRequiredDocument::forType((string) $newType)->get();
+            // A type with no list of its own («Crédito ao Consumo», legacy free-text
+            // types) is served the «Crédito Pessoal» list everywhere else — the
+            // client page, the validation summary, the request email. Without the
+            // same fallback here every submitted document looked exclusive to the
+            // old type and was deleted, while the new checklist asked for the very
+            // same documents again.
+            if ($newRows->isEmpty()) {
+                $newRows = \App\Models\FundingRequiredDocument::forType('Crédito Pessoal')->get();
+            }
+            $newRowByTitle = $newRows->keyBy('title');
+
+            $slotDocs = \App\Models\Document::where('proposal_id', $proposal->id)
                 ->whereNotNull('funding_required_document_id')
                 ->get();
-            foreach ($staleDocs as $doc) {
+
+            // Old slot id → title, to decide what each existing document was for.
+            $oldTitleById = \App\Models\FundingRequiredDocument::whereIn(
+                'id',
+                $slotDocs->pluck('funding_required_document_id')->unique()->all()
+            )->get()->keyBy('id')->map(fn ($r) => $r->title);
+
+            foreach ($slotDocs as $doc) {
+                $title = $oldTitleById[$doc->funding_required_document_id] ?? null;
+                $newRow = $title !== null ? $newRowByTitle->get($title) : null;
+
+                // Still required by the new type → keep it, re-linked to the new
+                // slot. The client does not have to submit it again.
+                if ($newRow) {
+                    $doc->funding_required_document_id = $newRow->id;
+                    // If the slot is per-holder in one type but not the other, the
+                    // account_holder_id has to follow — a document keyed to a
+                    // holder but pointing at a shared (":null") slot would render
+                    // outside the checklist and silently leave the cycle.
+                    if (!$newRow->is_per_holder) {
+                        $doc->account_holder_id = null;
+                    }
+                    $doc->save();
+                    continue;
+                }
+
+                // Exclusive to the old type → discard file + row. #191 moved
+                // client docs to the private disk behind DocumentStorageService —
+                // deleteFile() knows both disks, so it replaces the old
+                // Storage::disk('public'/'private') pair.
                 DocumentStorageService::deleteFile($doc->path);
                 $doc->delete();
             }
@@ -4940,6 +4988,11 @@ class ProcessManagementController extends Controller
             'docsComplete' => $docsSlotSummary['total'] > 0 && $docsSlotSummary['filled'] === $docsSlotSummary['total'],
             'docsTotalCount' => $docsSlotSummary['total'],
             'docsValidation' => $docsValidation,
+            // LF-299: documentação submetida tem de ser atualizada de 3 em 3
+            // meses. Quando a submissão/aprovação atual já passou os 3 meses, a
+            // GC vê um aviso no cartão para pedir a atualização.
+            'docsRefreshDue' => $proposal->fundingDocsNeedRefresh(),
+            'docsRefreshDueAt' => $proposal->fundingDocsRefreshDueAt()?->format('d-m-Y'),
             'isCoordinator' => $isCoordinator, // Pass flag to frontend
             'assignableUsers' => $assignableUsers,
             'gcOptions' => $gcOptions,
@@ -6045,12 +6098,36 @@ class ProcessManagementController extends Controller
             abort(403, 'You do not have permission to delete documents');
         }
 
+        // LF-100101: deleting a document the credit team had ALREADY validated
+        // silently reopened its slot to "Não submetido" — the client only found
+        // out from the next generic reminder, or never. Capture whether it was
+        // validated (and its client-facing name) BEFORE the row is gone, so we
+        // can notify him to reenviar. Rejecting is the preferred path (it carries
+        // a reason and its own email); this covers the exceptional deletion.
+        $wasValidated = $document->review_status === 'approved';
+        $removedLabel = $this->documentClientLabel($document, $proposal);
+
         // Delete the file from storage. Everything lives on the private disk
         // since LF-100089; rows predating documents:move-to-private may still
-        // have their only copy on the public one.
+        // have their only copy on the public one — deleteFile() covers both.
         DocumentStorageService::deleteFile($document->path);
 
         $document->delete();
+
+        // Notify the client that a validated document was removed and must be
+        // reenviado. Gated through EmailNotificationService (admin-toggleable);
+        // best-effort, so a mail failure never blocks the deletion.
+        if ($wasValidated) {
+            try {
+                \App\Services\FundingDocumentRequestService::notifyValidatedDocumentRemoved($proposal, $removedLabel);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to notify client of validated document removal', [
+                    'proposal_id' => $proposal->id,
+                    'document_id' => $documentId,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
@@ -6062,6 +6139,41 @@ class ProcessManagementController extends Controller
             'success' => true,
             'message' => 'Document deleted successfully',
         ]);
+    }
+
+    /**
+     * Client-facing name of a document, for the "documento removido" notice: the
+     * required-document title when it fills a slot (e.g. "Recibos de vencimento"),
+     * otherwise the file's own label/name. Mirrors how the validation panel and
+     * the rejection email name a document.
+     */
+    private function documentClientLabel(Document $document, Proposal $proposal): string
+    {
+        // fieldLabel() is the required-document title for a slot doc;
+        // identityLabel() names an identity document; otherwise the file's name.
+        $label = trim((string) ($document->fieldLabel() ?: $document->identityLabel() ?: $document->name));
+        if ($label === '') {
+            $label = 'Documento';
+        }
+
+        // With two titulares the same category exists twice ("Recibos de
+        // vencimento" for each). The notice goes to the 1st holder's inbox, so
+        // without the name he cannot tell WHICH holder's document to reenviar —
+        // prefix it, exactly as the rejection email does.
+        if ($document->account_holder_id) {
+            $proposal->loadProposalDetails();
+            $holders = $proposal->proposalDetails?->accountHolders()
+                ->orderByDesc('first_holder')->orderBy('id')->get(['id', 'name', 'first_holder']);
+            if ($holders && $holders->count() > 1) {
+                $holder = $holders->firstWhere('id', $document->account_holder_id);
+                $name = trim((string) ($holder?->name ?? ''));
+                if ($name !== '') {
+                    $label = $name . ' — ' . $label;
+                }
+            }
+        }
+
+        return $label;
     }
 
     /**

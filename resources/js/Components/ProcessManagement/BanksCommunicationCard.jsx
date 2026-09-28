@@ -16,6 +16,7 @@ import { FaSpinner, FaRegCalendarAlt, FaRegClock, FaChevronDown, FaExclamationTr
 import { handleToast } from '@/Components/toast';
 import { useCollapseMemory } from '@/lib/collapseMemory';
 import { SINGLE_ICON_DATETIME_INPUT } from '@/Components/ProcessManagement/dateTimeInput';
+import { parseScheduledAt, nextPendingSend, isSendDue } from '@/lib/bankSchedule';
 import MessageTextarea, { MessagePreview } from '@/Components/ProcessManagement/MessageTextarea';
 
 // Nomes curtos para exibição (o valor real enviado é o bank_name do contacto).
@@ -158,11 +159,35 @@ export default function BanksCommunicationCard({
     // what that ambiguity looked like on screen.
     const [customMode, setCustomMode] = useState('enviar'); // enviar | agendar
     const [busy, setBusy] = useState(false);
+    // Ticks forward when a scheduled send's moment passes, so the card copy flips
+    // from "agendado para…" to "a ser enviado…" without an F5 (LF-100109).
+    const [now, setNow] = useState(() => Date.now());
 
-    // Próximo lembrete agendado (o mais próximo por sair).
-    const nextScheduled = useMemo(() => {
-        const pend = (scheduledBankSends || []).filter((s) => s.status === 'pending');
-        return pend.length ? pend[0] : null;
+    // O envio agendado ainda por sair, segundo o SERVIDOR (status 'pending'). Fica
+    // visível mesmo depois de passar a hora — só sai quando o servidor deixar de o
+    // reportar como pendente (ver o efeito abaixo). PROD não corre o scheduler ao
+    // minuto, por isso escondê-lo pela hora seria mentir que já foi enviado.
+    const nextScheduled = useMemo(() => nextPendingSend(scheduledBankSends), [scheduledBankSends]);
+    const nextScheduledDue = nextScheduled ? isSendDue(nextScheduled, now) : false;
+
+    // Quando o envio pendente chega à hora, avança o relógio para o texto passar
+    // a "está a ser enviado…". Só isso: a caixa é retirada pelo SERVIDOR — a
+    // sentinela de 30 s do Detail (LF-1087) já recarrega scheduledBankSends e
+    // bankEmailLogs, por isso não há aqui nenhum reload próprio (recon 10/09,
+    // MEDIUM-2: dois pollers na mesma página, um a reimplementar o guarda de
+    // visitas em curso do outro).
+    useEffect(() => {
+        const timers = [];
+        (scheduledBankSends || [])
+            .filter((s) => s && s.status === 'pending')
+            .forEach((s) => {
+                const at = parseScheduledAt(s.scheduled_at);
+                if (!Number.isFinite(at)) return;
+                const delay = at - Date.now();
+                if (delay <= 0) setNow(Date.now());
+                else timers.push(setTimeout(() => setNow(Date.now()), delay + 500));
+            });
+        return () => timers.forEach(clearTimeout);
     }, [scheduledBankSends]);
 
     // Envios agendados que FALHARAM (LF-1119). Um agendamento dispara sem
@@ -1046,8 +1071,16 @@ export default function BanksCommunicationCard({
                                 nomeados porque um agendamento é a única ação da
                                 caixa cujo efeito só se vê no dia seguinte. */}
                             {nextScheduled && (
-                                <div className="flex flex-wrap items-center gap-2 bg-gray-100 text-gray-700 rounded-xl px-4 py-3 mb-4">
-                                    <FaRegCalendarAlt className="shrink-0 text-accent" />
+                                <div className={`flex flex-wrap items-center gap-2 rounded-xl px-4 py-3 mb-4 ${nextScheduledDue ? 'bg-accent/90 text-black' : 'bg-gray-100 text-gray-700'}`}>
+                                    {/* LF-100109: passada a hora, a caixa NÃO desaparece —
+                                        PROD não corre o scheduler ao minuto, e sumir pela
+                                        hora do relógio seria afirmar um envio que pode não
+                                        ter saído. O texto passa a "está a ser enviado…" e a
+                                        caixa só sai quando o servidor deixar de reportar o
+                                        envio como pendente (efeito de reload lá em cima). */}
+                                    {nextScheduledDue
+                                        ? <FaSpinner className="shrink-0 animate-spin" />
+                                        : <FaRegCalendarAlt className="shrink-0 text-accent" />}
                                     <p className="text-sm">
                                         Há um{' '}
                                         <strong>
@@ -1062,6 +1095,9 @@ export default function BanksCommunicationCard({
                                             ? <>, para <strong>{nextScheduled.bank_names.join(', ')}</strong></>
                                             : null}
                                         .
+                                        {nextScheduledDue && (
+                                            <> <strong>Está a ser enviado…</strong> Assim que sair, passa ao histórico.</>
+                                        )}
                                         {/* A GC pode ter marcado respostas DEPOIS de
                                             agendar. O envio sai na mesma — é
                                             documentação, não um lembrete — mas ela
@@ -1072,6 +1108,10 @@ export default function BanksCommunicationCard({
                                             {alreadyRepliedOnSchedule.length === 1 ? 'já respondeu' : 'já responderam'} entretanto.</>
                                         )}
                                     </p>
+                                    {/* Stays while the SERVER still reports the send as pending,
+                                        past its moment too: until the scheduler picks it up the
+                                        server still cancels it, and that is exactly when a GC who
+                                        spots a mistake needs the button. */}
                                     {canManage && (
                                         <button
                                             type="button"
