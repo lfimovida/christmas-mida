@@ -277,6 +277,9 @@ class SimulationMapService
         // descendente + primeiro a entrar torna isso determinístico.
         $fines = BankFine::where('proposal_id', $proposal->id)
             ->whereNotNull('bank_name')
+            // Nunca oferecer ao cliente uma FINE expurgada por retirada de
+            // consentimento (LF-100183): o ficheiro já não existe.
+            ->whereNull('purged_at')
             ->orderByDesc('id')
             ->get(['id', 'bank_name', 'scenario_type']);
 
