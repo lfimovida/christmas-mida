@@ -436,7 +436,32 @@ class FineSameBankOffersTest extends TestCase
             ->assertRedirect()->assertSessionHasNoErrors();
 
         $fines = SimulationMapService::finesForScenario($p, SimulationMapService::scenariosFor($p)[0]);
+        // A FINE do BPI nunca aparece na coluna da CGD, e a coluna que era da
+        // oferta fica sem FINE (o rascunho da Mida exclui-a).
         $this->assertSame(['CGD' => $main->id, 'BPI' => $offer->id], $fines);
+
+        $draft = (new FineReportWriter($this->fakeProvider('Resumo por banco.', new \stdClass())))->writeFor($p, 0);
+        $this->assertSame(['CGD – Aquisição + obras'], $draft['excluded_banks']);
+    }
+
+    public function test_a_reissued_main_fine_wins_over_the_one_recorded_on_the_column(): void
+    {
+        // Revisão r5 R1 / r6 F1: «most recent wins» (MED-1). A coluna «CGD»
+        // carimbada com a FINE A; o banco reemite e a B entra pelo
+        // carregamento manual (que não apaga nem carimba). O cliente vê a B.
+        $p = $this->makeProposal();
+        $a = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'CGD', 'scenario_type' => 'mista', 'path' => 'x/a.pdf']);
+        FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 0, 'scenario_type' => 'mista'] + $this->filled('CGD', ['source_bank_fine_id' => $a->id]));
+        FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 0, 'scenario_type' => 'mista'] + $this->filled('CGD HABITAÇÃO', ['source_bank_fine_id' => $a->id]));
+        $b = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'CGD', 'scenario_type' => 'mista', 'path' => 'x/b.pdf']);
+
+        $this->assertSame(['CGD' => $b->id, 'CGD HABITAÇÃO' => $b->id], SimulationMapService::finesForScenario($p, SimulationMapService::scenariosFor($p)[0]));
+
+        // Uma coluna que não é só o banco, carimbada com uma FINE entretanto
+        // apagada, fica sem FINE (pode ter sido uma oferta a mais; o rascunho
+        // da Mida também a exclui) — a «CGD» continua com a B.
+        $a->delete();
+        $this->assertSame(['CGD' => $b->id], SimulationMapService::finesForScenario($p, SimulationMapService::scenariosFor($p)[0]));
     }
 
     public function test_a_bare_column_whose_recorded_fine_was_deleted_finds_the_new_one_by_name(): void

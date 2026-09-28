@@ -17,7 +17,7 @@ import { loadModule, loadPage, renderPage } from './renderPage.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const {
-    fineOfferColumnName, fineSlotConflicts, fineDefaultOfferLabel, fineTargetColumnIndex, fineBankOptions,
+    fineOfferColumnName, fineSlotConflicts, fineDefaultOfferLabel, fineTargetColumnIndex, fineBankOptions, fineColumnHasFine,
 } = await loadModule('lib/fineReview.js');
 const { simDraftFineNotice } = await loadModule('lib/simulationMap.js');
 const detail = readFileSync(join(root, 'resources/js/Pages/ProcessManagement/Detail.jsx'), 'utf8');
@@ -78,6 +78,11 @@ test('coluna de destino: a FINE principal nunca escreve na coluna da outra ofert
     // Revisão r4 F7: a coluna de uma oferta renomeada para «CGD» continua a ser
     // da oferta (proveniência) — a FINE principal vai para a outra.
     assert.equal(fineTargetColumnIndex({ banks: ['CGD', 'CGD'], expenses: { sourceBankFineId: ['11', ''] } }, 'CGD', { fines }), 1);
+    // Revisão r5 R5/J1: o fluxo real — «CGD» escolhida, só a coluna «CGD/125.000»
+    // no separador, sem ofertas: é essa a coluna (nada de uma segunda).
+    assert.equal(fineTargetColumnIndex({ type: 'fixa', banks: ['ATUAL', 'CGD/125.000'], expenses: {} }, 'CGD', { fines: [fines[0]] }), 1);
+    // Revisão r5 R2: uma oferta de OUTRO cenário não conta neste separador.
+    assert.equal(fineTargetColumnIndex({ type: 'fixa', banks: ['ATUAL', 'CGD/125.000'], expenses: {} }, 'CGD', { fines: [{ ...fines[1], scenario_type: 'mista' }] }), 1);
     // Revisão r3 N1 / r4 F2: sem ofertas a mais, uma coluna feita à mão
     // («CGD/125.000», «CGD Habitação») continua a ser a do banco — nada de
     // colunas duplicadas.
@@ -94,6 +99,25 @@ test('o dropdown do banco mostra o cabeçalho que é só o banco, não o de uma 
     assert.deepEqual(fineBankOptions([{ banks: ['BPI', 'CGD – OBRAS'] }, { banks: ['CGD', 'BPI'] }], 0), ['BPI', 'CGD']);
     // Sem cabeçalho só do banco, fica o que há (como antes).
     assert.deepEqual(fineBankOptions([{ banks: ['CGD/125.000', 'CGD/160.000'] }], 0), ['CGD/125.000']);
+    // Revisão r5 R2: a única coluna da CGD é a de uma oferta viva → «CGD».
+    const offer = [{ id: 11, bank_name: 'CGD', scenario_type: 'mista', offer_label: 'CGD – Obras' }];
+    assert.deepEqual(fineBankOptions([{ banks: ['CGD – Obras', 'BPI'] }], 0, offer), ['CGD', 'BPI']);
+});
+
+test('nota «sem FINE» do PDF: por coluna, como na página do cliente', () => {
+    const fines = [
+        { id: 10, bank_name: 'CGD', scenario_type: 'mista', offer_label: null },
+        { id: 11, bank_name: 'CGD', scenario_type: 'mista', offer_label: 'CGD – Obras' },
+    ];
+    const mista = { type: 'mista' };
+    assert.equal(fineColumnHasFine(fines, 'CGD', mista), true);
+    assert.equal(fineColumnHasFine(fines, 'CGD – Obras', mista), true);
+    // Uma coluna de outra oferta sem FINE própria não usa a da CGD principal.
+    assert.equal(fineColumnHasFine(fines, 'CGD – Terreno', mista), false);
+    assert.equal(fineColumnHasFine([fines[0]], 'CGD – Obras', mista), true, 'sem ofertas a mais, como antes');
+    // Revisão r6 F4: uma oferta de OUTRO cenário não muda a regra deste separador.
+    assert.equal(fineColumnHasFine([{ ...fines[0], scenario_type: 'fixa' }, fines[1]], 'CGD 125K', { type: 'fixa' }), true);
+    assert.equal(fineColumnHasFine(fines, 'BPI', mista), false);
 });
 
 test('o diálogo pergunta substituir / novo cenário e não submete sem escolha', () => {

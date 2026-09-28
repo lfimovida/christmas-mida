@@ -61,7 +61,6 @@ import {
     simAppendBankColumn,
     simBankCanonical,
     simBankMatches,
-    simBankNormalize,
     simBankIsCurrentLoan,
     simOrphanedBankNames,
     simRemapSourceFineIds,
@@ -69,7 +68,7 @@ import {
     simDpaCompositionFor,
     simDpaPartsToText,
 } from '@/lib/simulationMap';
-import { fineBankOptions, fineGroupTargets, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineIsBareBankHeader } from '@/lib/fineReview';
+import { fineBankOptions, fineGroupTargets, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine } from '@/lib/fineReview';
 import { filterPartnerOptions, partnerOptionLabel } from '@/lib/businessPartnerSearch';
 import { flushSimMapSave } from '@/lib/simMapFlush';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
@@ -3259,7 +3258,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             // PROVÁVEL (mutuante da FINE × BankNameMatcher) para pré-selecionar.
             // Revisão O-2: as colunas de TODOS os separadores, não só as do
             // separador aberto (fineBankOptions; o pedido aceita até 50).
-            const mapBanks = fineBankOptions(scenariosRef.current, activeIdx);
+            const mapBanks = fineBankOptions(scenariosRef.current, activeIdx, bankFines);
             for (const b of mapBanks.slice(0, 50)) {
                 fd.append('bank_options[]', b);
             }
@@ -3956,12 +3955,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 // LF-100380: a coluna de uma oferta a mais («CGD – Obras») só
                 // tem FINE com a sua; a FINE principal da CGD não conta para ela
                 // (a mesma regra da página do cliente).
-                const hasFine = (bankName) => bankFines.some(f => {
-                    if (f.scenario_type && scen.type && f.scenario_type !== scen.type) return false;
-                    if (f.offer_label) return simBankNormalize(f.offer_label) === simBankNormalize(bankName);
-                    return simBankMatches(f.bank_name, bankName)
-                        && (fineIsBareBankHeader(bankName) || !bankFines.some(o => o.offer_label && simBankMatches(o.bank_name, bankName)));
-                });
+                const hasFine = (bankName) => fineColumnHasFine(bankFines, bankName, scen);
                 const views = SIM_PDF_VIEW_ORDER
                     .map(key => ({ key, ...simBuildView(scen, key, { hasFine }) }))
                     .filter(simViewHasValues);

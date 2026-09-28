@@ -332,13 +332,14 @@ class SimulationMapService
             $bare = self::isBareBankHeader($column);
 
             // LF-100380: a column that records WHICH FINE filled it (LF-100233)
-            // shows that FINE — this is what keeps two offers of the same bank
-            // apart. Only while that FINE is still of this column's bank and of
-            // this tab's scenario. A recorded FINE that is gone (deleted, purged)
-            // or was moved to another bank leaves an OFFER header («CGD – Obras»)
-            // without one — by name it would get the other offer's FINE (the
-            // Mida draft excludes a deleted one too); a header that is just the
-            // bank falls back by name, as before.
+            // shows that FINE when it is an extra offer — this is what keeps two
+            // offers of the same bank apart. Only while that FINE is still of
+            // this column's bank and of this tab's scenario. A recorded FINE that
+            // is gone (deleted, purged) or was moved to another bank leaves a
+            // header that is not just the bank («CGD – Obras», «CGD Habitação»)
+            // without one: it may have been an extra offer, and by name it would
+            // get the other offer's FINE (the Mida draft excludes it too). Every
+            // other column resolves by name, as on main.
             $source = null;
             $sourceId = $bank['source_bank_fine_id'] ?? null;
             if ($sourceId !== null && $sourceId !== '') {
@@ -350,7 +351,10 @@ class SimulationMapService
                 if ($source === null && ! $bare) {
                     continue;
                 }
-                if ($source !== null && $fits($source)) {
+                // Only an extra offer is pinned to its column: the bank's main
+                // FINE keeps resolving by name, so «most recent wins» (MED-1)
+                // still holds when the bank reissues it (revisão r5 R1 / r6 F1).
+                if ($source !== null && $fits($source) && $source->offer_label !== null) {
                     $out[$column] = $source->id;
                     continue;
                 }
@@ -377,12 +381,6 @@ class SimulationMapService
     }
 
     /**
-     * LF-100380 — the column header names ONLY the bank (the bank's main offer),
-     * not an extra offer: an alias of a known bank («CGD», «Caixa Geral de
-     * Depósitos»), or — for a bank outside the alias table — a header whose whole
-     * name is its identity.
-     */
-    /**
      * LF-100380 — whether a FINE still belongs to a map column: the same bank
      * (canonically, or the header starting with the FINE's bank name — an
      * extra offer of a bank outside the alias table), or the column of its own
@@ -402,6 +400,12 @@ class SimulationMapService
         return $bank !== '' && str_starts_with($norm, $bank . ' ');
     }
 
+    /**
+     * LF-100380 — the column header names ONLY the bank (the bank's main offer),
+     * not an extra offer: an alias of a known bank («CGD», «Caixa Geral de
+     * Depósitos»), or — for a bank outside the alias table — a header whose whole
+     * name is its identity.
+     */
     public static function isBareBankHeader(string $column): bool
     {
         $norm = BankNameMatcher::normalize($column);

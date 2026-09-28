@@ -49,7 +49,7 @@ export function fineGroupTargets(scenarios = [], groups = [], activeIdx = 0) {
  * mesmo nome canónico E o mesmo lado da coluna ATUAL («BCP ATUAL» não é «BCP»).
  * A coluna de destino continua a ser resolvida por nome em cada separador.
  */
-export function fineBankOptions(scenarios = [], activeIdx = 0) {
+export function fineBankOptions(scenarios = [], activeIdx = 0, fines = []) {
     const ordered = [scenarios[activeIdx], ...scenarios.filter((_, i) => i !== activeIdx)];
     const seen = new Set();
     const names = [];
@@ -72,7 +72,11 @@ export function fineBankOptions(scenarios = [], activeIdx = 0) {
             names.push(name);
         }
     }
-    return names;
+    // LF-100380: um banco cuja única coluna é a de uma oferta a mais («CGD –
+    // Obras») aparece pelo código («CGD»): escolher a oferta como «o banco»
+    // escrevia a FINE principal numa segunda coluna com esse nome.
+    const offerNames = new Set((fines || []).filter((f) => f?.offer_label).map((f) => simBankNormalize(f.offer_label)));
+    return names.map((name) => (offerNames.has(simBankNormalize(name)) ? simBankCanonical(name) : name));
 }
 
 /**
@@ -228,13 +232,39 @@ export function fineTargetColumnIndex(scenario, bankName, { fineId = null, offer
     // o banco («CGD – Terreno») deixa de ser a coluna principal. Sem ofertas a
     // mais, qualquer coluna do banco serve, como antes («CGD/125.000» feita à
     // mão, «CGD Habitação»).
-    const bankHasExtra = extra.some((f) => simBankCanonical(f.bank_name) === target);
+    // Por separador, como no servidor ($hasExtraOffer): só as ofertas do cenário
+    // deste separador (ou sem cenário) contam.
+    const bankHasExtra = extra.some((f) => simBankCanonical(f.bank_name) === target && fineFitsScenario(f, scenario));
     const chosen = simBankNormalize(bankName);
     return banks.findIndex((b, i) => simBankCanonical(b) === target
         && simBankIsCurrentLoan(b) === isCurrent
         && (isCurrent || !bankHasExtra || fineIsBareBankHeader(b) || simBankNormalize(b) === chosen)
         && !extraNames.has(simBankNormalize(b))
         && !(ids[i] && extraIds.has(String(ids[i]))));
+}
+
+/** A FINE serve este separador? (a mesma regra do finesForScenario) */
+function fineFitsScenario(fine, scenario) {
+    return !fine?.scenario_type || (!!scenario?.type && fine.scenario_type === scenario.type);
+}
+
+/**
+ * LF-100380 — a nota «sem FINE» do PDF do mapa, por COLUNA (a mesma regra da
+ * página do cliente): a coluna de uma oferta a mais só tem FINE com a sua; a
+ * FINE principal do banco conta para um cabeçalho que é só o banco e — sem
+ * ofertas a mais do banco neste separador — para qualquer coluna do banco.
+ */
+export function fineColumnHasFine(fines = [], columnName = "", scenario = null) {
+    // A mesma tolerância de sempre desta nota: num separador sem tipo, qualquer
+    // FINE do banco conta.
+    const live = (fines || []).filter((f) => !f?.scenario_type || !scenario?.type || f.scenario_type === scenario.type);
+    const norm = simBankNormalize(columnName);
+    if (live.some((f) => f.offer_label && simBankNormalize(f.offer_label) === norm)) return true;
+    const code = simBankCanonical(columnName);
+    if (code === "") return false;
+    const bankHasExtra = live.some((f) => f.offer_label && simBankCanonical(f.bank_name) === code);
+    if (bankHasExtra && !fineIsBareBankHeader(columnName)) return false;
+    return live.some((f) => !f.offer_label && simBankCanonical(f.bank_name) === code);
 }
 
 /**
