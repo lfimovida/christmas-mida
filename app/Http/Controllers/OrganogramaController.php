@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Support\VisibilityScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
@@ -26,11 +27,19 @@ class OrganogramaController extends Controller
 
     public function index()
     {
-        $data = $this->buildTree();
+        // LF-100309 / LF-100323 — o DE, o DDJ, o Consultor e o Formando (por
+        // omissão) só veem a própria estrutura e o superior direto. Decidido
+        // pela definição de backoffice, não aqui.
+        $ownStructure = VisibilityScope::restrictsToOwnStructure(Auth::user());
+
+        $data = $ownStructure
+            ? $this->buildOwnStructureTree(Auth::user())
+            : $this->buildTree();
 
         return Inertia::render('Organograma/Index', [
             'tree' => $data['tree'],
             'unlinked' => $data['unlinked'],
+            'scope' => $ownStructure ? VisibilityScope::OWN_STRUCTURE : VisibilityScope::WHOLE_NETWORK,
             'canEdit' => in_array(Auth::user()->getRoleNames()->first(), self::EDIT_ROLES),
         ]);
     }
@@ -92,23 +101,125 @@ class OrganogramaController extends Controller
         return $descendants;
     }
 
-    private function buildTree()
+    /** Os utilizadores que o organograma desenha: todos menos os inativos. */
+    private function activeUsers()
     {
-        $users = User::with('roles')
+        return User::with('roles')
             ->whereDoesntHave('roles', fn($q) => $q->where('name', 'Inactive'))
             ->get();
+    }
+
+    private function node(User $u): array
+    {
+        return [
+            'id' => $u->id,
+            'name' => $u->name,
+            'role' => $u->getRoleNames()->first() ?? 'N/A',
+            'agent_code' => $u->agent_code,
+            'photo' => $u->photo,
+            'supervisor_id' => $u->supervisor_id,
+            'children' => [],
+        ];
+    }
+
+    /**
+     * LF-100309 — o organograma de quem vê só a própria estrutura: o superior
+     * direto no topo, o próprio por baixo dele e toda a sua subárvore
+     * (`supervisor_id`). Os colegas do mesmo nível (os outros subordinados do
+     * superior) e o resto da rede não entram, nem a lista «sem supervisor».
+     *
+     * A subárvore é percorrida com um conjunto de «já vistos»: `supervisor_id`
+     * pode ter ciclos, e um ciclo não pode pendurar o pedido nem duplicar
+     * pessoas (o mesmo cuidado de DashboardController::subtreeByRoot()).
+     */
+    private function buildOwnStructureTree(User $viewer): array
+    {
+        $users = $this->activeUsers()->keyBy('id');
+
+        if (!$users->has($viewer->id)) {
+            return ['tree' => [], 'unlinked' => []];
+        }
+
+        // LF-100323 — o pai de cada pessoa é o primeiro superior ATIVO acima
+        // dela: um supervisor inativo não desenha caixa, mas a pessoa ativa por
+        // baixo dele continua na estrutura de quem está acima (antes o ramo
+        // era cortado e ela desaparecia do organograma restrito).
+        $parentOf = $this->activeParents($users);
+
+        $childrenOf = [];
+        foreach ($parentOf as $id => $parentId) {
+            if ($parentId !== null) {
+                $childrenOf[$parentId][] = $id;
+            }
+        }
+
+        $seen = [];
+        $build = function (int $id) use (&$build, &$seen, $users, $childrenOf): array {
+            $seen[$id] = true;
+            $node = $this->node($users[$id]);
+            foreach ($childrenOf[$id] ?? [] as $childId) {
+                if (!isset($seen[$childId])) {
+                    $node['children'][] = $build($childId);
+                }
+            }
+
+            return $node;
+        };
+
+        $viewerNode = $build($viewer->id);
+
+        $supervisorId = $parentOf[$viewer->id] ?? null;
+        if ($supervisorId && !isset($seen[$supervisorId])) {
+            $root = $this->node($users[$supervisorId]);
+            $root['children'][] = $viewerNode;
+        } else {
+            $root = $viewerNode;
+        }
+
+        $tree = [$root];
+        $this->sortChildren($tree);
+
+        return ['tree' => $tree, 'unlinked' => []];
+    }
+
+    /**
+     * LF-100323 — para cada utilizador ativo, o primeiro superior ativo na
+     * cadeia de `supervisor_id`, saltando os inativos (e quem já não existe).
+     * null quando não há nenhum. A subida guarda os já visitados: um ciclo só
+     * de inativos não pode pendurar o pedido.
+     *
+     * @return array<int, int|null>
+     */
+    private function activeParents($activeUsers): array
+    {
+        $supervisorOf = User::query()->pluck('supervisor_id', 'id')->all();
+
+        $parentOf = [];
+        foreach ($activeUsers as $u) {
+            $visited = [$u->id => true];
+            $current = $u->supervisor_id;
+            $parent = null;
+            while ($current && !isset($visited[$current])) {
+                if ($activeUsers->has($current)) {
+                    $parent = (int) $current;
+                    break;
+                }
+                $visited[$current] = true;
+                $current = $supervisorOf[$current] ?? null;
+            }
+            $parentOf[$u->id] = $parent;
+        }
+
+        return $parentOf;
+    }
+
+    private function buildTree()
+    {
+        $users = $this->activeUsers();
 
         $mapped = [];
         foreach ($users as $u) {
-            $mapped[$u->id] = [
-                'id' => $u->id,
-                'name' => $u->name,
-                'role' => $u->getRoleNames()->first() ?? 'N/A',
-                'agent_code' => $u->agent_code,
-                'photo' => $u->photo,
-                'supervisor_id' => $u->supervisor_id,
-                'children' => [],
-            ];
+            $mapped[$u->id] = $this->node($u);
         }
 
         // Build parent-child relationships

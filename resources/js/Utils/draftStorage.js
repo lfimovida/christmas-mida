@@ -18,7 +18,7 @@ export function getAllDrafts() {
         // Sort by timestamp descending (newest first)
         return drafts.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
     } catch (error) {
-        console.error('Error reading drafts from localStorage:', error);
+        console.error('Error reading drafts from localStorage:', error?.message);
         return [];
     }
 }
@@ -71,7 +71,7 @@ export function saveDraft(proposalData, draftName = null) {
         localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(drafts));
         return draftId;
     } catch (error) {
-        console.error('Error saving draft to localStorage:', error);
+        console.error('Error saving draft to localStorage:', error?.message);
         throw error;
     }
 }
@@ -86,7 +86,7 @@ export function getDraft(draftId) {
         const drafts = getAllDrafts();
         return drafts.find(draft => draft.id === draftId) || null;
     } catch (error) {
-        console.error('Error getting draft from localStorage:', error);
+        console.error('Error getting draft from localStorage:', error?.message);
         return null;
     }
 }
@@ -108,7 +108,7 @@ export function deleteDraft(draftId) {
         localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(filteredDrafts));
         return true;
     } catch (error) {
-        console.error('Error deleting draft from localStorage:', error);
+        console.error('Error deleting draft from localStorage:', error?.message);
         return false;
     }
 }
@@ -120,7 +120,7 @@ export function clearAllDrafts() {
     try {
         localStorage.removeItem(DRAFT_STORAGE_KEY);
     } catch (error) {
-        console.error('Error clearing drafts from localStorage:', error);
+        console.error('Error clearing drafts from localStorage:', error?.message);
     }
 }
 

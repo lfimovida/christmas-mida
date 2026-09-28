@@ -84,6 +84,73 @@ return [
         // from. Flag-gated so it can be turned on/off per environment.
         'origin_story' => env('MIDA_ORIGIN_STORY', false),
 
+        // Quem, de entre quem VÊ a Mida (Definições Gerais → «Quem vê a Mida»),
+        // tem também o avatar 3D e a voz (microfone + leitura em voz alta).
+        // Listas de cargos Spatie separadas por vírgula, definidas na Coolify por
+        // ambiente. Só contam para quem já passa a lista de visibilidade: um
+        // cargo aqui que não vê a Mida continua sem a ver.
+        // `?:` e não o default do env(): a Coolify passa uma variável não
+        // definida como "", e o default do env() só vale para chave AUSENTE —
+        // sem isto um deploy sem a variável deixava toda a gente sem avatar/voz.
+        // Valor literal `none` = ninguém (a única forma de desligar de todo).
+        'avatar_roles' => env('MIDA_AVATAR_ROLES') ?: 'CEO,MarketingDirector',
+        'voice_roles' => env('MIDA_VOICE_ROLES') ?: 'CEO,MarketingDirector',
+
+        // Azure Speech (wave 2): neural pt-PT voice + cloud recognition for the
+        // avatar. Separate resource from the OpenAI one (lf-mida-speech, LF tenant).
+        // Enabled implicitly when a key is present; the browser only ever gets a
+        // 10-minute token minted by MidaController::speechToken.
+        'speech' => [
+            // `?:` not the env default: Coolify passes an unset compose var as "",
+            // and env()'s default only applies to a MISSING key (see FINE_PDFTOTEXT_BIN).
+            'key' => env('MIDA_SPEECH_KEY') ?: null,
+            'region' => env('MIDA_SPEECH_REGION') ?: 'swedencentral',
+            'voice' => env('MIDA_SPEECH_VOICE') ?: 'pt-PT-RaquelNeural',
+            // Optional emotion style (mstts:express-as). Only some voices support one — the
+            // MAI-Voice-2 family does, the plain pt-PT neural voices do not, and sending a style
+            // a voice does not know makes Azure fall back to neutral rather than fail.
+            'style' => env('MIDA_SPEECH_STYLE') ?: null,
+
+            // Voices offered in Definições Gerais, keyed by option id — two options can share the
+            // same Azure voice with different prosody, which is the only expressive control the
+            // pt-PT voices accept.
+            //
+            // Only European Portuguese NATIVE voices are listed on purpose. The high-definition
+            // multilingual voices sound far more alive but speak Brazilian Portuguese, which is
+            // wrong for L&F. Microsoft's single new-generation pt-PT voice (Rui) is male, so there
+            // is no natural-sounding female pt-PT option today; these are the best available.
+            'voices' => [
+                'fernanda_warm' => [
+                    'label' => 'Fernanda — ritmo e tom ajustados (recomendada)',
+                    'voice' => 'pt-PT-FernandaNeural',
+                    'rate' => '-4%',
+                    'pitch' => '+6%',
+                    'styles' => [],
+                ],
+                'fernanda' => [
+                    'label' => 'Fernanda — natural',
+                    'voice' => 'pt-PT-FernandaNeural',
+                    'rate' => '+2%',
+                    'pitch' => '0%',
+                    'styles' => [],
+                ],
+                'raquel_warm' => [
+                    'label' => 'Raquel — ritmo e tom ajustados',
+                    'voice' => 'pt-PT-RaquelNeural',
+                    'rate' => '-4%',
+                    'pitch' => '+8%',
+                    'styles' => [],
+                ],
+                'raquel' => [
+                    'label' => 'Raquel — natural',
+                    'voice' => 'pt-PT-RaquelNeural',
+                    'rate' => '+2%',
+                    'pitch' => '0%',
+                    'styles' => [],
+                ],
+            ],
+        ],
+
         'azure' => [
             'endpoint' => env('MIDA_AZURE_ENDPOINT'),
             'api_key' => env('MIDA_AZURE_API_KEY'),
@@ -106,11 +173,214 @@ return [
             'min_score' => (float) env('MIDA_MANUAL_MIN_SCORE', 0.25),
         ],
 
+        // Diário da República: official daily RSS/PDF feeds, filtered through
+        // an explicit LF relevance policy before any document is downloaded.
+        'dre' => [
+            'feeds' => [
+                [
+                    'key' => 'series_i',
+                    'url' => env('MIDA_DRE_SERIES_I_FEED_URL', 'https://files.diariodarepublica.pt/rss/serie1.xml'),
+                    'series' => 'I',
+                    'part' => null,
+                ],
+                [
+                    'key' => 'series_ii_e',
+                    'url' => env('MIDA_DRE_SERIES_II_E_FEED_URL', 'https://files.diariodarepublica.pt/rss/serie2&parte=e.xml'),
+                    'series' => 'II',
+                    'part' => 'E',
+                ],
+            ],
+            'pdftotext_bin' => trim((string) env('MIDA_DRE_PDFTOTEXT_BIN')) ?: 'pdftotext',
+            'max_pdf_bytes' => (int) env('MIDA_DRE_MAX_PDF_BYTES', 15 * 1024 * 1024),
+            'timeout_seconds' => (int) env('MIDA_DRE_TIMEOUT_SECONDS', 30),
+            'connect_timeout_seconds' => (int) env('MIDA_DRE_CONNECT_TIMEOUT_SECONDS', 10),
+            'top_k' => (int) env('MIDA_DRE_TOP_K', 5),
+            'min_score' => (float) env('MIDA_DRE_MIN_SCORE', 0.25),
+            // These are LF defaults, intentionally isolated from the parser and
+            // sync pipeline so they can later be replaced per company.
+            'relevance' => [
+                'series_i' => [
+                    'allowed_document_types' => [
+                        'Lei', 'Decreto-Lei', 'Decreto Regulamentar', 'Portaria',
+                        'Resolução do Conselho de Ministros', 'Lei Orgânica',
+                    ],
+                    // The RSS concatenates issuer and summary without a field
+                    // separator. Only exact, known prefixes are extracted.
+                    'origin_institutions' => [
+                        'Presidência do Conselho de Ministros',
+                        'Assembleia da República',
+                        'Finanças',
+                    ],
+                    'topics' => [
+                        'insurance' => [
+                            'atividade seguradora', 'empresas de seguros', 'contrato de seguro',
+                            'contratos de seguro', 'distribuição de seguros', 'mediação de seguros',
+                            'mediador de seguros', 'resseguro', 'fundos de pensões',
+                            'seguro obrigatório', 'seguros obrigatórios', 'seguro de vida',
+                            'seguro de responsabilidade civil',
+                        ],
+                        'credit' => [
+                            'intermediação de crédito', 'intermediário de crédito',
+                            'intermediários de crédito', 'crédito aos consumidores',
+                            'contratos de crédito', 'crédito à habitação', 'crédito hipotecário',
+                        ],
+                        'banking_finance' => [
+                            'instituições de crédito', 'cliente bancário', 'clientes bancários',
+                            'serviços de pagamento', 'contas de pagamento', 'depósitos bancários',
+                        ],
+                        'real_estate' => [
+                            'mediação imobiliária', 'mediador imobiliário', 'atividade imobiliária',
+                            'angariação imobiliária',
+                        ],
+                        'consumer_protection' => [
+                            'proteção do consumidor', 'defesa do consumidor',
+                            'livro de reclamações', 'resolução alternativa de litígios de consumo',
+                        ],
+                        'aml_cft' => [
+                            'branqueamento de capitais', 'financiamento do terrorismo',
+                        ],
+                        'data_protection' => [
+                            'regulamento geral sobre a proteção de dados', 'proteção de dados pessoais',
+                            'tratamento de dados pessoais', 'rgpd',
+                        ],
+                    ],
+                ],
+                'series_ii_e' => [
+                    'institutions' => [
+                        'Autoridade de Supervisão de Seguros e Fundos de Pensões' => [
+                            'category' => 'asf_regulatory_act',
+                            'allowed_document_types' => ['Norma Regulamentar', 'Declaração de Retificação'],
+                            'required_terms' => ['norma regulamentar'],
+                            'excluded_terms' => [],
+                        ],
+                        'Banco de Portugal' => [
+                            'category' => 'bdp_regulatory_act',
+                            'allowed_document_types' => ['Aviso', 'Declaração de Retificação'],
+                            'required_terms' => [
+                                'regulamenta', 'regime jurídico', 'regime aplicável', 'requisitos',
+                                'intermediação de crédito', 'intermediários de crédito',
+                                'crédito aos consumidores', 'crédito à habitação', 'cliente bancário',
+                                'clientes bancários', 'serviços de pagamento', 'deveres de informação',
+                                'branqueamento de capitais', 'financiamento do terrorismo',
+                                'altera o aviso do banco de portugal',
+                                'procede à alteração do aviso do banco de portugal',
+                                'retifica o aviso do banco de portugal',
+                            ],
+                            'excluded_terms' => [
+                                'entrada em circulação', 'moeda corrente comemorativa',
+                                'moeda de coleção', 'procedimento concursal', 'período experimental',
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+
+        // Official regulatory sources added after the DRE pilot. Discovery is
+        // source-specific; extraction, idempotent persistence and search are shared.
+        'external' => [
+            'pdftotext_bin' => trim((string) env('MIDA_EXTERNAL_PDFTOTEXT_BIN')) ?: 'pdftotext',
+            'max_listing_bytes' => (int) env('MIDA_EXTERNAL_MAX_LISTING_BYTES', 4 * 1024 * 1024),
+            'max_pdf_bytes' => (int) env('MIDA_EXTERNAL_MAX_PDF_BYTES', 20 * 1024 * 1024),
+            'timeout_seconds' => (int) env('MIDA_EXTERNAL_TIMEOUT_SECONDS', 30),
+            'connect_timeout_seconds' => (int) env('MIDA_EXTERNAL_CONNECT_TIMEOUT_SECONDS', 10),
+            'top_k' => (int) env('MIDA_EXTERNAL_TOP_K', 5),
+            'min_score' => (float) env('MIDA_EXTERNAL_MIN_SCORE', 0.25),
+            // BLOCKED, verified 2026-09-21: every path on www.asf.com.pt, robots.txt
+            // and sitemap.xml included, answers HTTP 200 with an F5/Shape ("TSPD")
+            // JavaScript bot-defense interstitial. ASF documents an RSS service,
+            // but no server-to-server endpoint usable by this backend is currently
+            // configured. We do not work around the shield; these URLs remain ready
+            // for allowlisting or another officially authorised channel.
+            'asf' => [
+                'listing_urls' => [
+                    'https://www.asf.com.pt/regula%C3%A7%C3%A3o/empresas-de-seguros/regime-comportamental',
+                    'https://www.asf.com.pt/regula%C3%A7%C3%A3o/empresas-de-seguros/distribui%C3%A7%C3%A3o-de-seguros-e-resseguros',
+                    'https://www.asf.com.pt/constitui%C3%A7%C3%A3o-e-funcionamento-dos-fundos-de-pens%C3%B5es-e-entidades-de-fundos-de-pens%C3%B5es',
+                ],
+            ],
+            // BLOCKED, verified 2026-09-21: www.bportugal.pt and
+            // clientebancario.bportugal.pt answer HTTP 403 with a Cloudflare managed
+            // challenge (Cf-Mitigated: challenge) on the pages needed for discovery.
+            // BPstat is out of scope by product decision. Same rule as ASF: the shield
+            // is not bypassed; an official feed/API/manifest can be configured later.
+            'bdp' => [
+                'listing_url' => 'https://www.bportugal.pt/publicacoes',
+            ],
+            // The only one of the three reachable server-to-server: official HTML
+            // listings linking straight to the PDFs under /impic/assets/.
+            'impic' => [
+                'listing_urls' => [
+                    'https://www.impic.pt/impic/pt-pt/circulares-e-informacoes/circulares-informativas',
+                    'https://www.impic.pt/impic/pt-pt/circulares-e-informacoes/orientacoes-genericas',
+                ],
+            ],
+        ],
+
         'max_tokens' => (int) env('MIDA_MAX_TOKENS', 2048),
         'temperature' => (float) env('MIDA_TEMPERATURE', 0.4),
         // Hard ceilings on the agentic tool loop (mirrors TheCalendar guardrails).
         'max_tool_iterations' => (int) env('MIDA_MAX_TOOL_ITERATIONS', 6),
         'timeout_seconds' => (int) env('MIDA_TIMEOUT_SECONDS', 90),
+    ],
+
+    // WhatsApp Business Platform — Meta Cloud API (graph.facebook.com).
+    // Outbound transactional channel (LF-152 Phase 1). INERT without
+    // credentials: the WhatsAppService sends NOTHING unless the credentials are
+    // set, the admin switch on /admin/definicoes-email is on (GeneralSetting
+    // `whatsapp_enabled`) AND the target client has opted in.
+    'whatsapp' => [
+        'phone_number_id' => env('WHATSAPP_PHONE_NUMBER_ID'),
+        'token' => env('WHATSAPP_TOKEN'),
+        'api_version' => env('WHATSAPP_API_VERSION', 'v21.0'),
+        // Locale of the Meta-approved templates (templates are per-locale).
+        'language' => env('WHATSAPP_TEMPLATE_LANGUAGE', 'pt_PT'),
+        // App secret used to verify inbound webhook signatures (X-Hub-Signature-256).
+        'app_secret' => env('WHATSAPP_APP_SECRET'),
+        // Token echoed back during Meta's webhook verification handshake (GET).
+        'verify_token' => env('WHATSAPP_VERIFY_TOKEN'),
+        // How long an inbound message we could not attach to a process is kept
+        // in `whatsapp_unmatched_messages` before `whatsapp:purge-unmatched`
+        // deletes it. Those rows hold a stranger's phone number and whatever he
+        // typed, with no consent behind either, so the default is deliberately
+        // short: 90 days is long enough for someone to notice a client writing
+        // from a new number and fix the contact on the process, and short
+        // enough that the table never becomes a quiet archive of other people's
+        // messages. Raise it only with a reason.
+        'unmatched_retention_days' => (int) env('WHATSAPP_UNMATCHED_RETENTION_DAYS', 90),
+        // Maps our notification type keys → Meta-approved template names.
+        //
+        // Single source of truth: templateName() and the Email/Email+WhatsApp
+        // selector on /admin/definicoes-email both read this same array, so a
+        // type only becomes routable through WhatsApp once it has a line here —
+        // and the admin toggle appears the moment it does.
+        //
+        // This list is deliberately NOT shown to the credit team. It used to be
+        // printed in the process conversation panel, where eight Meta template
+        // names answered an integration question nobody on that screen had
+        // asked. If it is ever surfaced again, the place is /admin.
+        //
+        // An entry whose template is NOT yet approved on the WABA is inert but
+        // noisy: the send is refused and logged ("No WhatsApp template mapped"
+        // is the missing-entry case; an unapproved NAME comes back from Meta as
+        // an error on the ledger row). The channel toggle is per type, so the
+        // safe order is: approve on Meta → turn the type's channel to "both".
+        'templates' => [
+            // Phase 1 — approved and in use.
+            'rgpd_consent_request' => env('WHATSAPP_TEMPLATE_RGPD_CONSENT', 'rgpd_consent_request'),
+            'funding_documents_request' => env('WHATSAPP_TEMPLATE_DOCS_REQUEST', 'funding_documents_request'),
+
+            // The rest of the client-facing credit flow. Each has a trigger
+            // point wired; each still needs L&F to create and get the template
+            // approved on their own Meta account (guia-app-whatsapp, Passo 13)
+            // before the admin routes the type through WhatsApp.
+            'rgpd_consent_reminder' => env('WHATSAPP_TEMPLATE_RGPD_REMINDER', 'rgpd_consent_reminder'),
+            'funding_documents_reminder' => env('WHATSAPP_TEMPLATE_DOCS_REMINDER', 'funding_documents_reminder'),
+            'funding_documents_rejected' => env('WHATSAPP_TEMPLATE_DOCS_REJECTED', 'funding_documents_rejected'),
+            'funding_documents_approved' => env('WHATSAPP_TEMPLATE_DOCS_APPROVED', 'funding_documents_approved'),
+            'funding_approved_client' => env('WHATSAPP_TEMPLATE_CREDIT_APPROVED', 'funding_approved_client'),
+            'funding_deeded_client' => env('WHATSAPP_TEMPLATE_DEEDED', 'funding_deeded_client'),
+        ],
     ],
 
     // Correlação dos emails com os bancos (LF-100095 / LF-1094 / LF-1095).

@@ -5,10 +5,13 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\EmailNotificationType;
 use App\Models\EmailNotificationSetting;
+use App\Models\GeneralSetting;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\EmailNotificationService;
+use App\Services\WhatsAppService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -47,9 +50,16 @@ class EmailSettingsController extends Controller
                     'description' => $type->description,
                     'category' => $type->category,
                     'is_active' => $type->is_active,
+                    // Whether a WhatsApp template is actually mapped for this
+                    // type (LF-152). Without it the page offered "Canal de
+                    // Envio" on all 61 enabled types while only two can ever
+                    // send: the other 59 saved, flashed success, and produced
+                    // nothing — the send path is never even reached for them.
+                    'has_whatsapp_template' => \App\Services\WhatsAppService::templateName($type->key) !== null,
                     'setting' => $setting ? [
                         'id' => $setting->id,
                         'is_enabled' => $setting->is_enabled,
+                        'channel' => $setting->channel ?? 'email',
                         'recipient_type' => $setting->recipient_type,
                         'recipient_roles' => $setting->recipient_roles ?? [],
                         'recipient_emails' => $setting->recipient_emails ?? [],
@@ -89,7 +99,116 @@ class EmailSettingsController extends Controller
             'roles' => $roles,
             'userRelatedFields' => $userRelatedFields,
             'categories' => EmailNotificationType::distinct()->pluck('category')->sort()->values(),
+            'whatsapp' => $this->whatsAppSwitchState(),
         ]);
+    }
+
+    /**
+     * The «Envio por WhatsApp» switch and who flipped it last. The date is the
+     * value row's updated_at, only meaningful once someone has changed it — the
+     * migration that seeded the row is not a change anyone made.
+     */
+    private function whatsAppSwitchState(): array
+    {
+        $row = GeneralSetting::where('key', 'whatsapp_enabled')->first();
+        $changedBy = GeneralSetting::getValue('whatsapp_enabled_changed_by');
+        $changedByName = $changedBy ? User::find($changedBy)?->name : null;
+
+        return [
+            'enabled' => WhatsAppService::enabled(),
+            'changed_by_name' => $changedByName,
+            'changed_at' => $changedBy && $row?->updated_at ? $row->updated_at->format('d-m-Y H:i') : null,
+        ];
+    }
+
+    /**
+     * Turn the WhatsApp channel on or off (LF-152).
+     *
+     * Off stops every outbound message — notifications and the free text a note
+     * carries to the client — through WhatsAppService::enabled(); email is
+     * untouched and inbound messages keep being recorded.
+     *
+     * It also RE-ROUTES every WhatsApp-capable notification type: on sets them
+     * to "Email + WhatsApp", off puts them back to "Email". Two reasons. One
+     * decision instead of nine: turning the channel on and then having to flip
+     * eight selectors by hand is how a type gets forgotten, and a forgotten type
+     * fails silently — it simply never sends. And honesty: with the master
+     * switch off, a selector still reading "Email + WhatsApp" was describing an
+     * envio that could not happen.
+     *
+     * Capable means "has a template mapped in services.whatsapp.templates", so a
+     * ninth type added tomorrow is included without touching this code, and the
+     * internal alerts (whatsapp_client_replied) are left alone — they have no
+     * Meta template and are not client messages.
+     *
+     * What this costs: a per-type choice does not survive a round trip through
+     * the switch. Deliberate — the switch is the decision, the selector is the
+     * detail — but worth knowing before someone curates the eight and then
+     * toggles the channel off and on.
+     */
+    public function updateWhatsApp(Request $request)
+    {
+        $this->checkAccess();
+
+        $validated = $request->validate([
+            'enabled' => 'required|boolean',
+        ]);
+        $enabled = (bool) $validated['enabled'];
+
+        if ($enabled !== WhatsAppService::enabled()) {
+            DB::transaction(function () use ($enabled) {
+                // updateOrCreate rather than setValue: setValue silently does
+                // nothing when the row is missing, and the screen would then say
+                // "desligado" while the channel stays on.
+                GeneralSetting::updateOrCreate(
+                    ['key' => 'whatsapp_enabled'],
+                    ['value' => $enabled ? 'true' : 'false', 'type' => 'boolean']
+                )->touch();
+                GeneralSetting::updateOrCreate(
+                    ['key' => 'whatsapp_enabled_changed_by'],
+                    ['value' => (string) auth()->id(), 'type' => 'integer']
+                );
+
+                $retuned = self::retuneCapableTypes($enabled);
+
+                Log::info('WhatsApp channel toggled', [
+                    'enabled'       => $enabled,
+                    'user_id'       => auth()->id(),
+                    'types_retuned' => $retuned,
+                ]);
+            });
+        }
+
+        return redirect()->back()->with(
+            'success',
+            $enabled
+                ? 'Envio por WhatsApp ligado — os avisos ao cliente passam a sair por email e WhatsApp.'
+                : 'Envio por WhatsApp desligado — os avisos ao cliente voltam a sair só por email.'
+        );
+    }
+
+    /**
+     * Point every WhatsApp-capable notification type at the channel the master
+     * switch implies, and return how many were changed.
+     *
+     * Only types with a template mapped are touched: without one the send is
+     * refused anyway, and offering the channel would be describing something
+     * that cannot happen. Rows already on the target channel are left alone, so
+     * the count in the log is the real number of changes.
+     */
+    private static function retuneCapableTypes(bool $enabled): int
+    {
+        $channel = $enabled ? 'both' : 'email';
+        $keys = array_keys(config('services.whatsapp.templates', []));
+
+        if (empty($keys)) {
+            return 0;
+        }
+
+        return EmailNotificationSetting::whereIn(
+            'email_notification_type_id',
+            EmailNotificationType::whereIn('key', $keys)->pluck('id')
+        )->where('channel', '!=', $channel)->update(['channel' => $channel]);
     }
 
     /**
@@ -101,6 +220,17 @@ class EmailSettingsController extends Controller
 
         $validated = $request->validate([
             'is_enabled' => 'required|boolean',
+            // 'whatsapp' sozinho NÃO é aceite (LF-152). O EmailNotificationService
+            // não lê esta coluna — só o is_enabled — por isso o email sai sempre, e
+            // guardar 'whatsapp' comportar-se-ia exatamente como 'both' enquanto
+            // prometia a quem o escolhesse que os emails deixavam de sair.
+            //
+            // O seletor no admin já só oferece duas opções por esta razão, mas a
+            // guarda vivia apenas no JSX: repor a terceira <option>, ou escrever o
+            // valor por seeder ou por um POST à mão, trazia o problema de volta em
+            // silêncio. Recusar aqui põe a regra onde não depende de ninguém se
+            // lembrar de um comentário no frontend.
+            'channel' => 'nullable|in:email,both',
             'recipient_type' => 'required|in:roles,emails,user_related,mixed',
             'recipient_roles' => 'nullable|array',
             'recipient_roles.*' => 'string',
@@ -120,6 +250,7 @@ class EmailSettingsController extends Controller
         }
 
         $setting->is_enabled = $validated['is_enabled'];
+        $setting->channel = $validated['channel'] ?? 'email';
         $setting->recipient_type = $validated['recipient_type'];
         $setting->recipient_roles = $validated['recipient_roles'] ?? null;
         $setting->recipient_emails = $validated['recipient_emails'] ?? null;
@@ -361,6 +492,8 @@ class EmailSettingsController extends Controller
             'settings' => 'required|array',
             'settings.*.id' => 'required|exists:email_notification_types,id',
             'settings.*.is_enabled' => 'required|boolean',
+            // Mesma regra do update() individual acima.
+            'settings.*.channel' => 'nullable|in:email,both',
             'settings.*.recipient_type' => 'required|in:roles,emails,user_related,mixed',
             'settings.*.recipient_roles' => 'nullable|array',
             'settings.*.recipient_emails' => 'nullable|array',
@@ -379,6 +512,7 @@ class EmailSettingsController extends Controller
             }
 
             $setting->is_enabled = $settingData['is_enabled'];
+            $setting->channel = $settingData['channel'] ?? 'email';
             $setting->recipient_type = $settingData['recipient_type'];
             $setting->recipient_roles = $settingData['recipient_roles'] ?? null;
             $setting->recipient_emails = $settingData['recipient_emails'] ?? null;
