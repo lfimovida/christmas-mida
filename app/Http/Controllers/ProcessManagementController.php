@@ -7088,21 +7088,38 @@ class ProcessManagementController extends Controller
     }
 
     /**
-     * The first line of an email, for the process's email history.
+     * The text of an email, for the process's email history.
      *
      * Every row used to read "email enviado ao BPI" and nothing else, which
      * made a week of reminders and custom messages indistinguishable — both for
      * the GC scrolling the box and for the Mida reading the ledger to know what
      * has already been said to whom (LF-1085).
+     *
+     * It started as the first 160 characters on one line. That was enough to
+     * tell rows apart and not enough to read back what was said (LF-100174):
+     * a normal email to a bank runs to a few hundred characters and a couple
+     * of paragraphs. The limit is now 1000 and the paragraph breaks survive —
+     * horizontal whitespace still collapses, and a run of blank lines becomes
+     * one. Rows written before this keep their 160 characters.
+     *
+     * The body is PLAIN TEXT — what the GC typed in the box, sent to the bank
+     * escaped inside a pre-wrap cell — so it is not passed through
+     * strip_tags(): that treated "spread <1,2%" or "<joao@banco.pt>" as an
+     * unterminated tag and dropped everything after the "<". The limit is
+     * a display width (Str::limit → mb_strimwidth): a wide glyph counts 2.
      */
-    public static function emailBodyPreview(?string $body, int $limit = 160): ?string
+    public static function emailBodyPreview(?string $body, int $limit = 1000): ?string
     {
-        $stripped = strip_tags((string) $body);
+        $normalised = str_replace(["\r\n", "\r"], "\n", (string) $body);
         // preg_replace returns null on malformed UTF-8 (the /u modifier makes
         // the subject fail to compile as a string of code points). Falling
         // through with null lost the preview AND raised a deprecation inside
         // trim() — on the one email most likely to be worth reading back.
-        $collapsed = preg_replace('/\s+/u', ' ', $stripped) ?? preg_replace('/\s+/', ' ', $stripped) ?? $stripped;
+        $patterns = ['/[^\S\n]+/', '/ *\n */', '/\n{3,}/'];
+        $replacements = [' ', "\n", "\n\n"];
+        $collapsed = preg_replace(array_map(fn ($p) => $p . 'u', $patterns), $replacements, $normalised)
+            ?? preg_replace($patterns, $replacements, $normalised)
+            ?? $normalised;
         $text = trim($collapsed);
 
         if ($text === '') {
