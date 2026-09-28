@@ -1167,6 +1167,24 @@ class RealEstateProcess extends Model
     }
 
     /**
+     * Sent back and the owner has not submitted anything since: the one rule
+     * both the owner's page (the note on top) and the consultant's card (the
+     * «Devolvidos ao proprietário» banner) read. Once he submits again the
+     * devolution is answered and neither shows it.
+     */
+    public function propertyDocumentsReturnOpen(): bool
+    {
+        if ($this->property_docs_returned_at === null || $this->property_docs_approved_at !== null) {
+            return false;
+        }
+
+        $lastSubmitted = $this->propertyDocuments()->whereNull('created_by')->max('submitted_at');
+
+        return $lastSubmitted === null
+            || \Illuminate\Support\Carbon::parse($lastSubmitted)->lte($this->property_docs_returned_at);
+    }
+
+    /**
      * Os documentos do imóvel estão concluídos? Only once someone pressed
      * «Concluir e aprovar» (LF-100383) — the last approval no longer does it on
      * its own. É este o acontecimento que leva o processo ao marketing.

@@ -291,6 +291,22 @@ class RealEstatePropertyDocsRequestTest extends TestCase
 
         // A returned rejection no longer blocks «Concluir»: the row is simply missing.
         $this->assertSame(0, $this->process->fresh()->propertyDocumentsValidationSummary()['rejected']);
+
+        // The card shows the devolution while it is unanswered…
+        $round = fn () => $this->actingAs($this->consultant)
+            ->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->viewData('page')['props']['process']['property_documents_round'];
+        $this->assertTrue($round()['return_open']);
+        $this->assertNotNull($round()['return_note']);
+
+        // …and not once the owner has submitted again (Ricardo, 28/09/2026: the
+        // card still said «Devolvidos…» while his page showed nothing to fix).
+        $this->travel(1)->minutes();
+        $this->ownerSubmit($request->token)->assertSessionHasNoErrors();
+        $this->assertFalse($round()['return_open']);
+        $this->assertNull($round()['return_note']);
+        $this->get(route('public.real-estate-property-docs.show', ['token' => $request->token]))
+            ->assertInertia(fn ($page) => $page->where('returnNote', null));
     }
 
     public function test_a_rejection_needs_a_reason_for_every_document(): void

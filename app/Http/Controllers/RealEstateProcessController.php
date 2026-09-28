@@ -938,8 +938,11 @@ class RealEstateProcessController extends Controller
                 // was last sent back to the owner.
                 'property_documents_round' => array_replace($process->propertyDocumentsValidationSummary(), [
                     'approved_at_formatted' => $process->property_docs_approved_at?->format('d-m-Y H:i'),
-                    'returned_at_formatted' => $process->property_docs_returned_at?->format('d-m-Y H:i'),
-                    'return_note' => $process->property_docs_return_note,
+                    // Only while the devolution is unanswered — once the owner
+                    // submits again it is history (same rule as his page).
+                    'return_open' => $returnOpen = $process->propertyDocumentsReturnOpen(),
+                    'returned_at_formatted' => $returnOpen ? $process->property_docs_returned_at?->format('d-m-Y H:i') : null,
+                    'return_note' => $returnOpen ? $process->property_docs_return_note : null,
                     // «Invalidar» only until «Marketing do Imóvel» (see invalidatePropertyDocument).
                     'can_invalidate' => in_array($process->stage, [RealEstatePropertyDocsRequest::STAGE, 'Marketing do Imóvel'], true),
                     'can_return' => $process->stage === RealEstatePropertyDocsRequest::STAGE,

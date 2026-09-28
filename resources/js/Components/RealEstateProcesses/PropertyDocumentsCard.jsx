@@ -275,7 +275,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                         </div>
                     )}
 
-                    {!approvedRound && round.returned_at_formatted && (
+                    {!approvedRound && round.return_open && round.returned_at_formatted && (
                         <div className="rounded-xl px-4 py-2.5 mb-4 text-sm bg-red-50 text-red-800 flex items-start gap-2">
                             <FaUndo className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                             <span className="min-w-0">

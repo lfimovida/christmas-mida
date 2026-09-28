@@ -46,7 +46,7 @@ class RealEstatePropertyDocsController extends Controller
         // A closed link shows nothing about the owner or the property: it may
         // be in the wrong inbox, and the matter is settled either way.
         $rows = $open ? $this->rowsFor($process) : [];
-        $returnOpen = $open && $this->returnIsOpen($process);
+        $returnOpen = $open && $process->propertyDocumentsReturnOpen();
 
         return Inertia::render('Public/RealEstatePropertyDocuments', [
             'state' => $open ? 'open' : 'closed',
@@ -237,19 +237,6 @@ class RealEstatePropertyDocsController extends Controller
             ->with('success', $drafts->count() === 1
                 ? 'Documento submetido. O teu consultor foi avisado e vai confirmá-lo.'
                 : 'Documentos submetidos. O teu consultor foi avisado e vai confirmá-los.');
-    }
-
-    /** Sent back and the owner has not submitted anything since. */
-    private function returnIsOpen(RealEstateProcess $process): bool
-    {
-        if ($process->property_docs_returned_at === null) {
-            return false;
-        }
-
-        $lastSubmitted = $process->propertyDocuments()->whereNull('created_by')->max('submitted_at');
-
-        return $lastSubmitted === null
-            || Carbon::parse($lastSubmitted)->lte($process->property_docs_returned_at);
     }
 
     /**
