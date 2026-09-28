@@ -651,6 +651,29 @@ class RealEstateProcess extends Model
     }
 
     /**
+     * Why offers can't be taken yet, or null when they can. Offers open with the
+     * listing: before «Anúncio do Imóvel» a public link would only show the buyer
+     * «já não recebe propostas», and a manual offer would reach the owner before
+     * the property is on the market (Ricardo, 28/09/2026). Terminal stages keep
+     * the old rule (gate only).
+     */
+    public function offersBlockReason(): ?string
+    {
+        if ($reason = $this->gateBlockReason()) {
+            return $reason;
+        }
+
+        $current = array_search($this->stage, self::STAGES, true);
+        $advertising = array_search(self::ADVERTISING_STAGE, self::STAGES, true);
+
+        if ($current !== false && $current < $advertising) {
+            return 'As propostas de compra só abrem quando o processo chegar a «' . self::ADVERTISING_STAGE . '».';
+        }
+
+        return null;
+    }
+
+    /**
      * Data/hora (Lisboa) do próximo lembrete automático ao proprietário, ou
      * null quando não há lembrete a sair: processo fechado, lembretes
      * desligados, pendência do lado da L&F/consultor ou proprietário sem email.

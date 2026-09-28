@@ -370,6 +370,48 @@ class RealEstateOfferTest extends TestCase
             ->assertSessionHasErrors('offers');
     }
 
+    /**
+     * Gate cleared is not enough: offers open with the listing. Before
+     * «Anúncio do Imóvel» every offer write is refused, and the card gets the
+     * sentence instead of buttons (Ricardo, 28/09/2026 — dev rehearsal).
+     */
+    public function test_offers_stay_closed_until_the_property_is_advertised(): void
+    {
+        $received = $this->receivedOffer();
+        $registered = $this->makeRegisteredOffer($this->process);
+
+        foreach (['Angariação do Imóvel', 'Requisição de Documentos do Imóvel', 'Marketing do Imóvel'] as $stage) {
+            $this->process->forceFill(['stage' => $stage])->save();
+            $as = $this->actingAs($this->consultant);
+
+            $as->post(route('real-estate.process.store-offer', ['id' => $this->process->id]), ['buyer_name' => 'João', 'amount' => 1000])
+                ->assertSessionHasErrors('offers');
+            $as->post(route('real-estate.process.create-offer-link', ['id' => $this->process->id]))
+                ->assertSessionHasErrors('offers');
+            $as->post(route('real-estate.process.register-offer', ['id' => $this->process->id, 'offerId' => $received->id]))
+                ->assertSessionHasErrors('offers');
+            $as->post(route('real-estate.process.accept-offer', ['id' => $this->process->id, 'offerId' => $registered->id]))
+                ->assertSessionHasErrors('offers');
+            $as->post(route('real-estate.process.send-offer-choice', ['id' => $this->process->id]), ['offer_ids' => [$registered->id]])
+                ->assertSessionHasErrors('offers');
+
+            $this->assertStringContainsString('«Anúncio do Imóvel»', (string) $this->offersPayload()['locked_reason'], $stage);
+        }
+
+        $this->assertSame(2, $this->process->offers()->count());
+        $this->assertSame(0, $this->process->offerLinks()->count());
+        $this->assertNull($received->fresh()->registered_at);
+        $this->assertNull($registered->fresh()->accepted_at);
+
+        // Positive control: the same process once advertised takes offers.
+        $this->process->forceFill(['stage' => 'Anúncio do Imóvel'])->save();
+        $this->assertNull($this->offersPayload()['locked_reason']);
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.store-offer', ['id' => $this->process->id]), ['buyer_name' => 'João', 'amount' => 1000])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(3, $this->process->offers()->count());
+    }
+
     // ------------------------------------------------------------- helpers
 
     private function receivedOffer(array $attrs = []): RealEstateOffer

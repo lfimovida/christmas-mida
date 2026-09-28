@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { router } from "@inertiajs/react";
 import { FaChevronDown, FaCopy, FaDownload, FaExclamationTriangle, FaLink, FaPaperPlane, FaPlus, FaTimes } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
-import { formatAskingPrice, formatEuros, hasPrice } from "@/lib/realEstateProcess";
+import { formatAskingPrice, formatEuros, hasPrice, hasReachedStage } from "@/lib/realEstateProcess";
 
 /**
  * «Propostas Recebidas» — LF-100244 (ecrã 53 do XD).
@@ -32,10 +32,19 @@ const STATUS_STYLE = {
 
 const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
 
-export default function OffersCard({ process, canManage }) {
+export default function OffersCard({ process, constants = {}, canManage }) {
     const offers = process.offers || {};
     const items = offers.items || [];
-    const [collapsed, setCollapsed] = useState(false);
+    // Same rule as the F2–F4 cards: collapsed until the process reaches the
+    // stage this card belongs to — here «Anúncio do Imóvel». Offers already in
+    // the process open it anyway, so no work is hidden.
+    const reached = hasReachedStage(process.stage, constants.advertisingStage, constants.stages || []) || items.length > 0;
+    const [collapsed, setCollapsed] = useState(!reached);
+    useEffect(() => { if (reached) setCollapsed(false); }, [reached]);
+    // The server refuses every offer write before «Anúncio do Imóvel» (or the
+    // F2 gate): hide those buttons and say why, instead of a click that fails.
+    const lockedReason = offers.locked_reason;
+    const canWrite = canManage && !lockedReason;
     const [showForm, setShowForm] = useState(false);
     const [selected, setSelected] = useState([]);
     // Only offers that can still go to the owner count. An offer rejected or
@@ -142,6 +151,13 @@ export default function OffersCard({ process, canManage }) {
                         </p>
                     )}
 
+                    {lockedReason && (
+                        <p className="text-sm text-amber-800 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3 flex items-start gap-2">
+                            <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                            <span>{lockedReason}</span>
+                        </p>
+                    )}
+
                     {/* ------------------------- recebidas, por registar */}
                     {pending.length > 0 && (
                         <div className="rounded-2xl border-l-8 border-accent bg-amber-50 px-4 py-4">
@@ -155,7 +171,7 @@ export default function OffersCard({ process, canManage }) {
                             <div className="mt-4 space-y-3">
                                 {pending.map((offer) => (
                                     <OfferRow key={offer.id} offer={offer} canManage={canManage} busy={busy}
-                                        onRegister={() => registerOffer(offer)} onReject={() => rejectOffer(offer)} />
+                                        onRegister={canWrite ? () => registerOffer(offer) : undefined} onReject={() => rejectOffer(offer)} />
                                 ))}
                             </div>
                         </div>
@@ -170,10 +186,10 @@ export default function OffersCard({ process, canManage }) {
                                 offer={offer}
                                 canManage={canManage}
                                 busy={busy}
-                                selectable={isSendable(offer)}
+                                selectable={canWrite && isSendable(offer)}
                                 checked={selected.includes(offer.id)}
                                 onToggle={() => toggle(offer.id)}
-                                onAccept={() => acceptOffer(offer)}
+                                onAccept={canWrite ? () => acceptOffer(offer) : undefined}
                                 onReject={() => rejectOffer(offer)}
                                 onWithdraw={() => withdrawOffer(offer)}
                             />
@@ -182,15 +198,19 @@ export default function OffersCard({ process, canManage }) {
 
                     {canManage && (
                         <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3">
-                            <button type="button" onClick={() => setShowForm((v) => !v)} className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-accent text-white px-5 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover">
-                                {showForm ? <FaTimes className="w-3 h-3" /> : <FaPlus className="w-3 h-3" />}
-                                {showForm ? "Cancelar" : "Registar proposta à mão"}
-                            </button>
-                            <button type="button" onClick={sendToOwner} disabled={busy || !picked.length} title={!picked.length ? "Seleciona as propostas registadas que queres enviar" : undefined}
-                                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-primary text-white px-5 py-2.5 rounded-full text-sm font-bold hover:opacity-90 disabled:opacity-40">
-                                <FaPaperPlane className="w-3 h-3" />
-                                Enviar a proprietário{picked.length ? ` (${picked.length})` : ""}
-                            </button>
+                            {canWrite && (
+                                <>
+                                    <button type="button" onClick={() => setShowForm((v) => !v)} className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-accent text-white px-5 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover">
+                                        {showForm ? <FaTimes className="w-3 h-3" /> : <FaPlus className="w-3 h-3" />}
+                                        {showForm ? "Cancelar" : "Registar proposta à mão"}
+                                    </button>
+                                    <button type="button" onClick={sendToOwner} disabled={busy || !picked.length} title={!picked.length ? "Seleciona as propostas registadas que queres enviar" : undefined}
+                                        className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-primary text-white px-5 py-2.5 rounded-full text-sm font-bold hover:opacity-90 disabled:opacity-40">
+                                        <FaPaperPlane className="w-3 h-3" />
+                                        Enviar a proprietário{picked.length ? ` (${picked.length})` : ""}
+                                    </button>
+                                </>
+                            )}
                             <a href={offers.register_url} className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-gray-100 text-primary px-5 py-2.5 rounded-full text-sm font-bold hover:bg-gray-200">
                                 <FaDownload className="w-3 h-3" />
                                 Descarregar registo
@@ -198,7 +218,7 @@ export default function OffersCard({ process, canManage }) {
                         </div>
                     )}
 
-                    {showForm && canManage && <ManualOfferForm processId={process.id} onDone={() => setShowForm(false)} />}
+                    {showForm && canWrite && <ManualOfferForm processId={process.id} onDone={() => setShowForm(false)} />}
 
                     {/* ------------------------------ link público (compradores) */}
                     <div className="rounded-2xl bg-gray-50 px-4 py-4">
@@ -221,7 +241,7 @@ export default function OffersCard({ process, canManage }) {
                         ) : (
                             <>
                                 <p className="text-sm text-gray-700 mt-1">Ainda não há link. É por aqui que os compradores enviam propostas — a via principal.</p>
-                                {canManage && <button type="button" onClick={createLink} disabled={busy} className="mt-3 w-full sm:w-auto bg-accent text-white px-5 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-40">Criar link de propostas</button>}
+                                {canWrite && <button type="button" onClick={createLink} disabled={busy} className="mt-3 w-full sm:w-auto bg-accent text-white px-5 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-40">Criar link de propostas</button>}
                             </>
                         )}
                     </div>
