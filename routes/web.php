@@ -345,7 +345,7 @@ Route::middleware('auth')->group(function () {
         // Mida — internal AI agent. Each route is scoped to the current user's
         // own conversations inside the controller.
         Route::prefix('mida')->name('mida.')->group(function () {
-            Route::post('/speech/token', [\App\Http\Controllers\MidaController::class, 'speechToken'])->name('speech.token');
+            Route::post('/speech/token', [\App\Http\Controllers\MidaController::class, 'speechToken'])->middleware('authz:voiceForUser')->name('speech.token');
             // O único sítio onde a Mida fala primeiro: o resumo do dia,
             // no máximo 3 linhas, sempre no âmbito do papel de quem pergunta.
             Route::get('/digest', [\App\Http\Controllers\MidaDigestController::class, 'index'])->name('digest');
@@ -439,7 +439,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/resgatar', [\App\Http\Controllers\LeadController::class, 'rescue'])->middleware('authz:findScopedLead')->whereNumber('id')->name('leads.rescue');
         Route::post('/{id}/nota', [\App\Http\Controllers\LeadController::class, 'addNote'])->middleware('authz:findOwnedLead')->whereNumber('id')->name('leads.note');
         Route::post('/{id}/converter', [\App\Http\Controllers\LeadController::class, 'convertToProposal'])->middleware('authz:findOwnedLead')->whereNumber('id')->name('leads.convert');
-        Route::delete('/{id}', [\App\Http\Controllers\LeadController::class, 'destroy'])->whereNumber('id')->name('leads.destroy');
+        Route::delete('/{id}', [\App\Http\Controllers\LeadController::class, 'destroy'])->middleware('authz:canManageLeads,findScopedLead')->whereNumber('id')->name('leads.destroy');
     });
 
     // Commission generation is a company-wide financial close — restricted to
@@ -530,7 +530,7 @@ Route::middleware('auth')->group(function () {
         // que fica o `getRoleNames()->first()` a corrigir no LF-100140 — o que
         // torna a verificação interna MAIS restrita, nunca mais permissiva.
         Route::post('/criar', [\App\Http\Controllers\ProcessManagementController::class, 'store'])
-            ->middleware('role:CreditManager|CEO|OperationsDirector|Coordinator|NationalCoordinator|JuniorDistrictDirector|TeamDirector|CreditTeamManager')
+            ->middleware('role:CreditManager|CEO|OperationsDirector|Coordinator|NationalCoordinator|NorthCoordinator|SouthCoordinator|JuniorDistrictDirector|TeamDirector|CreditTeamManager')
             ->name('process.store');
 
         Route::get('/prioridade/{priority}', [\App\Http\Controllers\ProcessManagementController::class, 'showByPriority'])
@@ -834,7 +834,7 @@ Route::middleware('auth')->group(function () {
     // — ver a nota junto a /imobiliario/{id}.)
     Route::group(['prefix' => 'imobiliario/processos', 'as' => 'real-estate.process.'], function () {
         Route::get('/criar', [\App\Http\Controllers\RealEstateProcessController::class, 'create'])->name('create');
-        Route::post('/criar', [\App\Http\Controllers\RealEstateProcessController::class, 'store'])->name('store');
+        Route::post('/criar', [\App\Http\Controllers\RealEstateProcessController::class, 'store'])->middleware('authz:checkAccess')->name('store');
         Route::get('/pesquisa', [\App\Http\Controllers\RealEstateProcessController::class, 'search'])->name('search');
         Route::get('/prioridade/{priority}', [\App\Http\Controllers\RealEstateProcessController::class, 'showByPriority'])->name('priority');
         Route::get('/etapa/{stage}', [\App\Http\Controllers\RealEstateProcessController::class, 'showByStage'])->name('stage');
@@ -842,46 +842,46 @@ Route::middleware('auth')->group(function () {
         Route::get('/consultor/{userId}', [\App\Http\Controllers\RealEstateProcessController::class, 'showByConsultant'])->whereNumber('userId')->name('consultant');
         Route::get('/detalhe/{id}', [\App\Http\Controllers\RealEstateProcessController::class, 'showDetail'])->whereNumber('id')->name('detail');
 
-        Route::patch('/{id}/prioridade', [\App\Http\Controllers\RealEstateProcessController::class, 'updatePriority'])->whereNumber('id')->name('update-priority');
-        Route::patch('/{id}/etapa', [\App\Http\Controllers\RealEstateProcessController::class, 'updateStage'])->whereNumber('id')->name('update-stage');
-        Route::patch('/{id}/pendencia', [\App\Http\Controllers\RealEstateProcessController::class, 'updatePendingSide'])->whereNumber('id')->name('update-pending-side');
-        Route::patch('/{id}/proprietario', [\App\Http\Controllers\RealEstateProcessController::class, 'updateOwner'])->whereNumber('id')->name('update-owner');
-        Route::patch('/{id}/imovel', [\App\Http\Controllers\RealEstateProcessController::class, 'updateHouse'])->whereNumber('id')->name('update-house');
-        Route::post('/{id}/notas', [\App\Http\Controllers\RealEstateProcessController::class, 'addNote'])->whereNumber('id')->name('add-note');
-        Route::post('/{id}/rgpd/enviar', [\App\Http\Controllers\RealEstateProcessController::class, 'sendRgpd'])->whereNumber('id')->name('send-rgpd');
-        Route::post('/{id}/contrato', [\App\Http\Controllers\RealEstateProcessController::class, 'saveListingContract'])->whereNumber('id')->name('save-contract');
-        Route::post('/{id}/contrato/pedir', [\App\Http\Controllers\RealEstateProcessController::class, 'sendListingContractLink'])->whereNumber('id')->name('request-contract');
-        Route::post('/{id}/contrato/validar', [\App\Http\Controllers\RealEstateProcessController::class, 'validateListingContract'])->whereNumber('id')->name('validate-contract');
-        Route::patch('/{id}/lembretes', [\App\Http\Controllers\RealEstateProcessController::class, 'updateReminders'])->whereNumber('id')->name('update-reminders');
-        Route::post('/{id}/lembretes/enviar', [\App\Http\Controllers\RealEstateProcessController::class, 'sendReminderNow'])->whereNumber('id')->name('send-reminder');
+        Route::patch('/{id}/prioridade', [\App\Http\Controllers\RealEstateProcessController::class, 'updatePriority'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('update-priority');
+        Route::patch('/{id}/etapa', [\App\Http\Controllers\RealEstateProcessController::class, 'updateStage'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('update-stage');
+        Route::patch('/{id}/pendencia', [\App\Http\Controllers\RealEstateProcessController::class, 'updatePendingSide'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('update-pending-side');
+        Route::patch('/{id}/proprietario', [\App\Http\Controllers\RealEstateProcessController::class, 'updateOwner'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('update-owner');
+        Route::patch('/{id}/imovel', [\App\Http\Controllers\RealEstateProcessController::class, 'updateHouse'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('update-house');
+        Route::post('/{id}/notas', [\App\Http\Controllers\RealEstateProcessController::class, 'addNote'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('add-note');
+        Route::post('/{id}/rgpd/enviar', [\App\Http\Controllers\RealEstateProcessController::class, 'sendRgpd'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('send-rgpd');
+        Route::post('/{id}/contrato', [\App\Http\Controllers\RealEstateProcessController::class, 'saveListingContract'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('save-contract');
+        Route::post('/{id}/contrato/pedir', [\App\Http\Controllers\RealEstateProcessController::class, 'sendListingContractLink'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('request-contract');
+        Route::post('/{id}/contrato/validar', [\App\Http\Controllers\RealEstateProcessController::class, 'validateListingContract'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('validate-contract');
+        Route::patch('/{id}/lembretes', [\App\Http\Controllers\RealEstateProcessController::class, 'updateReminders'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('update-reminders');
+        Route::post('/{id}/lembretes/enviar', [\App\Http\Controllers\RealEstateProcessController::class, 'sendReminderNow'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('send-reminder');
 
         // LF-100242 — documentos do imóvel, marketing e avanço automático.
-        Route::post('/{id}/documentos-imovel', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadPropertyDocument'])->whereNumber('id')->name('upload-property-document');
-        Route::post('/{id}/documentos-imovel/pedir', [\App\Http\Controllers\RealEstateProcessController::class, 'requestPropertyDocuments'])->whereNumber('id')->name('request-property-documents');
-        Route::post('/{id}/documentos-imovel/{documentId}/aprovar', [\App\Http\Controllers\RealEstateProcessController::class, 'approvePropertyDocument'])->whereNumber('id')->whereNumber('documentId')->name('approve-property-document');
-        Route::post('/{id}/documentos-imovel/{documentId}/rejeitar', [\App\Http\Controllers\RealEstateProcessController::class, 'rejectPropertyDocument'])->whereNumber('id')->whereNumber('documentId')->name('reject-property-document');
-        Route::delete('/{id}/documentos-imovel/{documentId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deletePropertyDocument'])->whereNumber('id')->whereNumber('documentId')->name('delete-property-document');
-        Route::post('/{id}/marketing/fotografias', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadHouseImages'])->whereNumber('id')->name('upload-house-images');
-        Route::delete('/{id}/marketing/fotografias/{imageId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteHouseImage'])->whereNumber('id')->whereNumber('imageId')->name('delete-house-image');
-        Route::post('/{id}/marketing/texto', [\App\Http\Controllers\RealEstateProcessController::class, 'saveMarketingText'])->whereNumber('id')->name('save-marketing-text');
-        Route::post('/{id}/marketing/texto/mida', [\App\Http\Controllers\RealEstateProcessController::class, 'generateMarketingText'])->whereNumber('id')->name('generate-marketing-text');
-        Route::post('/{id}/marketing/material', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadMarketingMaterial'])->whereNumber('id')->name('upload-marketing-material');
-        Route::delete('/{id}/marketing/material/{documentId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteMarketingMaterial'])->whereNumber('id')->whereNumber('documentId')->name('delete-marketing-material');
-        Route::patch('/{id}/avanco-automatico', [\App\Http\Controllers\RealEstateProcessController::class, 'updateAutoAdvance'])->whereNumber('id')->name('update-auto-advance');
+        Route::post('/{id}/documentos-imovel', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadPropertyDocument'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('upload-property-document');
+        Route::post('/{id}/documentos-imovel/pedir', [\App\Http\Controllers\RealEstateProcessController::class, 'requestPropertyDocuments'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('request-property-documents');
+        Route::post('/{id}/documentos-imovel/{documentId}/aprovar', [\App\Http\Controllers\RealEstateProcessController::class, 'approvePropertyDocument'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('documentId')->name('approve-property-document');
+        Route::post('/{id}/documentos-imovel/{documentId}/rejeitar', [\App\Http\Controllers\RealEstateProcessController::class, 'rejectPropertyDocument'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('documentId')->name('reject-property-document');
+        Route::delete('/{id}/documentos-imovel/{documentId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deletePropertyDocument'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('documentId')->name('delete-property-document');
+        Route::post('/{id}/marketing/fotografias', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadHouseImages'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('upload-house-images');
+        Route::delete('/{id}/marketing/fotografias/{imageId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteHouseImage'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('imageId')->name('delete-house-image');
+        Route::post('/{id}/marketing/texto', [\App\Http\Controllers\RealEstateProcessController::class, 'saveMarketingText'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('save-marketing-text');
+        Route::post('/{id}/marketing/texto/mida', [\App\Http\Controllers\RealEstateProcessController::class, 'generateMarketingText'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('generate-marketing-text');
+        Route::post('/{id}/marketing/material', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadMarketingMaterial'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('upload-marketing-material');
+        Route::delete('/{id}/marketing/material/{documentId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteMarketingMaterial'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('documentId')->name('delete-marketing-material');
+        Route::patch('/{id}/avanco-automatico', [\App\Http\Controllers\RealEstateProcessController::class, 'updateAutoAdvance'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('update-auto-advance');
 
         // LF-100243 — suspend / resume the public advertisement without changing the stage.
-        Route::patch('/{id}/anuncio/suspender', [\App\Http\Controllers\RealEstateProcessController::class, 'suspendAdvertising'])->whereNumber('id')->name('suspend-advertising');
-        Route::patch('/{id}/anuncio/retomar', [\App\Http\Controllers\RealEstateProcessController::class, 'resumeAdvertising'])->whereNumber('id')->name('resume-advertising');
+        Route::patch('/{id}/anuncio/suspender', [\App\Http\Controllers\RealEstateProcessController::class, 'suspendAdvertising'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('suspend-advertising');
+        Route::patch('/{id}/anuncio/retomar', [\App\Http\Controllers\RealEstateProcessController::class, 'resumeAdvertising'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('resume-advertising');
 
         // LF-100243 — campanhas em registo manual, leads do Centro de Leads e flyers.
-        Route::post('/{id}/campanhas', [\App\Http\Controllers\RealEstateProcessController::class, 'storeCampaign'])->whereNumber('id')->name('store-campaign');
-        Route::patch('/{id}/campanhas/{campaignId}', [\App\Http\Controllers\RealEstateProcessController::class, 'updateCampaign'])->whereNumber('id')->whereNumber('campaignId')->name('update-campaign');
-        Route::delete('/{id}/campanhas/{campaignId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteCampaign'])->whereNumber('id')->whereNumber('campaignId')->name('delete-campaign');
-        Route::post('/{id}/campanhas/{campaignId}/leads', [\App\Http\Controllers\RealEstateProcessController::class, 'storeCampaignLead'])->whereNumber('id')->whereNumber('campaignId')->name('store-campaign-lead');
+        Route::post('/{id}/campanhas', [\App\Http\Controllers\RealEstateProcessController::class, 'storeCampaign'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('store-campaign');
+        Route::patch('/{id}/campanhas/{campaignId}', [\App\Http\Controllers\RealEstateProcessController::class, 'updateCampaign'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('campaignId')->name('update-campaign');
+        Route::delete('/{id}/campanhas/{campaignId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteCampaign'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('campaignId')->name('delete-campaign');
+        Route::post('/{id}/campanhas/{campaignId}/leads', [\App\Http\Controllers\RealEstateProcessController::class, 'storeCampaignLead'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('campaignId')->name('store-campaign-lead');
 
-        Route::post('/{id}/flyers', [\App\Http\Controllers\RealEstateProcessController::class, 'storeFlyer'])->whereNumber('id')->name('store-flyer');
-        Route::patch('/{id}/flyers/{flyerId}', [\App\Http\Controllers\RealEstateProcessController::class, 'updateFlyer'])->whereNumber('id')->whereNumber('flyerId')->name('update-flyer');
-        Route::delete('/{id}/flyers/{flyerId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteFlyer'])->whereNumber('id')->whereNumber('flyerId')->name('delete-flyer');
+        Route::post('/{id}/flyers', [\App\Http\Controllers\RealEstateProcessController::class, 'storeFlyer'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('store-flyer');
+        Route::patch('/{id}/flyers/{flyerId}', [\App\Http\Controllers\RealEstateProcessController::class, 'updateFlyer'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('flyerId')->name('update-flyer');
+        Route::delete('/{id}/flyers/{flyerId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteFlyer'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('flyerId')->name('delete-flyer');
         Route::get('/{id}/flyers/{flyerId}/imprimir', [\App\Http\Controllers\RealEstateProcessController::class, 'printFlyer'])->whereNumber('id')->whereNumber('flyerId')->name('print-flyer');
     });
 

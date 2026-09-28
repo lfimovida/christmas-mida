@@ -74,8 +74,14 @@ class WriteRouteAuthorizationTest extends TestCase
         'POST simular/vida-pleno' => 'Simulador interno; sem alvo, a simulação fica de quem a pede.',
         'POST simular/vida-habitacao' => 'Simulador interno; sem alvo, a simulação fica de quem a pede.',
         'POST simular/saude' => 'Simulador interno; sem alvo, a simulação fica de quem a pede.',
-        'POST simular/saude-rvs' => 'Simulador interno; sem alvo, a simulação fica de quem a pede.',
         'POST simular/acidentes-pessoais' => 'Simulador interno; sem alvo, a simulação fica de quem a pede.',
+
+        // --- ferramentas DEV (404 em produção) ---
+        // O simulador de pop-ups só grava na PRÓPRIA sessão «por quem» e «em que
+        // data» a homepage se desenha; o portão é o ambiente (abort_if production
+        // no controlador e no HomepageController::devSim), sem cargo.
+        'POST dev/popups' => 'DEV-only (404 em produção): escreve só na sessão do próprio.',
+        'DELETE dev/popups' => 'DEV-only (404 em produção): limpa só a sessão do próprio.',
 
         // --- assistente de emissão de propostas ---
         // Os passos do assistente escrevem no RASCUNHO que o utilizador tem na

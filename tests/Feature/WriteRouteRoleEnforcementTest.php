@@ -174,6 +174,45 @@ class WriteRouteRoleEnforcementTest extends TestCase
         );
     }
 
+    /**
+     * O `role:` da rota tem de deixar entrar exatamente quem o controlador
+     * deixa: a lista do store() mudou depois de o PR a copiar (o LF-100323
+     * juntou NorthCoordinator e SouthCoordinator) e a cópia ficou para trás.
+     * Para cada cargo, o veredicto só do controlador (sem o RoleMiddleware)
+     * tem de ser o mesmo que o da pilha inteira.
+     */
+    public function test_creating_a_credit_process_route_and_controller_agree_for_every_role(): void
+    {
+        $roles = \Spatie\Permission\Models\Role::pluck('name')->all();
+        $this->assertContains('NorthCoordinator', $roles);
+
+        $admitted = [];
+        $disagree = [];
+        foreach ($roles as $role) {
+            $user = $this->userWithRole($role);
+
+            $controller = $this->actingAs($user)
+                ->withoutMiddleware(\App\Http\Middleware\RoleMiddleware::class)
+                ->post('/processos/criar', []);
+            // 404: ProcessManagementAccess (checkAccess) esconde o módulo; 403: a lista de cargos.
+            $controllerRefuses = in_array($controller->status(), [403, 404], true);
+
+            $this->withMiddleware(\App\Http\Middleware\RoleMiddleware::class);
+            $full = $this->actingAs($user)->post('/processos/criar', []);
+            $fullRefuses = in_array($full->status(), [403, 404], true) || $full->isRedirect(route('homepage'));
+
+            if (! $controllerRefuses) {
+                $admitted[] = $role;
+            }
+            if ($controllerRefuses !== $fullRefuses) {
+                $disagree[] = "{$role}: controlador ".($controllerRefuses ? 'recusa' : 'aceita').', rota '.($fullRefuses ? 'recusa' : 'aceita');
+            }
+        }
+
+        $this->assertContains('SouthCoordinator', $admitted, 'O controlador deixou de aceitar a Coordenação Sul: rever o teste.');
+        $this->assertSame([], $disagree, implode("\n", $disagree));
+    }
+
     // ——— Apagar processo de crédito (role:CEO|CreditManager) ———
 
     public function test_deleting_a_credit_process_is_denied_to_a_gestora_de_credito(): void
