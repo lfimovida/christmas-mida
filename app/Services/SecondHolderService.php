@@ -130,6 +130,26 @@ class SecondHolderService
         $needsRewind = !in_array($oldStage, ['Novo', 'RGPD enviado'], true);
 
         $holder = DB::transaction(function () use ($proposal, $details, $data, $actor, $oldStage, $needsRewind) {
+            // A linha do PROCESSO primeiro, sempre: o RgpdConsentWithdrawalService
+            // bloqueia-a à entrada da retirada e só depois mexe nos titulares.
+            // Esta transação fazia o contrário (titulares primeiro, processo no
+            // fim) — dois bloqueios sobre as mesmas duas tabelas em ordem oposta,
+            // que é um ciclo de deadlock: o InnoDB desfaz uma das transações, e
+            // se a vítima fosse a retirada o apagamento do titular falhava
+            // (revisão de 11/09).
+            $lockedStage = Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage');
+
+            // A etapa lida no início do pedido pode já não ser a de agora: uma
+            // retirada de consentimento que acabou enquanto esperávamos pelo
+            // bloqueio deixou o processo expurgado em «Recusado RGPD». Escrever
+            // aqui os dados de um titular novo, repor «RGPD enviado» e mandar-lhe
+            // o pedido de RGPD ressuscitava o processo (revisão do #309, 28/09).
+            if (in_array($lockedStage, self::CLOSED_STAGES, true)) {
+                throw ValidationException::withMessages([
+                    'titular' => 'Este processo já está fechado (' . $lockedStage . '). Não é possível adicionar um titular.',
+                ]);
+            }
+
             // Re-check under a row lock: the count above is advisory, and two
             // gestoras clicking at the same moment would otherwise both pass it
             // and leave the process with three titulares — a state no other
@@ -288,6 +308,19 @@ class SecondHolderService
         $restoredTo = null;
 
         DB::transaction(function () use ($proposal, $holder, $actor, $holderName, &$restoredTo) {
+            // A linha do PROCESSO primeiro, sempre: o RgpdConsentWithdrawalService
+            // bloqueia-a à entrada da retirada e só depois mexe nos titulares.
+            // Esta transação fazia o contrário (titulares primeiro, processo no
+            // fim) — dois bloqueios sobre as mesmas duas tabelas em ordem oposta,
+            // que é um ciclo de deadlock: o InnoDB desfaz uma das transações, e
+            // se a vítima fosse a retirada o apagamento do titular falhava
+            // (revisão de 11/09).
+            // Relida debaixo do bloqueio: o stageAfterRemoval() e a reposição da
+            // etapa decidem sobre ESTE estado, não sobre o do início do pedido.
+            // (setRawAttributes e não refresh(): o proposalDetails é uma relação
+            // posta à mão, que o refresh() não sabe recarregar.)
+            $proposal->setRawAttributes(Proposal::whereKey($proposal->id)->lockForUpdate()->first()->getAttributes(), true);
+
             foreach (Document::where('account_holder_id', $holder->id)->get() as $document) {
                 DocumentStorageService::deleteDocument($document);
             }
@@ -300,7 +333,12 @@ class SecondHolderService
 
             $holder->delete();
 
-            $restoredTo = self::stageAfterRemoval($proposal);
+            // Um processo fechado (ex.: expurgado por retirada) fica fechado:
+            // remover o titular acrescentado apaga os dados dele, mas nunca
+            // tira o processo de «Recusado RGPD».
+            $restoredTo = in_array($proposal->stage, self::CLOSED_STAGES, true)
+                ? null
+                : self::stageAfterRemoval($proposal);
             if ($restoredTo !== null && $restoredTo !== $proposal->stage) {
                 $proposal->stage = $restoredTo;
                 $proposal->save();
