@@ -167,10 +167,11 @@ return [
     | `scheduler` — sem isso o override é letra morta e um staging manda emails
     | do endereço real de produção).
     |
-    | `?:` e não o segundo argumento de env(): o Coolify passa uma variável
-    | não definida ao compose como STRING VAZIA, não como ausente, e nesse caso
-    | env() devolve "" em vez do default — o remetente caía silenciosamente no
-    | noreply genérico. Com `?:` o vazio também cai no default.
+    | EnvDefault::get (LF-100120) e não o segundo argumento de env(): o Coolify
+    | passa uma variável não definida ao compose como STRING VAZIA, não como
+    | ausente, e nesse caso env() devolve "" em vez do default — o remetente
+    | caía silenciosamente no noreply genérico. O EnvDefault trata o vazio como
+    | não definido.
     |
     */
 
