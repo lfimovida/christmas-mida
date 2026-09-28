@@ -634,6 +634,7 @@ class WhatsAppService
                 }
                 $storedPath = $path;
                 @chmod($disk->path($path), 0600);
+                WhatsAppMediaService::giveToDiskOwner($path);
 
                 return WhatsAppMessage::create([
                     'direction'           => 'outbound',

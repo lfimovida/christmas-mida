@@ -349,7 +349,9 @@ class WhatsAppWebhookController extends Controller
             'media_mime'            => $media['mime'],
             'media_original_name'   => $media['filename'],
             'media_attempts'        => 0,
-            'media_next_attempt_at' => null,
+            // A 1.ª tentativa é a que corre depois desta resposta; o retry do
+            // cron só a apanha se ela não acontecer (pedido morto a meio).
+            'media_next_attempt_at' => now()->addMinutes(2),
         ] : []));
 
         if ($downloading) {

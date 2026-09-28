@@ -4434,6 +4434,10 @@ class ProcessManagementController extends Controller
                 $canSaveWhatsAppMedia = $canViewDocuments
                     && $this->canEditProposal($proposal, 'upload_document')
                     && $proposal->stage !== 'Recusado RGPD';
+                // Uma cópia guardada que entretanto foi apagada (categoria
+                // errada, titular removido) deixa de contar como guardada.
+                $liveSavedDocIds = Document::whereIn('id', $messages->pluck('media_document_id')->filter()->unique())
+                    ->pluck('id')->flip();
                 return $messages->map(fn ($m) => [
                     'id'                => $m->id,
                     'direction'         => $m->direction,
@@ -4473,7 +4477,7 @@ class ProcessManagementController extends Controller
                     // documentos do processo: quem não os vê sabe que houve um
                     // ficheiro, mas não o nome nem o caminho para o abrir.
                     'media'             => $m->media_type
-                        ? $this->whatsappMediaPayload($m, $proposal, $canViewDocuments, $canSaveWhatsAppMedia)
+                        ? $this->whatsappMediaPayload($m, $proposal, $canViewDocuments, $canSaveWhatsAppMedia, $liveSavedDocIds->has($m->media_document_id))
                         : null,
                 ])->values()->all();
             })(),
@@ -8181,7 +8185,10 @@ class ProcessManagementController extends Controller
             'whatsapp_attachment' => $why,
         ]);
 
-        $mime = \App\Services\WhatsAppMediaService::normaliseMime($file->getMimeType());
+        // Pelos bytes, explicitamente (finfo), e não pelo que o pedido ou o
+        // nome dizem.
+        $detected = (new \finfo(FILEINFO_MIME_TYPE))->file($file->getRealPath());
+        $mime = \App\Services\WhatsAppMediaService::normaliseMime($detected === false ? null : $detected);
         $spec = \App\Services\WhatsAppMediaService::SEND_MIMES[$mime] ?? null;
         if ($spec === null) {
             $fail('Só se pode anexar um PDF ou uma imagem (JPG ou PNG).');
@@ -8216,7 +8223,7 @@ class ProcessManagementController extends Controller
      * endereço para o abrir. O endereço sozinho não bastaria (a rota recusa-o),
      * mas o nome do ficheiro já é informação do cliente.
      */
-    private function whatsappMediaPayload(\App\Models\WhatsAppMessage $m, Proposal $proposal, bool $canView, bool $canSave): array
+    private function whatsappMediaPayload(\App\Models\WhatsAppMessage $m, Proposal $proposal, bool $canView, bool $canSave, bool $savedCopyExists = false): array
     {
         $status = $m->media_status;
         $base = [
@@ -8240,10 +8247,10 @@ class ProcessManagementController extends Controller
             'size_label'        => $stored ? \App\Services\WhatsAppMediaService::sizeLabel((int) $m->media_size) : null,
             'url'               => $url,
             'download_url'      => $url ? $url . '?download=1' : null,
-            'saved_document_id' => $m->media_document_id,
+            'saved_document_id' => $savedCopyExists ? $m->media_document_id : null,
             'can_save'          => $canSave
                 && $m->direction === 'inbound'
-                && ! $m->media_document_id
+                && ! $savedCopyExists
                 && \App\Services\WhatsAppMediaService::savableAsDocument($m),
         ];
     }
@@ -8365,7 +8372,9 @@ class ProcessManagementController extends Controller
 
         $document = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $message, $requiredDoc, $holderId) {
             $fresh = \App\Models\WhatsAppMessage::whereKey($message->id)->lockForUpdate()->first();
-            if (! $fresh || $fresh->media_document_id) {
+            // Guardado quer dizer que a cópia ainda existe: se a apagaram
+            // (categoria errada), o ficheiro pode voltar a ser guardado.
+            if (! $fresh || ($fresh->media_document_id && Document::whereKey($fresh->media_document_id)->exists())) {
                 throw \Illuminate\Validation\ValidationException::withMessages([
                     'file' => 'Este ficheiro já foi guardado como documento do processo.',
                 ]);

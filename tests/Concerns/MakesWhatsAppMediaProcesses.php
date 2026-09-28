@@ -35,6 +35,9 @@ trait MakesWhatsAppMediaProcesses
     /** @var array<string, array{info: mixed, bytes: mixed}> */
     protected array $metaMedia = [];
 
+    /** Chamado quando a Meta falsa recebe um upload (para simular corridas). */
+    protected ?\Closure $onMetaUpload = null;
+
     protected function setUpWhatsAppMedia(): void
     {
         GeneralSetting::updateOrCreate(
@@ -72,6 +75,9 @@ trait MakesWhatsAppMediaProcesses
 
             if (preg_match('#graph\.facebook\.com/v21\.0/(\d+)$#', $url, $m) && $request->method() === 'GET') {
                 $spec = $this->metaMedia[$m[1]]['info'] ?? 404;
+                if ($spec instanceof \Closure) {
+                    $spec = $spec();
+                }
 
                 return is_int($spec) ? Http::response(['error' => ['code' => 100]], $spec) : Http::response($spec, 200);
             }
@@ -87,6 +93,10 @@ trait MakesWhatsAppMediaProcesses
             }
 
             if (str_ends_with($url, '/111222333/media')) {
+                if ($this->onMetaUpload instanceof \Closure) {
+                    ($this->onMetaUpload)();
+                }
+
                 return Http::response(['id' => '990000000001'], 200);
             }
 

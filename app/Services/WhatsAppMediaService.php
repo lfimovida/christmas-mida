@@ -55,6 +55,9 @@ class WhatsAppMediaService
      */
     public const LEASE_MINUTES = 15;
 
+    /** Quantos dias se continua a tentar com o token recusado (401/403). */
+    public const AUTH_RETRY_DAYS = 7;
+
     /** Os tipos de mensagem da Meta cujo ficheiro descarregamos. */
     public const DOWNLOADABLE_TYPES = ['image', 'document', 'audio', 'video'];
 
@@ -269,12 +272,7 @@ class WhatsAppMediaService
             // linha fica como a retirada a teria deixado, e não volta a tentar.
             $stage = Proposal::whereKey($message->proposal_id)->value('stage');
             if ($stage === null || $stage === 'Recusado RGPD') {
-                WhatsAppMessage::whereKey($message->id)->update([
-                    'media_status'          => self::STATUS_PURGED,
-                    'media_id'              => null,
-                    'media_next_attempt_at' => null,
-                    'updated_at'            => now(),
-                ]);
+                WhatsAppMessage::whereKey($message->id)->update(self::PURGED_COLUMNS + ['updated_at' => now()]);
 
                 return;
             }
@@ -303,7 +301,11 @@ class WhatsAppMediaService
         return WhatsAppMessage::whereKey($messageId)
             ->where('media_status', self::STATUS_PENDING)
             ->where('media_attempts', '<', self::MAX_ATTEMPTS)
-            ->where(fn ($q) => $q->whereNull('media_next_attempt_at')->orWhere('media_next_attempt_at', '<=', now()))
+            // A 1.ª tentativa (a do webhook) não espera pela hora marcada: essa
+            // hora é a folga que impede o cron de lhe passar à frente.
+            ->where(fn ($q) => $q->where('media_attempts', 0)
+                ->orWhereNull('media_next_attempt_at')
+                ->orWhere('media_next_attempt_at', '<=', now()))
             ->update([
                 'media_attempts'        => DB::raw('media_attempts + 1'),
                 'media_next_attempt_at' => now()->addMinutes(self::LEASE_MINUTES),
@@ -448,6 +450,7 @@ class WhatsAppMediaService
                     }
                 }
                 @chmod($disk->path($path), 0600);
+                self::giveToDiskOwner($path);
 
                 $fresh->update([
                     'media_status'          => self::STATUS_STORED,
@@ -498,6 +501,43 @@ class WhatsAppMediaService
         return $body === '' ? null : $body;
     }
 
+    /**
+     * O dono do disco privado passa a ser o dono do ficheiro e das pastas.
+     *
+     * As repetições correm no contentor do scheduler, que corre como root,
+     * enquanto o Apache serve como www-data; o disco é privado (0600/0700).
+     * Um ficheiro — ou pior, a pasta whatsapp/ ou whatsapp/{processo} — criado
+     * por root ficava ilegível para a app (404 na conversa) e impossível de
+     * apagar na retirada de consentimento. O entrypoint só acerta os donos no
+     * arranque (chown -R), por isso acerta-se aqui, no momento em que se cria.
+     * Não faz nada quando não se é root.
+     */
+    public static function giveToDiskOwner(string $path): void
+    {
+        if (! function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+            return;
+        }
+
+        $disk = Storage::disk(DocumentStorageService::DISK);
+        $root = rtrim($disk->path(''), '/');
+        $uid = @fileowner($root);
+        $gid = @filegroup($root);
+        if ($uid === false || $gid === false || $uid === 0) {
+            return;
+        }
+
+        $targets = [$disk->path($path)];
+        $dir = dirname($path);
+        while ($dir !== '.' && $dir !== '' && $dir !== '/') {
+            $targets[] = $disk->path($dir);
+            $dir = dirname($dir);
+        }
+        foreach ($targets as $target) {
+            @chown($target, $uid);
+            @chgrp($target, $gid);
+        }
+    }
+
     /** Lê o corpo para $path; null quando passa de $limit bytes. */
     private static function streamToFile($body, string $path, int $limit): ?int
     {
@@ -545,13 +585,48 @@ class WhatsAppMediaService
      */
     private static function afterHttpFailure(WhatsAppMessage $message, int $status): void
     {
-        if ($status === 429 || $status === 401 || $status === 403 || $status >= 500) {
+        if ($status === 401 || $status === 403) {
+            self::retryAfterAuthFailure($message, 'http_' . $status);
+
+            return;
+        }
+
+        if ($status === 429 || $status >= 500) {
             self::retryLater($message, 'http_' . $status);
 
             return;
         }
 
         self::finishFailed($message, 'http_' . $status);
+    }
+
+    /**
+     * Token recusado: não gasta tentativas. Cinco tentativas davam cerca de 2 h
+     * e meia — um token que expira numa sexta à noite perdia todos os ficheiros
+     * do fim de semana, que a Meta guarda 30 dias. Tenta de hora a hora até
+     * AUTH_RETRY_DAYS depois de a mensagem chegar; só então desiste.
+     */
+    private static function retryAfterAuthFailure(WhatsAppMessage $message, string $code): void
+    {
+        $message->refresh();
+        if ($message->media_status !== self::STATUS_PENDING) {
+            return;
+        }
+
+        if ($message->created_at && $message->created_at->lt(now()->subDays(self::AUTH_RETRY_DAYS))) {
+            self::finishFailed($message, $code);
+
+            return;
+        }
+
+        WhatsAppMessage::whereKey($message->id)
+            ->where('media_status', self::STATUS_PENDING)
+            ->update([
+                'media_attempts'        => max(0, (int) $message->media_attempts - 1),
+                'media_next_attempt_at' => now()->addMinutes(60),
+                'media_error'           => $code,
+                'updated_at'            => now(),
+            ]);
     }
 
     private static function retryLater(WhatsAppMessage $message, string $code): void
@@ -843,7 +918,11 @@ class WhatsAppMediaService
     {
         $name = self::safeDisplayName($message->media_original_name);
         if ($name) {
-            return $name;
+            // «Documento digitalizado», sem extensão: descarregado assim, o
+            // computador não sabe com que o abrir.
+            return pathinfo($name, PATHINFO_EXTENSION) === ''
+                ? $name . '.' . self::extensionFor((string) $message->media_mime)
+                : $name;
         }
         $label = match ($message->media_type) {
             'image'    => 'Imagem',

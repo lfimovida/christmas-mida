@@ -165,7 +165,7 @@ export default function WhatsAppMedia({ media, messageId, proposalId, categoryOp
     if (media.status === 'purged') {
         return (
             <p className="text-xs text-gray-500 italic flex items-center gap-1">
-                <FaPaperclip /> {kindLabel} · ficheiro apagado com a retirada do consentimento RGPD.
+                <FaPaperclip /> {kindLabel} · ficheiro apagado (RGPD).
             </p>
         );
     }

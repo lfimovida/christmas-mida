@@ -119,10 +119,15 @@ Schedule::command('whatsapp:purge-unmatched')
 // Meta guarda o ficheiro cerca de 30 dias, mas o URL de descarga dura minutos —
 // cada tentativa volta a pedi-lo. Sem worker de filas (dev e prod usam `sync`),
 // é este agendamento que dá as repetições.
-Schedule::command('whatsapp:retry-media')
+// Limite de 10 por minuto: numa falha da Meta cada tentativa pode esperar até
+// 15 s, e este comando corre no mesmo schedule:run que os lembretes de minuto a
+// minuto. O bloqueio de sobreposição expira ao fim de 15 minutos (a reserva de
+// uma tentativa), não das 24 h por omissão: um contentor morto a meio de uma
+// execução não pode parar as repetições um dia inteiro.
+Schedule::command('whatsapp:retry-media --limit=10')
     ->everyMinute()
     ->onOneServer()
-    ->withoutOverlapping();
+    ->withoutOverlapping(15);
 
 // Lembrete diário ao proprietário dos processos de imobiliário (LF-1166).
 // Corre a cada minuto para respeitar a hora escolhida em cada processo; o
