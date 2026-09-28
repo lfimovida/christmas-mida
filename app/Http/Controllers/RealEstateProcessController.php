@@ -3058,7 +3058,7 @@ class RealEstateProcessController extends Controller
 
         return Inertia::render('RealEstateProcesses/CpcvPrint', [
             'process' => ['id' => $process->id, 'number' => $process->number],
-            'sections' => RealEstateCpcv::generatedSections($process, $deal),
+            'sections' => RealEstateCpcv::generatedSections($process, $deal, $cpcv),
             'clauses' => $cpcv?->clauseList() ?: [],
             'deal_is_live' => $deal ? $deal->isLive() : null,
             'deal_status_label' => $deal?->statusLabel(),
@@ -3588,7 +3588,9 @@ class RealEstateProcessController extends Controller
             ] : null,
             // The part generated from the process data (24/09 meeting), derived
             // live — see RealEstateCpcv::generatedSections().
-            'generated' => RealEstateCpcv::generatedSections($process, $deal),
+            'generated' => RealEstateCpcv::generatedSections($process, $deal, $cpcv),
+            'particular_placeholders' => RealEstateCpcv::PARTICULAR_PLACEHOLDERS,
+            'particular_max' => RealEstateCpcv::PARTICULAR_MAX,
             'print_url' => route('real-estate.process.print-cpcv', ['id' => $process->id]),
             'brief_min' => RealEstateCpcvClauseWriter::BRIEF_MIN,
             'brief_max' => RealEstateCpcvClauseWriter::BRIEF_MAX,
@@ -3656,6 +3658,60 @@ class RealEstateProcessController extends Controller
         ]);
 
         return redirect()->back()->with('success', 'Cláusulas do CPCV guardadas.');
+    }
+
+    /**
+     * LF-100386 — the CPCV elements the process cannot know (addresses,
+     * identity documents, marital status, land registry, use licence, place
+     * and date). The whole set comes from the card at once; a blank clears it.
+     * The buyer's NIF belongs to the deal offer and is written there, so the
+     * offers list and the register export show it too.
+     */
+    public function saveCpcvParticulars(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'cpcv')) {
+            abort(403, 'Não tens permissão para editar o CPCV deste processo.');
+        }
+        $this->assertCpcvUnlocked($process);
+
+        $rules = ['buyer_nif' => 'nullable|string|max:20', 'signing_date' => 'nullable|date_format:Y-m-d'];
+        foreach (array_keys(RealEstateCpcv::PARTICULARS) as $key) {
+            $rules[$key] ??= 'nullable|string|max:' . RealEstateCpcv::PARTICULAR_MAX;
+        }
+        $validated = $request->validate($rules, [
+            'buyer_nif.max' => 'O NIF do comprador não pode ter mais de 20 caracteres.',
+            'signing_date.date_format' => 'A data do contrato não é válida.',
+            '*.max' => 'Cada elemento pode ter até ' . RealEstateCpcv::PARTICULAR_MAX . ' caracteres.',
+        ]);
+
+        $deal = $process->dealOffer();
+        $buyerNif = trim((string) ($validated['buyer_nif'] ?? ''));
+        if ($buyerNif !== '' && ! $deal) {
+            throw ValidationException::withMessages([
+                'buyer_nif' => 'Ainda não há proposta aceite nem escolhida: o NIF do comprador fica na proposta.',
+            ]);
+        }
+
+        $particulars = [];
+        foreach (array_keys(RealEstateCpcv::PARTICULARS) as $key) {
+            $value = trim((string) ($validated[$key] ?? ''));
+            if ($value !== '') {
+                $particulars[$key] = $value;
+            }
+        }
+
+        DB::transaction(function () use ($process, $deal, $particulars, $request, $buyerNif) {
+            $this->cpcvFor($process)->update(['particulars' => $particulars ?: null]);
+
+            // Only when the card sent the field: without a deal it is not shown.
+            if ($deal && $request->has('buyer_nif')) {
+                $deal->update(['buyer_nif' => $buyerNif !== '' ? $buyerNif : null]);
+            }
+        });
+
+        return redirect()->back()->with('success', 'Elementos do CPCV guardados.');
     }
 
     /**
