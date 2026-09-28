@@ -89,8 +89,10 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
 
             <div className="min-h-screen flex flex-col bg-white overflow-x-hidden">
                 {/* Header — logo + agent identity + nav (XD: GRUPO L&F | CONTACTE-ME) */}
-                <header className="px-4 sm:px-6 md:px-8 lg:px-12 py-4 sm:py-5 flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+                {/* LF-100369 E6 — com texto grande a navegação passa para a linha de
+                    baixo em vez de esmagar o nome do consultor (min-w de 60 %). */}
+                <header className="px-4 sm:px-6 md:px-8 lg:px-12 py-4 sm:py-5 flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex items-center gap-3 sm:gap-4 min-w-[60%] flex-1">
                         <ApplicationLogo className="h-10 sm:h-14 w-auto flex-shrink-0" />
                         <div className="min-w-0">
                             <p className="text-neutral-700 text-xs sm:text-sm uppercase tracking-wide break-words">
