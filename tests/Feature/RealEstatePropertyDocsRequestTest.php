@@ -187,15 +187,17 @@ class RealEstatePropertyDocsRequestTest extends TestCase
         $this->assertSame(0, $this->process->propertyDocuments()->count());
     }
 
-    public function test_an_accepted_row_is_closed_to_the_owner(): void
+    public function test_an_accepted_row_still_takes_another_file_from_the_owner(): void
     {
+        // LF-100383 — several files per row, as in credit: an accepted row is
+        // not closed (the owner may have a newer certidão); nothing is replaced.
         $token = $this->enterDocumentsStage()->token;
         $row = $this->rows()->first();
         $this->ownerSends($token, $row->id);
-        $this->actingAs($this->consultant)->post(route('real-estate.process.approve-property-document', ['id' => $this->process->id, 'documentId' => $this->ownerFile($row->id)->id]));
+        $this->approve([$this->ownerFile($row->id)->id]);
 
-        $this->ownerUpload($token, $row->id)->assertSessionHasErrors('file');
-        $this->assertSame(1, $this->process->propertyDocuments()->where('property_required_document_id', $row->id)->count());
+        $this->ownerUpload($token, $row->id)->assertSessionHasNoErrors();
+        $this->assertSame(2, $this->process->propertyDocuments()->where('property_required_document_id', $row->id)->count());
     }
 
     public function test_the_link_closes_once_the_process_leaves_the_stage(): void
@@ -210,65 +212,97 @@ class RealEstatePropertyDocsRequestTest extends TestCase
 
     // ------------------------------------------------------ the consultant reviews
 
-    public function test_approving_counts_and_the_last_approval_moves_to_marketing(): void
+    public function test_approving_everything_does_not_move_the_process_only_concluding_does(): void
     {
         $token = $this->enterDocumentsStage()->token;
         $rows = $this->rows();
 
-        foreach ($rows as $i => $row) {
-            $this->ownerSends($token, $row->id);
-            $this->actingAs($this->consultant)
-                ->post(route('real-estate.process.approve-property-document', ['id' => $this->process->id, 'documentId' => $this->ownerFile($row->id)->id]))
-                ->assertSessionHasNoErrors();
-
-            if ($i < $rows->count() - 1) {
-                $this->assertSame(RealEstatePropertyDocsRequest::STAGE, $this->process->fresh()->stage);
-            }
+        foreach ($rows as $row) {
+            $this->ownerUpload($token, $row->id)->assertRedirect();
         }
+        $this->ownerSubmit($token)->assertSessionHasNoErrors();
 
-        $this->assertSame('Marketing do Imóvel', $this->process->fresh()->stage);
+        $this->approve($this->process->propertyDocuments()->pluck('id')->all())->assertSessionHasNoErrors();
+
+        // Every row approved, and still in the documents stage: the round is
+        // closed by a person, never by the last approval (Ricardo, 28/09/2026).
+        $this->assertSame(RealEstatePropertyDocsRequest::STAGE, $this->process->fresh()->stage);
+        $this->assertSame('approve', $this->process->fresh()->propertyDocumentsValidationSummary()['ready']);
+
+        $this->finalize()->assertSessionHasNoErrors();
+
+        $fresh = $this->process->fresh();
+        $this->assertSame('Marketing do Imóvel', $fresh->stage);
+        $this->assertNotNull($fresh->property_docs_approved_at);
+        $this->assertSame($this->consultant->id, $fresh->property_docs_approved_by);
+        // And the owner's link closes.
+        $this->get(route('public.real-estate-property-docs.show', ['token' => $token]))
+            ->assertInertia(fn ($page) => $page->where('state', 'closed'));
     }
 
-    public function test_rejecting_tells_the_owner_why_and_lets_him_send_again(): void
+    public function test_rejections_reach_the_owner_together_on_return_with_one_email(): void
     {
         $request = $this->enterDocumentsStage();
-        $row = $this->rows()->first();
-        $this->ownerSends($request->token, $row->id);
+        $rows = $this->rows();
+        $this->ownerUpload($request->token, $rows[0]->id);
+        $this->ownerUpload($request->token, $rows[1]->id);
+        $this->ownerSubmit($request->token);
+        $a = $this->ownerFile($rows[0]->id);
+        $b = $this->ownerFile($rows[1]->id);
 
-        $this->actingAs($this->consultant)
-            ->post(route('real-estate.process.reject-property-document', ['id' => $this->process->id, 'documentId' => $this->ownerFile($row->id)->id]), ['note' => 'A fotografia está desfocada.'])
+        $this->reject([$a->id, $b->id], [$a->id => 'A fotografia está desfocada.', $b->id => 'Falta a segunda página.'])
             ->assertSessionHasNoErrors();
 
-        Notification::assertSentOnDemand(RealEstatePropertyDocumentRejectedNotification::class, function ($n) use ($request, $row) {
+        // Rejecting emails nobody, and the owner's page does not show it yet.
+        Notification::assertSentOnDemandTimes(RealEstatePropertyDocumentRejectedNotification::class, 0);
+        $this->get(route('public.real-estate-property-docs.show', ['token' => $request->token]))
+            ->assertInertia(fn ($page) => $page
+                ->where('documents.0.state', 'waiting')
+                ->where('returnNote', null));
+        $this->assertSame('return', $this->process->fresh()->propertyDocumentsValidationSummary()['ready']);
+
+        $this->finalize()->assertSessionHasNoErrors();
+
+        Notification::assertSentOnDemandTimes(RealEstatePropertyDocumentRejectedNotification::class, 1);
+        Notification::assertSentOnDemand(RealEstatePropertyDocumentRejectedNotification::class, function ($n) use ($request, $rows) {
             $data = $n->logData();
 
-            return $data['note'] === 'A fotografia está desfocada.'
-                && $data['document_title'] === $row->title
+            return count($data['items']) === 2
+                && $data['items'][0] === ['title' => $rows[0]->title, 'note' => 'A fotografia está desfocada.']
                 && $data['upload_url'] === $request->publicUrl();
         });
+
+        $fresh = $this->process->fresh();
+        $this->assertSame(RealEstatePropertyDocsRequest::STAGE, $fresh->stage);
+        $this->assertStringContainsString('Falta a segunda página.', $fresh->property_docs_return_note);
 
         $this->get(route('public.real-estate-property-docs.show', ['token' => $request->token]))
             ->assertInertia(fn ($page) => $page
                 ->where('documents.0.state', 'rejected')
-                ->where('documents.0.rejectionNote', 'A fotografia está desfocada.'));
+                ->where('documents.0.rejectionNote', 'A fotografia está desfocada.')
+                ->where('documents.0.files.0.state', 'rejected')
+                ->where('documents.0.files.0.canRemove', true)
+                ->where('returnNote', $fresh->property_docs_return_note));
 
-        // Sending again replaces the rejected file.
-        $this->ownerUpload($request->token, $row->id)->assertRedirect();
-        $this->assertSame(1, $this->process->propertyDocuments()->where('property_required_document_id', $row->id)->count());
-        $this->assertSame('pending', $this->ownerFile($row->id)->review_status);
-        $this->assertNull($this->ownerFile($row->id)->submitted_at, 'sent again = a new draft until he submits');
+        // Sending again adds a new draft; the rejected file stays until he removes it.
+        $this->ownerUpload($request->token, $rows[0]->id)->assertRedirect();
+        $this->assertSame(2, $this->process->propertyDocuments()->where('property_required_document_id', $rows[0]->id)->count());
+        $this->assertNull($this->ownerFile($rows[0]->id)->submitted_at, 'sent again = a new draft until he submits');
+
+        // A returned rejection no longer blocks «Concluir»: the row is simply missing.
+        $this->assertSame(0, $this->process->fresh()->propertyDocumentsValidationSummary()['rejected']);
     }
 
-    public function test_a_rejection_needs_a_reason(): void
+    public function test_a_rejection_needs_a_reason_for_every_document(): void
     {
         $token = $this->enterDocumentsStage()->token;
         $row = $this->rows()->first();
         $this->ownerSends($token, $row->id);
+        $file = $this->ownerFile($row->id);
 
-        $this->actingAs($this->consultant)
-            ->post(route('real-estate.process.reject-property-document', ['id' => $this->process->id, 'documentId' => $this->ownerFile($row->id)->id]), ['note' => ''])
-            ->assertSessionHasErrors('note');
-        $this->assertSame('pending', $this->ownerFile($row->id)->review_status);
+        $this->reject([$file->id], [$file->id => ''])->assertSessionHasErrors();
+        $this->reject([$file->id], [])->assertSessionHasErrors();
+        $this->assertSame('pending', $file->fresh()->review_status);
     }
 
     public function test_the_consultants_own_upload_still_counts_straight_away(): void
@@ -291,11 +325,14 @@ class RealEstatePropertyDocsRequestTest extends TestCase
         $request = $this->enterDocumentsStage();
         $rows = $this->rows();
         $this->ownerSends($request->token, $rows[0]->id);
-        $this->actingAs($this->consultant)->post(
-            route('real-estate.process.reject-property-document', ['id' => $this->process->id, 'documentId' => $this->ownerFile($rows[0]->id)->id]),
-            ['note' => 'Ilegível.']
-        );
+        $file = $this->ownerFile($rows[0]->id);
+        $this->reject([$file->id], [$file->id => 'Ilegível.']);
 
+        // Not returned yet: the reminder does not tell him (the consultant's move).
+        $payload = RealEstateOwnerReminderService::payload($this->process->fresh());
+        $this->assertNotContains('Voltar a enviar «' . $rows[0]->title . '» — Ilegível.', $payload['pending_items']);
+
+        $this->finalize();
         $payload = RealEstateOwnerReminderService::payload($this->process->fresh());
 
         $this->assertSame($request->publicUrl(), $payload['documents_url']);
@@ -316,12 +353,9 @@ class RealEstatePropertyDocsRequestTest extends TestCase
         $this->assertNull($doc->submitted_at);
         $this->assertSame(0, $this->process->fresh()->propertyDocumentsAwaitingReview());
 
-        $this->actingAs($this->consultant)
-            ->post(route('real-estate.process.approve-property-document', ['id' => $this->process->id, 'documentId' => $doc->id]))
-            ->assertNotFound();
-        $this->actingAs($this->consultant)
-            ->post(route('real-estate.process.reject-property-document', ['id' => $this->process->id, 'documentId' => $doc->id]), ['note' => 'Não serve.'])
-            ->assertNotFound();
+        $this->approve([$doc->id])->assertSessionHasErrors('property_documents');
+        $this->reject([$doc->id], [$doc->id => 'Não serve.'])->assertSessionHasErrors('property_documents');
+        $this->assertSame('pending', $doc->fresh()->review_status);
 
         Notification::assertNotSentTo($this->consultant, RealEstatePropertyDocumentsSubmittedNotification::class);
     }
@@ -384,5 +418,177 @@ class RealEstatePropertyDocsRequestTest extends TestCase
 
         $this->assertNotNull($doc->fresh()->submitted_at);
         $this->assertSame(1, $this->process->fresh()->propertyDocumentsAwaitingReview());
+    }
+
+    // ------------------------------------------ LF-100383 — the credit flow
+
+    public function test_the_owner_sees_the_teams_files_locked_and_can_add_more(): void
+    {
+        $request = $this->enterDocumentsStage();
+        $row = $this->rows()->first();
+
+        $this->actingAs($this->consultant)->post(route('real-estate.process.upload-property-document', ['id' => $this->process->id]), [
+            'property_required_document_id' => $row->id,
+            'file' => UploadedFile::fake()->create('caderneta-equipa.pdf', 40, 'application/pdf'),
+        ])->assertSessionHasNoErrors();
+        $teamFile = $this->ownerFile($row->id);
+
+        $this->get(route('public.real-estate-property-docs.show', ['token' => $request->token]))
+            ->assertInertia(fn ($page) => $page
+                ->where('documents.0.state', 'accepted')
+                ->where('documents.0.files.0.name', 'caderneta-equipa.pdf')
+                ->where('documents.0.files.0.state', 'team')
+                ->where('documents.0.files.0.canRemove', false));
+
+        // He cannot remove the team's file, even by calling the route.
+        $this->delete(route('public.real-estate-property-docs.delete', ['token' => $request->token, 'documentId' => $teamFile->id]))
+            ->assertSessionHasErrors('file');
+        $this->assertDatabaseHas('documents', ['id' => $teamFile->id]);
+
+        // But he can add another file on the same row.
+        $this->ownerUpload($request->token, $row->id)->assertSessionHasNoErrors();
+        $this->assertSame(2, $this->process->propertyDocuments()->where('property_required_document_id', $row->id)->count());
+    }
+
+    public function test_the_owner_removes_his_own_draft_or_returned_file_but_never_an_accepted_one(): void
+    {
+        $request = $this->enterDocumentsStage();
+        $rows = $this->rows();
+
+        $this->ownerUpload($request->token, $rows[0]->id);
+        $draft = $this->ownerFile($rows[0]->id);
+        $this->delete(route('public.real-estate-property-docs.delete', ['token' => $request->token, 'documentId' => $draft->id]))
+            ->assertSessionHasNoErrors();
+        $this->assertDatabaseMissing('documents', ['id' => $draft->id]);
+
+        $this->ownerSends($request->token, $rows[1]->id);
+        $accepted = $this->ownerFile($rows[1]->id);
+        $this->approve([$accepted->id]);
+        $this->delete(route('public.real-estate-property-docs.delete', ['token' => $request->token, 'documentId' => $accepted->id]))
+            ->assertSessionHasErrors('file');
+        $this->assertDatabaseHas('documents', ['id' => $accepted->id]);
+    }
+
+    public function test_concluding_is_refused_while_something_is_pending_or_missing(): void
+    {
+        $token = $this->enterDocumentsStage()->token;
+        $rows = $this->rows();
+
+        $this->finalize()->assertSessionHasErrors('property_documents');
+
+        $this->ownerSends($token, $rows[0]->id);
+        $this->finalize()->assertSessionHasErrors('property_documents');
+        $this->assertSame(RealEstatePropertyDocsRequest::STAGE, $this->process->fresh()->stage);
+        $this->assertNull($this->process->fresh()->property_docs_approved_at);
+    }
+
+    public function test_the_teams_files_alone_can_be_concluded(): void
+    {
+        $this->enterDocumentsStage();
+
+        foreach ($this->rows() as $row) {
+            $this->actingAs($this->consultant)->post(route('real-estate.process.upload-property-document', ['id' => $this->process->id]), [
+                'property_required_document_id' => $row->id,
+                'file' => UploadedFile::fake()->create('doc.pdf', 40, 'application/pdf'),
+            ])->assertSessionHasNoErrors();
+        }
+
+        // Counted straight away, but nothing moved on its own.
+        $this->assertSame(RealEstatePropertyDocsRequest::STAGE, $this->process->fresh()->stage);
+        $this->finalize()->assertSessionHasNoErrors();
+        $this->assertSame('Marketing do Imóvel', $this->process->fresh()->stage);
+    }
+
+    public function test_invalidating_in_marketing_goes_back_to_documents_and_forward_again(): void
+    {
+        $request = $this->enterDocumentsStage();
+        $rows = $this->rows();
+        foreach ($rows as $row) {
+            $this->ownerUpload($request->token, $row->id);
+        }
+        $this->ownerSubmit($request->token);
+        $this->approve($this->process->propertyDocuments()->pluck('id')->all());
+        $this->finalize();
+        $this->assertSame('Marketing do Imóvel', $this->process->fresh()->stage);
+        Notification::fake();
+
+        $file = $this->ownerFile($rows[0]->id);
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.invalidate-property-document', ['id' => $this->process->id, 'documentId' => $file->id]), ['note' => 'A certidão já caducou.'])
+            ->assertSessionHasNoErrors();
+
+        $fresh = $this->process->fresh();
+        $this->assertSame(RealEstatePropertyDocsRequest::STAGE, $fresh->stage);
+        $this->assertNull($fresh->property_docs_approved_at);
+        $this->assertSame('rejected', $file->fresh()->review_status);
+        $this->assertTrue((bool) $fresh->auto_advance_enabled, 'going back by invalidation must not switch the automatism off');
+        Notification::assertSentOnDemand(RealEstatePropertyDocumentRejectedNotification::class, fn ($n) => $n->logData()['note'] === 'A certidão já caducou.');
+        $this->get(route('public.real-estate-property-docs.show', ['token' => $request->token]))
+            ->assertInertia(fn ($page) => $page->where('state', 'open')->where('documents.0.state', 'rejected'));
+
+        // The owner sends a new one, the consultant approves and concludes.
+        $this->ownerSends($request->token, $rows[0]->id);
+        $this->approve([$this->ownerFile($rows[0]->id)->id]);
+        $this->finalize()->assertSessionHasNoErrors();
+        $this->assertSame('Marketing do Imóvel', $this->process->fresh()->stage);
+    }
+
+    public function test_invalidating_is_refused_once_the_property_is_advertised(): void
+    {
+        $request = $this->enterDocumentsStage();
+        $row = $this->rows()->first();
+        $this->ownerSends($request->token, $row->id);
+        $file = $this->ownerFile($row->id);
+        $this->approve([$file->id]);
+        $this->process->forceFill(['stage' => 'Anúncio do Imóvel'])->save();
+
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.invalidate-property-document', ['id' => $this->process->id, 'documentId' => $file->id]), ['note' => 'Já não serve.'])
+            ->assertSessionHasErrors('property_documents');
+
+        $this->assertSame('approved', $file->fresh()->review_status);
+        $this->assertSame('Anúncio do Imóvel', $this->process->fresh()->stage);
+    }
+
+    public function test_deleting_the_only_approved_file_of_a_required_row_reopens_the_round_without_moving_back(): void
+    {
+        $this->enterDocumentsStage();
+        foreach ($this->rows() as $row) {
+            $this->actingAs($this->consultant)->post(route('real-estate.process.upload-property-document', ['id' => $this->process->id]), [
+                'property_required_document_id' => $row->id,
+                'file' => UploadedFile::fake()->create('doc.pdf', 40, 'application/pdf'),
+            ]);
+        }
+        $this->finalize();
+        $this->assertSame('Marketing do Imóvel', $this->process->fresh()->stage);
+
+        $file = $this->ownerFile($this->rows()->first()->id);
+        $this->actingAs($this->consultant)
+            ->delete(route('real-estate.process.delete-property-document', ['id' => $this->process->id, 'documentId' => $file->id]))
+            ->assertSessionHasNoErrors();
+
+        $fresh = $this->process->fresh();
+        $this->assertNull($fresh->property_docs_approved_at);
+        $this->assertSame('Marketing do Imóvel', $fresh->stage);
+    }
+
+    // ------------------------------------------------------------- helpers
+
+    private function approve(array $ids)
+    {
+        return $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.approve-property-documents', ['id' => $this->process->id]), ['document_ids' => $ids]);
+    }
+
+    private function reject(array $ids, array $notes)
+    {
+        return $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.reject-property-documents', ['id' => $this->process->id]), ['document_ids' => $ids, 'notes' => $notes]);
+    }
+
+    private function finalize()
+    {
+        return $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.finalize-property-documents', ['id' => $this->process->id]));
     }
 }

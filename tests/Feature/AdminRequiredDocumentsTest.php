@@ -235,6 +235,9 @@ class AdminRequiredDocumentsTest extends TestCase
             'real_estate_process_id' => $process->id,
             'property_required_document_id' => $first->id,
             'created_by' => $consultant->id,
+            // A team upload is approved on arrival (uploadPropertyDocument).
+            'review_status' => 'approved',
+            'submitted_at' => now(),
         ]);
         $this->assertSame('Requisição de Documentos do Imóvel', $process->fresh()->stage);
 
@@ -253,6 +256,15 @@ class AdminRequiredDocumentsTest extends TestCase
             'items' => $items,
         ])->assertSessionHasNoErrors();
 
+        // LF-100383 — nothing moves on its own any more: the shorter list
+        // un-sticks the round, and «Concluir e aprovar» is what moves it.
+        $fresh = $process->fresh();
+        $this->assertSame('Requisição de Documentos do Imóvel', $fresh->stage);
+        $this->assertSame('approve', $fresh->propertyDocumentsValidationSummary()['ready']);
+
+        $this->actingAs($consultant)
+            ->post(route('real-estate.process.finalize-property-documents', ['id' => $process->id]))
+            ->assertSessionHasNoErrors();
         $this->assertSame('Marketing do Imóvel', $process->fresh()->stage);
     }
 

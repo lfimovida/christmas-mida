@@ -135,7 +135,7 @@ class RealEstateStageAutoAdvance
                 : null,
 
             'Requisição de Documentos do Imóvel' => $process->propertyDocumentsComplete()
-                ? [self::STOP_STAGE, 'Checklist de documentos do imóvel completa.']
+                ? [self::STOP_STAGE, 'Documentos do imóvel concluídos e aprovados.']
                 : null,
 
             default => null,
@@ -223,7 +223,7 @@ class RealEstateStageAutoAdvance
 
             'Requisição de Documentos do Imóvel' => $process->propertyDocumentsComplete()
                 ? null
-                : 'Assim que a checklist de documentos do imóvel estiver completa, o processo avança sozinho para «Marketing do Imóvel».',
+                : 'Assim que os documentos do imóvel forem concluídos e aprovados («Concluir e aprovar»), o processo avança sozinho para «Marketing do Imóvel».',
 
             self::STOP_STAGE => 'O avanço automático para aqui: daqui para a frente é o consultor que decide quando o processo segue.',
 

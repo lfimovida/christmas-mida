@@ -1,0 +1,109 @@
+// LF-100383 — property documents follow the credit documents flow.
+//
+// 1. The owner's page lists every file on a row: the team's with «Adicionado
+//    pela nossa equipa — não pode ser removido.» and no «Remover»; his own
+//    draft / waiting / returned files with «Remover»; the devolution note on top.
+// 2. The consultant's card: owner files waiting are selectable, the owner's
+//    drafts are invisible, and the closing button follows the server's `ready`
+//    («Concluir e aprovar» / «Devolver ao proprietário»).
+//
+// Run: `node tests/js/realEstatePropertyDocsFlow.test.mjs`.
+import assert from 'node:assert';
+import { loadPage, renderPage, plain } from './renderPage.mjs';
+
+let passed = 0;
+let failed = 0;
+function test(name, fn) {
+    try {
+        fn();
+        passed++;
+        console.log('  ok -', name);
+    } catch (e) {
+        failed++;
+        console.log('  FAIL -', name, '\n        ', e.message.split('\n').slice(0, 4).join('\n         '));
+    }
+}
+
+const OwnerPage = await loadPage('Public/RealEstatePropertyDocuments.jsx');
+const Card = await loadPage('../Components/RealEstateProcesses/PropertyDocumentsCard.jsx');
+
+// ------------------------------------------------ 1. the owner's page
+const ownerProps = (documents, extra = {}) => ({
+    state: 'open', token: 't', clientName: 'Dono', propertyLabel: 'Rua X', consultantName: 'Consultor',
+    documents, draftCount: 0, missingRequired: 0, acceptedFormats: 'pdf', ...extra,
+});
+
+test('proprietário: ficheiro da equipa com a etiqueta e sem «Remover»', () => {
+    const text = plain(renderPage(OwnerPage, ownerProps([
+        { id: 1, title: 'Caderneta Predial', isRequired: true, state: 'accepted', files: [{ id: 10, name: 'caderneta-equipa.pdf', state: 'team', canRemove: false }] },
+    ])));
+    assert.ok(text.includes('caderneta-equipa.pdf'), text.slice(0, 600));
+    assert.ok(text.includes('Adicionado pela nossa equipa — não pode ser removido.'), text.slice(0, 600));
+    assert.ok(!text.includes('Remover'), 'saiu «Remover» num ficheiro da equipa');
+    assert.ok(text.includes('Acrescentar ficheiro'), 'a linha tem de continuar a aceitar ficheiros');
+});
+
+test('proprietário: o seu ficheiro devolvido tem «Remover», o motivo e a nota da devolução no topo', () => {
+    const text = plain(renderPage(OwnerPage, ownerProps([
+        { id: 1, title: 'Certidão', isRequired: true, state: 'rejected', rejectionNote: 'Ilegível.', files: [{ id: 11, name: 'certidao.pdf', state: 'rejected', note: 'Ilegível.', canRemove: true }] },
+    ], { returnNote: '• Certidão: Ilegível.', returnedAt: '2026-07-15T10:00:00+01:00', missingRequired: 1 })));
+    assert.ok(text.includes('Tens 1 documento a corrigir'), text.slice(0, 700));
+    assert.ok(text.includes('• Certidão: Ilegível.'), 'a nota da devolução não saiu');
+    assert.ok(text.includes('Remover'), 'o proprietário tem de poder remover o seu rejeitado');
+    assert.ok(text.includes('Enviar outro'));
+});
+
+test('proprietário: sem devolução, sem faixa vermelha (controlo)', () => {
+    const text = plain(renderPage(OwnerPage, ownerProps([
+        { id: 1, title: 'Certidão', isRequired: true, state: 'missing', files: [] },
+    ])));
+    assert.ok(!text.includes('a corrigir') && !text.includes('devolveu'), text.slice(0, 500));
+    assert.ok(text.includes('Carregar'));
+});
+
+// ------------------------------------------------ 2. the consultant's card
+const file = (over) => ({ id: 1, name: 'f.pdf', status: 'pending', submitted: true, staff_upload: false, uploaded_at_formatted: '15-07-2026 10:00:00', url: '#', ...over });
+const proc = (files, round) => ({
+    id: 5, stage: 'Requisição de Documentos do Imóvel',
+    property_documents: [{ id: 1, title: 'Caderneta Predial', is_required: true, applies_now: true, document: null, files }],
+    property_documents_round: { pending: 0, rejected: 0, missing_required: 1, ready: null, approved: false, can_invalidate: true, can_return: true, ...round },
+    property_documents_missing: 1,
+});
+const cardText = (p) => plain(renderPage(Card, { process: p, canManage: true, stages: ['Requisição de Documentos do Imóvel'] }));
+const cardHtml = (p) => renderPage(Card, { process: p, canManage: true, stages: ['Requisição de Documentos do Imóvel'] });
+
+test('cartão: ficheiro do proprietário por validar é selecionável, com «Aprovar/Rejeitar seleção»', () => {
+    const p = proc([file({ id: 7, name: 'caderneta.pdf' })], { pending: 1 });
+    const html = cardHtml(p);
+    assert.ok(/type="checkbox"[^>]*aria-label="Selecionar caderneta.pdf"|aria-label="Selecionar caderneta.pdf"[^>]*type="checkbox"/.test(html), 'sem caixa de seleção');
+    const text = plain(html);
+    assert.ok(text.includes('Aprovar seleção') && text.includes('Rejeitar seleção'), text.slice(0, 800));
+    assert.ok(text.includes('Ainda há 1 documento por validar.'), 'o fecho tem de dizer porque não está disponível');
+});
+
+test('cartão: o rascunho do proprietário não aparece ao consultor', () => {
+    const text = cardText(proc([file({ id: 8, name: 'rascunho.pdf', submitted: false })]));
+    assert.ok(!text.includes('rascunho.pdf'), 'o rascunho apareceu');
+});
+
+test('cartão: ficheiro da equipa marcado «Equipa», sem caixa de seleção', () => {
+    const html = cardHtml(proc([file({ id: 9, name: 'equipa.pdf', staff_upload: true, status: 'approved', uploaded_by: 'Ana' })]));
+    assert.ok(plain(html).includes('Equipa · Ana'), plain(html).slice(0, 600));
+    assert.ok(!html.includes('aria-label="Selecionar equipa.pdf"'));
+});
+
+test('cartão: botão de fecho segue o `ready`', () => {
+    assert.ok(cardText(proc([], { ready: 'approve', missing_required: 0 })).includes('Concluir e aprovar'));
+    const ret = cardText(proc([file({ status: 'rejected', note: 'x' })], { ready: 'return', rejected: 1 }));
+    assert.ok(ret.includes('Devolver ao proprietário'), ret.slice(-600));
+    assert.ok(ret.includes('1 documento rejeitado por devolver'));
+});
+
+test('cartão: «Invalidar» só num ficheiro do proprietário aprovado', () => {
+    assert.ok(cardText(proc([file({ status: 'approved' })])).includes('Invalidar'));
+    assert.ok(!cardText(proc([file({ status: 'approved', staff_upload: true })])).includes('Invalidar'));
+    assert.ok(!cardText(proc([file({ status: 'approved' })], { can_invalidate: false })).includes('Invalidar'));
+});
+
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exitCode = failed ? 1 : 0;

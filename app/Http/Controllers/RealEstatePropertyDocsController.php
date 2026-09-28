@@ -8,6 +8,7 @@ use App\Models\RealEstatePropertyDocsRequest;
 use App\Services\DocumentStorageService;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
@@ -20,8 +21,12 @@ use Inertia\Response;
  *
  * **What arrives here does not count yet.** It is stored as review_status
  * 'pending' and waits for the consultant: only an approved file fills its row
- * of the checklist, so the owner can never push the process to «Marketing do
- * Imóvel» with a wrong file.
+ * of the checklist, and only «Concluir e aprovar» closes the round, so the
+ * owner can never push the process to «Marketing do Imóvel» with a wrong file.
+ *
+ * LF-100383 — same flow as credit: several files per row, the team's files
+ * listed as «Adicionado pela nossa equipa» and locked, rejections sent back in
+ * one go («Devolver ao proprietário») with the grouped note on top.
  */
 class RealEstatePropertyDocsController extends Controller
 {
@@ -41,6 +46,7 @@ class RealEstatePropertyDocsController extends Controller
         // A closed link shows nothing about the owner or the property: it may
         // be in the wrong inbox, and the matter is settled either way.
         $rows = $open ? $this->rowsFor($process) : [];
+        $returnOpen = $open && $this->returnIsOpen($process);
 
         return Inertia::render('Public/RealEstatePropertyDocuments', [
             'state' => $open ? 'open' : 'closed',
@@ -49,23 +55,27 @@ class RealEstatePropertyDocsController extends Controller
             'propertyLabel' => $open ? $process->resolvedHouse()?->location : null,
             'consultantName' => $open ? $process->responsibleConsultant()?->name : null,
             'documents' => $rows,
-            'draftCount' => count(array_filter($rows, fn ($r) => $r['state'] === 'draft')),
+            'draftCount' => collect($rows)->sum(fn ($r) => count(array_filter($r['files'], fn ($f) => $f['state'] === 'draft'))),
             // When the owner last pressed «Submeter» — the credit page's
             // «Enviámos os teus documentos em …» banner.
             'lastSubmittedAt' => $open && ($last = $process->propertyDocuments()->whereNull('created_by')->max('submitted_at'))
-                ? \Illuminate\Support\Carbon::parse($last)->toIso8601String()
+                ? Carbon::parse($last)->toIso8601String()
                 : null,
             // Required rows that are neither accepted nor on their way — what
             // the «Ainda faltam…» confirmation counts.
             'missingRequired' => count(array_filter($rows, fn ($r) => $r['isRequired'] && in_array($r['state'], ['missing', 'rejected'], true))),
+            // The consultant sent the documents back and the owner has not
+            // submitted since: the grouped note on top of the page.
+            'returnNote' => $returnOpen ? $process->property_docs_return_note : null,
+            'returnedAt' => $returnOpen ? $process->property_docs_returned_at?->toIso8601String() : null,
             'acceptedFormats' => self::UPLOAD_MIMES,
         ]);
     }
 
     /**
-     * One file per row. Replaces the owner's previous file for that row while
-     * it is still waiting or was rejected; a row the consultant already
-     * accepted is closed.
+     * Adds a file to a row. Nothing is replaced (several files per row, as in
+     * credit): a row that already has an accepted or a team file still takes
+     * more — the owner may have a newer certidão.
      */
     public function upload(Request $request, string $token)
     {
@@ -96,21 +106,16 @@ class RealEstatePropertyDocsController extends Controller
         if (! $row) {
             abort(404);
         }
-        if ($row['document'] !== null) {
-            return redirect()
-                ->route('public.real-estate-property-docs.show', ['token' => $token])
-                ->withErrors(['file' => 'Este documento já foi aceite pelo teu consultor.']);
-        }
 
         $file = $request->file('file');
         $path = DocumentStorageService::storePersonalFile($file, 'real-estate-processes/' . $process->id . '/documentos-imovel');
 
         try {
-            $old = DB::transaction(function () use ($file, $path, $process, $rowId) {
+            DB::transaction(function () use ($file, $path, $process, $rowId) {
                 // Only real_estate_process_id, NEVER house_id: with house_id the
                 // file would fall into the public house-documents branch and be
                 // readable by any real-estate agent (H1 of LF-1166).
-                $document = Document::create([
+                Document::create([
                     'name' => $file->getClientOriginalName(),
                     'path' => $path,
                     'size' => $file->getSize(),
@@ -126,30 +131,54 @@ class RealEstatePropertyDocsController extends Controller
                     // consultant does not see it before that (as in credit).
                     'submitted_at' => null,
                 ]);
-
-                return $process->propertyDocuments()
-                    ->where('property_required_document_id', $rowId)
-                    ->where('review_status', '!=', 'approved')
-                    ->whereKeyNot($document->id)
-                    ->get();
             });
         } catch (\Throwable $e) {
             DocumentStorageService::deleteFile($path);
             throw $e;
         }
 
-        foreach ($old as $previous) {
-            if (! DocumentStorageService::deleteDocument($previous)) {
-                Log::warning('Documento do imóvel anterior (proprietário) não apagado', [
-                    'process_id' => $process->id,
-                    'document_id' => $previous->id,
-                ]);
-            }
+        return redirect()
+            ->route('public.real-estate-property-docs.show', ['token' => $token])
+            ->with('success', 'Documento carregado. Quando tiveres os que queres enviar, carrega em «Submeter documentos».');
+    }
+
+    /**
+     * The owner removes one of HIS files the consultant has not accepted — a
+     * draft, one still waiting, or one sent back. Never a team file, never an
+     * accepted one (credit's deleteUpload rules).
+     */
+    public function delete(string $token, $documentId)
+    {
+        $docsRequest = RealEstatePropertyDocsRequest::with('process')
+            ->where('token', $token)
+            ->firstOrFail();
+
+        if (! $docsRequest->acceptsUploads()) {
+            abort(404);
+        }
+
+        $document = $docsRequest->process->propertyDocuments()
+            ->whereKey($documentId)
+            ->whereNull('created_by')
+            ->where('review_status', '!=', 'approved')
+            ->first();
+
+        if (! $document) {
+            return redirect()
+                ->route('public.real-estate-property-docs.show', ['token' => $token])
+                ->withErrors(['file' => 'Este documento não pode ser removido.']);
+        }
+
+        if (! DocumentStorageService::deleteDocument($document)) {
+            Log::warning('Documento do imóvel (proprietário) não apagado', [
+                'process_id' => $docsRequest->real_estate_process_id,
+                'document_id' => $document->id,
+            ]);
         }
 
         return redirect()
             ->route('public.real-estate-property-docs.show', ['token' => $token])
-            ->with('success', 'Documento carregado. Quando tiveres os que queres enviar, carrega em «Submeter documentos».');
+            ->with('success', 'Documento removido.');
     }
 
     /**
@@ -210,26 +239,64 @@ class RealEstatePropertyDocsController extends Controller
                 : 'Documentos submetidos. O teu consultor foi avisado e vai confirmá-los.');
     }
 
-    /** The checklist as the owner sees it: title, whether required, state. */
+    /** Sent back and the owner has not submitted anything since. */
+    private function returnIsOpen(RealEstateProcess $process): bool
+    {
+        if ($process->property_docs_returned_at === null) {
+            return false;
+        }
+
+        $lastSubmitted = $process->propertyDocuments()->whereNull('created_by')->max('submitted_at');
+
+        return $lastSubmitted === null
+            || Carbon::parse($lastSubmitted)->lte($process->property_docs_returned_at);
+    }
+
+    /**
+     * The checklist as the owner sees it: title, whether required, the row's
+     * state and every file on it. The team's files are listed as «team» and
+     * cannot be removed; a rejection the consultant has not sent back yet
+     * still reads «waiting» — the owner hears about it on «Devolver», in one go.
+     */
     private function rowsFor(RealEstateProcess $process): array
     {
         return $process->propertyDocumentChecklist()
             ->filter(fn (array $row) => $row['applies_now'])
-            ->map(fn (array $row) => [
-                'id' => (int) $row['id'],
-                'title' => $row['title'],
-                'subtitle' => $row['subtitle'],
-                'isRequired' => (bool) $row['is_required'],
-                'state' => match (true) {
-                    $row['document'] !== null => 'accepted',
-                    ($row['received']['status'] ?? null) === 'pending' && ! ($row['received']['submitted'] ?? false) => 'draft',
-                    ($row['received']['status'] ?? null) === 'pending' => 'waiting',
-                    ($row['received']['status'] ?? null) === 'rejected' => 'rejected',
-                    default => 'missing',
-                },
-                'fileName' => $row['document']['name'] ?? $row['received']['name'] ?? null,
-                'rejectionNote' => ($row['received']['status'] ?? null) === 'rejected' ? $row['received']['note'] : null,
-            ])
+            ->map(function (array $row) {
+                $files = collect($row['files'])->map(function (array $f) use ($row) {
+                    $state = match (true) {
+                        $f['staff_upload'] => 'team',
+                        $f['status'] === 'approved' => 'accepted',
+                        ! $f['submitted'] => 'draft',
+                        $f['status'] === 'rejected' && $row['rejected_open_count'] === 0 => 'rejected',
+                        default => 'waiting',
+                    };
+
+                    return [
+                        'id' => $f['id'],
+                        'name' => $f['name'],
+                        'state' => $state,
+                        'note' => $state === 'rejected' ? ($f['note'] ?: null) : null,
+                        'canRemove' => in_array($state, ['draft', 'waiting', 'rejected'], true),
+                    ];
+                })->values()->all();
+
+                return [
+                    'id' => (int) $row['id'],
+                    'title' => $row['title'],
+                    'subtitle' => $row['subtitle'],
+                    'isRequired' => (bool) $row['is_required'],
+                    'state' => match (true) {
+                        $row['document'] !== null => 'accepted',
+                        $row['draft_count'] > 0 => 'draft',
+                        $row['pending_count'] > 0 || $row['rejected_open_count'] > 0 => 'waiting',
+                        $row['rejected_note'] !== null => 'rejected',
+                        default => 'missing',
+                    },
+                    'rejectionNote' => $row['rejected_note'],
+                    'files' => $files,
+                ];
+            })
             ->values()
             ->all();
     }
