@@ -2844,7 +2844,6 @@ class RealEstateProcessController extends Controller
             'deal_is_live' => $deal ? $deal->isLive() : null,
             'deal_status_label' => $deal?->statusLabel(),
             'changes_since_snapshot' => $cpcv ? $cpcv->changesSinceSnapshot($process, $deal) : [],
-            'detail_url' => route('real-estate.process.detail', ['id' => $process->id]),
         ]);
     }
 

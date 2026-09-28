@@ -108,5 +108,24 @@ test('proposta pública: antes de enviar, o formulário (controlo)', () => {
     assert.ok(!text.includes('Recebemos a tua proposta'));
 });
 
+// ------------------------------------------------ 4. CPCV print in a new tab
+// Like the flyer: the print page opens in its own tab and has no «Voltar ao
+// processo» (in a new tab it would open the process a second time).
+const CpcvPrint = await loadPage('RealEstateProcesses/CpcvPrint.jsx');
+
+test('CPCV: «Ver CPCV / Imprimir» abre numa tab nova', () => {
+    const html = renderPage(CpcvCard, { process: proc('CPCV', { cpcv: { print_url: '/imprimir' } }), constants, canManage: true });
+    const link = html.match(/<a[^>]*href="\/imprimir"[^>]*>/);
+    assert.ok(link, 'o link não saiu');
+    assert.ok(link[0].includes('target="_blank"'), link[0]);
+    assert.ok(link[0].includes('noopener'), link[0]);
+});
+
+test('CPCV: a página de impressão não tem «Voltar ao processo»', () => {
+    const text = plain(renderPage(CpcvPrint, { process: { number: 'LFI.09.001' }, sections: [], clauses: [], changes_since_snapshot: [] }));
+    assert.ok(text.includes('Imprimir / guardar em PDF'), text.slice(0, 300));
+    assert.ok(!text.includes('Voltar ao processo'), 'o botão continua lá');
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exitCode = failed ? 1 : 0;
