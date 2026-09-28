@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\Proposal;
 use App\Models\ProposalEmailLog;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Auth;
 
 /**
  * DEV-ONLY helper to test the credit-process reminder emails without waiting
@@ -16,9 +18,24 @@ use Illuminate\Support\Facades\Artisan;
  *
  * Hard-gated out of production: the route 404s when APP_ENV=production,
  * regardless of what the frontend shows.
+ *
+ * LF-100159 — o portão de ambiente era a autorização TODA. Fora de produção,
+ * qualquer utilizador autenticado podia nomear qualquer processo por id e
+ * correr contra ele o pipeline real de lembretes/expiração: simular um dia
+ * para lá da janela expira e CANCELA mesmo o processo. Isso vale em todos os
+ * stagings e na instância de dev, que correm com dados derivados de produção.
+ * Passou a exigir os mesmos cargos que as ações vizinhas do grupo `processos`
+ * (declarado também na rota) e, para a Gestor(a) de Crédito, o mesmo âmbito por
+ * processo que `ProcessManagementController::assertBankManagerProcessScope`.
  */
 class DevReminderDebugController extends Controller
 {
+    /**
+     * Cargos que podem correr o simulador — os mesmos de
+     * ProcessManagementController::checkBankManagerAccess().
+     */
+    private const ALLOWED_ROLES = ['CreditManager', 'CreditTeamManager', 'CEO'];
+
     public function simulateReminderDay(Request $request, $proposalId)
     {
         abort_if(app()->environment('production'), 404);
@@ -31,7 +48,11 @@ class DevReminderDebugController extends Controller
             'reset'  => 'sometimes|boolean',
         ]);
 
-        $proposal = Proposal::findOrFail($proposalId);
+        // business_sector_id = 2 (crédito): o simulador só faz sentido — e só
+        // pode tocar — em processos de crédito.
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        $this->assertCanSimulateFor($proposal);
+
         $day = (int) $validated['day'];
         $window = $validated['window'];
 
@@ -101,5 +122,40 @@ class DevReminderDebugController extends Controller
             'anchored' => $anchored,
             'output' => trim($output),
         ]);
+    }
+
+    /**
+     * Deny-by-default, na forma de StaffController::assertCanManageRoleFor:
+     * cada ramo que autoriza faz `return` explícito e a função acaba em
+     * `abort()`. Um cargo que não caia em nenhum ramo sai por baixo RECUSADO.
+     *
+     * hasAnyRole()/hasRole(), nunca `getRoleNames()->first()` (LF-100140): a
+     * isenção do CreditManager/CEO tem de valer para quem acumule cargos.
+     */
+    private function assertCanSimulateFor(Proposal $proposal): void
+    {
+        /** @var User|null $user */
+        $user = Auth::user();
+
+        if (!$user || !$user->hasAnyRole(self::ALLOWED_ROLES)) {
+            abort(403, 'Não tem permissão para simular lembretes neste processo.');
+        }
+
+        // A Super Gestor(a) de Crédito e o CEO gerem todos os processos.
+        if ($user->hasAnyRole(['CreditManager', 'CEO'])) {
+            return;
+        }
+
+        // Gestor(a) de Crédito: apenas os processos que são seus — mesmo teste
+        // de ProcessManagementController::proposalAssignedToGc().
+        $isHers = (int) $proposal->credit_manager_id === (int) $user->id
+            || (int) $proposal->creator_id === (int) $user->id
+            || ($proposal->assigned_id && (int) $proposal->assigned_id === (int) $user->id);
+
+        if ($isHers) {
+            return;
+        }
+
+        abort(403, 'Não tem permissão para simular lembretes neste processo.');
     }
 }

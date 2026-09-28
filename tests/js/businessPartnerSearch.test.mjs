@@ -9,6 +9,9 @@
 //   the +351 prefix broke the match both ways;
 // - the option did not show the phone, so a phone match could not be confirmed.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
     normalizePartnerSearch,
     partnerMatchesSearch,
@@ -100,6 +103,20 @@ test("the option label shows the phone when there is one", () => {
     assert.equal(partnerOptionLabel(bruno), "Bruno Matos — bruno.matos@exemplo.pt · 961234567");
     assert.equal(partnerOptionLabel(semTelefone), "Duarte Lima — duarte@exemplo.pt");
     assert.equal(partnerOptionLabel({ name: "Só nome" }), "Só nome");
+});
+
+test("the +351 of the stored phone is not part of the number (no match across the prefix)", () => {
+    // Âncora: o número nacional encontra-se.
+    assert.equal(partnerMatchesSearch(carla, "933"), true);
+    // "1933" só existiria colando o 1 do 351 ao 933.
+    assert.equal(partnerMatchesSearch(carla, "1933"), false);
+});
+
+test("the partner card lists the filtered options and says when nothing matches", () => {
+    const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+    const detail = readFileSync(join(root, "resources/js/Pages/ProcessManagement/Detail.jsx"), "utf8");
+    assert.match(detail, /\{filteredPartnerOptions\.map\(\(p\) => \(/);
+    assert.match(detail, /Nenhum parceiro corresponde à pesquisa\./);
 });
 
 console.log(`\n${passed} passed`);
