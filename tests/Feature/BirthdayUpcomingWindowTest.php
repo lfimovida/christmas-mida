@@ -35,6 +35,37 @@ class BirthdayUpcomingWindowTest extends TestCase
         $this->assertSame(15, (int) config('reminders.birthday.upcoming_window_days'));
     }
 
+    /**
+     * Uma variável «limpa» no Coolify chega ao contentor como "" (não como
+     * ausente) e `(int) ""` é 0: a página passaria a mostrar só os aniversários
+     * de hoje. Vazia vale o mesmo que ausente; um valor explícito ganha.
+     */
+    public function test_an_empty_env_var_falls_back_to_fifteen_and_an_explicit_one_wins(): void
+    {
+        // As três formas por onde o env() lê (getenv, $_SERVER, $_ENV).
+        $read = function (?string $value): int {
+            if ($value === null) {
+                putenv('REMINDERS_BIRTHDAY_WINDOW_DAYS');
+                unset($_SERVER['REMINDERS_BIRTHDAY_WINDOW_DAYS'], $_ENV['REMINDERS_BIRTHDAY_WINDOW_DAYS']);
+            } else {
+                putenv('REMINDERS_BIRTHDAY_WINDOW_DAYS=' . $value);
+                $_SERVER['REMINDERS_BIRTHDAY_WINDOW_DAYS'] = $value;
+                $_ENV['REMINDERS_BIRTHDAY_WINDOW_DAYS'] = $value;
+            }
+
+            return (require config_path('reminders.php'))['birthday']['upcoming_window_days'];
+        };
+
+        try {
+            // Âncora positiva: um valor explícito é lido (prova que a leitura passa pelo env).
+            $this->assertSame(30, $read('30'));
+            $this->assertSame(15, $read(''));
+            $this->assertSame(15, $read(null));
+        } finally {
+            $read(null);
+        }
+    }
+
     public function test_the_list_keeps_birthdays_up_to_fifteen_days_and_drops_the_ones_after(): void
     {
         $from = Carbon::parse('2026-03-02', 'Europe/Lisbon');

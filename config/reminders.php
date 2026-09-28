@@ -11,7 +11,9 @@ return [
         'lead_days' => (int) env('REMINDERS_BIRTHDAY_LEAD_DAYS', 7),
 
         // How far ahead the "Aniversários" page lists upcoming birthdays.
-        'upcoming_window_days' => (int) env('REMINDERS_BIRTHDAY_WINDOW_DAYS', 15),
+        // `?:` e não o segundo argumento do env(): no Coolify uma variável «limpa» chega
+        // como "" e (int) "" = 0 — a página mostrava só os aniversários de hoje.
+        'upcoming_window_days' => (int) (env('REMINDERS_BIRTHDAY_WINDOW_DAYS') ?: 15),
     ],
 
     // Janela documental do crédito (LF-100081).
