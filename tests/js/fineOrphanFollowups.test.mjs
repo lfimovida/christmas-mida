@@ -69,6 +69,9 @@ test('o id da FINE vindo do servidor é string, como o que o frontend carimba', 
     // nada, e a guarda do separador pendente (#190) nunca se limpava.
     const sc = lib.simScenarioFromBackend({ name: 'C1', banks: [{ bank_name: 'CGD', source_bank_fine_id: 42 }, { bank_name: 'BPI', source_bank_fine_id: null }] }, '100000');
     assert.deepEqual(sc.expenses.sourceBankFineId, ['42', '']);
+    // E o carimbo depois de submeter também é string (o outro lado da mesma chave).
+    const detail = readFileSync(join(root, 'resources/js/Pages/ProcessManagement/Detail.jsx'), 'utf8');
+    assert.match(detail, /clone\.expenses\.sourceBankFineId\[col\] = String\(newFineId\);/);
 });
 
 const refs = (saving = false, conflict = false, savedKey = 'old') => ({
