@@ -2020,8 +2020,10 @@ class RealEstateProcessController extends Controller
 
     /**
      * «Invalidar» an owner file that had been approved: it becomes rejected
-     * with the note and the documents go back to the owner at once (credit's
-     * invalidateValidatedDoc). In «Marketing do Imóvel» the process returns to
+     * with the note and the round reopens — exactly like «Rejeitar seleção»,
+     * so there is one path to the owner: he is told on «Devolver ao
+     * proprietário», together with any other rejection (Ricardo, 28/09/2026;
+     * credit emails at once, deliberately not copied). In «Marketing do Imóvel» the process returns to
      * «Requisição de Documentos do Imóvel» — the property is not on the site
      * yet — and moves forward again on the next «Concluir e aprovar». From
      * «Anúncio do Imóvel» on it is refused: undoing the documents there would
@@ -2083,10 +2085,7 @@ class RealEstateProcessController extends Controller
             }
         });
 
-        $sent = $this->returnPropertyDocuments($process->fresh());
-
-        return redirect()->back()->with('success', 'Documento invalidado e documentos devolvidos ao proprietário.'
-            . ($sent ? '' : ' O email ao proprietário não saiu — avisa-o por outra via.'));
+        return redirect()->back()->with('success', 'Documento invalidado. O proprietário só é avisado quando carregares em «Devolver ao proprietário».');
     }
 
     /**

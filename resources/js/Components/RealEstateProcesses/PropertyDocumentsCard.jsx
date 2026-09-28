@@ -339,13 +339,13 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                         <div className="rounded-xl p-4 mb-4 bg-red-50 ring-1 ring-red-200">
                             <p className="text-sm font-bold text-red-900 break-all">Invalidar «{invalidating.name}»</p>
                             <p className="text-xs text-red-800 mt-1">
-                                O documento passa a rejeitado e os documentos voltam ao proprietário, com este motivo.
+                                O documento passa a rejeitado, com este motivo. O proprietário é avisado quando carregares em «Devolver ao proprietário».
                                 {process.stage === "Marketing do Imóvel" ? " O processo volta a «Requisição de Documentos do Imóvel»." : ""}
                             </p>
                             <textarea rows={2} value={invalidateNote} onChange={(e) => setInvalidateNote(e.target.value)} aria-label="Motivo da invalidação" placeholder="Ex.: a certidão já passou do prazo de validade." className="mt-2 w-full rounded-lg border-none ring-1 ring-red-200 text-sm px-3 py-2 focus:ring-2 focus:ring-accent" />
                             <div className="mt-2 flex flex-col sm:flex-row sm:justify-end gap-2">
                                 <button type="button" onClick={() => setInvalidating(null)} className="w-full sm:w-auto text-xs font-bold text-gray-700 px-4 py-1.5 rounded-full bg-white">Anular</button>
-                                <button type="button" onClick={invalidate} disabled={busy || invalidateNote.trim().length < 3} className="w-full sm:w-auto text-xs font-bold text-white px-4 py-1.5 rounded-full bg-red-600 hover:bg-red-700 disabled:opacity-50">Invalidar e devolver</button>
+                                <button type="button" onClick={invalidate} disabled={busy || invalidateNote.trim().length < 3} className="w-full sm:w-auto text-xs font-bold text-white px-4 py-1.5 rounded-full bg-red-600 hover:bg-red-700 disabled:opacity-50">Invalidar</button>
                             </div>
                         </div>
                     )}

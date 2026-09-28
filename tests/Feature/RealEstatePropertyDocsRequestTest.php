@@ -522,9 +522,20 @@ class RealEstatePropertyDocsRequestTest extends TestCase
         $this->assertNull($fresh->property_docs_approved_at);
         $this->assertSame('rejected', $file->fresh()->review_status);
         $this->assertTrue((bool) $fresh->auto_advance_enabled, 'going back by invalidation must not switch the automatism off');
+
+        // One path to the owner (Ricardo, 28/09/2026): invalidating is a
+        // rejection — nothing is emailed until «Devolver ao proprietário».
+        Notification::assertSentOnDemandTimes(RealEstatePropertyDocumentRejectedNotification::class, 0);
+        $this->assertNull($fresh->property_docs_returned_at);
+        $this->assertSame('return', $fresh->propertyDocumentsValidationSummary()['ready']);
+        $this->get(route('public.real-estate-property-docs.show', ['token' => $request->token]))
+            ->assertInertia(fn ($page) => $page->where('state', 'open')->where('documents.0.state', 'waiting'));
+
+        $this->finalize()->assertSessionHasNoErrors();
+        Notification::assertSentOnDemandTimes(RealEstatePropertyDocumentRejectedNotification::class, 1);
         Notification::assertSentOnDemand(RealEstatePropertyDocumentRejectedNotification::class, fn ($n) => $n->logData()['note'] === 'A certidão já caducou.');
         $this->get(route('public.real-estate-property-docs.show', ['token' => $request->token]))
-            ->assertInertia(fn ($page) => $page->where('state', 'open')->where('documents.0.state', 'rejected'));
+            ->assertInertia(fn ($page) => $page->where('documents.0.state', 'rejected'));
 
         // The owner sends a new one, the consultant approves and concludes.
         $this->ownerSends($request->token, $rows[0]->id);
