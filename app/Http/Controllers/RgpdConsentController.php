@@ -422,6 +422,10 @@ class RgpdConsentController extends Controller
             // (normally by removing the titular again).
             $isLateAddition = $consent->isLateAddition();
 
+            // Read before the transaction stamps 'Recusado RGPD' over it — the
+            // co-holder email states where the process was when it closed.
+            $stageBeforeCancellation = $consent->proposal?->stage;
+
             DB::transaction(function () use ($consent, $request, $rejectedStatusId, $isLateAddition) {
                 $consent->update([
                     'rejected_at'         => now(),
@@ -523,7 +527,8 @@ class RgpdConsentController extends Controller
                 if ($signed->isNotEmpty()) {
                     RgpdCancellationNotifier::notify(
                         $consent->proposal,
-                        $signed->map(fn ($c) => ['email' => $c->client_email, 'name' => $c->client_name])->all()
+                        $signed->map(fn ($c) => ['email' => $c->client_email, 'name' => $c->client_name])->all(),
+                        $stageBeforeCancellation
                     );
                 }
             }

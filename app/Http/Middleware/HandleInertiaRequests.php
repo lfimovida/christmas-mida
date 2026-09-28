@@ -131,6 +131,10 @@ class HandleInertiaRequests extends Middleware
                 // mesmo tempo houve uma consequência que quem gravou tem de
                 // ver (ex.: alterar a tabela de IMT remove a confirmação da
                 // L&F). Nem 'success' nem 'error' dizem isso.
+                // LF-100146 usa o mesmo canal: ex. uma devolução registada
+                // enquanto o email ao cliente falhou a validação — sem isto
+                // teria de mentir (success) ou acusar uma falha que não
+                // aconteceu (error).
                 'warning' => $request->session()->get('warning'),
                 // Which banks a partial send reached and which it did not, so
                 // the box can untick the ones that already have the documents
