@@ -442,6 +442,35 @@ class SecondHolderTest extends TestCase
         $this->assertNotNull($consent->fresh()->rejected_at, 'the refusal still has to be recorded');
     }
 
+    /**
+     * A recusa do titular acrescentado deixa o processo vivo, por isso não é
+     * uma retirada: o link público dos documentos do 1.º titular continua a
+     * abrir (a explicar que falta o RGPD do novo titular), em vez do 404 de um
+     * processo expurgado (revisão do #309, 28/09).
+     */
+    public function test_the_added_titular_refusing_keeps_the_public_documents_link_open(): void
+    {
+        $this->proposalStatus('funding-rgpd-rejected');
+        $proposal = $this->makeProcess('Documentos Aprovados');
+        $this->addHolder($this->creditManager, $proposal);
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)
+            ->update(['docs_request_token' => 'tok-titular-recusou']);
+
+        // Âncora: antes da recusa o link abre e espera pelo RGPD do novo titular.
+        $this->get(route('public.docs.show', 'tok-titular-recusou'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('awaitingRgpd', true));
+
+        $consent = $this->consentForAddedHolder($proposal);
+        $this->post(route('public.rgpd.reject', ['token' => $consent->token]))->assertRedirect();
+        $this->assertNotNull($consent->fresh()->rejected_at);
+
+        $this->assertFalse(Proposal::find($proposal->id)->rgpdWithdrawn());
+        $this->get(route('public.docs.show', 'tok-titular-recusou'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('awaitingRgpd', true));
+    }
+
     public function test_the_original_titular_refusing_still_closes_the_process(): void
     {
         $this->proposalStatus('funding-rgpd-rejected');

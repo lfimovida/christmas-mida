@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 
 class MidaConversation extends Model
 {
@@ -24,6 +25,11 @@ class MidaConversation extends Model
     protected static function booted(): void
     {
         static::deleting(function (MidaConversation $conversation): void {
+            // As ligações mensagem→processo (LF-100199) também não têm cascata:
+            // a tabela não pode ter chave estrangeira para uma `mida_messages` MyISAM.
+            DB::table('mida_message_proposals')
+                ->whereIn('mida_message_id', $conversation->messages()->pluck('id'))
+                ->delete();
             $conversation->messages()->delete();
         });
     }

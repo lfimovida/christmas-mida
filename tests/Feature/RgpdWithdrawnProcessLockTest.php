@@ -898,6 +898,31 @@ class RgpdWithdrawnProcessLockTest extends TestCase
     // bloqueio da linha do processo.
     // ------------------------------------------------------------------
 
+    /**
+     * A retirada termina enquanto o modelo escreve o rascunho do relatório. A
+     * recusa de dentro do bloqueio é um abort(403) — uma HttpException, que é
+     * RuntimeException — e o catch dos erros de domínio devolvia-a como 422
+     * (revisão do #309, 28/09). Tem de sair 403, sem gravar nada.
+     */
+    public function test_a_withdrawal_that_lands_while_the_ai_draft_is_written_is_a_403_and_writes_nothing(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+
+        $this->mock(\App\Services\Fine\FineReportWriter::class, function ($mock) use ($proposal) {
+            $mock->shouldReceive('writeFor')->once()->andReturnUsing(function () use ($proposal) {
+                \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['stage' => 'Recusado RGPD']);
+
+                return ['draft' => 'Rascunho sobre a Joana Martins, NIF 245678913', 'model' => 'teste'];
+            });
+        });
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->postJson(route('process.client-report.ai-draft', $proposal->id), [])
+            ->assertForbidden();
+
+        $this->assertSame(0, ProposalClientReport::where('proposal_id', $proposal->id)->whereNotNull('ai_draft')->count());
+    }
+
     public function test_a_withdrawal_that_lands_between_the_read_and_the_fine_upload_writes_nothing(): void
     {
         $proposal = $this->makeProcess('Simulação banco');

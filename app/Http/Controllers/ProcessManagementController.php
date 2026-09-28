@@ -8880,6 +8880,11 @@ class ProcessManagementController extends Controller
 
                 return $report;
             });
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            // A recusa de dentro do bloqueio (abort 403 do writeUnlessRgpdWithdrawn)
+            // é uma HttpException — que é RuntimeException — e não um erro do
+            // modelo: tem de sair como 403, não como o 422 abaixo.
+            throw $e;
         } catch (\RuntimeException $e) {
             // Domain errors carry a message meant for the GC (empty map, model
             // recommended a different bank, etc.).

@@ -726,19 +726,6 @@ class Proposal extends Model
     }
 
     /**
-     * Whether RGPD is CURRENTLY fully accepted for this proposal: there is at
-     * least one active (non-superseded) consent, every active consent is signed,
-     * and none is rejected/withdrawn. Mirrors the "pendingCount === 0" check in
-     * RgpdConsentController::accept(), but also fails when a previously-signed
-     * consent was later withdrawn (rejected_at set) — so it can gate any action
-     * that must never run without a live consent (e.g. (re)sending the documents
-     * request). Returns false the moment consent lapses, even if docs_request_token
-     * lingers from an earlier acceptance.
-     *
-     * (Este docblock estava órfão no topo do bloco RGPD, colado a
-     * isManagedByOnlineDocsFlow(); volta para o método que descreve.)
-     */
-    /**
      * O consentimento foi RETIRADO (ou recusado) neste processo.
      *
      * Distinto de `rgpdFullyAccepted()`: esse é false enquanto um titular ainda
@@ -755,12 +742,30 @@ class Proposal extends Model
             return true;
         }
 
+        // Retirada = assinou e depois saiu. Uma recusa SEM assinatura de um
+        // titular acrescentado a meio (LF-100084) também tem `rejected_at`, mas
+        // o processo continua vivo de propósito (RgpdConsentController::reject)
+        // e os links públicos do 1.º titular têm de continuar a abrir.
         return $this->proposalRgpdConsents()
             ->whereNull('superseded_at')
+            ->whereNotNull('signed_at')
             ->whereNotNull('rejected_at')
             ->exists();
     }
 
+    /**
+     * Whether RGPD is CURRENTLY fully accepted for this proposal: there is at
+     * least one active (non-superseded) consent, every active consent is signed,
+     * and none is rejected/withdrawn. Mirrors the "pendingCount === 0" check in
+     * RgpdConsentController::accept(), but also fails when a previously-signed
+     * consent was later withdrawn (rejected_at set) — so it can gate any action
+     * that must never run without a live consent (e.g. (re)sending the documents
+     * request). Returns false the moment consent lapses, even if docs_request_token
+     * lingers from an earlier acceptance.
+     *
+     * (Este docblock estava órfão no topo do bloco RGPD, colado a
+     * isManagedByOnlineDocsFlow(); volta para o método que descreve.)
+     */
     public function rgpdFullyAccepted(): bool
     {
         $consents = $this->proposalRgpdConsents()->whereNull('superseded_at')->get();
