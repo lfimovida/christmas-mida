@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\Features;
 use App\Support\MidaAccess;
 use App\Support\RouteRoleGate;
 use Illuminate\Http\Request;
@@ -184,6 +185,13 @@ class HandleInertiaRequests extends Middleware
             // The real-estate counterpart: the footer variant of the public
             // real-estate pages reads its contacts and disclosure from here.
             'realEstateMediator' => \App\Support\RealEstateMediator::all(),
+            // LF-100260: flags por ambiente (EXPERIMENTAL_FEATURES na Coolify,
+            // ligada em dev, ausente em produção). O frontend lê-as por
+            // useFeatures(); o backend por Features::experimental() — a mesma
+            // resposta nos dois lados, por construção.
+            'features' => [
+                'experimental' => Features::experimental(),
+            ],
         ];
     }
 }
