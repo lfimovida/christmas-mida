@@ -38,7 +38,7 @@ const getStatusColor = (status) => {
 const getStatusBadgeColor = (status) => {
   switch (status) {
     case 'pending-receipt':
-      return 'bg-red-200 text-red-700';
+      return 'bg-red-200 text-red-800';
     case 'pending-payment':
       return 'bg-yellow-200 text-yellow-700';
     case 'paid':

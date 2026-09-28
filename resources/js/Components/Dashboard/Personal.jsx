@@ -296,7 +296,7 @@ export default function PersonalDashboard({ resultados }) {
                             figure printed inside it came out as "8…". Below a
                             quarter it moves outside, in dark text. */}
                         {percentageAPI >= 25 && (
-                            <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-white text-sm sm:text-lg md:text-xl font-bold">
+                            <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-accent-foreground text-sm sm:text-lg md:text-xl font-bold">
                                 <span className="truncate">
                                     {currentValueAPI.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} API
                                 </span>
@@ -361,7 +361,7 @@ export default function PersonalDashboard({ resultados }) {
                         <div className="w-full h-full bg-accent rounded-full" />
                         {/* Same reason as the wallet bar above. */}
                         {percentageFunding >= 25 && (
-                            <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-white text-sm sm:text-lg md:text-xl font-bold">
+                            <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-accent-foreground text-sm sm:text-lg md:text-xl font-bold">
                                 <span className="truncate">
                                     {currentValueFunding.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
                                 </span>
