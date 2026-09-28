@@ -3,6 +3,8 @@
          xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
          bootstrap="vendor/autoload.php"
          colors="true"
+         displayDetailsOnIncompleteTests="true"
+         displayDetailsOnSkippedTests="true"
 >
     <testsuites>
         <testsuite name="Unit">
@@ -12,18 +14,38 @@
             <directory>tests/Feature</directory>
         </testsuite>
     </testsuites>
+    <groups>
+        <!-- Slow, schema-rebuilding migration round-trip tests are excluded from
+             the default suite. Run on demand with: php artisan test (group) migrations -->
+        <exclude>
+            <group>migrations</group>
+        </exclude>
+    </groups>
     <source>
         <include>
             <directory>app</directory>
         </include>
     </source>
     <php>
-        <env name="APP_ENV" value="testing"/>
+        <env name="APP_ENV" value="testing" force="true"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="CACHE_STORE" value="array"/>
-        <!-- <env name="DB_CONNECTION" value="sqlite"/> -->
-        <!-- <env name="DB_DATABASE" value=":memory:"/> -->
+        <!-- Defaults only: no force="true", so a worktree or CI job can point
+             DB_DATABASE at its own database via .env.testing or the environment.
+             Tests::guardTestingDatabase() is what keeps a run off the application
+             database; forcing a single name here would instead make concurrent runs
+             share one database and drop each other's schema. -->
+        <!-- LF-100306: DB_HOST/DB_PORT NÃO têm default aqui, de propósito. Um <env>
+             do phpunit.xml, mesmo sem force, é definido antes de o Laravel ler o .env e
+             o .env.testing (que não reescrevem variáveis já definidas): um default aqui
+             ganharia ao host que outra máquina põe nesses ficheiros. O DB_DATABASE acima
+             já se comporta assim (medido a 24/09); só uma variável exportada lhe ganha.
+             Neste servidor a DB de testes é a mida-test-db, e a receita das 5 variáveis
+             está na mensagem com que tests/TestCase.php pára a execução se ela não
+             responder. -->
+        <env name="DB_CONNECTION" value="mysql"/>
+        <env name="DB_DATABASE" value="test_lf_seguros"/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="QUEUE_CONNECTION" value="sync"/>

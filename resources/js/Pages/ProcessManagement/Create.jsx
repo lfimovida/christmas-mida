@@ -7,6 +7,9 @@ import DateInput from "@/Components/DateInput";
 import InputError from "@/Components/InputError";
 import { useState, useMemo } from "react";
 import { matchesPersonQuery } from "@/lib/personSearch";
+import { FINANCING_TYPES } from "@/lib/financingTypes";
+// LF-1374 — a navegação da área de crédito leva consigo o estreitamento do URL atual.
+import { creditRoute } from "@/lib/creditListScope";
 
 export default function Create({ auth, users = [], canCreateProcesso = false }) {
     const [searchQuery, setSearchQuery] = useState("");
@@ -65,7 +68,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                 {/* Header Section */}
                 <section className="mb-6">
                     <button
-                        onClick={() => router.visit(route('processes'))}
+                        onClick={() => router.visit(creditRoute('processes'))}
                         className="flex items-center gap-2 text-primary hover:text-primary/80 transition-colors mb-4"
                     >
                         <FaArrowLeft />
@@ -280,10 +283,9 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                         className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary"
                                     >
                                         <option value="">— Selecionar —</option>
-                                        <option value="Financiamento a 100%">Financiamento a 100%</option>
-                                        <option value="Nova Aquisição">Nova Aquisição</option>
-                                        <option value="Transferência">Transferência</option>
-                                        <option value="Crédito Pessoal">Crédito Pessoal</option>
+                                        {FINANCING_TYPES.map((t) => (
+                                            <option key={t.value} value={t.value}>{t.label}</option>
+                                        ))}
                                     </select>
                                     <InputError message={errors.financing_type} />
                                 </div>
@@ -450,7 +452,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                         <div className="flex gap-4 pt-4">
                             <button
                                 type="button"
-                                onClick={() => router.visit(route('processes'))}
+                                onClick={() => router.visit(creditRoute('processes'))}
                                 className="flex-1 bg-gray-200 text-gray-700 px-6 py-2 rounded-lg text-sm font-medium hover:bg-gray-300 transition-colors"
                             >
                                 Cancelar

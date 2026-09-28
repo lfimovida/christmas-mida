@@ -32,6 +32,18 @@ class LogProposalEmail
         'deadline_date',
         'consent_id',
         'is_final_day',
+        // Whether the process was on the automatic-cancellation track when the
+        // reminder went out — the one thing that decides if the email quoted a
+        // deadline at all, so the registry can answer "why was this client
+        // warned and that one not".
+        'can_expire',
+        // Set when a person pressed the button instead of the daily cron, so
+        // the process's email registry can tell the two apart.
+        'is_manual',
+        // Set while a devolution is open: the reminder repeated the corrections
+        // instead of asking for a first submission. Kept so the registry can
+        // explain, months later, why that email read differently.
+        'is_returned',
     ];
 
     public function handle(NotificationSent $event): void

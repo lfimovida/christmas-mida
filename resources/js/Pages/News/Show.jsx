@@ -1,6 +1,7 @@
 import { Head, Link } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { FaArrowLeft } from "react-icons/fa";
+import DOMPurify from "dompurify";
 
 export default function NewsShow({ auth, news }) {
     return (
@@ -65,7 +66,7 @@ export default function NewsShow({ auth, news }) {
 
                             <div
                                 className="prose prose-lg max-w-none"
-                                dangerouslySetInnerHTML={{ __html: news.content }}
+                                dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(news.content) }}
                             />
                         </article>
                     </div>

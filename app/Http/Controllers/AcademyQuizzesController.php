@@ -620,8 +620,14 @@ class AcademyQuizzesController extends Controller
             ->unique(fn($item) => $item['quiz']->id)
             ->values();
 
-        // Also get quiz attempts by this trainee
-        $attempts = $trainee->quizAttempts()->with('quiz')->get()->keyBy('quiz_id');
+        // Also get quiz attempts by this trainee. Loaded with module + estrutura
+        // para a página "Os Meus Testes" conseguir mostrar os testes já
+        // realizados (mesmo que a atribuição entretanto tenha expirado)
+        // agrupados por formação/módulo.
+        $attempts = $trainee->quizAttempts()
+            ->with(['quiz.module', 'quiz.sections.questions', 'quiz.questions'])
+            ->get()
+            ->keyBy('quiz_id');
 
         return Inertia::render('Academy/Trainee/Quizzes', [
             'quizzes' => $quizzes,

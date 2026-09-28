@@ -140,8 +140,12 @@ export default function PublicSimulationsIndex() {
                                                         </p>
                                                     )}
                                                 </div>
+                                                {/* LF-100143 — a listagem já não recebe o public_token
+                                                    (é a credencial permanente da simulação): abre-se
+                                                    pelo id, autorizado pela própria sessão que fez a
+                                                    consulta. */}
                                                 <Link
-                                                    href={route("simulation.view.public", simulation.public_token)}
+                                                    href={route("simulations.public.lookup-view", simulation.id)}
                                                     className="bg-lf-blue hover:bg-lf-orange text-white px-6 py-2 rounded-full font-bold transition-colors"
                                                 >
                                                     VER DETALHES

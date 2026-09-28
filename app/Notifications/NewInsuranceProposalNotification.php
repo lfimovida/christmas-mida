@@ -6,7 +6,13 @@ class NewInsuranceProposalNotification extends BaseNotification
 {
     protected function getSubject(): string
     {
-        return 'Nova Proposta de Seguro';
+        $consultant = $this->resolveConsultantName();
+        $ref = $consultant
+            ?: (!empty($this->data['proposal_number']) ? $this->data['proposal_number'] : null);
+
+        return $ref
+            ? "Nova Proposta de Seguro — {$ref}"
+            : 'Nova Proposta de Seguro';
     }
 
     protected function getView(): string

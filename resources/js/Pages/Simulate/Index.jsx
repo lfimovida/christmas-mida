@@ -1,6 +1,5 @@
 import { Link, usePage, Head } from "@inertiajs/react";
 import SimulatorHealth from "@/Components/Simulator/SimulatorHealth";
-import SimulatorHealthRVS from "@/Components/Simulator/SimulatorHealthRVS";
 import SimulatorVP from "@/Components/Simulator/SimulatorVP";
 import SimulatorVH from "@/Components/Simulator/SimulatorVH";
 import SimulatorPersonalAccidents from "@/Components/Simulator/SimulatorPersonalAccidents";
@@ -15,13 +14,26 @@ import { GiHealthNormal } from "react-icons/gi";
 import { FaPersonFalling } from "react-icons/fa6";
 import { FaEuroSign } from "react-icons/fa";
 import { useEffect } from "react";
+import { googleAdsSendTo } from "@/lib/tracking";
 
-export default function Simulate({ title, type, ...props }) {
+export default function Simulate({ title, type, creditSimulatorEnabled = false, canAccessInsurance = true, realVidaPortalUrl = null, ...props }) {
     const { auth } = usePage().props;
     const isAuthenticated = !!auth?.user;
 
-    // If no type is provided, show the selection page
-    if (!type) {
+    // Os tipos que esta página sabe renderizar. LF-100175 — antes daqui saía o
+    // `'health-rvs'`, e a lista existe por causa disso: o render lá em baixo é
+    // uma fila de `type === '…' &&`, sem ramo por omissão, por isso um tipo que
+    // ninguém reconheça não dava erro nenhum — dava uma página EM BRANCO (só o
+    // rodapé, no lado público; nada, no autenticado). Retirar um tipo da lista
+    // sem isto transformava a morada antiga numa página vazia em vez de um 404,
+    // que é pior: o cliente não percebe que se enganou e nós não vemos nada nos
+    // registos. Um tipo desconhecido cai no selector, que é sempre uma página
+    // inteira e diz ao visitante o que pode fazer a seguir.
+    const KNOWN_TYPES = ['vh', 'vp', 'health', 'personal-accidents'];
+
+    // If no type is provided — or it is not one we can render — show the
+    // selection page.
+    if (!type || !KNOWN_TYPES.includes(type)) {
         // Public layout (guest)
         if (!isAuthenticated) {
             return (
@@ -95,7 +107,7 @@ export default function Simulate({ title, type, ...props }) {
 
                                     {/* Seguro de Saúde */}
                                     <Link
-                                        href={route("simulate.health.rvs.public")}
+                                        href={route("simulate.health.public")}
                                         className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
                                     >
                                         <GiHealthNormal className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
@@ -123,9 +135,12 @@ export default function Simulate({ title, type, ...props }) {
 
                                             {/* Credit Cards */}
                                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-                                                {/* Crédito Habitação */}
+                                                {/* Crédito Habitação — LF-264. Com o simulador
+                                                    público ligado leva mesmo a simular; desligado
+                                                    (o valor de fábrica) mantém o caminho antigo,
+                                                    o formulário de Financiamento. */}
                                                 <Link
-                                                    href={route("financiamento")}
+                                                    href={route(creditSimulatorEnabled ? "credit-simulator.public" : "financiamento")}
                                                     className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
                                                 >
                                                     <FaEuroSign className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
@@ -156,68 +171,76 @@ export default function Simulate({ title, type, ...props }) {
                 >
                     <div className="py-12 sm:py-16 md:py-20 px-4 sm:px-6 md:px-8 lg:px-12">
                         <div className="max-w-6xl mx-auto bg-white rounded-2xl p-6 sm:p-8 md:p-10 lg:p-12 shadow-sm">
-                            {/* Subtitle */}
-                            <p className="text-lg sm:text-xl md:text-2xl font-bold text-neutral-900 mb-8 sm:mb-12 text-center">
-                                Qual é o seguro que queres simular?
-                            </p>
+                            {/* LF-100246 — credit-only users only get the credit
+                                section: the insurance simulators 404 for them. */}
+                            {canAccessInsurance && (
+                                <>
+                                {/* Subtitle */}
+                                <p className="text-lg sm:text-xl md:text-2xl font-bold text-neutral-900 mb-8 sm:mb-12 text-center">
+                                    Qual é o seguro que queres simular?
+                                </p>
 
-                            {/* Insurance Cards */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-                                {/* Seguro de Vida Habitação */}
-                                <Link
-                                    href={route("simulate.vh")}
-                                    className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
-                                >
-                                    <BsFillHouseFill className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
-                                    <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
-                                        Seguro de Vida Habitação
-                                    </h3>
-                                </Link>
+                                {/* Insurance Cards */}
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+                                    {/* Seguro de Vida Habitação */}
+                                    <Link
+                                        href={route("simulate.vh")}
+                                        className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
+                                    >
+                                        <BsFillHouseFill className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
+                                        <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
+                                            Seguro de Vida Habitação
+                                        </h3>
+                                    </Link>
 
-                                {/* Seguro de Vida Pleno */}
-                                <Link
-                                    href={route("simulate.vp")}
-                                    className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
-                                >
-                                    <FaCloudRain className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
-                                    <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
-                                        Seguro de Vida Pleno
-                                    </h3>
-                                </Link>
+                                    {/* Seguro de Vida Pleno */}
+                                    <Link
+                                        href={route("simulate.vp")}
+                                        className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
+                                    >
+                                        <FaCloudRain className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
+                                        <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
+                                            Seguro de Vida Pleno
+                                        </h3>
+                                    </Link>
 
-                                {/* Seguro de Saúde */}
-                                <Link
-                                    href={route("simulate.health.rvs")}
-                                    className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
-                                >
-                                    <GiHealthNormal className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
-                                    <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
-                                        Seguro de Saúde
-                                    </h3>
-                                </Link>
+                                    {/* Seguro de Saúde */}
+                                    <Link
+                                        href={route("simulate.health")}
+                                        className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
+                                    >
+                                        <GiHealthNormal className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
+                                        <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
+                                            Seguro de Saúde
+                                        </h3>
+                                    </Link>
 
-                                {/* Seguro de Acidentes Pessoais */}
-                                <Link
-                                    href={route("simulate.personal-accidents")}
-                                    className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
-                                >
-                                    <FaPersonFalling className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
-                                    <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
-                                        Seguro de Acidentes Pessoais
-                                    </h3>
-                                </Link>
-                            </div>
+                                    {/* Seguro de Acidentes Pessoais */}
+                                    <Link
+                                        href={route("simulate.personal-accidents")}
+                                        className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
+                                    >
+                                        <FaPersonFalling className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
+                                        <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
+                                            Seguro de Acidentes Pessoais
+                                        </h3>
+                                    </Link>
+                                </div>
+                                </>
+                            )}
 
                             {/* Credit Section */}
-                            <p className="text-lg sm:text-xl md:text-2xl font-bold text-neutral-900 mb-8 sm:mb-12 text-center mt-12 sm:mt-16">
+                            <p className={`text-lg sm:text-xl md:text-2xl font-bold text-neutral-900 mb-8 sm:mb-12 text-center ${canAccessInsurance ? "mt-12 sm:mt-16" : ""}`}>
                                 Qual o crédito que queres simular?
                             </p>
 
                             {/* Credit Cards */}
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-                                {/* Crédito Habitação */}
+                                {/* Crédito Habitação — LF-264. O simulador INTERNO não
+                                    tem interruptor: a equipa nunca perde a ferramenta
+                                    por a página pública estar em pausa. */}
                                 <Link
-                                    href={route("financiamento")}
+                                    href={route("credit-simulator.internal")}
                                     className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
                                 >
                                     <FaEuroSign className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
@@ -226,6 +249,23 @@ export default function Simulate({ title, type, ...props }) {
                                     </h3>
                                 </Link>
                             </div>
+
+                            {/* LF-100246 — the Real Vida agent portal, for when our
+                                own simulators have problems. The homepage «Simular»
+                                button used to redirect straight to it. */}
+                            {realVidaPortalUrl && (
+                                <div className="mt-12 sm:mt-16 pt-6 border-t border-gray-200 text-center text-sm sm:text-base text-neutral-600">
+                                    <p>Problemas com os simuladores?</p>
+                                    <a
+                                        href={realVidaPortalUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="font-semibold text-primary underline hover:no-underline"
+                                    >
+                                        Simular no portal da Real Vida ↗
+                                    </a>
+                                </div>
+                            )}
                         </div>
                     </div>
                 </AuthenticatedLayout>
@@ -270,12 +310,6 @@ export default function Simulate({ title, type, ...props }) {
                     description: 'Simule o seu seguro de saúde com acesso a uma ampla rede de prestadores médicos. Coberturas personalizadas para consultas, exames e tratamentos. Cotação sem compromisso.',
                     canonical: `${fullBaseUrl}/publico/simular/saude`,
                 };
-            case 'health-rvs':
-                return {
-                    title: 'Simular Seguro de Saúde',
-                    description: 'Simule o seu seguro de saúde com acesso a uma ampla rede de prestadores médicos. Coberturas personalizadas para consultas, exames e tratamentos. Cotação sem compromisso.',
-                    canonical: `${fullBaseUrl}/publico/simular/saude-rvs`,
-                };
             case 'personal-accidents':
                 return {
                     title: 'Simular Seguro de Acidentes Pessoais',
@@ -303,9 +337,10 @@ export default function Simulate({ title, type, ...props }) {
                         window.location = url;
                     }
                 };
-                if (typeof window.gtag === 'function') {
+                const sendTo = googleAdsSendTo();
+                if (typeof window.gtag === 'function' && sendTo) {
                     window.gtag('event', 'conversion', {
-                        'send_to': 'AW-17872324702/WvvWCIiG_-gbEN6QmMpC',
+                        'send_to': sendTo,
                         'event_callback': callback
                     });
                 }
@@ -324,10 +359,25 @@ export default function Simulate({ title, type, ...props }) {
                     ogImage="/img/logo.png"
                 />
                 <div className="relative min-h-screen flex flex-col">
+                    {/* LF-100313 — veio do microsite de um consultor: a
+                        simulação fica no cesto dele, e o visitante sabe com
+                        quem está a falar e como voltar à página. */}
+                    {props.consultor && (
+                        <div className="bg-neutral-900 text-white text-xs sm:text-sm px-4 py-2 text-center">
+                            Simulação com o consultor{" "}
+                            <span className="font-semibold">{props.consultor.name}</span>
+                            {" · "}
+                            <a
+                                href={route("microsite.show", props.consultor.slug)}
+                                className="underline hover:text-accent"
+                            >
+                                Voltar à página do consultor
+                            </a>
+                        </div>
+                    )}
                     {(type === 'vh') && <SimulatorVH {...props} />}
                     {(type === 'vp') && <SimulatorVP {...props} />}
                     {(type === 'health') && <SimulatorHealth {...props} />}
-                    {(type === 'health-rvs') && <SimulatorHealthRVS {...props} />}
                     {(type === 'personal-accidents') && <SimulatorPersonalAccidents {...props} />}
                     <GuestFooter />
                 </div>
@@ -347,7 +397,6 @@ export default function Simulate({ title, type, ...props }) {
             {(type === 'vh') && <SimulatorVH {...props} />}
             {(type === 'vp') && <SimulatorVP {...props} />}
             {(type === 'health') && <SimulatorHealth {...props} />}
-            {(type === 'health-rvs') && <SimulatorHealthRVS {...props} />}
             {(type === 'personal-accidents') && <SimulatorPersonalAccidents {...props} />}
         </>
     );

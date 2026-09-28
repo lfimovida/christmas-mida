@@ -44,7 +44,11 @@ class EmailNotificationService
      * @param Model|null $relatedModel Related model (e.g., Proposal, Simulation) for user-related recipients
      * @param string|null $dynamicEmail Dynamic email address for 'form_email' recipient type
      * @param int|null $excludeUserId Optional user ID to exclude from recipients (e.g., to avoid notifying the actor)
-     * @return bool Success status (false on failure, but never throws exceptions)
+     * @return bool True only when the notification actually left the system:
+     *              false if no recipient could be reached, and false if a
+     *              $dynamicEmail (the client) was supplied and that specific
+     *              recipient failed — even when the internal copies went out.
+     *              Never throws exceptions.
      */
     public static function send(string $typeKey, array $data = [], ?Model $relatedModel = null, ?string $dynamicEmail = null, ?int $excludeUserId = null): bool
     {
@@ -72,6 +76,32 @@ class EmailNotificationService
                 return false;
             }
 
+            // O endereço externo passado pelo processo (form_email) é o do
+            // cliente. Comparado normalizado porque getRecipients() pode
+            // tê-lo deduplicado contra um User com o mesmo email.
+            $dynamicAddress = ($dynamicEmail && filter_var($dynamicEmail, FILTER_VALIDATE_EMAIL))
+                ? mb_strtolower(trim($dynamicEmail))
+                : null;
+
+            // LF-1133: um endereço de cliente que nem sequer valida é uma falha
+            // de entrega como qualquer outra — a coluna `email` do titular é
+            // NOT NULL, por isso lixo como "sem email" ou "joao@" é real. Até
+            // aqui getRecipients() deixava-o cair em silêncio e o processo lia
+            // "o cliente foi avisado". Fica registado no histórico do processo
+            // e o envio conta como falhado para o cliente (o retorno abaixo).
+            $dynamicInvalid = $relatedModel instanceof \App\Models\Proposal
+                && $dynamicEmail !== null
+                && $dynamicAddress === null;
+            if ($dynamicInvalid) {
+                \App\Models\ProposalEmailLog::recordClientFailure(
+                    $relatedModel,
+                    $typeKey,
+                    $dynamicEmail,
+                    null,
+                    \App\Models\ProposalEmailLog::invalidAddressReason($dynamicEmail)
+                );
+            }
+
             // Determine recipients
             $recipients = self::getRecipients($setting, $relatedModel, $dynamicEmail, $excludeUserId);
 
@@ -88,7 +118,20 @@ class EmailNotificationService
             }
 
             // Send notifications
+            $delivered = 0;
+            $failed = 0;
+            $dynamicFailed = $dynamicInvalid;
+            $dynamicAddressed = false;
+
             foreach ($recipients as $recipient) {
+                $address = $recipient instanceof User
+                    ? $recipient->email
+                    : (is_string($recipient) ? $recipient : null);
+                $isDynamic = $dynamicAddress !== null
+                    && $address !== null
+                    && mb_strtolower(trim($address)) === $dynamicAddress;
+                $dynamicAddressed = $dynamicAddressed || $isDynamic;
+
                 try {
                     if ($recipient instanceof User) {
                         // Send to User model (supports both email and in-app)
@@ -97,15 +140,71 @@ class EmailNotificationService
                         // Send to email address directly (email only)
                         Notification::route('mail', $recipient)
                             ->notify(new $notificationClass($data, $relatedModel));
+                    } else {
+                        // Não é um destinatário endereçável — não conta como entregue.
+                        $failed++;
+                        continue;
                     }
+                    $delivered++;
                 } catch (\Exception $e) {
+                    $failed++;
+                    if ($isDynamic) {
+                        $dynamicFailed = true;
+                        // LF-1133: a falha para o CLIENTE deixa rasto no
+                        // histórico do processo (endereço, tipo de email e
+                        // mensagem do relay) — é o que a Gestora de Crédito vê
+                        // no processo, em vez de uma linha num log de servidor
+                        // a que não tem acesso. Vale para envios manuais e
+                        // para o scheduler: ambos passam por aqui.
+                        if ($relatedModel instanceof \App\Models\Proposal) {
+                            \App\Models\ProposalEmailLog::recordClientFailure(
+                                $relatedModel,
+                                $typeKey,
+                                $address,
+                                $recipient instanceof User ? $recipient->name : null,
+                                $e->getMessage()
+                            );
+                        }
+                    }
                     Log::error("Failed to send notification '{$typeKey}' to recipient: " . ($recipient instanceof User ? $recipient->email : $recipient), [
                         'error' => $e->getMessage(),
                     ]);
                 }
             }
 
-            Log::info("Email notification '{$typeKey}' sent to " . count($recipients) . " recipient(s)");
+            $total = count($recipients);
+
+            // Passaram um endereço de cliente, mas a configuração do tipo não o
+            // usa (recipient_type sem 'form_email'): o email foi só para dentro
+            // de casa. Não é o que esta correcção trata — o retorno continua a
+            // descrever o que foi tentado — mas fica registado, porque à vista
+            // do processo é indistinguível de "o cliente foi avisado".
+            if ($dynamicAddress !== null && !$dynamicAddressed) {
+                Log::warning("Email notification '{$typeKey}' was given a client address but the type's recipient configuration does not include it (user_related_field is not 'form_email')");
+            }
+
+            // O destinatário externo é sempre o interlocutor do processo (o
+            // cliente). Se as cópias internas saíram mas a dele não, o envio
+            // NÃO foi um sucesso: quem chama usa este retorno para decidir se
+            // o cliente foi mesmo contactado (sent_at do consentimento RGPD,
+            // flag docs_request_send_failed) e um "true" aqui transforma uma
+            // avaria de transporte em "o cliente não respondeu".
+            if ($dynamicFailed) {
+                Log::error("Email notification '{$typeKey}' failed for the client recipient ({$delivered}/{$total} delivered)");
+                return false;
+            }
+
+            if ($delivered === 0) {
+                Log::error("Email notification '{$typeKey}' was not delivered to any of the {$total} recipient(s)");
+                return false;
+            }
+
+            if ($failed > 0) {
+                Log::warning("Email notification '{$typeKey}' partially sent: {$delivered} of {$total} recipient(s) delivered, {$failed} failed");
+            } else {
+                Log::info("Email notification '{$typeKey}' sent to {$delivered} of {$total} recipient(s)");
+            }
+
             return true;
         } catch (\Exception $e) {
             Log::error("Error sending email notification '{$typeKey}': " . $e->getMessage(), [
@@ -265,7 +364,12 @@ class EmailNotificationService
     }
 
     /**
-     * Check if a notification type is enabled
+     * Check if a notification type is enabled.
+     *
+     * send() asks this on its way to resolving recipients. Emails that cannot
+     * go through send() — the ones addressed to an address chosen inside a
+     * process, such as the banks a Gestora de Crédito picks, rather than to a
+     * role — call it directly so they still obey the admin's switch.
      *
      * @param string $typeKey
      * @return bool

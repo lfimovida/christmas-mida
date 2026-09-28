@@ -172,6 +172,16 @@ class FundingProducerTest extends TestCase
      * The financeira may correct the producer at deed time, but only among
      * people already on the process — so a correction cannot become an
      * arbitrary attribution.
+     *
+     * LF-100136: this case still asserted that the Gestor(a) de Crédito is
+     * offered in the dropdown. That stopped being true on 2026-07-29, point 2
+     * of the client review (62d9504ab): "A Gestora de Crédito is no longer
+     * offered in the producer dropdown — it contradicted the rule that
+     * following a case does not absorb production." The service change shipped;
+     * this assertion was never updated with it, and the failure has been
+     * sitting in the chronic red bucket ever since. Flipped to assert the
+     * decision that was actually taken, so the dropdown is now guarded against
+     * a silent regression back to the old behaviour.
      */
     public function test_producer_choices_are_limited_to_eligible_people_on_the_process(): void
     {
@@ -186,7 +196,7 @@ class FundingProducerTest extends TestCase
 
         $this->assertArrayHasKey($creator->id, $choices);
         $this->assertArrayHasKey($responsible->id, $choices);
-        $this->assertArrayHasKey($gc->id, $choices);
+        $this->assertArrayNotHasKey($gc->id, $choices, 'Managing the case does not absorb production: the Gestor(a) de Crédito is not offered (client decision 2026-07-29)');
         $this->assertArrayNotHasKey($stranger->id, $choices, 'Somebody unrelated to the process must never be offered');
         $this->assertArrayNotHasKey($superGc->id, $choices, 'A role the commission engine never runs for must never be offered');
     }

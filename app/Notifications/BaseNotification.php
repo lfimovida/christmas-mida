@@ -13,6 +13,28 @@ abstract class BaseNotification extends Notification implements ShouldQueue
 {
     use Queueable, SerializesModels;
 
+    /**
+     * Emails de CLIENTE do processo de crédito (LF-100134): nestes — e só
+     * nestes — o rodapé e os blocos de contacto mostram os contactos da
+     * Gestor(a) de Crédito atribuída ao processo (fallback por campo para os
+     * contactos da empresa). Emails de staff, bancos, seguros, etc. (outras
+     * keys) mantêm sempre os contactos genéricos.
+     */
+    public const CLIENT_CREDIT_KEYS = [
+        'rgpd_consent_request',
+        'rgpd_consent_reminder',
+        'rgpd_consent_confirmed',
+        'rgpd_consent_rejected',
+        'funding_documents_request',
+        'funding_documents_reminder',
+        'funding_documents_expired',
+        'funding_documents_rejected',
+        'funding_documents_approved',
+        'funding_approved_client',
+        'funding_cancelled_client',
+        'funding_deeded_client',
+    ];
+
     protected $data;
     protected $relatedModel;
 
@@ -31,10 +53,30 @@ abstract class BaseNotification extends Notification implements ShouldQueue
     }
 
     /**
+     * Notificações que PODEM sair de um processo já expurgado: são as da
+     * própria retirada de consentimento — a confirmação ao titular, o aviso à
+     * equipa e o aviso aos restantes titulares. Todas as outras deixam de ter
+     * destinatário e de ter base.
+     */
+    public const RGPD_WITHDRAWAL_KEYS = [
+        'rgpd_consent_rejected',
+        'rgpd_consent_expired',
+        'funding_cancelled_client',
+    ];
+
+    /**
      * Get the notification's delivery channels.
      */
     public function via($notifiable): array
     {
+        // Um processo já retirado quando a notificação é despachada (LF-100200).
+        // ATENÇÃO: isto só apanha o dispatch — o via() é avaliado nesse momento e
+        // os canais ficam gravados DENTRO do job. Quem trava o job que já estava
+        // na fila é o shouldSend() abaixo, avaliado quando o job corre.
+        if ($this->blockedByRgpdWithdrawal()) {
+            return [];
+        }
+
         // Only send database notifications to User models
         // Email addresses (strings) only get email notifications
         if ($notifiable instanceof \App\Models\User) {
@@ -44,17 +86,59 @@ abstract class BaseNotification extends Notification implements ShouldQueue
     }
 
     /**
+     * Avaliado NO ENVIO, e é por isso que existe além do via(): com
+     * QUEUE_CONNECTION=database, uma notificação despachada ANTES da retirada
+     * fica em `jobs` com os canais já escolhidos, e quando o job corre — depois
+     * do expurgo — o via() já não é consultado. Sem isto, o canal `database`
+     * reescrevia a linha com o nome do cliente que o deleteStaffNotifications()
+     * tinha apagado dentro da transação, e o email seguia para um titular que
+     * pediu para ser esquecido (revisão de 11/09).
+     *
+     * O SerializesModels vai buscar o processo à base de dados no momento em que
+     * o job corre, por isso a etapa lida aqui é a etapa REAL.
+     */
+    public function shouldSend($notifiable, string $channel): bool
+    {
+        return ! $this->blockedByRgpdWithdrawal();
+    }
+
+    /** O processo desta notificação foi expurgado e ela não é da própria retirada. */
+    protected function blockedByRgpdWithdrawal(): bool
+    {
+        $proposal = $this->relatedModel instanceof \App\Models\Proposal ? $this->relatedModel : null;
+
+        return $proposal
+            && $proposal->stage === 'Recusado RGPD'
+            && ! in_array($this->getTypeKey(), self::RGPD_WITHDRAWAL_KEYS, true);
+    }
+
+    /**
      * Get the mail representation of the notification.
      */
     public function toMail($notifiable): MailMessage
     {
+        $viewData = [
+            'data' => $this->data,
+            'relatedModel' => $this->relatedModel,
+            'notifiable' => $notifiable,
+        ];
+
+        // LF-100134: nos emails de cliente de um processo de crédito, o rodapé
+        // e os blocos de contacto mostram os contactos da GC atribuída
+        // (fallback por campo para os da empresa). A audiência é determinada
+        // pela KEY do tipo de notificação — as keys de staff/banco nunca estão
+        // na lista, por isso nunca recebem $footerContact e os partials caem
+        // nos defaults da empresa.
+        if (
+            in_array($this->getTypeKey(), self::CLIENT_CREDIT_KEYS, true)
+            && $this->relatedModel instanceof \App\Models\Proposal
+        ) {
+            $viewData['footerContact'] = $this->relatedModel->footerContact();
+        }
+
         return (new MailMessage)
             ->subject($this->getSubject())
-            ->view($this->getView(), [
-                'data' => $this->data,
-                'relatedModel' => $this->relatedModel,
-                'notifiable' => $notifiable,
-            ]);
+            ->view($this->getView(), $viewData);
     }
 
     /**
@@ -88,6 +172,43 @@ abstract class BaseNotification extends Notification implements ShouldQueue
      * Get the notification type key
      */
     abstract protected function getTypeKey(): string;
+
+    /**
+     * Nome do cliente (1º titular) de um processo de financiamento — usado para
+     * identificar a quem o email diz respeito. Prefere o valor já em $data;
+     * senão vai buscar o 1º titular ao processo. NULL quando não resolve.
+     *
+     * Usa queries explícitas (não acesso lazy) porque preventLazyLoading está
+     * ativo fora de produção e o construtor faz unsetRelations() antes da queue.
+     */
+    protected function resolveClientName(): ?string
+    {
+        if (!empty($this->data['client_name'])) {
+            return $this->data['client_name'];
+        }
+
+        $proposal = $this->relatedModel instanceof \App\Models\Proposal ? $this->relatedModel : null;
+        $details = $proposal?->proposalDetails()?->first();
+        if (!$details || !method_exists($details, 'accountHolders')) {
+            return null;
+        }
+
+        $holder = $details->accountHolders()->where('first_holder', true)->first()
+            ?? $details->accountHolders()->first();
+
+        return $holder?->name;
+    }
+
+    /**
+     * Nome do consultor responsável (atribuído → criador) de um processo de
+     * seguro — usado para identificar quem o produziu. NULL quando não resolve.
+     */
+    protected function resolveConsultantName(): ?string
+    {
+        $proposal = $this->relatedModel instanceof \App\Models\Proposal ? $this->relatedModel : null;
+
+        return $proposal?->responsibleConsultant()?->name;
+    }
 
     /**
      * Public accessors used by the NotificationSent listener that writes the

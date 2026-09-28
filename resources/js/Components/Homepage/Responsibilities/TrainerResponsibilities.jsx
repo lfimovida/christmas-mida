@@ -8,6 +8,7 @@ import {
 } from "@/Components/Icons";
 import ResponsibilityCard from "../ResponsibilityCard";
 import ModulesCard from "../ResponsibilityCards/Modules";
+import SimulateCard from "../ResponsibilityCards/Simulate";
 
 export default function TrainerResponsibilities() {
     return (
@@ -37,6 +38,12 @@ export default function TrainerResponsibilities() {
                 invertColors
             />
             <ResponsibilityCard
+                title="Perguntas dos Formandos"
+                Icon={BooksIcon}
+                onClick={route("academy.trainer.questions")}
+                invertColors
+            />
+            <ResponsibilityCard
                 title="Calendário"
                 Icon={CalendarIcon}
                 onClick={route("academy.trainer.schedule.index")}
@@ -49,6 +56,7 @@ export default function TrainerResponsibilities() {
                 invertColors
             />
             <ModulesCard onClick={route("academy.trainer.modules.index")} invertColors />
+            <SimulateCard invertColors />
         </div>
     );
 }

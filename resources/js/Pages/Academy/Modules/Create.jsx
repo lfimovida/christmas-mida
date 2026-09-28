@@ -7,23 +7,113 @@ import TextInput from '@/Components/TextInput';
 import InputLabel from '@/Components/InputLabel';
 import InputError from '@/Components/InputError';
 
-export default function Create({ auth }) {
+// Débito aproximado do ficheiro (Mbit/s) a partir do tamanho e da duração. Um
+// vídeo de formação a 10 Mbit/s (o "Tomar 2_1.mp4" de teste: 101 MB para 82 s)
+// enche o buffer devagar em ligações normais e o formando vê a roda a rodar
+// (08/09). Acima de BITRATE_WARN_MBPS avisa-se o staff — não se bloqueia.
+const BITRATE_WARN_MBPS = 5;
+const bitrateMbps = (bytes, seconds) => {
+    const b = Number(bytes);
+    const s = Number(seconds);
+    if (!b || !s || s <= 0) return null;
+    return (b * 8) / s / 1e6;
+};
+const bitrateWarning = (bytes, seconds) => {
+    const mbps = bitrateMbps(bytes, seconds);
+    if (mbps == null || mbps <= BITRATE_WARN_MBPS) return null;
+    return `Este vídeo tem cerca de ${mbps.toFixed(0)} Mbit/s (${(Number(bytes) / 1024 / 1024).toFixed(0)} MB para ${Math.round(Number(seconds))} s). `
+        + 'Vai carregar devagar em ligações normais e o formando vê o vídeo a parar. '
+        + 'Recomenda-se exportar em H.264 (MP4) a 1080p com 3–4 Mbit/s antes de carregar.';
+};
+
+export default function Create({ auth, maxUploadMb = 2048, uploadTooLarge = false }) {
     const { data, setData, processing, errors, progress } = useForm({
         nome: '',
         tipo: 'consultor',
         descricao: '',
         ordem: 0,
         is_active: true,
+        sections: [],
         videos: [],
     });
 
-    const addVideo = () => setData('videos', [...data.videos, { titulo: '', file: null }]);
+    // Secções (LF-271): cada uma tem uma `key` estável usada pelos vídeos para
+    // se lhe referirem (ainda não têm id no servidor).
+    const newSectionKey = () => `new-s-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const addSection = () => setData('sections', [...data.sections, { key: newSectionKey(), titulo: '' }]);
+    const updateSection = (index, value) =>
+        setData('sections', data.sections.map((s, i) => (i === index ? { ...s, titulo: value } : s)));
+    const removeSection = (index) => {
+        const removed = data.sections[index];
+        setData('sections', data.sections.filter((_, i) => i !== index));
+        setData('videos', data.videos.map((v) => (v.section_key === removed.key ? { ...v, section_key: '' } : v)));
+    };
+
+    // Effective per-video limit (config bounded by PHP) shared by the
+    // controller — reject oversized files locally instead of uploading them
+    // just to be refused by the server (LF-100061).
+    const maxUploadBytes = maxUploadMb * 1024 * 1024;
+
+    const addVideo = () => setData('videos', [...data.videos, { titulo: '', section_key: '', file: null, duration: '' }]);
 
     const updateVideo = (index, field, value) => {
         const videos = data.videos.map((video, i) =>
             i === index ? { ...video, [field]: value } : video
         );
         setData('videos', videos);
+    };
+
+    // Lê a duração (segundos) dos metadados do ficheiro escolhido para PRÉ-PREENCHER
+    // o campo (o staff confirma). É esta duração, no servidor, que decide o
+    // "visto até ao fim" do no-skip (LF-271) — nunca a enviada pelo player do
+    // formando.
+    const probeDuration = (index, file) => {
+        try {
+            const url = URL.createObjectURL(file);
+            const probe = document.createElement('video');
+            probe.preload = 'metadata';
+            probe.onloadedmetadata = () => {
+                const secs = isFinite(probe.duration) ? Math.round(probe.duration) : null;
+                URL.revokeObjectURL(url);
+                if (secs && secs > 0) {
+                    setData((prev) => ({
+                        ...prev,
+                        videos: prev.videos.map((v, i) => (i === index ? { ...v, duration: String(secs) } : v)),
+                    }));
+                }
+            };
+            probe.onerror = () => URL.revokeObjectURL(url);
+            probe.src = url;
+        } catch (_) {
+            // Sem metadados → o staff introduz a duração manualmente.
+        }
+    };
+
+    const handleFileChange = (index, e) => {
+        const file = e.target.files[0] || null;
+
+        if (file && file.size > maxUploadBytes) {
+            e.target.value = '';
+            const videos = data.videos.map((video, i) =>
+                i === index
+                    ? {
+                          ...video,
+                          file: null,
+                          fileError: `O ficheiro "${file.name}" tem ${(file.size / 1024 / 1024).toFixed(0)} MB e excede o limite de ${maxUploadMb} MB.`,
+                      }
+                    : video
+            );
+            setData('videos', videos);
+            return;
+        }
+
+        const videos = data.videos.map((video, i) =>
+            i === index ? { ...video, file, fileError: null } : video
+        );
+        setData('videos', videos);
+        if (file) {
+            probeDuration(index, file);
+        }
     };
 
     const removeVideo = (index) => {
@@ -33,6 +123,11 @@ export default function Create({ auth }) {
     const handleSubmit = (e) => {
         e.preventDefault();
 
+        // Defensive: never ship a file we already know is over the limit.
+        if (data.videos.some((video) => video.file && video.file.size > maxUploadBytes)) {
+            return;
+        }
+
         const formData = new FormData();
         formData.append('nome', data.nome || '');
         formData.append('tipo', data.tipo || '');
@@ -40,8 +135,19 @@ export default function Create({ auth }) {
         formData.append('ordem', data.ordem ?? 0);
         formData.append('is_active', data.is_active ? '1' : '0');
 
+        data.sections.forEach((section, index) => {
+            formData.append(`sections[${index}][key]`, section.key);
+            formData.append(`sections[${index}][titulo]`, section.titulo || '');
+        });
+
         data.videos.forEach((video, index) => {
             formData.append(`videos[${index}][titulo]`, video.titulo || '');
+            if (video.section_key) {
+                formData.append(`videos[${index}][section_key]`, video.section_key);
+            }
+            if (video.duration !== undefined && video.duration !== null && video.duration !== '') {
+                formData.append(`videos[${index}][duration]`, video.duration);
+            }
             if (video.file) {
                 formData.append(`videos[${index}][file]`, video.file);
             }
@@ -65,6 +171,13 @@ export default function Create({ auth }) {
                             <SecondaryButton>Voltar</SecondaryButton>
                         </Link>
                     </div>
+
+                    {uploadTooLarge && (
+                        <div className="mb-4 rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                            O ficheiro é demasiado grande para este ambiente (limite atual: {maxUploadMb} MB).
+                            Reduza o tamanho do vídeo e tente novamente.
+                        </div>
+                    )}
 
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
                         <form onSubmit={handleSubmit} className="space-y-6">
@@ -135,6 +248,48 @@ export default function Create({ auth }) {
                                 </label>
                             </div>
 
+                            {/* Secções (LF-271) */}
+                            <div className="border-t border-gray-200 pt-6">
+                                <div className="flex items-center justify-between mb-3">
+                                    <InputLabel value="Secções" />
+                                    <button
+                                        type="button"
+                                        onClick={addSection}
+                                        className="text-sm font-medium text-primary hover:underline"
+                                    >
+                                        + Adicionar secção
+                                    </button>
+                                </div>
+                                <p className="text-xs text-gray-500 mb-3">
+                                    Organiza os vídeos em secções ordenadas. A ordem das secções (e dos vídeos dentro
+                                    de cada uma) define a sequência que o formando tem de seguir.
+                                </p>
+                                {data.sections.length === 0 ? (
+                                    <p className="text-sm text-gray-500">Nenhuma secção. Os vídeos aparecem numa secção "Geral".</p>
+                                ) : (
+                                    <div className="space-y-2">
+                                        {data.sections.map((section, index) => (
+                                            <div key={section.key} className="flex items-center gap-2">
+                                                <span className="text-sm text-gray-400 w-6 shrink-0">{index + 1}.</span>
+                                                <TextInput
+                                                    value={section.titulo}
+                                                    onChange={(e) => updateSection(index, e.target.value)}
+                                                    className="flex-1"
+                                                    placeholder="Nome da secção"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() => removeSection(index)}
+                                                    className="text-sm font-medium text-red-600 hover:underline shrink-0"
+                                                >
+                                                    Remover
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+
                             {/* Vídeos */}
                             <div className="border-t border-gray-200 pt-6">
                                 <div className="flex items-center justify-between mb-3">
@@ -177,20 +332,61 @@ export default function Create({ auth }) {
                                                         <InputError message={errors[`videos.${index}.titulo`]} className="mt-2" />
                                                     </div>
                                                     <div>
+                                                        <InputLabel htmlFor={`video_section_${index}`} value="Secção" />
+                                                        <select
+                                                            id={`video_section_${index}`}
+                                                            value={video.section_key || ''}
+                                                            onChange={(e) => updateVideo(index, 'section_key', e.target.value)}
+                                                            className="mt-1 block w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                                                        >
+                                                            <option value="">— Sem secção (Geral) —</option>
+                                                            {data.sections.map((s, si) => (
+                                                                <option key={s.key} value={s.key}>
+                                                                    {s.titulo || `Secção ${si + 1}`}
+                                                                </option>
+                                                            ))}
+                                                        </select>
+                                                    </div>
+                                                    <div>
+                                                        <InputLabel htmlFor={`video_duration_${index}`} value="Duração (segundos) *" />
+                                                        <TextInput
+                                                            id={`video_duration_${index}`}
+                                                            type="number"
+                                                            min="1"
+                                                            value={video.duration ?? ''}
+                                                            onChange={(e) => updateVideo(index, 'duration', e.target.value)}
+                                                            className="mt-1 block w-full"
+                                                            placeholder="Ex: 320"
+                                                        />
+                                                        <p className="mt-1 text-xs text-gray-500">
+                                                            Preenchida automaticamente a partir do ficheiro — confirma o valor.
+                                                            É esta duração que impede o formando de saltar o vídeo.
+                                                        </p>
+                                                        <InputError message={errors[`videos.${index}.duration`]} className="mt-2" />
+                                                    </div>
+                                                    <div>
                                                         <InputLabel htmlFor={`video_file_${index}`} value="Ficheiro de vídeo *" />
                                                         <input
                                                             id={`video_file_${index}`}
                                                             type="file"
                                                             accept="video/*"
-                                                            onChange={(e) => updateVideo(index, 'file', e.target.files[0] || null)}
+                                                            onChange={(e) => handleFileChange(index, e)}
                                                             className="mt-1 block w-full text-sm text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-medium file:bg-gray-100 file:text-gray-700 hover:file:bg-gray-200"
                                                         />
+                                                        <p className="mt-1 text-xs text-gray-500">
+                                                            Tamanho máximo por vídeo: {maxUploadMb} MB
+                                                        </p>
                                                         {video.file && (
                                                             <p className="mt-1 text-xs text-gray-500">
                                                                 {video.file.name} — {(video.file.size / 1024 / 1024).toFixed(1)} MB
                                                             </p>
                                                         )}
-                                                        <InputError message={errors[`videos.${index}.file`]} className="mt-2" />
+                                                        {video.file && bitrateWarning(video.file.size, video.duration) && (
+                                                            <p className="mt-1 text-xs text-amber-700 bg-amber-50 rounded px-2 py-1">
+                                                                {bitrateWarning(video.file.size, video.duration)}
+                                                            </p>
+                                                        )}
+                                                        <InputError message={video.fileError || errors[`videos.${index}.file`]} className="mt-2" />
                                                     </div>
                                                 </div>
                                             </div>

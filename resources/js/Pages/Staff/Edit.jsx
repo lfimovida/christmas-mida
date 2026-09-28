@@ -920,7 +920,7 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                     router.visit(route('staff'));
                 },
                 onError: (errors) => {
-                    console.error('Error archiving user:', errors);
+                    console.error('Error archiving user:', Object.keys(errors ?? {}).join(', '));
                 }
             });
         }

@@ -13,6 +13,7 @@ class AcademySchedule extends Model
         'schedule_type',
         'class_id',
         'module_id',
+        'document_id',
         'formador_id',
         'trainee_id',
         'title',
@@ -57,6 +58,15 @@ class AcademySchedule extends Model
     public function module()
     {
         return $this->belongsTo(AcademyModule::class, 'module_id');
+    }
+
+    /**
+     * The document issued to trainees for this day's training (LF-258) — the
+     * "documento referente ao dia" delivered once the day's test is completed.
+     */
+    public function document()
+    {
+        return $this->belongsTo(Document::class, 'document_id');
     }
 
     public function trainer()

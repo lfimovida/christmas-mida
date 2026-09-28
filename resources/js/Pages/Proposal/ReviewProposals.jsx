@@ -426,8 +426,11 @@ export default function ReviewProposals({
                 return 'bg-success'; // Green
             }
             
-            // Then check for refused/cancelled (should be red) - ONLY these should be red
-            if (statusSlug && (statusSlug.includes('refused') || statusSlug === 'cancelled' || statusSlug === 'canceled')) {
+            // Then check for refused/cancelled (should be red) - ONLY these should be red.
+            // Cancelled proposals carry the slug 'insurance-cancelled' (see
+            // ProposalStatusSeeder / ProposalsController::cancel), so match on the
+            // 'cancel' fragment — an exact 'cancelled' check left them painted yellow.
+            if (statusSlug && (statusSlug.includes('refused') || statusSlug.includes('cancel'))) {
                 return 'bg-error'; // Red
             }
             

@@ -12,29 +12,66 @@ use Inertia\Inertia;
 class RealEstateAgentController extends Controller
 {
     /**
+     * Colunas de `real_estate_leads` que podem ser enviadas para o frontend do agente.
+     *
+     * Deliberadamente exclui `ip_address` e `user_agent` (dados pessoais dos visitantes
+     * públicos que preencheram o formulário) e `agent_id`/`assigned_id`/timestamps, que
+     * a página não utiliza. `house_id` é necessário para o eager loading de `house`.
+     */
+    private const LEAD_PUBLIC_COLUMNS = [
+        'id',
+        'house_id',
+        'name',
+        'email',
+        'phone',
+        'inquiry_date',
+        'status',
+        'notes',
+        'follow_up_date',
+    ];
+
+    /**
+     * LF-100326 — quem abre as páginas de LEITURA (estatísticas e leads). O
+     * agente vê as suas; o Gestor(a) de Imobiliário vê as de todos os agentes
+     * (decisão do André, 24/09). A rota lê esta mesma lista (routes/web.php).
+     */
+    public const VIEWER_ROLES = ['RealEstateAgent', 'RealEstateManager'];
+
+    /** Papel que vê as casas e as leads de TODOS os agentes, só em leitura. */
+    public const SEES_ALL_AGENTS_ROLE = 'RealEstateManager';
+
+    private function authorizeViewer($user): bool
+    {
+        if (! $user->hasAnyRole(self::VIEWER_ROLES)) {
+            abort(403, 'Apenas agentes imobiliários podem aceder a esta página.');
+        }
+
+        return $user->hasRole(self::SEES_ALL_AGENTS_ROLE);
+    }
+
+    /**
      * Display statistics for the agent
      */
     public function statistics()
     {
         $user = Auth::user();
-        $userRole = $user->getRoleNames()->first();
+        $seesAll = $this->authorizeViewer($user);
 
-        if ($userRole !== 'RealEstateAgent') {
-            abort(403, 'Apenas agentes imobiliários podem aceder a esta página.');
-        }
+        // O agente: as suas casas e leads. O gestor: as de todos os agentes.
+        $ownedByViewer = fn ($query) => $seesAll ? $query : $query->where('agent_id', $user->id);
 
         // Get houses by status
-        $houses = House::where('agent_id', $user->id)->get();
+        $houses = $ownedByViewer(House::query())->get();
         $totalHouses = $houses->count();
         $pendingHouses = $houses->where('status', 'pending')->count();
         $approvedHouses = $houses->where('status', 'approved')->count();
         $activeHouses = $houses->where('is_active', true)->count();
 
         // Get total inquiries (leads)
-        $totalInquiries = RealEstateLead::where('agent_id', $user->id)->count();
+        $totalInquiries = $ownedByViewer(RealEstateLead::query())->count();
 
         // Get recent inquiries (current month)
-        $recentInquiries = RealEstateLead::where('agent_id', $user->id)
+        $recentInquiries = $ownedByViewer(RealEstateLead::query())
             ->where('inquiry_date', '>=', now()->startOfMonth())
             ->count();
 
@@ -46,7 +83,8 @@ class RealEstateAgentController extends Controller
                 'active_houses' => $activeHouses,
                 'total_inquiries' => $totalInquiries,
                 'recent_inquiries' => $recentInquiries,
-            ]
+            ],
+            'seesAllAgents' => $seesAll,
         ]);
     }
 
@@ -56,14 +94,15 @@ class RealEstateAgentController extends Controller
     public function leads(Request $request)
     {
         $user = Auth::user();
-        $userRole = $user->getRoleNames()->first();
+        $seesAll = $this->authorizeViewer($user);
 
-        if ($userRole !== 'RealEstateAgent') {
-            abort(403, 'Apenas agentes imobiliários podem aceder a esta página.');
-        }
-
-        $query = RealEstateLead::where('agent_id', $user->id)
-            ->with(['house'])
+        // Projeção explícita: o payload enviado para o browser do agente só deve conter
+        // as colunas que a página usa. Em particular, `ip_address` e `user_agent` são
+        // dados pessoais de visitantes públicos e NUNCA devem sair para o frontend.
+        $query = RealEstateLead::query()
+            ->select(self::LEAD_PUBLIC_COLUMNS)
+            ->when(! $seesAll, fn ($q) => $q->where('agent_id', $user->id))
+            ->with(['house:id,title,location'])
             ->orderBy('inquiry_date', 'desc');
 
         // Filter by status if provided
@@ -79,7 +118,8 @@ class RealEstateAgentController extends Controller
         $leads = $query->paginate(20);
 
         // Get houses for filter dropdown
-        $houses = House::where('agent_id', $user->id)
+        $houses = House::query()
+            ->when(! $seesAll, fn ($q) => $q->where('agent_id', $user->id))
             ->orderBy('title')
             ->get(['id', 'title', 'location']);
 
@@ -89,7 +129,10 @@ class RealEstateAgentController extends Controller
             'filters' => [
                 'status' => $request->status,
                 'house_id' => $request->house_id,
-            ]
+            ],
+            // Criar/editar/apagar é só do agente dono da lead (as rotas de
+            // escrita são role:RealEstateAgent); o gestor só lê.
+            'canManageLeads' => ! $seesAll,
         ]);
     }
 
@@ -126,7 +169,11 @@ class RealEstateAgentController extends Controller
         $validated['agent_id'] = $user->id;
         $validated['status'] = $validated['status'] ?? 'interested';
 
-        RealEstateLead::create($validated);
+        $realEstateLead = RealEstateLead::create($validated);
+
+        // Reconcile into the general CRM pipeline (de-duped by the real-estate
+        // link, then phone/email). Best-effort — never block the agent flow.
+        \App\Services\LeadCaptureService::captureFromRealEstate($realEstateLead);
 
         return redirect()->back()->with('success', 'Lead criado com sucesso.');
     }

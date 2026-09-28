@@ -900,6 +900,18 @@ class CommissionController extends Controller
             }
         }
 
+        // A Trainee is always in mock mode (MockModeService::isMockModeEnabled()
+        // is just hasRole('Trainee')), so anything that is not a mock_commission_*
+        // id would fall into the fail-safe below and throw — turning the "Recibo"
+        // modal into a 500 instead of an error message. Answer with the same 404
+        // the endpoint already uses for a commission the caller cannot see.
+        if (MockModeService::isMockModeEnabled()) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Esta comissão não está disponível no modo de formação.',
+            ], 404);
+        }
+
         // Fail-safe: Ensure we're NOT in mock mode before database operations
         MockModeService::ensureNotMockMode();
 

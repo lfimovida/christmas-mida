@@ -6,6 +6,7 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import InputError from "@/Components/InputError";
 import SeoHead from "@/Components/SeoHead";
 import RGPDConsentCheckbox from "@/Components/RGPDConsentCheckbox";
+import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 import { FaUser } from "react-icons/fa";
 import { isValidPhoneNumber } from "libphonenumber-js";
 import PhoneInput from "@/Components/PhoneInput";
@@ -18,15 +19,12 @@ export default function RecrutamentoPage() {
         nomeCompleto: "",
         email: "",
         contacto: "",
+        // Never pre-checked — see MarketingConsentCheckbox.
+        marketing_consent: false,
     });
 
     const [rgpdConsent, setRgpdConsent] = useState(false);
     const [rgpdError, setRgpdError] = useState("");
-
-    // Debug: Log flash messages
-    useEffect(() => {
-        console.log('Flash messages:', flash);
-    }, [flash]);
 
     // Scroll to success message when it appears
     useEffect(() => {
@@ -297,6 +295,12 @@ export default function RecrutamentoPage() {
                                 onChange={setRgpdConsent}
                                 error={rgpdError}
                                 className="mt-6"
+                            />
+
+                            {/* Marketing Consent (optional) */}
+                            <MarketingConsentCheckbox
+                                checked={data.marketing_consent}
+                                onChange={(value) => handleInputChange('marketing_consent', value)}
                             />
 
                             {/* Submit Button */}

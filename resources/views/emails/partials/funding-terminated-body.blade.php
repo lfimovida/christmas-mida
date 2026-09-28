@@ -83,7 +83,7 @@
                                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #FFFFFF; border-radius: 12px;">
                                     <tr>
                                         <td align="center" style="padding: 20px 12px;">
-                                            <a href="{{ url('/publico/simular/saude-rvs') }}" target="_blank" rel="noopener noreferrer" style="text-decoration: none;">
+                                            <a href="{{ url('/publico/simular/saude') }}" target="_blank" rel="noopener noreferrer" style="text-decoration: none;">
                                                 <img src="{{ asset('img/email/seguro-saude.png') }}" alt="" width="40" style="display: block; margin: 0 auto 10px; width: 40px; height: auto; border: 0;">
                                                 <span style="color: #000000; font-size: 13px; line-height: 1.4;">Seguro de<br>Saúde</span>
                                             </a>
