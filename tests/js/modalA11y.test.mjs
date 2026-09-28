@@ -163,3 +163,23 @@ test('anima ao abrir, e não anima com prefers-reduced-motion', async () => {
     const sem = await duracaoDoPainel('reduce');
     assert.ok(parseFloat(sem) < 0.001, `sem movimento a transição é nula (${sem})`);
 });
+
+// Um painel mais alto do que o ecrã começa no topo (e rola); com o contentor
+// em items-center perdia o topo, fora do alcance do scroll.
+test('painel mais alto do que o ecrã: o título fica visível no topo', async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 260 } });
+    await page.setContent(html, { waitUntil: 'load' });
+    await page.click('#abrir');
+    await page.waitForSelector('[role="dialog"]');
+    await page.waitForTimeout(400);
+    const m = await page.evaluate(() => {
+        const d = document.querySelector('[role="dialog"]');
+        const h = document.getElementById(d.getAttribute('aria-labelledby'));
+        const panel = d.querySelector('textarea').closest('[class*="shadow-lg"]');
+        d.scrollTop = 0;
+        return { titleTop: h.getBoundingClientRect().top, panelH: panel.getBoundingClientRect().height, vh: window.innerHeight };
+    });
+    assert.ok(m.panelH > m.vh, `premissa: o painel (${m.panelH}px) é mais alto do que o ecrã (${m.vh}px)`);
+    assert.ok(m.titleTop >= 0, `o título começa dentro do ecrã (top=${m.titleTop})`);
+    await page.close();
+});

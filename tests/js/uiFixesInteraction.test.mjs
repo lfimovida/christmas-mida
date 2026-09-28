@@ -1,11 +1,10 @@
-// LF-100369 — a lógica por trás de três correcções de interacção da auditoria
+// LF-100369 — a lógica por trás de duas correcções de interacção da auditoria
 // de UI:
 //   • D6  — a mensagem de «palavra-passe redefinida» desenhada no login e o
 //           botão «Entrar» (os 3 POST por 3 cliques não se reproduziram: 1 POST
 //           em clique triplo, duplo clique e Enter ×3, staging em main, 28/09);
 //   • B3  — `pressable`: um contentor clicável responde a Enter/Espaço, mas só
 //           quando o foco é dele (não quando é de um botão lá dentro);
-//   • U12 — `trapTab`: o Tab não sai de um diálogo feito à mão.
 //
 // Correr: `node tests/js/uiFixesInteraction.test.mjs`.
 import test from 'node:test';
@@ -18,7 +17,6 @@ import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { render, act } from './reactHarness.mjs';
 import { pressable } from '../../resources/js/lib/pressable.js';
-import { trapTab } from '../../resources/js/lib/focusTrap.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
@@ -113,42 +111,6 @@ test('pressable: Enter e Espaço no próprio contentor activam; num filho, não'
     assert.equal(calls, 2, 'outras teclas não fazem nada');
 });
 
-// ── trapTab ─────────────────────────────────────────────────────────────────
-
-function fakeDialog(n) {
-    let focused = null;
-    const items = Array.from({ length: n }, (_, i) => ({ id: i, focus() { focused = this; } }));
-    const container = {
-        querySelectorAll: () => items,
-        contains: (el) => items.includes(el),
-    };
-    return { items, container, focused: () => focused };
-}
-const tab = (shiftKey = false) => {
-    const e = { key: 'Tab', shiftKey, prevented: false, preventDefault() { this.prevented = true; } };
-    return e;
-};
-
-test('trapTab: Tab no último volta ao primeiro; Shift+Tab no primeiro vai ao último', () => {
-    const d = fakeDialog(3);
-    const e1 = tab();
-    assert.equal(trapTab(e1, d.container, d.items[2]), true, 'âncora: no último, intervém');
-    assert.equal(e1.prevented, true);
-    assert.equal(d.focused(), d.items[0]);
-
-    const e2 = tab(true);
-    assert.equal(trapTab(e2, d.container, d.items[0]), true);
-    assert.equal(d.focused(), d.items[2]);
-});
-
-test('trapTab: a meio deixa o browser andar; com o foco fora, puxa-o para dentro', () => {
-    const d = fakeDialog(3);
-    const mid = tab();
-    assert.equal(trapTab(mid, d.container, d.items[1]), false);
-    assert.equal(mid.prevented, false, 'Tab normal entre elementos do diálogo');
-
-    const outside = tab();
-    assert.equal(trapTab(outside, d.container, { elsewhere: true }), true, 'foco atrás do fundo escuro');
-    assert.equal(d.focused(), d.items[0]);
-    assert.equal(trapTab({ key: 'Enter', preventDefault() {} }, d.container, d.items[2]), false, 'só o Tab conta');
-});
+// O `trapTab` (U12) saiu com o LF-100369 PR 2: os diálogos feitos à mão
+// passaram ao Modal partilhado, cujo Tab preso é testado no browser em
+// modalA11y.test.mjs.

@@ -43,14 +43,16 @@ const sheetVariants = cva(
   }
 )
 
-const SheetContent = React.forwardRef(({ side = "right", className, children, ...props }, ref) => (
+// `closeClassName`: cor do X de fechar — escuro por omissão; num cabeçalho
+// escuro passa-se "text-white hover:bg-white/10" (LF-100369).
+const SheetContent = React.forwardRef(({ side = "right", className, closeClassName, children, ...props }, ref) => (
   <SheetPortal>
     <SheetOverlay />
     <SheetPrimitive.Content ref={ref} className={cn(sheetVariants({ side }), className)} {...props}>
       {children}
       <SheetPrimitive.Close
-        className="absolute right-4 top-4 rounded-full p-1 text-neutral-700 ring-offset-white transition-colors hover:bg-neutral-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-800 focus-visible:ring-offset-2 disabled:pointer-events-none">
-        <X className="h-4 w-4 text-white" />
+        className={cn("absolute right-4 top-4 rounded-full p-1 text-neutral-800 ring-offset-white transition-colors hover:bg-neutral-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-800 focus-visible:ring-offset-2 disabled:pointer-events-none", closeClassName)}>
+        <X className="h-4 w-4" />
         <span className="sr-only">Fechar</span>
       </SheetPrimitive.Close>
     </SheetPrimitive.Content>

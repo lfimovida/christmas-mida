@@ -63,7 +63,7 @@ export default function Modal({
                 id="modal"
                 ref={nameDialog}
                 initialFocus={initialFocus}
-                className={cn('fixed inset-0 flex overflow-y-auto px-4 py-6 sm:px-0 items-center', zIndex)}
+                className={cn('fixed inset-0 flex overflow-y-auto px-4 py-6 sm:px-0', zIndex)}
                 onClose={close}
             >
                 <TransitionChild
@@ -87,7 +87,9 @@ export default function Modal({
                 >
                     <DialogPanel
                         className={cn(
-                            'relative mb-6 w-full bg-white rounded-2xl overflow-hidden shadow-lg transform transition-all sm:mx-auto',
+                            // my-auto (e não items-center no contentor): um painel mais alto do que
+                            // o ecrã começa no topo e rola, em vez de perder o topo fora do scroll.
+                            'relative my-auto w-full bg-white rounded-2xl overflow-hidden shadow-lg transform transition-all sm:mx-auto',
                             maxWidthClass,
                             panelClassName,
                         )}

@@ -136,7 +136,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
       <SheetTrigger asChild>
         {children}
       </SheetTrigger>
-      <SheetContent className='rounded-2xl shadow-sm mr-2 h-[98%] mt-2 p-0 overflow-hidden border-0'>
+      <SheetContent className='rounded-2xl shadow-sm mr-2 h-[98%] mt-2 p-0 overflow-hidden border-0' closeClassName='text-white hover:bg-white/10'>
         <SheetHeader className='bg-primary overflow-hidden'>
           <div className="flex items-start px-4 py-8 flex-col justify-center">
             <h2 className="text-2xl font-medium text-white">Resumo da Comissão</h2>
