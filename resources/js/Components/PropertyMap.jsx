@@ -69,7 +69,7 @@ export default function PropertyMap({
                         setPosition([41.2953, -7.7453]);
                     }
                 } catch (err) {
-                    console.error('Erro ao geocodificar localização:', err);
+                    console.error('Erro ao geocodificar localização:', err?.message);
                     setError('Erro ao carregar mapa');
                     // Default to Vila Real, Portugal if geocoding fails
                     setPosition([41.2953, -7.7453]);

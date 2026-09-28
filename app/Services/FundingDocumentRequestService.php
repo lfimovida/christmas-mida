@@ -6,6 +6,7 @@ use App\Models\Document;
 use App\Models\FundingRequiredDocument;
 use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
+use App\Support\FinancingType;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -21,7 +22,14 @@ class FundingDocumentRequestService
      * NOT block the stage transition — it just sets the `docs_request_send_failed`
      * flag so the consultant can resend from the proposal detail UI.
      */
-    public static function dispatch(Proposal $proposal): bool
+    /**
+     * @param  \App\Models\WhatsAppMessage|null  $whatsapp  Out-param: the ledger
+     *         row when the WhatsApp half was actually attempted, null when a gate
+     *         refused it. Optional and by reference so the existing callers are
+     *         untouched — only the resend button needs to report which channels
+     *         the client was actually written to.
+     */
+    public static function dispatch(Proposal $proposal, &$whatsapp = null): bool
     {
         $proposal->loadProposalDetails();
         $details = $proposal->proposalDetails;
@@ -57,30 +65,78 @@ class FundingDocumentRequestService
             $documents = FundingRequiredDocument::forType('Crédito Pessoal')->get();
         }
 
-        $emailSent = false;
-        if (filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
-            $emailSent = EmailNotificationService::send(
-                'funding_documents_request',
-                [
-                    'client_name'        => $firstHolder->name,
-                    'second_holder_name' => $secondHolder?->name,
-                    'has_second_holder'  => $secondHolder !== null,
-                    'financing_type'     => $details->financing_type,
-                    'proposal_id'        => $proposal->id,
-                    'upload_url'         => route('public.docs.show', ['token' => $proposal->docs_request_token]),
-                    'documents'          => $documents->map(fn ($d) => [
-                        'title'    => $d->title,
-                        'subtitle' => $d->subtitle,
-                    ])->toArray(),
-                    'rgpd_withdraw_url'  => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
-                ],
-                $proposal,
-                $firstHolder->email
-            );
-        }
+        // LF-1133: o endereço segue tal como está no titular. Se não validar,
+        // é o serviço que regista a falha no histórico do processo (com o
+        // motivo) e devolve false — o que já levantava docs_request_send_failed.
+        $emailSent = EmailNotificationService::send(
+            'funding_documents_request',
+            [
+                'client_name'        => $firstHolder->name,
+                'second_holder_name' => $secondHolder?->name,
+                'has_second_holder'  => $secondHolder !== null,
+                'financing_type'     => $details->financing_type,
+                'proposal_id'        => $proposal->id,
+                'upload_url'         => route('public.docs.show', ['token' => $proposal->docs_request_token]),
+                'documents'          => $documents->map(fn ($d) => [
+                    'title'    => $d->title,
+                    'subtitle' => $d->subtitle,
+                ])->toArray(),
+                'rgpd_withdraw_url'  => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
+            ],
+            $proposal,
+            $firstHolder->email
+        );
 
         $proposal->docs_request_send_failed = !$emailSent;
         $proposal->save();
+
+        // Also send the docs request via WhatsApp when the channel is enabled +
+        // the 1st holder opted in (LF-152). Best-effort, fully gated inside the
+        // service — never affects the email flow or the stage transition.
+        $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+
+        // The financing type goes through the label rule, like every other
+        // surface that shows it to a client — the email's Blade and both public
+        // pages already do. Sending the stored value raw dropped the
+        // "(Novo Banco)" that the rest of the app adds to Crédito ao Consumo.
+        $financingLabel = FinancingType::labelOrGeneric($details->financing_type);
+
+        $whatsapp = WhatsAppService::sendToHolder(
+            $firstHolder,
+            $proposal,
+            'funding_documents_request',
+            [
+                $firstHolder->name,
+                WhatsAppService::processLabel($financingLabel, $proposal),
+                $uploadUrl,
+            ],
+            // Snapshot of the Meta template body, using all THREE variables in
+            // order ({{1}} name, {{2}} financing type, {{3}} link).
+            //
+            // "precisamos dos seus documentos" and NOT "faltam documentos": this is
+            // the FIRST time we ask. "Faltam" reads as a complaint about an
+            // incomplete submission, and had the client looking for something he
+            // had never sent — he has just signed the RGPD. The email for this
+            // same event says "solicitamos o envio dos seguintes documentos"; the
+            // reminder is the one that may say "continuam em falta".
+            //
+            // "no seu processo de {X}" and NOT "do seu {X}": the type is the only
+            // value in this codebase that gets written inside a Portuguese
+            // sentence rather than as a standalone label, and the possessive did
+            // not agree with most of the list — "do seu Nova Aquisição", "do seu
+            // Transferência". Naming the process instead of the product agrees
+            // with every value, the legacy free-text ones included ("processo de
+            // Transferência BBVA").
+            //
+            // The trailing "Obrigado." mirrors the approved template and is not
+            // decoration: Meta refuses a template whose body ends in a variable,
+            // so every one of ours that ends in a link carries a closing word.
+            // The snapshot is the ledger's record of what the client was actually
+            // sent, so it has to match.
+            "Olá {$firstHolder->name}, para avançarmos com a análise do seu processo de "
+                . WhatsAppService::processLabel($financingLabel, $proposal)
+                . " no Grupo L&F, precisamos dos seus documentos. Envie aqui: {$uploadUrl} Obrigado.",
+        );
 
         // Audit the RGPD-complete milestone in ProposalStatusHistory. We
         // deliberately don't write "RGPD Submetido" to the stage column (it
@@ -256,9 +312,53 @@ class FundingDocumentRequestService
     }
 
     /**
+     * Stages from which the client's bank choice moves the process forward
+     * (mirrors BankChoiceController::ADVANCE_FROM).
+     */
+    private const BANK_CHOICE_ADVANCE_FROM = ['Simulação banco', 'Simulação de Bancos Enviada'];
+
+    /**
+     * The stage approve() leaves the process in. Shared with the detail page so
+     * the confirmation dialog names the stage the service will actually set.
+     *
+     * - No stored stage: "Documentos Aprovados", as always.
+     * - Stored stage and the process still in the docs phase: the stored stage
+     *   comes back (LF-1097).
+     * - Stored stage but the process was moved by hand out of the docs phase
+     *   after the invalidation: that decision is the more recent one, so the
+     *   current stage is kept.
+     * - The stored stage is a simulation stage and the client picked a bank
+     *   while the cycle was reopened: the public page records the choice but
+     *   only advances from the simulation stages, so restoring one of them
+     *   would park the process there — land on "Banco Selecionado", the stage
+     *   the choice would have produced.
+     */
+    public static function stageAfterApproval(Proposal $proposal): string
+    {
+        $memo = $proposal->docs_stage_before_invalidation;
+        if ($memo === null) {
+            return 'Documentos Aprovados';
+        }
+        if (!in_array($proposal->stage, Proposal::DOCS_WINDOW_STAGES, true)) {
+            return $proposal->stage;
+        }
+        if (in_array($memo, self::BANK_CHOICE_ADVANCE_FROM, true) && !empty($proposal->selected_bank_name)) {
+            return 'Banco Selecionado';
+        }
+
+        return $memo;
+    }
+
+    /**
      * Staff approved the submitted documentation. Closes the validation cycle:
      * stage moves to "Documentos Aprovados", a positive notification fires to
      * the client. Clears any previous rejection state.
+     *
+     * LF-1097 — when the cycle had been reopened by a post-approval
+     * invalidation, the process does NOT land on "Documentos Aprovados": it
+     * goes back to where the invalidation took it from (e.g. "Crédito
+     * Aprovado"). Sending it to "Documentos Aprovados" would silently undo the
+     * bank simulation / approval the process had already earned.
      */
     public static function approve(Proposal $proposal, ?\App\Models\User $approver = null): bool
     {
@@ -269,18 +369,36 @@ class FundingDocumentRequestService
             return true; // already approved (idempotent)
         }
 
-        DB::transaction(function () use ($proposal) {
+        $memo = $proposal->docs_stage_before_invalidation;
+        $inDocsWindow = in_array($proposal->stage, Proposal::DOCS_WINDOW_STAGES, true);
+        $restores = $memo !== null && $inDocsWindow;
+        $keepsManualStage = $memo !== null && !$inDocsWindow;
+        $targetStage = self::stageAfterApproval($proposal);
+
+        DB::transaction(function () use ($proposal, $targetStage) {
             $proposal->docs_approved_at = now();
-            $proposal->stage = 'Documentos Aprovados';
+            $proposal->stage = $targetStage;
+            $proposal->docs_stage_before_invalidation = null;
             $proposal->save();
         });
+
+        $description = 'Documentação aprovada pela equipa de crédito.';
+        if ($restores) {
+            $description .= ' Etapa reposta em «' . $targetStage . '» ('
+                . ($targetStage !== $memo
+                    ? 'o cliente escolheu o banco enquanto a documentação estava reaberta'
+                    : 'era onde o processo estava antes da invalidação do documento')
+                . ').';
+        } elseif ($keepsManualStage) {
+            $description .= ' Etapa mantida em «' . $targetStage . '» (alterada manualmente depois da invalidação do documento).';
+        }
 
         try {
             \App\Models\ProposalStatusHistory::create([
                 'proposal_id'        => $proposal->id,
                 'proposal_status_id' => $proposal->proposal_status_id,
                 'user_id'            => $approver?->id ?? $proposal->creator_id,
-                'description'        => 'Documentação aprovada pela equipa de crédito.',
+                'description'        => $description,
             ]);
         } catch (\Throwable $e) {
             Log::warning('Failed to write docs approval history', [
@@ -295,6 +413,7 @@ class FundingDocumentRequestService
             $details = $proposal->proposalDetails;
             $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()
                 ?? $details?->accountHolders()->first();
+            self::recordInvalidClientAddress($proposal, 'funding_documents_approved', $firstHolder);
             if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
                 EmailNotificationService::send(
                     'funding_documents_approved',
@@ -317,6 +436,29 @@ class FundingDocumentRequestService
             ]);
         }
 
+        // Same news on WhatsApp (LF-152). No link: there is nothing for the
+        // client to do here, it is the positive close of the validation loop.
+        //
+        // loadProposalDetails() again rather than reusing the try block's
+        // locals: if that block threw before loading them, reading the relation
+        // here would be a lazy load, and preventLazyLoading is on outside
+        // production.
+        $proposal->loadProposalDetails();
+        $details = $proposal->proposalDetails;
+        $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()
+            ?? $details?->accountHolders()->first();
+        $financingLabel = FinancingType::labelOrGeneric($details?->financing_type);
+
+        WhatsAppService::sendToHolder(
+            $firstHolder,
+            $proposal,
+            'funding_documents_approved',
+            [$firstHolder?->name, WhatsAppService::processLabel($financingLabel, $proposal)],
+            "Olá {$firstHolder?->name}, a documentação do seu processo de "
+                . WhatsAppService::processLabel($financingLabel, $proposal)
+                . " foi validada pela equipa do Grupo L&F. Vamos avançar com a análise e damos notícias em breve.",
+        );
+
         return true;
     }
 
@@ -325,9 +467,17 @@ class FundingDocumentRequestService
      * forwarded to the client by email, the upload page becomes editable
      * again, and the proposal rolls back to "Documentos requisitados" so the
      * client can fix the flagged items and re-submit.
+     *
+     * $clientNotified comes back false when no "documentação devolvida" email
+     * actually reached the client (no holder on file, or an address that isn't
+     * a valid email — the column is NOT NULL, so junk values are real). The
+     * caller's confirmation message must not promise a notification that never
+     * left.
      */
-    public static function reject(Proposal $proposal, \App\Models\User $rejecter, string $note): bool
+    public static function reject(Proposal $proposal, \App\Models\User $rejecter, string $note, ?bool &$clientNotified = null): bool
     {
+        $clientNotified = false;
+
         if (!$proposal->docs_submitted_at) {
             return false; // nothing to reject
         }
@@ -362,9 +512,60 @@ class FundingDocumentRequestService
             ]);
         }
 
-        self::notifyRejection($proposal, $note);
+        $clientNotified = self::notifyRejection($proposal, $note);
 
         return true;
+    }
+
+    /**
+     * A GC invalida um documento JÁ VALIDADO depois de a documentação ter sido
+     * aprovada (LF-1097 — aconteceu na prática em "Simulação de Bancos
+     * Enviada"). Reutiliza a semântica de reject(): limpa docs_approved_at (o
+     * carimbo que tranca os uploads do cliente), reabre a janela de 30 dias,
+     * devolve o processo a "Documentos requisitados" e envia o MESMO email
+     * agregado de devolução ao cliente. As etapas de docs são AUTO_MANAGED —
+     * este é o caminho sancionado interno, não uma transição manual.
+     *
+     * O chamador marca o documento como rejeitado (review_status/review_note)
+     * ANTES de chamar isto, para que a nota agregada e o painel contem a mesma
+     * história.
+     *
+     * A ETAPA DESCARTADA fica guardada em docs_stage_before_invalidation
+     * quando o processo já tinha saído da fase documental (ex.: "Crédito
+     * Aprovado"). Sem isso o rollback tinha duas consequências graves: o
+     * processo voltava à pista do cancelamento automático — docs:check-expired
+     * cancelava ao dia 31 um crédito que o banco já tinha aprovado — e a
+     * posição no funil desaparecia sem rasto. Com a coluna, o processo sai da
+     * pista (Proposal::docsWindowExpires) e approve() repõe a etapa.
+     *
+     * $clientNotified diz se o email de devolução chegou mesmo a sair.
+     */
+    public static function invalidateApproved(Proposal $proposal, \App\Models\User $rejecter, string $note, ?bool &$clientNotified = null): bool
+    {
+        $clientNotified = false;
+
+        if (!$proposal->docs_approved_at) {
+            return false; // nothing approved — the normal reject() path applies
+        }
+        if (!$proposal->docs_submitted_at) {
+            return false; // no submission on file — nothing to send back
+        }
+
+        // Reabrir o ciclo: sem docs_approved_at, reject() volta a aceitar o
+        // processo e o DocumentUploadController volta a aceitar uploads do
+        // cliente (o gate é exatamente este timestamp).
+        //
+        // Uma invalidação a partir de "Documentos Aprovados" não guarda nada:
+        // é para lá que approve() devolve o processo de qualquer forma, e o
+        // processo continua legitimamente na fase documental (o cancelamento
+        // automático aplica-se-lhe como a qualquer outro).
+        $proposal->docs_approved_at = null;
+        if ($proposal->stage !== 'Documentos Aprovados') {
+            $proposal->docs_stage_before_invalidation = $proposal->stage;
+        }
+        $proposal->save();
+
+        return self::reject($proposal, $rejecter, $note, $clientNotified);
     }
 
     /**
@@ -392,6 +593,8 @@ class FundingDocumentRequestService
 
         $sentToClient = false;
 
+        self::recordInvalidClientAddress($proposal, 'funding_documents_rejected', $firstHolder);
+
         try {
             if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
                 EmailNotificationService::send(
@@ -412,6 +615,23 @@ class FundingDocumentRequestService
             ]);
         }
 
+        // Same devolution on WhatsApp (LF-152). The explanatory note is
+        // deliberately NOT a template variable: it is one line per justification
+        // and Meta rejects parameters containing newlines. The link carries it —
+        // the public upload page renders the note at the top.
+        $financingLabel = FinancingType::labelOrGeneric($details?->financing_type);
+        $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+
+        WhatsAppService::sendToHolder(
+            $firstHolder,
+            $proposal,
+            'funding_documents_rejected',
+            [$firstHolder?->name, WhatsAppService::processLabel($financingLabel, $proposal), $uploadUrl],
+            "Olá {$firstHolder?->name}, a documentação do seu processo de "
+                . WhatsAppService::processLabel($financingLabel, $proposal)
+                . " foi devolvida e precisa de correções. Veja o que corrigir e reenvie aqui: {$uploadUrl} Obrigado.",
+        );
+
         // Internal copy for the consultor. Recipient resolved via creator_id
         // by EmailNotificationService — admin can disable this in the settings.
         try {
@@ -430,6 +650,100 @@ class FundingDocumentRequestService
         }
 
         return $sentToClient;
+    }
+
+    /**
+     * A document the credit team had ALREADY validated was deleted (LF-100101).
+     * Deleting a validated document silently reopened its slot to "Não submetido"
+     * and the client only found out — if ever — from the next generic reminder.
+     * Now he is told, by name, that a document he had submitted was removed and
+     * has to be sent again.
+     *
+     * Rides the existing return-to-client email channel (same service, same
+     * gate) — no new delivery channel, just a dedicated, admin-toggleable
+     * notification type. Best-effort: never throws, so a deletion is never
+     * blocked by a mail failure.
+     */
+    public static function notifyValidatedDocumentRemoved(Proposal $proposal, string $documentLabel): bool
+    {
+        // A closed process (Cancelado / Descontinuado / Escriturado / Recusado
+        // RGPD) is not waiting on the client — emailing him "reenvie este
+        // documento" with a live upload link would be wrong. ('Recusado RGPD' is
+        // already blocked upstream by canEditProposal; the others are not.)
+        if (in_array($proposal->stage, Proposal::COMPLETED_STAGES, true)) {
+            return false;
+        }
+
+        // Documentação já APROVADA: a página pública recusa carregar, apagar e
+        // submeter ("A documentação já foi aprovada. Não é possível alterar."),
+        // por isso um email «Reenviar documento» mandava o cliente para um beco
+        // sem saída. A eliminação fica sem aviso ao cliente de propósito: o
+        // caminho para lhe pedir um ficheiro novo depois da aprovação é
+        // «Invalidar» (invalidateApproved(), LF-1097), que reabre o pedido e
+        // o avisa com o motivo. Antes da aprovação a página aceita reenvios e
+        // o aviso segue.
+        if ($proposal->docs_approved_at !== null) {
+            return false;
+        }
+
+        $proposal->loadProposalDetails();
+        $details = $proposal->proposalDetails;
+        $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()
+            ?? $details?->accountHolders()->first();
+
+        self::recordInvalidClientAddress($proposal, 'funding_document_removed_client', $firstHolder);
+        if (!$firstHolder || !filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+            return false;
+        }
+
+        try {
+            return EmailNotificationService::send(
+                'funding_document_removed_client',
+                [
+                    'client_name'     => $firstHolder->name,
+                    'proposal_id'     => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'financing_type'  => $details?->financing_type,
+                    'document_label'  => $documentLabel,
+                    // The client re-submits through the same upload page the docs
+                    // request used, when it is still open.
+                    'upload_url'      => $proposal->docs_request_token
+                        ? route('public.docs.show', ['token' => $proposal->docs_request_token])
+                        : null,
+                    'rgpd_withdraw_url' => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
+                ],
+                $proposal,
+                $firstHolder->email
+            );
+        } catch (\Throwable $e) {
+            Log::warning('Failed to send funding_document_removed_client notification', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+            return false;
+        }
+    }
+
+    /**
+     * LF-1133: a client email that is skipped because the 1st holder's address
+     * does not validate is a delivery failure the GC has to see in the process
+     * — the same trace a transport failure leaves. Called right before the
+     * `filter_var` guards above, which stay in place so the send itself is
+     * unchanged. No-op when the address is fine (or there is no holder).
+     */
+    private static function recordInvalidClientAddress(Proposal $proposal, string $typeKey, $holder): void
+    {
+        if (!$holder || filter_var($holder->email, FILTER_VALIDATE_EMAIL)) {
+            return;
+        }
+
+        \App\Models\ProposalEmailLog::recordClientFailure(
+            $proposal,
+            $typeKey,
+            $holder->email,
+            $holder->name,
+            \App\Models\ProposalEmailLog::invalidAddressReason($holder->email)
+        );
     }
 
     private static function generateUniqueToken(): string

@@ -1,5 +1,6 @@
 <?php
 
+use App\Support\EnvDefault;
 use Illuminate\Support\Str;
 
 return [
@@ -15,7 +16,7 @@ return [
     |
     */
 
-    'default' => env('CACHE_STORE', 'database'),
+    'default' => EnvDefault::get('CACHE_STORE', 'database'),
 
     /*
     |--------------------------------------------------------------------------
@@ -103,6 +104,8 @@ return [
     |
     */
 
+    // LF-100120 — env() de propósito: aqui vazio é melhor do que o default.
+    // Razão em EMPTY_IS_NOT_UNSET, tests/Unit/ComposeEnvDefaultsTest.php.
     'prefix' => env('CACHE_PREFIX', Str::slug(env('APP_NAME', 'laravel'), '_').'_cache_'),
 
 ];

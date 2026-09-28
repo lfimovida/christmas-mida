@@ -1,5 +1,7 @@
 <?php
 
+use App\Support\EnvDefault;
+
 return [
 
     /*
@@ -14,6 +16,8 @@ return [
     |
     */
 
+    // LF-100120 — env() de propósito: aqui vazio é melhor do que o default.
+    // Razão em EMPTY_IS_NOT_UNSET, tests/Unit/ComposeEnvDefaultsTest.php.
     'default' => env('MAIL_MAILER', 'log'),
 
     /*
@@ -40,9 +44,9 @@ return [
         'smtp' => [
             'transport' => 'smtp',
             'url' => env('MAIL_URL'),
-            'host' => env('MAIL_HOST', '127.0.0.1'),
-            'port' => env('MAIL_PORT', 2525),
-            'encryption' => env('MAIL_ENCRYPTION', 'tls'),
+            'host' => EnvDefault::get('MAIL_HOST', '127.0.0.1'),
+            'port' => EnvDefault::get('MAIL_PORT', 2525),
+            'encryption' => EnvDefault::get('MAIL_ENCRYPTION', 'tls'),
             'username' => env('MAIL_USERNAME'),
             'password' => env('MAIL_PASSWORD'),
             'timeout' => null,
@@ -109,6 +113,8 @@ return [
     */
 
     'from' => [
+        // LF-100120 — env() de propósito: aqui vazio é melhor do que o default.
+        // Razão em EMPTY_IS_NOT_UNSET, tests/Unit/ComposeEnvDefaultsTest.php.
         'address' => env('MAIL_FROM_ADDRESS', 'hello@example.com'),
         'name' => env('MAIL_FROM_NAME', 'Example'),
     ],
@@ -169,8 +175,8 @@ return [
     */
 
     'credit_from' => [
-        'address' => env('MAIL_CREDIT_FROM_ADDRESS') ?: 'financiamento@lfimovida.pt',
-        'name' => env('MAIL_CREDIT_FROM_NAME') ?: 'L&F Financiamentos',
+        'address' => EnvDefault::get('MAIL_CREDIT_FROM_ADDRESS', 'financiamento@lfimovida.pt'),
+        'name' => EnvDefault::get('MAIL_CREDIT_FROM_NAME', 'L&F Financiamentos'),
     ],
 
     /*
@@ -195,7 +201,7 @@ return [
 
     'override' => [
         'recipient' => env('MAIL_OVERRIDE_RECIPIENT'),
-        'subject_prefix' => env('MAIL_OVERRIDE_SUBJECT_PREFIX', '[TESTE] '),
+        'subject_prefix' => EnvDefault::get('MAIL_OVERRIDE_SUBJECT_PREFIX', '[TESTE] '),
     ],
 
 ];

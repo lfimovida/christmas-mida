@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\CreditSimulatorSetting;
 use App\Models\CreditSimulatorSettingAudit;
+use App\Support\BankNameMatcher;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -40,6 +41,8 @@ class CreditSimulatorSettings
         'show_total_cost_public',
         // Interruptor geral da superfície PÚBLICA do simulador.
         'simulador_publico_ativo',
+        // LF-100232 — composição da linha DPA por banco (Mapa de Simulações).
+        'dpa_composicao',
     ];
 
     /** Os valores de fábrica (config/credit_simulator.php). */
@@ -178,6 +181,10 @@ class CreditSimulatorSettings
                 : (bool) $values['simulador_publico_ativo'];
         }
 
+        if (array_key_exists('dpa_composicao', $values)) {
+            $values['dpa_composicao'] = self::normalisedDpaComposition($values['dpa_composicao']);
+        }
+
         if (array_key_exists('taeg_exemplo_representativo', $values)) {
             $values['taeg_exemplo_representativo'] = (string) ($values['taeg_exemplo_representativo'] ?? '');
         }
@@ -308,6 +315,58 @@ class CreditSimulatorSettings
         ksort($stored);
 
         return hash('sha256', json_encode($stored));
+    }
+
+    /**
+     * LF-100232 — rows of {bank, parts[]}: trimmed, empty parts and banks with
+     * no parts dropped, one row per canonical bank (the first one wins). The
+     * row keeps the bank as typed; matching is canonical (BankNameMatcher).
+     *
+     * @return list<array{bank: string, parts: list<string>}>
+     */
+    private static function normalisedDpaComposition(mixed $rows): array
+    {
+        if (! is_array($rows)) {
+            return [];
+        }
+
+        $out = [];
+        $seen = [];
+        foreach ($rows as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            $bank = trim((string) ($row['bank'] ?? ''));
+            $parts = array_values(array_filter(
+                array_map(fn ($part) => trim((string) $part), is_array($row['parts'] ?? null) ? $row['parts'] : []),
+                fn (string $part) => $part !== ''
+            ));
+            $code = BankNameMatcher::canonical($bank);
+            if ($code === '' || $parts === [] || isset($seen[$code])) {
+                continue;
+            }
+            $seen[$code] = true;
+            $out[] = ['bank' => $bank, 'parts' => $parts];
+        }
+
+        return $out;
+    }
+
+    /**
+     * LF-100232 — the DPA parts per canonical bank code ("NOVOBANCO" => [...]),
+     * for the map editor. A bank that is not here keeps
+     * the generic DPA row.
+     *
+     * @return array<string, list<string>>
+     */
+    public static function dpaCompositionsByBank(): array
+    {
+        $byBank = [];
+        foreach (self::all()['dpa_composicao'] ?? [] as $row) {
+            $byBank[BankNameMatcher::canonical($row['bank'])] = $row['parts'];
+        }
+
+        return $byBank;
     }
 
     /** Puxa os valores efetivos para dentro da config do pedido. */
@@ -443,6 +502,10 @@ class CreditSimulatorSettings
      * calculada sem prémio nenhum, porque a cotação daquele cenário tinha
      * falhado.
      *
+     * `$acquisitionTaxesIncluded` faz o mesmo para o IMT + Selo da aquisição,
+     * que numa transferência ou medida 100% vêm a zero do breakdown e não
+     * entram na TAEG (LF-100235).
+     *
      * `$charges` deixa quem já tem os valores em vigor passá-los explicitamente;
      * sem ele mantém-se a leitura da config, que é o que o motor
      * (CreditSimulatorService) faz — nesse caminho `apply()` correu de certeza,
@@ -450,8 +513,11 @@ class CreditSimulatorSettings
      *
      * @param  array<string, mixed>|null  $charges
      */
-    public static function taegChargeLabels(?bool $lifeIncluded = null, ?array $charges = null): array
-    {
+    public static function taegChargeLabels(
+        ?bool $lifeIncluded = null,
+        ?bool $acquisitionTaxesIncluded = null,
+        ?array $charges = null
+    ): array {
         $charges ??= (array) config('credit_simulator.taeg_charges', []);
         $labels = [
             'seguro_vida' => 'seguro de vida',
@@ -466,6 +532,14 @@ class CreditSimulatorSettings
             $on = (bool) ($charges[$key] ?? false);
             if ($key === 'seguro_vida' && $lifeIncluded !== null) {
                 $on = $on && $lifeIncluded;
+            }
+            // LF-100235 — numa transferência ou medida 100% não há compra a
+            // tributar: o IMT e o Selo da aquisição vêm a ZERO do breakdown e
+            // não entram na TAEG, mas a frase anunciava-os na mesma. Mesmo
+            // remédio do M-A (seguro de vida): a lista descreve o que ENTROU no
+            // cálculo DESTE cenário, não o que está ligado na configuração.
+            if ($key === 'impostos_aquisicao' && $acquisitionTaxesIncluded !== null) {
+                $on = $on && $acquisitionTaxesIncluded;
             }
             if ($on) {
                 $included[] = $label;

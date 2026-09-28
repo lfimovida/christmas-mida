@@ -7,11 +7,11 @@ import DocumentsManagementCard from "../ResponsibilityCards/DocumentsManagement"
 import SimulateCard from "../ResponsibilityCards/Simulate";
 import EmitProposalsCard from "../ResponsibilityCards/EmitProposals";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
+import RealEstateProcessesCard from "../ResponsibilityCards/RealEstateProcesses";
 import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 import ModulesCard from "../ResponsibilityCards/Modules";
 import { hasDocumentsManagementAccess } from "@/Utils/permissions";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
-import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
 
 export default function AdministrativeCoordinatorResponsibilities({ user }) {
     const getAdministrationDashboardTile = () => (
@@ -31,6 +31,7 @@ export default function AdministrativeCoordinatorResponsibilities({ user }) {
             <EmitProposalsCard invertColors />
             <ReviewProposalsCard invertColors />
             <ProcessManagementCard invertColors />
+            <RealEstateProcessesCard invertColors />
             <StaffRegistrationsCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
@@ -38,7 +39,6 @@ export default function AdministrativeCoordinatorResponsibilities({ user }) {
             <NationalRankingCard invertColors />
             <AcademyCandidatesCard onClick={route("academy.candidates.index")} invertColors />
             <ModulesCard onClick={route("academy.modules.index")} invertColors />
-            <CreditSimulatorCard invertColors />
         </div>
     );
 }
