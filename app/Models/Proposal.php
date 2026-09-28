@@ -726,6 +726,34 @@ class Proposal extends Model
     }
 
     /**
+     * O consentimento foi RETIRADO (ou recusado) neste processo.
+     *
+     * Distinto de `rgpdFullyAccepted()`: esse é false enquanto um titular ainda
+     * não assinou — estado normal, em que a página pública dos documentos ainda
+     * tem de abrir para explicar o que falta. Aqui a pergunta é outra: o titular
+     * já esteve dentro e saiu, o processo foi expurgado e o estado é terminal.
+     * Nada que venha do link público pode voltar a entrar (LF-100200): o
+     * `withdraw()` responde `already_withdrawn` a uma segunda passagem, por isso
+     * um ficheiro que entrasse agora não teria expurgo nenhum à frente.
+     */
+    public function rgpdWithdrawn(): bool
+    {
+        if ($this->stage === 'Recusado RGPD') {
+            return true;
+        }
+
+        // Retirada = assinou e depois saiu. Uma recusa SEM assinatura de um
+        // titular acrescentado a meio (LF-100084) também tem `rejected_at`, mas
+        // o processo continua vivo de propósito (RgpdConsentController::reject)
+        // e os links públicos do 1.º titular têm de continuar a abrir.
+        return $this->proposalRgpdConsents()
+            ->whereNull('superseded_at')
+            ->whereNotNull('signed_at')
+            ->whereNotNull('rejected_at')
+            ->exists();
+    }
+
+    /**
      * Whether RGPD is CURRENTLY fully accepted for this proposal: there is at
      * least one active (non-superseded) consent, every active consent is signed,
      * and none is rejected/withdrawn. Mirrors the "pendingCount === 0" check in

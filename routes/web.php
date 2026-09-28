@@ -379,7 +379,7 @@ Route::middleware('auth')->group(function () {
                 ->intersect($topRoles)
                 ->isNotEmpty();
 
-            if (! $isTopUser && ! filter_var(env('DASHBOARDS_AVAILABLE', true), FILTER_VALIDATE_BOOLEAN)) {
+            if (! $isTopUser && ! config('lf.dashboards_available')) {
                 return redirect()->route('coming-soon', ['feature' => 'Dashboard']);
             }
             return $next($request);
