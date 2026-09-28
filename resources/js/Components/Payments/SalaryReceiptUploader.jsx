@@ -255,7 +255,7 @@ export default function SalaryReceiptUploader({
                     {...getRootProps()}
                     className={`
                         border-2 border-dashed rounded-lg p-4 cursor-pointer transition-colors
-                        ${isDragActive ? 'border-accent bg-accent/10' : 'border-gray-300 hover:border-accent hover:bg-gray-50'}
+                        ${isDragActive ? 'border-accent bg-accent/10' : 'border-neutral-200 hover:border-accent hover:bg-neutral-50'}
                         ${isUploading ? 'opacity-50 cursor-not-allowed' : ''}
                     `}
                 >
@@ -265,12 +265,12 @@ export default function SalaryReceiptUploader({
                             size={32}
                             className={isDragActive ? 'text-accent-ink' : 'text-neutral-600'}
                         />
-                        <p className="text-sm text-center text-gray-600">
+                        <p className="text-sm text-center text-neutral-700">
                             {isDragActive
                                 ? 'Solte o ficheiro aqui'
                                 : 'Clique ou arraste o recibo aqui'}
                         </p>
-                        <p className="text-xs text-gray-500">
+                        <p className="text-xs text-neutral-600">
                             PDF, JPG ou PNG
                         </p>
                     </div>
@@ -297,7 +297,7 @@ export default function SalaryReceiptUploader({
                             required
                             autoFocus
                         />
-                        <p className="text-xs text-gray-500 mt-2">
+                        <p className="text-xs text-neutral-600 mt-2">
                             Este valor será usado para cálculo de custos
                         </p>
                     </div>

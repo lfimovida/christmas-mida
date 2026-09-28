@@ -39,7 +39,7 @@ export default function MonthlyProductionChart({
     };
 
     return (
-        <div className="bg-secondary rounded-3xl p-3 sm:p-4" data-dashboard-card={title}>
+        <div className="bg-secondary rounded-2xl p-3 sm:p-4" data-dashboard-card={title}>
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-3 sm:mb-5">
                 <div className="flex items-center gap-1.5 min-w-0">
                     <span className="text-base sm:text-lg md:text-xl font-black text-primary sm:truncate" title={title}>

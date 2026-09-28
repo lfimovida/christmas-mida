@@ -59,55 +59,55 @@ export default function OverdueReport({ auth, report, totals, filters }) {
                     <p className="text-sm text-red-700">Em Anula&ccedil;&atilde;o</p>
                     <p className="text-xl font-bold text-red-900">{formatCurrency(totals?.pending_cancellation_amount)}</p>
                 </div>
-                <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
-                    <p className="text-sm text-gray-700">Anulados</p>
-                    <p className="text-xl font-bold text-gray-900">{formatCurrency(totals?.cancelled_amount)}</p>
+                <div className="bg-neutral-50 rounded-lg p-4 border border-neutral-100">
+                    <p className="text-sm text-neutral-800">Anulados</p>
+                    <p className="text-xl font-bold text-neutral-900">{formatCurrency(totals?.cancelled_amount)}</p>
                 </div>
             </div>
 
             <div className="bg-white rounded-lg p-4 mb-6 shadow-sm">
-                <p className="text-sm text-gray-600 mb-1">Total Geral: <span className="font-bold text-lg">{formatCurrency(totals?.total_amount)}</span></p>
-                <p className="text-sm text-gray-500">{totals?.agents_affected || 0} agentes afetados</p>
+                <p className="text-sm text-neutral-700 mb-1">Total Geral: <span className="font-bold text-lg">{formatCurrency(totals?.total_amount)}</span></p>
+                <p className="text-sm text-neutral-600">{totals?.agents_affected || 0} agentes afetados</p>
             </div>
 
             {/* Filters */}
             <div className="bg-white rounded-lg p-4 mb-6 shadow-sm flex flex-wrap gap-4 items-end">
                 <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Data In&iacute;cio</label>
+                    <label className="block text-sm font-medium text-neutral-800 mb-1">Data In&iacute;cio</label>
                     <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)}
-                        className="rounded border-gray-300 text-sm" />
+                        className="rounded-full border-neutral-200 text-sm" />
                 </div>
                 <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Data Fim</label>
+                    <label className="block text-sm font-medium text-neutral-800 mb-1">Data Fim</label>
                     <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)}
-                        className="rounded border-gray-300 text-sm" />
+                        className="rounded-full border-neutral-200 text-sm" />
                 </div>
                 <div className="flex-1">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Pesquisar</label>
+                    <label className="block text-sm font-medium text-neutral-800 mb-1">Pesquisar</label>
                     <input type="text" value={search} onChange={(e) => setSearch(e.target.value)}
-                        placeholder="Nome, email ou c&oacute;digo..." className="rounded border-gray-300 text-sm w-full" />
+                        placeholder="Nome, email ou c&oacute;digo..." className="rounded-full border-neutral-200 text-sm w-full" />
                 </div>
             </div>
 
             {/* Table */}
             <div className="bg-white rounded-lg shadow-sm overflow-x-auto">
                 <table className="min-w-full text-sm">
-                    <thead className="bg-gray-50 border-b">
+                    <thead className="bg-neutral-50 border-b">
                         <tr>
-                            <th className="px-4 py-3 text-left font-medium text-gray-600">Agente</th>
+                            <th className="px-4 py-3 text-left font-medium text-neutral-700">Agente</th>
                             <th className="px-4 py-3 text-right font-medium text-yellow-700">Em Atraso</th>
                             <th className="px-4 py-3 text-right font-medium text-orange-700">Em Cobr.</th>
                             <th className="px-4 py-3 text-right font-medium text-red-700">Em Anul.</th>
-                            <th className="px-4 py-3 text-right font-medium text-gray-700">Anulados</th>
-                            <th className="px-4 py-3 text-right font-medium text-gray-900">Total</th>
+                            <th className="px-4 py-3 text-right font-medium text-neutral-800">Anulados</th>
+                            <th className="px-4 py-3 text-right font-medium text-neutral-900">Total</th>
                         </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-100">
+                    <tbody className="divide-y divide-neutral-50">
                         {filtered.map((r) => (
-                            <tr key={r.user_id} className="hover:bg-gray-50">
+                            <tr key={r.user_id} className="hover:bg-neutral-50">
                                 <td className="px-4 py-3">
                                     <div className="font-medium">{r.user_name}</div>
-                                    <div className="text-xs text-gray-500">{r.agent_code} &middot; {r.user_email}</div>
+                                    <div className="text-xs text-neutral-600">{r.agent_code} &middot; {r.user_email}</div>
                                 </td>
                                 <td className="px-4 py-3 text-right text-yellow-700">
                                     {r.overdue_count > 0 ? `${formatCurrency(r.overdue_amount)} (${r.overdue_count})` : "-"}
@@ -118,7 +118,7 @@ export default function OverdueReport({ auth, report, totals, filters }) {
                                 <td className="px-4 py-3 text-right text-red-700">
                                     {r.pending_cancellation_count > 0 ? `${formatCurrency(r.pending_cancellation_amount)} (${r.pending_cancellation_count})` : "-"}
                                 </td>
-                                <td className="px-4 py-3 text-right text-gray-700">
+                                <td className="px-4 py-3 text-right text-neutral-800">
                                     {r.cancelled_count > 0 ? `${formatCurrency(r.cancelled_amount)} (${r.cancelled_count})` : "-"}
                                 </td>
                                 <td className="px-4 py-3 text-right font-bold">{formatCurrency(r.total_amount)}</td>
@@ -126,7 +126,7 @@ export default function OverdueReport({ auth, report, totals, filters }) {
                         ))}
                         {filtered.length === 0 && (
                             <tr>
-                                <td colSpan="6" className="px-4 py-8 text-center text-gray-500">
+                                <td colSpan="6" className="px-4 py-8 text-center text-neutral-600">
                                     Nenhum pagamento em atraso encontrado
                                 </td>
                             </tr>

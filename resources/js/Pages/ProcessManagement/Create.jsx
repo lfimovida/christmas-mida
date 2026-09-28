@@ -58,7 +58,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
             bgColor="bg-secondary"
             user={auth.user}
             header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                     Criar Novo Processo de Crédito
                 </h2>
             }
@@ -80,7 +80,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                 </section>
 
                 {/* Form Section */}
-                <section className="bg-white rounded-2xl p-6 sm:p-8 shadow-below max-w-4xl mx-auto">
+                <section className="bg-white rounded-2xl p-6 sm:p-8 shadow-sm max-w-4xl mx-auto">
                     <form onSubmit={submit} className="space-y-6">
                         {(errors.error || errors.general) && (
                             <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-800" role="alert">
@@ -95,16 +95,16 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                         {canCreateProcesso && users.length > 0 && (
                             <div>
                                 <h3 className="text-primary font-bold text-lg mb-4">Associar Agente</h3>
-                                <p className="text-sm text-gray-600 mb-4">
+                                <p className="text-sm text-neutral-700 mb-4">
                                     Opcionalmente, pode associar este processo a um agente. Se não selecionar nenhum agente, o processo será associado a si.
                                 </p>
                                 <div className="space-y-4">
                                     {/* Search Input */}
                                     <div>
-                                        <div className="flex items-center rounded-full bg-white px-4 py-2 border border-gray-300 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
+                                        <div className="flex items-center rounded-full bg-white px-4 py-2 border border-neutral-200 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
                                             <input
                                                 type="text"
-                                                className="flex-1 bg-transparent border-none outline-none text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-0"
+                                                className="flex-1 bg-transparent border-none outline-none text-neutral-900 placeholder-neutral-600 focus:outline-none focus:ring-0"
                                                 placeholder="Pesquisar por nome ou email..."
                                                 value={searchQuery}
                                                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -114,11 +114,11 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                     </div>
 
                                     {/* Users List */}
-                                    <div className="max-h-64 overflow-y-auto border border-gray-200 rounded-lg p-4">
+                                    <div className="max-h-64 overflow-y-auto border border-neutral-100 rounded-lg p-4">
                                         {users.length > 0 ? (
                                             <>
                                                 <div className="mb-2">
-                                                    <label className="flex items-center cursor-pointer hover:bg-gray-50 p-2 rounded">
+                                                    <label className="flex items-center cursor-pointer hover:bg-neutral-50 p-2 rounded-lg">
                                                         <input
                                                             type="radio"
                                                             name="creator_id"
@@ -127,7 +127,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                                             onChange={() => setData('creator_id', null)}
                                                             className="mr-3"
                                                         />
-                                                        <span className="text-sm font-medium text-gray-700">
+                                                        <span className="text-sm font-medium text-neutral-800">
                                                             Sem agente associado (criar em meu nome)
                                                         </span>
                                                     </label>
@@ -135,7 +135,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                                 {filteredUsers.length > 0 ? (
                                                     filteredUsers.map((user) => (
                                                         <div key={user.id} className="mb-2">
-                                                            <label className="flex items-center cursor-pointer hover:bg-gray-50 p-2 rounded">
+                                                            <label className="flex items-center cursor-pointer hover:bg-neutral-50 p-2 rounded-lg">
                                                                 <input
                                                                     type="radio"
                                                                     name="creator_id"
@@ -145,11 +145,11 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                                                     className="mr-3"
                                                                 />
                                                                 <div>
-                                                                    <span className="text-sm font-medium text-gray-700">
+                                                                    <span className="text-sm font-medium text-neutral-800">
                                                                         {user.name}
                                                                     </span>
                                                                     {user.email && (
-                                                                        <span className="text-xs text-gray-500 ml-2">
+                                                                        <span className="text-xs text-neutral-600 ml-2">
                                                                             ({user.email})
                                                                         </span>
                                                                     )}
@@ -158,13 +158,13 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                                         </div>
                                                     ))
                                                 ) : searchQuery.trim() ? (
-                                                    <p className="text-gray-500 text-sm text-center py-4">
+                                                    <p className="text-neutral-600 text-sm text-center py-4">
                                                         Nenhum utilizador encontrado com "{searchQuery}".
                                                     </p>
                                                 ) : null}
                                             </>
                                         ) : (
-                                            <p className="text-gray-500 text-sm text-center py-4">
+                                            <p className="text-neutral-600 text-sm text-center py-4">
                                                 Não há agentes disponíveis no sistema.
                                             </p>
                                         )}
@@ -179,7 +179,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                             <h3 className="text-primary font-bold text-lg mb-4">Informações do Cliente</h3>
                             <div className="space-y-4">
                                 <div>
-                                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                                    <label className="block text-sm font-bold text-neutral-800 mb-2">
                                         Nome do Cliente *
                                     </label>
                                     <TextInput
@@ -193,7 +193,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                 </div>
 
                                 <div>
-                                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                                    <label className="block text-sm font-bold text-neutral-800 mb-2">
                                         Data de Nascimento *
                                     </label>
                                     <DateInput
@@ -208,7 +208,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                 </div>
 
                                 <div>
-                                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                                    <label className="block text-sm font-bold text-neutral-800 mb-2">
                                         Email *
                                     </label>
                                     <TextInput
@@ -222,7 +222,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                 </div>
 
                                 <div>
-                                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                                    <label className="block text-sm font-bold text-neutral-800 mb-2">
                                         Telefone *
                                     </label>
                                     <TextInput
@@ -242,7 +242,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                             <h3 className="text-primary font-bold text-lg mb-4">Informações do Financiamento</h3>
                             <div className="space-y-4">
                                 <div>
-                                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                                    <label className="block text-sm font-bold text-neutral-800 mb-2">
                                         Capital Requisitado (€) *
                                     </label>
                                     <TextInput
@@ -258,13 +258,13 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                 </div>
 
                                 <div>
-                                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                                    <label className="block text-sm font-bold text-neutral-800 mb-2">
                                         Prioridade
                                     </label>
                                     <select
                                         value={data.priority}
                                         onChange={(e) => setData('priority', e.target.value)}
-                                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
+                                        className="w-full px-4 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
                                     >
                                         <option value="alta">Alta</option>
                                         <option value="media">Média</option>
@@ -274,13 +274,13 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                 </div>
 
                                 <div>
-                                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                                    <label className="block text-sm font-bold text-neutral-800 mb-2">
                                         Tipo de Financiamento
                                     </label>
                                     <select
                                         value={data.financing_type}
                                         onChange={(e) => setData('financing_type', e.target.value)}
-                                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary"
+                                        className="w-full px-4 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary"
                                     >
                                         <option value="">— Selecionar —</option>
                                         {FINANCING_TYPES.map((t) => (
@@ -291,7 +291,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                 </div>
 
                                 <div>
-                                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                                    <label className="block text-sm font-bold text-neutral-800 mb-2">
                                         Valor de Entrada (€)
                                     </label>
                                     <TextInput
@@ -316,7 +316,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                 </div>
 
                                 <div>
-                                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                                    <label className="block text-sm font-bold text-neutral-800 mb-2">
                                         Valor de Aquisição (€)
                                     </label>
                                     <TextInput
@@ -341,14 +341,14 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                 </div>
 
                                 <div>
-                                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                                    <label className="block text-sm font-bold text-neutral-800 mb-2">
                                         Notas sobre o processo
                                     </label>
                                     <textarea
                                         value={data.notes}
                                         onChange={(e) => setData('notes', e.target.value)}
                                         rows={4}
-                                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary resize-none"
+                                        className="w-full px-4 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary resize-none"
                                     />
                                     <InputError message={errors.notes} />
                                 </div>
@@ -376,9 +376,9 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                                 setData('second_holder_phone', '');
                                                 }
                                             }}
-                                            className="mr-2 w-4 h-4 text-primary border-gray-300 rounded focus:ring-primary"
+                                            className="mr-2 w-4 h-4 text-primary border-neutral-200 rounded-none focus:ring-primary"
                                         />
-                                        <span className="text-sm font-medium text-gray-700">
+                                        <span className="text-sm font-medium text-neutral-800">
                                             Tem 2º Titular
                                         </span>
                                     </label>
@@ -386,9 +386,9 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                 </div>
 
                                 {hasSecondHolder && (
-                                    <div className="space-y-4 pl-6 border-l-2 border-gray-200">
+                                    <div className="space-y-4 pl-6 border-l-2 border-neutral-100">
                                         <div>
-                                            <label className="block text-sm font-bold text-gray-700 mb-2">
+                                            <label className="block text-sm font-bold text-neutral-800 mb-2">
                                                 Nome do 2º Titular *
                                             </label>
                                             <TextInput
@@ -402,7 +402,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                         </div>
 
                                         <div>
-                                            <label className="block text-sm font-bold text-gray-700 mb-2">
+                                            <label className="block text-sm font-bold text-neutral-800 mb-2">
                                                 Data de Nascimento do 2º Titular *
                                             </label>
                                             <DateInput
@@ -417,7 +417,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                         </div>
 
                                         <div>
-                                            <label className="block text-sm font-bold text-gray-700 mb-2">
+                                            <label className="block text-sm font-bold text-neutral-800 mb-2">
                                                 Email do 2º Titular *
                                             </label>
                                             <TextInput
@@ -431,7 +431,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                         </div>
 
                                         <div>
-                                            <label className="block text-sm font-bold text-gray-700 mb-2">
+                                            <label className="block text-sm font-bold text-neutral-800 mb-2">
                                                 Telefone do 2º Titular *
                                             </label>
                                             <TextInput
@@ -453,7 +453,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                             <button
                                 type="button"
                                 onClick={() => router.visit(creditRoute('processes'))}
-                                className="flex-1 bg-gray-200 text-gray-700 px-6 py-2 rounded-lg text-sm font-medium hover:bg-gray-300 transition-colors"
+                                className="flex-1 bg-neutral-100 text-neutral-800 px-6 py-2 rounded-lg text-sm font-medium hover:bg-neutral-200 transition-colors"
                             >
                                 Cancelar
                             </button>

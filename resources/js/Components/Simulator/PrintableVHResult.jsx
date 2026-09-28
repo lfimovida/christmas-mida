@@ -118,14 +118,14 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
 
             <section className="mt-4 md:mt-8 w-full flex flex-col md:flex-row print:flex-row">
                 <div className="w-full md:w-1/2 p-2 md:pl-0 print:w-1/2">
-                    <div className="p-4 md:p-8 bg-white rounded-3xl text-gray-900 print:border print:border-gray-300">
-                        <p className="text-gray-900">
+                    <div className="p-4 md:p-8 bg-white rounded-2xl text-neutral-900 print:border print:border-neutral-200">
+                        <p className="text-neutral-900">
                             <b>Nome da 1.ª Pessoa</b>
                         </p>
-                        <p className="text-gray-700">
+                        <p className="text-neutral-800">
                             <small>{formData.nome1 || "Não fornecido"}</small>
                         </p>
-                        <p className="text-gray-700">
+                        <p className="text-neutral-800">
                             <small>
                                 {formData.dataNascimento1
                                     ? formatDate(formData.dataNascimento1)
@@ -135,13 +135,13 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
                         {Number(numPessoas) === 2 && (
                             <>
                                 <br />
-                                <p className="text-gray-900">
+                                <p className="text-neutral-900">
                                     <b>Nome da 2.ª Pessoa</b>
                                 </p>
-                                <p className="text-gray-700">
+                                <p className="text-neutral-800">
                                     <small>{formData.nome2 || "Não fornecido"}</small>
                                 </p>
-                                <p className="text-gray-700">
+                                <p className="text-neutral-800">
                                     <small>
                                         {formData.dataNascimento2
                                             ? formatDate(formData.dataNascimento2)
@@ -151,7 +151,7 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
                             </>
                         )}
                     </div>
-                    <div className="p-4 md:p-8 mt-4 md:mt-8 bg-white rounded-3xl text-primary print:border print:border-gray-300">
+                    <div className="p-4 md:p-8 mt-4 md:mt-8 bg-white rounded-2xl text-primary print:border print:border-neutral-200">
                         <p>
                             <b>Coberturas</b>
                         </p>
@@ -170,7 +170,7 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
                     {/* Só na impressão: no ecrã o bloco fica exatamente como
                         estava (2 cartões à esquerda; o `md:mt-44` do prémio
                         foi afinado para essa altura). */}
-                    <div className="hidden print:block p-4 md:p-8 mt-4 md:mt-8 bg-white rounded-3xl text-primary print:border print:border-gray-300">
+                    <div className="hidden print:block p-4 md:p-8 mt-4 md:mt-8 bg-white rounded-2xl text-primary print:border print:border-neutral-200">
                         <p>
                             <b>Capital em Dívida</b>
                         </p>
@@ -205,7 +205,7 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
                     </div>
                 </div>
                 <div className="w-full md:w-1/2 p-2 md:pr-0 print:w-1/2">
-                    <div className="p-4 md:p-8 bg-white rounded-3xl text-primary print:border print:border-gray-300">
+                    <div className="p-4 md:p-8 bg-white rounded-2xl text-primary print:border print:border-neutral-200">
                         <p>
                             <b>Data do Início do Contrato</b>
                         </p>
@@ -261,9 +261,9 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
             <section className="text-white p-4 mt-4 w-full">
                 {/* Desktop Table Header - Hidden on mobile, shown in print */}
                 <div className="hidden md:grid print:grid mb-4 grid-cols-3 text-center gap-1 font-bold print:text-primary">
-                    <div className="bg-accent text-accent-foreground p-3 print:border print:border-gray-300">Anos</div>
-                    <div className="bg-accent text-accent-foreground p-3 print:border print:border-gray-300">Capital</div>
-                    <div className="bg-accent text-accent-foreground p-3 print:border print:border-gray-300">Prémio Total Fracionado</div>
+                    <div className="bg-accent text-accent-foreground p-3 print:border print:border-neutral-200">Anos</div>
+                    <div className="bg-accent text-accent-foreground p-3 print:border print:border-neutral-200">Capital</div>
+                    <div className="bg-accent text-accent-foreground p-3 print:border print:border-neutral-200">Prémio Total Fracionado</div>
                 </div>
                 {rows.length > 0 ? (
                     rows.map((row, index) => (
@@ -286,9 +286,9 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
 
                             {/* Desktop Table Row */}
                             <div className="hidden md:grid print:grid mb-1 grid-cols-3 text-center gap-1 font-bold text-primary text-base">
-                                <div className="bg-white p-3 print:border print:border-gray-300">{row.ano}</div>
-                                <div className="bg-white p-3 print:border print:border-gray-300">{formatCurrency(row.capital)} €</div>
-                                <div className="bg-white p-3 print:border print:border-gray-300">{formatCurrency(row.fractioned)} €</div>
+                                <div className="bg-white p-3 print:border print:border-neutral-200">{row.ano}</div>
+                                <div className="bg-white p-3 print:border print:border-neutral-200">{formatCurrency(row.capital)} €</div>
+                                <div className="bg-white p-3 print:border print:border-neutral-200">{formatCurrency(row.fractioned)} €</div>
                             </div>
                         </div>
                     ))
@@ -363,7 +363,7 @@ const PrintableVHResult = React.forwardRef((props, ref) => {
             {/* Aviso legal — mesmo texto do rodapé do site (GuestFooter). Só
                 na impressão: é o rodapé do documento, no ecrã já lá está o
                 rodapé do site. */}
-            <section className="hidden print:block mt-6 px-2 md:px-4 text-xs text-gray-700 leading-relaxed">
+            <section className="hidden print:block mt-6 px-2 md:px-4 text-xs text-neutral-800 leading-relaxed">
                 <p>
                     Simulação emitida em {formatDate(new Date().toISOString())}. Os valores apresentados são
                     estimativas baseadas nos dados introduzidos e não constituem uma proposta de seguro vinculativa.

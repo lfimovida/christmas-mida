@@ -97,10 +97,10 @@ export default function PaymentsConsultant({ resultados = { groups: {} } }) {
                         <button
                             key={key}
                             onClick={() => setSelectedGroup(key)}
-                            className={`px-3 py-2 sm:px-4 sm:py-2 md:px-6 md:py-3 cursor-pointer font-bold text-sm sm:text-base md:text-lg rounded-2xl sm:rounded-3xl border-2 transition-all duration-300 ${
+                            className={`px-3 py-2 sm:px-4 sm:py-2 md:px-6 md:py-3 cursor-pointer font-bold text-sm sm:text-base md:text-lg rounded-2xl sm:rounded-full border-2 transition-all duration-300 ${
                                 selectedGroup === key
                                     ? 'text-accent-foreground bg-accent border-accent shadow-lg scale-105'
-                                    : 'text-primary bg-white border-gray-300 hover:border-accent hover:bg-accent/10 hover:scale-105'
+                                    : 'text-primary bg-white border-neutral-200 hover:border-accent hover:bg-accent/10 hover:scale-105'
                             }`}
                         >
                             {label}
@@ -131,12 +131,12 @@ export default function PaymentsConsultant({ resultados = { groups: {} } }) {
                                     />
                                 </div>
                                 <b className="text-sm sm:text-base block mb-1">{user.name || 'N/A'}</b>
-                                <span className="text-xs sm:text-sm text-gray-600">{user.role || 'N/A'}</span>
+                                <span className="text-xs sm:text-sm text-neutral-700">{user.role || 'N/A'}</span>
                             </div>
                         </div>
                     ))
                 ) : (
-                    <div className="col-span-1 sm:col-span-2 lg:col-span-3 text-center text-gray-500 py-8">
+                    <div className="col-span-1 sm:col-span-2 lg:col-span-3 text-center text-neutral-600 py-8">
                         {searchQuery ? 'Nenhum resultado encontrado' : 'Nenhum utilizador encontrado neste grupo'}
                     </div>
                 )}

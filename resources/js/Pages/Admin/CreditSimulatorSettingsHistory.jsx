@@ -38,8 +38,8 @@ function ChangeDetail({ audit }) {
     const keys = audit.changed_keys || [];
 
     return (
-        <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 space-y-4">
-            {keys.length === 0 && <p className="text-sm text-gray-500">Sem detalhe registado.</p>}
+        <div className="bg-neutral-50 border border-neutral-100 rounded-lg p-4 space-y-4">
+            {keys.length === 0 && <p className="text-sm text-neutral-600">Sem detalhe registado.</p>}
             {keys.map((key) => (
                 <div key={key}>
                     <p className="text-xs uppercase font-bold text-primary mb-1">{label(key)}</p>
@@ -78,7 +78,7 @@ export default function CreditSimulatorSettingsHistory({ auth, audits }) {
                                 <h2 className="text-2xl font-black text-primary">
                                     Histórico — Valores do Simulador de Crédito
                                 </h2>
-                                <p className="text-sm text-gray-600 mt-1">
+                                <p className="text-sm text-neutral-700 mt-1">
                                     Cada gravação dos valores regulatórios, com quem a fez e o que mudou. Serve para
                                     datar, atribuir e reverter uma tabela errada.
                                 </p>
@@ -94,7 +94,7 @@ export default function CreditSimulatorSettingsHistory({ auth, audits }) {
                         <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
                             <div className="overflow-x-auto">
                                 <table className="w-full text-sm">
-                                    <thead className="text-xs text-gray-500 uppercase bg-gray-50 border-b">
+                                    <thead className="text-xs text-neutral-600 uppercase bg-neutral-50 border-b">
                                         <tr>
                                             <th className="text-left px-4 py-3">Data</th>
                                             <th className="text-left px-4 py-3">Utilizador</th>
@@ -103,27 +103,27 @@ export default function CreditSimulatorSettingsHistory({ auth, audits }) {
                                             <th className="text-left px-4 py-3"></th>
                                         </tr>
                                     </thead>
-                                    <tbody className="divide-y divide-gray-100">
+                                    <tbody className="divide-y divide-neutral-50">
                                         {rows.length === 0 && (
                                             <tr>
-                                                <td colSpan={5} className="px-4 py-6 text-center text-gray-500">
+                                                <td colSpan={5} className="px-4 py-6 text-center text-neutral-600">
                                                     Nenhuma alteração registada.
                                                 </td>
                                             </tr>
                                         )}
                                         {rows.map((audit) => (
                                             <Fragment key={audit.id}>
-                                                <tr className="hover:bg-gray-50">
-                                                    <td className="px-4 py-3 whitespace-nowrap text-gray-600">
+                                                <tr className="hover:bg-neutral-50">
+                                                    <td className="px-4 py-3 whitespace-nowrap text-neutral-700">
                                                         {audit.created_at}
                                                     </td>
-                                                    <td className="px-4 py-3 font-medium text-gray-800">
+                                                    <td className="px-4 py-3 font-medium text-neutral-900">
                                                         {audit.user_name}
                                                     </td>
-                                                    <td className="px-4 py-3 text-gray-700">
+                                                    <td className="px-4 py-3 text-neutral-800">
                                                         {(audit.changed_keys || []).map(label).join(", ") || "—"}
                                                     </td>
-                                                    <td className="px-4 py-3 text-gray-500 italic">
+                                                    <td className="px-4 py-3 text-neutral-600 italic">
                                                         {audit.summary || "—"}
                                                     </td>
                                                     <td className="px-4 py-3 text-right">
@@ -158,8 +158,8 @@ export default function CreditSimulatorSettingsHistory({ auth, audits }) {
                                     <Link
                                         key={i}
                                         href={link.url || "#"}
-                                        className={`px-3 py-1.5 rounded text-sm ${
-                                            link.active ? "bg-primary text-white" : "bg-gray-100"
+                                        className={`px-3 py-1.5 rounded-full text-sm ${
+                                            link.active ? "bg-primary text-white" : "bg-neutral-50"
                                         } ${!link.url ? "opacity-50 cursor-not-allowed pointer-events-none" : ""}`}
                                         dangerouslySetInnerHTML={{ __html: link.label }}
                                     />

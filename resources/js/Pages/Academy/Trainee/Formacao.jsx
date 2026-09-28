@@ -214,7 +214,7 @@ function NoSkipPlayer({ video, completed, onCompleted }) {
             <button
                 type="button"
                 onClick={() => skip(-10)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-neutral-50"
+                className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-50"
                 title="Recuar 10 segundos"
             >
                 <FaBackward className="text-xs" /> 10 s
@@ -222,7 +222,7 @@ function NoSkipPlayer({ video, completed, onCompleted }) {
             <button
                 type="button"
                 onClick={() => skip(10)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-neutral-50"
+                className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-50"
                 title={alreadyDoneRef.current || completed ? 'Avançar 10 segundos' : 'Avançar 10 segundos (só até ao ponto que já viste)'}
             >
                 10 s <FaForward className="text-xs" />
@@ -383,7 +383,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                         formando tem sempre como sair e voltar ao seu início. */}
                     <Link
                         href={route('homepage')}
-                        className="inline-flex items-center gap-2 mb-4 text-sm font-semibold text-gray-500 hover:text-primary transition-colors"
+                        className="inline-flex items-center gap-2 mb-4 text-sm font-semibold text-neutral-600 hover:text-primary transition-colors"
                     >
                         <FaArrowLeft /> Voltar ao Início
                     </Link>
@@ -392,7 +392,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                     </h1>
 
                     {sectionItems.length === 0 || !current ? (
-                        <div className="bg-white rounded-2xl shadow-sm p-10 text-center text-gray-500">
+                        <div className="bg-white rounded-2xl shadow-sm p-10 text-center text-neutral-600">
                             Ainda não há vídeos disponíveis para o teu perfil.
                         </div>
                     ) : (
@@ -419,7 +419,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                                 className={`px-4 sm:px-5 py-3 text-sm font-bold whitespace-nowrap border-b-2 transition-colors ${
                                                     tab === t.key
                                                         ? 'border-accent text-primary'
-                                                        : 'border-transparent text-neutral-600 hover:text-gray-600'
+                                                        : 'border-transparent text-neutral-600 hover:text-neutral-700'
                                                 }`}
                                             >
                                                 {t.label}
@@ -444,15 +444,15 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                                         </span>
                                                     )}
                                                 </div>
-                                                <p className="text-sm text-gray-500">
-                                                    Seção: <span className="font-semibold text-gray-700">{current.section_titulo || current.module_nome}</span>
+                                                <p className="text-sm text-neutral-600">
+                                                    Seção: <span className="font-semibold text-neutral-800">{current.section_titulo || current.module_nome}</span>
                                                 </p>
                                                 {current.module_descricao && (
-                                                    <p className="text-sm text-gray-600">{current.module_descricao}</p>
+                                                    <p className="text-sm text-neutral-700">{current.module_descricao}</p>
                                                 )}
 
                                                 {/* Estado do teste do módulo (gate LF-271, validado no servidor) */}
-                                                <p className="text-xs text-gray-500 flex items-center gap-1.5 pt-1">
+                                                <p className="text-xs text-neutral-600 flex items-center gap-1.5 pt-1">
                                                     {current.test_unlocked ? (
                                                         <><FaCheckCircle className="text-green-500" /> Teste do módulo desbloqueado — já o podes realizar em "Os Meus Testes".</>
                                                     ) : (
@@ -465,7 +465,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                         {tab === 'qa' && (
                                             <div className="space-y-5">
                                                 <form onSubmit={submitQuestion} className="space-y-2">
-                                                    <label className="text-sm font-bold text-gray-700">
+                                                    <label className="text-sm font-bold text-neutral-800">
                                                         Tens alguma dúvida sobre este vídeo?
                                                     </label>
                                                     <textarea
@@ -474,7 +474,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                                         rows={3}
                                                         maxLength={2000}
                                                         placeholder="Escreve aqui a tua pergunta…"
-                                                        className="w-full rounded-xl border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                                                        className="w-full rounded-2xl border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
                                                     />
                                                     <button
                                                         type="submit"
@@ -492,14 +492,14 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                                         </p>
                                                     ) : (
                                                         qa.map((q) => (
-                                                            <div key={q.id} className="rounded-xl border border-neutral-100 p-4">
+                                                            <div key={q.id} className="rounded-2xl border border-neutral-100 p-4">
                                                                 <div className="flex items-center justify-between gap-2 mb-1">
-                                                                    <p className="text-sm font-bold text-gray-800">
+                                                                    <p className="text-sm font-bold text-neutral-900">
                                                                         {q.author}{q.is_mine ? ' (eu)' : ''}
                                                                     </p>
                                                                     <span className="text-xs text-neutral-600">{formatDate(q.created_at)}</span>
                                                                 </div>
-                                                                <p className="text-sm text-gray-700 whitespace-pre-wrap">{q.body}</p>
+                                                                <p className="text-sm text-neutral-800 whitespace-pre-wrap">{q.body}</p>
 
                                                                 {q.replies.length > 0 && (
                                                                     <div className="mt-3 space-y-2 border-l-2 border-accent pl-3">
@@ -509,7 +509,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                                                                     <p className="text-xs font-bold text-primary">{r.author}{r.author_role ? ` · ${r.author_role}` : ''}</p>
                                                                                     <span className="text-xs text-neutral-600">{formatDate(r.created_at)}</span>
                                                                                 </div>
-                                                                                <p className="text-sm text-gray-700 whitespace-pre-wrap">{r.body}</p>
+                                                                                <p className="text-sm text-neutral-800 whitespace-pre-wrap">{r.body}</p>
                                                                             </div>
                                                                         ))}
                                                                     </div>
@@ -527,7 +527,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                         {tab === 'notas' && (
                                             <form onSubmit={saveNote} className="space-y-3">
                                                 <div>
-                                                    <label className="text-sm font-bold text-gray-700">As minhas observações</label>
+                                                    <label className="text-sm font-bold text-neutral-800">As minhas observações</label>
                                                     <p className="text-xs text-neutral-600">
                                                         Notas privadas sobre este vídeo — só tu as consegues ver.
                                                     </p>
@@ -538,7 +538,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                                     rows={6}
                                                     maxLength={5000}
                                                     placeholder="Escreve aqui as tuas notas…"
-                                                    className="w-full rounded-xl border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                                                    className="w-full rounded-2xl border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
                                                 />
                                                 <button
                                                     type="submit"
@@ -553,7 +553,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                         {tab === 'feedback' && (
                                             <form onSubmit={sendFeedback} className="space-y-3">
                                                 <div>
-                                                    <label className="text-sm font-bold text-gray-700">O que achaste deste vídeo?</label>
+                                                    <label className="text-sm font-bold text-neutral-800">O que achaste deste vídeo?</label>
                                                     <p className="text-xs text-neutral-600">
                                                         A tua opinião ajuda a melhorar a formação.
                                                     </p>
@@ -565,7 +565,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                                     rows={4}
                                                     maxLength={2000}
                                                     placeholder="Comentário (opcional)…"
-                                                    className="w-full rounded-xl border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                                                    className="w-full rounded-2xl border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
                                                 />
                                                 <button
                                                     type="submit"
@@ -589,7 +589,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                         className={`flex-1 px-4 py-3 text-sm font-bold border-b-2 transition-colors ${
                                             sideTab === 'conteudo'
                                                 ? 'border-accent text-primary'
-                                                : 'border-transparent text-neutral-600 hover:text-gray-600'
+                                                : 'border-transparent text-neutral-600 hover:text-neutral-700'
                                         }`}
                                     >
                                         Conteúdo da Formação
@@ -600,7 +600,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                         className={`flex-1 px-4 py-3 text-sm font-bold border-b-2 transition-colors inline-flex items-center justify-center gap-1.5 ${
                                             sideTab === 'mida'
                                                 ? 'border-accent text-primary'
-                                                : 'border-transparent text-neutral-600 hover:text-gray-600'
+                                                : 'border-transparent text-neutral-600 hover:text-neutral-700'
                                         }`}
                                     >
                                         <FaRobot className="h-4 w-4" /> Mida
@@ -624,7 +624,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                                             <p className={`text-sm font-extrabold ${open ? 'text-primary' : 'text-white'}`}>
                                                                 Seção {idx + 1}: {sec.titulo}
                                                             </p>
-                                                            <p className={`text-xs ${open ? 'text-gray-500' : 'text-white/80'}`}>
+                                                            <p className={`text-xs ${open ? 'text-neutral-600' : 'text-white/80'}`}>
                                                                 {sec.done}/{sec.total} Vídeos Vistos
                                                             </p>
                                                         </div>
@@ -657,7 +657,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                                                             } ${locked ? 'opacity-60 cursor-not-allowed' : ''}`}
                                                                         >
                                                                             <span
-                                                                                className={`flex items-center justify-center h-5 w-5 rounded shrink-0 ${
+                                                                                className={`flex items-center justify-center h-5 w-5 rounded-lg shrink-0 ${
                                                                                     done
                                                                                         ? 'bg-accent text-accent-foreground'
                                                                                         : 'border border-neutral-300 ' + (locked ? 'text-neutral-600' : 'text-transparent')
@@ -666,7 +666,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                                                                 {locked && !done ? <FaLock className="h-2.5 w-2.5" /> : <FaCheck className="h-3 w-3" />}
                                                                             </span>
                                                                             <span className="min-w-0">
-                                                                                <span className={`block text-sm truncate ${isCurrent ? 'font-extrabold text-primary' : 'font-semibold text-gray-700'}`}>
+                                                                                <span className={`block text-sm truncate ${isCurrent ? 'font-extrabold text-primary' : 'font-semibold text-neutral-800'}`}>
                                                                                     {v.numero}. {v.titulo}
                                                                                 </span>
                                                                                 {isCurrent && (

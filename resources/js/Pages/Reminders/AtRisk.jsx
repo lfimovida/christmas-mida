@@ -13,7 +13,7 @@ import { formatPhone } from "@/Components/Homepage/PopupClientDetails";
 const CARD_ORDER = ["paid", "in_collection", "overdue", "pending_cancellation", "cancelled"];
 
 const CARD_STYLES = {
-    in_collection: { bg: "bg-slate-50", badge: "bg-slate-200 text-slate-800" },
+    in_collection: { bg: "bg-neutral-50", badge: "bg-neutral-100 text-neutral-900" },
     overdue: { bg: "bg-amber-50", badge: "bg-amber-100 text-amber-800" },
     pending_cancellation: { bg: "bg-orange-50", badge: "bg-orange-100 text-orange-800" },
     paid: { bg: "bg-emerald-50", badge: "bg-emerald-100 text-emerald-800" },
@@ -87,9 +87,9 @@ function PrioritySelect({ value, onChange }) {
                 <button
                     type="button"
                     onClick={() => setIsOpen(!isOpen)}
-                    className="w-full rounded-3xl bg-primary-light text-black border-none focus:border-none focus:ring-0 px-4 py-2 text-left flex items-center justify-between"
+                    className="w-full rounded-full bg-primary-light text-black border-none focus:border-none focus:ring-0 px-4 py-2 text-left flex items-center justify-between"
                 >
-                    <span className={selected?.id ? "text-black" : "text-gray-500"}>
+                    <span className={selected?.id ? "text-black" : "text-neutral-600"}>
                         {selected ? selected.name : "Todas"}
                     </span>
                     <BiChevronDown
@@ -99,7 +99,7 @@ function PrioritySelect({ value, onChange }) {
                 </button>
 
                 {isOpen && (
-                    <div className="absolute z-50 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg overflow-hidden">
+                    <div className="absolute z-50 w-full mt-1 bg-white border border-neutral-200 rounded-lg shadow-lg overflow-hidden">
                         {options.map((option) => (
                             <button
                                 key={option.id}
@@ -328,19 +328,19 @@ export default function AtRisk({
 
     return (
         <GenericResponsibilityLayout auth={auth} headerTitle="Apólices em Risco" title="Apólices em Risco de Cancelamento">
-            <div className="mt-10 bg-white rounded-3xl rounded-tr-none p-8">
+            <div className="mt-10 bg-white rounded-2xl rounded-tr-none p-8">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
                     <div className="flex items-center gap-3">
                         <FaExclamationTriangle className="text-amber-500" size={26} />
-                        <p className="text-xs text-gray-500">
+                        <p className="text-xs text-neutral-600">
                             Retrato da carteira na Real Vida Seguros, a partir dos relatórios de recibos.
                             {canSeeAll ? " A ver toda a empresa." : showOwner ? " A ver a sua equipa." : " A ver a sua carteira."}
                         </p>
                     </div>
                     <div className="flex items-center gap-3">
-                        <p className="text-xs text-gray-500">
+                        <p className="text-xs text-neutral-600">
                             Dados atualizados a{" "}
-                            <span className="font-semibold text-gray-700">{fmtDateTime(lastSync)}</span>
+                            <span className="font-semibold text-neutral-800">{fmtDateTime(lastSync)}</span>
                         </p>
                         {/* Only for whoever may open the sync page (rvs.sync is
                             CEO/FinancialDirector) — the escape hatch when the
@@ -375,11 +375,11 @@ export default function AtRisk({
                                 // The <dl> below reads as a run of numbers to a
                                 // screen reader, so the button states its own name.
                                 aria-label={`${card.label}: ${fmtNumber(card.policies)} apólices, ${fmtNumber(card.receipts)} recibos, ${fmtMoney(card.amount)}`}
-                                className={`text-left p-4 rounded-xl border transition ${
-                                    isActive ? "border-primary ring-2 ring-primary/30" : "border-gray-200 hover:border-gray-300"
+                                className={`text-left p-4 rounded-full border transition ${
+                                    isActive ? "border-primary ring-2 ring-primary/30" : "border-neutral-100 hover:border-neutral-200"
                                 } ${style.bg} ${loadingCard === key ? "opacity-60" : ""}`}
                             >
-                                <p className="text-xs font-semibold text-gray-700 mb-1 leading-tight min-h-[2.5rem]">
+                                <p className="text-xs font-semibold text-neutral-800 mb-1 leading-tight min-h-[2.5rem]">
                                     {card.label}
                                 </p>
                                 {/* Per-report date AND origin: the header only shows
@@ -397,22 +397,22 @@ export default function AtRisk({
                                         "Sem dados"
                                     )}
                                 </p>
-                                <dl className="space-y-1 text-xs text-gray-600">
+                                <dl className="space-y-1 text-xs text-neutral-700">
                                     <div className="flex items-center justify-between gap-2">
                                         <dt>Apólices</dt>
-                                        <dd className={`px-2 py-0.5 rounded font-semibold ${style.badge}`}>
+                                        <dd className={`px-2 py-0.5 rounded-lg font-semibold ${style.badge}`}>
                                             {fmtNumber(card.policies)}
                                         </dd>
                                     </div>
                                     <div className="flex items-center justify-between gap-2">
                                         <dt>Recibos</dt>
-                                        <dd className={`px-2 py-0.5 rounded font-semibold ${style.badge}`}>
+                                        <dd className={`px-2 py-0.5 rounded-lg font-semibold ${style.badge}`}>
                                             {fmtNumber(card.receipts)}
                                         </dd>
                                     </div>
                                     <div className="flex items-center justify-between gap-2">
                                         <dt>Valores</dt>
-                                        <dd className={`px-2 py-0.5 rounded font-semibold ${style.badge}`}>
+                                        <dd className={`px-2 py-0.5 rounded-lg font-semibold ${style.badge}`}>
                                             {fmtMoney(card.amount)}
                                         </dd>
                                     </div>
@@ -426,13 +426,13 @@ export default function AtRisk({
                     over that report, and a figure whose base is not shown cannot
                     be checked against anything. */}
                 {cards.paid && (
-                    <p className="text-xs text-gray-500 mb-6">
+                    <p className="text-xs text-neutral-600 mb-6">
                         {/* Named for what it measures, not for the RVS card: early
                             payments are excluded, so this is the delay among receipts
                             collected on or after the due date. */}
                         <span title="Média de dias entre o vencimento e a cobrança, nos recibos cobrados na data ou depois dela.">
                             Atraso médio na cobrança:{" "}
-                            <span className="font-semibold text-gray-700">
+                            <span className="font-semibold text-neutral-800">
                                 {avgDays === null ? "—" : `${fmtNumber(avgDays)} dias`}
                             </span>
                         </span>
@@ -440,7 +440,7 @@ export default function AtRisk({
                 )}
 
                 <div className="flex flex-wrap justify-between items-end gap-3 mb-4">
-                    <p className="text-sm text-gray-600">
+                    <p className="text-sm text-neutral-700">
                         {isSearching ? (
                             <>
                                 A pesquisar <span className="font-semibold">todos os relatórios</span> por “{search}”
@@ -461,7 +461,7 @@ export default function AtRisk({
                                             onClick={clearPriority}
                                             aria-label="Limpar o filtro de prioridade"
                                             title="Limpar o filtro de prioridade"
-                                            className="ml-1.5 inline-flex items-center justify-center w-5 h-5 rounded-full bg-gray-200 text-gray-600 hover:bg-gray-300 text-xs font-bold align-middle"
+                                            className="ml-1.5 inline-flex items-center justify-center w-5 h-5 rounded-full bg-neutral-100 text-neutral-700 hover:bg-neutral-200 text-xs font-bold align-middle"
                                         >
                                             ✕
                                         </button>
@@ -527,7 +527,7 @@ export default function AtRisk({
                                     value={query}
                                     onChange={(e) => setQuery(e.target.value)}
                                     placeholder={searchPlaceholder(showOwner, clientDataHidden)}
-                                    className="w-full rounded-3xl bg-primary-light text-black border-none focus:border-none focus:ring-0 px-4 py-2"
+                                    className="w-full rounded-full bg-primary-light text-black border-none focus:border-none focus:ring-0 px-4 py-2"
                                 />
                             </div>
                         </div>
@@ -535,7 +535,7 @@ export default function AtRisk({
                 </div>
 
                 {rows.length === 0 ? (
-                    <p className="text-gray-500 text-sm py-8 text-center">
+                    <p className="text-neutral-600 text-sm py-8 text-center">
                         {/* Never just "sem apólices": with a filter active that reads
                             as "there is nothing", when what exists is merely hidden. */}
                         {isSearching
@@ -555,7 +555,7 @@ export default function AtRisk({
                                     : `Apólices do relatório ${activeLabel}`}
                             </caption>
                             <thead>
-                                <tr className="bg-gray-100 text-gray-700 text-left">
+                                <tr className="bg-neutral-50 text-neutral-800 text-left">
                                     <th scope="col" className="p-2 border">Apólice</th>
                                     {isSearching && <th scope="col" className="p-2 border">Relatório</th>}
                                     <th scope="col" className="p-2 border">Cliente</th>
@@ -581,7 +581,7 @@ export default function AtRisk({
                             </thead>
                             <tbody>
                                 {rows.map((p) => (
-                                    <tr key={`${p.report}|${p.policy_number}`} className="odd:bg-white even:bg-gray-50">
+                                    <tr key={`${p.report}|${p.policy_number}`} className="odd:bg-white even:bg-neutral-50">
                                         <td className="p-2 border font-mono font-semibold">
                                             {/* Policies RVS reports but the platform does not
                                                 know have no record to open — plain text only. */}
@@ -594,7 +594,7 @@ export default function AtRisk({
                                                     {p.policy_number}
                                                 </Link>
                                             ) : (
-                                                <span className="text-gray-500" title="Apólice não encontrada no sistema">
+                                                <span className="text-neutral-600" title="Apólice não encontrada no sistema">
                                                     {p.policy_number}
                                                 </span>
                                             )}
@@ -603,7 +603,7 @@ export default function AtRisk({
                                             <td className="p-2 border">
                                                 <span
                                                     className={`text-xs px-2 py-0.5 rounded-full font-medium ${
-                                                        CARD_STYLES[p.report]?.badge || "bg-gray-100 text-gray-700"
+                                                        CARD_STYLES[p.report]?.badge || "bg-neutral-50 text-neutral-800"
                                                     }`}
                                                 >
                                                     {p.report_label}
@@ -675,7 +675,7 @@ export default function AtRisk({
                             type="button"
                             onClick={() => stepPage(-1)}
                             disabled={currentPage === 1}
-                            className="px-3 py-1 rounded bg-gray-100 text-gray-700 hover:bg-gray-200 disabled:bg-gray-50 disabled:text-gray-400 disabled:cursor-not-allowed"
+                            className="px-3 py-1 rounded-full bg-neutral-50 text-neutral-800 hover:bg-neutral-100 disabled:bg-neutral-50 disabled:text-neutral-400 disabled:cursor-not-allowed"
                         >
                             Anterior
                         </button>
@@ -692,10 +692,10 @@ export default function AtRisk({
                                     onClick={() => goToPage(page)}
                                     aria-current={page === currentPage ? "page" : undefined}
                                     aria-label={`Página ${page}`}
-                                    className={`px-3 py-1 rounded ${
+                                    className={`px-3 py-1 rounded-full ${
                                         page === currentPage
                                             ? "bg-primary text-white"
-                                            : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+                                            : "bg-neutral-50 text-neutral-800 hover:bg-neutral-100"
                                     }`}
                                 >
                                     {page}
@@ -707,7 +707,7 @@ export default function AtRisk({
                             type="button"
                             onClick={() => stepPage(1)}
                             disabled={currentPage === lastPage}
-                            className="px-3 py-1 rounded bg-gray-100 text-gray-700 hover:bg-gray-200 disabled:bg-gray-50 disabled:text-gray-400 disabled:cursor-not-allowed"
+                            className="px-3 py-1 rounded-full bg-neutral-50 text-neutral-800 hover:bg-neutral-100 disabled:bg-neutral-50 disabled:text-neutral-400 disabled:cursor-not-allowed"
                         >
                             Seguinte
                         </button>

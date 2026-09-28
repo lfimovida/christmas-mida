@@ -471,11 +471,11 @@ export default function ReviewInsuranceProposal({
                         </DialogTitle>
                     </DialogHeader>
                     <div className="py-4 space-y-4">
-                        <DialogDescription className="text-base text-gray-700">
+                        <DialogDescription className="text-base text-neutral-800">
                             Tem a certeza que deseja cancelar a proposta <strong>{proposal.number || `#${proposal.id}`}</strong>? A proposta ficará como "Cancelada" e poderá ser reativada posteriormente se necessário.
                         </DialogDescription>
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-1">
+                            <label className="block text-sm font-medium text-neutral-800 mb-1">
                                 Motivo (opcional)
                             </label>
                             <textarea
@@ -484,7 +484,7 @@ export default function ReviewInsuranceProposal({
                                 placeholder="Indique o motivo do cancelamento..."
                                 rows={3}
                                 maxLength={1000}
-                                className="w-full rounded-lg border border-gray-300 p-3 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-red-400 resize-none"
+                                className="w-full rounded-lg border border-neutral-200 p-3 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-red-400 resize-none"
                                 disabled={isProcessingAction}
                             />
                         </div>
@@ -521,7 +521,7 @@ export default function ReviewInsuranceProposal({
                         </DialogTitle>
                     </DialogHeader>
                     <div className="py-4">
-                        <DialogDescription className="text-base text-gray-700">
+                        <DialogDescription className="text-base text-neutral-800">
                             Tem a certeza que deseja reativar a proposta <strong>{proposal.number || `#${proposal.id}`}</strong>? O estado será reposto para o valor anterior ao cancelamento.
                         </DialogDescription>
                     </div>
@@ -701,7 +701,7 @@ export default function ReviewInsuranceProposal({
                 )}
                 {/* Page Header */}
                 <div className="flex justify-between items-center mb-6">
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Rever Proposta
                     </h2>
                     {!isMock && (
@@ -764,7 +764,7 @@ export default function ReviewInsuranceProposal({
 
                         {/* CC Documents Section - Hide for Coordinator */}
                         {!isCoordinator && (
-                            <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-3xl">
+                            <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-2xl">
                                 <h2 className="text-xl font-bold text-primary mb-6 uppercase">
                                     Cartões de Cidadão
                                 </h2>
@@ -795,7 +795,7 @@ export default function ReviewInsuranceProposal({
                                             ))}
                                         </div>
                                     ) : (
-                                        <p className="text-gray-500">A carregar dados...</p>
+                                        <p className="text-neutral-600">A carregar dados...</p>
                                     )
                                 ) : ccDocuments && ccDocuments.length > 0 ? (
                                     // Show display only if user can't edit
@@ -812,7 +812,7 @@ export default function ReviewInsuranceProposal({
                                         ))}
                                     </div>
                                 ) : (
-                                    <p className="text-gray-500">Nenhum cartão de cidadão carregado para esta proposta.</p>
+                                    <p className="text-neutral-600">Nenhum cartão de cidadão carregado para esta proposta.</p>
                                 )}
                             </div>
                         )}
@@ -821,7 +821,7 @@ export default function ReviewInsuranceProposal({
                             aparece quando existe (secção opcional na emissão), e
                             fica escondido do Coordenador como os cartões de cidadão. */}
                         {!isCoordinator && importantDocuments.length > 0 && (
-                            <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-3xl">
+                            <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-2xl">
                                 <h2 className="text-xl font-bold text-primary mb-6 uppercase">
                                     Documento Importante
                                 </h2>
@@ -829,16 +829,16 @@ export default function ReviewInsuranceProposal({
                                     {importantDocuments.map((doc) => (
                                         <div
                                             key={doc.id}
-                                            className="flex items-center gap-3 rounded-xl border border-gray-100 px-4 py-3"
+                                            className="flex items-center gap-3 rounded-2xl border border-neutral-50 px-4 py-3"
                                         >
-                                            <span className="flex-1 min-w-0 truncate text-sm text-gray-700" title={doc.name}>
+                                            <span className="flex-1 min-w-0 truncate text-sm text-neutral-800" title={doc.name}>
                                                 {doc.name}
                                             </span>
                                             <a
                                                 href={route('documents.view', doc.id)}
                                                 target="_blank"
                                                 rel="noreferrer"
-                                                className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 shrink-0"
+                                                className="inline-flex items-center gap-1.5 rounded-full border border-neutral-100 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 shrink-0"
                                             >
                                                 Visualizar
                                             </a>
@@ -871,7 +871,7 @@ export default function ReviewInsuranceProposal({
                         )}
                     </div>
 
-                    <div className="w-full lg:w-1/2 p-4 sm:p-6 lg:p-8 rounded-3xl bg-white flex flex-col">
+                    <div className="w-full lg:w-1/2 p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
                         {/* Policy Information Section - Show on right side when policy exists */}
                         {policy && (
                             <div className="mb-6">
@@ -895,7 +895,7 @@ export default function ReviewInsuranceProposal({
                                                     type="button"
                                                     onClick={() => { setNewNumber(policy.number || ""); setEditNumberError(""); setIsEditNumberOpen(true); }}
                                                     title="Editar número da apólice"
-                                                    className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent-ink border border-accent/40 bg-accent/5 rounded-md hover:bg-accent/10 hover:border-accent transition-colors"
+                                                    className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent-ink border border-accent/40 bg-accent/5 rounded-full hover:bg-accent/10 hover:border-accent transition-colors"
                                                 >
                                                     <Pencil size={14} />
                                                     Editar número
@@ -978,7 +978,7 @@ export default function ReviewInsuranceProposal({
                                                 setIsEditApiOpen(true);
                                             }}
                                             title="Editar valores de API da apólice"
-                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent-ink border border-accent/40 bg-accent/5 rounded-md hover:bg-accent/10 hover:border-accent transition-colors"
+                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent-ink border border-accent/40 bg-accent/5 rounded-full hover:bg-accent/10 hover:border-accent transition-colors"
                                         >
                                             <Pencil size={14} />
                                             Editar API
@@ -992,7 +992,7 @@ export default function ReviewInsuranceProposal({
 
                         {/* Cancel/Reactivate Policy Buttons - AdministrativeCoordinator and CEO only */}
                         {policy && canManagePolicy && (
-                            <div className="mt-6 p-4 bg-gray-50 rounded-lg">
+                            <div className="mt-6 p-4 bg-neutral-50 rounded-lg">
                                 <div className="flex flex-col sm:flex-row gap-3 justify-end">
                                     {!policy.cancel_date ? (
                                         <button
@@ -1051,7 +1051,7 @@ export default function ReviewInsuranceProposal({
                                                     statusHistory[0]?.description ??
                                                     "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
                                                 }
-                                                className="mt-2 rounded-lg bg-gray-100 "
+                                                className="mt-2 rounded-lg bg-neutral-50 "
                                                 onChange={(e) =>
                                                     setData("notes", e.target.value)
                                                 }
@@ -1162,7 +1162,7 @@ export default function ReviewInsuranceProposal({
                                                     </button>
                                                 )}
                                                 {isReadOnly && (
-                                                    <div className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-gray-300 text-gray-500 font-bold rounded-full cursor-not-allowed text-center">
+                                                    <div className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-neutral-200 text-neutral-600 font-bold rounded-full cursor-not-allowed text-center">
                                                         {policy ? "Apólice já criada - Edição bloqueada" : "Apenas visualização"}
                                                     </div>
                                                 )}
@@ -1179,7 +1179,7 @@ export default function ReviewInsuranceProposal({
                                                 statusHistory[0]?.description ??
                                                 "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
                                             }
-                                            className="mt-2 rounded-lg bg-gray-100 "
+                                            className="mt-2 rounded-lg bg-neutral-50 "
                                             onChange={(e) =>
                                                 setData("notes", e.target.value)
                                             }
@@ -1197,7 +1197,7 @@ export default function ReviewInsuranceProposal({
                                                 <label className="uppercase text-xs font-bold text-primary">
                                                     ENVIAR DOCUMENTOS
                                                 </label>
-                                                <div className="uppercase bg-gray-100 p-5 rounded-2xl mt-2 text-primary">
+                                                <div className="uppercase bg-neutral-50 p-5 rounded-2xl mt-2 text-primary">
                                                     Estás a enviar e-mail para
                                                     <br />
                                                     <b>Cliente@email.com</b> com
@@ -1213,7 +1213,7 @@ export default function ReviewInsuranceProposal({
                                                     </b>
                                                 </div>
                                             </div>
-                                            <div className="flex items-center space-x-2 text-gray-700">
+                                            <div className="flex items-center space-x-2 text-neutral-800">
                                                 {/* Ícone de Upload */}
                                                 <IoMdDownload
                                                     className="text-blue-500"

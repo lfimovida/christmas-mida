@@ -34,7 +34,7 @@ export default function ComissaoLast() {
                     </p>
                     <br />
                     <div className="flex justify-between">
-                        <div className="p-4 bg-primary-light bg-opacity-40 rounded-xl flex">
+                        <div className="p-4 bg-primary-light bg-opacity-40 rounded-2xl flex">
                             <div>
                                 <FaFileAlt className="text-accent-ink text-4xl mt-1 mr-2" />
                             </div>
@@ -55,7 +55,7 @@ export default function ComissaoLast() {
                     </div>
                 </div>
                 <div className="pl-10">
-                    <div className="bg-white p-8 rounded-3xl relative">
+                    <div className="bg-white p-8 rounded-2xl relative">
                         <div className="absolute right-4 top-6">
                             <WeekSelect className={"bg-primary"} />
                         </div>
@@ -64,7 +64,7 @@ export default function ComissaoLast() {
                         </p>
                         <br />
                         <div className="flex mb-4 justify-between">
-                            <div className="p-4 bg-primary-light bg-opacity-40 rounded-xl flex">
+                            <div className="p-4 bg-primary-light bg-opacity-40 rounded-2xl flex">
                                 <div>
                                     <FaFileAlt className="text-accent-ink text-4xl mt-1 mr-2" />
                                 </div>
@@ -86,7 +86,7 @@ export default function ComissaoLast() {
                             </div>
                         </div>
                         <div className="flex mb-4 justify-between">
-                            <div className="p-4 bg-primary-light bg-opacity-40 rounded-xl flex">
+                            <div className="p-4 bg-primary-light bg-opacity-40 rounded-2xl flex">
                                 <div>
                                     <FaFileAlt className="text-accent-ink text-4xl mt-1 mr-2" />
                                 </div>
@@ -108,7 +108,7 @@ export default function ComissaoLast() {
                             </div>
                         </div>
                         <div className="flex mb-4 justify-between">
-                            <div className="p-4 bg-primary-light bg-opacity-40 rounded-xl flex">
+                            <div className="p-4 bg-primary-light bg-opacity-40 rounded-2xl flex">
                                 <div>
                                     <FaFileAlt className="text-accent-ink text-4xl mt-1 mr-2" />
                                 </div>
@@ -130,7 +130,7 @@ export default function ComissaoLast() {
                             </div>
                         </div>
                         <div className="flex mb-4 justify-between">
-                            <div className="p-4 bg-primary-light bg-opacity-40 rounded-xl flex">
+                            <div className="p-4 bg-primary-light bg-opacity-40 rounded-2xl flex">
                                 <div>
                                     <FaFileAlt className="text-accent-ink text-4xl mt-1 mr-2" />
                                 </div>

@@ -55,11 +55,11 @@ export default function RealEstateListingContract({ state, token, clientName, pr
     ) : null;
 
     return (
-        <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
+        <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-neutral-100 px-4 py-10 font-sans">
             <SeoHead title="Contrato de angariação — Imobiliário" noindex />
             <img src="/img/rgpd-flame.webp" alt="" aria-hidden="true" className="pointer-events-none absolute bottom-0 right-[2%] z-0 w-[42%] max-w-[560px] translate-y-[16%] select-none" />
 
-            <div className="relative z-10 mx-auto w-full max-w-5xl rounded-[20px] bg-white px-6 py-12 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
+            <div className="relative z-10 mx-auto w-full max-w-5xl rounded-2xl bg-white px-6 py-12 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
                 {state === "pending" && (
                     <>
                         <h1 className="text-2xl font-black text-black sm:text-4xl">O teu contrato de angariação</h1>
@@ -71,9 +71,9 @@ export default function RealEstateListingContract({ state, token, clientName, pr
                         {termRows.length > 0 && (
                             <>
                                 <p className="mt-8 font-bold text-black">Condições registadas:</p>
-                                <div className="mt-3 overflow-hidden rounded-xl">
+                                <div className="mt-3 overflow-hidden rounded-2xl">
                                     {termRows.map(({ label, value }) => (
-                                        <div key={label} className="flex items-center justify-between gap-4 border-b border-white bg-[#E6E6E6] px-5 py-3 last:border-0">
+                                        <div key={label} className="flex items-center justify-between gap-4 border-b border-white bg-neutral-100 px-5 py-3 last:border-0">
                                             <span className="text-sm font-bold text-black">{label}</span>
                                             <span className="text-sm text-neutral-600">{value}</span>
                                         </div>
@@ -99,7 +99,7 @@ export default function RealEstateListingContract({ state, token, clientName, pr
                             {errors.file && <p className="mt-2 text-xs text-red-600">{errors.file}</p>}
 
                             {progress && (
-                                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#E6E6E6]">
+                                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-neutral-100">
                                     <div className="h-full bg-accent transition-all" style={{ width: `${progress.percentage}%` }} />
                                 </div>
                             )}
@@ -132,7 +132,7 @@ export default function RealEstateListingContract({ state, token, clientName, pr
                                 buttonClassName="py-2.5 bg-[#E6E6E6] text-black hover:bg-[#d9d9d9]"
                             />
                             {errors.file && <p className="mt-2 text-xs text-red-600">{errors.file}</p>}
-                            <button type="submit" disabled={processing} className="mt-4 rounded-full bg-[#E6E6E6] px-6 py-2.5 text-sm font-bold text-black hover:bg-[#d9d9d9] disabled:opacity-50">
+                            <button type="submit" disabled={processing} className="mt-4 rounded-full bg-neutral-100 px-6 py-2.5 text-sm font-bold text-black hover:bg-neutral-200 disabled:opacity-50">
                                 {processing ? "A enviar…" : "Substituir o documento"}
                             </button>
                         </form>

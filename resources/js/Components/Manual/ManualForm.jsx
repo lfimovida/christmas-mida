@@ -32,10 +32,10 @@ const markdownComponents = {
     ul: ({ node, ...props }) => <ul {...props} className="list-disc pl-4 space-y-0.5" />,
     ol: ({ node, ...props }) => <ol {...props} className="list-decimal pl-4 space-y-0.5" />,
     code: ({ node, ...props }) => (
-        <code {...props} className="bg-neutral-100 rounded px-1 py-0.5 text-[0.8em]" />
+        <code {...props} className="bg-neutral-100 rounded-lg px-1 py-0.5 text-[0.8em]" />
     ),
     img: ({ node, ...props }) => (
-        <img {...props} className="max-w-full rounded my-2" />
+        <img {...props} className="max-w-full rounded-lg my-2" />
     ),
 };
 
@@ -232,7 +232,7 @@ export default function ManualForm({ article = null, categories = [], roles = []
                     <label
                         className={`inline-flex items-center gap-2 text-sm font-bold px-4 py-2 rounded-full cursor-pointer transition-colors ${
                             uploadingImage
-                                ? "bg-gray-300 text-gray-600 cursor-not-allowed"
+                                ? "bg-neutral-200 text-neutral-700 cursor-not-allowed"
                                 : "bg-accent hover:bg-accent-dark text-accent-foreground"
                         }`}
                     >
@@ -264,7 +264,7 @@ export default function ManualForm({ article = null, categories = [], roles = []
                         <label className="text-primary uppercase font-bold mb-2 text-xs">
                             Pré-visualização
                         </label>
-                        <div className="rounded-3xl bg-primary-light p-4 min-h-[6rem] overflow-x-auto prose prose-sm max-w-none text-black [&_p]:my-2 [&_h1]:text-xl [&_h1]:font-bold [&_h2]:text-lg [&_h2]:font-bold [&_h3]:font-bold">
+                        <div className="rounded-2xl bg-primary-light p-4 min-h-[6rem] overflow-x-auto prose prose-sm max-w-none text-black [&_p]:my-2 [&_h1]:text-xl [&_h1]:font-bold [&_h2]:text-lg [&_h2]:font-bold [&_h3]:font-bold">
                             {data.body ? (
                                 <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
                                     {data.body}
@@ -286,7 +286,7 @@ export default function ManualForm({ article = null, categories = [], roles = []
                         checked={data.is_general}
                         onChange={(e) => setData("is_general", e.target.checked)}
                     />
-                    <p className="text-sm text-gray-600">
+                    <p className="text-sm text-neutral-700">
                         Quando ativo, o artigo é visível para todos os utilizadores e a seleção de funções é ignorada.
                     </p>
 
@@ -298,11 +298,11 @@ export default function ManualForm({ article = null, categories = [], roles = []
                             {roles.map((role) => (
                                 <label
                                     key={role.id}
-                                    className="inline-flex items-center gap-2 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 cursor-pointer"
+                                    className="inline-flex items-center gap-2 bg-neutral-50 border border-neutral-100 rounded-lg px-3 py-2 cursor-pointer"
                                 >
                                     <input
                                         type="checkbox"
-                                        className="rounded border-gray-300 text-primary focus:ring-primary checked:bg-primary"
+                                        className="rounded-none border-neutral-200 text-primary focus:ring-primary checked:bg-primary"
                                         checked={(data.role_ids || []).includes(Number(role.id))}
                                         disabled={data.is_general}
                                         onChange={() => toggleRole(role.id)}
@@ -349,7 +349,7 @@ export default function ManualForm({ article = null, categories = [], roles = []
             {isEdit && article.images && article.images.length > 0 && (
                 <div className="border-t pt-6">
                     <h3 className="text-lg font-bold text-primary mb-4">Imagens do artigo</h3>
-                    <p className="text-sm text-gray-600 mb-4">
+                    <p className="text-sm text-neutral-700 mb-4">
                         Imagens carregadas para este artigo. Utilize o botão "Inserir imagem" para as adicionar ao conteúdo.
                     </p>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -358,7 +358,7 @@ export default function ManualForm({ article = null, categories = [], roles = []
                                 <img
                                     src={image.image_path}
                                     alt={image.alt || "Imagem do artigo"}
-                                    className="w-full h-32 object-cover rounded"
+                                    className="w-full h-32 object-cover rounded-lg"
                                 />
                                 <button
                                     type="button"

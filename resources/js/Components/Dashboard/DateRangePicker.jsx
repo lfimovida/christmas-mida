@@ -180,7 +180,7 @@ const DateRangePicker = ({ onRangeSelect, initialStartDate, initialEndDate, over
             <button
                 type="button"
                 aria-expanded={showCalendar}
-                className="inline-flex items-center cursor-pointer w-full sm:w-auto rounded-3xl bg-white py-1 px-2 sm:px-3 text-gray-700 text-xs sm:text-sm text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                className="inline-flex items-center cursor-pointer w-full sm:w-auto rounded-full bg-white py-1 px-2 sm:px-3 text-neutral-800 text-xs sm:text-sm text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 style={{
                     boxShadow: "3px 3px 2px #00000059",
                 }}
@@ -225,7 +225,7 @@ const DateRangePicker = ({ onRangeSelect, initialStartDate, initialEndDate, over
                     }}
                 >
                     <div
-                        className="bg-white rounded-lg shadow-xl overflow-hidden w-full max-w-full"
+                        className="bg-white rounded-lg shadow-sm overflow-hidden w-full max-w-full"
                     >
                         <style>{`
                             @media (max-width: 640px) {

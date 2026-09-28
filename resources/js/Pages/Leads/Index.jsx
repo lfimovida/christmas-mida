@@ -8,24 +8,15 @@ import TextInput from "@/Components/TextInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import SelectInput from "@/Components/SelectInput";
 import InputError from "@/Components/InputError";
+import { LEAD_STATUS_TONE, statusBadgeBordered, statusTopBorder } from "@/lib/statusStyles";
 
-const STATUS_COLORS = {
-    novo: "bg-blue-100 text-blue-800 border-blue-200",
-    contactado: "bg-indigo-100 text-indigo-800 border-indigo-200",
-    qualificado: "bg-yellow-100 text-yellow-800 border-yellow-200",
-    proposta: "bg-orange-100 text-orange-800 border-orange-200",
-    ganho: "bg-green-100 text-green-800 border-green-200",
-    perdido: "bg-red-100 text-red-800 border-red-200",
-};
+const STATUS_COLORS = Object.fromEntries(
+    Object.keys(LEAD_STATUS_TONE).map((k) => [k, statusBadgeBordered(LEAD_STATUS_TONE, k)]),
+);
 
-const COLUMN_HEADER = {
-    novo: "border-t-blue-400",
-    contactado: "border-t-indigo-400",
-    qualificado: "border-t-yellow-400",
-    proposta: "border-t-orange-400",
-    ganho: "border-t-green-400",
-    perdido: "border-t-red-400",
-};
+const COLUMN_HEADER = Object.fromEntries(
+    Object.keys(LEAD_STATUS_TONE).map((k) => [k, statusTopBorder(LEAD_STATUS_TONE, k)]),
+);
 
 export default function Index({
     auth,
@@ -145,7 +136,7 @@ export default function Index({
                     <div className="flex items-center gap-2">
                         <Link
                             href={route("leads.report")}
-                            className="inline-flex items-center rounded-3xl border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
+                            className="inline-flex items-center rounded-full border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
                         >
                             Relatório
                         </Link>
@@ -154,7 +145,7 @@ export default function Index({
                         {can?.export && (
                             <a
                                 href={route("leads.export", { origin: activeOrigin, search: filters?.search || "", ...(filters?.campaign_id ? { campanha: filters.campaign_id } : {}) })}
-                                className="inline-flex items-center rounded-3xl border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
+                                className="inline-flex items-center rounded-full border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
                             >
                                 Exportar CSV
                             </a>
@@ -223,14 +214,14 @@ export default function Index({
                                 href={micrositeUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center rounded-3xl bg-accent px-4 py-2 text-sm font-semibold text-accent-foreground hover:opacity-90 transition"
+                                className="inline-flex items-center rounded-full bg-accent px-4 py-2 text-sm font-semibold text-accent-foreground hover:opacity-90 transition"
                             >
                                 Ver página
                             </a>
                             <button
                                 type="button"
                                 onClick={copyMicrosite}
-                                className="inline-flex items-center rounded-3xl border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
+                                className="inline-flex items-center rounded-full border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
                             >
                                 {micrositeCopied ? "Link copiado!" : "Copiar link"}
                             </button>
@@ -248,7 +239,7 @@ export default function Index({
                             <button
                                 key={o.id}
                                 onClick={() => applyFilter({ origin: o.id })}
-                                className={`inline-flex items-center gap-1.5 rounded-3xl border px-4 py-1.5 text-sm font-semibold transition ${
+                                className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-sm font-semibold transition ${
                                     activeOrigin === o.id
                                         ? "bg-accent text-accent-foreground border-accent"
                                         : "bg-white text-primary border-primary/20 hover:bg-primary-light"
@@ -257,7 +248,7 @@ export default function Index({
                                 {o.name}
                                 <span
                                     className={`text-xs rounded-full px-1.5 py-0.5 ${
-                                        activeOrigin === o.id ? "bg-white/40 text-accent-foreground" : "bg-gray-100 text-gray-600"
+                                        activeOrigin === o.id ? "bg-white/40 text-accent-foreground" : "bg-neutral-50 text-neutral-700"
                                     }`}
                                 >
                                     {o.count}
@@ -286,7 +277,7 @@ export default function Index({
 
                 {/* Toolbar */}
                 <div className="mt-5 flex flex-col lg:flex-row lg:items-center gap-3 lg:justify-between">
-                    <div className="inline-flex rounded-3xl bg-primary-light p-1 w-fit">
+                    <div className="inline-flex rounded-2xl bg-primary-light p-1 w-fit">
                         {["board", "list"].map((v) => (
                             <button
                                 key={v}
@@ -294,7 +285,7 @@ export default function Index({
                                     setView(v);
                                     applyFilter({ view: v });
                                 }}
-                                className={`px-4 py-1.5 rounded-3xl text-sm font-semibold transition ${
+                                className={`px-4 py-1.5 rounded-full text-sm font-semibold transition ${
                                     view === v ? "bg-accent text-accent-foreground" : "text-primary"
                                 }`}
                             >
@@ -333,13 +324,13 @@ export default function Index({
                                 key={col.status}
                                 onDragOver={(e) => e.preventDefault()}
                                 onDrop={() => onDrop(col.status)}
-                                className={`flex-shrink-0 w-72 bg-gray-50 rounded-2xl border-t-4 ${
+                                className={`flex-shrink-0 w-72 bg-neutral-50 rounded-2xl border-t-4 ${
                                     COLUMN_HEADER[col.status]
                                 } p-3`}
                             >
                                 <div className="flex items-center justify-between mb-3 px-1">
                                     <span className="font-bold text-sm text-primary uppercase">{col.label}</span>
-                                    <span className="text-xs bg-white rounded-full px-2 py-0.5 text-gray-600">
+                                    <span className="text-xs bg-white rounded-full px-2 py-0.5 text-neutral-700">
                                         {col.leads.length}
                                     </span>
                                 </div>
@@ -350,14 +341,14 @@ export default function Index({
                                             draggable
                                             onDragStart={() => setDragId(lead.id)}
                                             onDragEnd={() => setDragId(null)}
-                                            className="bg-white rounded-xl shadow-sm border border-gray-100 p-3 cursor-grab active:cursor-grabbing hover:shadow-md transition"
+                                            className="bg-white rounded-2xl shadow-sm border border-neutral-50 p-3 cursor-grab active:cursor-grabbing hover:shadow-lg transition"
                                         >
                                             <Link href={route("leads.show", lead.id)} className="block">
                                                 <div className="flex items-start justify-between gap-2">
                                                     <div className="min-w-0">
                                                         <div className="flex items-center gap-1.5">
                                                             <StatusDot status={lead.status} />
-                                                            <span className="font-semibold text-sm text-gray-900 truncate">
+                                                            <span className="font-semibold text-sm text-neutral-900 truncate">
                                                                 {lead.display_name || lead.name}
                                                             </span>
                                                         </div>
@@ -381,12 +372,12 @@ export default function Index({
                                                         </span>
                                                     )}
                                                     {lead.in_pool ? (
-                                                        <span className="text-xs bg-gray-100 text-gray-600 rounded-full px-2 py-0.5">
+                                                        <span className="text-xs bg-neutral-50 text-neutral-700 rounded-full px-2 py-0.5">
                                                             No centro
                                                         </span>
                                                     ) : (
                                                         lead.assigned_consultant && (
-                                                            <span className="text-xs bg-gray-100 text-gray-600 rounded-full px-2 py-0.5 truncate max-w-[8rem]">
+                                                            <span className="text-xs bg-neutral-50 text-neutral-700 rounded-full px-2 py-0.5 truncate max-w-[8rem]">
                                                                 {lead.assigned_consultant.name}
                                                             </span>
                                                         )
@@ -406,7 +397,7 @@ export default function Index({
                                                 <select
                                                     value={lead.status}
                                                     onChange={(e) => moveLead(lead.id, e.target.value)}
-                                                    className="mt-2 w-full text-xs rounded-lg border-gray-200 bg-gray-50 py-1"
+                                                    className="mt-2 w-full text-xs rounded-lg border-neutral-100 bg-neutral-50 py-1"
                                                 >
                                                     {statuses.map((s) => (
                                                         <option key={s.id} value={s.id}>
@@ -426,7 +417,7 @@ export default function Index({
                     </div>
                 ) : (
                     /* List view */
-                    <div className="mt-6 overflow-x-auto rounded-2xl border border-gray-100">
+                    <div className="mt-6 overflow-x-auto rounded-2xl border border-neutral-50">
                         <table className="min-w-full text-sm">
                             <thead className="bg-primary-light text-primary">
                                 <tr>
@@ -438,23 +429,23 @@ export default function Index({
                                     <th className="text-left px-4 py-3 font-bold">Responsável</th>
                                 </tr>
                             </thead>
-                            <tbody className="divide-y divide-gray-100 bg-white">
+                            <tbody className="divide-y divide-neutral-50 bg-white">
                                 {leads.map((lead) => (
-                                    <tr key={lead.id} className="hover:bg-gray-50">
+                                    <tr key={lead.id} className="hover:bg-neutral-50">
                                         <td className="px-4 py-3">
                                             <Link href={route("leads.show", lead.id)} className="font-semibold text-primary hover:underline">
                                                 {lead.display_name || lead.name}
                                             </Link>
                                         </td>
-                                        <td className="px-4 py-3 text-gray-600">{lead.phone || lead.email || "—"}</td>
+                                        <td className="px-4 py-3 text-neutral-700">{lead.phone || lead.email || "—"}</td>
                                         <td className="px-4 py-3">{lead.interest_label}</td>
-                                        <td className="px-4 py-3 text-gray-600">{lead.source_label}</td>
+                                        <td className="px-4 py-3 text-neutral-700">{lead.source_label}</td>
                                         <td className="px-4 py-3">
                                             <span className={`text-xs font-semibold rounded-full px-2 py-1 border ${STATUS_COLORS[lead.status]}`}>
                                                 {lead.status_label}
                                             </span>
                                         </td>
-                                        <td className="px-4 py-3 text-gray-600">
+                                        <td className="px-4 py-3 text-neutral-700">
                                             {lead.assigned_consultant?.name || "—"}
                                         </td>
                                     </tr>
@@ -473,7 +464,7 @@ export default function Index({
 
                 {/* GDPR deletion log — only for lead admins (#286 validation 17/09, A9) */}
                 {can?.delete && (
-                    <div className="mt-6 bg-white rounded-2xl border border-gray-100 p-5">
+                    <div className="mt-6 bg-white rounded-2xl border border-neutral-50 p-5">
                         <button
                             type="button"
                             onClick={() => setDeletionLogOpen((open) => !open)}
@@ -485,7 +476,7 @@ export default function Index({
 
                         {deletionLogOpen && (
                             <>
-                                <p className="mt-3 text-sm text-gray-600">
+                                <p className="mt-3 text-sm text-neutral-700">
                                     Prova de que os pedidos de esquecimento foram cumpridos. O email aparece mascarado de
                                     propósito: guardá-lo por inteiro aqui desfazia o apagamento.
                                 </p>
@@ -494,8 +485,8 @@ export default function Index({
                                 ) : (
                                     <ul className="mt-4 space-y-3 max-h-72 overflow-y-auto">
                                         {deletionLog.map((entry) => (
-                                            <li key={entry.id} className="border-l-2 border-gray-200 pl-3 text-sm">
-                                                <div className="text-gray-900">
+                                            <li key={entry.id} className="border-l-2 border-neutral-100 pl-3 text-sm">
+                                                <div className="text-neutral-900">
                                                     Lead #{entry.lead_id} — <span className="font-medium">{entry.lead_email_masked || "—"}</span>
                                                 </div>
                                                 <div className="text-xs text-neutral-600">
@@ -579,12 +570,12 @@ export default function Index({
                         />
                     </div>
                     <div className="flex items-center justify-between gap-4">
-                        <label className="flex items-center gap-2 text-sm text-gray-600">
+                        <label className="flex items-center gap-2 text-sm text-neutral-700">
                             <input
                                 type="checkbox"
                                 checked={data.priority_flag}
                                 onChange={(e) => setData("priority_flag", e.target.checked)}
-                                className="rounded"
+                                className="rounded-none"
                             />
                             Marcar como prioritária
                         </label>
@@ -623,7 +614,7 @@ const DOT_COLORS = {
 };
 
 function StatusDot({ status }) {
-    return <span className={`inline-block w-2 h-2 rounded-full flex-shrink-0 ${DOT_COLORS[status] || "bg-gray-300"}`} />;
+    return <span className={`inline-block w-2 h-2 rounded-full flex-shrink-0 ${DOT_COLORS[status] || "bg-neutral-200"}`} />;
 }
 
 function PriorityFlag() {

@@ -21,7 +21,7 @@ export default function TrainerDashboard({ auth, stats = {}, trainer, myClasses 
             cancelled: 'Cancelada',
         };
         return (
-            <span className={`px-2 py-1 rounded-full text-xs font-semibold ${colors[status] || 'bg-gray-100 text-gray-800'}`}>
+            <span className={`px-2 py-1 rounded-full text-xs font-semibold ${colors[status] || 'bg-neutral-50 text-neutral-900'}`}>
                 {labels[status] || status || '-'}
             </span>
         );
@@ -44,33 +44,33 @@ export default function TrainerDashboard({ auth, stats = {}, trainer, myClasses 
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
                     {/* Header */}
                     <div className="flex flex-col gap-2">
-                        <h1 className="text-3xl font-bold text-gray-900">Olá, {trainer?.user?.name || 'Formador'}</h1>
-                        <p className="text-gray-600">Visão geral das tuas turmas, formandos e próximos eventos.</p>
+                        <h1 className="text-3xl font-bold text-neutral-900">Olá, {trainer?.user?.name || 'Formador'}</h1>
+                        <p className="text-neutral-700">Visão geral das tuas turmas, formandos e próximos eventos.</p>
                     </div>
 
                     {/* Stats */}
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-blue-500">
-                            <p className="text-sm text-gray-500">Minhas Turmas</p>
+                            <p className="text-sm text-neutral-600">Minhas Turmas</p>
                             <p className="text-2xl font-bold text-blue-600">{stats.my_classes_count || 0}</p>
                         </div>
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-indigo-500">
-                            <p className="text-sm text-gray-500">Turmas em Curso</p>
+                            <p className="text-sm text-neutral-600">Turmas em Curso</p>
                             <p className="text-2xl font-bold text-indigo-600">{stats.my_classes_active || 0}</p>
                         </div>
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-green-500">
-                            <p className="text-sm text-gray-500">Formandos</p>
+                            <p className="text-sm text-neutral-600">Formandos</p>
                             <p className="text-2xl font-bold text-green-600">{stats.my_trainees_count || 0}</p>
                         </div>
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-pink-500">
-                            <p className="text-sm text-gray-500">Testes de Avaliação</p>
+                            <p className="text-sm text-neutral-600">Testes de Avaliação</p>
                             <p className="text-2xl font-bold text-pink-600">{stats.my_quizzes_count || 0}</p>
                         </div>
                     </div>
 
                     {/* Quick links */}
                     <div className="bg-white rounded-lg shadow-sm p-6">
-                        <h2 className="text-lg font-semibold text-gray-800 mb-4">Acesso Rápido</h2>
+                        <h2 className="text-lg font-semibold text-neutral-900 mb-4">Acesso Rápido</h2>
                         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
                             <Link href={route('academy.trainer.classes.index')}>
                                 <button className="w-full px-4 py-3 bg-purple-50 hover:bg-purple-100 text-purple-800 rounded-lg font-medium transition-colors">
@@ -99,7 +99,7 @@ export default function TrainerDashboard({ auth, stats = {}, trainer, myClasses 
                         {/* My classes */}
                         <div className="bg-white rounded-lg shadow-sm p-6">
                             <div className="flex justify-between items-center mb-4">
-                                <h3 className="text-lg font-semibold text-gray-800">As minhas turmas</h3>
+                                <h3 className="text-lg font-semibold text-neutral-900">As minhas turmas</h3>
                                 <SecondaryButton href={route('academy.trainer.classes.index')} className="text-sm">Ver todas</SecondaryButton>
                             </div>
                             {myClasses && myClasses.length > 0 ? (
@@ -108,21 +108,21 @@ export default function TrainerDashboard({ auth, stats = {}, trainer, myClasses 
                                         <Link
                                             key={cls.id}
                                             href={route('academy.trainer.classes.show', cls.id)}
-                                            className="block p-3 rounded-lg border border-gray-100 hover:border-blue-200 hover:bg-blue-50 transition-colors"
+                                            className="block p-3 rounded-lg border border-neutral-50 hover:border-blue-200 hover:bg-blue-50 transition-colors"
                                         >
                                             <div className="flex justify-between items-start gap-2">
                                                 <div className="flex-1">
                                                     <div className="flex items-center gap-2 flex-wrap mb-1">
-                                                        <p className="font-semibold text-gray-900">{cls.nome}</p>
+                                                        <p className="font-semibold text-neutral-900">{cls.nome}</p>
                                                         {cls.is_academy_director_class && !cls.is_created_by_current_user && (
                                                             <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-accent-light text-accent-ink">
                                                                 Diretor Academia
                                                             </span>
                                                         )}
                                                     </div>
-                                                    <p className="text-sm text-gray-600">Tipo: {tipoLabel(cls.tipo)}</p>
-                                                    <p className="text-sm text-gray-600">Início: {formatDate(cls.start_date)}</p>
-                                                    <p className="text-sm text-gray-600">Formandos: {cls.enrollments_count ?? 0}</p>
+                                                    <p className="text-sm text-neutral-700">Tipo: {tipoLabel(cls.tipo)}</p>
+                                                    <p className="text-sm text-neutral-700">Início: {formatDate(cls.start_date)}</p>
+                                                    <p className="text-sm text-neutral-700">Formandos: {cls.enrollments_count ?? 0}</p>
                                                 </div>
                                                 {statusBadge(cls.status)}
                                             </div>
@@ -130,28 +130,28 @@ export default function TrainerDashboard({ auth, stats = {}, trainer, myClasses 
                                     ))}
                                 </div>
                             ) : (
-                                <p className="text-gray-500">Ainda não tem turmas atribuídas.</p>
+                                <p className="text-neutral-600">Ainda não tem turmas atribuídas.</p>
                             )}
                         </div>
 
                         {/* Upcoming schedule */}
                         <div className="bg-white rounded-lg shadow-sm p-6">
                             <div className="flex justify-between items-center mb-4">
-                                <h3 className="text-lg font-semibold text-gray-800">Próximos eventos</h3>
+                                <h3 className="text-lg font-semibold text-neutral-900">Próximos eventos</h3>
                                 <SecondaryButton href={route('academy.trainer.schedule.index')} className="text-sm">Ver calendário</SecondaryButton>
                             </div>
                             {upcomingSchedule && upcomingSchedule.length > 0 ? (
                                 <div className="space-y-3">
                                     {upcomingSchedule.map((item) => (
-                                        <div key={item.id} className="p-3 rounded-lg border border-gray-100 bg-gray-50">
+                                        <div key={item.id} className="p-3 rounded-lg border border-neutral-50 bg-neutral-50">
                                             <div className="flex justify-between items-start">
                                                 <div>
-                                                    <p className="font-semibold text-gray-900">{item.title || 'Evento'}</p>
-                                                    <p className="text-sm text-gray-600">
+                                                    <p className="font-semibold text-neutral-900">{item.title || 'Evento'}</p>
+                                                    <p className="text-sm text-neutral-700">
                                                         {item.academy_class?.nome || 'Turma'} • {formatDateTime(item.start_time)}
                                                     </p>
                                                     {item.module && (
-                                                        <p className="text-xs text-gray-500">Módulo: {item.module?.nome}</p>
+                                                        <p className="text-xs text-neutral-600">Módulo: {item.module?.nome}</p>
                                                     )}
                                                 </div>
                                                 {statusBadge(item.status)}
@@ -160,7 +160,7 @@ export default function TrainerDashboard({ auth, stats = {}, trainer, myClasses 
                                     ))}
                                 </div>
                             ) : (
-                                <p className="text-gray-500">Sem eventos agendados.</p>
+                                <p className="text-neutral-600">Sem eventos agendados.</p>
                             )}
                         </div>
                     </div>

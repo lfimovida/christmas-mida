@@ -109,7 +109,7 @@ export default function ReviewFundingProposal({
             user={auth.user}
             header={
                 <div className="flex justify-between items-center w-full">
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Rever Proposta
                     </h2>
                     {/* Delete Button - CEO Only */}
@@ -167,7 +167,7 @@ export default function ReviewFundingProposal({
                         
                         {/* CC Documents Section */}
                         {ccDocuments && ccDocuments.length > 0 && (
-                            <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-3xl">
+                            <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-2xl">
                                 <h2 className="text-xl font-bold text-primary mb-6 uppercase">
                                     Cartões de Cidadão
                                 </h2>
@@ -187,7 +187,7 @@ export default function ReviewFundingProposal({
                         )}
                     </div>
 
-                    <div className="w-full lg:w-1/2 p-4 sm:p-6 lg:p-8 rounded-3xl bg-white flex flex-col">
+                    <div className="w-full lg:w-1/2 p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
                         <form onSubmit={submit}>
                             <div className="flex flex-col">
                                 <button
@@ -219,7 +219,7 @@ export default function ReviewFundingProposal({
                                             (statusHistory && statusHistory[0]?.description) ??
                                             "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
                                         }
-                                        className="mt-2 rounded-lg bg-gray-100 "
+                                        className="mt-2 rounded-lg bg-neutral-50 "
                                         onChange={(e) =>
                                             setData("notes", e.target.value)
                                         }
@@ -344,7 +344,7 @@ export default function ReviewFundingProposal({
                                             </button>
                                         )}
                                         {isReadOnly && (
-                                            <div className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-gray-300 text-gray-500 font-bold rounded-full cursor-not-allowed text-center">
+                                            <div className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-neutral-200 text-neutral-600 font-bold rounded-full cursor-not-allowed text-center">
                                                 Financiamento já criado - Edição bloqueada
                                             </div>
                                         )}
@@ -355,7 +355,7 @@ export default function ReviewFundingProposal({
                                                 <label className="uppercase text-xs font-bold text-primary">
                                                     ENVIAR DOCUMENTOS
                                                 </label>
-                                                <div className="uppercase bg-gray-100 p-5 rounded-2xl mt-2 text-primary">
+                                                <div className="uppercase bg-neutral-50 p-5 rounded-2xl mt-2 text-primary">
                                                     Estás a enviar e-mail para
                                                     <br />
                                                     <b>Cliente@email.com</b> com
@@ -371,7 +371,7 @@ export default function ReviewFundingProposal({
                                                     </b>
                                                 </div>
                                             </div>
-                                            <div className="flex items-center space-x-2 text-gray-700">
+                                            <div className="flex items-center space-x-2 text-neutral-800">
                                                 {/* Ícone de Upload */}
                                                 <IoMdDownload
                                                     className="text-blue-500"

@@ -34,10 +34,10 @@ export default function ComingSoon({ auth, feature }) {
                     <h1 className="text-3xl sm:text-4xl font-black text-primary mb-4">
                         Em Breve
                     </h1>
-                    <p className="text-lg sm:text-xl text-gray-700 mb-2">
+                    <p className="text-lg sm:text-xl text-neutral-800 mb-2">
                         {featureName} estará disponível em breve.
                     </p>
-                    <p className="text-sm sm:text-base text-gray-500">
+                    <p className="text-sm sm:text-base text-neutral-600">
                         Estamos a trabalhar para trazer esta funcionalidade o mais rápido possível.
                     </p>
                     {/* LF-100369 G7 — a página não tinha saída. */}

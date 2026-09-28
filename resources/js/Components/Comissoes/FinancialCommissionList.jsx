@@ -28,6 +28,7 @@ import { apiUrl } from '@/Utils/apiUrl';
 import { cn } from '@/lib/utils';
 import { fieldClass } from '@/lib/fieldStyles';
 import { autoOpenIds, isCommissionOpen, setAllOverrides } from '@/lib/commissionCollapse';
+import { COMMISSION_STATUS_TONE, statusBadge, statusLeftBorder } from "@/lib/statusStyles";
 
 const getMonthName = (month) => {
     const months = [
@@ -46,31 +47,9 @@ const translateStatus = (status) => {
     }
 };
 
-const getStatusColor = (status) => {
-    switch (status) {
-        case 'pending-receipt':
-            return 'border-l-danger'; // Vermelho: falta o recibo
-        case 'pending-payment':
-            return 'border-l-warning'; // Laranja: falta pagar
-        case 'paid':
-            return 'border-l-success'; // Verde: paga
-        default:
-            return 'border-l-neutral-300';
-    }
-};
+const getStatusColor = (status) => statusLeftBorder(COMMISSION_STATUS_TONE, status);
 
-const getStatusBadgeColor = (status) => {
-    switch (status) {
-        case 'pending-receipt':
-            return 'bg-danger-light text-danger';
-        case 'pending-payment':
-            return 'bg-warning-light text-warning';
-        case 'paid':
-            return 'bg-success-light text-success';
-        default:
-            return 'bg-neutral-100 text-neutral-700';
-    }
-};
+const getStatusBadgeColor = (status) => statusBadge(COMMISSION_STATUS_TONE, status);
 
 export default function FinancialCommissionList({ commissions = {}, users = [], initialFilters = {} }) {
     const queryClient = useQueryClient();

@@ -110,7 +110,7 @@ export default function TeamProduction({ type, resultados, periodLabel }) {
                 blocks of a sector have independent pickers and this one follows
                 only the first. */}
             {periodLabel && (
-                <span className="mt-0.5 block text-xs text-gray-500">
+                <span className="mt-0.5 block text-xs text-neutral-600">
                     {sourceBlock} · {periodLabel}
                 </span>
             )}
@@ -121,7 +121,7 @@ export default function TeamProduction({ type, resultados, periodLabel }) {
                         {rows.map((row, index) => (
                             <li
                                 key={`${row.name}-${index}`}
-                                className="flex items-center gap-2 sm:gap-3 py-2 border-b border-gray-100 last:border-b-0"
+                                className="flex items-center gap-2 sm:gap-3 py-2 border-b border-neutral-50 last:border-b-0"
                             >
                                 <span className="w-4 shrink-0 text-xs font-bold text-neutral-600 tabular-nums">
                                     {index + 1}

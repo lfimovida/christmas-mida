@@ -88,7 +88,7 @@ export default function NavigatePerObjective({ fixed = [], defaults = [], center
                 Navegar por objetivo
             </span>
 
-            <div className="bg-primary-light rounded-3xl w-full p-3 sm:p-5">
+            <div className="bg-primary-light rounded-2xl w-full p-3 sm:p-5">
                 {/* Mobile: Grid layout (columns) */}
                 <div className="grid grid-cols-2 sm:hidden gap-2">
                     {cards.map((card) => (

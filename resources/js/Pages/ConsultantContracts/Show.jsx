@@ -81,17 +81,17 @@ export default function ConsultantContractShow({ consultant, contract, statuses 
                         &larr; Voltar
                     </Link>
                     <h1 className="text-2xl font-bold text-accent-ink truncate">{consultant.name}</h1>
-                    <span className={`ml-auto px-3 py-1 rounded-full text-sm font-semibold ${meta.badge || "bg-gray-100 text-gray-700"}`}>
+                    <span className={`ml-auto px-3 py-1 rounded-full text-sm font-semibold ${meta.badge || "bg-neutral-50 text-neutral-800"}`}>
                         {meta.label || contract?.status}
                     </span>
                 </div>
 
                 {consultant.email && (
-                    <p className="text-sm text-gray-500 mb-6">{consultant.email}</p>
+                    <p className="text-sm text-neutral-600 mb-6">{consultant.email}</p>
                 )}
 
                 {/* Current contract */}
-                <div className="bg-white rounded-xl shadow p-6 mb-6">
+                <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
                     <h2 className="text-lg font-semibold text-accent-ink mb-4">Contrato</h2>
                     {contract?.has_file ? (
                         <div className="flex items-center justify-between gap-4 flex-wrap">
@@ -100,7 +100,7 @@ export default function ConsultantContractShow({ consultant, contract, statuses 
                                     <FileText size={20} />
                                 </div>
                                 <div className="min-w-0">
-                                    <p className="font-medium text-gray-800 truncate">{contract.original_name || "Contrato"}</p>
+                                    <p className="font-medium text-neutral-900 truncate">{contract.original_name || "Contrato"}</p>
                                     <p className="text-xs text-neutral-600">
                                         {formatSize(contract.size)} · Carregado em {formatDate(contract.uploaded_at)}
                                     </p>
@@ -124,22 +124,22 @@ export default function ConsultantContractShow({ consultant, contract, statuses 
                             </div>
                         </div>
                     ) : (
-                        <p className="text-sm text-gray-500">Ainda não existe contrato carregado para este consultor.</p>
+                        <p className="text-sm text-neutral-600">Ainda não existe contrato carregado para este consultor.</p>
                     )}
                 </div>
 
                 {/* Upload */}
-                <div className="bg-white rounded-xl shadow p-6 mb-6">
+                <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
                     <h2 className="text-lg font-semibold text-accent-ink mb-1">
                         {contract?.has_file ? "Substituir contrato" : "Carregar contrato"}
                     </h2>
-                    <p className="text-xs text-gray-500 mb-4">
+                    <p className="text-xs text-neutral-600 mb-4">
                         PDF ou imagem (JPG, PNG, WEBP), até 20&nbsp;MB. Ao carregar, o contrato fica marcado como <strong>Finalizado</strong>.
                     </p>
                     <form onSubmit={submit} className="space-y-4">
-                        <label className="flex flex-col items-center justify-center gap-2 border-2 border-dashed border-gray-300 rounded-xl p-8 cursor-pointer hover:border-accent/50 transition text-center">
+                        <label className="flex flex-col items-center justify-center gap-2 border-2 border-dashed border-neutral-200 rounded-2xl p-8 cursor-pointer hover:border-accent/50 transition text-center">
                             <UploadCloud size={28} className="text-neutral-600" />
-                            <span className="text-sm text-gray-600">
+                            <span className="text-sm text-neutral-700">
                                 {file ? file.name : "Clique para escolher o ficheiro"}
                             </span>
                             <input
@@ -162,7 +162,7 @@ export default function ConsultantContractShow({ consultant, contract, statuses 
                 </div>
 
                 {/* State */}
-                <div className="bg-white rounded-xl shadow p-6">
+                <div className="bg-white rounded-2xl shadow-sm p-6">
                     <h2 className="text-lg font-semibold text-accent-ink mb-4">Estado do contrato</h2>
                     <div className="flex flex-wrap gap-2">
                         {statuses.map((s) => {
@@ -175,7 +175,7 @@ export default function ConsultantContractShow({ consultant, contract, statuses 
                                     className={`px-4 py-2 rounded-full text-sm font-medium transition ${
                                         active
                                             ? "bg-accent text-accent-foreground"
-                                            : "bg-white text-gray-600 border border-gray-200 hover:border-accent/40"
+                                            : "bg-white text-neutral-700 border border-neutral-100 hover:border-accent/40"
                                     }`}
                                 >
                                     {sm.label || s}

@@ -78,7 +78,7 @@ export default function DocumentsIndex({ auth, documents, users, pagination = nu
                 user={auth.user}
                 news={false}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Gerir Documentos
                     </h2>
                 }
@@ -106,9 +106,9 @@ export default function DocumentsIndex({ auth, documents, users, pagination = nu
                                         value={search}
                                         onChange={(e) => setSearch(e.target.value)}
                                         placeholder="Procurar por nome…"
-                                        className="flex-1 min-w-0 rounded-3xl bg-white border border-transparent focus:border-primary focus:ring-2 focus:ring-accent px-4 py-2"
+                                        className="flex-1 min-w-0 rounded-full bg-white border border-transparent focus:border-primary focus:ring-2 focus:ring-accent px-4 py-2"
                                     />
-                                    <button type="submit" className="rounded-3xl bg-primary text-white px-4 py-2 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+                                    <button type="submit" className="rounded-full bg-primary text-white px-4 py-2 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
                                         Procurar
                                     </button>
                                 </form>
@@ -125,7 +125,7 @@ export default function DocumentsIndex({ auth, documents, users, pagination = nu
                                         {documents.map((item) => (
                                             <div
                                                 key={item.id}
-                                                className="border-2 border-gray-200 rounded-lg p-3 sm:p-4 hover:border-primary transition-colors"
+                                                className="border-2 border-neutral-100 rounded-lg p-3 sm:p-4 hover:border-primary transition-colors"
                                             >
                                                 <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 sm:gap-4">
                                                     <div className="flex-1 min-w-0">
@@ -134,7 +134,7 @@ export default function DocumentsIndex({ auth, documents, users, pagination = nu
                                                                 {item.name}
                                                             </h3>
                                                             <span
-                                                                className={`px-2 py-1 rounded text-xs font-semibold whitespace-nowrap ${
+                                                                className={`px-2 py-1 rounded-lg text-xs font-semibold whitespace-nowrap ${
                                                                     item.is_public
                                                                         ? "bg-green-100 text-green-800"
                                                                         : "bg-blue-100 text-blue-800"
@@ -143,12 +143,12 @@ export default function DocumentsIndex({ auth, documents, users, pagination = nu
                                                                 {item.is_public ? "Público" : "Privado"}
                                                             </span>
                                                         </div>
-                                                        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 sm:gap-4 text-xs text-gray-500">
+                                                        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 sm:gap-4 text-xs text-neutral-600">
                                                             {item.creator && (
                                                                 <span className="break-words">Criado por: {item.creator}</span>
                                                             )}
                                                             {item.assigned_role && (
-                                                                <span className="px-2 py-0.5 bg-purple-100 text-purple-800 rounded whitespace-nowrap">
+                                                                <span className="px-2 py-0.5 bg-purple-100 text-purple-800 rounded-lg whitespace-nowrap">
                                                                     Função: {item.assigned_role}
                                                                 </span>
                                                             )}
@@ -165,7 +165,7 @@ export default function DocumentsIndex({ auth, documents, users, pagination = nu
                                                         {isPreviewable(item) && (
                                                             <button
                                                                 onClick={() => setPreviewDoc(item)}
-                                                                className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
+                                                                className="bg-neutral-500 hover:bg-neutral-700 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
                                                             >
                                                                 Pré-visualizar
                                                             </button>
@@ -195,13 +195,13 @@ export default function DocumentsIndex({ auth, documents, users, pagination = nu
                                         {pagination && pagination.last_page > 1 && (
                                             <nav aria-label="Páginas de documentos" className="flex items-center justify-between gap-4 pt-4">
                                                 {pagination.prev_url ? (
-                                                    <Link href={pagination.prev_url} preserveScroll className="rounded-3xl border border-neutral-500 px-4 py-2 font-semibold text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">Anterior</Link>
+                                                    <Link href={pagination.prev_url} preserveScroll className="rounded-full border border-neutral-500 px-4 py-2 font-semibold text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">Anterior</Link>
                                                 ) : <span />}
                                                 <span className="text-sm text-neutral-700">
                                                     Página {pagination.current_page} de {pagination.last_page} · {pagination.total} documentos
                                                 </span>
                                                 {pagination.next_url ? (
-                                                    <Link href={pagination.next_url} preserveScroll className="rounded-3xl border border-neutral-500 px-4 py-2 font-semibold text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">Seguinte</Link>
+                                                    <Link href={pagination.next_url} preserveScroll className="rounded-full border border-neutral-500 px-4 py-2 font-semibold text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">Seguinte</Link>
                                                 ) : <span />}
                                             </nav>
                                         )}
@@ -212,7 +212,7 @@ export default function DocumentsIndex({ auth, documents, users, pagination = nu
                                     </p>
                                 ) : (
                                     <div className="text-center py-12">
-                                        <p className="text-gray-500 text-lg">
+                                        <p className="text-neutral-600 text-lg">
                                             Ainda não há documentos criados.
                                         </p>
                                         <PrimaryButton href={route("documents.create")} className="mt-4 inline-block">Criar Primeiro Documento</PrimaryButton>
@@ -228,10 +228,10 @@ export default function DocumentsIndex({ auth, documents, users, pagination = nu
                     {previewDoc && (
                         <div className="p-6">
                             <div className="flex justify-between items-center mb-4">
-                                <h3 className="text-lg font-semibold text-gray-900">{previewDoc.name}</h3>
+                                <h3 className="text-lg font-semibold text-neutral-900">{previewDoc.name}</h3>
                                 <button
                                     onClick={() => setPreviewDoc(null)}
-                                    className="text-neutral-600 hover:text-gray-600"
+                                    className="text-neutral-600 hover:text-neutral-700"
                                 >
                                     <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
@@ -242,14 +242,14 @@ export default function DocumentsIndex({ auth, documents, users, pagination = nu
                                 {isPdfFile(previewDoc) ? (
                                     <iframe
                                         src={route('documents.view', previewDoc.id)}
-                                        className="w-full h-[70vh] border rounded"
+                                        className="w-full h-[70vh] border rounded-lg"
                                         title={previewDoc.name}
                                     />
                                 ) : (
                                     <img
                                         src={route('documents.view', previewDoc.id)}
                                         alt={previewDoc.name}
-                                        className="max-w-full max-h-[70vh] object-contain rounded"
+                                        className="max-w-full max-h-[70vh] object-contain rounded-lg"
                                     />
                                 )}
                             </div>
@@ -262,7 +262,7 @@ export default function DocumentsIndex({ auth, documents, users, pagination = nu
                                 </a>
                                 <button
                                     onClick={() => setPreviewDoc(null)}
-                                    className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                    className="bg-neutral-500 hover:bg-neutral-700 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                 >
                                     Fechar
                                 </button>

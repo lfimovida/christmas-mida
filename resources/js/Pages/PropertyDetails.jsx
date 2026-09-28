@@ -237,7 +237,7 @@ export default function PropertyDetails({ property }) {
                                                     onClick={() => selectThumbnail(index)}
                                                     className={`flex-shrink-0 w-20 h-20 sm:w-24 sm:h-24 rounded-lg overflow-hidden border-2 transition-all cursor-pointer ${
                                                         selectedThumbnailIndex === index
-                                                            ? "border-primary shadow-md"
+                                                            ? "border-primary shadow-sm"
                                                             : "border-neutral-200 hover:border-neutral-300"
                                                     }`}
                                                 >
@@ -439,7 +439,7 @@ export default function PropertyDetails({ property }) {
                                                         href={route('documents.public.download', document.id)}
                                                         target="_blank"
                                                         rel="noopener noreferrer"
-                                                        className="flex items-center justify-between p-4 bg-white border border-neutral-200 rounded-lg hover:border-primary hover:shadow-md transition-all group"
+                                                        className="flex items-center justify-between p-4 bg-white border border-neutral-200 rounded-lg hover:border-primary hover:shadow-lg transition-all group"
                                                     >
                                                         <div className="flex items-center gap-3">
                                                             <svg className="w-6 h-6 text-primary group-hover:text-accent-ink transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">

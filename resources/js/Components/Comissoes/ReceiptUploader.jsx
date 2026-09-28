@@ -233,7 +233,7 @@ export default function ReceiptUploader({
                 <div className="space-y-2">
                     {isEditing && (
                         <div className="flex items-center justify-between mb-2">
-                            <p className="text-sm text-gray-600">Substituir recibo existente</p>
+                            <p className="text-sm text-neutral-700">Substituir recibo existente</p>
                             <Button
                                 variant="outline"
                                 size="sm"
@@ -248,7 +248,7 @@ export default function ReceiptUploader({
                         {...getRootProps()}
                         className={`
                             border-2 border-dashed rounded-lg p-4 cursor-pointer transition-colors
-                            ${isDragActive ? 'border-accent bg-accent/10' : 'border-gray-300 hover:border-accent hover:bg-gray-50'}
+                            ${isDragActive ? 'border-accent bg-accent/10' : 'border-neutral-200 hover:border-accent hover:bg-neutral-50'}
                             ${isUploading ? 'opacity-50 cursor-not-allowed' : ''}
                         `}
                     >
@@ -258,14 +258,14 @@ export default function ReceiptUploader({
                                 size={32}
                                 className={isDragActive ? 'text-accent-ink' : 'text-neutral-600'}
                             />
-                            <p className="text-sm text-center text-gray-600">
+                            <p className="text-sm text-center text-neutral-700">
                                 {isDragActive
                                     ? 'Solte o ficheiro aqui'
                                     : isEditing
                                     ? 'Clique ou arraste o novo recibo aqui'
                                     : 'Clique ou arraste o recibo aqui'}
                             </p>
-                            <p className="text-xs text-gray-500">
+                            <p className="text-xs text-neutral-600">
                                 PDF, JPG ou PNG
                             </p>
                         </div>
@@ -285,11 +285,11 @@ export default function ReceiptUploader({
                                 <img
                                     src={URL.createObjectURL(previewFile)}
                                     alt="Preview"
-                                    className="max-w-full h-auto rounded"
+                                    className="max-w-full h-auto rounded-lg"
                                 />
                             ) : (
-                                <div className="flex items-center justify-center p-8 bg-gray-100 rounded">
-                                    <p className="text-gray-600">Pré-visualização não disponível para PDF</p>
+                                <div className="flex items-center justify-center p-8 bg-neutral-50 rounded-lg">
+                                    <p className="text-neutral-700">Pré-visualização não disponível para PDF</p>
                                 </div>
                             )}
                         </div>

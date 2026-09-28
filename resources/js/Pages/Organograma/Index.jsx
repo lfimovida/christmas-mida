@@ -42,10 +42,10 @@ const ROLE_STYLE = {
     TeamDirector: { bar: "bg-green-500", tint: "bg-green-50", ring: "ring-green-200" },
     CreditManager: { bar: "bg-cyan-600", tint: "bg-cyan-50", ring: "ring-cyan-200" },
     AcademyDirector: { bar: "bg-fuchsia-500", tint: "bg-fuchsia-50", ring: "ring-fuchsia-200" },
-    Consultant: { bar: "bg-gray-400", tint: "bg-white", ring: "ring-gray-200" },
+    Consultant: { bar: "bg-neutral-400", tint: "bg-white", ring: "ring-neutral-100" },
     Trainee: { bar: "bg-orange-400", tint: "bg-orange-50", ring: "ring-orange-200" },
 };
-const DEFAULT_STYLE = { bar: "bg-gray-300", tint: "bg-white", ring: "ring-gray-200" };
+const DEFAULT_STYLE = { bar: "bg-neutral-200", tint: "bg-white", ring: "ring-neutral-100" };
 
 // Count every descendant under a node (for the collapsed badge).
 const countDescendants = (node) =>
@@ -92,7 +92,7 @@ function NodeBox({ node, expanded, onToggle, authUserId, dnd }) {
             {...(hasChildren
                 ? { ...pressable(() => onToggle()), "aria-expanded": !!expanded }
                 : {})}
-            className={`relative w-52 rounded-xl border border-gray-200 ${style.tint} shadow-sm overflow-hidden transition-all hover:shadow-md ${PRESSABLE_FOCUS} ${
+            className={`relative w-52 rounded-2xl border border-neutral-100 ${style.tint} shadow-sm overflow-hidden transition-all hover:shadow-lg ${PRESSABLE_FOCUS} ${
                 canEdit ? "cursor-grab active:cursor-grabbing" : hasChildren ? "cursor-pointer" : ""
             } ${beingDragged ? "opacity-40" : ""} ${ringClass}`}
         >
@@ -108,13 +108,13 @@ function NodeBox({ node, expanded, onToggle, authUserId, dnd }) {
                         className="w-10 h-10 rounded-full object-cover border-2 border-white shadow-sm flex-shrink-0"
                     />
                 ) : (
-                    <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center text-lg font-bold text-neutral-600 border border-gray-200 flex-shrink-0">
+                    <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center text-lg font-bold text-neutral-600 border border-neutral-100 flex-shrink-0">
                         {node.name?.charAt(0) || "?"}
                     </div>
                 )}
 
                 <div className="flex-1 min-w-0">
-                    <p className="font-semibold text-sm leading-tight text-gray-900 break-words">
+                    <p className="font-semibold text-sm leading-tight text-neutral-900 break-words">
                         {node.name}
                         {isMe && <span className="text-neutral-600 font-normal"> (eu)</span>}
                     </p>
@@ -157,7 +157,7 @@ function OrgNode({ node, depth = 0, authUserId, dnd }) {
             {showChildren && (
                 <>
                     {/* Vertical drop line from this node down to the children bar */}
-                    <div className="w-px h-6 bg-gray-300" />
+                    <div className="w-px h-6 bg-neutral-200" />
 
                     {/* Children row. Each child cell draws its own connector segment:
                         a vertical line up (before) + a horizontal bar (after), with the
@@ -168,8 +168,8 @@ function OrgNode({ node, depth = 0, authUserId, dnd }) {
                             <div
                                 key={child.id}
                                 className="relative flex flex-col items-center px-3 pt-6
-                                    before:content-[''] before:absolute before:top-0 before:left-1/2 before:-translate-x-1/2 before:w-px before:h-6 before:bg-gray-300
-                                    after:content-[''] after:absolute after:top-0 after:left-0 after:right-0 after:h-px after:bg-gray-300
+                                    before:content-[''] before:absolute before:top-0 before:left-1/2 before:-translate-x-1/2 before:w-px before:h-6 before:bg-neutral-200
+                                    after:content-[''] after:absolute after:top-0 after:left-0 after:right-0 after:h-px after:bg-neutral-200
                                     first:after:left-1/2 last:after:right-1/2 only:after:hidden"
                             >
                                 <OrgNode node={child} depth={depth + 1} authUserId={authUserId} dnd={dnd} />
@@ -268,7 +268,7 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
             <div className="max-w-[1700px] mx-auto py-8 px-4">
                 <div className="mb-6 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
                     <div>
-                        <h1 className="text-2xl font-bold text-gray-900">Organograma</h1>
+                        <h1 className="text-2xl font-bold text-neutral-900">Organograma</h1>
                         <p className="text-sm text-neutral-600 mt-1">
                             {linkedCount} membros na hierarquia
                             {unlinked.length > 0 && ` · ${unlinked.length} sem supervisor atribuído`}
@@ -286,11 +286,11 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
                     </div>
 
                     {/* Zoom controls */}
-                    <div className="flex items-center gap-1 bg-white border border-gray-200 rounded-lg p-1 shadow-sm self-start sm:self-auto">
+                    <div className="flex items-center gap-1 bg-white border border-neutral-100 rounded-lg p-1 shadow-sm self-start sm:self-auto">
                         <button
                             onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
                             disabled={zoom <= ZOOM_MIN}
-                            className="p-2 rounded-md hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed text-gray-600"
+                            className="p-2 rounded-full hover:bg-neutral-50 disabled:opacity-40 disabled:cursor-not-allowed text-neutral-700"
                             title="Reduzir"
                         >
                             <IoRemove size={16} />
@@ -301,15 +301,15 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
                         <button
                             onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}
                             disabled={zoom >= ZOOM_MAX}
-                            className="p-2 rounded-md hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed text-gray-600"
+                            className="p-2 rounded-full hover:bg-neutral-50 disabled:opacity-40 disabled:cursor-not-allowed text-neutral-700"
                             title="Ampliar"
                         >
                             <IoAdd size={16} />
                         </button>
-                        <div className="w-px h-5 bg-gray-200 mx-1" />
+                        <div className="w-px h-5 bg-neutral-100 mx-1" />
                         <button
                             onClick={() => setZoom(1)}
-                            className="p-2 rounded-md hover:bg-gray-100 text-gray-600"
+                            className="p-2 rounded-full hover:bg-neutral-50 text-neutral-700"
                             title="Repor zoom"
                         >
                             <IoRefresh size={16} />
@@ -318,7 +318,7 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
                 </div>
 
                 {/* Diagram canvas — scrolls horizontally and vertically for large trees */}
-                <div className="bg-gray-50 rounded-xl shadow-sm border border-gray-200 mb-6 overflow-auto min-h-[75vh]">
+                <div className="bg-neutral-50 rounded-2xl shadow-sm border border-neutral-100 mb-6 overflow-auto min-h-[75vh]">
                     {(tree || []).length === 0 ? (
                         <p className="text-neutral-600 text-center py-12">Sem dados de hierarquia disponíveis.</p>
                     ) : (
@@ -337,25 +337,25 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
 
                 {/* Unlinked users */}
                 {unlinked.length > 0 && (
-                    <div className="bg-white rounded-xl shadow-sm border border-gray-200">
+                    <div className="bg-white rounded-2xl shadow-sm border border-neutral-100">
                         <button
                             onClick={() => setShowUnlinked(!showUnlinked)}
-                            className="w-full flex items-center justify-between p-4 text-left hover:bg-gray-50 transition-colors rounded-xl"
+                            className="w-full flex items-center justify-between p-4 text-left hover:bg-neutral-50 transition-colors rounded-full"
                         >
                             <div className="flex items-center gap-2">
                                 <IoPersonOutline className="text-neutral-600" />
-                                <span className="text-sm font-semibold text-gray-600">
+                                <span className="text-sm font-semibold text-neutral-700">
                                     Sem supervisor atribuído ({unlinked.length})
                                 </span>
                             </div>
                             {showUnlinked ? <IoChevronUp className="text-neutral-600" /> : <IoChevronDown className="text-neutral-600" />}
                         </button>
                         {showUnlinked && (
-                            <div className="border-t border-gray-100 p-4">
+                            <div className="border-t border-neutral-50 p-4">
                                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
                                     {unlinked.map((u) => (
                                         <div key={u.id} className="text-xs text-neutral-600 py-1">
-                                            <span className="font-medium text-gray-700">{u.name}</span>
+                                            <span className="font-medium text-neutral-800">{u.name}</span>
                                             <span className="ml-1">· {ROLE_LABELS[u.role] || u.role}</span>
                                         </div>
                                     ))}
@@ -370,10 +370,10 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
             <Modal show={!!pending} onClose={() => !saving && setPending(null)} maxWidth="md">
                 {pending && (
                     <div className="p-6">
-                        <h3 className="text-lg font-bold text-gray-900 mb-2">Mudar supervisor</h3>
-                        <p className="text-sm text-gray-600 mb-6">
-                            Tornar <span className="font-semibold text-gray-900">{names[pending.dragId]}</span> subordinado(a) de{" "}
-                            <span className="font-semibold text-gray-900">{names[pending.targetId]}</span>?
+                        <h3 className="text-lg font-bold text-neutral-900 mb-2">Mudar supervisor</h3>
+                        <p className="text-sm text-neutral-700 mb-6">
+                            Tornar <span className="font-semibold text-neutral-900">{names[pending.dragId]}</span> subordinado(a) de{" "}
+                            <span className="font-semibold text-neutral-900">{names[pending.targetId]}</span>?
                             <br />
                             <span className="text-neutral-600">O ramo inteiro acompanha esta mudança.</span>
                         </p>
@@ -381,7 +381,7 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
                             <button
                                 onClick={() => setPending(null)}
                                 disabled={saving}
-                                className="px-4 py-2 rounded-lg border border-gray-300 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                                className="px-4 py-2 rounded-lg border border-neutral-200 text-sm font-medium text-neutral-800 hover:bg-neutral-50 disabled:opacity-50"
                             >
                                 Cancelar
                             </button>

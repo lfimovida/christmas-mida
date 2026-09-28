@@ -148,7 +148,7 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
     };
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             {askDialog}
             <div className="flex items-center justify-between gap-3 mb-4">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">Marketing do Imóvel</h3>
@@ -160,7 +160,7 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
             {!collapsed && (
                 <div className="space-y-7">
                     {locked && (
-                        <p className="text-sm text-amber-800 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3 flex items-start gap-2">
+                        <p className="text-sm text-amber-800 bg-amber-50 border-l-8 border-accent rounded-2xl px-4 py-3 flex items-start gap-2">
                             <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                             <span>
                                 <strong className="block">Marketing fechado</strong>
@@ -202,7 +202,7 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
                             )}
                         </div>
                         {canWrite && (
-                            <p className="text-xs text-amber-800 bg-amber-50 rounded-xl px-4 py-2.5 mb-3 flex items-start gap-2">
+                            <p className="text-xs text-amber-800 bg-amber-50 rounded-2xl px-4 py-2.5 mb-3 flex items-start gap-2">
                                 <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                                 <span>
                                     Carrega aqui <strong>só fotografias do imóvel</strong>. Documentos —
@@ -214,12 +214,12 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
                             </p>
                         )}
                         {images.length === 0 ? (
-                            <p className="text-sm text-gray-500">Ainda não há fotografias do imóvel.</p>
+                            <p className="text-sm text-neutral-600">Ainda não há fotografias do imóvel.</p>
                         ) : (
                             <div className="flex gap-3 overflow-x-auto pb-1">
                                 {images.map((image, index) => (
                                     <div key={image.id} className="relative flex-shrink-0 group">
-                                        <img src={image.src} alt={`Fotografia ${index + 1} do imóvel`} className="h-28 w-40 object-cover rounded-xl" />
+                                        <img src={image.src} alt={`Fotografia ${index + 1} do imóvel`} className="h-28 w-40 object-cover rounded-2xl" />
                                         {canManage && (
                                             <button
                                                 type="button"
@@ -259,10 +259,10 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
                             disabled={!canWrite}
                             rows={8}
                             placeholder="Escreve aqui o texto do anúncio, ou pede à Mida para o escrever a partir dos dados e dos documentos do imóvel."
-                            className="w-full px-4 py-3 bg-gray-100 rounded-xl text-sm text-gray-700 placeholder-gray-400 resize-y border-0 focus:ring-2 focus:ring-accent"
+                            className="w-full px-4 py-3 bg-neutral-50 rounded-2xl text-sm text-neutral-800 placeholder-neutral-400 resize-y border-0 focus:ring-2 focus:ring-accent"
                         />
                         <div className="flex flex-wrap items-center justify-between gap-3 mt-2">
-                            <p className="text-xs text-gray-500">
+                            <p className="text-xs text-neutral-600">
                                 {marketing.listing_text_updated_at_formatted
                                     ? `${marketing.listing_text_source_label || "Guardado"} · ${marketing.listing_text_updated_by || "—"} · ${marketing.listing_text_updated_at_formatted}`
                                     : "Ainda não há texto guardado."}
@@ -298,14 +298,14 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
                             )}
                         </div>
                         {materials.length === 0 ? (
-                            <p className="text-sm text-gray-500">Ainda não há material de marketing carregado.</p>
+                            <p className="text-sm text-neutral-600">Ainda não há material de marketing carregado.</p>
                         ) : (
                             <ul className="space-y-2">
                                 {materials.map((doc) => (
-                                    <li key={doc.id} className="flex flex-wrap items-center justify-between gap-3 border border-gray-100 rounded-xl px-4 py-2.5">
+                                    <li key={doc.id} className="flex flex-wrap items-center justify-between gap-3 border border-neutral-50 rounded-2xl px-4 py-2.5">
                                         <div className="min-w-0">
                                             <p className="text-sm font-bold text-black break-all">{doc.name}</p>
-                                            <p className="text-xs text-gray-500">Carregado por {doc.uploaded_by || "—"} em {doc.uploaded_at_formatted}</p>
+                                            <p className="text-xs text-neutral-600">Carregado por {doc.uploaded_by || "—"} em {doc.uploaded_at_formatted}</p>
                                         </div>
                                         <div className="flex items-center gap-3 flex-shrink-0">
                                             <a href={doc.url} target="_blank" rel="noopener noreferrer" className="text-xs font-bold text-accent-ink hover:underline inline-flex items-center gap-1"><FaDownload className="w-3 h-3" />Abrir</a>
@@ -322,16 +322,16 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
                     </section>
 
                     {/* ---------------------------------------------- pilotar o drone */}
-                    <section className="rounded-2xl border border-dashed border-gray-300 bg-gray-50 px-4 py-5">
+                    <section className="rounded-2xl border border-dashed border-neutral-200 bg-neutral-50 px-4 py-5">
                         <div className="flex flex-wrap items-center justify-between gap-3">
                             <div>
-                                <p className="font-bold text-gray-600 text-sm flex items-center gap-2">
+                                <p className="font-bold text-neutral-700 text-sm flex items-center gap-2">
                                     Pilotar o Drone
-                                    <span className="text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-gray-200 text-gray-600">Brevemente</span>
+                                    <span className="text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-700">Brevemente</span>
                                 </p>
-                                <p className="text-xs text-gray-500 mt-1">A captação de imagens por drone vai ser integrada aqui.</p>
+                                <p className="text-xs text-neutral-600 mt-1">A captação de imagens por drone vai ser integrada aqui.</p>
                             </div>
-                            <button type="button" disabled aria-disabled="true" className="text-xs font-bold text-white px-5 py-2 rounded-full bg-gray-300 cursor-not-allowed">
+                            <button type="button" disabled aria-disabled="true" className="text-xs font-bold text-white px-5 py-2 rounded-full bg-neutral-200 cursor-not-allowed">
                                 Iniciar comando
                             </button>
                         </div>

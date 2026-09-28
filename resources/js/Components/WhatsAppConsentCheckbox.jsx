@@ -37,7 +37,7 @@ export default function WhatsAppConsentCheckbox({
     // keeps the look it already has.
     const STYLES = {
         light: {
-            input: "border-gray-300 text-accent-ink focus:ring-accent",
+            input: "border-neutral-200 text-accent-ink focus:ring-accent",
             label: "text-neutral-700",
             note: "text-neutral-600",
         },
@@ -67,7 +67,7 @@ export default function WhatsAppConsentCheckbox({
                 name={id}
                 checked={checked === true}
                 onChange={(e) => onChange(e.target.checked)}
-                className={`mt-1 h-4 w-4 flex-shrink-0 cursor-pointer rounded ${style.input}`}
+                className={`mt-1 h-4 w-4 flex-shrink-0 cursor-pointer rounded-none ${style.input}`}
             />
             <label
                 htmlFor={id}

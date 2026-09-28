@@ -90,7 +90,7 @@ export default function List({ auth, mode, filter, title, processes = [], sideMe
     };
 
     return (
-        <AuthenticatedLayout bgColor="bg-secondary" user={auth.user} header={<h2 className="font-semibold text-xl text-gray-800 leading-tight">Processos — {subtitle}</h2>}>
+        <AuthenticatedLayout bgColor="bg-secondary" user={auth.user} header={<h2 className="font-semibold text-xl text-neutral-900 leading-tight">Processos — {subtitle}</h2>}>
             <Head title={`Processos — ${subtitle}`} />
             {askDialog}
             <div className="pt-6 sm:pt-8 md:pt-12 bg-secondary min-h-screen pb-16">
@@ -101,14 +101,14 @@ export default function List({ auth, mode, filter, title, processes = [], sideMe
                         <section className="mb-6 sm:mb-8">
                             <div className="lg:hidden flex justify-between items-center mb-4">
                                 <button onClick={() => router.visit(route("real-estate.processes"))} className="flex items-center gap-2 text-primary font-bold hover:underline"><FaArrowLeft className="w-4 h-4" />Voltar</button>
-                                <button onClick={() => setMenuOpen(true)} className="bg-white rounded-lg p-3 shadow-below" aria-label="Abrir menu"><FaBars className="w-6 h-6 text-accent-ink" /></button>
+                                <button onClick={() => setMenuOpen(true)} className="bg-white rounded-lg p-3 shadow-sm" aria-label="Abrir menu"><FaBars className="w-6 h-6 text-accent-ink" /></button>
                             </div>
                             <div className="flex flex-col md:flex-row md:justify-between md:items-start gap-4">
                                 <div>
                                     <h1 className="font-black text-3xl sm:text-4xl lg:text-5xl text-primary">Processos</h1>
                                     <p className="font-black text-xl sm:text-2xl text-accent-ink mt-1">{subtitle}</p>
                                     {activeFilters?.consultant && mode !== "consultant" && (
-                                        <p className="text-xs text-gray-500 mt-1">A mostrar apenas {activeFilters.consultant.name}</p>
+                                        <p className="text-xs text-neutral-600 mt-1">A mostrar apenas {activeFilters.consultant.name}</p>
                                     )}
                                 </div>
                                 <div className="w-full md:w-80"><SearchInput placeholder="Procura aqui um tópico..." onSearch={setQuery} initialValue={query} /></div>
@@ -116,9 +116,9 @@ export default function List({ auth, mode, filter, title, processes = [], sideMe
                         </section>
 
                         {groups.length === 0 ? (
-                            <div className="bg-white rounded-2xl p-10 shadow-below max-w-md text-center mx-auto">
+                            <div className="bg-white rounded-2xl p-10 shadow-sm max-w-md text-center mx-auto">
                                 <h3 className="text-primary font-bold text-xl mb-2">{query ? "Sem resultados" : "Nenhum processo"}</h3>
-                                <p className="text-gray-600 text-sm">{query ? `Nenhum processo desta lista corresponde a «${query}».` : `Não há processos em «${subtitle}» neste momento.`}</p>
+                                <p className="text-neutral-700 text-sm">{query ? `Nenhum processo desta lista corresponde a «${query}».` : `Não há processos em «${subtitle}» neste momento.`}</p>
                             </div>
                         ) : (
                             groups.map((g) => <MonthGroup key={g.key} group={g} mode={mode} filter={filter} canDrag={canUseDragAndDrop} canClose={canClose} onMove={move} />)

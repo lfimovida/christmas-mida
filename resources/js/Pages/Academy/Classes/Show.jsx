@@ -48,7 +48,7 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
     // Helper function to get creator display text
     const getCreatorDisplay = () => {
         if (classItem.is_created_by_current_user) {
-            return <span className="text-gray-700 font-medium">Eu</span>;
+            return <span className="text-neutral-800 font-medium">Eu</span>;
         }
         if (classItem.is_academy_director_class) {
             return <span className="text-accent-ink font-semibold">Diretor da Academia</span>;
@@ -74,7 +74,7 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
             dropped: 'Desistiu',
         };
         return (
-            <span className={`px-2 py-1 rounded-full text-xs font-semibold ${colors[status] || 'bg-gray-100 text-gray-800'}`}>
+            <span className={`px-2 py-1 rounded-full text-xs font-semibold ${colors[status] || 'bg-neutral-50 text-neutral-900'}`}>
                 {labels[status] || status}
             </span>
         );
@@ -126,7 +126,7 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">{classItem.nome}</h2>
+                        <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">{classItem.nome}</h2>
                         <div className="flex gap-2">
                             {canEdit && (
                                 <SecondaryButton href={route(isTrainer ? 'academy.trainer.classes.edit' : 'academy.classes.edit', classItem.id)}>Editar</SecondaryButton>
@@ -140,14 +140,14 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                         <h3 className="text-lg font-semibold mb-4">Informações da Turma</h3>
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                             <div>
-                                <p className="text-sm text-gray-500">Tipo</p>
+                                <p className="text-sm text-neutral-600">Tipo</p>
                                 <p className="font-medium">{getTipoLabel(classItem.tipo)}</p>
                             </div>
                             <div>
-                                <p className="text-sm text-gray-500">Formador</p>
+                                <p className="text-sm text-neutral-600">Formador</p>
                                 <p className="font-medium">{getCreatorDisplay()}</p>
                                 {classItem.additional_trainers?.length > 0 && (
-                                    <p className="text-sm text-gray-600 mt-1">
+                                    <p className="text-sm text-neutral-700 mt-1">
                                         Outros formadores:{' '}
                                         {classItem.additional_trainers
                                             .map((t) => t.user?.name)
@@ -157,23 +157,23 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                                 )}
                             </div>
                             <div>
-                                <p className="text-sm text-gray-500">Estado</p>
+                                <p className="text-sm text-neutral-600">Estado</p>
                                 {getStatusBadge(classItem.status)}
                             </div>
                             <div>
-                                <p className="text-sm text-gray-500">Data Início</p>
+                                <p className="text-sm text-neutral-600">Data Início</p>
                                 <p className="font-medium">
                                     {classItem.start_date ? new Date(classItem.start_date).toLocaleDateString('pt-PT') : '-'}
                                 </p>
                             </div>
                             <div>
-                                <p className="text-sm text-gray-500">Data Fim</p>
+                                <p className="text-sm text-neutral-600">Data Fim</p>
                                 <p className="font-medium">
                                     {classItem.end_date ? new Date(classItem.end_date).toLocaleDateString('pt-PT') : '-'}
                                 </p>
                             </div>
                             <div>
-                                <p className="text-sm text-gray-500">Total de Formandos</p>
+                                <p className="text-sm text-neutral-600">Total de Formandos</p>
                                 <p className="font-medium">{classItem.enrollments?.length || 0}</p>
                             </div>
                         </div>
@@ -192,9 +192,9 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
 
                         {/* Enroll Form */}
                         {showEnrollForm && (
-                            <div className="mb-6 p-4 bg-gray-50 rounded-lg">
+                            <div className="mb-6 p-4 bg-neutral-50 rounded-lg">
                                 <form onSubmit={handleEnroll}>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label className="block text-sm font-medium text-neutral-800 mb-2">
                                         Selecionar Formandos para Inscrever
                                     </label>
                                     {availableTrainees.length > 0 ? (
@@ -205,11 +205,11 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                                                 value={traineeSearch}
                                                 onChange={(e) => setTraineeSearch(e.target.value)}
                                                 placeholder="Pesquisar por nome ou email..."
-                                                className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 mb-2"
+                                                className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500 mb-2"
                                             />
 
                                             {/* Contador + atalhos */}
-                                            <div className="flex justify-between items-center text-xs text-gray-500 mb-1">
+                                            <div className="flex justify-between items-center text-xs text-neutral-600 mb-1">
                                                 <span>{data.trainee_ids.length} selecionado(s)</span>
                                                 <div className="space-x-3">
                                                     <button
@@ -223,7 +223,7 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                                                         type="button"
                                                         onClick={clearSelection}
                                                         disabled={data.trainee_ids.length === 0}
-                                                        className="text-gray-600 hover:underline disabled:opacity-40 disabled:no-underline"
+                                                        className="text-neutral-700 hover:underline disabled:opacity-40 disabled:no-underline"
                                                     >
                                                         Limpar
                                                     </button>
@@ -231,30 +231,30 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                                             </div>
 
                                             {/* Lista de checkboxes */}
-                                            <div className="max-h-64 overflow-y-auto border border-gray-300 rounded-md divide-y divide-gray-100 bg-white">
+                                            <div className="max-h-64 overflow-y-auto border border-neutral-200 rounded-lg divide-y divide-neutral-50 bg-white">
                                                 {filteredTrainees.length > 0 ? (
                                                     filteredTrainees.map((trainee) => {
                                                         const checked = data.trainee_ids.includes(trainee.id);
                                                         return (
                                                             <label
                                                                 key={trainee.id}
-                                                                className={`flex items-center gap-3 px-3 py-2 cursor-pointer hover:bg-gray-50 ${checked ? 'bg-blue-50' : ''}`}
+                                                                className={`flex items-center gap-3 px-3 py-2 cursor-pointer hover:bg-neutral-50 ${checked ? 'bg-blue-50' : ''}`}
                                                             >
                                                                 <input
                                                                     type="checkbox"
                                                                     checked={checked}
                                                                     onChange={() => toggleTrainee(trainee.id)}
-                                                                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                                                    className="rounded-none border-neutral-200 text-blue-600 focus:ring-blue-500"
                                                                 />
                                                                 <span className="min-w-0">
-                                                                    <span className="block font-medium text-gray-900 truncate">{traineeLabel(trainee)}</span>
-                                                                    <span className="block text-xs text-gray-500 truncate">{traineeEmail(trainee)}</span>
+                                                                    <span className="block font-medium text-neutral-900 truncate">{traineeLabel(trainee)}</span>
+                                                                    <span className="block text-xs text-neutral-600 truncate">{traineeEmail(trainee)}</span>
                                                                 </span>
                                                             </label>
                                                         );
                                                     })
                                                 ) : (
-                                                    <p className="px-3 py-3 text-sm text-gray-500">Nenhum formando corresponde à pesquisa.</p>
+                                                    <p className="px-3 py-3 text-sm text-neutral-600">Nenhum formando corresponde à pesquisa.</p>
                                                 )}
                                             </div>
 
@@ -263,7 +263,7 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                                             </PrimaryButton>
                                         </>
                                     ) : (
-                                        <p className="text-gray-500">Não há formandos disponíveis para inscrever.</p>
+                                        <p className="text-neutral-600">Não há formandos disponíveis para inscrever.</p>
                                     )}
                                 </form>
                             </div>
@@ -274,17 +274,17 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                                 {/* Mobile Cards */}
                                 <div className="block sm:hidden space-y-4">
                                     {classItem.enrollments.map((enrollment) => (
-                                        <div key={enrollment.id} className="border border-gray-200 rounded-lg p-4">
+                                        <div key={enrollment.id} className="border border-neutral-100 rounded-lg p-4">
                                             <div className="flex justify-between items-start mb-2">
                                                 <h4 className="font-semibold">
                                                     {enrollment.trainee?.user?.name || enrollment.trainee?.candidate?.nome_completo || 'N/A'}
                                                 </h4>
                                                 {getStatusBadge(enrollment.status)}
                                             </div>
-                                            <p className="text-sm text-gray-600 mb-1">
+                                            <p className="text-sm text-neutral-700 mb-1">
                                                 {enrollment.trainee?.user?.email || enrollment.trainee?.candidate?.email}
                                             </p>
-                                            <p className="text-sm text-gray-600">
+                                            <p className="text-sm text-neutral-700">
                                                 Presenças: {enrollment.attendance_count} | Faltas: {enrollment.absences_count}
                                             </p>
                                             {isAcademyDirector && (
@@ -303,22 +303,22 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
 
                                 {/* Desktop Table */}
                                 <div className="hidden sm:block overflow-x-auto">
-                                    <table className="min-w-full divide-y divide-gray-200">
+                                    <table className="min-w-full divide-y divide-neutral-100">
                                         <thead>
                                             <tr>
-                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nome</th>
-                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Email</th>
-                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Presenças</th>
-                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Faltas</th>
-                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Estado</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Nome</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Email</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Presenças</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Faltas</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Estado</th>
                                                 {isAcademyDirector && (
-                                                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ações</th>
+                                                    <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Ações</th>
                                                 )}
                                             </tr>
                                         </thead>
-                                        <tbody className="bg-white divide-y divide-gray-200">
+                                        <tbody className="bg-white divide-y divide-neutral-100">
                                             {classItem.enrollments.map((enrollment) => (
-                                                <tr key={enrollment.id} className="hover:bg-gray-50">
+                                                <tr key={enrollment.id} className="hover:bg-neutral-50">
                                                     <td className="px-4 py-4 whitespace-nowrap">
                                                         {enrollment.trainee?.user?.name || enrollment.trainee?.candidate?.nome_completo || 'N/A'}
                                                     </td>
@@ -345,7 +345,7 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                                 </div>
                             </>
                         ) : (
-                            <p className="text-gray-500 text-center py-8">Nenhum formando inscrito nesta turma.</p>
+                            <p className="text-neutral-600 text-center py-8">Nenhum formando inscrito nesta turma.</p>
                         )}
                     </div>
                 </div>
@@ -355,8 +355,8 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
             <Modal show={!!confirmState} onClose={() => setConfirmState(null)} maxWidth="md">
                 {confirmState && (
                     <div className="p-6">
-                        <h3 className="text-lg font-semibold text-gray-900 mb-4">{confirmState.title}</h3>
-                        <p className="text-gray-600 mb-6">{confirmState.message}</p>
+                        <h3 className="text-lg font-semibold text-neutral-900 mb-4">{confirmState.title}</h3>
+                        <p className="text-neutral-700 mb-6">{confirmState.message}</p>
                         <div className="flex justify-end gap-4">
                             <SecondaryButton onClick={() => setConfirmState(null)}>Cancelar</SecondaryButton>
                             {confirmState.danger ? (

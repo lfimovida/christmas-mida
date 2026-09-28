@@ -87,7 +87,7 @@ function NewsContainer() {
         {loading && (
             <div className="flex justify-center items-center gap-4 h-48 sm:h-56 md:h-64" aria-hidden="true">
                 {[0, 1, 2].map((i) => (
-                    <div key={i} className={`rounded-3xl bg-white/10 motion-safe:animate-pulse ${i === 1 ? "w-44 h-40 sm:w-56 sm:h-48" : "hidden sm:block w-44 h-40"}`} />
+                    <div key={i} className={`rounded-2xl bg-white/10 motion-safe:animate-pulse ${i === 1 ? "w-44 h-40 sm:w-56 sm:h-48" : "hidden sm:block w-44 h-40"}`} />
                 ))}
             </div>
         )}

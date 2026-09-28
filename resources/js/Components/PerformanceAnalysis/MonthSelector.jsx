@@ -65,7 +65,7 @@ export default function MonthSelector({ currentYear, currentMonth, onMonthChange
 
             {/* Month Dropdown */}
             {isOpen && (
-                <div className="absolute top-full left-0 mt-2 w-64 bg-white border border-secondary rounded-xl shadow-xl z-50 overflow-hidden">
+                <div className="absolute top-full left-0 mt-2 w-64 bg-white border border-secondary rounded-2xl shadow-lg z-50 overflow-hidden">
                     <div className="p-4">
                         {/* Year Header */}
                         <div className="text-center text-base font-bold text-neutral-900 mb-4 border-b border-secondary pb-2">
@@ -80,7 +80,7 @@ export default function MonthSelector({ currentYear, currentMonth, onMonthChange
                                     onClick={() => handleMonthSelect(month.value)}
                                     className={`px-4 py-3 text-sm font-medium rounded-lg transition-all duration-200 ${
                                         selectedMonth === month.value
-                                            ? 'bg-primary text-white shadow-md transform scale-105'
+                                            ? 'bg-primary text-white shadow-sm transform scale-105'
                                             : 'text-neutral-900 hover:bg-primary-light hover:text-neutral-900 hover:shadow-sm'
                                     }`}
                                 >

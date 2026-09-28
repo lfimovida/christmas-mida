@@ -164,7 +164,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                 user={auth.user}
                 news={false}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Gerir Casas
                     </h2>
                 }
@@ -177,13 +177,13 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                         </div>
 
                         {/* Tabs */}
-                        <div className="mb-6 flex gap-2 border-b border-gray-200">
+                        <div className="mb-6 flex gap-2 border-b border-neutral-100">
                             <button
                                 onClick={() => setActiveTab("ativas")}
                                 className={`px-4 py-2 font-medium transition-colors ${
                                     activeTab === "ativas"
                                         ? "border-b-2 border-primary text-primary"
-                                        : "text-gray-600 hover:text-gray-900"
+                                        : "text-neutral-700 hover:text-neutral-900"
                                 }`}
                             >
                                 Ativas ({
@@ -198,7 +198,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                 className={`px-4 py-2 font-medium transition-colors ${
                                     activeTab === "inativas"
                                         ? "border-b-2 border-primary text-primary"
-                                        : "text-gray-600 hover:text-gray-900"
+                                        : "text-neutral-700 hover:text-neutral-900"
                                 }`}
                             >
                                 Inativas ({
@@ -214,7 +214,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                     className={`px-4 py-2 font-medium transition-colors ${
                                         activeTab === "pendentes"
                                             ? "border-b-2 border-primary text-primary"
-                                            : "text-gray-600 hover:text-gray-900"
+                                            : "text-neutral-700 hover:text-neutral-900"
                                     }`}
                                 >
                                     Pendentes ({
@@ -264,7 +264,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                         {filteredHouses.map((house) => (
                                             <div
                                                 key={house.id}
-                                                className="border-2 border-gray-200 rounded-lg p-4 hover:border-primary transition-colors"
+                                                className="border-2 border-neutral-100 rounded-lg p-4 hover:border-primary transition-colors"
                                             >
                                                 <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                                                     <Link
@@ -276,7 +276,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                                 <img
                                                                     src={house.main_image}
                                                                     alt={house.location}
-                                                                    className="w-20 h-20 object-cover rounded"
+                                                                    className="w-20 h-20 object-cover rounded-lg"
                                                                     onError={(e) => {
                                                                         e.target.style.display = 'none';
                                                                     }}
@@ -287,24 +287,24 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                                     {house.location}
                                                                 </h3>
                                                                 {house.title && (
-                                                                    <p className="text-sm text-gray-600">{house.title}</p>
+                                                                    <p className="text-sm text-neutral-700">{house.title}</p>
                                                                 )}
                                                             </div>
-                                                            <span className="px-2 py-1 rounded text-xs font-semibold bg-blue-100 text-blue-800">
+                                                            <span className="px-2 py-1 rounded-lg text-xs font-semibold bg-blue-100 text-blue-800">
                                                                 {getListingTypeLabel(house.listing_type)}
                                                             </span>
                                                             {house.is_highlighted && (
-                                                                <span className="px-2 py-1 rounded text-xs font-semibold bg-accent text-accent-foreground">
+                                                                <span className="px-2 py-1 rounded-lg text-xs font-semibold bg-accent text-accent-foreground">
                                                                     {house.highlight_message || "Destaque"}
                                                                 </span>
                                                             )}
                                                             {house.status && (
-                                                                <span className={`px-2 py-1 rounded text-xs font-semibold ${
+                                                                <span className={`px-2 py-1 rounded-lg text-xs font-semibold ${
                                                                     house.status === 'pending' ? 'bg-yellow-100 text-yellow-800' :
                                                                     house.status === 'pending_changes' ? 'bg-orange-100 text-orange-800' :
                                                                     house.status === 'approved' ? 'bg-green-100 text-green-800' :
                                                                     house.status === 'rejected' ? 'bg-red-100 text-red-800' :
-                                                                    'bg-gray-100 text-gray-800'
+                                                                    'bg-neutral-50 text-neutral-900'
                                                                 }`}>
                                                                     {house.status === 'pending' ? 'Pendente' :
                                                                      house.status === 'pending_changes' ? 'Alterações Pendentes' :
@@ -313,7 +313,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                                 </span>
                                                             )}
                                                         </div>
-                                                        <div className="flex flex-wrap gap-4 text-sm text-gray-600 mb-2">
+                                                        <div className="flex flex-wrap gap-4 text-sm text-neutral-700 mb-2">
                                                             <span>{house.property_type}</span>
                                                             {/* Sem preço o acessor devolve null (LF-100295): sem isto
                                                                 a célula ficava em branco, indistinguível de um preço
@@ -337,7 +337,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                                 ? <span>{roomCountLabel(house.bathrooms)} casas de banho</span>
                                                                 : <span className="italic text-amber-600">Casas de banho não definidas</span>}
                                                         </div>
-                                                        <div className="flex flex-wrap gap-4 text-xs text-gray-500">
+                                                        <div className="flex flex-wrap gap-4 text-xs text-neutral-600">
                                                             {house.agent_name && (
                                                                 <span>Agente: {house.agent_name}</span>
                                                             )}
@@ -397,7 +397,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                     </div>
                                 ) : (
                                     <div className="text-center py-12">
-                                        <p className="text-gray-500 text-lg">
+                                        <p className="text-neutral-600 text-lg">
                                             {activeTab === "ativas"
                                                 ? "Não há casas ativas com os filtros selecionados."
                                                 : activeTab === "inativas"

@@ -173,7 +173,7 @@ export default function Create({ auth, allUsers = [], teamDirectors = [], junior
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-6">
-                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Criar Novo Candidato</h2>
+                        <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">Criar Novo Candidato</h2>
                         <SecondaryButton href={route('academy.candidates.index')}>Voltar</SecondaryButton>
                     </div>
 

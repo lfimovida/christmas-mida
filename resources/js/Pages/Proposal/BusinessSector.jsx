@@ -67,7 +67,7 @@ export default function BusinessSector({ auth, sectors, isCoordinator, users, se
                         <span className="text-accent-ink uppercase font-bold">*</span>
                     </div>
 
-                    <p className="mt-2 text-sm text-gray-600">
+                    <p className="mt-2 text-sm text-neutral-700">
                         Selecione em nome de quem deseja criar esta proposta.
                     </p>
 
@@ -80,10 +80,10 @@ export default function BusinessSector({ auth, sectors, isCoordinator, users, se
 
                     {/* Search Input */}
                     <div className="mt-4 mb-4">
-                        <div className="flex items-center rounded-full bg-white px-4 py-2 border border-gray-300 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
+                        <div className="flex items-center rounded-full bg-white px-4 py-2 border border-neutral-200 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
                             <input
                                 type="text"
-                                className="flex-1 bg-transparent border-none outline-none text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-0"
+                                className="flex-1 bg-transparent border-none outline-none text-neutral-900 placeholder-neutral-600 focus:outline-none focus:ring-0"
                                 placeholder="Pesquisar por nome ou email..."
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -92,7 +92,7 @@ export default function BusinessSector({ auth, sectors, isCoordinator, users, se
                         </div>
                     </div>
 
-                    <div className="mt-4 mb-6 max-h-96 overflow-y-auto border border-gray-200 rounded-lg p-4">
+                    <div className="mt-4 mb-6 max-h-96 overflow-y-auto border border-neutral-100 rounded-lg p-4">
                         {filteredUsers.length > 0 ? (
                             filteredUsers.map((user) => (
                                 <div key={user.id} className="mb-2">
@@ -105,7 +105,7 @@ export default function BusinessSector({ auth, sectors, isCoordinator, users, se
                                 </div>
                             ))
                         ) : (
-                            <p className="text-gray-500 text-sm text-center py-4">
+                            <p className="text-neutral-600 text-sm text-center py-4">
                                 Nenhum utilizador encontrado.
                             </p>
                         )}

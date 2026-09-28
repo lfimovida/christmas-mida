@@ -500,7 +500,7 @@ export default function BossTeamView({
                         <h1 className="text-lg font-bold text-neutral-900 mb-2 leading-tight">
                             SELECIONA O {getBossTitle(boss.role_name).toUpperCase()} QUE QUERES AVALIAR
                         </h1>
-                        <p className="text-gray-700 font-medium text-sm">
+                        <p className="text-neutral-800 font-medium text-sm">
                             CLICA NAS SETAS PARA ROLAR ENTRE EQUIPAS
                         </p>
                     </div>
@@ -530,7 +530,7 @@ export default function BossTeamView({
                             <h1 className="text-xl font-bold text-neutral-900 mb-1">
                                 SELECIONA O {getBossTitle(boss.role_name).toUpperCase()} QUE QUERES AVALIAR
                             </h1>
-                            <p className="text-gray-700 font-medium text-sm">
+                            <p className="text-neutral-800 font-medium text-sm">
                                 CLICA NAS SETAS PARA ROLAR ENTRE EQUIPAS
                             </p>
                         </div>
@@ -578,7 +578,7 @@ export default function BossTeamView({
                                                 disabled={shouldDisableLeftArrow()}
                                                 className={`flex items-center gap-1 sm:gap-2 px-2 sm:px-3 md:px-4 py-2 rounded-lg text-xs sm:text-sm font-medium transition-colors flex-shrink-0 ${
                                                     shouldDisableLeftArrow()
-                                                        ? 'bg-gray-100 text-neutral-600 cursor-not-allowed'
+                                                        ? 'bg-neutral-50 text-neutral-600 cursor-not-allowed'
                                                         : 'bg-primary text-white hover:bg-primary-hover'
                                                 }`}
                                             >
@@ -587,7 +587,7 @@ export default function BossTeamView({
                                                 <span className="sm:hidden">Anterior</span>
                                             </button>
 
-                                            <span className="text-xs sm:text-sm text-gray-600 whitespace-nowrap px-1 sm:px-2 flex-shrink-0">
+                                            <span className="text-xs sm:text-sm text-neutral-700 whitespace-nowrap px-1 sm:px-2 flex-shrink-0">
                                                 {availableBosses.findIndex(b => b.id === boss.id) + 1} de {availableBosses.length}
                                             </span>
 
@@ -596,7 +596,7 @@ export default function BossTeamView({
                                                 disabled={shouldDisableRightArrow()}
                                                 className={`flex items-center gap-1 sm:gap-2 px-2 sm:px-3 md:px-4 py-2 rounded-lg text-xs sm:text-sm font-medium transition-colors flex-shrink-0 ${
                                                     shouldDisableRightArrow()
-                                                        ? 'bg-gray-100 text-neutral-600 cursor-not-allowed'
+                                                        ? 'bg-neutral-50 text-neutral-600 cursor-not-allowed'
                                                         : 'bg-primary text-white hover:bg-primary-hover'
                                                 }`}
                                             >
@@ -609,7 +609,7 @@ export default function BossTeamView({
                                 </div>
 
                                 {filteredSubordinates.length === 0 ? (
-                                    <div className="flex items-center justify-center p-8 rounded-2xl border border-dashed border-gray-300 text-center text-gray-500 flex-1">
+                                    <div className="flex items-center justify-center p-8 rounded-2xl border border-dashed border-neutral-200 text-center text-neutral-600 flex-1">
                                         {searchQuery.trim() ?
                                             `Nenhum ${getSubordinateTitle(boss.role_name)} encontrado para "${searchQuery}".` :
                                             'Nenhum membro da equipa encontrado.'
@@ -627,12 +627,12 @@ export default function BossTeamView({
 
                                         {/* Pagination Controls */}
                                         {totalPages > 1 && (
-                                            <div className="mt-6 pt-4 border-t border-gray-200">
+                                            <div className="mt-6 pt-4 border-t border-neutral-100">
                                                 {/* Mobile Layout - Stacked */}
                                                 <div className="lg:hidden space-y-3">
                                                     {/* Page Info */}
                                                     <div className="text-center">
-                                                        <div className="text-sm text-gray-600 mb-1">
+                                                        <div className="text-sm text-neutral-700 mb-1">
                                                             Página {currentPage} de {totalPages}
                                                         </div>
                                                         <div className="text-xs text-neutral-600">
@@ -647,7 +647,7 @@ export default function BossTeamView({
                                                             disabled={currentPage === 1}
                                                             className={`flex items-center gap-1 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
                                                                 currentPage === 1
-                                                                    ? 'bg-gray-100 text-neutral-600 cursor-not-allowed'
+                                                                    ? 'bg-neutral-50 text-neutral-600 cursor-not-allowed'
                                                                     : 'bg-primary text-white hover:bg-primary-hover'
                                                             }`}
                                                         >
@@ -660,7 +660,7 @@ export default function BossTeamView({
                                                             disabled={currentPage === totalPages}
                                                             className={`flex items-center gap-1 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
                                                                 currentPage === totalPages
-                                                                    ? 'bg-gray-100 text-neutral-600 cursor-not-allowed'
+                                                                    ? 'bg-neutral-50 text-neutral-600 cursor-not-allowed'
                                                                     : 'bg-primary text-white hover:bg-primary-hover'
                                                             }`}
                                                         >
@@ -677,7 +677,7 @@ export default function BossTeamView({
                                                         disabled={currentPage === 1}
                                                         className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                                                             currentPage === 1
-                                                                ? 'bg-gray-100 text-neutral-600 cursor-not-allowed'
+                                                                ? 'bg-neutral-50 text-neutral-600 cursor-not-allowed'
                                                                 : 'bg-primary text-white hover:bg-primary-hover'
                                                         }`}
                                                     >
@@ -686,7 +686,7 @@ export default function BossTeamView({
                                                     </button>
 
                                                     <div className="flex items-center gap-2">
-                                                        <span className="text-sm text-gray-600">
+                                                        <span className="text-sm text-neutral-700">
                                                             Página {currentPage} de {totalPages}
                                                         </span>
                                                         <span className="text-xs text-neutral-600">
@@ -699,7 +699,7 @@ export default function BossTeamView({
                                                         disabled={currentPage === totalPages}
                                                         className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                                                             currentPage === totalPages
-                                                                ? 'bg-gray-100 text-neutral-600 cursor-not-allowed'
+                                                                ? 'bg-neutral-50 text-neutral-600 cursor-not-allowed'
                                                                 : 'bg-primary text-white hover:bg-primary-hover'
                                                         }`}
                                                     >

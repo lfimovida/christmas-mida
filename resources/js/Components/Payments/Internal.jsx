@@ -73,12 +73,12 @@ export default function PaymentsInternal({ internos = [] }) {
                                     />
                                 </div>
                                 <b className="text-sm sm:text-base block mb-1">{user.name || 'N/A'}</b>
-                                <span className="text-xs sm:text-sm text-gray-600">{user.role || 'N/A'}</span>
+                                <span className="text-xs sm:text-sm text-neutral-700">{user.role || 'N/A'}</span>
                             </div>
                         </div>
                     ))
                 ) : (
-                    <div className="col-span-1 sm:col-span-2 lg:col-span-3 text-center text-gray-500 py-8">
+                    <div className="col-span-1 sm:col-span-2 lg:col-span-3 text-center text-neutral-600 py-8">
                         {searchQuery ? 'Nenhum resultado encontrado' : 'Nenhum interno encontrado'}
                     </div>
                 )}

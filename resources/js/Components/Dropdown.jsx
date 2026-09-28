@@ -104,12 +104,12 @@ const Content = ({
             >
                 <div
                     id={contentId}
-                    className={`absolute z-[70] mt-2 rounded-md shadow-lg ${alignmentClasses} ${widthClasses}`}
+                    className={`absolute z-[70] mt-2 rounded-lg shadow-lg ${alignmentClasses} ${widthClasses}`}
                     onClick={() => setOpen(false)}
                 >
                     <div
                         className={
-                            `rounded-md ring-1 ring-black ring-opacity-5 ` +
+                            `rounded-lg ring-1 ring-black ring-opacity-5 ` +
                             contentClasses
                         }
                     >
@@ -131,7 +131,7 @@ const DropdownLink = ({
         "block w-full px-4 py-3 text-start text-sm leading-5 transition duration-150 ease-in-out ";
 
     const activeClasses =
-        "text-black hover:bg-gray-100 focus:outline-none focus:bg-gray-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent";
+        "text-black hover:bg-neutral-50 focus:outline-none focus:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent";
     const disabledClasses = "cursor-not-allowed";
 
     return (

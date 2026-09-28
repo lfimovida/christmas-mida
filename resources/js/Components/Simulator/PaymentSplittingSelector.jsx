@@ -35,7 +35,7 @@ export default function PaymentSplittingSelector({
                     onChange={handleChange}
                     aria-invalid={errorMessage ? true : undefined}
                     aria-describedby={errorMessage ? errorId : undefined}
-                    className={`appearance-none w-full rounded-3xl bg-gray-200 text-primary p-4 pr-10 font-semibold focus:outline-none focus:ring-2 ${
+                    className={`appearance-none w-full rounded-full bg-neutral-100 text-primary p-4 pr-10 font-semibold focus:outline-none focus:ring-2 ${
                         errorMessage
                             ? "border border-red-500 focus:border-red-500 focus:ring-red-300"
                             : "border border-transparent focus:border-primary focus:ring-accent"

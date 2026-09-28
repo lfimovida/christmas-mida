@@ -10,12 +10,11 @@ import Modal from "@/Components/Modal";
 import { Button } from "@/Components/ui/button";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import { POLICY_STATUS_TONE, statusBadge } from "@/lib/statusStyles";
 
-const statusColors = {
-    active: "bg-green-100 text-green-800",
-    cancelled: "bg-red-100 text-red-800",
-    suspended: "bg-yellow-100 text-yellow-800",
-};
+const statusColors = Object.fromEntries(
+    Object.keys(POLICY_STATUS_TONE).map((k) => [k, statusBadge(POLICY_STATUS_TONE, k)]),
+);
 
 function formatDate(dateStr) {
     if (!dateStr) return "—";
@@ -79,7 +78,7 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
     const splitting = policy.payment_splitting;
     const meta = policy.import_metadata;
     const statusKey = status?.slug || "active";
-    const statusColor = statusColors[statusKey] || "bg-gray-100 text-gray-800";
+    const statusColor = statusColors[statusKey] || "bg-neutral-50 text-neutral-900";
 
     return (
         <AuthenticatedLayout user={auth.user}>
@@ -105,7 +104,7 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                 </div>
 
                 {/* Policy info */}
-                <div className="bg-white rounded-xl shadow p-6 mb-6">
+                <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
                     <h2 className="text-lg font-semibold text-accent-ink mb-4">Informação da Apólice</h2>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div className="flex items-end gap-2">
@@ -117,7 +116,7 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                                     type="button"
                                     onClick={() => { setNewNumber(policy.number || ""); setEditError(""); setIsEditOpen(true); }}
                                     title="Editar número da apólice"
-                                    className="mb-1 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent-ink border border-accent/40 bg-accent/5 rounded-md hover:bg-accent/10 hover:border-accent transition-colors"
+                                    className="mb-1 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent-ink border border-accent/40 bg-accent/5 rounded-full hover:bg-accent/10 hover:border-accent transition-colors"
                                 >
                                     <Pencil size={14} />
                                     Editar número
@@ -143,7 +142,7 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                 </div>
 
                 {/* API values */}
-                <div className="bg-white rounded-xl shadow p-6 mb-6">
+                <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
                     <h2 className="text-lg font-semibold text-accent-ink mb-4">Valores API</h2>
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <InputReadOnly title="API Base" value={formatCurrency(policy.base_api)} />
@@ -159,7 +158,7 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
 
                 {/* Agent info */}
                 {agent && (
-                    <div className="bg-white rounded-xl shadow p-6 mb-6">
+                    <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
                         <h2 className="text-lg font-semibold text-accent-ink mb-4">Consultor</h2>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <InputReadOnly title="Nome" value={agent.name || "—"} />
@@ -171,7 +170,7 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
 
                 {/* Price History */}
                 {policy.price_history && policy.price_history.length > 0 && (
-                    <div className="bg-white rounded-xl shadow p-6 mb-6">
+                    <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
                         <h2 className="text-lg font-semibold text-accent-ink mb-4">Evolução de Preço</h2>
                         <PolicyPriceHistory priceHistory={policy.price_history} />
                     </div>
@@ -179,14 +178,14 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
 
                 {/* Number-change history */}
                 {numberHistory.length > 0 && (
-                    <div className="bg-white rounded-xl shadow p-6 mb-6">
+                    <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
                         <PolicyNumberHistory numberHistory={numberHistory} />
                     </div>
                 )}
 
                 {/* Import metadata */}
                 {meta && (
-                    <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 text-sm text-blue-800">
+                    <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 text-sm text-blue-800">
                         Apólice importada
                         {meta.imported_at && ` em ${formatDate(meta.imported_at)}`}
                         {meta.source_sheet && ` — Folha: ${meta.source_sheet}`}

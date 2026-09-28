@@ -406,11 +406,11 @@ export default function GenerateCommissions({ auth, publishedMonths = [], paidMo
 
             <form
                 onSubmit={handleSubmit}
-                className="mt-10 py-8 lg:py-12 px-4 sm:px-8 lg:px-20 bg-white rounded-3xl rounded-tr-none relative"
+                className="mt-10 py-8 lg:py-12 px-4 sm:px-8 lg:px-20 bg-white rounded-2xl rounded-tr-none relative"
             >
                 {/* Loading Overlay */}
                 {isProcessing && (
-                    <div className="absolute inset-0 bg-white bg-opacity-90 flex items-center justify-center rounded-3xl z-50">
+                    <div className="absolute inset-0 bg-white bg-opacity-90 flex items-center justify-center rounded-2xl z-50">
                         <div className="flex flex-col items-center space-y-4">
                             <svg className="animate-spin h-16 w-16 text-primary" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
@@ -418,7 +418,7 @@ export default function GenerateCommissions({ auth, publishedMonths = [], paidMo
                             </svg>
                             <div className="text-center">
                                 <p className="text-xl font-bold text-primary">A processar ficheiros...</p>
-                                <p className="text-sm text-gray-600 mt-2">Por favor aguarde, isto pode demorar alguns segundos.</p>
+                                <p className="text-sm text-neutral-700 mt-2">Por favor aguarde, isto pode demorar alguns segundos.</p>
                             </div>
                         </div>
                     </div>
@@ -445,12 +445,12 @@ export default function GenerateCommissions({ auth, publishedMonths = [], paidMo
                     <div className="flex flex-col space-y-6">
                         <div className="border-b pb-2">
                             <h2 className="text-xl font-bold text-primary">Ficheiros Real Vida Seguros</h2>
-                            <p className="text-sm text-gray-600 mt-1">Arraste todos os ficheiros RVS para a zona abaixo. São identificados pelo nome e, quando o nome não chega, pelo conteúdo — não é preciso renomeá-los.</p>
+                            <p className="text-sm text-neutral-700 mt-1">Arraste todos os ficheiros RVS para a zona abaixo. São identificados pelo nome e, quando o nome não chega, pelo conteúdo — não é preciso renomeá-los.</p>
                         </div>
 
                         {/* Drop Zone */}
                         <div
-                            className="border-2 border-dashed border-gray-300 rounded-xl p-8 text-center hover:border-primary hover:bg-blue-50 transition cursor-pointer"
+                            className="border-2 border-dashed border-neutral-200 rounded-2xl p-8 text-center hover:border-primary hover:bg-blue-50 transition cursor-pointer"
                             onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add('border-primary', 'bg-blue-50'); }}
                             onDragLeave={(e) => { e.currentTarget.classList.remove('border-primary', 'bg-blue-50'); }}
                             onDrop={(e) => {
@@ -462,7 +462,7 @@ export default function GenerateCommissions({ auth, publishedMonths = [], paidMo
                             onClick={() => document.getElementById('bulk_file_input').click()}
                         >
                             <FiUploadCloud size={48} className="text-neutral-600 mx-auto mb-3" />
-                            <p className="text-gray-600 font-medium">Arraste os ficheiros RVS aqui ou clique para selecionar</p>
+                            <p className="text-neutral-700 font-medium">Arraste os ficheiros RVS aqui ou clique para selecionar</p>
                             <p className="text-xs text-neutral-600 mt-1">Aceita PDF do Extrato + .xls, .xlsx, .csv (max. 16MB cada)</p>
                         </div>
                         <input
@@ -488,7 +488,7 @@ export default function GenerateCommissions({ auth, publishedMonths = [], paidMo
                                     <div key={key} className={`flex items-center justify-between px-4 py-2 bg-${color}-50 border border-${color}-200 rounded-lg`}>
                                         <div className="flex items-center space-x-2">
                                             <span className={`text-${color}-600 font-medium text-sm`}>{label}</span>
-                                            <span className="text-gray-500 text-xs">— {data[key].name}</span>
+                                            <span className="text-neutral-600 text-xs">— {data[key].name}</span>
                                         </div>
                                         <button type="button" onClick={() => setData(key, null)} className="text-neutral-600 hover:text-red-500 text-lg">&times;</button>
                                     </div>
@@ -504,7 +504,7 @@ export default function GenerateCommissions({ auth, publishedMonths = [], paidMo
                                     <div key={`${file.name}-${file.size}-${file.lastModified}-${i}`} className="flex items-center justify-between px-4 py-2 bg-blue-50 border border-blue-200 rounded-lg">
                                         <div className="flex items-center space-x-2">
                                             <span className="text-blue-700 font-medium text-sm">A identificar pelo conteúdo</span>
-                                            <span className="text-gray-500 text-xs">— {file.name}</span>
+                                            <span className="text-neutral-600 text-xs">— {file.name}</span>
                                         </div>
                                         <button
                                             type="button"
@@ -535,7 +535,7 @@ export default function GenerateCommissions({ auth, publishedMonths = [], paidMo
                                     dateFormat="MMMM" // Show full month name
                                     showMonthYearPicker
                                     locale="pt" // Portuguese language
-                                    className="border p-2 rounded-md text-black text-sm w-28 focus:border-primary"
+                                    className="border p-2 rounded-lg text-black text-sm w-28 focus:border-primary"
                                 />
                             </div>
 
@@ -548,7 +548,7 @@ export default function GenerateCommissions({ auth, publishedMonths = [], paidMo
                                     dateFormat="yyyy" // Year format
                                     showYearPicker
                                     locale="pt"
-                                    className="border p-2 rounded-md text-sm w-20 focus:border-primary"
+                                    className="border p-2 rounded-lg text-sm w-20 focus:border-primary"
                                 />
                             </div>
                         </div>
@@ -561,7 +561,7 @@ export default function GenerateCommissions({ auth, publishedMonths = [], paidMo
                                 type="checkbox"
                                 checked={data.use_current_rates}
                                 onChange={(e) => setData('use_current_rates', e.target.checked)}
-                                className="mt-1 rounded border-blue-300 text-blue-600 focus:ring-blue-500"
+                                className="mt-1 rounded-none border-blue-300 text-blue-600 focus:ring-blue-500"
                             />
                             <div>
                                 <span className="font-semibold text-sm text-blue-800">

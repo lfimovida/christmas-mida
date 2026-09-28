@@ -37,7 +37,7 @@ export default function NewsIndex({ auth, news }) {
                 user={auth.user}
                 news={false}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Gerir Notícias
                     </h2>
                 }
@@ -56,7 +56,7 @@ export default function NewsIndex({ auth, news }) {
                                         {news.map((item) => (
                                             <div
                                                 key={item.id}
-                                                className="border-2 border-gray-200 rounded-lg p-4 hover:border-primary transition-colors"
+                                                className="border-2 border-neutral-100 rounded-lg p-4 hover:border-primary transition-colors"
                                             >
                                                 <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                                                     <Link
@@ -68,26 +68,26 @@ export default function NewsIndex({ auth, news }) {
                                                                 {item.title}
                                                             </h3>
                                                             <span
-                                                                className={`px-2 py-1 rounded text-xs font-semibold ${
+                                                                className={`px-2 py-1 rounded-lg text-xs font-semibold ${
                                                                     item.published
                                                                         ? "bg-green-100 text-green-800"
-                                                                        : "bg-gray-100 text-gray-800"
+                                                                        : "bg-neutral-50 text-neutral-900"
                                                                 }`}
                                                             >
                                                                 {item.published ? "Publicada" : "Rascunho"}
                                                             </span>
                                                             {item.is_public && (
-                                                                <span className="px-2 py-1 rounded text-xs font-semibold bg-blue-100 text-blue-800">
+                                                                <span className="px-2 py-1 rounded-lg text-xs font-semibold bg-blue-100 text-blue-800">
                                                                     Pública
                                                                 </span>
                                                             )}
                                                         </div>
                                                         {item.excerpt && (
-                                                            <p className="text-sm text-gray-600 mb-2">
+                                                            <p className="text-sm text-neutral-700 mb-2">
                                                                 {item.excerpt}
                                                             </p>
                                                         )}
-                                                        <div className="flex flex-wrap gap-4 text-xs text-gray-500">
+                                                        <div className="flex flex-wrap gap-4 text-xs text-neutral-600">
                                                             {item.category && (
                                                                 <span>Categoria: {item.category}</span>
                                                             )}
@@ -130,7 +130,7 @@ export default function NewsIndex({ auth, news }) {
                                     </div>
                                 ) : (
                                     <div className="text-center py-12">
-                                        <p className="text-gray-500 text-lg">
+                                        <p className="text-neutral-600 text-lg">
                                             Ainda não há notícias criadas.
                                         </p>
                                         <PrimaryButton href={route("news.create")} className="mt-4 inline-block">Criar Primeira Notícia</PrimaryButton>

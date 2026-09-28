@@ -127,7 +127,7 @@ export default function Register({ roles }) {
                         id="role"
                         value={data.role}
                         onChange={(e) => setData("role", e.target.value)}
-                        className="border-none focus:ring-0 rounded-3xl shadow-sm"
+                        className="border-none focus:ring-0 rounded-full shadow-sm"
                     >
                         <option value=""></option>
                         {roles.map((role, i) => (

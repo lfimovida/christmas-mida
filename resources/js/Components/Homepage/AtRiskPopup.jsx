@@ -93,14 +93,14 @@ function MbBox({ amount, entity, reference }) {
 
     const Row = ({ label, value }) => (
         <div className="flex items-center gap-2">
-            <span className="w-20 shrink-0 text-xs font-semibold text-gray-500 text-left">{label}</span>
-            <span className="flex-1 rounded-md bg-gray-100 px-3 py-1.5 text-sm font-semibold text-gray-700 text-left">{value || ' '}</span>
+            <span className="w-20 shrink-0 text-xs font-semibold text-neutral-600 text-left">{label}</span>
+            <span className="flex-1 rounded-lg bg-neutral-50 px-3 py-1.5 text-sm font-semibold text-neutral-800 text-left">{value || ' '}</span>
         </div>
     );
     return (
-        <div className="mx-auto mt-5 max-w-sm rounded-2xl bg-white p-4 flex items-center gap-4 shadow-inner">
-            <div className="shrink-0 w-24 h-16 rounded-xl bg-gray-50 border border-gray-200 flex flex-col items-center justify-center">
-                <span className="text-[#003DA5] font-black text-xl leading-none">MB</span>
+        <div className="mx-auto mt-5 max-w-sm rounded-2xl bg-white p-4 flex items-center gap-4 shadow-none">
+            <div className="shrink-0 w-24 h-16 rounded-2xl bg-neutral-50 border border-neutral-100 flex flex-col items-center justify-center">
+                <span className="text-brand-multibanco font-black text-xl leading-none">MB</span>
                 <span className="text-xs font-bold text-neutral-600 mt-0.5">MULTIBANCO</span>
             </div>
             <div className="flex-1 space-y-1.5">

@@ -265,7 +265,7 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
                                         id="data_consent"
                                         checked={dataConsent}
                                         onChange={(e) => setDataConsent(e.target.checked)}
-                                        className="mt-1 h-4 w-4 rounded border-gray-300 text-accent-ink focus:ring-accent cursor-pointer"
+                                        className="mt-1 h-4 w-4 rounded-none border-neutral-200 text-accent-ink focus:ring-accent cursor-pointer"
                                         required
                                     />
                                     <label htmlFor="data_consent" className="text-sm text-neutral-700 leading-relaxed cursor-pointer">
@@ -281,7 +281,7 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
                                         id="privacy_consent"
                                         checked={privacyConsent}
                                         onChange={(e) => setPrivacyConsent(e.target.checked)}
-                                        className="mt-1 h-4 w-4 rounded border-gray-300 text-accent-ink focus:ring-accent cursor-pointer"
+                                        className="mt-1 h-4 w-4 rounded-none border-neutral-200 text-accent-ink focus:ring-accent cursor-pointer"
                                         required
                                     />
                                     <label htmlFor="privacy_consent" className="text-sm text-neutral-700 leading-relaxed cursor-pointer">

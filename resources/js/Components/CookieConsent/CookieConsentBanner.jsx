@@ -264,7 +264,7 @@ export default function CookieConsentBanner() {
                                 checked
                                 disabled
                                 readOnly
-                                className="mt-1 h-4 w-4 flex-shrink-0 rounded border-white/30 opacity-60"
+                                className="mt-1 h-4 w-4 flex-shrink-0 rounded-none border-white/30 opacity-60"
                             />
                             <label
                                 htmlFor="cookie-category-necessary"
@@ -294,7 +294,7 @@ export default function CookieConsentBanner() {
                                     id={`cookie-category-${category.key}`}
                                     checked={preferences[category.key] === true}
                                     onChange={() => toggle(category.key)}
-                                    className="text-accent focus:ring-accent mt-1 h-4 w-4 flex-shrink-0 cursor-pointer rounded border-white/30 bg-transparent"
+                                    className="text-accent focus:ring-accent mt-1 h-4 w-4 flex-shrink-0 cursor-pointer rounded-none border-white/30 bg-transparent"
                                 />
                                 <label
                                     htmlFor={`cookie-category-${category.key}`}

@@ -54,7 +54,7 @@ const formatValue = (value, unit) => {
 
 // Native <select> with an explicit chevron (see original for rationale).
 const SELECT_CLASS =
-    "appearance-none rounded-lg border border-gray-300 bg-white text-sm pl-3 pr-8 py-1.5 bg-no-repeat focus:outline-none focus:ring-2 focus:ring-accent";
+    "appearance-none rounded-lg border border-neutral-200 bg-white text-sm pl-3 pr-8 py-1.5 bg-no-repeat focus:outline-none focus:ring-2 focus:ring-accent";
 const SELECT_STYLE = {
     backgroundImage:
         "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='m6 8 4 4 4-4'/%3E%3C/svg%3E\")",
@@ -64,7 +64,7 @@ const SELECT_STYLE = {
 
 const RANK_BADGE = {
     1: "bg-amber-400 text-white",
-    2: "bg-gray-300 text-gray-800",
+    2: "bg-neutral-200 text-neutral-900",
     3: "bg-orange-300 text-white",
 };
 
@@ -157,7 +157,7 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
                 <div className="mb-6 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
                     <div className="min-w-0">
                         <h1 className="text-2xl sm:text-3xl font-black text-primary">Ranking Nacional</h1>
-                        <p className="text-sm text-gray-500 mt-1">
+                        <p className="text-sm text-neutral-600 mt-1">
                             Produção de {sectorLabel} · {periodLabel} · Top 3
                         </p>
                     </div>
@@ -250,7 +250,7 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
                                         state a dashboard link puts the page in, so
                                         the reader did not choose it. */}
                                     {basis === "individual" && (
-                                        <span className="text-xs text-gray-500">
+                                        <span className="text-xs text-neutral-600">
                                             A mesma base do Top 3 da tua dashboard.
                                         </span>
                                     )}
@@ -278,11 +278,11 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
                                     facts. */}
                                 {viewer?.tab === t.value && (rankings[t.value] || []).length > 0 && (
                                     viewerRank === null ? (
-                                        <p className="mt-4 text-sm text-gray-500">
+                                        <p className="mt-4 text-sm text-neutral-600">
                                             Ainda não tens produção registada neste período.
                                         </p>
                                     ) : viewerRank > 3 ? (
-                                        <div className="mt-4 pt-4 border-t border-dashed border-gray-300">
+                                        <div className="mt-4 pt-4 border-t border-dashed border-neutral-200">
                                             <RankingList
                                                 items={[viewer.row]}
                                                 unit={unit}

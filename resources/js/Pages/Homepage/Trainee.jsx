@@ -21,9 +21,9 @@ export default function TraineeHomepage({ auth }) {
 
             {/* Visual Separator */}
             <div className="my-12 flex items-center justify-center">
-                <div className="flex-1 border-t border-gray-300"></div>
-                <div className="px-4 text-gray-500 text-sm font-semibold">OU</div>
-                <div className="flex-1 border-t border-gray-300"></div>
+                <div className="flex-1 border-t border-neutral-200"></div>
+                <div className="px-4 text-neutral-600 text-sm font-semibold">OU</div>
+                <div className="flex-1 border-t border-neutral-200"></div>
             </div>
 
             {/* Section 2: Mock Consultant Features */}

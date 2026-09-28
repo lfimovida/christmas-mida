@@ -3,6 +3,6 @@ export default function ButtonStyle1({ label, value, disabled, active = false, c
     const style = active ? 'bg-primary text-white' : styleDefault
 
     return (
-        <button type="button" disabled={disabled} onClick={() => click && click(value)} className={`${!disabled && 'cursor-pointer'} ${style} font-bold text-sm ml-2 p-4 pr-4 rounded-3xl uppercase`}>{label}</button>
+        <button type="button" disabled={disabled} onClick={() => click && click(value)} className={`${!disabled && 'cursor-pointer'} ${style} font-bold text-sm ml-2 p-4 pr-4 rounded-full uppercase`}>{label}</button>
     );
 };

@@ -430,13 +430,13 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                         )}
                         {/* Required Fields Section */}
                         <section className="mb-6 md:mb-8">
-                            <div className="w-full p-4 md:p-8 bg-white rounded-3xl">
+                            <div className="w-full p-4 md:p-8 bg-white rounded-2xl">
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                     <div>
                                         <DateInput
                                             name="birthday"
                                             title="Data de Nascimento"
-                                            className={`bg-gray-200 text-primary p-4 ${
+                                            className={`bg-neutral-100 text-primary p-4 ${
                                                 formData.birthday !== "" && "font-semibold"
                                             }`}
                                             value={formData.birthday}
@@ -446,7 +446,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                                             noUppercase={true}
                                         />
                                         {ageLimits && (
-                                            <small className="text-gray-500 text-xs mt-1 block">
+                                            <small className="text-neutral-600 text-xs mt-1 block">
                                                 Idade entre {ageLimits.min} e {ageLimits.max} anos
                                             </small>
                                         )}
@@ -457,7 +457,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                                             title="Tipo de Pagamento"
                                             value={formData.payment}
                                             onChange={handleInputChange}
-                                            className="bg-gray-200 text-primary p-4 font-semibold"
+                                            className="bg-neutral-100 text-primary p-4 font-semibold"
                                             required
                                             noUppercase={true}
                                         >
@@ -474,7 +474,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                                             title="Versão"
                                             value={formData.version}
                                             onChange={handleInputChange}
-                                            className="bg-gray-200 text-primary p-4 font-semibold"
+                                            className="bg-neutral-100 text-primary p-4 font-semibold"
                                             required
                                             noUppercase={true}
                                         >
@@ -489,7 +489,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                         {/* Profession Selection - Only show when version is not "29" (Extra Profissional) */}
                         {formData.version !== "29" && (
                             <section className="mb-6 md:mb-8">
-                                <div className="w-full p-4 md:p-8 bg-white rounded-3xl">
+                                <div className="w-full p-4 md:p-8 bg-white rounded-2xl">
                                     <ProfessionAutocomplete
                                         options={professions}
                                         value={selectedProfession}
@@ -506,7 +506,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                         {/* Questions Section - Only show if there are questions */}
                         {selectedProfession && questions.length > 0 && !loadingQuestions && (
                             <section className="mb-6 md:mb-8">
-                                <div className="w-full p-4 md:p-8 bg-white rounded-3xl">
+                                <div className="w-full p-4 md:p-8 bg-white rounded-2xl">
                                     <div className="w-full pb-4 text-primary">
                                         <div className="pt-2 md:pt-4 pb-2 md:pb-4 font-bold">Questões</div>
                                         <div className="space-y-6">
@@ -520,7 +520,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                                                 return (
                                                     <div
                                                         key={questionNumber}
-                                                        className="p-3 md:p-4 border border-gray-200 rounded-lg"
+                                                        className="p-3 md:p-4 border border-neutral-100 rounded-lg"
                                                     >
                                                         <div className="font-semibold text-primary mb-2 md:mb-3 text-sm md:text-base">
                                                             {questionNumber}: {questionText}
@@ -536,8 +536,8 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                                                                 }
                                                                 className={`px-4 md:px-6 py-2 rounded-lg font-semibold transition-all text-sm md:text-base border-2 ${
                                                                     currentAnswer === true
-                                                                        ? "bg-primary text-white border-primary shadow-md"
-                                                                        : "bg-white text-primary border-gray-300 hover:border-primary hover:bg-gray-50"
+                                                                        ? "bg-primary text-white border-primary shadow-sm"
+                                                                        : "bg-white text-primary border-neutral-200 hover:border-primary hover:bg-neutral-50"
                                                                 }`}
                                                             >
                                                                 Sim
@@ -552,8 +552,8 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                                                                 }
                                                                 className={`px-4 md:px-6 py-2 rounded-lg font-semibold transition-all text-sm md:text-base border-2 ${
                                                                     currentAnswer === false
-                                                                        ? "bg-primary text-white border-primary shadow-md"
-                                                                        : "bg-white text-primary border-gray-300 hover:border-primary hover:bg-gray-50"
+                                                                        ? "bg-primary text-white border-primary shadow-sm"
+                                                                        : "bg-white text-primary border-neutral-200 hover:border-primary hover:bg-neutral-50"
                                                                 }`}
                                                             >
                                                                 Não
@@ -571,7 +571,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                         {/* Loading indicator for questions */}
                         {selectedProfession && loadingQuestions && (
                             <section className="mb-6 md:mb-8">
-                                <div className="w-full p-4 md:p-8 bg-white rounded-3xl">
+                                <div className="w-full p-4 md:p-8 bg-white rounded-2xl">
                                     <div className="w-full pb-4 text-primary">
                                         <div className="pt-2 md:pt-4 pb-2 md:pb-4 font-bold">Questões</div>
                                         <div className="text-center py-4">A carregar questões...</div>
@@ -596,7 +596,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                 {resultsSlot === "error" && <SimulatorResultError contact={simulatorFailureContact({ isPublic, consultor, aboutUrl: route("about") })} {...slotProps} />}
                 {resultsSlot === "results" && (
                     <div className="mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40">
-                        <div ref={printRef} className="p-4 md:p-8 bg-white rounded-3xl">
+                        <div ref={printRef} className="p-4 md:p-8 bg-white rounded-2xl">
                             <h2 className="text-xl md:text-2xl font-bold text-primary mb-6">
                                 Resultado da Simulação - Acidentes Pessoais
                             </h2>
@@ -632,7 +632,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                                             return (
                                                 <div
                                                     key={index}
-                                                    className="border-2 border-gray-200 rounded-lg p-4 hover:border-primary transition-colors"
+                                                    className="border-2 border-neutral-100 rounded-lg p-4 hover:border-primary transition-colors"
                                                 >
                                                     {/* Plan Name (S, M, L, XL) */}
                                                     <div className="text-center mb-4">
@@ -643,12 +643,12 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                                                             {formatCurrency(plan.value)}
                                                             {paymentPeriodLabel && <span className="text-lg md:text-xl">{paymentPeriodLabel}</span>}
                                                         </div>
-                                                        <div className="text-sm text-gray-600 mt-1">Prémio Base</div>
+                                                        <div className="text-sm text-neutral-700 mt-1">Prémio Base</div>
                                                     </div>
 
                                                     {/* Optional Guarantees */}
                                                     {plan.options && plan.options.length > 0 && (
-                                                        <div className="mt-4 pt-4 border-t border-gray-200">
+                                                        <div className="mt-4 pt-4 border-t border-neutral-100">
                                                             <div className="text-xs md:text-sm font-semibold text-primary mb-3">
                                                                 Garantias Complementares:
                                                             </div>
@@ -660,7 +660,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                                                                         <div key={optIndex} className="space-y-2">
                                                                             {/* Option Name and Price */}
                                                                             <div className="flex justify-between items-center text-sm">
-                                                                                <span className="text-gray-700 font-semibold flex-1">
+                                                                                <span className="text-neutral-800 font-semibold flex-1">
                                                                                     {option.name}
                                                                                 </span>
                                                                                 <span className="font-semibold text-primary ml-2">
@@ -671,9 +671,9 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                                                                             
                                                                             {/* Detailed Information */}
                                                                             {guaranteeDetails && guaranteeDetails.details && (
-                                                                                <div className="ml-2 pl-2 border-l-2 border-gray-300 space-y-1.5">
+                                                                                <div className="ml-2 pl-2 border-l-2 border-neutral-200 space-y-1.5">
                                                                                     {guaranteeDetails.details.map((detail, detailIndex) => (
-                                                                                        <div key={detailIndex} className="flex items-start gap-2 text-xs text-gray-600">
+                                                                                        <div key={detailIndex} className="flex items-start gap-2 text-xs text-neutral-700">
                                                                                             <span className="font-medium">{detail.label}:</span>
                                                                                             <span className="flex-1">
                                                                                                 {detail.value}
@@ -702,19 +702,19 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
 
                             {/* Additional Information */}
                             {selectedProfession && (
-                                <div className="mt-6 pt-6 border-t border-gray-200">
+                                <div className="mt-6 pt-6 border-t border-neutral-100">
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
                                         {selectedProfession && (
                                             <>
                                                 <div>
                                                     <span className="font-semibold text-primary">Profissão:</span>
-                                                    <span className="ml-2 text-gray-700">
+                                                    <span className="ml-2 text-neutral-800">
                                                         {selectedProfession.name || selectedProfession.Name}
                                                     </span>
                                                 </div>
                                                 <div>
                                                     <span className="font-semibold text-primary">Código da Profissão:</span>
-                                                    <span className="ml-2 text-gray-700">
+                                                    <span className="ml-2 text-neutral-800">
                                                         {selectedProfession.code || selectedProfession.Code}
                                                     </span>
                                                 </div>

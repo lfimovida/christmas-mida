@@ -130,7 +130,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     {/* Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Documentos da Academia</h2>
+                        <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">Documentos da Academia</h2>
                         <PrimaryButton href={isTrainer ? route('academy.trainer.documents.create') : route('academy.documents.create')}>+ Carregar Documento</PrimaryButton>
                     </div>
 
@@ -138,7 +138,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
                         <div className="flex flex-col sm:flex-row gap-4 items-end">
                             <div className="w-full sm:w-48">
-                                <label className="block text-sm font-medium text-gray-700 mb-1">Categoria</label>
+                                <label className="block text-sm font-medium text-neutral-800 mb-1">Categoria</label>
                                 <SelectInput
                                     value={category}
                                     onChange={(e) => setCategory(e.target.value)}
@@ -151,7 +151,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                 </SelectInput>
                             </div>
                             <div className="w-full sm:w-48">
-                                <label className="block text-sm font-medium text-gray-700 mb-1">Visível para</label>
+                                <label className="block text-sm font-medium text-neutral-800 mb-1">Visível para</label>
                                 <SelectInput
                                     value={assignedRole}
                                     onChange={(e) => setAssignedRole(e.target.value)}
@@ -164,7 +164,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                 </SelectInput>
                             </div>
                             <div className="w-full sm:w-48">
-                                <label className="block text-sm font-medium text-gray-700 mb-1">Utilizador</label>
+                                <label className="block text-sm font-medium text-neutral-800 mb-1">Utilizador</label>
                                 <SelectInput
                                     value={assignedUser}
                                     onChange={(e) => setAssignedUser(e.target.value)}
@@ -191,19 +191,19 @@ export default function Index({ auth, documents, categories, filters, academyUse
                         {documents && documents.length > 0 ? (
                             <>
                                 {/* Mobile cards */}
-                                <div className="sm:hidden divide-y divide-gray-200">
+                                <div className="sm:hidden divide-y divide-neutral-100">
                                     {documents.map((doc) => (
                                         <div key={doc.id} className="p-4">
                                             <div className="flex justify-between items-start mb-2">
                                                 <div className="flex-1">
-                                                    <h3 className="font-medium text-gray-900 truncate">{doc.name}</h3>
-                                                    <p className="text-sm text-gray-500">{doc.category || '-'}</p>
+                                                    <h3 className="font-medium text-neutral-900 truncate">{doc.name}</h3>
+                                                    <p className="text-sm text-neutral-600">{doc.category || '-'}</p>
                                                 </div>
                                                 <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
                                                     {isPreviewable(doc) && (
                                                         <button
                                                             onClick={() => setPreviewDoc(doc)}
-                                                            className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
+                                                            className="bg-neutral-500 hover:bg-neutral-700 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
                                                         >
                                                             Pré-visualizar
                                                         </button>
@@ -213,7 +213,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                             href={doc.url}
                                                             target="_blank"
                                                             rel="noopener noreferrer"
-                                                            className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
+                                                            className="bg-neutral-500 hover:bg-neutral-700 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
                                                         >
                                                             Abrir Link
                                                         </a>
@@ -243,7 +243,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                     )}
                                                 </div>
                                             </div>
-                                            <div className="flex flex-wrap gap-2 text-xs text-gray-500">
+                                            <div className="flex flex-wrap gap-2 text-xs text-neutral-600">
                                                 {!isExternalLink(doc) && (
                                                     <>
                                                         <span>{formatFileSize(doc.size)}</span>
@@ -254,7 +254,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                 {isExternalLink(doc) && (
                                                     <>
                                                         <span>•</span>
-                                                        <span className="px-2 py-0.5 bg-purple-100 text-purple-800 rounded text-xs">
+                                                        <span className="px-2 py-0.5 bg-purple-100 text-purple-800 rounded-lg text-xs">
                                                             Link Externo
                                                         </span>
                                                     </>
@@ -262,13 +262,13 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                 {doc.assigned_role && (
                                                     <>
                                                         <span>•</span>
-                                                        <span className="px-2 py-0.5 bg-blue-100 text-blue-800 rounded">
+                                                        <span className="px-2 py-0.5 bg-blue-100 text-blue-800 rounded-lg">
                                                             {doc.assigned_role === 'Trainee' ? 'Formandos' : doc.assigned_role === 'Trainer' ? 'Formadores' : 'Diretores da academia'}
                                                         </span>
                                                     </>
                                                 )}
                                             </div>
-                                            <p className="text-xs text-gray-500 mt-1">
+                                            <p className="text-xs text-neutral-600 mt-1">
                                                 Atribuído a: {getAssignedUsersText(doc)}
                                             </p>
                                         </div>
@@ -277,21 +277,21 @@ export default function Index({ auth, documents, categories, filters, academyUse
 
                                 {/* Desktop table */}
                                 <div className="hidden sm:block overflow-x-auto">
-                                    <table className="min-w-full divide-y divide-gray-200">
-                                        <thead className="bg-gray-50">
+                                    <table className="min-w-full divide-y divide-neutral-100">
+                                        <thead className="bg-neutral-50">
                                             <tr>
-                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nome</th>
-                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Categoria</th>
-                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Visível para</th>
-                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Atribuído a</th>
-                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Tamanho</th>
-                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Data</th>
-                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ações</th>
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Nome</th>
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Categoria</th>
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Visível para</th>
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Atribuído a</th>
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Tamanho</th>
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Data</th>
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Ações</th>
                                             </tr>
                                         </thead>
-                                        <tbody className="bg-white divide-y divide-gray-200">
+                                        <tbody className="bg-white divide-y divide-neutral-100">
                                             {documents.map((doc) => (
-                                                <tr key={doc.id} className="hover:bg-gray-50">
+                                                <tr key={doc.id} className="hover:bg-neutral-50">
                                                     <td className="px-6 py-4">
                                                         <div className="flex items-center gap-2">
                                                             <svg className="w-5 h-5 text-neutral-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -302,14 +302,14 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                     </td>
                                                     <td className="px-6 py-4 whitespace-nowrap">
                                                         {doc.category ? (
-                                                            <span className="px-2 py-1 bg-gray-100 text-gray-800 rounded text-sm">
+                                                            <span className="px-2 py-1 bg-neutral-50 text-neutral-900 rounded-lg text-sm">
                                                                 {doc.category}
                                                             </span>
                                                         ) : '-'}
                                                     </td>
                                                     <td className="px-6 py-4 whitespace-nowrap">
                                                         {doc.assigned_role ? (
-                                                            <span className={`px-2 py-1 rounded text-sm ${
+                                                            <span className={`px-2 py-1 rounded-lg text-sm ${
                                                                 doc.assigned_role === 'Trainee'
                                                                     ? 'bg-blue-100 text-blue-800'
                                                                     : doc.assigned_role === 'Trainer'
@@ -319,22 +319,22 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                                 {doc.assigned_role === 'Trainee' ? 'Formandos' : doc.assigned_role === 'Trainer' ? 'Formadores' : 'Diretores da academia'}
                                                             </span>
                                                         ) : (
-                                                            <span className="text-gray-500">Todos</span>
+                                                            <span className="text-neutral-600">Todos</span>
                                                         )}
                                                     </td>
                                                     <td className="px-6 py-4">
-                                                        <span className="text-sm text-gray-600">{getAssignedUsersText(doc)}</span>
+                                                        <span className="text-sm text-neutral-700">{getAssignedUsersText(doc)}</span>
                                                     </td>
-                                                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                                                    <td className="px-6 py-4 whitespace-nowrap text-sm text-neutral-600">
                                                         {isExternalLink(doc) ? (
-                                                            <span className="px-2 py-1 bg-purple-100 text-purple-800 rounded text-xs">
+                                                            <span className="px-2 py-1 bg-purple-100 text-purple-800 rounded-lg text-xs">
                                                                 Link Externo
                                                             </span>
                                                         ) : (
                                                             formatFileSize(doc.size)
                                                         )}
                                                     </td>
-                                                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                                                    <td className="px-6 py-4 whitespace-nowrap text-sm text-neutral-600">
                                                         {formatDate(doc.created_at)}
                                                     </td>
                                                     <td className="px-6 py-4 whitespace-nowrap">
@@ -342,7 +342,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                             {isPreviewable(doc) && (
                                                                 <button
                                                                     onClick={() => setPreviewDoc(doc)}
-                                                                    className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                                    className="bg-neutral-500 hover:bg-neutral-700 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                                 >
                                                                     Pré-visualizar
                                                                 </button>
@@ -352,7 +352,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                                     href={doc.url}
                                                                     target="_blank"
                                                                     rel="noopener noreferrer"
-                                                                    className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                                    className="bg-neutral-500 hover:bg-neutral-700 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                                 >
                                                                     Abrir Link
                                                                 </a>
@@ -393,7 +393,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                 <svg className="mx-auto h-12 w-12 text-neutral-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                                 </svg>
-                                <p className="text-gray-500 mt-4 mb-4">Não há documentos disponíveis.</p>
+                                <p className="text-neutral-600 mt-4 mb-4">Não há documentos disponíveis.</p>
                                 <p className="text-neutral-600 text-sm mb-4">Os documentos da academia aparecerão aqui quando forem carregados.</p>
                                 <PrimaryButton href={isTrainer ? route('academy.trainer.documents.create') : route('academy.documents.create')}>Carregar Primeiro Documento</PrimaryButton>
                             </div>
@@ -406,10 +406,10 @@ export default function Index({ auth, documents, categories, filters, academyUse
                     {previewDoc && (
                         <div className="p-6">
                             <div className="flex justify-between items-center mb-4">
-                                <h3 className="text-lg font-semibold text-gray-900">{previewDoc.name}</h3>
+                                <h3 className="text-lg font-semibold text-neutral-900">{previewDoc.name}</h3>
                                 <button
                                     onClick={() => setPreviewDoc(null)}
-                                    className="text-neutral-600 hover:text-gray-600"
+                                    className="text-neutral-600 hover:text-neutral-700"
                                 >
                                     <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
@@ -418,14 +418,14 @@ export default function Index({ auth, documents, categories, filters, academyUse
                             </div>
                             <div className="flex justify-center">
                                 {isExternalLink(previewDoc) ? (
-                                    <div className="w-full h-[70vh] flex items-center justify-center border rounded bg-gray-50">
+                                    <div className="w-full h-[70vh] flex items-center justify-center border rounded-lg bg-neutral-50">
                                         <div className="text-center">
-                                            <p className="text-gray-600 mb-4">Este é um link externo</p>
+                                            <p className="text-neutral-700 mb-4">Este é um link externo</p>
                                             <a
                                                 href={previewDoc.url}
                                                 target="_blank"
                                                 rel="noopener noreferrer"
-                                                className="inline-flex items-center px-4 py-2 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest bg-gray-600 hover:bg-gray-700"
+                                                className="inline-flex items-center px-4 py-2 border border-transparent rounded-full font-semibold text-xs text-white uppercase tracking-widest bg-neutral-700 hover:bg-neutral-800"
                                             >
                                                 Abrir Link
                                             </a>
@@ -434,14 +434,14 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                 ) : isPdfFile(previewDoc) ? (
                                     <iframe
                                         src={route('academy.documents.view', previewDoc.id)}
-                                        className="w-full h-[70vh] border rounded"
+                                        className="w-full h-[70vh] border rounded-lg"
                                         title={previewDoc.name}
                                     />
                                 ) : (
                                     <img
                                         src={route('academy.documents.view', previewDoc.id)}
                                         alt={previewDoc.name}
-                                        className="max-w-full max-h-[70vh] object-contain rounded"
+                                        className="max-w-full max-h-[70vh] object-contain rounded-lg"
                                     />
                                 )}
                             </div>
@@ -451,7 +451,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                         href={previewDoc.url}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                        className="bg-neutral-500 hover:bg-neutral-700 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                     >
                                         Abrir Link
                                     </a>
@@ -465,7 +465,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                 )}
                                 <button
                                     onClick={() => setPreviewDoc(null)}
-                                    className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                    className="bg-neutral-500 hover:bg-neutral-700 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                 >
                                     Fechar
                                 </button>
@@ -478,8 +478,8 @@ export default function Index({ auth, documents, categories, filters, academyUse
                 <Modal show={!!deleteDoc} onClose={() => setDeleteDoc(null)} maxWidth="md">
                     {deleteDoc && (
                         <div className="p-6">
-                            <h3 className="text-lg font-semibold text-gray-900 mb-4">Confirmar Eliminação</h3>
-                            <p className="text-gray-600 mb-6">
+                            <h3 className="text-lg font-semibold text-neutral-900 mb-4">Confirmar Eliminação</h3>
+                            <p className="text-neutral-700 mb-6">
                                 Tem a certeza que pretende eliminar o documento <strong>"{deleteDoc.name}"</strong>?
                                 Esta ação não pode ser revertida.
                             </p>

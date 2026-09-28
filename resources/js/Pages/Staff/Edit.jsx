@@ -431,7 +431,7 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
             )}
 
             {canOverrideWallet && (data.role === String(roles.find(r => r.name === 'Consultant')?.id) || data.role === String(roles.find(r => r.name === 'TeamDirector')?.id)) && data.wallet_personal_unlock_threshold && (
-                <p className="text-xs text-gray-500 -mt-3">
+                <p className="text-xs text-neutral-600 -mt-3">
                     Padrão: €{data.role === String(roles.find(r => r.name === 'Consultant')?.id) ? '20.000' : '55.000'}
                 </p>
             )}
@@ -450,7 +450,7 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
                         errorMessage={errors.credit_gc_process_fee}
                         optional={true}
                     />
-                    <p className="text-xs text-gray-500 mt-1">
+                    <p className="text-xs text-neutral-600 mt-1">
                         Padrão: {creditGcProcessFee.default}%. Deixar vazio para usar o valor padrão.
                     </p>
                 </div>
@@ -499,7 +499,7 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
                     disabled={readOnly}
                     errorMessage={errors.default_credit_manager}
                 />
-                <p className="text-xs text-gray-500 mt-1">
+                <p className="text-xs text-neutral-600 mt-1">
                     Os processos de crédito criados por este agente ficam automaticamente atribuídos a esta Gestor(a) de Crédito. Não altera processos já existentes.
                 </p>
             </div>
@@ -634,7 +634,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
 
             <div className="overflow-x-auto">
                 <table className="w-full text-sm text-left">
-                    <thead className="text-xs text-gray-700 uppercase bg-gray-50">
+                    <thead className="text-xs text-neutral-800 uppercase bg-neutral-50">
                         <tr>
                             <th className="px-4 py-3">Cargo</th>
                             <th className="px-4 py-3">Data Início</th>
@@ -650,7 +650,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
                                     <select
                                         value={editData.role_name || ''}
                                         onChange={(e) => setEditData({ ...editData, role_name: e.target.value })}
-                                        className="w-full border rounded px-2 py-1"
+                                        className="w-full border rounded-full px-2 py-1"
                                     >
                                         <option value="">Selecione...</option>
                                         {roleOptions.map(opt => (
@@ -663,7 +663,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
                                         type="date"
                                         value={editData.start_date || ''}
                                         onChange={(e) => setEditData({ ...editData, start_date: e.target.value })}
-                                        className="w-full border rounded px-2 py-1"
+                                        className="w-full border rounded-full px-2 py-1"
                                     />
                                 </td>
                                 <td className="px-4 py-3">
@@ -671,7 +671,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
                                         type="date"
                                         value={editData.end_date || ''}
                                         onChange={(e) => setEditData({ ...editData, end_date: e.target.value })}
-                                        className="w-full border rounded px-2 py-1"
+                                        className="w-full border rounded-full px-2 py-1"
                                         placeholder="Deixe vazio se atual"
                                     />
                                 </td>
@@ -706,7 +706,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
                                             <select
                                                 value={editData.role_name || ''}
                                                 onChange={(e) => setEditData({ ...editData, role_name: e.target.value })}
-                                                className="w-full border rounded px-2 py-1"
+                                                className="w-full border rounded-full px-2 py-1"
                                             >
                                                 {roleOptions.map(opt => (
                                                     <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -718,7 +718,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
                                                 type="date"
                                                 value={editData.start_date || ''}
                                                 onChange={(e) => setEditData({ ...editData, start_date: e.target.value })}
-                                                className="w-full border rounded px-2 py-1"
+                                                className="w-full border rounded-full px-2 py-1"
                                             />
                                         </td>
                                         <td className="px-4 py-3">
@@ -726,7 +726,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
                                                 type="date"
                                                 value={editData.end_date || ''}
                                                 onChange={(e) => setEditData({ ...editData, end_date: e.target.value })}
-                                                className="w-full border rounded px-2 py-1"
+                                                className="w-full border rounded-full px-2 py-1"
                                             />
                                         </td>
                                         <td className="px-4 py-3">{entry.changed_by || '-'}</td>
@@ -1033,7 +1033,7 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                             <span className="text-primary text-lg font-black">Histórico de Supervisão</span>
                         </div>
                         <table className="w-full text-sm">
-                            <thead className="text-xs text-gray-500 uppercase bg-gray-50 border-b">
+                            <thead className="text-xs text-neutral-600 uppercase bg-neutral-50 border-b">
                                 <tr>
                                     <th className="px-4 py-2 text-left">Supervisor</th>
                                     <th className="px-4 py-2 text-left">Data Início</th>
@@ -1041,21 +1041,21 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                                     <th className="px-4 py-2 text-left">Estado</th>
                                 </tr>
                             </thead>
-                            <tbody className="divide-y divide-gray-100">
+                            <tbody className="divide-y divide-neutral-50">
                                 {supervisionHistory.map((entry) => (
-                                    <tr key={entry.id} className="hover:bg-gray-50">
+                                    <tr key={entry.id} className="hover:bg-neutral-50">
                                         <td className="px-4 py-2 font-medium">{entry.supervisor_name}</td>
-                                        <td className="px-4 py-2 text-gray-600">
+                                        <td className="px-4 py-2 text-neutral-700">
                                             {entry.start_date ? new Date(entry.start_date).toLocaleDateString('pt-PT') : '—'}
                                         </td>
-                                        <td className="px-4 py-2 text-gray-600">
+                                        <td className="px-4 py-2 text-neutral-700">
                                             {entry.end_date ? new Date(entry.end_date).toLocaleDateString('pt-PT') : '—'}
                                         </td>
                                         <td className="px-4 py-2">
                                             {entry.is_current ? (
                                                 <span className="px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">Atual</span>
                                             ) : (
-                                                <span className="px-2 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-600">Anterior</span>
+                                                <span className="px-2 py-1 rounded-full text-xs font-medium bg-neutral-50 text-neutral-700">Anterior</span>
                                             )}
                                         </td>
                                     </tr>

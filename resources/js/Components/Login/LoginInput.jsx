@@ -34,7 +34,7 @@ export default function LoginInput({
             )}
             <div
                 className={
-                    "w-full inline-flex items-center bg-white rounded-3xl " +
+                    "w-full inline-flex items-center bg-white rounded-2xl " +
                     errorClasses
                 }
             >

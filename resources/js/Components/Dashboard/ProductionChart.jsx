@@ -77,7 +77,7 @@ export default function ProductionChart({
     };
 
     return (
-        <div className="bg-secondary rounded-3xl p-3 sm:p-4" data-dashboard-card={title}>
+        <div className="bg-secondary rounded-2xl p-3 sm:p-4" data-dashboard-card={title}>
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-3 sm:mb-5">
                 <div className="min-w-0">
                     {/* Truncation only kicks in from sm up, where the two charts

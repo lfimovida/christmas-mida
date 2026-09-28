@@ -67,12 +67,12 @@ export default function PublicSimulationsIndex() {
                     {/* LF-100369 F2 — o título é o <h1> do GuestLayout; o repetido saiu. */}
 
                     <form onSubmit={handleSearch} className="mb-8">
-                        <div className="bg-white rounded-3xl p-6 md:p-8">
+                        <div className="bg-white rounded-2xl p-6 md:p-8">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
                                 <TextInput
                                     name="email"
                                     title="EMAIL"
-                                    className="bg-gray-200 text-primary p-4"
+                                    className="bg-neutral-100 text-primary p-4"
                                     value={email}
                                     onChange={(e) => setEmail(e.target.value)}
                                     type="email"
@@ -80,7 +80,7 @@ export default function PublicSimulationsIndex() {
                                 <TextInput
                                     name="phone"
                                     title="TELEFONE"
-                                    className="bg-gray-200 text-primary p-4"
+                                    className="bg-neutral-100 text-primary p-4"
                                     value={phone}
                                     onChange={(e) => setPhone(e.target.value)}
                                     type="tel"
@@ -104,29 +104,29 @@ export default function PublicSimulationsIndex() {
                     </form>
 
                     {simulations && (
-                        <div className="bg-white rounded-3xl p-6 md:p-8">
+                        <div className="bg-white rounded-2xl p-6 md:p-8">
                             <h2 className="text-xl md:text-2xl font-bold text-primary mb-6">
                                 Simulações Encontradas ({simulations.length})
                             </h2>
                             {simulations.length === 0 ? (
-                                <p className="text-gray-600">Nenhuma simulação encontrada com os dados fornecidos.</p>
+                                <p className="text-neutral-700">Nenhuma simulação encontrada com os dados fornecidos.</p>
                             ) : (
                                 <div className="space-y-4">
                                     {simulations.map((simulation) => (
                                         <div
                                             key={simulation.id}
-                                            className="border-2 border-gray-200 rounded-lg p-4 hover:border-primary transition-colors"
+                                            className="border-2 border-neutral-100 rounded-lg p-4 hover:border-primary transition-colors"
                                         >
                                             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                                                 <div>
                                                     <h3 className="font-bold text-lg text-primary">
                                                         {getSimulationTypeName(simulation.simulation_type)}
                                                     </h3>
-                                                    <p className="text-sm text-gray-600">
+                                                    <p className="text-sm text-neutral-700">
                                                         Criada em: {formatDate(simulation.created_at)}
                                                     </p>
                                                     {simulation.premium_fractioned && (
-                                                        <p className="text-sm text-gray-600">
+                                                        <p className="text-sm text-neutral-700">
                                                             Prémio: {new Intl.NumberFormat("pt-PT", {
                                                                 style: "currency",
                                                                 currency: "EUR",

@@ -145,9 +145,9 @@ export default function Attempt({ auth, quiz, attempt }) {
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6">
                         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                             <div>
-                                <h2 className="font-semibold text-2xl text-gray-800 leading-tight">{quiz.titulo}</h2>
+                                <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">{quiz.titulo}</h2>
                                 {quiz.descricao && (
-                                    <p className="text-gray-600 mt-1">{quiz.descricao}</p>
+                                    <p className="text-neutral-700 mt-1">{quiz.descricao}</p>
                                 )}
                             </div>
                             {timeRemaining && (
@@ -163,14 +163,14 @@ export default function Attempt({ auth, quiz, attempt }) {
                         {totalSections > 1 && (
                             <div className="mt-4">
                                 <div className="flex items-center justify-between mb-2">
-                                    <span className="text-sm text-gray-600">
+                                    <span className="text-sm text-neutral-700">
                                         Secção {currentSectionIndex + 1} de {totalSections}
                                     </span>
-                                    <span className="text-sm text-gray-600">
+                                    <span className="text-sm text-neutral-700">
                                         {Math.round(((currentSectionIndex + 1) / totalSections) * 100)}% completo
                                     </span>
                                 </div>
-                                <div className="w-full bg-gray-200 rounded-full h-2">
+                                <div className="w-full bg-neutral-100 rounded-full h-2">
                                     <div
                                         className="bg-blue-600 h-2 rounded-full transition-all duration-300"
                                         style={{ width: `${((currentSectionIndex + 1) / totalSections) * 100}%` }}
@@ -204,15 +204,15 @@ export default function Attempt({ auth, quiz, attempt }) {
                                             const answer = getAnswerForQuestion(question.id);
 
                                             return (
-                                                <div key={question.id} className="border border-gray-200 rounded-lg p-4 bg-white">
+                                                <div key={question.id} className="border border-neutral-100 rounded-lg p-4 bg-white">
                                                     <div className="mb-3">
                                                         <div className="flex items-start justify-between mb-2">
-                                                            <span className="text-sm text-gray-500">Pergunta {qIndex + 1}</span>
+                                                            <span className="text-sm text-neutral-600">Pergunta {qIndex + 1}</span>
                                                             <div className="flex gap-2">
-                                                                <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">
+                                                                <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded-lg">
                                                                     {getQuestionTypeLabel(question.tipo)}
                                                                 </span>
-                                                                <span className="text-xs bg-gray-100 text-gray-800 px-2 py-1 rounded">
+                                                                <span className="text-xs bg-neutral-50 text-neutral-900 px-2 py-1 rounded-lg">
                                                                     {question.pontuacao} pts
                                                                 </span>
                                                             </div>
@@ -226,7 +226,7 @@ export default function Attempt({ auth, quiz, attempt }) {
                                                             <textarea
                                                                 value={answer.text_answer || ''}
                                                                 onChange={(e) => handleAnswerChange(question.id, 'text_answer', e.target.value)}
-                                                                className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                                                className="w-full rounded-lg border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
                                                                 rows={4}
                                                                 placeholder="Escreva a sua resposta aqui..."
                                                             />
@@ -239,7 +239,7 @@ export default function Attempt({ auth, quiz, attempt }) {
                                                                 return (
                                                                     <div key={option.id} className="space-y-2">
                                                                         <label
-                                                                            className="flex items-center p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer"
+                                                                            className="flex items-center p-3 border border-neutral-100 rounded-lg hover:bg-neutral-50 cursor-pointer"
                                                                         >
                                                                             <input
                                                                                 type="radio"
@@ -258,7 +258,7 @@ export default function Attempt({ auth, quiz, attempt }) {
                                                                                 <textarea
                                                                                     value={answer.text_answer || ''}
                                                                                     onChange={(e) => handleAnswerChange(question.id, 'text_answer', e.target.value)}
-                                                                                    className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                                                                    className="w-full rounded-lg border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
                                                                                     rows={3}
                                                                                     placeholder="Por favor, especifique..."
                                                                                 />
@@ -317,8 +317,8 @@ export default function Attempt({ auth, quiz, attempt }) {
             <Modal show={!!confirmState} onClose={() => setConfirmState(null)} maxWidth="md">
                 {confirmState && (
                     <div className="p-6">
-                        <h3 className="text-lg font-semibold text-gray-900 mb-4">{confirmState.title}</h3>
-                        <p className="text-gray-600 mb-6">{confirmState.message}</p>
+                        <h3 className="text-lg font-semibold text-neutral-900 mb-4">{confirmState.title}</h3>
+                        <p className="text-neutral-700 mb-6">{confirmState.message}</p>
                         <div className="flex justify-end gap-4">
                             <SecondaryButton onClick={() => setConfirmState(null)}>Cancelar</SecondaryButton>
                             <PrimaryButton

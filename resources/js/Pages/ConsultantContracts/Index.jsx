@@ -70,7 +70,7 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
                                 className={`px-4 py-2 rounded-full text-sm font-medium transition ${
                                     active
                                         ? "bg-accent text-accent-foreground"
-                                        : "bg-white text-gray-600 border border-gray-200 hover:border-accent/40"
+                                        : "bg-white text-neutral-700 border border-neutral-100 hover:border-accent/40"
                                 }`}
                             >
                                 {tab.label}
@@ -92,31 +92,31 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
                         value={nome}
                         onChange={(e) => setNome(e.target.value)}
                         placeholder="Procurar consultor pelo nome…"
-                        className="w-full border border-gray-300 rounded-lg pl-10 pr-3 py-2.5 text-sm focus:ring-accent focus:border-accent"
+                        className="w-full border border-neutral-200 rounded-lg pl-10 pr-3 py-2.5 text-sm focus:ring-accent focus:border-accent"
                     />
                 </div>
 
                 {/* Consultant list */}
                 {consultants.length === 0 ? (
-                    <div className="bg-white rounded-xl shadow p-10 text-center text-gray-500">
+                    <div className="bg-white rounded-2xl shadow-sm p-10 text-center text-neutral-600">
                         Nenhum consultor encontrado com estes filtros.
                     </div>
                 ) : (
-                    <div className="bg-white rounded-xl shadow divide-y divide-gray-100">
+                    <div className="bg-white rounded-2xl shadow-sm divide-y divide-neutral-50">
                         {consultants.map((c) => {
                             const meta = STATUS_META[c.status] || {};
                             return (
                                 <Link
                                     key={c.id}
                                     href={route("consultant-contracts.show", c.id)}
-                                    className="flex items-center justify-between gap-4 px-4 sm:px-6 py-4 hover:bg-gray-50 transition"
+                                    className="flex items-center justify-between gap-4 px-4 sm:px-6 py-4 hover:bg-neutral-50 transition"
                                 >
                                     <div className="flex items-center gap-3 min-w-0">
                                         <div className="w-10 h-10 rounded-full bg-primary-light flex items-center justify-center text-primary shrink-0">
                                             <FileText size={18} />
                                         </div>
                                         <div className="min-w-0">
-                                            <p className="font-semibold text-gray-800 truncate">{c.name}</p>
+                                            <p className="font-semibold text-neutral-900 truncate">{c.name}</p>
                                             {c.email && <p className="text-xs text-neutral-600 truncate">{c.email}</p>}
                                         </div>
                                     </div>
@@ -124,7 +124,7 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
                                         {c.has_file && (
                                             <span className="hidden sm:inline text-xs text-neutral-600">Contrato carregado</span>
                                         )}
-                                        <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${meta.badge || "bg-gray-100 text-gray-700"}`}>
+                                        <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${meta.badge || "bg-neutral-50 text-neutral-800"}`}>
                                             {meta.label || c.status}
                                         </span>
                                         <ChevronRight size={18} className="text-neutral-600" />

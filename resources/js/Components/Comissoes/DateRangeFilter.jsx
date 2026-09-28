@@ -98,7 +98,7 @@ export default function DateRangeFilter({ onFilterChange, initialStartDate = nul
             {/* Date Inputs */}
             <div className="flex items-center gap-2">
                 <div className="flex items-center gap-2">
-                    <Calendar className="text-gray-500" size={16} />
+                    <Calendar className="text-neutral-600" size={16} />
                     <input
                         type="date"
                         value={startDate}
@@ -106,10 +106,10 @@ export default function DateRangeFilter({ onFilterChange, initialStartDate = nul
                             setStartDate(e.target.value);
                             setPreset('custom');
                         }}
-                        className="border rounded-md px-2 py-1 text-sm"
+                        className="border rounded-full px-2 py-1 text-sm"
                         placeholder="Data início"
                     />
-                    <span className="text-gray-500">até</span>
+                    <span className="text-neutral-600">até</span>
                     <input
                         type="date"
                         value={endDate}
@@ -117,7 +117,7 @@ export default function DateRangeFilter({ onFilterChange, initialStartDate = nul
                             setEndDate(e.target.value);
                             setPreset('custom');
                         }}
-                        className="border rounded-md px-2 py-1 text-sm"
+                        className="border rounded-full px-2 py-1 text-sm"
                         placeholder="Data fim"
                     />
                 </div>

@@ -195,7 +195,7 @@ const DocumentDisplay = ({ auth, documents }) => {
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                         placeholder="Pesquisar documentos por nome…"
-                        className="w-full rounded-full border border-gray-200 bg-white pl-11 pr-11 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                        className="w-full rounded-full border border-neutral-100 bg-white pl-11 pr-11 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
                     />
                     {search && (
                         <button
@@ -209,7 +209,7 @@ const DocumentDisplay = ({ auth, documents }) => {
                     )}
                 </div>
                 {!isSearching && currentPath.length > 0 && (
-                    <div className="mb-4 bg-gray-50 rounded-lg px-4 py-3 border border-gray-200">
+                    <div className="mb-4 bg-neutral-50 rounded-lg px-4 py-3 border border-neutral-100">
                         <nav className="flex items-center space-x-2 text-sm">
                             <button
                                 onClick={goUpOneLevel}
@@ -224,7 +224,7 @@ const DocumentDisplay = ({ auth, documents }) => {
                                         onClick={() => navigateToPath(index)}
                                         className={`${
                                             index === currentPath.length - 1
-                                                ? 'text-gray-700 font-semibold'
+                                                ? 'text-neutral-800 font-semibold'
                                                 : 'text-accent-ink hover:text-primary'
                                         } transition-colors duration-200`}
                                     >
@@ -235,7 +235,7 @@ const DocumentDisplay = ({ auth, documents }) => {
                         </nav>
                     </div>
                 )}
-                <div className="px-4 sm:px-8 lg:px-20 py-8 lg:py-12 bg-white rounded-3xl">
+                <div className="px-4 sm:px-8 lg:px-20 py-8 lg:py-12 bg-white rounded-2xl">
                     <div className="space-y-5">
                         {isSearching ? (
                             searchResults.length === 0 ? (
@@ -286,7 +286,7 @@ const DocumentDisplay = ({ auth, documents }) => {
                         ) : Object.keys(currentFolderContents).length === 0 ? (
                             <div className="text-center py-12">
                                 <IoDocumentTextSharp className="mx-auto text-neutral-600" size={64} />
-                                <p className="text-gray-500 text-lg mt-4">
+                                <p className="text-neutral-600 text-lg mt-4">
                                     Não há documentos disponíveis.
                                 </p>
                                 <p className="text-neutral-600 text-sm mt-1">

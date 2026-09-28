@@ -10,7 +10,7 @@ const HourCard = ({ hour, onClickCallback }) => {
     return (
         <div
             onClick={() => onClickCallback(hour)}
-            className="cursor-pointer p-1 border border-primary text-primary bg-white text-center rounded-md"
+            className="cursor-pointer p-1 border border-primary text-primary bg-white text-center rounded-lg"
         >
             {hour}
         </div>
@@ -56,7 +56,7 @@ export default function CalendarDisplay({ auth, monthlyObjective = null }) {
                     <h1 className="text-3xl sm:text-4xl font-black text-primary mb-4">
                         Em Breve
                     </h1>
-                    <p className="text-lg sm:text-xl text-gray-700 mb-2">
+                    <p className="text-lg sm:text-xl text-neutral-800 mb-2">
                         Calendário estará disponível em breve.
                     </p>
                 </div>

@@ -152,7 +152,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                 <div className="w-full p-4 rounded-lg mb-4 flex justify-between items-center">
                     <div>
                         <span className="font-medium">{selectedCommissionIds.length} comissões selecionadas</span>
-                        <span className="ml-4 text-sm text-gray-500">
+                        <span className="ml-4 text-sm text-neutral-600">
                             Total: <span className="font-medium">{formatarCurrency(calculateTotal())}</span>
                         </span>
                     </div>
@@ -211,10 +211,10 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                         </CardContent>
                     </Card>
                 )}
-                <Card className="border-slate-200 bg-slate-50">
+                <Card className="border-neutral-100 bg-neutral-50">
                     <CardContent className="py-3 px-4 flex justify-between items-center">
-                        <span className="text-sm font-medium text-slate-700">Fundo de retenção de cancelados</span>
-                        <span className="text-base font-bold text-slate-700">{formatarCurrency(retentionFundTotal)}</span>
+                        <span className="text-sm font-medium text-neutral-800">Fundo de retenção de cancelados</span>
+                        <span className="text-base font-bold text-neutral-800">{formatarCurrency(retentionFundTotal)}</span>
                     </CardContent>
                 </Card>
             </div>
@@ -240,7 +240,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                     </div>
 
                     {false && (
-                        <div className="mt-2 flex items-center gap-2 text-slate-500 text-sm">
+                        <div className="mt-2 flex items-center gap-2 text-neutral-600 text-sm">
                             <AlertCircle size={16} className="text-accent-ink" />
                             <span>Estão a ser mostradas apenas comissões do mês atual.</span>
                         </div>
@@ -250,7 +250,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
 
                 <div className="mt-14 w-full ">
                     {searchHasNoResults ? (
-                        <p role="status" className="rounded-3xl bg-white px-6 py-10 text-center text-neutral-700">
+                        <p role="status" className="rounded-2xl bg-white px-6 py-10 text-center text-neutral-700">
                             Nenhum resultado para «{searchPolicy.trim()}».
                         </p>
                     ) : (
@@ -280,7 +280,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                                 value={nameComissionGroup}
                                 onChange={(e) => setNameComissionGroup(e.target.value)}
                                 placeholder="Ex: Comissões de Maio 2025"
-                                className="mt-1 rounded-md w-full"
+                                className="mt-1 rounded-full w-full"
                                 autoFocus
                             />
                         </div>
@@ -297,7 +297,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                                     >
                                         <div>
                                             <p className="font-medium">{commission.policy_number}</p>
-                                            <p className="text-sm text-gray-500">
+                                            <p className="text-sm text-neutral-600">
                                                 {formatDatePt(new Date(commission.created_at))}
                                             </p>
                                         </div>

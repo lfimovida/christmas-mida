@@ -20,7 +20,7 @@ export default function FundingDetailsProposal({ proposal }) {
             <h2 className="uppercase mb-6 mt-6 font-black text-2xl md:text-3xl lg:text-4xl text-primary break-words">
                 Revisão do Financiamento
             </h2>
-            <div className="bg-primary text-white p-8 rounded-3xl">
+            <div className="bg-primary text-white p-8 rounded-2xl">
                 <div className="space-y-6">
                     <InputReadOnly
                         title="NOME DE AGENTE"

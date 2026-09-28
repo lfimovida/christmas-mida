@@ -129,7 +129,7 @@ export default function WelcomePage() {
                         href="https://wa.me/351912653866"
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="fixed lf-lift-above-cookies right-6 z-50 bg-[#25D366] hover:bg-[#20BA5A] text-white rounded-full p-4 shadow-lg hover:shadow-xl transition-all duration-300 flex items-center justify-center group"
+                        className="fixed lf-lift-above-cookies right-6 z-50 bg-brand-whatsapp hover:bg-brand-whatsapp-hover text-white rounded-full p-4 shadow-lg hover:shadow-lg transition-all duration-300 flex items-center justify-center group"
                         style={{ "--lf-lift-base": "5rem" }}
                         aria-label="Contact us on WhatsApp"
                     >

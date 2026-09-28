@@ -12,9 +12,9 @@ import { Sheet, SheetPortal, SheetOverlay, SheetTitle } from "@/Components/ui/sh
 function PriorityHighIcon({ className = "" }) {
     return (
         <div className={`bg-primary rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
-            <div className="w-5 h-1 bg-white rounded"></div>
-            <div className="w-4 h-1 bg-white rounded"></div>
-            <div className="w-3 h-1 bg-white rounded"></div>
+            <div className="w-5 h-1 bg-white rounded-lg"></div>
+            <div className="w-4 h-1 bg-white rounded-lg"></div>
+            <div className="w-3 h-1 bg-white rounded-lg"></div>
         </div>
     );
 }
@@ -22,9 +22,9 @@ function PriorityHighIcon({ className = "" }) {
 function PriorityMediumIcon({ className = "" }) {
     return (
         <div className={`bg-primary rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
-            <div className="w-5 h-1 bg-white/50 rounded"></div>
-            <div className="w-4 h-1 bg-white rounded"></div>
-            <div className="w-3 h-1 bg-white rounded"></div>
+            <div className="w-5 h-1 bg-white/50 rounded-lg"></div>
+            <div className="w-4 h-1 bg-white rounded-lg"></div>
+            <div className="w-3 h-1 bg-white rounded-lg"></div>
         </div>
     );
 }
@@ -32,9 +32,9 @@ function PriorityMediumIcon({ className = "" }) {
 function PriorityLowIcon({ className = "" }) {
     return (
         <div className={`bg-primary rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
-            <div className="w-5 h-1 bg-white/50 rounded"></div>
-            <div className="w-4 h-1 bg-white/50 rounded"></div>
-            <div className="w-3 h-1 bg-white rounded"></div>
+            <div className="w-5 h-1 bg-white/50 rounded-lg"></div>
+            <div className="w-4 h-1 bg-white/50 rounded-lg"></div>
+            <div className="w-3 h-1 bg-white rounded-lg"></div>
         </div>
     );
 }
@@ -359,7 +359,7 @@ function ProcessManagementSideMenu({
     // mexida em qualquer processo visível. Chamado como função, o JSX que devolve
     // pertence a este componente e a subárvore mantém a identidade.
     const MenuContent = ({ isMobile = false }) => (
-        <div className={`flex flex-col ${isMobile ? 'h-full' : 'max-h-[calc(100vh-8rem)] bg-white rounded-2xl shadow-below'}`}>
+        <div className={`flex flex-col ${isMobile ? 'h-full' : 'max-h-[calc(100vh-8rem)] bg-white rounded-2xl shadow-sm'}`}>
             {/* Scrollable Content */}
             <div ref={scrollContainerRef} className={`flex-1 overflow-y-auto ${isMobile ? 'p-4' : 'p-4 sm:p-6'}`}>
                 {/* Title - Only show on desktop */}
@@ -397,7 +397,7 @@ function ProcessManagementSideMenu({
                                     : 'bg-warning/10 hover:bg-warning/20'
                             }`}
                         >
-                            <div className="bg-warning rounded w-8 h-8 flex items-center justify-center flex-shrink-0">
+                            <div className="bg-warning rounded-lg w-8 h-8 flex items-center justify-center flex-shrink-0">
                                 <FaExclamationTriangle className="w-4 h-4 text-white" />
                             </div>
                             <span className="text-black text-sm text-left font-bold">
@@ -422,7 +422,7 @@ function ProcessManagementSideMenu({
                                 className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
                                     currentPriority === priority.value
                                         ? 'bg-primary/10 border-2 border-primary'
-                                        : 'hover:bg-gray-100'
+                                        : 'hover:bg-neutral-50'
                                 }`}
                             >
                                 <priority.Icon className="w-8 h-8 flex-shrink-0" />
@@ -454,10 +454,10 @@ function ProcessManagementSideMenu({
                                 className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
                                     currentStage === stage.label
                                         ? 'bg-primary/10 border-2 border-primary'
-                                        : 'hover:bg-gray-100'
+                                        : 'hover:bg-neutral-50'
                                 }`}
                             >
-                                <span className="bg-primary text-white text-xs font-bold w-8 h-8 rounded flex items-center justify-center flex-shrink-0">
+                                <span className="bg-primary text-white text-xs font-bold w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0">
                                     {stage.number}
                                 </span>
                                 <span className="text-black text-sm text-left">{stage.label}</span>
@@ -491,14 +491,14 @@ function ProcessManagementSideMenu({
                                     className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
                                         currentIssuerId === issuer.id
                                             ? 'bg-primary/10 border-2 border-primary'
-                                            : 'hover:bg-gray-100'
+                                            : 'hover:bg-neutral-50'
                                     }`}
                                 >
-                                    <div className="bg-primary rounded w-8 h-8 flex items-center justify-center flex-shrink-0">
+                                    <div className="bg-primary rounded-lg w-8 h-8 flex items-center justify-center flex-shrink-0">
                                         <PersonIcon className="w-5 h-5 text-white" />
                                     </div>
                                     <span className="text-black text-sm text-left">
-                                        {issuer.name}{issuer.isMe && <span className="text-gray-500"> (eu)</span>}
+                                        {issuer.name}{issuer.isMe && <span className="text-neutral-600"> (eu)</span>}
                                     </span>
                                 </button>
                             ))}
@@ -533,16 +533,16 @@ function ProcessManagementSideMenu({
                                     className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
                                         currentCreditManagerId === gc.id
                                             ? 'bg-primary/10 border-2 border-primary'
-                                            : 'hover:bg-gray-100'
+                                            : 'hover:bg-neutral-50'
                                     }`}
                                 >
-                                    <div className={`rounded w-8 h-8 flex items-center justify-center flex-shrink-0 ${gc.isSuper ? 'bg-gray-400' : 'bg-primary'}`}>
+                                    <div className={`rounded-lg w-8 h-8 flex items-center justify-center flex-shrink-0 ${gc.isSuper ? 'bg-neutral-400' : 'bg-primary'}`}>
                                         <PersonIcon className="w-5 h-5 text-white" />
                                     </div>
                                     <span className="text-black text-sm text-left">
-                                        {gc.name}{gc.isMe && <span className="text-gray-500"> (eu)</span>}
+                                        {gc.name}{gc.isMe && <span className="text-neutral-600"> (eu)</span>}
                                         {gc.isSuper && (
-                                            <span className="block text-gray-500 text-xs">Super Gestor(a) de Crédito</span>
+                                            <span className="block text-neutral-600 text-xs">Super Gestor(a) de Crédito</span>
                                         )}
                                     </span>
                                 </button>
@@ -573,7 +573,7 @@ function ProcessManagementSideMenu({
                                 className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
                                     currentCompleted === item.value
                                         ? 'bg-primary/10 border-2 border-primary'
-                                        : 'hover:bg-gray-100'
+                                        : 'hover:bg-neutral-50'
                                 }`}
                             >
                                 <item.Icon />
@@ -593,7 +593,7 @@ function ProcessManagementSideMenu({
             </div>
 
             {/* Voltar Button - Only visible on desktop */}
-            <div className={`hidden lg:block pt-4 border-t border-gray-200 flex-shrink-0 ${isMobile ? 'p-4' : 'p-4 sm:p-6'}`}>
+            <div className={`hidden lg:block pt-4 border-t border-neutral-100 flex-shrink-0 ${isMobile ? 'p-4' : 'p-4 sm:p-6'}`}>
                 <button
                     onClick={handleBack}
                     className="text-primary font-bold text-base sm:text-lg hover:underline transition-colors"

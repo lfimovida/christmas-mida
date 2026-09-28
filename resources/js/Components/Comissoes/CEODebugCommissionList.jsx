@@ -17,6 +17,7 @@ import {
     Receipt,
     Percent
 } from 'lucide-react';
+import { COMMISSION_STATUS_TONE, statusBadge, statusSurface } from "@/lib/statusStyles";
 
 const getMonthName = (month) => {
     const months = [
@@ -35,31 +36,9 @@ const translateStatus = (status) => {
     }
 };
 
-const getStatusColor = (status) => {
-    switch (status) {
-        case 'pending-receipt':
-            return 'bg-red-50 border-red-200';
-        case 'pending-payment':
-            return 'bg-yellow-50 border-yellow-200';
-        case 'paid':
-            return 'bg-green-50 border-green-200';
-        default:
-            return 'bg-gray-50 border-gray-200';
-    }
-};
+const getStatusColor = (status) => statusSurface(COMMISSION_STATUS_TONE, status);
 
-const getStatusBadgeColor = (status) => {
-    switch (status) {
-        case 'pending-receipt':
-            return 'bg-red-200 text-red-700';
-        case 'pending-payment':
-            return 'bg-yellow-200 text-yellow-700';
-        case 'paid':
-            return 'bg-green-200 text-green-700';
-        default:
-            return 'bg-gray-200 text-gray-700';
-    }
-};
+const getStatusBadgeColor = (status) => statusBadge(COMMISSION_STATUS_TONE, status);
 
 export default function CEODebugCommissionList({
     commissions = { data: [] },
@@ -107,7 +86,7 @@ export default function CEODebugCommissionList({
             {/* Summary Cards */}
             {aggregatedTotals && Object.keys(aggregatedTotals).length > 0 && (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                    <Card className="border-0 shadow-xl rounded-3xl bg-gradient-to-br from-blue-50 to-blue-100">
+                    <Card className="border-0 shadow-sm rounded-2xl bg-gradient-to-br from-blue-50 to-blue-100">
                         <CardContent className="p-6">
                             <div className="flex items-center justify-between">
                                 <div>
@@ -121,7 +100,7 @@ export default function CEODebugCommissionList({
                         </CardContent>
                     </Card>
 
-                    <Card className="border-0 shadow-xl rounded-3xl bg-gradient-to-br from-green-50 to-green-100">
+                    <Card className="border-0 shadow-sm rounded-2xl bg-gradient-to-br from-green-50 to-green-100">
                         <CardContent className="p-6">
                             <div className="flex items-center justify-between">
                                 <div>
@@ -135,7 +114,7 @@ export default function CEODebugCommissionList({
                         </CardContent>
                     </Card>
 
-                    <Card className="border-0 shadow-xl rounded-3xl bg-gradient-to-br from-purple-50 to-purple-100">
+                    <Card className="border-0 shadow-sm rounded-2xl bg-gradient-to-br from-purple-50 to-purple-100">
                         <CardContent className="p-6">
                             <div className="flex items-center justify-between">
                                 <div>
@@ -149,7 +128,7 @@ export default function CEODebugCommissionList({
                         </CardContent>
                     </Card>
 
-                    <Card className="border-0 shadow-xl rounded-3xl bg-gradient-to-br from-orange-50 to-orange-100">
+                    <Card className="border-0 shadow-sm rounded-2xl bg-gradient-to-br from-orange-50 to-orange-100">
                         <CardContent className="p-6">
                             <div className="flex items-center justify-between">
                                 <div>
@@ -168,27 +147,27 @@ export default function CEODebugCommissionList({
             {/* Additional Summary Cards */}
             {aggregatedTotals && Object.keys(aggregatedTotals).length > 0 && (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <Card className="border-0 shadow-xl rounded-3xl">
+                    <Card className="border-0 shadow-sm rounded-2xl">
                         <CardContent className="p-4">
-                            <p className="text-sm text-gray-600">Fundo de Retenção Total</p>
-                            <p className="text-lg font-bold text-gray-900">
+                            <p className="text-sm text-neutral-700">Fundo de Retenção Total</p>
+                            <p className="text-lg font-bold text-neutral-900">
                                 {formatarCurrency(aggregatedTotals.total_retention_fund || 0)}
                             </p>
                         </CardContent>
                     </Card>
 
-                    <Card className="border-0 shadow-xl rounded-3xl">
+                    <Card className="border-0 shadow-sm rounded-2xl">
                         <CardContent className="p-4">
-                            <p className="text-sm text-gray-600">Total Cobrado</p>
-                            <p className="text-lg font-bold text-gray-900">
+                            <p className="text-sm text-neutral-700">Total Cobrado</p>
+                            <p className="text-lg font-bold text-neutral-900">
                                 {formatarCurrency(aggregatedTotals.total_charged || 0)}
                             </p>
                         </CardContent>
                     </Card>
 
-                    <Card className="border-0 shadow-xl rounded-3xl">
+                    <Card className="border-0 shadow-sm rounded-2xl">
                         <CardContent className="p-4">
-                            <p className="text-sm text-gray-600">Reembolso Total</p>
+                            <p className="text-sm text-neutral-700">Reembolso Total</p>
                             <p className="text-lg font-bold text-red-600">
                                 {formatarCurrency(aggregatedTotals.total_commission_refund || 0)}
                             </p>
@@ -198,7 +177,7 @@ export default function CEODebugCommissionList({
             )}
 
             {/* Filters */}
-            <Card className="border-0 shadow-xl rounded-3xl">
+            <Card className="border-0 shadow-sm rounded-2xl">
                 <CardContent className="p-6">
                     <div className="space-y-4">
                         <div className="flex items-center gap-2">
@@ -259,17 +238,17 @@ export default function CEODebugCommissionList({
             {/* Commissions List */}
             <div className="space-y-4">
                 {filteredCommissions.length === 0 ? (
-                    <Card className="border-0 shadow-xl rounded-3xl">
+                    <Card className="border-0 shadow-sm rounded-2xl">
                         <CardContent className="p-12 text-center">
                             <Calendar size={64} className="text-neutral-600 mx-auto mb-4" />
-                            <p className="text-slate-600">Nenhuma comissão encontrada</p>
+                            <p className="text-neutral-700">Nenhuma comissão encontrada</p>
                         </CardContent>
                     </Card>
                 ) : (
                     filteredCommissions.map((commission) => (
                         <Card
                             key={commission.id}
-                            className={`border-2 shadow-xl rounded-3xl ${getStatusColor(commission.status)}`}
+                            className={`border-2 shadow-sm rounded-2xl ${getStatusColor(commission.status)}`}
                         >
                             <CardContent className="p-6">
                                 <div className="flex items-start gap-4">
@@ -280,7 +259,7 @@ export default function CEODebugCommissionList({
                                                 <h3 className="text-lg font-bold text-primary">
                                                     {commission.user_name}
                                                 </h3>
-                                                <p className="text-sm text-gray-600">{commission.user_email}</p>
+                                                <p className="text-sm text-neutral-700">{commission.user_email}</p>
                                             </div>
                                             <div className="flex items-center gap-2">
                                                 <span className={`text-xs font-medium px-3 py-1 rounded-full ${getStatusBadgeColor(commission.status)}`}>
@@ -297,21 +276,21 @@ export default function CEODebugCommissionList({
 
                                         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
                                             <div>
-                                                <p className="text-xs text-gray-600">Período</p>
+                                                <p className="text-xs text-neutral-700">Período</p>
                                                 <p className="font-bold">
                                                     {getMonthName(commission.month)} / {commission.year}
                                                 </p>
                                             </div>
                                             <div>
-                                                <p className="text-xs text-gray-600">Total API</p>
+                                                <p className="text-xs text-neutral-700">Total API</p>
                                                 <p className="font-bold">{formatarCurrency(commission.total_api)}</p>
                                             </div>
                                             <div>
-                                                <p className="text-xs text-gray-600">Comissão Bruta</p>
+                                                <p className="text-xs text-neutral-700">Comissão Bruta</p>
                                                 <p className="font-bold">{formatarCurrency(commission.gross_commission)}</p>
                                             </div>
                                             <div>
-                                                <p className="text-xs text-gray-600">Valor Líquido</p>
+                                                <p className="text-xs text-neutral-700">Valor Líquido</p>
                                                 <p className="font-bold text-green-700">
                                                     {formatarCurrency(commission.net_amount)}
                                                 </p>
@@ -321,21 +300,21 @@ export default function CEODebugCommissionList({
                                         {/* Additional Details */}
                                         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
                                             <div>
-                                                <p className="text-xs text-gray-600">Fundo de Retenção</p>
+                                                <p className="text-xs text-neutral-700">Fundo de Retenção</p>
                                                 <p className="font-bold">{formatarCurrency(commission.retention_fund)}</p>
                                             </div>
                                             <div>
-                                                <p className="text-xs text-gray-600">Total Cobrado</p>
+                                                <p className="text-xs text-neutral-700">Total Cobrado</p>
                                                 <p className="font-bold">{formatarCurrency(commission.total_charged)}</p>
                                             </div>
                                             <div>
-                                                <p className="text-xs text-gray-600">Reembolso</p>
+                                                <p className="text-xs text-neutral-700">Reembolso</p>
                                                 <p className="font-bold text-red-600">
                                                     {formatarCurrency(commission.commission_refund_total)}
                                                 </p>
                                             </div>
                                             <div>
-                                                <p className="text-xs text-gray-600">Bónus a Receber</p>
+                                                <p className="text-xs text-neutral-700">Bónus a Receber</p>
                                                 <p className="font-bold text-green-700">
                                                     {formatarCurrency(commission.bonus_receivable)}
                                                 </p>
@@ -379,12 +358,12 @@ export default function CEODebugCommissionList({
                                 key={i}
                                 disabled={!link.url}
                                 onClick={() => link.url && router.get(link.url, {}, { preserveState: true, preserveScroll: true })}
-                                className={`px-3 py-1 rounded text-sm ${
+                                className={`px-3 py-1 rounded-full text-sm ${
                                     link.active
                                         ? 'bg-primary text-white'
                                         : link.url
-                                            ? 'bg-white border border-gray-300 hover:bg-gray-100'
-                                            : 'bg-gray-100 text-neutral-600 cursor-not-allowed'
+                                            ? 'bg-white border border-neutral-200 hover:bg-neutral-50'
+                                            : 'bg-neutral-50 text-neutral-600 cursor-not-allowed'
                                 }`}
                                 dangerouslySetInnerHTML={{ __html: link.label }}
                             />

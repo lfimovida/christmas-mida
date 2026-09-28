@@ -8,6 +8,7 @@ import { Calendar, Download, CheckCircle2, AlertCircle, Plus } from 'lucide-reac
 import { handleToast } from '@/Components/toast';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/Components/ui/dialog';
 import { apiUrl } from '@/Utils/apiUrl';
+import { COMMISSION_STATUS_TONE, statusBadge, statusSurface } from "@/lib/statusStyles";
 
 const getMonthName = (month) => {
     const months = [
@@ -36,28 +37,10 @@ const translateStatus = (status) => {
     }
 };
 
-const getStatusColor = (isPaid, hasReceipt) => {
-    if (isPaid) {
-        return 'bg-green-50 border-green-200'; // Green for paid
-    }
-    if (hasReceipt) {
-        return 'bg-yellow-50 border-yellow-200'; // Yellow for pending payment (has receipt)
-    }
-    return 'bg-red-50 border-red-200'; // Red for pending receipt (no receipt)
-};
+const getStatusColor = (isPaid, hasReceipt) =>
+    statusSurface(COMMISSION_STATUS_TONE, isPaid ? 'paid' : hasReceipt ? 'pending-payment' : 'pending-receipt');
 
-const getStatusBadgeColor = (status) => {
-    switch (status) {
-        case 'pending-receipt':
-            return 'bg-red-200 text-red-700';
-        case 'pending-payment':
-            return 'bg-yellow-200 text-yellow-700';
-        case 'paid':
-            return 'bg-green-200 text-green-700';
-        default:
-            return 'bg-gray-200 text-gray-700';
-    }
-};
+const getStatusBadgeColor = (status) => statusBadge(COMMISSION_STATUS_TONE, status);
 
 export default function SalaryPaymentList({ userId, userName }) {
     const [salaryPayments, setSalaryPayments] = useState([]);
@@ -269,14 +252,14 @@ export default function SalaryPaymentList({ userId, userName }) {
             {loading ? (
                 <Card>
                     <CardContent className="p-12 text-center">
-                        <p className="text-slate-600">A carregar...</p>
+                        <p className="text-neutral-700">A carregar...</p>
                     </CardContent>
                 </Card>
             ) : filteredPayments.length === 0 ? (
                 <Card>
                     <CardContent className="p-12 text-center">
                         <Calendar size={64} className="text-neutral-600 mx-auto mb-4" />
-                        <p className="text-slate-600">Nenhum pagamento de salário encontrado</p>
+                        <p className="text-neutral-700">Nenhum pagamento de salário encontrado</p>
                     </CardContent>
                 </Card>
             ) : (
@@ -305,7 +288,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                                         </div>
                                     </div>
                                     <div className="text-right">
-                                        <p className="text-sm text-gray-600">Valor</p>
+                                        <p className="text-sm text-neutral-700">Valor</p>
                                         <p className="text-lg font-bold text-green-700">
                                             {formatEuros(payment.amount)}
                                         </p>
@@ -349,7 +332,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                                     </div>
                                 ) : (
                                     <div className="mb-4">
-                                        <label className="block text-sm font-medium text-gray-600 mb-1">Notas</label>
+                                        <label className="block text-sm font-medium text-neutral-700 mb-1">Notas</label>
                                         <textarea
                                             value={payment.notes || ''}
                                             onChange={async (e) => {
@@ -460,7 +443,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                                 placeholder="0.00"
                                 required
                             />
-                            <p className="text-xs text-gray-500 mt-1">O valor será formatado com 2 casas decimais</p>
+                            <p className="text-xs text-neutral-600 mt-1">O valor será formatado com 2 casas decimais</p>
                         </div>
                         <div>
                             <label className="block text-sm font-medium mb-2">Notas</label>
@@ -497,19 +480,19 @@ export default function SalaryPaymentList({ userId, userName }) {
                         <DialogTitle>Confirmar Pagamento</DialogTitle>
                     </DialogHeader>
                     <div className="py-4">
-                        <p className="text-sm text-gray-600 mb-4">
+                        <p className="text-sm text-neutral-700 mb-4">
                             Tem a certeza que deseja marcar este pagamento como pago?
                         </p>
                         {paymentToMarkPaid && (
-                            <div className="bg-gray-50 p-4 rounded-lg space-y-2">
+                            <div className="bg-neutral-50 p-4 rounded-lg space-y-2">
                                 <div className="flex justify-between">
-                                    <span className="text-sm text-gray-600">Período:</span>
+                                    <span className="text-sm text-neutral-700">Período:</span>
                                     <span className="text-sm font-semibold">
                                         {getMonthName(paymentToMarkPaid.month)} / {paymentToMarkPaid.year}
                                     </span>
                                 </div>
                                 <div className="flex justify-between">
-                                    <span className="text-sm text-gray-600">Valor:</span>
+                                    <span className="text-sm text-neutral-700">Valor:</span>
                                     <span className="text-sm font-semibold text-green-700">
                                         {formatEuros(paymentToMarkPaid.amount)}
                                     </span>

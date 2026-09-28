@@ -50,7 +50,7 @@ import { healthPlanBasePremium } from "@/lib/healthPlanPremium";
 // Geometria: o contentor da linha (label ou fieldset) tem as MESMAS classes
 // (`p-2 pl-8 pr-2 relative`) e os <p> do texto as mesmas de sempre; as caixas
 // são `absolute`, fora do fluxo, por isso o ritmo vertical do texto não mexe.
-const CHECKBOX_CLASSES = "absolute bg-gray-100 p-3 checked:bg-primary text-accent-ink focus:ring-accent";
+const CHECKBOX_CLASSES = "absolute bg-neutral-50 p-3 checked:bg-primary text-accent-ink focus:ring-accent";
 
 const CoverageLineText = ({ linha, i }) => (
     <>
@@ -133,7 +133,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
 
     return (
         <div className="p-2">
-            <div className={`bg-accent rounded-3xl ${melhorOpcao ? 'ring-4 ring-accent ring-offset-2' : ''}`}>
+            <div className={`bg-accent rounded-2xl ${melhorOpcao ? 'ring-4 ring-accent ring-offset-2' : ''}`}>
                 {/* LF-100328 — a 320 px o cabeçalho tem ~250 px: o nome do plano,
                     o «Recomendado» e um prémio de 7 dígitos («1.028.806,58 €») não
                     cabem lado a lado. Com `flex-wrap` o prémio desce para a linha
@@ -176,7 +176,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                     e `p-2` na linha, cada linha ficava com 224 px úteis e não cabiam
                     «Hospitalização» + «100.000 €» nem o «Sem limite» ao lado do nome
                     (as quantias partiam-se e os valores entravam no padding). */}
-                <div className="bg-white p-3 sm:p-6 text-primary rounded-3xl">
+                <div className="bg-white p-3 sm:p-6 text-primary rounded-2xl">
                     {mandatory.map((item, i) => {
                         return (
                             <div
@@ -211,7 +211,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                                     Opcionais
                                 </div>
                             </div>
-                            <div className="bg-primary p-4 text-primary rounded-3xl">
+                            <div className="bg-primary p-4 text-primary rounded-2xl">
                                 {optional.length > 0 && (
                                     <>
                                         <div className="text-accent-ink">
@@ -444,11 +444,11 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
                         </span>
                     </div>
                 </section>
-                <div className="bg-white rounded-3xl p-8 md:p-12 text-center max-w-2xl mx-auto">
+                <div className="bg-white rounded-2xl p-8 md:p-12 text-center max-w-2xl mx-auto">
                     <p className="text-primary text-xl md:text-2xl font-bold mb-4">
                         Dados não disponíveis
                     </p>
-                    <p className="text-gray-600 text-base md:text-lg">
+                    <p className="text-neutral-700 text-base md:text-lg">
                         Não foi possível obter os dados da simulação. Por favor, tente novamente.
                     </p>
                 </div>
@@ -538,7 +538,7 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
                                 DESCONTOS DISPONÍVEIS
                             </span>
                         </div>
-                        <div className="bg-white rounded-3xl p-4 md:p-8">
+                        <div className="bg-white rounded-2xl p-4 md:p-8">
                             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-center">
                                 {data.descontos.map((desconto, index) => (
                                     <div key={index} className="bg-accent rounded-2xl p-4 text-accent-foreground">

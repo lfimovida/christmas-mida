@@ -134,15 +134,15 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
     return (
         <div className="flex flex-col gap-1">
             {holderLabel && (
-                <p className="text-xs text-gray-500 font-medium">
+                <p className="text-xs text-neutral-600 font-medium">
                     {holderLabel}{holderName ? ` — ${holderName}` : ""}
                 </p>
             )}
             {sideLabel && (
-                <p className="text-xs font-bold text-gray-700 uppercase">{sideLabel}</p>
+                <p className="text-xs font-bold text-neutral-800 uppercase">{sideLabel}</p>
             )}
             {onFile ? (
-                <div className="flex items-start gap-2 bg-green-50 border border-green-200 rounded-md px-3 py-2">
+                <div className="flex items-start gap-2 bg-green-50 border border-green-200 rounded-lg px-3 py-2">
                     <span>✅</span>
                     <div className="text-sm text-green-800">
                         <strong>{onFile.type_label}</strong> — já recebido
@@ -187,7 +187,7 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                     // know which file is being talked about.
                     const actions = confirmId === f.id ? (
                         <>
-                            <span className="text-xs text-gray-600 whitespace-nowrap">Remover? É permanente.</span>
+                            <span className="text-xs text-neutral-700 whitespace-nowrap">Remover? É permanente.</span>
                             <button
                                 type="button"
                                 onClick={() => { setConfirmId(null); removeFile(f.id); }}
@@ -198,7 +198,7 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                             <button
                                 type="button"
                                 onClick={() => setConfirmId(null)}
-                                className="text-xs text-gray-500 hover:text-gray-700 whitespace-nowrap"
+                                className="text-xs text-neutral-600 hover:text-neutral-800 whitespace-nowrap"
                             >
                                 Não
                             </button>
@@ -210,7 +210,7 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                                     href={f.view_url}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="text-xs font-semibold text-[#0a66c2] hover:underline whitespace-nowrap"
+                                    className="text-xs font-semibold text-brand-linkedin hover:underline whitespace-nowrap"
                                     title="Abrir numa nova aba"
                                 >
                                     👁 Ver
@@ -229,7 +229,7 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                                     onClick={() => (rejected ? removeFile(f.id) : setConfirmId(f.id))}
                                     className={`whitespace-nowrap disabled:opacity-50 ${
                                         rejected
-                                            ? 'rounded-md bg-red-600 px-2 py-1 text-xs font-bold text-white hover:bg-red-700'
+                                            ? 'rounded-full bg-red-600 px-2 py-1 text-xs font-bold text-white hover:bg-red-700'
                                             : 'text-xs text-red-600 hover:text-red-700'
                                     }`}
                                     disabled={removingId === f.id}
@@ -242,7 +242,7 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                     );
 
                     return (
-                        <div key={f.id} className={`flex flex-col gap-1 border rounded-md px-3 py-2 ${tone}`}>
+                        <div key={f.id} className={`flex flex-col gap-1 border rounded-lg px-3 py-2 ${tone}`}>
                             <div className="flex items-center justify-between gap-2">
                                 <div className="flex items-center gap-2 min-w-0">
                                     <span>{rejected ? '⚠️' : (f.submitted === false ? '🕒' : '✅')}</span>
@@ -293,9 +293,9 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                             type="button"
                             onClick={() => fileInputRef.current?.click()}
                             disabled={isUploading}
-                            className={`flex items-center justify-center gap-2 rounded-md px-3 py-2 text-xs font-semibold disabled:opacity-50 ${
+                            className={`flex items-center justify-center gap-2 rounded-full px-3 py-2 text-xs font-semibold disabled:opacity-50 ${
                                 uploaded.length
-                                    ? "border-2 border-dashed border-gray-300 text-gray-600 hover:border-accent hover:text-accent-ink"
+                                    ? "border-2 border-dashed border-neutral-200 text-neutral-700 hover:border-accent hover:text-accent-ink"
                                     : "bg-accent text-accent-foreground hover:opacity-90"
                             }`}
                         >
@@ -303,8 +303,8 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                         </button>
                     ) : (
                         disabled && uploaded.length === 0 && (
-                            <div className="bg-white border-2 border-dashed border-gray-300 rounded-md px-3 py-2">
-                                <span className="text-sm text-gray-500">Sem ficheiro</span>
+                            <div className="bg-white border-2 border-dashed border-neutral-200 rounded-lg px-3 py-2">
+                                <span className="text-sm text-neutral-600">Sem ficheiro</span>
                             </div>
                         )
                     )}
@@ -504,11 +504,11 @@ export default function DocumentsRequest({
         : (awaitingRgpdHolders || [])[0];
 
     return (
-        <div className="min-h-screen bg-[#E6E6E6] flex flex-col font-sans">
+        <div className="min-h-screen bg-neutral-100 flex flex-col font-sans">
             <SeoHead title="Documentos necessários" noindex />
 
             <div className="flex-1 w-full px-4 py-8 sm:py-12">
-                <div className="mx-auto w-full max-w-4xl rounded-[20px] bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)] px-6 sm:px-12 py-10 sm:py-12">
+                <div className="mx-auto w-full max-w-4xl rounded-2xl bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)] px-6 sm:px-12 py-10 sm:py-12">
                     {/* Header web — logo + tipo + título + pill */}
                     <div className="text-center">
                         <div className="flex justify-center mb-6">
@@ -568,7 +568,7 @@ export default function DocumentsRequest({
                         <h3 className="text-xl sm:text-2xl font-bold text-black">
                             Olá{firstHolder?.name ? `, ${firstHolder.name}` : ''}!
                         </h3>
-                        <p className="text-gray-700 mt-1">
+                        <p className="text-neutral-800 mt-1">
                             Para avançarmos com a análise do teu financiamento, envia os documentos abaixo.
                         </p>
                     </div>
@@ -684,22 +684,22 @@ export default function DocumentsRequest({
                             <button
                                 type="button"
                                 onClick={() => setShowInfo(true)}
-                                className="inline-flex items-center gap-1.5 text-sm font-semibold text-gray-600 hover:text-accent-ink transition-colors"
+                                className="inline-flex items-center gap-1.5 text-sm font-semibold text-neutral-700 hover:text-accent-ink transition-colors"
                             >
                                 <FaInfoCircle size={15} /> Dicas e informações
                             </button>
                         </div>
 
-                        <p className="text-center text-gray-700 mb-6">
+                        <p className="text-center text-neutral-800 mb-6">
                             Reúne os documentos abaixo para iniciarmos as simulações.
-                            {' '}<span className="text-sm text-gray-500">
+                            {' '}<span className="text-sm text-neutral-600">
                                 ({filledSlots} de {totalSlots} carregados)
                             </span>
                         </p>
 
                         <div className="grid gap-4 sm:gap-6 mb-10">
                             {(requiredDocuments || []).map((req) => (
-                                <div key={req.id} className="bg-white border border-gray-200 rounded-xl p-4 sm:p-6 shadow-sm">
+                                <div key={req.id} className="bg-white border border-neutral-100 rounded-2xl p-4 sm:p-6 shadow-sm">
                                     <div className="flex items-start gap-4">
                                         <div className="text-accent-ink font-black text-4xl leading-none flex-shrink-0">
                                             {req.order}
@@ -712,7 +712,7 @@ export default function DocumentsRequest({
                                                 )}
                                             </h4>
                                             {req.subtitle && (
-                                                <p className="text-sm text-gray-600 mt-1">{req.subtitle}</p>
+                                                <p className="text-sm text-neutral-700 mt-1">{req.subtitle}</p>
                                             )}
                                             {DOC_INSTRUCTIONS[req.title] && (
                                                 <details className="mt-2 group">
@@ -720,7 +720,7 @@ export default function DocumentsRequest({
                                                         <span className="transition-transform group-open:rotate-90">▸</span>
                                                         Como obter este documento
                                                     </summary>
-                                                    <div className="mt-2 text-sm text-gray-700">
+                                                    <div className="mt-2 text-sm text-neutral-800">
                                                         <ol className="list-decimal list-inside space-y-1">
                                                             {DOC_INSTRUCTIONS[req.title].steps.map((step, i) => (
                                                                 <li key={i}>{step}</li>
@@ -733,7 +733,7 @@ export default function DocumentsRequest({
                                                                     href={link.url}
                                                                     target="_blank"
                                                                     rel="noopener noreferrer"
-                                                                    className="inline-flex items-center gap-1 bg-gray-100 hover:bg-gray-200 transition-colors rounded-full px-3 py-1.5 text-xs font-semibold text-gray-800"
+                                                                    className="inline-flex items-center gap-1 bg-neutral-50 hover:bg-neutral-100 transition-colors rounded-full px-3 py-1.5 text-xs font-semibold text-neutral-900"
                                                                 >
                                                                     🔗 {link.label}
                                                                 </a>
@@ -759,7 +759,7 @@ export default function DocumentsRequest({
                                                                 className="flex flex-col gap-3"
                                                             >
                                                                 {slot.holder_label && (
-                                                                    <p className="text-xs text-gray-500 font-medium">
+                                                                    <p className="text-xs text-neutral-600 font-medium">
                                                                         {slot.holder_label}{slot.holder_name ? ` — ${slot.holder_name}` : ''}
                                                                     </p>
                                                                 )}
@@ -837,7 +837,7 @@ export default function DocumentsRequest({
                                 className={`px-10 py-4 rounded-full text-base font-bold transition-colors ${
                                     canSubmit && !isSubmitting
                                         ? 'bg-accent text-black hover:bg-accent-hover'
-                                        : 'bg-gray-200 text-gray-500 cursor-not-allowed'
+                                        : 'bg-neutral-100 text-neutral-600 cursor-not-allowed'
                                 }`}
                             >
                                 {isSubmitting ? 'A submeter…' : (isSubmitted ? 'Submeter novos documentos' : 'Submeter documentos')}
@@ -851,29 +851,29 @@ export default function DocumentsRequest({
                                 </p>
                             )}
                             {!ccMissing && !canSubmit && filledSlots === 0 && (
-                                <p className="text-sm text-gray-500">
+                                <p className="text-sm text-neutral-600">
                                     Carrega pelo menos <strong>1 documento</strong> para poderes submeter.
                                 </p>
                             )}
                             {!ccMissing && !canSubmit && filledSlots > 0 && (
-                                <p className="text-sm text-gray-500 max-w-md text-center">
+                                <p className="text-sm text-neutral-600 max-w-md text-center">
                                     Já enviámos estes documentos à nossa equipa. Para enviar mais, carrega novos documentos acima.
                                 </p>
                             )}
                             {canSubmit && missingSlots > 0 && (
-                                <p className="text-xs text-gray-500 max-w-md text-center">
+                                <p className="text-xs text-neutral-600 max-w-md text-center">
                                     Já podes submeter. Ainda {missingSlots === 1 ? 'falta' : 'faltam'} <strong>{missingSlots}</strong> {missingSlots === 1 ? 'documento' : 'documentos'} — podes {missingSlots === 1 ? 'enviá-lo' : 'enviá-los'} agora ou voltar mais tarde pelo mesmo link.
                                 </p>
                             )}
                             {canSubmit && missingSlots === 0 && (
-                                <p className="text-xs text-gray-500 max-w-md text-center">
+                                <p className="text-xs text-neutral-600 max-w-md text-center">
                                     Confirma que tens os documentos certos antes de submeter — depois do envio, a nossa equipa vai validá-los.
                                 </p>
                             )}
                         </div>
 
                         {/* Help / contacts block */}
-                        <div className="text-center text-gray-700 my-8">
+                        <div className="text-center text-neutral-800 my-8">
                             <p className="text-sm">
                                 Caso tenhas alguma dúvida na obtenção dos documentos,
                                 a nossa equipa pode ajudar.
@@ -883,13 +883,13 @@ export default function DocumentsRequest({
                         <div className="flex flex-col sm:flex-row gap-3 justify-center items-center mb-8">
                             <a
                                 href="tel:+351912653866"
-                                className="bg-gray-100 hover:bg-gray-200 transition-colors rounded-full px-4 py-2 text-sm text-gray-800"
+                                className="bg-neutral-50 hover:bg-neutral-100 transition-colors rounded-full px-4 py-2 text-sm text-neutral-900"
                             >
                                 📞 +351 912 653 866
                             </a>
                             <a
                                 href="mailto:financiamento@lfimovida.pt"
-                                className="bg-gray-100 hover:bg-gray-200 transition-colors rounded-full px-4 py-2 text-sm text-gray-800"
+                                className="bg-neutral-50 hover:bg-neutral-100 transition-colors rounded-full px-4 py-2 text-sm text-neutral-900"
                             >
                                 ✉️ financiamento@lfimovida.pt
                             </a>
@@ -899,7 +899,7 @@ export default function DocumentsRequest({
                                 href="https://www.google.com/maps/search/?api=1&query=Rua+João+Pinto+Delgado,+8500-326+Portimão"
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="bg-gray-100 hover:bg-gray-200 transition-colors rounded-full px-4 py-2 text-sm text-gray-800 text-center max-w-md"
+                                className="bg-neutral-50 hover:bg-neutral-100 transition-colors rounded-full px-4 py-2 text-sm text-neutral-900 text-center max-w-md"
                             >
                                 📍 Rua João Pinto Delgado, Lote 17, 6º 9.D, caixa 609 -
                                 Urbanização Encosta do Vau da Rocha, 8500-326 Portimão
@@ -907,8 +907,8 @@ export default function DocumentsRequest({
                         </div>
 
                         {/* Closing message */}
-                        <div className="bg-gray-100 rounded-2xl p-6 sm:p-8 text-center">
-                            <p className="text-gray-700 mt-2">
+                        <div className="bg-neutral-50 rounded-2xl p-6 sm:p-8 text-center">
+                            <p className="text-neutral-800 mt-2">
                                 Com os melhores cumprimentos,<br />
                                 <strong>Equipa L&amp;F</strong>
                             </p>

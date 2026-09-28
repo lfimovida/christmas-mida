@@ -54,9 +54,9 @@ export default function SearchableUserSelect({
                 <button
                     type="button"
                     onClick={() => setIsOpen(!isOpen)}
-                    className="w-full rounded-3xl bg-primary-light text-black border-none focus:border-none focus:ring-0 px-4 py-2 text-left flex items-center justify-between"
+                    className="w-full rounded-full bg-primary-light text-black border-none focus:border-none focus:ring-0 px-4 py-2 text-left flex items-center justify-between"
                 >
-                    <span className={selectedOption ? "text-black" : "text-gray-500"}>
+                    <span className={selectedOption ? "text-black" : "text-neutral-600"}>
                         {selectedOption ? selectedOption.name : placeholder}
                     </span>
                     <BiChevronDown
@@ -68,14 +68,14 @@ export default function SearchableUserSelect({
                 </button>
 
                 {isOpen && (
-                    <div className="absolute z-50 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg max-h-60 overflow-hidden">
-                        <div className="p-2 border-b border-gray-200">
+                    <div className="absolute z-50 w-full mt-1 bg-white border border-neutral-200 rounded-lg shadow-lg max-h-60 overflow-hidden">
+                        <div className="p-2 border-b border-neutral-100">
                             <input
                                 type="text"
                                 placeholder="Pesquisar..."
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
-                                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                                className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
                                 autoFocus
                             />
                         </div>
@@ -96,7 +96,7 @@ export default function SearchableUserSelect({
                                     </button>
                                 ))
                             ) : (
-                                <div className="px-4 py-2 text-gray-500 text-sm">
+                                <div className="px-4 py-2 text-neutral-600 text-sm">
                                     Nenhum utilizador encontrado
                                 </div>
                             )}

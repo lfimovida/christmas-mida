@@ -111,7 +111,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
 
     return (
         <>
-        <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
+        <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-neutral-100 px-4 py-10 font-sans">
             <SeoHead title="Consentimento RGPD" noindex />
 
             {/* Logo dourado a sangrar no canto inferior direito do ecrã, por trás do cartão */}
@@ -123,7 +123,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
             />
 
             {/* Cartão branco */}
-            <div className="relative z-10 mx-auto w-full max-w-5xl rounded-[20px] bg-white px-6 py-12 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
+            <div className="relative z-10 mx-auto w-full max-w-5xl rounded-2xl bg-white px-6 py-12 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
 
                     {state === "pending" && (
                         <>
@@ -168,7 +168,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                     Confirma os teus dados e preenche o que estiver em falta.
                                 </p>
 
-                                <div className="mt-3 overflow-hidden rounded-xl">
+                                <div className="mt-3 overflow-hidden rounded-2xl">
                                     {DATA_FIELDS.map(({ key, label, ...field }) => {
                                         // Vazio lê-se como campo (caixa branca, placeholder e a
                                         // marca «Em falta»); preenchido lê-se como o valor do XD.
@@ -178,7 +178,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                         return (
                                         <div
                                             key={key}
-                                            className="flex items-center justify-between gap-4 border-b border-white bg-[#E6E6E6] px-5 py-3 last:border-0"
+                                            className="flex items-center justify-between gap-4 border-b border-white bg-neutral-100 px-5 py-3 last:border-0"
                                         >
                                             <label htmlFor={key} className="flex items-center gap-2 text-sm font-bold text-black">
                                                 {label}
@@ -212,7 +212,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                                 placeholder={field.placeholder}
                                                 className={
                                                     missing
-                                                        ? "w-3/5 rounded-md border border-accent bg-white px-3 py-1.5 text-right text-sm text-black placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-accent"
+                                                        ? "w-3/5 rounded-full border border-accent bg-white px-3 py-1.5 text-right text-sm text-black placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-accent"
                                                         : "w-3/5 border-0 border-b-2 border-transparent bg-transparent p-0 py-0.5 text-right text-sm text-neutral-600 focus:border-accent focus:text-black focus:outline-none focus:ring-0"
                                                 }
                                             />
@@ -240,18 +240,18 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                         Documentos Abrangidos
                                     </span>
                                     {scopeDocuments.length > 0 ? (
-                                        <ul className="overflow-hidden rounded-b-xl rounded-tr-xl">
+                                        <ul className="overflow-hidden rounded-b-2xl rounded-tr-2xl">
                                             {scopeDocuments.map((doc, i) => (
                                                 <li
                                                     key={i}
-                                                    className="border-b border-white bg-[#E6E6E6] px-5 py-3 text-sm font-bold text-black last:border-0"
+                                                    className="border-b border-white bg-neutral-100 px-5 py-3 text-sm font-bold text-black last:border-0"
                                                 >
                                                     {doc.title}
                                                 </li>
                                             ))}
                                         </ul>
                                     ) : (
-                                        <div className="rounded-b-xl rounded-tr-xl bg-[#E6E6E6] px-5 py-3 text-sm text-neutral-600">
+                                        <div className="rounded-b-2xl rounded-tr-2xl bg-neutral-100 px-5 py-3 text-sm text-neutral-600">
                                             Os documentos necessários serão indicados no pedido de documentação.
                                         </div>
                                     )}
@@ -274,7 +274,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                             type="checkbox"
                                             checked={data.terms_accepted}
                                             onChange={(e) => setData("terms_accepted", e.target.checked)}
-                                            className="mt-0.5 h-4 w-4 flex-shrink-0 rounded border-neutral-400 text-accent-ink focus:ring-accent"
+                                            className="mt-0.5 h-4 w-4 flex-shrink-0 rounded-none border-neutral-400 text-accent-ink focus:ring-accent"
                                         />
                                         <span className="text-sm leading-relaxed text-neutral-600">
                                             Li e aceito as{" "}
@@ -306,7 +306,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                             type="checkbox"
                                             checked={data.marketing_consent}
                                             onChange={(e) => setData("marketing_consent", e.target.checked)}
-                                            className="mt-0.5 h-4 w-4 flex-shrink-0 rounded border-neutral-400 text-accent-ink focus:ring-accent"
+                                            className="mt-0.5 h-4 w-4 flex-shrink-0 rounded-none border-neutral-400 text-accent-ink focus:ring-accent"
                                         />
                                         <span className="text-sm leading-relaxed text-neutral-600">
                                             Autorizo o Grupo L&amp;F a utilizar as minhas informações de contacto
@@ -393,7 +393,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                             </p>
 
                             {/* Dados consentidos — prova do que o cliente autorizou tratar */}
-                            <div className="mx-auto mt-7 max-w-md rounded-2xl bg-[#E6E6E6] p-5 text-left sm:p-6">
+                            <div className="mx-auto mt-7 max-w-md rounded-2xl bg-neutral-100 p-5 text-left sm:p-6">
                                 <p className="mb-3 text-center text-sm font-bold text-black">Dados que autorizaste a tratar</p>
                                 <dl className="space-y-2 text-sm text-black">
                                     {clientData?.name && (
@@ -447,7 +447,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                                 { preserveScroll: true, onFinish: () => setWhatsappSaving(false) },
                                             );
                                         }}
-                                        className="ml-2 font-bold text-[#8a6a00] underline underline-offset-2 hover:text-black disabled:opacity-50"
+                                        className="ml-2 font-bold text-accent-ink underline underline-offset-2 hover:text-black disabled:opacity-50"
                                     >
                                         {whatsappSaving
                                             ? "A guardar…"

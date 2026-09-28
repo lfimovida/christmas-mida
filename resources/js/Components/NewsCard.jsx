@@ -47,7 +47,7 @@ function NewsCard({ news, index = 0 }) {
         <div className="relative">
             {isNew && (
                 <span
-                    className="absolute -top-2 -right-2 bg-red-500 text-white text-xs font-bold px-2 py-0.5 rounded-full shadow-md z-10"
+                    className="absolute -top-2 -right-2 bg-red-500 text-white text-xs font-bold px-2 py-0.5 rounded-full shadow-lg z-10"
                     aria-label="Novo"
                     role="status"
                 >
@@ -56,7 +56,7 @@ function NewsCard({ news, index = 0 }) {
             )}
             <div
                 className={
-                    `flex flex-col items-center justify-center space-y-1 sm:space-y-2 rounded-2xl sm:rounded-3xl p-4 sm:p-5 md:p-6 ${cardColor} ` +
+                    `flex flex-col items-center justify-center space-y-1 sm:space-y-2 rounded-2xl sm:rounded-2xl p-4 sm:p-5 md:p-6 ${cardColor} ` +
                     CardSizeClasses
                 }
             >

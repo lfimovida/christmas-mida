@@ -249,7 +249,7 @@ export default function PersonalDashboard({ resultados }) {
     const objectiveDefaults = ["leads-crm", "leads", "at-risk", "calendar"];
 
     return (
-        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col">
+        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-2xl rounded-tr-none flex flex-col">
             <div className="w-full h-full flex flex-col items-center" data-dashboard-card="Carteira pessoal">
                 {/* Both states are STATEMENTS, deliberately — not the question
                     this used to ask ("Quanto falta para o desbloqueio da tua

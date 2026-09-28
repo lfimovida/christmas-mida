@@ -40,10 +40,10 @@ const normalize = (s) =>
         .trim();
 
 // Shared field styles (matches the mock: pill-shaped light-grey inputs).
-const PILL = "w-full bg-gray-100 rounded-full px-5 py-3 text-gray-700 placeholder-gray-400 border-0 focus:ring-2 focus:ring-accent focus:bg-white transition-colors";
-const PILL_SM = "w-full bg-gray-100 rounded-full px-4 py-2 text-gray-700 placeholder-gray-400 border-0 focus:ring-2 focus:ring-accent focus:bg-white text-sm";
-const TIME_PILL = "bg-gray-100 rounded-full px-3 py-1.5 text-gray-700 border-0 focus:ring-2 focus:ring-accent text-sm";
-const DAY_SELECT = "appearance-none bg-transparent font-bold text-gray-900 cursor-pointer focus:outline-none focus:ring-0 border-0 p-0 pr-1";
+const PILL = "w-full bg-neutral-50 rounded-full px-5 py-3 text-neutral-800 placeholder-neutral-400 border-0 focus:ring-2 focus:ring-accent focus:bg-white transition-colors";
+const PILL_SM = "w-full bg-neutral-50 rounded-full px-4 py-2 text-neutral-800 placeholder-neutral-400 border-0 focus:ring-2 focus:ring-accent focus:bg-white text-sm";
+const TIME_PILL = "bg-neutral-50 rounded-full px-3 py-1.5 text-neutral-800 border-0 focus:ring-2 focus:ring-accent text-sm";
+const DAY_SELECT = "appearance-none bg-transparent font-bold text-neutral-900 cursor-pointer focus:outline-none focus:ring-0 border-0 p-0 pr-1";
 
 function BankCard({ bank, onClick }) {
     const brand = KNOWN_BRANDS[normalize(bank.bank_name)];
@@ -61,7 +61,7 @@ function BankCard({ bank, onClick }) {
             type="button"
             onClick={onClick}
             style={{ backgroundColor: cardBg }}
-            className="rounded-3xl shadow-below w-full max-w-[220px] aspect-square flex flex-col items-center justify-center p-7 cursor-pointer hover:shadow-lg transition-shadow"
+            className="rounded-full shadow-sm w-full max-w-[220px] aspect-square flex flex-col items-center justify-center p-7 cursor-pointer hover:shadow-lg transition-shadow"
         >
             {bank.logo && (
                 <img
@@ -95,7 +95,7 @@ function BankCard({ bank, onClick }) {
 }
 
 function SectionTitle({ children }) {
-    return <h3 className="text-[15px] font-bold text-gray-900 mb-3">{children}</h3>;
+    return <h3 className="text-[15px] font-bold text-neutral-900 mb-3">{children}</h3>;
 }
 
 // Small logo box used by the edit form. Same guarded pattern as BankCard: the
@@ -192,7 +192,7 @@ function BankDetail({ bank, onBack }) {
     };
 
     return (
-        <form onSubmit={submit} className="bg-white rounded-3xl shadow-below p-6 sm:p-10">
+        <form onSubmit={submit} className="bg-white rounded-2xl shadow-sm p-6 sm:p-10">
             <div className="flex items-center justify-between mb-6">
                 <button type="button" onClick={onBack} className="flex items-center gap-2 text-primary hover:text-accent-ink font-bold">
                     <FaArrowLeft /> Voltar
@@ -238,7 +238,7 @@ function BankDetail({ bank, onBack }) {
 
             {/* Horário de atendimento */}
             <SectionTitle>Horário de atendimento</SectionTitle>
-            <div className="flex flex-wrap items-center gap-2 mb-8 text-sm text-gray-600">
+            <div className="flex flex-wrap items-center gap-2 mb-8 text-sm text-neutral-700">
                 <span>De</span>
                 <select value={data.horario.diaDe} onChange={(e) => setHorario("diaDe", e.target.value)} className={DAY_SELECT}>
                     {DIAS.map((d) => <option key={d} value={d}>{d}</option>)}
@@ -289,7 +289,7 @@ function BankDetail({ bank, onBack }) {
                         {data.rates.map((r, i) => (
                             <tr key={i}>
                                 <td className="pr-3">
-                                    <input type="text" value={r.tipo} onChange={(e) => setRate(i, "tipo", e.target.value)} placeholder="Tipo" className="w-full bg-transparent border-0 px-0 py-2 text-gray-800 focus:ring-0 placeholder-gray-300" />
+                                    <input type="text" value={r.tipo} onChange={(e) => setRate(i, "tipo", e.target.value)} placeholder="Tipo" className="w-full bg-transparent border-0 px-0 py-2 text-neutral-900 focus:ring-0 placeholder-neutral-200" />
                                 </td>
                                 <td className="pr-3">
                                     <input type="text" value={r.anos} onChange={(e) => setRate(i, "anos", e.target.value)} className={`${PILL_SM} text-center`} />
@@ -314,8 +314,8 @@ function BankDetail({ bank, onBack }) {
                 <FaPlus size={12} /> Adiciona taxa
             </button>
 
-            <div className="flex justify-end gap-3 border-t border-gray-100 pt-6">
-                <button type="button" onClick={onBack} className="px-6 py-2.5 rounded-full border border-gray-300 text-gray-600 font-bold hover:bg-gray-50">
+            <div className="flex justify-end gap-3 border-t border-neutral-50 pt-6">
+                <button type="button" onClick={onBack} className="px-6 py-2.5 rounded-full border border-neutral-200 text-neutral-700 font-bold hover:bg-neutral-50">
                     Cancelar
                 </button>
                 <button type="submit" disabled={processing} className="px-8 py-2.5 rounded-full bg-accent text-accent-foreground font-bold hover:bg-accent/90 disabled:opacity-50">
@@ -362,7 +362,7 @@ export default function BancosMutuantesIndex({ auth, banks = [] }) {
         <AuthenticatedLayout
             bgColor="bg-secondary"
             user={auth.user}
-            header={<h2 className="font-semibold text-xl text-gray-800 leading-tight">Gestão dos Bancos Mutuantes</h2>}
+            header={<h2 className="font-semibold text-xl text-neutral-900 leading-tight">Gestão dos Bancos Mutuantes</h2>}
         >
             <Head title="Gestão dos Bancos Mutuantes" />
             <div className="pt-6 sm:pt-8 md:pt-12 px-2 sm:px-6 md:px-12 lg:px-20 xl:px-40 bg-secondary min-h-screen">
@@ -390,7 +390,7 @@ export default function BancosMutuantesIndex({ auth, banks = [] }) {
                             <button
                                 type="button"
                                 onClick={() => setAdding(true)}
-                                className="bg-white rounded-3xl shadow-below w-full max-w-[220px] aspect-square flex flex-col items-center justify-center p-7 cursor-pointer hover:shadow-lg transition-shadow"
+                                className="bg-white rounded-full shadow-sm w-full max-w-[220px] aspect-square flex flex-col items-center justify-center p-7 cursor-pointer hover:shadow-lg transition-shadow"
                             >
                                 <FaPlus className="w-11 h-11 text-accent-ink mb-2" />
                                 <span className="text-center text-lg font-bold text-accent-ink leading-tight">

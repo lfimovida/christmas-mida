@@ -11,7 +11,7 @@ export default function ManualCreate({ auth, categories, roles }) {
                 user={auth.user}
                 news={false}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Criar Artigo do Manual
                     </h2>
                 }

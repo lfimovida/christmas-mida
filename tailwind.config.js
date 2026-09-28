@@ -72,6 +72,16 @@ export default {
     			error: { DEFAULT: '#B91C1C', light: '#FEE2E2' },
     			danger: { DEFAULT: '#B91C1C', hover: '#991B1B', light: '#FEE2E2' },
     			info: { DEFAULT: '#1D4ED8', light: '#DBEAFE' },
+    			// Cores de marcas de terceiros (logótipos, botões de partilha) e do
+    			// folheto impresso: únicas cores fora da paleta, com nome, para a
+    			// guarda de `[#…]` não ter excepções (LF-100369 F7).
+    			brand: {
+    				whatsapp: '#25D366',
+    				'whatsapp-hover': '#20BA5A',
+    				linkedin: '#0A66C2',
+    				multibanco: '#003DA5',
+    				navy: '#1B2A4A',
+    			},
     		},
     		// O BwModelica não tem ficheiro 600: `font-semibold` era desenhado com
     		// o 700 na mesma. Declarado aqui para a escala dizer a verdade.
@@ -80,13 +90,9 @@ export default {
     		},
     		// 4 raios (DESIGN-proposta §4): none (tabelas), lg 8 px (células,
     		// menus), 2xl 16 px (cartões, modais), full (botões, campos, badges).
-    		// 2 sombras (§5): sm (cartões) e lg (modais, menus, toasts); right e
-    		// below só no cabeçalho fixo. A guarda tests/js/designTokensGuard
-    		// recusa os outros (LF-100369 F7).
-    		boxShadow: {
-    			right: '10px 0 15px -3px rgba(0, 0, 0, 0.1)',
-    			below: '0 10px 15px -3px rgba(0, 0, 0, 0.1)'
-    		},
+    		// 2 sombras (§5): sm (cartões) e lg (modais, menus, toasts). As antigas
+    		// `below`/`right` (83 cartões) passaram a sm. A guarda
+    		// tests/js/designTokensGuard recusa as outras (LF-100369 F7).
     		borderRadius: {
     			lg: 'var(--radius)',
     		}

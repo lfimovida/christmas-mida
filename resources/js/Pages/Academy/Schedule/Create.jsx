@@ -88,7 +88,7 @@ export default function Create({ auth, classes, modules, trainers, trainees, doc
                 <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
                     {/* Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Criar Agendamento</h2>
+                        <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">Criar Agendamento</h2>
                         <SecondaryButton href={route(isTrainer ? 'academy.trainer.schedule.index' : 'academy.schedule.index')}>Voltar</SecondaryButton>
                     </div>
 
@@ -97,7 +97,7 @@ export default function Create({ auth, classes, modules, trainers, trainees, doc
                         <form onSubmit={handleSubmit} className="space-y-6">
                             {/* Schedule Type */}
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label className="block text-sm font-medium text-neutral-800 mb-2">
                                     Tipo de Agendamento *
                                 </label>
                                 <div className="flex items-center space-x-6">
@@ -129,7 +129,7 @@ export default function Create({ auth, classes, modules, trainers, trainees, doc
 
                             {/* Title */}
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label className="block text-sm font-medium text-neutral-800 mb-2">
                                     Título *
                                 </label>
                                 <TextInput
@@ -145,14 +145,14 @@ export default function Create({ auth, classes, modules, trainers, trainees, doc
                             {data.schedule_type === 'aula' && (
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 bg-blue-50 rounded-lg">
                                     <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                                        <label className="block text-sm font-medium text-neutral-800 mb-2">
                                             Turma *
                                         </label>
                                         <select
                                             value={String(data.class_id || '')}
                                             onChange={handleClassChange}
                                             required
-                                            className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                            className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
                                         >
                                             <option value="">Selecionar Turma</option>
                                             {classes?.map((classItem) => (
@@ -164,7 +164,7 @@ export default function Create({ auth, classes, modules, trainers, trainees, doc
                                         <InputError message={errors.class_id} />
                                     </div>
                                     <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                                        <label className="block text-sm font-medium text-neutral-800 mb-2">
                                             Módulo *
                                         </label>
                                         <select
@@ -176,7 +176,7 @@ export default function Create({ auth, classes, modules, trainers, trainees, doc
                                             }}
                                             required
                                             disabled={!data.class_id}
-                                            className={`w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 ${!data.class_id ? 'bg-gray-100 cursor-not-allowed' : ''}`}
+                                            className={`w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500 ${!data.class_id ? 'bg-neutral-50 cursor-not-allowed' : ''}`}
                                         >
                                             <option value="">
                                                 {!data.class_id ? 'Selecione uma Turma primeiro' : 'Selecionar Módulo'}
@@ -195,13 +195,13 @@ export default function Create({ auth, classes, modules, trainers, trainees, doc
                                     </div>
                                     {/* Day's document (LF-258): issued to the trainee when they finish this day's test. */}
                                     <div className="md:col-span-2">
-                                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                                        <label className="block text-sm font-medium text-neutral-800 mb-2">
                                             Documento do dia (opcional)
                                         </label>
                                         <select
                                             value={String(data.document_id || '')}
                                             onChange={(e) => setData('document_id', e.target.value)}
-                                            className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                            className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
                                         >
                                             <option value="">Sem documento</option>
                                             {documents?.map((doc) => (
@@ -210,7 +210,7 @@ export default function Create({ auth, classes, modules, trainers, trainees, doc
                                                 </option>
                                             ))}
                                         </select>
-                                        <p className="mt-1 text-xs text-gray-500">
+                                        <p className="mt-1 text-xs text-neutral-600">
                                             Enviado automaticamente ao formando quando este concluir o teste deste dia.
                                         </p>
                                         <InputError message={errors.document_id} />
@@ -222,12 +222,12 @@ export default function Create({ auth, classes, modules, trainers, trainees, doc
                             {data.schedule_type === 'other' && (
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 bg-green-50 rounded-lg">
                                     <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                                        <label className="block text-sm font-medium text-neutral-800 mb-2">
                                             Formador {isTrainer ? '(Eu)' : '(opcional)'}
                                         </label>
                                         {isTrainer ? (
                                             <>
-                                                <div className="w-full rounded-md border-gray-300 shadow-sm bg-gray-50 px-3 py-2 text-gray-700">
+                                                <div className="w-full rounded-lg border-neutral-200 shadow-sm bg-neutral-50 px-3 py-2 text-neutral-800">
                                                     {trainers?.[0]?.user?.name || 'Eu'}
                                                 </div>
                                                 {/* Hidden input to ensure formador_id is sent */}
@@ -237,7 +237,7 @@ export default function Create({ auth, classes, modules, trainers, trainees, doc
                                             <select
                                                 value={data.formador_id}
                                                 onChange={(e) => setData('formador_id', e.target.value)}
-                                                className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                                className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
                                             >
                                                 <option value="">Sem formador específico</option>
                                                 {trainers?.map((trainer) => (
@@ -251,13 +251,13 @@ export default function Create({ auth, classes, modules, trainers, trainees, doc
                                         <InputError message={errors.formador_id} />
                                     </div>
                                     <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                                        <label className="block text-sm font-medium text-neutral-800 mb-2">
                                             Formando (opcional)
                                         </label>
                                         <select
                                             value={data.trainee_id}
                                             onChange={(e) => setData('trainee_id', e.target.value)}
-                                            className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                            className="w-full rounded-full border-neutral-200 shadow-sm focus:border-blue-500 focus:ring-blue-500"
                                         >
                                             <option value="">Sem formando específico</option>
                                             {trainees?.map((trainee) => (
@@ -273,7 +273,7 @@ export default function Create({ auth, classes, modules, trainers, trainees, doc
 
                             {/* Description */}
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label className="block text-sm font-medium text-neutral-800 mb-2">
                                     Descrição
                                 </label>
                                 <TextAreaInput
@@ -287,7 +287,7 @@ export default function Create({ auth, classes, modules, trainers, trainees, doc
 
                             {/* Sessions */}
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label className="block text-sm font-medium text-neutral-800 mb-2">
                                     Sessões *
                                 </label>
                                 <SessionEditor
@@ -300,7 +300,7 @@ export default function Create({ auth, classes, modules, trainers, trainees, doc
 
                             {/* Location */}
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label className="block text-sm font-medium text-neutral-800 mb-2">
                                     Local
                                 </label>
                                 <TextInput

@@ -178,9 +178,9 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                             href={`https://wa.me/${agent.whatsapp}`}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="absolute -bottom-6 right-2 sm:right-6 md:right-10 flex items-center gap-3 bg-white rounded-full shadow-lg pl-2 pr-4 sm:pr-5 py-2 max-w-[calc(100%-1rem)] sm:max-w-[85%] hover:shadow-xl transition-shadow"
+                            className="absolute -bottom-6 right-2 sm:right-6 md:right-10 flex items-center gap-3 bg-white rounded-full shadow-lg pl-2 pr-4 sm:pr-5 py-2 max-w-[calc(100%-1rem)] sm:max-w-[85%] hover:shadow-lg transition-shadow"
                         >
-                            <span className="bg-[#25D366] rounded-full p-2.5 sm:p-3 flex-shrink-0">
+                            <span className="bg-brand-whatsapp rounded-full p-2.5 sm:p-3 flex-shrink-0">
                                 <FaWhatsapp className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
                             </span>
                             <span className="leading-tight">
@@ -221,7 +221,7 @@ export default function Microsite({ agent, simulatorUrls = {} }) {
                                     {...cardProps}
                                     className={`flex flex-col items-center justify-center gap-3 rounded-lg px-3 py-6 sm:py-8 text-center transition-all duration-300 hover:scale-105 focus:outline-none focus:ring-2 focus:ring-accent ${
                                         highlight || selected
-                                            ? "bg-accent text-accent-foreground shadow-md"
+                                            ? "bg-accent text-accent-foreground shadow-sm"
                                             : "bg-neutral-100 text-neutral-800 hover:bg-neutral-200"
                                     }`}
                                 >

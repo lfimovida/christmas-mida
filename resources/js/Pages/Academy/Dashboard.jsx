@@ -19,7 +19,7 @@ export default function Dashboard({
     const atendeuBadge = (atendeu) => {
         if (atendeu === true) return { cls: 'bg-green-100 text-green-800', label: 'Atendeu' };
         if (atendeu === false) return { cls: 'bg-red-100 text-red-800', label: 'Não atendeu' };
-        return { cls: 'bg-gray-100 text-gray-700', label: 'N/D' };
+        return { cls: 'bg-neutral-50 text-neutral-800', label: 'N/D' };
     };
     const formatDate = (date) => {
         if (!date) return '-';
@@ -58,7 +58,7 @@ export default function Dashboard({
             cancelled: 'Cancelada',
         };
         return (
-            <span className={`px-2 py-1 rounded-full text-xs font-semibold ${colors[status] || 'bg-gray-100 text-gray-800'}`}>
+            <span className={`px-2 py-1 rounded-full text-xs font-semibold ${colors[status] || 'bg-neutral-50 text-neutral-900'}`}>
                 {labels[status] || status}
             </span>
         );
@@ -66,8 +66,8 @@ export default function Dashboard({
 
     const getScheduleTypeBadge = (type) => {
         return type === 'aula' 
-            ? <span className="px-2 py-1 rounded text-xs font-semibold bg-blue-100 text-blue-800">Aula</span>
-            : <span className="px-2 py-1 rounded text-xs font-semibold bg-green-100 text-green-800">Outro</span>;
+            ? <span className="px-2 py-1 rounded-lg text-xs font-semibold bg-blue-100 text-blue-800">Aula</span>
+            : <span className="px-2 py-1 rounded-lg text-xs font-semibold bg-green-100 text-green-800">Outro</span>;
     };
 
     const getTipoLabel = (tipo) => {
@@ -87,57 +87,57 @@ export default function Dashboard({
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     {/* Header */}
                     <div className="mb-8">
-                        <h1 className="text-3xl font-bold text-gray-900">Dashboard da Academia</h1>
-                        <p className="text-gray-600 mt-1">Visão geral do estado da academia</p>
+                        <h1 className="text-3xl font-bold text-neutral-900">Dashboard da Academia</h1>
+                        <p className="text-neutral-700 mt-1">Visão geral do estado da academia</p>
                     </div>
 
                     {/* Stats Cards */}
                     <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 mb-8">
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-blue-500">
-                            <p className="text-sm text-gray-500">Formandos Ativos</p>
+                            <p className="text-sm text-neutral-600">Formandos Ativos</p>
                             <p className="text-2xl font-bold text-blue-600">{stats?.trainees_active || 0}</p>
                         </div>
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-green-500">
-                            <p className="text-sm text-gray-500">Formados</p>
+                            <p className="text-sm text-neutral-600">Formados</p>
                             <p className="text-2xl font-bold text-green-600">{stats?.trainees_completed || 0}</p>
                         </div>
-                        <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-gray-500">
-                            <p className="text-sm text-gray-500">Total Formandos</p>
-                            <p className="text-2xl font-bold text-gray-600">{stats?.trainees_count || 0}</p>
+                        <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-neutral-500">
+                            <p className="text-sm text-neutral-600">Total Formandos</p>
+                            <p className="text-2xl font-bold text-neutral-700">{stats?.trainees_count || 0}</p>
                         </div>
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-purple-500">
-                            <p className="text-sm text-gray-500">Formadores</p>
+                            <p className="text-sm text-neutral-600">Formadores</p>
                             <p className="text-2xl font-bold text-purple-600">{stats?.trainers_count || 0}</p>
                         </div>
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-yellow-500">
-                            <p className="text-sm text-gray-500">Candidatos Pendentes</p>
+                            <p className="text-sm text-neutral-600">Candidatos Pendentes</p>
                             <p className="text-2xl font-bold text-yellow-600">{stats?.pending_candidates || 0}</p>
                         </div>
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-indigo-500">
-                            <p className="text-sm text-gray-500">Turmas Ativas</p>
+                            <p className="text-sm text-neutral-600">Turmas Ativas</p>
                             <p className="text-2xl font-bold text-indigo-600">{stats?.classes_active || 0}</p>
                         </div>
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-teal-500">
-                            <p className="text-sm text-gray-500">Total Turmas</p>
+                            <p className="text-sm text-neutral-600">Total Turmas</p>
                             <p className="text-2xl font-bold text-teal-600">{stats?.classes_total || 0}</p>
                         </div>
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-pink-500">
-                            <p className="text-sm text-gray-500">Testes de Avaliação</p>
+                            <p className="text-sm text-neutral-600">Testes de Avaliação</p>
                             <p className="text-2xl font-bold text-pink-600">{stats?.quizzes_count || 0}</p>
                         </div>
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-emerald-500">
-                            <p className="text-sm text-gray-500">Módulos Ativos</p>
+                            <p className="text-sm text-neutral-600">Módulos Ativos</p>
                             <p className="text-2xl font-bold text-emerald-600">{stats?.modules_count || 0}</p>
                         </div>
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-orange-500">
-                            <p className="text-sm text-gray-500">Turmas Concluídas</p>
+                            <p className="text-sm text-neutral-600">Turmas Concluídas</p>
                             <p className="text-2xl font-bold text-orange-600">{stats?.classes_completed || 0}</p>
                         </div>
                     </div>
 
                     {/* Quick Links */}
                     <div className="bg-white rounded-lg shadow-sm p-6 mb-8">
-                        <h2 className="text-lg font-semibold text-gray-800 mb-4">Acesso Rápido</h2>
+                        <h2 className="text-lg font-semibold text-neutral-900 mb-4">Acesso Rápido</h2>
                         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
                             <Link href={route('academy.candidates.index')}>
                                 <button className="w-full px-4 py-3 bg-yellow-50 hover:bg-yellow-100 text-yellow-800 rounded-lg font-medium transition-colors flex flex-col items-center gap-1">
@@ -212,7 +212,7 @@ export default function Dashboard({
                         {recentCandidates && recentCandidates.length > 0 && (
                             <div className="bg-white rounded-lg shadow-sm p-6">
                                 <div className="flex justify-between items-center mb-4">
-                                    <h3 className="text-lg font-semibold text-gray-800">Candidatos Pendentes</h3>
+                                    <h3 className="text-lg font-semibold text-neutral-900">Candidatos Pendentes</h3>
                                     <SecondaryButton href={route('academy.candidates.index')} className="text-sm">Ver Todos</SecondaryButton>
                                 </div>
                                 <div className="space-y-3">
@@ -224,10 +224,10 @@ export default function Dashboard({
                                         >
                                             <div className="flex justify-between items-start">
                                                 <div>
-                                                    <p className="font-medium text-gray-900">{candidate.nome_completo}</p>
-                                                    <p className="text-sm text-gray-600">{candidate.email}</p>
+                                                    <p className="font-medium text-neutral-900">{candidate.nome_completo}</p>
+                                                    <p className="text-sm text-neutral-700">{candidate.email}</p>
                                                 </div>
-                                                <span className="text-xs text-gray-500">{formatDate(candidate.created_at)}</span>
+                                                <span className="text-xs text-neutral-600">{formatDate(candidate.created_at)}</span>
                                             </div>
                                         </Link>
                                     ))}
@@ -238,7 +238,7 @@ export default function Dashboard({
                         {/* Active/Scheduled Formations */}
                         <div className="bg-white rounded-lg shadow-sm p-6">
                             <div className="flex justify-between items-center mb-4">
-                                <h3 className="text-lg font-semibold text-gray-800">Turmas Ativas</h3>
+                                <h3 className="text-lg font-semibold text-neutral-900">Turmas Ativas</h3>
                                 <SecondaryButton href={route('academy.classes.index')} className="text-sm">Ver Todas</SecondaryButton>
                             </div>
                             {activeFormations && activeFormations.length > 0 ? (
@@ -247,19 +247,19 @@ export default function Dashboard({
                                         <Link 
                                             key={formation.id} 
                                             href={route('academy.classes.show', formation.id)}
-                                            className="block p-3 bg-gray-50 hover:bg-gray-100 rounded-lg transition-colors"
+                                            className="block p-3 bg-neutral-50 hover:bg-neutral-100 rounded-lg transition-colors"
                                         >
                                             <div className="flex justify-between items-start">
                                                 <div className="flex-1">
                                                     <div className="flex items-center gap-2 flex-wrap mb-1">
-                                                        <p className="font-medium text-gray-900">{formation.nome}</p>
+                                                        <p className="font-medium text-neutral-900">{formation.nome}</p>
                                                         {formation.is_academy_director_class && (
                                                             <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-accent-light text-accent-ink">
                                                                 Turma Global
                                                             </span>
                                                         )}
                                                     </div>
-                                                    <p className="text-sm text-gray-600">
+                                                    <p className="text-sm text-neutral-700">
                                                         {getTipoLabel(formation.tipo)} • {formation.enrollments_count || 0} formandos
                                                         {formation.trainer?.user?.name && (
                                                             <span> • Formador: {formation.trainer.user.name}</span>
@@ -269,31 +269,31 @@ export default function Dashboard({
                                                 {getStatusBadge(formation.status)}
                                             </div>
                                             {formation.start_date && (
-                                                <p className="text-xs text-gray-500 mt-1">Início: {formatDate(formation.start_date)}</p>
+                                                <p className="text-xs text-neutral-600 mt-1">Início: {formatDate(formation.start_date)}</p>
                                             )}
                                         </Link>
                                     ))}
                                 </div>
                             ) : (
-                                <p className="text-gray-500 text-center py-4">Nenhuma turma ativa</p>
+                                <p className="text-neutral-600 text-center py-4">Nenhuma turma ativa</p>
                             )}
                         </div>
 
                         {/* Upcoming Schedule */}
                         <div className="bg-white rounded-lg shadow-sm p-6">
                             <div className="flex justify-between items-center mb-4">
-                                <h3 className="text-lg font-semibold text-gray-800">Próximos Agendamentos</h3>
+                                <h3 className="text-lg font-semibold text-neutral-900">Próximos Agendamentos</h3>
                                 <SecondaryButton href={route('academy.schedule.index')} className="text-sm">Ver Calendário</SecondaryButton>
                             </div>
                             {upcomingSchedule && upcomingSchedule.length > 0 ? (
                                 <div className="space-y-3">
                                     {upcomingSchedule.map((schedule) => (
-                                        <div key={schedule.id} className="p-3 bg-gray-50 rounded-lg">
+                                        <div key={schedule.id} className="p-3 bg-neutral-50 rounded-lg">
                                             <div className="flex justify-between items-start mb-1">
-                                                <p className="font-medium text-gray-900">{schedule.title}</p>
+                                                <p className="font-medium text-neutral-900">{schedule.title}</p>
                                                 {getScheduleTypeBadge(schedule.schedule_type)}
                                             </div>
-                                            <p className="text-sm text-gray-600">
+                                            <p className="text-sm text-neutral-700">
                                                 {formatDateTime(schedule.start_time)}
                                                 {schedule.location && ` • ${schedule.location}`}
                                             </p>
@@ -307,14 +307,14 @@ export default function Dashboard({
                                     ))}
                                 </div>
                             ) : (
-                                <p className="text-gray-500 text-center py-4">Nenhum agendamento próximo</p>
+                                <p className="text-neutral-600 text-center py-4">Nenhum agendamento próximo</p>
                             )}
                         </div>
 
                         {/* Recent Trainees */}
                         <div className="bg-white rounded-lg shadow-sm p-6">
                             <div className="flex justify-between items-center mb-4">
-                                <h3 className="text-lg font-semibold text-gray-800">Formandos Recentes</h3>
+                                <h3 className="text-lg font-semibold text-neutral-900">Formandos Recentes</h3>
                                 <SecondaryButton href={route('academy.trainees.index')} className="text-sm">Ver Todos</SecondaryButton>
                             </div>
                             {recentTrainees && recentTrainees.length > 0 ? (
@@ -323,14 +323,14 @@ export default function Dashboard({
                                         <Link 
                                             key={trainee.id} 
                                             href={route('academy.trainees.show', trainee.id)}
-                                            className="block p-3 bg-gray-50 hover:bg-gray-100 rounded-lg transition-colors"
+                                            className="block p-3 bg-neutral-50 hover:bg-neutral-100 rounded-lg transition-colors"
                                         >
                                             <div className="flex justify-between items-start">
                                                 <div>
-                                                    <p className="font-medium text-gray-900">
+                                                    <p className="font-medium text-neutral-900">
                                                         {trainee.user?.name || trainee.candidate?.nome_completo || 'N/A'}
                                                     </p>
-                                                    <p className="text-sm text-gray-600">
+                                                    <p className="text-sm text-neutral-700">
                                                         {trainee.user?.email || trainee.candidate?.email}
                                                     </p>
                                                     {trainee.current_class && (
@@ -345,7 +345,7 @@ export default function Dashboard({
                                     ))}
                                 </div>
                             ) : (
-                                <p className="text-gray-500 text-center py-4">Nenhum formando registado</p>
+                                <p className="text-neutral-600 text-center py-4">Nenhum formando registado</p>
                             )}
                         </div>
                     </div>
@@ -359,9 +359,9 @@ export default function Dashboard({
                                         Última Formação de Consultores
                                     </h3>
                                     <div className="space-y-2">
-                                        <p className="text-gray-700"><strong>Nome:</strong> {lastConsultorFormation.nome}</p>
-                                        <p className="text-gray-700"><strong>Data Fim:</strong> {formatDate(lastConsultorFormation.end_date)}</p>
-                                        <p className="text-gray-700"><strong>Formandos:</strong> {lastConsultorFormation.enrollments_count || 0}</p>
+                                        <p className="text-neutral-800"><strong>Nome:</strong> {lastConsultorFormation.nome}</p>
+                                        <p className="text-neutral-800"><strong>Data Fim:</strong> {formatDate(lastConsultorFormation.end_date)}</p>
+                                        <p className="text-neutral-800"><strong>Formandos:</strong> {lastConsultorFormation.enrollments_count || 0}</p>
                                     </div>
                                     <Link href={route('academy.classes.show', lastConsultorFormation.id)} className="inline-block mt-3">
                                         <SecondaryButton className="text-sm">Ver Detalhes</SecondaryButton>
@@ -374,10 +374,10 @@ export default function Dashboard({
                                         Última Formação de Diretores
                                     </h3>
                                     <div className="space-y-2">
-                                        <p className="text-gray-700"><strong>Nome:</strong> {lastDirectorFormation.nome}</p>
-                                        <p className="text-gray-700"><strong>Tipo:</strong> {getTipoLabel(lastDirectorFormation.tipo)}</p>
-                                        <p className="text-gray-700"><strong>Data Fim:</strong> {formatDate(lastDirectorFormation.end_date)}</p>
-                                        <p className="text-gray-700"><strong>Formandos:</strong> {lastDirectorFormation.enrollments_count || 0}</p>
+                                        <p className="text-neutral-800"><strong>Nome:</strong> {lastDirectorFormation.nome}</p>
+                                        <p className="text-neutral-800"><strong>Tipo:</strong> {getTipoLabel(lastDirectorFormation.tipo)}</p>
+                                        <p className="text-neutral-800"><strong>Data Fim:</strong> {formatDate(lastDirectorFormation.end_date)}</p>
+                                        <p className="text-neutral-800"><strong>Formandos:</strong> {lastDirectorFormation.enrollments_count || 0}</p>
                                     </div>
                                     <Link href={route('academy.classes.show', lastDirectorFormation.id)} className="inline-block mt-3">
                                         <SecondaryButton className="text-sm">Ver Detalhes</SecondaryButton>
@@ -393,26 +393,26 @@ export default function Dashboard({
                     {canManageAcompanhamentos && (
                         <div className="mt-6 bg-white rounded-lg shadow-sm p-6">
                             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
-                                <h3 className="text-lg font-semibold text-gray-800">Acompanhamentos Recentes</h3>
+                                <h3 className="text-lg font-semibold text-neutral-900">Acompanhamentos Recentes</h3>
                                 <div className="flex gap-2">
                                     <PrimaryButton href={route('post-training-followup.record.create')} className="text-sm">Registar Acompanhamento</PrimaryButton>
                                     <SecondaryButton href={route('post-training-followup.index')} className="text-sm">Ver Todos</SecondaryButton>
                                 </div>
                             </div>
                             {recentAcompanhamentos && recentAcompanhamentos.length > 0 ? (
-                                <div className="divide-y divide-gray-100">
+                                <div className="divide-y divide-neutral-50">
                                     {recentAcompanhamentos.map((a) => {
                                         const badge = atendeuBadge(a.atendeu);
                                         return (
                                             <Link
                                                 key={a.id}
                                                 href={route('post-training-followup.submission.show', a.id)}
-                                                className="flex items-center justify-between gap-3 py-3 hover:bg-gray-50 -mx-2 px-2 rounded transition"
+                                                className="flex items-center justify-between gap-3 py-3 hover:bg-neutral-50 -mx-2 px-2 rounded-full transition"
                                             >
                                                 <div className="min-w-0">
-                                                    <p className="font-medium text-gray-800 truncate">{a.user_name || '—'}</p>
+                                                    <p className="font-medium text-neutral-900 truncate">{a.user_name || '—'}</p>
                                                     {a.filled_by && (
-                                                        <p className="text-xs text-gray-500">Registado por {a.filled_by}</p>
+                                                        <p className="text-xs text-neutral-600">Registado por {a.filled_by}</p>
                                                     )}
                                                 </div>
                                                 <div className="flex items-center gap-3 whitespace-nowrap">
@@ -426,7 +426,7 @@ export default function Dashboard({
                                     })}
                                 </div>
                             ) : (
-                                <p className="text-gray-500">Nenhum acompanhamento registado ainda.</p>
+                                <p className="text-neutral-600">Nenhum acompanhamento registado ainda.</p>
                             )}
                         </div>
                     )}

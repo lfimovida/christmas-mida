@@ -196,12 +196,12 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                 <div className="max-w-2xl mx-auto px-4 sm:px-6 lg:px-8">
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Editar Módulo</h2>
+                        <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">Editar Módulo</h2>
                         <SecondaryButton href={route('academy.modules.index')}>Voltar</SecondaryButton>
                     </div>
 
                     {uploadTooLarge && (
-                        <div className="mb-4 rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                        <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
                             O ficheiro é demasiado grande para este ambiente (limite atual: {maxUploadMb} MB).
                             Reduza o tamanho do vídeo e tente novamente.
                         </div>
@@ -227,7 +227,7 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                                     id="tipo"
                                     value={data.tipo}
                                     onChange={(e) => setData('tipo', e.target.value)}
-                                    className="mt-1 block w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                                    className="mt-1 block w-full border-neutral-200 focus:border-primary focus:ring-primary rounded-full shadow-sm"
                                     required
                                 >
                                     <option value="consultor">Consultor</option>
@@ -243,7 +243,7 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                                     id="descricao"
                                     value={data.descricao}
                                     onChange={(e) => setData('descricao', e.target.value)}
-                                    className="mt-1 block w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                                    className="mt-1 block w-full border-neutral-200 focus:border-primary focus:ring-primary rounded-lg shadow-sm"
                                     rows={3}
                                 />
                                 <InputError message={errors.descricao} className="mt-2" />
@@ -269,15 +269,15 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                                     id="is_active"
                                     checked={data.is_active}
                                     onChange={(e) => setData('is_active', e.target.checked)}
-                                    className="rounded border-gray-300 text-primary focus:ring-primary"
+                                    className="rounded-none border-neutral-200 text-primary focus:ring-primary"
                                 />
-                                <label htmlFor="is_active" className="ml-2 text-sm text-gray-700">
+                                <label htmlFor="is_active" className="ml-2 text-sm text-neutral-800">
                                     Ativo (desmarcado = arquivado)
                                 </label>
                             </div>
 
                             {/* Secções (LF-271) */}
-                            <div className="border-t border-gray-200 pt-6">
+                            <div className="border-t border-neutral-100 pt-6">
                                 <div className="flex items-center justify-between mb-3">
                                     <InputLabel value="Secções" />
                                     <button
@@ -288,12 +288,12 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                                         + Adicionar secção
                                     </button>
                                 </div>
-                                <p className="text-xs text-gray-500 mb-3">
+                                <p className="text-xs text-neutral-600 mb-3">
                                     Organiza os vídeos em secções ordenadas. A ordem das secções (e dos vídeos dentro
                                     de cada uma) define a sequência que o formando tem de seguir.
                                 </p>
                                 {data.sections.length === 0 ? (
-                                    <p className="text-sm text-gray-500">Nenhuma secção. Os vídeos aparecem numa secção "Geral".</p>
+                                    <p className="text-sm text-neutral-600">Nenhuma secção. Os vídeos aparecem numa secção "Geral".</p>
                                 ) : (
                                     <div className="space-y-2">
                                         {data.sections.map((section, index) => (
@@ -319,7 +319,7 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                             </div>
 
                             {/* Vídeos */}
-                            <div className="border-t border-gray-200 pt-6">
+                            <div className="border-t border-neutral-100 pt-6">
                                 <div className="flex items-center justify-between mb-3">
                                     <InputLabel value="Vídeos" />
                                     <button
@@ -332,13 +332,13 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                                 </div>
 
                                 {data.videos.length === 0 ? (
-                                    <p className="text-sm text-gray-500">Nenhum vídeo adicionado.</p>
+                                    <p className="text-sm text-neutral-600">Nenhum vídeo adicionado.</p>
                                 ) : (
                                     <div className="space-y-4">
                                         {data.videos.map((video, index) => (
-                                            <div key={video.id ?? `new-${index}`} className="rounded-md border border-gray-200 p-4">
+                                            <div key={video.id ?? `new-${index}`} className="rounded-lg border border-neutral-100 p-4">
                                                 <div className="flex items-center justify-between mb-2">
-                                                    <span className="text-sm font-medium text-gray-700">Vídeo {index + 1}</span>
+                                                    <span className="text-sm font-medium text-neutral-800">Vídeo {index + 1}</span>
                                                     <button
                                                         type="button"
                                                         onClick={() => removeVideo(index)}
@@ -366,7 +366,7 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                                                             id={`video_section_${index}`}
                                                             value={video.section_key || ''}
                                                             onChange={(e) => updateVideo(index, 'section_key', e.target.value)}
-                                                            className="mt-1 block w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                                                            className="mt-1 block w-full border-neutral-200 focus:border-primary focus:ring-primary rounded-full shadow-sm"
                                                         >
                                                             <option value="">— Sem secção (Geral) —</option>
                                                             {data.sections.map((s, si) => (
@@ -388,7 +388,7 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                                                             className="mt-1 block w-full"
                                                             placeholder="Ex: 320"
                                                         />
-                                                        <p className="mt-1 text-xs text-gray-500">
+                                                        <p className="mt-1 text-xs text-neutral-600">
                                                             É esta duração que impede o formando de saltar o vídeo. Confirma o valor.
                                                         </p>
                                                         <InputError message={errors[`videos.${index}.duration`]} className="mt-2" />
@@ -396,13 +396,13 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
 
                                                     {video.id ? (
                                                         <div>
-                                                            <div className="text-sm text-gray-600 mb-2">
+                                                            <div className="text-sm text-neutral-700 mb-2">
                                                                 <span className="font-medium">Ficheiro atual: </span>
                                                                 {video.existingName}
                                                                 {video.existingSize ? ` — ${(video.existingSize / 1024 / 1024).toFixed(0)} MB` : ''}
                                                             </div>
                                                             {bitrateWarning(video.existingSize, video.duration) && (
-                                                                <p className="mb-2 text-xs text-amber-700 bg-amber-50 rounded px-2 py-1">
+                                                                <p className="mb-2 text-xs text-amber-700 bg-amber-50 rounded-lg px-2 py-1">
                                                                     {bitrateWarning(video.existingSize, video.duration)}
                                                                 </p>
                                                             )}
@@ -411,7 +411,7 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                                                                     controls
                                                                     preload="metadata"
                                                                     src={video.url}
-                                                                    className="w-full max-h-72 rounded-md border border-gray-200 bg-black"
+                                                                    className="w-full max-h-72 rounded-lg border border-neutral-100 bg-black"
                                                                 >
                                                                     O seu navegador não suporta a reprodução de vídeo.{' '}
                                                                     <a href={video.url} target="_blank" rel="noreferrer" className="text-primary underline">
@@ -428,18 +428,18 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                                                                 type="file"
                                                                 accept="video/*"
                                                                 onChange={(e) => handleFileChange(index, e)}
-                                                                className="mt-1 block w-full text-sm text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-medium file:bg-gray-100 file:text-gray-700 hover:file:bg-gray-200"
+                                                                className="mt-1 block w-full text-sm text-neutral-700 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-medium file:bg-neutral-50 file:text-neutral-800 hover:file:bg-neutral-100"
                                                             />
-                                                            <p className="mt-1 text-xs text-gray-500">
+                                                            <p className="mt-1 text-xs text-neutral-600">
                                                                 Tamanho máximo por vídeo: {maxUploadMb} MB
                                                             </p>
                                                             {video.file && (
-                                                                <p className="mt-1 text-xs text-gray-500">
+                                                                <p className="mt-1 text-xs text-neutral-600">
                                                                     {video.file.name} — {(video.file.size / 1024 / 1024).toFixed(1)} MB
                                                                 </p>
                                                             )}
                                                             {video.file && bitrateWarning(video.file.size, video.duration) && (
-                                                                <p className="mt-1 text-xs text-amber-700 bg-amber-50 rounded px-2 py-1">
+                                                                <p className="mt-1 text-xs text-amber-700 bg-amber-50 rounded-lg px-2 py-1">
                                                                     {bitrateWarning(video.file.size, video.duration)}
                                                                 </p>
                                                             )}
@@ -453,7 +453,7 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                                 )}
 
                                 {progress && (
-                                    <div className="mt-4 bg-gray-200 rounded-full h-2">
+                                    <div className="mt-4 bg-neutral-100 rounded-full h-2">
                                         <div
                                             className="bg-primary h-2 rounded-full transition-all"
                                             style={{ width: `${progress.percentage}%` }}

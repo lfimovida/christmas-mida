@@ -230,7 +230,7 @@ export default function ContactPreferenceModal({ simulationToken, show = false, 
             type="button"
             onClick={onDismiss}
             disabled={loading}
-            className="bg-white border-2 border-gray-300 hover:bg-gray-100 text-primary p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
+            className="bg-white border-2 border-neutral-200 hover:bg-neutral-50 text-primary p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
         >
             Fechar
         </Button>
@@ -293,7 +293,7 @@ export default function ContactPreferenceModal({ simulationToken, show = false, 
                             <Button
                                 onClick={() => handleResponse(false)}
                                 disabled={loading}
-                                className="bg-gray-200 hover:bg-gray-300 text-primary p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
+                                className="bg-neutral-100 hover:bg-neutral-200 text-primary p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
                             >
                                 Não, obrigado
                             </Button>
@@ -371,7 +371,7 @@ export default function ContactPreferenceModal({ simulationToken, show = false, 
                             <Button
                                 onClick={() => { setStep(1); setError(""); setPostFailed(false); }}
                                 disabled={loading}
-                                className="bg-gray-200 hover:bg-gray-300 text-primary p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
+                                className="bg-neutral-100 hover:bg-neutral-200 text-primary p-3 md:p-4 text-base md:text-lg font-bold px-6 md:px-8 rounded-full w-full sm:w-auto"
                             >
                                 Voltar
                             </Button>

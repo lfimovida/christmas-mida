@@ -141,7 +141,7 @@ export default function ContactRequestCard({ contactRequest = {}, marketingConse
                                 type="checkbox"
                                 checked={data.request_email}
                                 onChange={(e) => setData("request_email", e.target.checked)}
-                                className="mt-1 h-4 w-4 rounded border-gray-300 text-accent-ink focus:ring-accent cursor-pointer"
+                                className="mt-1 h-4 w-4 rounded-none border-neutral-200 text-accent-ink focus:ring-accent cursor-pointer"
                             />
                             <span className="text-sm text-neutral-800">Enviar-me esta simulação por email</span>
                         </label>
@@ -150,7 +150,7 @@ export default function ContactRequestCard({ contactRequest = {}, marketingConse
                                 type="checkbox"
                                 checked={data.request_call}
                                 onChange={(e) => setData("request_call", e.target.checked)}
-                                className="mt-1 h-4 w-4 rounded border-gray-300 text-accent-ink focus:ring-accent cursor-pointer"
+                                className="mt-1 h-4 w-4 rounded-none border-neutral-200 text-accent-ink focus:ring-accent cursor-pointer"
                             />
                             <span className="text-sm text-neutral-800">Quero que um gestor de crédito me contacte</span>
                         </label>
@@ -215,7 +215,7 @@ export default function ContactRequestCard({ contactRequest = {}, marketingConse
                                 id="data_consent"
                                 checked={data.data_consent}
                                 onChange={(e) => setData("data_consent", e.target.checked)}
-                                className="mt-1 h-4 w-4 rounded border-gray-300 text-accent-ink focus:ring-accent cursor-pointer"
+                                className="mt-1 h-4 w-4 rounded-none border-neutral-200 text-accent-ink focus:ring-accent cursor-pointer"
                                 required
                             />
                             <label htmlFor="data_consent" className="text-sm text-neutral-700 leading-relaxed cursor-pointer">
@@ -230,7 +230,7 @@ export default function ContactRequestCard({ contactRequest = {}, marketingConse
                                 id="privacy_consent"
                                 checked={data.privacy_consent}
                                 onChange={(e) => setData("privacy_consent", e.target.checked)}
-                                className="mt-1 h-4 w-4 rounded border-gray-300 text-accent-ink focus:ring-accent cursor-pointer"
+                                className="mt-1 h-4 w-4 rounded-none border-neutral-200 text-accent-ink focus:ring-accent cursor-pointer"
                                 required
                             />
                             <label htmlFor="privacy_consent" className="text-sm text-neutral-700 leading-relaxed cursor-pointer">
@@ -251,7 +251,7 @@ export default function ContactRequestCard({ contactRequest = {}, marketingConse
                                 id="marketing_consent"
                                 checked={data.marketing_consent}
                                 onChange={(e) => setData("marketing_consent", e.target.checked)}
-                                className="mt-1 h-4 w-4 rounded border-gray-300 text-accent-ink focus:ring-accent cursor-pointer"
+                                className="mt-1 h-4 w-4 rounded-none border-neutral-200 text-accent-ink focus:ring-accent cursor-pointer"
                             />
                             <label htmlFor="marketing_consent" className="text-sm text-neutral-700 leading-relaxed cursor-pointer">
                                 {marketingConsentText}

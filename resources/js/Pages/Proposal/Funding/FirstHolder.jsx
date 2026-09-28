@@ -80,7 +80,7 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                         onChange={(e) => setData("email", e.target.value)}
                         errorMessage={errors.email}
                     />
-                    <small className="block text-xs text-gray-500 mt-1 mb-2">
+                    <small className="block text-xs text-neutral-600 mt-1 mb-2">
                         Email do cliente: confirme antes de submeter (RGPD será enviado para aqui).
                     </small>
 

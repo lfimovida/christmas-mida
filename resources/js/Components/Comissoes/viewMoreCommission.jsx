@@ -134,12 +134,12 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
       <SheetTrigger asChild>
         {children}
       </SheetTrigger>
-      <SheetContent className='rounded-xl shadow-xl mr-2 h-[98%] mt-2 p-0 overflow-hidden border-0'>
+      <SheetContent className='rounded-2xl shadow-sm mr-2 h-[98%] mt-2 p-0 overflow-hidden border-0'>
         <SheetHeader className='bg-primary overflow-hidden'>
           <div className="flex items-start px-4 py-8 flex-col justify-center">
             <h2 className="text-2xl font-medium text-white">Resumo da Comissão</h2>
             <div className="w-full flex items-center gap-2 ">
-              <span className={`mt-4 uppercase p-2 text-xs font-bold rounded-md w-full max-w-[200px] ${
+              <span className={`mt-4 uppercase p-2 text-xs font-bold rounded-lg w-full max-w-[200px] ${
                 commissionSummary?.status === 'pending-receipt' 
                   ? 'bg-red-200 text-red-700' 
                   : commissionSummary?.status === 'pending-payment'
@@ -155,7 +155,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
         </SheetHeader>
 
         <Tabs defaultValue="detail" className="w-full border-0 mt-4">
-          <TabsList className='flex items-center gap-2 bg-transparent border-b border-b-slate-100 shadow-none'>
+          <TabsList className='flex items-center gap-2 bg-transparent border-b border-b-neutral-50 shadow-none'>
             <TabsTrigger value="detail"
               className='data-[state=active]:border-0
           data-[state=active]:shadow-none
@@ -193,19 +193,19 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
               <div className="flex flex-col w-full h-64 items-center justify-center gap-2 p-4">
                 <div className="text-red-500 text-center">
                   <p className="font-bold mb-2">Erro ao carregar dados da comissão</p>
-                  <p className="text-sm text-slate-600">
+                  <p className="text-sm text-neutral-700">
                     {error?.response?.data?.error || error?.message || 'Ocorreu um erro ao carregar os dados. Tente novamente.'}
                   </p>
                   {error?.response?.status === 404 && (
-                    <p className="text-xs text-slate-500 mt-2">Comissão não encontrada</p>
+                    <p className="text-xs text-neutral-600 mt-2">Comissão não encontrada</p>
                   )}
                   {error?.response?.status === 401 && (
-                    <p className="text-xs text-slate-500 mt-2">Sessão expirada. Por favor, recarregue a página.</p>
+                    <p className="text-xs text-neutral-600 mt-2">Sessão expirada. Por favor, recarregue a página.</p>
                   )}
                 </div>
               </div>
             ) : (
-              <div className="flex  border-b-slate-100 flex-col ">
+              <div className="flex  border-b-neutral-50 flex-col ">
                 <div className="px-4 flex items-center gap-2 mt-4">
                   <div className="p-3 bg-sky-100 rounded-lg">
                     <ReceiptEuroIcon className="text-accent-ink" />
@@ -267,10 +267,10 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                           </div>
                           <div className="flex justify-between">
                             <span className="text-sm">Fundo de retenção de cancelados:</span>
-                            <span className="font-bold text-slate-700">
+                            <span className="font-bold text-neutral-800">
                               {formatarCurrency(commissionSummary.retention_fund_total || 0)}
                               {commissionSummary.retention_fund_cap > 0 && (
-                                <span className="ml-1 text-xs font-normal text-slate-500">
+                                <span className="ml-1 text-xs font-normal text-neutral-600">
                                   / {formatarCurrency(commissionSummary.retention_fund_cap)}
                                   {commissionSummary.retention_fund_remaining === 0 && ' (limite atingido)'}
                                 </span>
@@ -297,10 +297,10 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                           </div>
                           <div className="flex justify-between">
                             <span className="text-sm">Fundo de retenção de cancelados:</span>
-                            <span className="font-bold text-slate-700">
+                            <span className="font-bold text-neutral-800">
                               {formatarCurrency(commissionSummary.retention_fund_total || 0)}
                               {commissionSummary.retention_fund_cap > 0 && (
-                                <span className="ml-1 text-xs font-normal text-slate-500">
+                                <span className="ml-1 text-xs font-normal text-neutral-600">
                                   / {formatarCurrency(commissionSummary.retention_fund_cap)}
                                   {commissionSummary.retention_fund_remaining === 0 && ' (limite atingido)'}
                                 </span>
@@ -351,7 +351,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
 
                 {!isCreditManager && (
                 <>
-                <div className="w-full bg-slate-100 h-[1px] mt-6"></div>
+                <div className="w-full bg-neutral-50 h-[1px] mt-6"></div>
                 <div className="mt-2">
                   <span className="uppercase text-xs text-primary px-4 font-bold">Apólices:</span>
 
@@ -368,15 +368,15 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                           const isCancelledLine = policy.status === 'C';
                           return (
                             <Card key={policy.id} className='my-2 border-0 shadow-none rounded-none'>
-                              <CardContent className='p-0 border-b border-b-slate-200'>
+                              <CardContent className='p-0 border-b border-b-neutral-100'>
                                 <div className={`flex items-center justify-between p-4 ${isExcluded ? 'opacity-50' : ''}`}>
                                   <div className="flex flex-col">
                                     <span className={`text-sm font-bold uppercase text-primary ${isExcluded ? 'line-through' : ''}`}>
                                       {policy.policy_number}
-                                      {isCancelledLine && <span className="ml-2 text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded">CANCELADA</span>}
-                                      {isExcluded && <span className="ml-2 text-xs bg-gray-200 text-gray-700 px-2 py-0.5 rounded">EXCLUÍDA</span>}
+                                      {isCancelledLine && <span className="ml-2 text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded-lg">CANCELADA</span>}
+                                      {isExcluded && <span className="ml-2 text-xs bg-neutral-100 text-neutral-800 px-2 py-0.5 rounded-lg">EXCLUÍDA</span>}
                                     </span>
-                                    <span className={`font-medium ${isCancelledLine ? 'text-red-600' : 'text-slate-500'} ${isExcluded ? 'line-through' : ''}`}>
+                                    <span className={`font-medium ${isCancelledLine ? 'text-red-600' : 'text-neutral-600'} ${isExcluded ? 'line-through' : ''}`}>
                                       {isCancelledLine ? '-' : ''}{formatarCurrency(policy.total_commission)}
                                     </span>
                                     <span className="text-xs text-neutral-600">{policy.insurance_type} · {policy.type}</span>
@@ -425,7 +425,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                         })
                       ) : (
                         <div className="flex flex-col w-full h-64 items-center justify-center gap-2">
-                          <p className="text-sm text-slate-500">Nenhuma apólice encontrada</p>
+                          <p className="text-sm text-neutral-600">Nenhuma apólice encontrada</p>
                         </div>
                       )
                     }
@@ -437,7 +437,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                 {/* Override de Equipa — apenas para Gestora de Crédito */}
                 {commissionSummary?.team_overrides && commissionSummary.team_overrides.length > 0 && (
                   <>
-                    <div className="w-full bg-slate-100 h-[1px] mt-6"></div>
+                    <div className="w-full bg-neutral-50 h-[1px] mt-6"></div>
                     <div className="mt-4 px-4">
                       <span className="uppercase text-xs text-primary font-bold">
                         Override de Equipa ({commissionSummary.team_overrides[0]?.override_rate != null
@@ -446,13 +446,13 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                       </span>
                       <div className="mt-3 space-y-1">
                         {commissionSummary.team_overrides.map((o, idx) => (
-                          <div key={idx} className="flex justify-between text-sm py-1 border-b border-slate-100">
+                          <div key={idx} className="flex justify-between text-sm py-1 border-b border-neutral-50">
                             <div className="flex flex-col">
                               <span className="font-medium text-primary">{o.member_name}</span>
                               <span className="text-xs text-neutral-600">{o.member_role}</span>
                             </div>
                             <div className="flex flex-col items-end">
-                              <span className="font-bold text-slate-700">{formatarCurrency(o.override_amount)}</span>
+                              <span className="font-bold text-neutral-800">{formatarCurrency(o.override_amount)}</span>
                               <span className="text-xs text-neutral-600">escriturado {formatarCurrency(o.base_amount)}</span>
                             </div>
                           </div>
@@ -467,7 +467,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                 )}
 
                 {/* Manual Adjustments Section */}
-                <div className="w-full bg-slate-100 h-[1px] mt-6"></div>
+                <div className="w-full bg-neutral-50 h-[1px] mt-6"></div>
                 <div className="mt-4 px-4">
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2">
@@ -497,33 +497,33 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   {showAdjustmentForm && (
                     <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-3 space-y-3">
                       <div>
-                        <label className="text-xs font-medium text-slate-600 mb-1 block">Descrição</label>
+                        <label className="text-xs font-medium text-neutral-700 mb-1 block">Descrição</label>
                         <input
                           type="text"
                           placeholder="ex: Retificação Royal"
                           value={adjustmentDesc}
                           onChange={(e) => setAdjustmentDesc(e.target.value)}
-                          className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300 focus:border-blue-400"
+                          className="w-full border border-neutral-200 rounded-full px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300 focus:border-blue-400"
                         />
                       </div>
                       <div className="grid grid-cols-2 gap-3">
                         <div>
-                          <label className="text-xs font-medium text-slate-600 mb-1 block">Valor (€)</label>
+                          <label className="text-xs font-medium text-neutral-700 mb-1 block">Valor (€)</label>
                           <input
                             type="number"
                             step="0.01"
                             placeholder="0.00"
                             value={adjustmentAmount}
                             onChange={(e) => setAdjustmentAmount(e.target.value)}
-                            className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300 focus:border-blue-400"
+                            className="w-full border border-neutral-200 rounded-full px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300 focus:border-blue-400"
                           />
                         </div>
                         <div>
-                          <label className="text-xs font-medium text-slate-600 mb-1 block">Categoria</label>
+                          <label className="text-xs font-medium text-neutral-700 mb-1 block">Categoria</label>
                           <select
                             value={adjustmentCategory}
                             onChange={(e) => setAdjustmentCategory(e.target.value)}
-                            className="w-full border border-slate-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300 focus:border-blue-400 bg-white"
+                            className="w-full border border-neutral-200 rounded-full px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300 focus:border-blue-400 bg-white"
                           >
                             <option value="correction">Correção</option>
                             <option value="bonus">Bónus</option>
@@ -572,7 +572,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                         <div key={adj.id} className="flex items-center justify-between bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                           <div>
                             <p className="text-sm font-medium">{adj.description}</p>
-                            <p className="text-xs text-gray-500">{adj.category === 'correction' ? 'Correção' : adj.category === 'bonus' ? 'Bónus' : adj.category === 'penalty' ? 'Penalização' : 'Outro'} · {adj.created_by} · {adj.created_at}</p>
+                            <p className="text-xs text-neutral-600">{adj.category === 'correction' ? 'Correção' : adj.category === 'bonus' ? 'Bónus' : adj.category === 'penalty' ? 'Penalização' : 'Outro'} · {adj.created_by} · {adj.created_at}</p>
                           </div>
                           <div className="flex items-center gap-2">
                             <span className={`font-bold text-sm ${adj.amount >= 0 ? 'text-green-700' : 'text-red-600'}`}>
@@ -619,7 +619,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
               <div className="flex flex-col w-full h-64 items-center justify-center gap-2 p-4">
                 <div className="text-red-500 text-center">
                   <p className="font-bold mb-2">Erro ao carregar dados</p>
-                  <p className="text-sm text-slate-600">
+                  <p className="text-sm text-neutral-700">
                     {error?.response?.data?.error || error?.message || 'Não foi possível carregar os dados para gerar o resumo.'}
                   </p>
                 </div>
@@ -665,7 +665,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
             <div className="flex flex-col space-y-4 max-w-full">
               <div className="mb-4">
                 <h3 className="text-lg font-semibold text-primary mb-2">Recibo de Comissão</h3>
-                <p className="text-sm text-slate-600">
+                <p className="text-sm text-neutral-700">
                   Faça upload do recibo desta comissão. O recibo é necessário para processar o pagamento.
                 </p>
               </div>
@@ -739,7 +739,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                     {...getRootProps()}
                     className={`
                       border-2 border-dashed rounded-lg p-6 cursor-pointer transition-colors
-                      ${isDragActive ? 'border-accent bg-accent/10' : 'border-gray-300 hover:border-accent hover:bg-gray-50'}
+                      ${isDragActive ? 'border-accent bg-accent/10' : 'border-neutral-200 hover:border-accent hover:bg-neutral-50'}
                       ${isUploading ? 'opacity-50 cursor-not-allowed' : ''}
                     `}
                   >
@@ -750,10 +750,10 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                         className={isDragActive ? 'text-accent-ink' : 'text-neutral-600'}
                       />
                       <div className="text-center">
-                        <p className="text-sm font-medium text-gray-700 mb-1">
+                        <p className="text-sm font-medium text-neutral-800 mb-1">
                           {isDragActive ? 'Solte o ficheiro aqui' : 'Clique ou arraste o recibo aqui'}
                         </p>
-                        <p className="text-xs text-gray-500">
+                        <p className="text-xs text-neutral-600">
                           PDF, JPG ou PNG
                         </p>
                       </div>

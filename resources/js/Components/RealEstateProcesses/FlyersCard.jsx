@@ -129,7 +129,7 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
         : null;
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             {askDialog}
             <div className="flex items-center justify-between gap-3 mb-4">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">
@@ -142,14 +142,14 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
 
             {!collapsed && (
                 <div className="space-y-5">
-                    <p className="text-xs text-gray-500">
+                    <p className="text-xs text-neutral-600">
                         Escolhe um modelo: o flyer nasce preenchido com os dados deste imóvel — fotografias, preço,
                         localização, tipologia, áreas — e a partir daí editas o criativo à vontade, imagem e texto.
                         Para guardar em PDF, usa «Imprimir» e escolhe «Guardar como PDF».
                     </p>
 
                     {locked && (
-                        <p className="text-sm text-amber-800 bg-amber-50 border-l-8 border-accent rounded-xl px-4 py-3 flex items-start gap-2">
+                        <p className="text-sm text-amber-800 bg-amber-50 border-l-8 border-accent rounded-2xl px-4 py-3 flex items-start gap-2">
                             <FaExclamationTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
                             <span>{lockedReason}</span>
                         </p>
@@ -163,33 +163,33 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
                                     type="button"
                                     disabled={busy}
                                     onClick={() => create(t)}
-                                    className="text-left rounded-2xl border border-gray-200 hover:border-accent hover:bg-accent/5 p-4 transition disabled:opacity-50"
+                                    className="text-left rounded-2xl border border-neutral-100 hover:border-accent hover:bg-accent/5 p-4 transition disabled:opacity-50"
                                 >
                                     <span className="font-bold text-sm text-primary inline-flex items-center gap-2">
                                         <FaPlus className="w-3 h-3" />
                                         {templateLabels[t] || t}
                                     </span>
-                                    <span className="block text-xs text-gray-500 mt-1">{templateDescriptions[t]}</span>
+                                    <span className="block text-xs text-neutral-600 mt-1">{templateDescriptions[t]}</span>
                                 </button>
                             ))}
                         </div>
                     )}
 
                     {flyers.length === 0 ? (
-                        <p className="text-sm text-gray-500">Ainda não há flyers neste processo.</p>
+                        <p className="text-sm text-neutral-600">Ainda não há flyers neste processo.</p>
                     ) : (
                         <ul className="space-y-4">
                             {flyers.map((f) => (
-                                <li key={f.id} className="rounded-2xl border border-gray-100 p-4">
+                                <li key={f.id} className="rounded-2xl border border-neutral-50 p-4">
                                     <div className="flex flex-col sm:flex-row gap-4">
                                         <div className="w-full sm:w-40 flex-shrink-0">
-                                            <FlyerPreview flyer={f} className="rounded-xl border border-gray-200" />
+                                            <FlyerPreview flyer={f} className="rounded-2xl border border-neutral-100" />
                                         </div>
                                         <div className="flex-1 min-w-0 space-y-3">
                                             <div className="flex flex-wrap items-start justify-between gap-2">
                                                 <div className="min-w-0">
                                                     <p className="font-bold text-black">{f.template_label}</p>
-                                                    <p className="text-xs text-gray-500">
+                                                    <p className="text-xs text-neutral-600">
                                                         {f.updated_by ? `Editado por ${f.updated_by}` : `Criado por ${f.created_by || "—"}`}
                                                         {f.updated_at_formatted ? ` · ${f.updated_at_formatted}` : ""}
                                                     </p>
@@ -207,7 +207,7 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
                                                 que é coisa que o flyer não consegue
                                                 saber depois de a coluna ficar a null. */}
                                             {f.hero_status !== "ok" && (
-                                                <p className="text-sm text-amber-800 bg-amber-50 rounded-xl px-3 py-2 flex items-start gap-2">
+                                                <p className="text-sm text-amber-800 bg-amber-50 rounded-2xl px-3 py-2 flex items-start gap-2">
                                                     <FaImage className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                                                     {f.hero_status === "none_chosen"
                                                         ? "Este flyer sai sem fotografia. Escolhe uma das fotografias do imóvel em «Editar criativo»."
@@ -219,7 +219,7 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
                                                 a «—» como se o preço tivesse mudado: o preço não
                                                 mudou, o imóvel deixou de existir. */}
                                             {f.property_missing && (
-                                                <p className="text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-xl px-3 py-2.5 flex items-start gap-2">
+                                                <p className="text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-2xl px-3 py-2.5 flex items-start gap-2">
                                                     <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                                                     <span>
                                                         O imóvel deste processo foi apagado na Gestão de Imóveis, por
@@ -232,7 +232,7 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
                                             {/* O imóvel mudou desde que este flyer foi gravado.
                                                 Comparação, não promessa. */}
                                             {!f.property_missing && f.changes?.length > 0 && (
-                                                <div className="text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-xl px-3 py-2.5">
+                                                <div className="text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-2xl px-3 py-2.5">
                                                     <p className="font-bold flex items-start gap-2">
                                                         <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                                                         Os dados do imóvel mudaram depois de este flyer ter sido gravado.
@@ -275,14 +275,14 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
 
                                     {/* ------------------------------------ editor */}
                                     {editingId === f.id && draft && (
-                                        <div className="mt-4 pt-4 border-t border-gray-100 grid grid-cols-1 lg:grid-cols-2 gap-5">
+                                        <div className="mt-4 pt-4 border-t border-neutral-50 grid grid-cols-1 lg:grid-cols-2 gap-5">
                                             <div className="space-y-3 order-2 lg:order-1">
                                                 <label className="block">
-                                                    <span className="text-xs font-bold text-gray-600">Modelo</span>
+                                                    <span className="text-xs font-bold text-neutral-700">Modelo</span>
                                                     <select
                                                         value={draft.template}
                                                         onChange={(e) => setField("template", e.target.value)}
-                                                        className="mt-1 w-full rounded-xl bg-gray-100 border-none text-sm focus:ring-2 focus:ring-accent"
+                                                        className="mt-1 w-full rounded-full bg-neutral-50 border-none text-sm focus:ring-2 focus:ring-accent"
                                                     >
                                                         {templates.map((t) => (
                                                             <option key={t} value={t}>{templateLabels[t] || t}</option>
@@ -291,9 +291,9 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
                                                 </label>
 
                                                 <div>
-                                                    <span className="text-xs font-bold text-gray-600">Fotografia principal</span>
+                                                    <span className="text-xs font-bold text-neutral-700">Fotografia principal</span>
                                                     {photos.length === 0 ? (
-                                                        <p className="text-sm text-gray-500 mt-1">
+                                                        <p className="text-sm text-neutral-600 mt-1">
                                                             Este imóvel ainda não tem fotografias. Carrega-as no cartão «Marketing do Imóvel».
                                                         </p>
                                                     ) : (
@@ -303,7 +303,7 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
                                                                     key={p.id}
                                                                     type="button"
                                                                     onClick={() => setField("hero_house_image_id", p.id)}
-                                                                    className={`flex-shrink-0 rounded-xl overflow-hidden border-4 ${draft.hero_house_image_id === p.id ? "border-accent" : "border-transparent"}`}
+                                                                    className={`flex-shrink-0 rounded-full overflow-hidden border-4 ${draft.hero_house_image_id === p.id ? "border-accent" : "border-transparent"}`}
                                                                     aria-label={`Usar esta fotografia no flyer`}
                                                                     aria-pressed={draft.hero_house_image_id === p.id}
                                                                 >
@@ -316,33 +316,33 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
 
                                                 {TEXT_ORDER.map((k) => (
                                                     <label key={k} className="block">
-                                                        <span className="text-xs font-bold text-gray-600">{textFields[k] || k}</span>
+                                                        <span className="text-xs font-bold text-neutral-700">{textFields[k] || k}</span>
                                                         {k === "body" ? (
                                                             <textarea
                                                                 rows={6}
                                                                 maxLength={fieldMax[k]}
                                                                 value={draft[k] || ""}
                                                                 onChange={(e) => setField(k, e.target.value)}
-                                                                className="mt-1 w-full rounded-xl bg-gray-100 border-none text-sm resize-y focus:ring-2 focus:ring-accent"
+                                                                className="mt-1 w-full rounded-2xl bg-neutral-50 border-none text-sm resize-y focus:ring-2 focus:ring-accent"
                                                             />
                                                         ) : (
                                                             <input
                                                                 maxLength={fieldMax[k]}
                                                                 value={draft[k] || ""}
                                                                 onChange={(e) => setField(k, e.target.value)}
-                                                                className="mt-1 w-full rounded-xl bg-gray-100 border-none text-sm focus:ring-2 focus:ring-accent"
+                                                                className="mt-1 w-full rounded-full bg-neutral-50 border-none text-sm focus:ring-2 focus:ring-accent"
                                                             />
                                                         )}
                                                     </label>
                                                 ))}
 
                                                 <div>
-                                                    <span className="text-xs font-bold text-gray-600">Características ({draft.specs.length}/{maxSpecs})</span>
+                                                    <span className="text-xs font-bold text-neutral-700">Características ({draft.specs.length}/{maxSpecs})</span>
                                                     <ul className="mt-1 space-y-2">
                                                         {draft.specs.map((s, i) => (
                                                             <li key={i} className="flex flex-wrap items-center gap-2">
-                                                                <input value={s.label} onChange={(e) => setSpec(i, "label", e.target.value)} maxLength={40} placeholder="Etiqueta" className="flex-1 min-w-[7rem] rounded-xl bg-gray-100 border-none text-sm focus:ring-2 focus:ring-accent" />
-                                                                <input value={s.value} onChange={(e) => setSpec(i, "value", e.target.value)} maxLength={40} placeholder="Valor" className="flex-1 min-w-[7rem] rounded-xl bg-gray-100 border-none text-sm focus:ring-2 focus:ring-accent" />
+                                                                <input value={s.label} onChange={(e) => setSpec(i, "label", e.target.value)} maxLength={40} placeholder="Etiqueta" className="flex-1 min-w-[7rem] rounded-full bg-neutral-50 border-none text-sm focus:ring-2 focus:ring-accent" />
+                                                                <input value={s.value} onChange={(e) => setSpec(i, "value", e.target.value)} maxLength={40} placeholder="Valor" className="flex-1 min-w-[7rem] rounded-full bg-neutral-50 border-none text-sm focus:ring-2 focus:ring-accent" />
                                                                 <button type="button" onClick={() => removeSpec(i)} className="text-neutral-600 hover:text-red-600 p-1" aria-label="Remover característica">
                                                                     <FaTrash className="w-3.5 h-3.5" />
                                                                 </button>
@@ -363,14 +363,14 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
                                             </div>
 
                                             <div className="order-1 lg:order-2">
-                                                <p className="text-xs font-bold text-gray-600 mb-2">Pré-visualização</p>
+                                                <p className="text-xs font-bold text-neutral-700 mb-2">Pré-visualização</p>
                                                 <FlyerPreview
                                                     flyer={livePreview}
                                                     onOverflow={setClipped}
-                                                    className="rounded-xl border border-gray-200 max-w-[22rem] mx-auto lg:mx-0"
+                                                    className="rounded-2xl border border-neutral-100 max-w-[22rem] mx-auto lg:mx-0"
                                                 />
                                                 {clipped && (
-                                                    <p className="mt-2 text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-xl px-3 py-2.5 flex items-start gap-2">
+                                                    <p className="mt-2 text-sm text-amber-900 bg-amber-50 border-l-8 border-accent rounded-2xl px-3 py-2.5 flex items-start gap-2">
                                                         <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                                                         <span>
                                                             <strong className="block">Não cabe na folha.</strong>

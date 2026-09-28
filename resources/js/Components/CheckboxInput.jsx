@@ -13,7 +13,7 @@ export default forwardRef(function CheckboxInput(
             <input
                 {...props}
                 type="checkbox"
-                className={`rounded border-gray-300 text-primary shadow-sm focus:ring-primary bg-gray-100 p-3 checked:bg-primary ${!props.disabled && 'cursor-pointer'} ${props.disabled ? 'opacity-50 cursor-not-allowed' : ''} ${className}`}
+                className={`rounded-none border-neutral-200 text-primary shadow-sm focus:ring-primary bg-neutral-50 p-3 checked:bg-primary ${!props.disabled && 'cursor-pointer'} ${props.disabled ? 'opacity-50 cursor-not-allowed' : ''} ${className}`}
                 ref={input}
             />
             <span

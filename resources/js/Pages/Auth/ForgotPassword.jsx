@@ -38,7 +38,7 @@ export default function ForgotPassword({ status }) {
                 <label htmlFor="email" className="sr-only">Email</label>
                 <div
                     className={
-                        "w-full inline-flex items-center bg-white rounded-3xl " +
+                        "w-full inline-flex items-center bg-white rounded-2xl " +
                         errorClasses
                     }
                 >

@@ -190,14 +190,14 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                             </div>
                         </span>
                     </section>
-                    <div className="w-full flex flex-col md:flex-row p-4 md:p-8 mb-6 md:mb-8 bg-white rounded-3xl">
+                    <div className="w-full flex flex-col md:flex-row p-4 md:p-8 mb-6 md:mb-8 bg-white rounded-2xl">
                         <div className="w-full md:w-1/2 p-2 md:p-4">
                             <p className="text-center">
-                                <span className="cursor-pointer font-bold bg-primary text-white p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-3xl inline-block">
+                                <span className="cursor-pointer font-bold bg-primary text-white p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-2xl inline-block">
                                     1.ª Pessoa Segura
                                 </span>
                             </p>
-                            <div className="flex flex-col space-y-4 bg-primary p-4 mt-8 rounded-3xl [&_[aria-live]]:text-red-300">
+                            <div className="flex flex-col space-y-4 bg-primary p-4 mt-8 rounded-2xl [&_[aria-live]]:text-red-300">
                                 <DateInput
                                     name="dataNascimento1"
                                     title="Data de nascimento da 1.ª Pessoa Segura"
@@ -224,8 +224,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     className={`cursor-pointer font-bold ${
                                         numPessoas == 2
                                             ? "bg-primary text-white"
-                                            : "bg-gray-100 text-neutral-600"
-                                    } p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-3xl inline-block`}
+                                            : "bg-neutral-50 text-neutral-600"
+                                    } p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-2xl inline-block`}
                                 >
                                     2.ª Pessoa Segura
                                 </span>
@@ -234,8 +234,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 className={`${
                                     numPessoas == 2
                                         ? "bg-primary  text-white [&_[aria-live]]:text-red-300"
-                                        : "bg-gray-100 text-neutral-600"
-                                } p-4 mt-8 rounded-3xl flex flex-col space-y-4`}
+                                        : "bg-neutral-50 text-neutral-600"
+                                } p-4 mt-8 rounded-2xl flex flex-col space-y-4`}
                             >
                                 <DateInput
                                     name="dataNascimento2"
@@ -262,7 +262,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                             </div>
                         </div>
                     </div>
-                    <div className="w-full flex flex-col md:flex-row p-4 md:p-8 bg-white rounded-3xl">
+                    <div className="w-full flex flex-col md:flex-row p-4 md:p-8 bg-white rounded-2xl">
                         <div className="w-full md:w-1/2 p-2 md:p-4">
                             <div className="w-full pb-2 text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
                                 <div>Atualização de Capitais</div>
@@ -274,7 +274,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         return (
                                             <ButtonStyle1
                                                 key={label}
-                                                styleDefault={`bg-gray-200 ${
+                                                styleDefault={`bg-neutral-100 ${
                                                     isActive
                                                         ? "bg-primary text-white"
                                                         : "text-neutral-600"
@@ -304,7 +304,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         name="spread"
                                         errorMessage={fieldErrors.spread}
                                         errorPositionBottom
-                                        className={`bg-gray-200 text-primary font-semibold p-4 placeholder:text-primary placeholder:font-light`}
+                                        className={`bg-neutral-100 text-primary font-semibold p-4 placeholder:text-primary placeholder:font-light`}
                                         placeholder="0"
                                         value={formData.spread}
                                         onChange={handleInputChange}
@@ -312,7 +312,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         max="2.5"
                                         step="0.01"
                                     ></NumberInput>
-                                    <small className="text-gray-500 text-xs mt-1 block">Valor entre 0 e 2.5%</small>
+                                    <small className="text-neutral-600 text-xs mt-1 block">Valor entre 0 e 2.5%</small>
                                 </div>
                             </div>
                             <div className="w-full pb-2 text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
@@ -325,7 +325,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         name="euribor"
                                         errorMessage={fieldErrors.euribor}
                                         errorPositionBottom
-                                        className={`bg-gray-200 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary`}
+                                        className={`bg-neutral-100 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary`}
                                         placeholder="0"
                                         value={formData.euribor}
                                         onChange={handleInputChange}
@@ -333,7 +333,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         max="5"
                                         step="0.01"
                                     ></NumberInput>
-                                    <small className="text-gray-500 text-xs mt-1 block">Valor entre 0 e 5%</small>
+                                    <small className="text-neutral-600 text-xs mt-1 block">Valor entre 0 e 5%</small>
                                 </div>
                             </div>
                             <div className="w-full pb-2 text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
@@ -346,7 +346,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     </span>
                                     <NumberInput
                                         name="capitalEmDivida"
-                                        className={`bg-gray-200 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary`}
+                                        className={`bg-neutral-100 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary`}
                                         placeholder="0"
                                         value={formData.capitalEmDivida}
                                         onChange={handleInputChange}
@@ -364,7 +364,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         name="dataInicio"
                                         errorMessage={fieldErrors.dataInicio}
                                         errorPositionBottom
-                                        className={`text-center bg-gray-200 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary`}
+                                        className={`text-center bg-neutral-100 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary`}
                                         placeholder="Data de início do contrato"
                                         value={formData.dataInicio}
                                         onChange={handleInputChange}
@@ -404,7 +404,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         name="prazo"
                                         errorMessage={fieldErrors.prazo}
                                         errorPositionBottom
-                                        className={`bg-gray-200 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary pr-12`}
+                                        className={`bg-neutral-100 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary pr-12`}
                                         value={formData.prazo}
                                         onChange={handleInputChange}
                                     ></NumberInput>
@@ -430,7 +430,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         name="projeccao"
                                         errorMessage={fieldErrors.projeccao}
                                         errorPositionBottom
-                                        className={`bg-gray-200 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary pr-12`}
+                                        className={`bg-neutral-100 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary pr-12`}
                                         value={formData.projeccao}
                                         onChange={handleInputChange}
                                     ></NumberInput>
@@ -438,10 +438,10 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                             </div>
                         </div>
                     </div>
-                    <div className="w-full flex p-2 pt-8 font-bold text-primary rounded-3xl">
+                    <div className="w-full flex p-2 pt-8 font-bold text-primary rounded-2xl">
                         <p>Coberturas</p>
                     </div>
-                    <div className="w-full flex p-8 bg-white rounded-3xl">
+                    <div className="w-full flex p-8 bg-white rounded-2xl">
                         <div className="w-full">
                             {coverages.map((item, index) => {
                                 const isMandatory = item.mandatory === true;
@@ -454,7 +454,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     >
                                         <CheckboxInput
                                             name={isMandatory ? `${item.name} (Obrigatório)` : item.name}
-                                            labelTextColor={isMandatory ? "text-gray-500" : "text-primary"}
+                                            labelTextColor={isMandatory ? "text-neutral-600" : "text-primary"}
                                             onChange={() => {
                                                 if (isMandatory) return; // Prevent unchecking mandatory
 

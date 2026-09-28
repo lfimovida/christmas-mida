@@ -231,7 +231,7 @@ export default function MultipleSelectionInput({
                                         isMandatory ? "opacity-70 cursor-not-allowed" : ""
                                     }
                                     labelTextColor={
-                                        isMandatory ? "text-gray-500" : "text-black"
+                                        isMandatory ? "text-neutral-600" : "text-black"
                                     }
                                 />
                             </div>

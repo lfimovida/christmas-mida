@@ -160,7 +160,7 @@ export default function Favorites({ houses: initialHouses }) {
                                     <div
                                         key={property.id}
                                         onClick={() => router.visit(route('property-details', property.id))}
-                                        className="bg-white rounded-2xl overflow-hidden shadow-below flex flex-col cursor-pointer"
+                                        className="bg-white rounded-2xl overflow-hidden shadow-sm flex flex-col cursor-pointer"
                                     >
                                         {/* Wrapper for Image and Details */}
                                         <div className="relative lg:overflow-visible">
@@ -277,7 +277,7 @@ export default function Favorites({ houses: initialHouses }) {
 
                                             {property.is_highlighted ? (
                                                 <div className="mt-3">
-                                                    <span className="text-xs sm:text-sm font-bold px-2 sm:px-3 py-1 rounded bg-white text-neutral-900">
+                                                    <span className="text-xs sm:text-sm font-bold px-2 sm:px-3 py-1 rounded-lg bg-white text-neutral-900">
                                                         {property.highlight_message || "Destaque"}
                                                     </span>
                                                 </div>

@@ -819,7 +819,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 <div
                     ref={stageRef}
                     tabIndex={-1}
-                    className="pointer-events-auto fixed inset-0 z-[9999] flex flex-col print:hidden bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-accent focus:outline-none"
+                    className="pointer-events-auto fixed inset-0 z-[9999] flex flex-col print:hidden bg-gradient-to-b from-accent-light via-accent to-accent focus:outline-none"
                 >
                     <div className="flex items-center justify-between px-5 py-3 shrink-0">
                         <span className="text-neutral-900 font-semibold">Mida</span>
@@ -1023,7 +1023,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
 
                             <MidaAvatar ref={avatarRef} state={avatarState} height={compact ? 150 : 220} className="w-full" lipSync={speech} static={!avatar} assetUrls={currentVisualAssets} />
                             {voiceTier.error && (
-                                <p role="status" className="relative z-10 text-xs text-red-900/80 bg-white/60 rounded px-2 py-0.5 w-fit">
+                                <p role="status" className="relative z-10 text-xs text-red-900/80 bg-white/60 rounded-lg px-2 py-0.5 w-fit">
                                     {voiceTier.error}
                                 </p>
                             )}
@@ -1101,7 +1101,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
 
                         {loading && !toolStatus && (
                             <div className="flex justify-start">
-                                <div className="bg-white border border-neutral-200 rounded-2xl rounded-bl-sm px-3 py-2 shadow-sm">
+                                <div className="bg-white border border-neutral-200 rounded-2xl rounded-bl-lg px-3 py-2 shadow-sm">
                                     <span className="flex gap-1">
                                         <span className="h-2 w-2 bg-neutral-400 rounded-full animate-bounce [animation-delay:-0.3s]" />
                                         <span className="h-2 w-2 bg-neutral-400 rounded-full animate-bounce [animation-delay:-0.15s]" />

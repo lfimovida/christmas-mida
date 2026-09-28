@@ -608,7 +608,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                         href={`https://wa.me/${realEstateWhatsapp}?text=Olá, gostaria de obter mais informações sobre as propriedades disponíveis.`}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0 hover:shadow-xl transition-shadow cursor-pointer"
+                                        className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0 hover:shadow-lg transition-shadow cursor-pointer"
                                     >
                                         <div className="bg-accent rounded-full p-3 sm:p-4 flex-shrink-0">
                                             <FaWhatsapp className="w-5 h-5 sm:w-6 sm:h-6 text-accent-foreground" />
@@ -633,7 +633,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                     href={`https://wa.me/${realEstateWhatsapp}?text=Olá, gostaria de obter mais informações sobre as propriedades disponíveis.`}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0 hover:shadow-xl transition-shadow cursor-pointer"
+                                    className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0 hover:shadow-lg transition-shadow cursor-pointer"
                                 >
                                     <div className="bg-accent rounded-full p-3 sm:p-4 flex-shrink-0">
                                         <FaWhatsapp className="w-5 h-5 sm:w-6 sm:h-6 text-accent-foreground" />
@@ -949,7 +949,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                     <div
                                                         key={property.id}
                                                         onClick={() => router.visit(route('property-details', property.id))}
-                                                        className="bg-white rounded-2xl overflow-hidden shadow-below flex flex-col cursor-pointer"
+                                                        className="bg-white rounded-2xl overflow-hidden shadow-sm flex flex-col cursor-pointer"
                                                     >
                                                         {/* Wrapper for Image and Details with relative positioning */}
                                                         <div className="relative lg:overflow-visible">
@@ -1070,7 +1070,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                             {property.is_highlighted ? (
                                                                 /* Badge at the bottom when present */
                                                                 <div className="mt-3">
-                                                                    <span className="text-xs sm:text-sm font-bold px-2 sm:px-3 py-1 rounded bg-white text-neutral-900">
+                                                                    <span className="text-xs sm:text-sm font-bold px-2 sm:px-3 py-1 rounded-lg bg-white text-neutral-900">
                                                                         {property.highlight_message || "Destaque"}
                                                                     </span>
                                                                 </div>
@@ -1156,7 +1156,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                 <div
                                     key={property.id}
                                     onClick={() => router.visit(route('property-details', property.id))}
-                                    className="bg-white rounded-2xl overflow-hidden shadow-below flex flex-col cursor-pointer"
+                                    className="bg-white rounded-2xl overflow-hidden shadow-sm flex flex-col cursor-pointer"
                                 >
                                     {/* Wrapper for Image and Details with relative positioning */}
                                     <div className="relative lg:overflow-visible">
@@ -1277,7 +1277,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                         {property.is_highlighted ? (
                                             /* Badge at the bottom when present */
                                             <div className="mt-3">
-                                                <span className="text-xs sm:text-sm font-bold px-2 sm:px-3 py-1 rounded bg-white text-neutral-900">
+                                                <span className="text-xs sm:text-sm font-bold px-2 sm:px-3 py-1 rounded-lg bg-white text-neutral-900">
                                                     {property.highlight_message || "Destaque"}
                                                 </span>
                                             </div>

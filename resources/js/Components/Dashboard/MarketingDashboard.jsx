@@ -54,7 +54,7 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                     <div className="xl:pr-4 min-w-0">
                         <div className="bg-white p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                             <div>
-                                <div className="bg-primary-light rounded-xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
+                                <div className="bg-primary-light rounded-2xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
                                     <div className="fill-accent absolute right-1 top-6 sm:top-8">
                                         <IconLFFormatura
                                             width={50}
@@ -74,7 +74,7 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                 </div>
                             </div>
                             <div>
-                                <div className="bg-primary-light rounded-xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
+                                <div className="bg-primary-light rounded-2xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
                                     <div className="fill-accent absolute right-1 top-6 sm:top-8">
                                         <IconLFFormacao
                                             width={50}
@@ -94,7 +94,7 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                 </div>
                             </div>
                             <div>
-                                <div className="bg-primary-light rounded-xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
+                                <div className="bg-primary-light rounded-2xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
                                     <div className="fill-accent absolute right-1 top-6 sm:top-8">
                                         <IconLFCalendario
                                             width={50}

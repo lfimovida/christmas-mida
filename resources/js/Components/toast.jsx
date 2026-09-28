@@ -32,9 +32,9 @@ export function handleToast({ message, type, description, position, iconNew, id,
         backgroundColor: '#fff',
       },
       classNames: {
-        toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-md',
-        description: 'text-slate-500 w-full text-left text-xs ',
-        title: 'text-slate-600 w-full text-left text-sm ',
+        toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-lg',
+        description: 'text-neutral-600 w-full text-left text-xs ',
+        title: 'text-neutral-700 w-full text-left text-sm ',
         content: 'w-full min-w-full ',
         actionButton: 'col-start-2 justify-self-start rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700'
       },
@@ -60,9 +60,9 @@ export function handleToast({ message, type, description, position, iconNew, id,
         backgroundColor: '#fff',
       },
       classNames: {
-        toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-md',
-        description: 'text-slate-500 w-full text-left text-xs ',
-        title: 'text-slate-600 w-full text-left text-sm ',
+        toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-lg',
+        description: 'text-neutral-600 w-full text-left text-xs ',
+        title: 'text-neutral-700 w-full text-left text-sm ',
         content: 'w-full min-w-full ',
         actionButton: 'col-start-2 justify-self-start rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700'
       },
@@ -90,9 +90,9 @@ export function handleToast({ message, type, description, position, iconNew, id,
         backgroundColor: '#fff',
       },
       classNames: {
-        toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-md',
-        description: 'text-slate-500 w-full text-left text-xs ',
-        title: 'text-slate-600 w-full text-left text-sm ',
+        toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-lg',
+        description: 'text-neutral-600 w-full text-left text-xs ',
+        title: 'text-neutral-700 w-full text-left text-sm ',
         content: 'w-full min-w-full ',
         actionButton: 'col-start-2 justify-self-start rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700'
       },
@@ -119,15 +119,15 @@ export function handleToast({ message, type, description, position, iconNew, id,
         backgroundColor: '#fff',
       },
       classNames: {
-        toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-md',
-        description: 'text-slate-500 w-full text-left text-xs ',
-        title: 'text-slate-600 w-full text-left text-sm ',
+        toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-lg',
+        description: 'text-neutral-600 w-full text-left text-xs ',
+        title: 'text-neutral-700 w-full text-left text-sm ',
         content: 'w-full min-w-full ',
         actionButton: 'col-start-2 justify-self-start rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700'
       },
       icon: (
         !iconNew ? (
-          <PiWarningOctagon className="text-slate-600" size={30} weight="fill" />
+          <PiWarningOctagon className="text-neutral-700" size={30} weight="fill" />
         ) :
           (
             iconNew

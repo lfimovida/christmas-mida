@@ -60,7 +60,7 @@ const MonthSelect = ({ onRangeSelect, className }) => {
     return (
         <div className="relative inline-block" >
             <div
-                className={"inline-flex items-center cursor-pointer w-full rounded-3xl bg-white py-1 px-2 text-gray-700 text-sm " + className}
+                className={"inline-flex items-center cursor-pointer w-full rounded-2xl bg-white py-1 px-2 text-neutral-800 text-sm " + className}
                 style={{
                     boxShadow: "3px 3px 2px #00000059",
                 }}

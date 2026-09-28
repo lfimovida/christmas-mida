@@ -7,6 +7,7 @@ import Modal from "@/Components/Modal";
 import TextInput from "@/Components/TextInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import SelectInput from "@/Components/SelectInput";
+import { PROPERTY_LEAD_STATUS_TONE, statusBadge } from "@/lib/statusStyles";
 //import { route } from "ziggy-js";
 
 // LF-100326 — `canManageLeads` é false para o Gestor(a) de Imobiliário: ele vê
@@ -56,13 +57,9 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
         lost: 'Perdido',
     };
 
-    const statusColors = {
-        interested: 'bg-blue-100 text-blue-800',
-        viewing: 'bg-yellow-100 text-yellow-800',
-        offer: 'bg-orange-100 text-orange-800',
-        closed: 'bg-green-100 text-green-800',
-        lost: 'bg-red-100 text-red-800',
-    };
+    const statusColors = Object.fromEntries(
+        Object.keys(PROPERTY_LEAD_STATUS_TONE).map((k) => [k, statusBadge(PROPERTY_LEAD_STATUS_TONE, k)]),
+    );
 
     const houseOptions = [
         { id: '', name: 'Todas' },
@@ -130,7 +127,7 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
         <AuthenticatedLayout
             user={auth.user}
             header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                     Gerir Leads
                 </h2>
             }
@@ -154,11 +151,11 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                     </div>
 
                     {/* Filters */}
-                    <div className="bg-white rounded-3xl p-6 mb-6 shadow-sm">
+                    <div className="bg-white rounded-2xl p-6 mb-6 shadow-sm">
                         <h3 className="text-lg font-bold text-primary mb-4">Filtros</h3>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label className="block text-sm font-medium text-neutral-800 mb-2">
                                     Estado
                                 </label>
                                 <SelectInput
@@ -168,7 +165,7 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                                 />
                             </div>
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label className="block text-sm font-medium text-neutral-800 mb-2">
                                     Casa
                                 </label>
                                 <SelectInput
@@ -181,60 +178,60 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                     </div>
 
                     {/* Leads Table */}
-                    <div className="bg-white rounded-3xl shadow-sm overflow-hidden">
+                    <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
                         <div className="overflow-x-auto">
-                            <table className="min-w-full divide-y divide-gray-200">
-                                <thead className="bg-gray-50">
+                            <table className="min-w-full divide-y divide-neutral-100">
+                                <thead className="bg-neutral-50">
                                     <tr>
-                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">
                                             Nome
                                         </th>
-                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">
                                             Contacto
                                         </th>
-                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">
                                             Casa
                                         </th>
-                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">
                                             Data Inquérito
                                         </th>
-                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">
                                             Estado
                                         </th>
-                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">
                                             Seguimento
                                         </th>
-                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">
                                             Ações
                                         </th>
                                     </tr>
                                 </thead>
-                                <tbody className="bg-white divide-y divide-gray-200">
+                                <tbody className="bg-white divide-y divide-neutral-100">
                                     {leads.data && leads.data.length > 0 ? (
                                         leads.data.map((lead) => (
-                                            <tr key={lead.id} className="hover:bg-gray-50">
+                                            <tr key={lead.id} className="hover:bg-neutral-50">
                                                 <td className="px-6 py-4 whitespace-nowrap">
-                                                    <div className="text-sm font-medium text-gray-900">{lead.name}</div>
+                                                    <div className="text-sm font-medium text-neutral-900">{lead.name}</div>
                                                 </td>
                                                 <td className="px-6 py-4 whitespace-nowrap">
-                                                    <div className="text-sm text-gray-900">{lead.email}</div>
-                                                    <div className="text-sm text-gray-500">{lead.phone}</div>
+                                                    <div className="text-sm text-neutral-900">{lead.email}</div>
+                                                    <div className="text-sm text-neutral-600">{lead.phone}</div>
                                                 </td>
                                                 <td className="px-6 py-4">
-                                                    <div className="text-sm text-gray-900">
+                                                    <div className="text-sm text-neutral-900">
                                                         {lead.house?.title || lead.house?.location || 'N/A'}
                                                     </div>
                                                 </td>
                                                 <td className="px-6 py-4 whitespace-nowrap">
-                                                    <div className="text-sm text-gray-900">{formatDate(lead.inquiry_date)}</div>
+                                                    <div className="text-sm text-neutral-900">{formatDate(lead.inquiry_date)}</div>
                                                 </td>
                                                 <td className="px-6 py-4 whitespace-nowrap">
-                                                    <span className={`px-2 py-1 text-xs font-semibold rounded-full ${statusColors[lead.status] || 'bg-gray-100 text-gray-800'}`}>
+                                                    <span className={`px-2 py-1 text-xs font-semibold rounded-full ${statusColors[lead.status] || 'bg-neutral-50 text-neutral-900'}`}>
                                                         {statusLabels[lead.status] || lead.status}
                                                     </span>
                                                 </td>
                                                 <td className="px-6 py-4 whitespace-nowrap">
-                                                    <div className="text-sm text-gray-900">
+                                                    <div className="text-sm text-neutral-900">
                                                         {lead.follow_up_date ? formatDate(lead.follow_up_date) : 'N/A'}
                                                     </div>
                                                 </td>
@@ -262,7 +259,7 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                                         ))
                                     ) : (
                                         <tr>
-                                            <td colSpan="7" className="px-6 py-4 text-center text-gray-500">
+                                            <td colSpan="7" className="px-6 py-4 text-center text-neutral-600">
                                                 Nenhum lead encontrado
                                             </td>
                                         </tr>
@@ -273,13 +270,13 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
 
                         {/* Pagination */}
                         {leads.links && leads.links.length > 3 && (
-                            <div className="bg-white px-4 py-3 border-t border-gray-200 sm:px-6">
+                            <div className="bg-white px-4 py-3 border-t border-neutral-100 sm:px-6">
                                 <div className="flex items-center justify-between">
                                     <div className="flex-1 flex justify-between sm:hidden">
                                         {leads.links[0].url && (
                                             <Link
                                                 href={leads.links[0].url}
-                                                className="relative inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+                                                className="relative inline-flex items-center px-4 py-2 border border-neutral-200 text-sm font-medium rounded-full text-neutral-800 bg-white hover:bg-neutral-50"
                                             >
                                                 Anterior
                                             </Link>
@@ -287,7 +284,7 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                                         {leads.links[leads.links.length - 1].url && (
                                             <Link
                                                 href={leads.links[leads.links.length - 1].url}
-                                                className="ml-3 relative inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+                                                className="ml-3 relative inline-flex items-center px-4 py-2 border border-neutral-200 text-sm font-medium rounded-full text-neutral-800 bg-white hover:bg-neutral-50"
                                             >
                                                 Seguinte
                                             </Link>
@@ -295,14 +292,14 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                                     </div>
                                     <div className="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
                                         <div>
-                                            <p className="text-sm text-gray-700">
+                                            <p className="text-sm text-neutral-800">
                                                 Mostrando <span className="font-medium">{leads.from || 0}</span> a{' '}
                                                 <span className="font-medium">{leads.to || 0}</span> de{' '}
                                                 <span className="font-medium">{leads.total || 0}</span> resultados
                                             </p>
                                         </div>
                                         <div>
-                                            <nav className="relative z-0 inline-flex rounded-md shadow-sm -space-x-px" aria-label="Pagination">
+                                            <nav className="relative z-0 inline-flex rounded-lg shadow-sm -space-x-px" aria-label="Pagination">
                                                 {leads.links.map((link, index) => (
                                                     <Link
                                                         key={index}
@@ -310,7 +307,7 @@ export default function Leads({ auth, leads, houses, filters: initialFilters, ca
                                                         className={`relative inline-flex items-center px-4 py-2 border text-sm font-medium ${
                                                             link.active
                                                                 ? 'z-10 bg-primary border-primary text-white'
-                                                                : 'bg-white border-gray-300 text-gray-500 hover:bg-gray-50'
+                                                                : 'bg-white border-neutral-200 text-neutral-600 hover:bg-neutral-50'
                                                         } ${!link.url ? 'cursor-not-allowed opacity-50' : ''}`}
                                                         dangerouslySetInnerHTML={{ __html: link.label }}
                                                     />

@@ -153,7 +153,7 @@ export default function DevPopupSimulator() {
 
                     {help && (
                         <div className="mt-4 grid gap-4 md:grid-cols-2">
-                            <div className="bg-white/70 rounded-xl p-3">
+                            <div className="bg-white/70 rounded-2xl p-3">
                                 <p className="text-xs font-extrabold text-amber-900 mb-2">
                                     Aniversários — datas com clientes (clique para escolher)
                                 </p>
@@ -177,7 +177,7 @@ export default function DevPopupSimulator() {
                                 )}
                             </div>
 
-                            <div className="bg-white/70 rounded-xl p-3">
+                            <div className="bg-white/70 rounded-2xl p-3">
                                 <p className="text-xs font-extrabold text-amber-900 mb-2">
                                     Apólices em risco — quem vê cada nível (clique no nome)
                                 </p>

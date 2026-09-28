@@ -54,7 +54,7 @@ export default function VouchersIndex({ auth, vouchers, users }) {
                 user={auth.user}
                 news={false}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Gerir Vouchers
                     </h2>
                 }
@@ -85,7 +85,7 @@ export default function VouchersIndex({ auth, vouchers, users }) {
                                         {vouchers.map((item) => (
                                             <div
                                                 key={item.id}
-                                                className="border-2 border-gray-200 rounded-lg p-4 hover:border-primary transition-colors"
+                                                className="border-2 border-neutral-100 rounded-lg p-4 hover:border-primary transition-colors"
                                             >
                                                 <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                                                     <div className="flex-1">
@@ -94,7 +94,7 @@ export default function VouchersIndex({ auth, vouchers, users }) {
                                                                 {item.name}
                                                             </h3>
                                                         </div>
-                                                        <div className="flex flex-wrap gap-4 text-xs text-gray-500">
+                                                        <div className="flex flex-wrap gap-4 text-xs text-neutral-600">
                                                             {item.user && (
                                                                 <span>Atribuído a: {item.user}</span>
                                                             )}
@@ -125,7 +125,7 @@ export default function VouchersIndex({ auth, vouchers, users }) {
                                     </div>
                                 ) : (
                                     <div className="text-center py-12">
-                                        <p className="text-gray-500 text-lg">
+                                        <p className="text-neutral-600 text-lg">
                                             Ainda não há vouchers criados.
                                         </p>
                                         <PrimaryButton href={route("vouchers.create")} className="mt-4 inline-block">Criar Primeiro Voucher</PrimaryButton>

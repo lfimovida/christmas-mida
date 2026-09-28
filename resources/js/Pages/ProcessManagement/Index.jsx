@@ -10,9 +10,9 @@ import { FaStar, FaTimes, FaExclamationTriangle, FaBan } from "react-icons/fa";
 function PriorityHighIcon({ className = "" }) {
     return (
         <div className={`flex flex-col items-center justify-center space-y-1.5 ${className}`}>
-            <div className="w-16 h-3 bg-primary rounded"></div>
-            <div className="w-14 h-3 bg-primary rounded"></div>
-            <div className="w-12 h-3 bg-primary rounded"></div>
+            <div className="w-16 h-3 bg-primary rounded-lg"></div>
+            <div className="w-14 h-3 bg-primary rounded-lg"></div>
+            <div className="w-12 h-3 bg-primary rounded-lg"></div>
         </div>
     );
 }
@@ -20,9 +20,9 @@ function PriorityHighIcon({ className = "" }) {
 function PriorityMediumIcon({ className = "" }) {
     return (
         <div className={`flex flex-col items-center justify-center space-y-1.5 ${className}`}>
-            <div className="w-16 h-3 bg-primary-light rounded"></div>
-            <div className="w-14 h-3 bg-primary rounded"></div>
-            <div className="w-12 h-3 bg-primary rounded"></div>
+            <div className="w-16 h-3 bg-primary-light rounded-lg"></div>
+            <div className="w-14 h-3 bg-primary rounded-lg"></div>
+            <div className="w-12 h-3 bg-primary rounded-lg"></div>
         </div>
     );
 }
@@ -30,9 +30,9 @@ function PriorityMediumIcon({ className = "" }) {
 function PriorityLowIcon({ className = "" }) {
     return (
         <div className={`flex flex-col items-center justify-center space-y-1.5 ${className}`}>
-            <div className="w-16 h-3 bg-primary-light rounded"></div>
-            <div className="w-14 h-3 bg-primary-light rounded"></div>
-            <div className="w-12 h-3 bg-primary rounded"></div>
+            <div className="w-16 h-3 bg-primary-light rounded-lg"></div>
+            <div className="w-14 h-3 bg-primary-light rounded-lg"></div>
+            <div className="w-12 h-3 bg-primary rounded-lg"></div>
         </div>
     );
 }
@@ -55,7 +55,7 @@ function PriorityCard({ Icon, label, priority }) {
             <Link
                 href={creditRoute('process.priority', { priority: priorityValue })}
                 aria-label={`Prioridade ${label}`}
-                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
+                className="bg-white rounded-2xl sm:rounded-2xl shadow-sm w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
             >
                 <Icon className="w-12 sm:w-14 md:w-16" />
             </Link>
@@ -74,7 +74,7 @@ function Stage({ count, label }) {
             <Link
                 href={creditRoute('process.stage', { stage: encodedStage })}
                 aria-label={`${label}: ${count}`}
-                className="bg-accent rounded-full w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center shadow-below cursor-pointer hover:scale-105 transition-transform flex-shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
+                className="bg-accent rounded-full w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center shadow-sm cursor-pointer hover:scale-105 transition-transform flex-shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
             >
                 <span className="text-accent-foreground font-bold text-lg sm:text-xl md:text-2xl">{count}</span>
             </Link>
@@ -92,7 +92,7 @@ function IssuerCard({ id, name, isMe = false }) {
             <Link
                 href={creditRoute('process.issuer', { issuerId: id })}
                 aria-label={`Processos de ${name}`}
-                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
+                className="bg-white rounded-2xl sm:rounded-2xl shadow-sm w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
             >
                 <PersonIcon className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent-ink" />
             </Link>
@@ -111,11 +111,11 @@ function CreditManagerCard({ id, name, count, isSuper = false, isMe = false }) {
             <Link
                 href={creditRoute('process.credit-manager', { gcId: id })}
                 aria-label={count > 0 ? `Processos de ${name}: ${count}` : `Processos de ${name}`}
-                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
+                className="bg-white rounded-2xl sm:rounded-2xl shadow-sm w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
             >
                 <PersonIcon className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 ${isSuper ? 'text-neutral-600' : 'text-accent-ink'}`} />
                 {count > 0 && (
-                    <span className={`mt-2 font-bold text-lg sm:text-xl ${isSuper ? 'text-gray-600' : 'text-accent-ink'}`}>{count}</span>
+                    <span className={`mt-2 font-bold text-lg sm:text-xl ${isSuper ? 'text-neutral-700' : 'text-accent-ink'}`}>{count}</span>
                 )}
             </Link>
             <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">
@@ -207,7 +207,7 @@ function CompletedCard({ Icon, label }) {
             <Link
                 href={creditRoute('process.completed', { status: status })}
                 aria-label={label}
-                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
+                className="bg-white rounded-2xl sm:rounded-2xl shadow-sm w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
             >
                 <Icon />
             </Link>
@@ -229,7 +229,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
             bgColor="bg-secondary"
             user={auth.user}
             header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                     Processos de Crédito
                 </h2>
             }
@@ -350,7 +350,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                             <span className="text-accent-ink text-base lg:text-2xl font-bold uppercase">
                                 POR CONSULTOR
                             </span>
-                            <span className="mt-1 text-xs sm:text-sm text-gray-600 font-normal">
+                            <span className="mt-1 text-xs sm:text-sm text-neutral-700 font-normal">
                                 *Apenas com pendências
                             </span>
 
@@ -379,7 +379,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                             <span className="text-accent-ink text-base lg:text-2xl font-bold uppercase">
                                 POR GESTOR(A) DE CRÉDITO
                             </span>
-                            <span className="mt-1 text-xs sm:text-sm text-gray-600 font-normal">
+                            <span className="mt-1 text-xs sm:text-sm text-neutral-700 font-normal">
                                 *Apenas com pendências
                             </span>
 

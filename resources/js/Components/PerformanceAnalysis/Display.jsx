@@ -19,7 +19,7 @@ export default function PerformanceAnalysis({ team, teamObjectives }) {
     };
 
     return (
-        <div className="py-12 px-12 bg-white rounded-3xl rounded-tr-none flex flex-col">
+        <div className="py-12 px-12 bg-white rounded-2xl rounded-tr-none flex flex-col">
             <form onSubmit={submit}>
                 <div className={`grid grid-cols-2`}>
                     <div>

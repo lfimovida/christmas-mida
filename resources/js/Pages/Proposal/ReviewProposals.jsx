@@ -36,7 +36,7 @@ function ViewModeTabs({ currentMode, onModeChange }) {
                 className={`px-4 py-2 rounded-lg font-semibold text-sm uppercase transition-all ${
                     currentMode === "proposals"
                         ? "bg-primary text-white"
-                        : "bg-white text-black hover:bg-gray-100"
+                        : "bg-white text-black hover:bg-neutral-50"
                 }`}
             >
                 Propostas
@@ -46,7 +46,7 @@ function ViewModeTabs({ currentMode, onModeChange }) {
                 className={`px-4 py-2 rounded-lg font-semibold text-sm uppercase transition-all ${
                     currentMode === "policies"
                         ? "bg-primary text-white"
-                        : "bg-white text-black hover:bg-gray-100"
+                        : "bg-white text-black hover:bg-neutral-50"
                 }`}
             >
                 Apólices
@@ -471,7 +471,7 @@ export default function ReviewProposals({
         <AuthenticatedLayout
             user={auth.user}
             header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                     Produção
                 </h2>
             }
@@ -564,7 +564,7 @@ export default function ReviewProposals({
                                 says which date it is measuring. Same words as the
                                 dashboard's ⓘ on the counter that links here. */}
                             {viewMode === "policies" && policyDateColumn === "cancel_date" && (
-                                <span className="text-sm text-gray-500">
+                                <span className="text-sm text-neutral-600">
                                     Período pela data de cancelamento
                                 </span>
                             )}
@@ -596,17 +596,17 @@ export default function ReviewProposals({
                                 />
                             )}
                             {viewMode === "policies" && (
-                                <div className="flex bg-white rounded-lg border border-gray-200">
+                                <div className="flex bg-white rounded-lg border border-neutral-100">
                                     <button
                                         onClick={() => toggleDisplayMode('grid')}
-                                        className={`p-2 rounded-l-lg transition-all ${displayMode === 'grid' ? 'bg-primary text-white' : 'text-gray-500 hover:bg-gray-100'}`}
+                                        className={`p-2 rounded-l-lg transition-all ${displayMode === 'grid' ? 'bg-primary text-white' : 'text-neutral-600 hover:bg-neutral-50'}`}
                                         title="Vista em grelha"
                                     >
                                         <IoGrid size={18} />
                                     </button>
                                     <button
                                         onClick={() => toggleDisplayMode('table')}
-                                        className={`p-2 rounded-r-lg transition-all ${displayMode === 'table' ? 'bg-primary text-white' : 'text-gray-500 hover:bg-gray-100'}`}
+                                        className={`p-2 rounded-r-lg transition-all ${displayMode === 'table' ? 'bg-primary text-white' : 'text-neutral-600 hover:bg-neutral-50'}`}
                                         title="Vista em tabela"
                                     >
                                         <IoList size={18} />
@@ -622,11 +622,11 @@ export default function ReviewProposals({
                     row cannot contradict itself; this says who they are and offers
                     the way out, in the same idiom as the banners below. */}
                 {teamFilter && (
-                    <div className="mt-4 bg-gray-50 border border-gray-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <p className="text-sm text-gray-700">
+                    <div className="mt-4 bg-neutral-50 border border-neutral-100 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <p className="text-sm text-neutral-800">
                             A mostrar apenas <span className="font-semibold">{teamFilter.label}</span>
                             {teamFilter.names.length > 0 && <> — {formatNameList(teamFilter.names)}</>}.
-                            {teamFilter.note && <span className="text-gray-500"> {teamFilter.note}</span>}
+                            {teamFilter.note && <span className="text-neutral-600"> {teamFilter.note}</span>}
                         </p>
                         {/* "Mostrar todos" read as "mostrar todos os diretores de
                             equipa" — que já estão todos aqui. O botão diz o que faz;
@@ -650,7 +650,7 @@ export default function ReviewProposals({
                     left to justify, and "estão incluídas automaticamente" reads
                     as an answer to a question nobody asked. */}
                 {viewMode === "proposals" && !pendingSpansAllMonths && oldPendingProposalsGroups.length > 0 && (
-                    <div className="mt-4 bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-start gap-3">
+                    <div className="mt-4 bg-blue-50 border border-blue-200 rounded-2xl p-4 flex items-start gap-3">
                         <span className="text-blue-400 text-xl leading-none mt-0.5">ℹ</span>
                         <div>
                             <p className="text-sm font-semibold text-blue-800 mb-1">
@@ -672,7 +672,7 @@ export default function ReviewProposals({
 
                 {/* Hidden policies banner */}
                 {viewMode === "policies" && hiddenPoliciesCount > 0 && (
-                    <div className="mt-6 bg-amber-50 border border-amber-300 rounded-xl p-4 flex items-center justify-between">
+                    <div className="mt-6 bg-amber-50 border border-amber-300 rounded-2xl p-4 flex items-center justify-between">
                         <p className="text-sm text-amber-800">
                             <span className="font-semibold">{hiddenPoliciesCount}</span> {hiddenPoliciesCount === 1 ? 'apólice não está visível' : 'apólices não estão visíveis'} com o intervalo de datas atual.
                         </p>
@@ -685,9 +685,9 @@ export default function ReviewProposals({
                     </div>
                 )}
 
-                <section className="mt-10 p-4 md:p-6 lg:p-10 bg-white rounded-3xl">
+                <section className="mt-10 p-4 md:p-6 lg:p-10 bg-white rounded-2xl">
                     {hasNoItems && (
-                        <span className="text-gray-500">
+                        <span className="text-neutral-600">
                             {viewMode === "proposals"
                                 ? "Não existem propostas com os filtros selecionados."
                                 : "Não existem apólices com os filtros selecionados."}
@@ -698,7 +698,7 @@ export default function ReviewProposals({
                         <div>
                             <div className="overflow-x-auto">
                                 <table className="w-full text-sm">
-                                    <thead className="text-xs text-gray-500 uppercase bg-gray-50 border-b">
+                                    <thead className="text-xs text-neutral-600 uppercase bg-neutral-50 border-b">
                                         <tr>
                                             <th className="px-4 py-3 text-left">Nº Apólice</th>
                                             <th className="px-4 py-3 text-left">Tipo</th>
@@ -717,7 +717,7 @@ export default function ReviewProposals({
                                             <th className="px-4 py-3 text-left">Consultor</th>
                                         </tr>
                                     </thead>
-                                    <tbody className="divide-y divide-gray-100">
+                                    <tbody className="divide-y divide-neutral-50">
                                         {paginatedPolicies.map((policy) => {
                                             const pStatus = effectivePolicyStatus(policy);
                                             const statusSlug = pStatus.slug;
@@ -725,27 +725,27 @@ export default function ReviewProposals({
                                             const statusBg = statusSlug === 'active' ? 'bg-green-100 text-green-800' : statusSlug === 'cancelled' ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800';
                                             const totalApi = (parseFloat(policy.base_api) || 0) + (parseFloat(policy.complementary_api) || 0);
                                             return (
-                                                <tr key={policy.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => {
+                                                <tr key={policy.id} className="hover:bg-neutral-50 cursor-pointer" onClick={() => {
                                                     const href = policy.proposal_id
                                                         ? route("proposal.review-insurance-specific", { id: policy.proposal_id })
                                                         : route("proposal.review-policy", { id: policy.id });
                                                     router.visit(href);
                                                 }}>
-                                                    <td className="px-4 py-3 font-medium text-gray-900">{policy.number}</td>
-                                                    <td className="px-4 py-3 text-gray-600">{policy.insuranceType?.acronym || policy.insurance_type?.acronym || '—'}</td>
-                                                    <td className="px-4 py-3 text-gray-600">{formatDate(policy.start_date)}</td>
+                                                    <td className="px-4 py-3 font-medium text-neutral-900">{policy.number}</td>
+                                                    <td className="px-4 py-3 text-neutral-700">{policy.insuranceType?.acronym || policy.insurance_type?.acronym || '—'}</td>
+                                                    <td className="px-4 py-3 text-neutral-700">{formatDate(policy.start_date)}</td>
                                                     {showCancelDate && (
-                                                        <td className="px-4 py-3 text-gray-600">{formatDate(policy.cancel_date)}</td>
+                                                        <td className="px-4 py-3 text-neutral-700">{formatDate(policy.cancel_date)}</td>
                                                     )}
                                                     <td className="px-4 py-3">
                                                         <span className={`px-2 py-1 rounded-full text-xs font-medium ${statusBg}`}>
                                                             {statusName}
                                                         </span>
                                                     </td>
-                                                    <td className="px-4 py-3 text-right font-mono text-gray-700">{formatCurrency(policy.base_api)}</td>
-                                                    <td className="px-4 py-3 text-right font-mono text-gray-700">{formatCurrency(policy.complementary_api)}</td>
+                                                    <td className="px-4 py-3 text-right font-mono text-neutral-800">{formatCurrency(policy.base_api)}</td>
+                                                    <td className="px-4 py-3 text-right font-mono text-neutral-800">{formatCurrency(policy.complementary_api)}</td>
                                                     <td className="px-4 py-3 text-right font-mono font-semibold">{formatCurrency(totalApi)}</td>
-                                                    <td className="px-4 py-3 text-gray-600 text-xs">{policy.user?.name || '—'}</td>
+                                                    <td className="px-4 py-3 text-neutral-700 text-xs">{policy.user?.name || '—'}</td>
                                                 </tr>
                                             );
                                         })}
@@ -753,15 +753,15 @@ export default function ReviewProposals({
                                 </table>
                             </div>
                             {totalPages > 1 && (
-                                <div className="flex items-center justify-between border-t border-gray-200 px-4 py-3 mt-2">
-                                    <p className="text-sm text-gray-500">
+                                <div className="flex items-center justify-between border-t border-neutral-100 px-4 py-3 mt-2">
+                                    <p className="text-sm text-neutral-600">
                                         {(currentPage - 1) * itemsPerPage + 1}–{Math.min(currentPage * itemsPerPage, filteredPolicies.length)} de {filteredPolicies.length} apólices
                                     </p>
                                     <div className="flex gap-1">
                                         <button
                                             onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
                                             disabled={currentPage === 1}
-                                            className="px-3 py-1 text-sm border rounded-lg disabled:opacity-40 hover:bg-gray-100"
+                                            className="px-3 py-1 text-sm border rounded-lg disabled:opacity-40 hover:bg-neutral-50"
                                         >
                                             Anterior
                                         </button>
@@ -779,7 +779,7 @@ export default function ReviewProposals({
                                                     <button
                                                         key={p}
                                                         onClick={() => setCurrentPage(p)}
-                                                        className={`px-3 py-1 text-sm border rounded-lg ${currentPage === p ? 'bg-primary text-white border-primary' : 'hover:bg-gray-100'}`}
+                                                        className={`px-3 py-1 text-sm border rounded-lg ${currentPage === p ? 'bg-primary text-white border-primary' : 'hover:bg-neutral-50'}`}
                                                     >
                                                         {p}
                                                     </button>
@@ -788,7 +788,7 @@ export default function ReviewProposals({
                                         <button
                                             onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
                                             disabled={currentPage === totalPages}
-                                            className="px-3 py-1 text-sm border rounded-lg disabled:opacity-40 hover:bg-gray-100"
+                                            className="px-3 py-1 text-sm border rounded-lg disabled:opacity-40 hover:bg-neutral-50"
                                         >
                                             Seguinte
                                         </button>

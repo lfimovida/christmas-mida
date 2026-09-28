@@ -26,7 +26,7 @@ export default function Homepage({ auth, children }) {
         <AuthenticatedLayout
             user={auth.user}
             header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                     Homepage
                 </h2>
             }
@@ -48,7 +48,7 @@ export default function Homepage({ auth, children }) {
                 </section>
 
                 {homepageWelcomeSection && (
-                    <section className="mt-10 py-10 flex flex-col lg:flex-row lg:items-center bg-white rounded-3xl gap-6">
+                    <section className="mt-10 py-10 flex flex-col lg:flex-row lg:items-center bg-white rounded-2xl gap-6">
                         <div className="px-6 lg:px-10 flex flex-col space-y-6 w-full lg:w-1/2 min-w-0">
                             {homepageWelcomeSection.tags && (
                                 <span className="text-accent-ink text-xs font-normal break-words">
@@ -81,7 +81,7 @@ export default function Homepage({ auth, children }) {
                 {children}
 
                 {homepageNewsSection && (
-                    <section className="mt-10 px-6 lg:px-10 py-10 flex flex-col lg:flex-row lg:items-center lg:space-x-4 space-y-6 lg:space-y-0 bg-white rounded-3xl w-full">
+                    <section className="mt-10 px-6 lg:px-10 py-10 flex flex-col lg:flex-row lg:items-center lg:space-x-4 space-y-6 lg:space-y-0 bg-white rounded-2xl w-full">
                         <div className="flex flex-col space-y-6 w-full lg:w-1/2 min-w-0">
                             {homepageNewsSection.tags && (
                                 <span className="text-accent-ink text-xs font-normal break-words">
@@ -124,10 +124,10 @@ export default function Homepage({ auth, children }) {
                     <Modal show={showPdfPreview} onClose={() => setShowPdfPreview(false)} maxWidth="2xl">
                         <div className="p-6">
                             <div className="flex justify-between items-center mb-4">
-                                <h3 className="text-lg font-semibold text-gray-900">Pré-visualização do PDF</h3>
+                                <h3 className="text-lg font-semibold text-neutral-900">Pré-visualização do PDF</h3>
                                 <button
                                     onClick={() => setShowPdfPreview(false)}
-                                    className="text-neutral-600 hover:text-gray-600"
+                                    className="text-neutral-600 hover:text-neutral-700"
                                 >
                                     <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
@@ -137,7 +137,7 @@ export default function Homepage({ auth, children }) {
                             <div className="flex justify-center">
                                 <iframe
                                     src={getImageUrl(homepageNewsSection.buttonPdf)}
-                                    className="w-full h-[70vh] border rounded"
+                                    className="w-full h-[70vh] border rounded-lg"
                                     title="PDF Preview"
                                 />
                             </div>
@@ -151,7 +151,7 @@ export default function Homepage({ auth, children }) {
                                 </a>
                                 <button
                                     onClick={() => setShowPdfPreview(false)}
-                                    className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                    className="bg-neutral-500 hover:bg-neutral-700 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                 >
                                     Fechar
                                 </button>

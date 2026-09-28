@@ -15,7 +15,7 @@ export default function RGPDConsentCheckbox({
                     id="rgpd_consent"
                     checked={checked}
                     onChange={(e) => onChange(e.target.checked)}
-                    className="mt-1 h-4 w-4 rounded border-gray-300 text-accent-ink focus:ring-accent cursor-pointer"
+                    className="mt-1 h-4 w-4 rounded-none border-neutral-200 text-accent-ink focus:ring-accent cursor-pointer"
                     required
                 />
                 <label htmlFor="rgpd_consent" className="text-sm text-neutral-700 leading-relaxed cursor-pointer">

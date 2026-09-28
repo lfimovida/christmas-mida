@@ -32,7 +32,7 @@ export default function DeleteConfirmationDialog({
                 </DialogHeader>
 
                 <div className="py-4">
-                    <DialogDescription className="text-base text-gray-700">
+                    <DialogDescription className="text-base text-neutral-800">
                         {description || defaultDescription}
                     </DialogDescription>
                 </div>

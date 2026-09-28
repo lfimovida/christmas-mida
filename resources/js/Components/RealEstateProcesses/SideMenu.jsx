@@ -26,7 +26,7 @@ import { PRIORITY_META, PRIORITY_ORDER, COMPLETED_MENU } from "@/lib/realEstateP
  */
 export function CompletedIcon({ slug, size = "md", className = "" }) {
     const meta = {
-        escriturados: { Icon: FaStar, bg: "bg-white shadow-below", fg: "text-accent-ink" },
+        escriturados: { Icon: FaStar, bg: "bg-white shadow-sm", fg: "text-accent-ink" },
         "nao-qualificados": { Icon: FaExclamationTriangle, bg: "bg-black", fg: "text-white" },
         recusados: { Icon: FaTimes, bg: "bg-black", fg: "text-white" },
         expirados: { Icon: FaHourglassEnd, bg: "bg-black", fg: "text-white" },
@@ -35,7 +35,7 @@ export function CompletedIcon({ slug, size = "md", className = "" }) {
     const { Icon, bg, fg } = meta;
 
     const box = size === "lg"
-        ? "w-full aspect-square rounded-3xl"
+        ? "w-full aspect-square rounded-2xl"
         : "w-8 h-8 rounded-lg flex-shrink-0";
     const glyph = size === "lg" ? "w-10 h-10 md:w-12 md:h-12" : "w-4 h-4";
 
@@ -84,11 +84,11 @@ function SideMenu({
         onBack ? onBack() : router.visit(route("real-estate.processes"));
     };
 
-    const itemClass = (active) => `w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${active ? "bg-primary/10 border-2 border-primary" : "hover:bg-gray-100"}`;
+    const itemClass = (active) => `w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${active ? "bg-primary/10 border-2 border-primary" : "hover:bg-neutral-50"}`;
 
     // Função, não componente: ver a nota no ProcessManagementSideMenu (identidade da subárvore).
     const content = (isMobile) => (
-        <div className={`flex flex-col ${isMobile ? "h-full" : "bg-white rounded-2xl shadow-below"}`}>
+        <div className={`flex flex-col ${isMobile ? "h-full" : "bg-white rounded-2xl shadow-sm"}`}>
             <div className={`flex-1 ${isMobile ? "p-4 overflow-y-auto" : "p-4 sm:p-6"}`}>
                 {!isMobile && <h2 className="text-primary font-bold text-lg sm:text-xl mb-6">Processos</h2>}
 
@@ -124,7 +124,7 @@ function SideMenu({
                             {consultants.slice(0, showMoreConsultants ? consultants.length : 7).map((c) => (
                                 <button key={c.id} onClick={() => go(route("real-estate.process.consultant", { userId: c.id }))} className={itemClass(currentConsultantId === c.id)}>
                                     <div className="bg-primary rounded-lg w-8 h-8 flex items-center justify-center flex-shrink-0"><PersonIcon className="w-5 h-5 text-white" /></div>
-                                    <span className="text-black text-sm text-left">{c.name}{c.isMe && <span className="text-gray-500"> (eu)</span>}</span>
+                                    <span className="text-black text-sm text-left">{c.name}{c.isMe && <span className="text-neutral-600"> (eu)</span>}</span>
                                 </button>
                             ))}
                             {!showMoreConsultants && consultants.length > 7 && (
@@ -140,14 +140,14 @@ function SideMenu({
                         {COMPLETED_MENU.map((item) => (
                             <button key={item.slug} onClick={() => go(route("real-estate.process.completed", { status: item.slug }))} className={itemClass(currentCompleted === item.slug)}>
                                 <CompletedIcon slug={item.slug} />
-                                <span className="text-black text-sm">{item.label}{completed?.[item.slug] ? <span className="text-gray-500"> ({completed[item.slug]})</span> : null}</span>
+                                <span className="text-black text-sm">{item.label}{completed?.[item.slug] ? <span className="text-neutral-600"> ({completed[item.slug]})</span> : null}</span>
                             </button>
                         ))}
                     </div>
                 </div>
             </div>
 
-            <div className={`hidden lg:block pt-4 border-t border-gray-200 flex-shrink-0 ${isMobile ? "p-4" : "p-4 sm:p-6"}`}>
+            <div className={`hidden lg:block pt-4 border-t border-neutral-100 flex-shrink-0 ${isMobile ? "p-4" : "p-4 sm:p-6"}`}>
                 <button onClick={handleBack} className="text-primary font-bold text-base sm:text-lg hover:underline transition-colors">Voltar</button>
             </div>
         </div>

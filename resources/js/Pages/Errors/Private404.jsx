@@ -8,7 +8,7 @@ export default function Private404({ auth }) {
         <AuthenticatedLayout
             user={auth.user}
             header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                     404 - Página não encontrada
                 </h2>
             }
@@ -22,10 +22,10 @@ export default function Private404({ auth }) {
                                 <h1 className="text-9xl sm:text-[12rem] font-black text-primary mb-4">
                                     404
                                 </h1>
-                                <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-gray-800 uppercase mb-6">
+                                <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-neutral-900 uppercase mb-6">
                                     Página não encontrada
                                 </h2>
-                                <p className="text-lg sm:text-xl text-gray-600 mb-8 max-w-2xl mx-auto">
+                                <p className="text-lg sm:text-xl text-neutral-700 mb-8 max-w-2xl mx-auto">
                                     A página que procura não existe ou não tem permissão para aceder.
                                     <br />
                                     Verifique o URL ou volte à página inicial.

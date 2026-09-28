@@ -82,9 +82,9 @@ export default function ProfessionAutocomplete({
                     type="button"
                     onClick={() => setIsOpen(!isOpen)}
                     disabled={loading}
-                    className="w-full rounded-3xl bg-white text-primary border-2 border-gray-200 focus:border-accent focus:ring-0 px-4 py-3 text-left flex items-center justify-between transition-all hover:border-primary disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="w-full rounded-full bg-white text-primary border-2 border-neutral-100 focus:border-accent focus:ring-0 px-4 py-3 text-left flex items-center justify-between transition-all hover:border-primary disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                    <span className={selectedProfession ? "text-primary font-semibold" : "text-gray-500"}>
+                    <span className={selectedProfession ? "text-primary font-semibold" : "text-neutral-600"}>
                         {loading 
                             ? "A carregar profissões..." 
                             : selectedProfession && (selectedProfession.name || selectedProfession.Name)
@@ -100,15 +100,15 @@ export default function ProfessionAutocomplete({
                 </button>
 
                 {isOpen && (
-                    <div className="absolute z-50 w-full mt-1 bg-white border-2 border-gray-300 rounded-lg shadow-lg max-h-96 overflow-hidden">
-                        <div className="p-2 border-b border-gray-200 sticky top-0 bg-white">
+                    <div className="absolute z-50 w-full mt-1 bg-white border-2 border-neutral-200 rounded-lg shadow-lg max-h-96 overflow-hidden">
+                        <div className="p-2 border-b border-neutral-100 sticky top-0 bg-white">
                             <input
                                 ref={searchInputRef}
                                 type="text"
                                 placeholder="Digite para pesquisar profissão..."
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
-                                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
+                                className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
                                 onClick={(e) => e.stopPropagation()}
                             />
                         </div>
@@ -132,7 +132,7 @@ export default function ProfessionAutocomplete({
                                             key={professionCode}
                                             type="button"
                                             onClick={() => handleSelect(profession)}
-                                            className={`w-full text-left px-4 py-3 hover:bg-accent hover:bg-opacity-10 transition-colors border-b border-gray-100 ${
+                                            className={`w-full text-left px-4 py-3 hover:bg-accent hover:bg-opacity-10 transition-colors border-b border-neutral-50 ${
                                                 isSelected
                                                     ? "bg-accent bg-opacity-10 border-accent border-l-4"
                                                     : ""
@@ -141,14 +141,14 @@ export default function ProfessionAutocomplete({
                                             <div className="font-semibold text-primary">
                                                 {professionName}
                                             </div>
-                                            <div className="text-sm text-gray-600 mt-1">
+                                            <div className="text-sm text-neutral-700 mt-1">
                                                 Código: {professionCode} | Risco: {professionRisk || "N/A"}
                                             </div>
                                         </button>
                                     );
                                 }).filter(Boolean) // Remove null entries
                             ) : (
-                                <div className="px-4 py-3 text-gray-500 text-sm">
+                                <div className="px-4 py-3 text-neutral-600 text-sm">
                                     {searchTerm
                                         ? "Nenhuma profissão encontrada"
                                         : "Nenhuma profissão disponível"}
@@ -156,8 +156,8 @@ export default function ProfessionAutocomplete({
                             )}
                         </div>
                         {filteredOptions.length > 0 && (
-                            <div className="p-2 border-t border-gray-200 bg-gray-50">
-                                <div className="text-xs text-gray-600">
+                            <div className="p-2 border-t border-neutral-100 bg-neutral-50">
+                                <div className="text-xs text-neutral-700">
                                     {filteredOptions.length}{" "}
                                     {filteredOptions.length === 1
                                         ? "profissão encontrada"

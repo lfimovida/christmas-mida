@@ -105,7 +105,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
 
             <section className="mt-4 md:mt-8 w-full flex flex-col md:flex-row">
                 <div className="w-full md:w-1/2 p-2 md:pl-0">
-                    <div className="p-4 md:p-8 bg-white rounded-3xl text-primary">
+                    <div className="p-4 md:p-8 bg-white rounded-2xl text-primary">
                         <p>
                             <b>1.ª Pessoa</b>
                         </p>
@@ -142,7 +142,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                             </>
                         )}
                     </div>
-                    <div className="p-4 md:p-8 mt-4 md:mt-8 bg-white rounded-3xl text-primary">
+                    <div className="p-4 md:p-8 mt-4 md:mt-8 bg-white rounded-2xl text-primary">
                         <p>
                             <b>Coberturas</b>
                         </p>
@@ -160,7 +160,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                     </div>
                 </div>
                 <div className="w-full md:w-1/2 p-2 md:pr-0">
-                    <div className="p-4 md:p-8 bg-white rounded-3xl text-primary">
+                    <div className="p-4 md:p-8 bg-white rounded-2xl text-primary">
                         <p>
                             <b>Data do Início do Contrato</b>
                         </p>

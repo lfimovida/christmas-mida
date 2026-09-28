@@ -163,7 +163,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                         </div>
                     )}
 
-                    <div className="w-full p-4 md:p-8 mb-6 md:mb-8 bg-white rounded-3xl">
+                    <div className="w-full p-4 md:p-8 mb-6 md:mb-8 bg-white rounded-2xl">
                         <div className="p-2 md:p-4 pb-2 text-primary">
                             {errors.generic && (
                                 <InputError
@@ -173,7 +173,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                             )}
                             <label className="inline-flex items-center min-h-11 cursor-pointer">
                                 <Checkbox
-                                    className="bg-gray-100 p-3 checked:bg-primary"
+                                    className="bg-neutral-50 p-3 checked:bg-primary"
                                     onClick={() => {
                                         if (hasPolicyholder) {
                                             setFormData((prev) => ({
@@ -190,10 +190,10 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                             </label>
 
                             {hasPolicyholder && (
-                                <div className="p-2 md:p-4 w-full md:w-1/4 rounded-3xl">
+                                <div className="p-2 md:p-4 w-full md:w-1/4 rounded-2xl">
                                     <NumberInput
                                         name="policyHolderAge"
-                                        className={`text-center font-semibold bg-gray-100 text-primary p-4 placeholder:text-primary placeholder:font-light`}
+                                        className={`text-center font-semibold bg-neutral-50 text-primary p-4 placeholder:text-primary placeholder:font-light`}
                                         placeholder={"Idade"}
                                         value={formData.policyHolderAge}
                                         onChange={handleInputChange}
@@ -208,7 +208,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                                 texto chega à caixa sem um segundo handler. */}
                             <label className="flex items-center cursor-pointer">
                                 <Checkbox
-                                    className="bg-gray-100 p-3 checked:bg-primary flex-shrink-0"
+                                    className="bg-neutral-50 p-3 checked:bg-primary flex-shrink-0"
                                     checked={householdSelected}
                                     onChange={toggleHousehold}
                                 ></Checkbox>
@@ -247,12 +247,12 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false,
                                     </span>
                                 </div>
 
-                                <div className="p-2 md:p-4 w-full md:w-1/3 rounded-3xl">
+                                <div className="p-2 md:p-4 w-full md:w-1/3 rounded-2xl">
                                     <MonetaryInput
                                         name="amount"
                                         value={formData.amount}
                                         onChange={handleInputChange}
-                                        className={` font-semibold bg-gray-100 text-primary p-2 placeholder:text-primary placeholder:font-light w-full md:w-1/2`}
+                                        className={` font-semibold bg-neutral-50 text-primary p-2 placeholder:text-primary placeholder:font-light w-full md:w-1/2`}
                                     />
                                 </div>
                             </div>

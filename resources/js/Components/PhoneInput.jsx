@@ -27,9 +27,9 @@ import { FaChevronDown } from 'react-icons/fa';
  *         value={phone}
  *         onChange={setPhone}
  *         backgroundColor="bg-white"
- *         borderColor="border border-gray-300"
+ *         borderColor="border border-neutral-200"
  *         focusRingColor="focus:ring-blue-500"
- *         textColor="text-gray-900"
+ *         textColor="text-neutral-900"
  *     />
  * </div>
  *
@@ -41,7 +41,7 @@ import { FaChevronDown } from 'react-icons/fa';
  *         value={phone}
  *         onChange={setPhone}
  *         rounded="rounded-full"
- *         backgroundColor="bg-gray-100"
+ *         backgroundColor="bg-neutral-50"
  *     />
  * </div>
  */
@@ -66,12 +66,12 @@ export default function PhoneInput({
     countrySelectClassName = '',
 
     // Style customization - Tailwind classes
-    backgroundColor = null, // e.g., 'bg-white', 'bg-gray-100', 'bg-secondary' (default)
-    borderColor = null, // e.g., 'border-gray-300', 'border-2'
+    backgroundColor = null, // e.g., 'bg-white', 'bg-neutral-50', 'bg-secondary' (default)
+    borderColor = null, // e.g., 'border-neutral-200', 'border-2'
     focusRingColor = null, // e.g., 'focus:ring-blue-500', 'focus:ring-accent' (default: 'focus:ring-accent')
     errorRingColor = null, // e.g., 'focus:ring-red-500', 'focus:ring-error' (default: 'focus:ring-error')
-    textColor = null, // e.g., 'text-gray-900', 'text-black' (default: 'text-neutral-900')
-    rounded = null, // e.g., 'rounded-lg', 'rounded-md', 'rounded-full' (default: 'rounded-lg')
+    textColor = null, // e.g., 'text-neutral-900', 'text-black' (default: 'text-neutral-900')
+    rounded = null, // e.g., 'rounded-lg', 'rounded-full' (default: 'rounded-full')
 
     // Other props passed to PhoneInputLib
     ...phoneInputProps

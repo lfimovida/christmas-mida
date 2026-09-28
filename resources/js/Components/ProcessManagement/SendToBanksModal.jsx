@@ -283,7 +283,7 @@ export default function SendToBanksModal({
                                     type="checkbox"
                                     checked={b.include}
                                     onChange={(e) => setBank(idx, { include: e.target.checked })}
-                                    className="w-5 h-5 rounded accent-accent cursor-pointer shrink-0"
+                                    className="w-5 h-5 rounded-none accent-accent cursor-pointer shrink-0"
                                 />
                                 <span className="min-w-0">
                                     <span className="block font-bold text-sm text-neutral-800 truncate">{b.label}</span>

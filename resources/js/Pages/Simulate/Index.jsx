@@ -161,7 +161,7 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
                 <AuthenticatedLayout
                     user={auth?.user}
                     header={
-                        <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                        <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                             Simuladores
                         </h2>
                     }
@@ -251,7 +251,7 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
                                 own simulators have problems. The homepage «Simular»
                                 button used to redirect straight to it. */}
                             {realVidaPortalUrl && (
-                                <div className="mt-12 sm:mt-16 pt-6 border-t border-gray-200 text-center text-sm sm:text-base text-neutral-600">
+                                <div className="mt-12 sm:mt-16 pt-6 border-t border-neutral-100 text-center text-sm sm:text-base text-neutral-600">
                                     <p>Problemas com os simuladores?</p>
                                     <a
                                         href={realVidaPortalUrl}

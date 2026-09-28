@@ -140,9 +140,9 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
 
     if (items.length === 0) {
         return (
-            <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">Documentos do Imóvel</h3>
-                <p className="text-gray-500 text-sm mt-2">
+                <p className="text-neutral-600 text-sm mt-2">
                     Ainda não há checklist de documentos definida para este tipo de imóvel. Define-a em
                     Administração &rsaquo; Documentos Exigidos.
                 </p>
@@ -266,7 +266,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
     const requiredCount = current.filter((i) => i.is_required).length;
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             {askDialog}
             <div className="flex items-center justify-between gap-3 mb-4">
                 <div className="min-w-0">
@@ -294,7 +294,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                     {/* The round's state. For whoever can close it, the closing
                         block below says it (with the button) — not repeated here. */}
                     {(approvedRound || !canManage) && (
-                        <div className={`rounded-xl px-4 py-2.5 mb-4 text-sm flex items-start gap-2 ${approvedRound ? "bg-green-50 text-green-800" : "bg-yellow-50 text-amber-800"}`}>
+                        <div className={`rounded-2xl px-4 py-2.5 mb-4 text-sm flex items-start gap-2 ${approvedRound ? "bg-green-50 text-green-800" : "bg-yellow-50 text-amber-800"}`}>
                             {approvedRound ? <FaCheck className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" /> : <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />}
                             <span>
                                 {approvedRound
@@ -309,8 +309,8 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                     {/* The owner's link: when it went out, and a way to send it
                         again (same token, so a link he already has keeps working). */}
                     {(inDocumentsStage || docsRequest) && (
-                        <div className="rounded-xl px-4 py-2.5 mb-4 text-sm bg-gray-50 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
-                            <span className="flex items-start gap-2 text-gray-700">
+                        <div className="rounded-2xl px-4 py-2.5 mb-4 text-sm bg-neutral-50 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
+                            <span className="flex items-start gap-2 text-neutral-800">
                                 <FaPaperPlane className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-accent-ink" />
                                 <span>
                                     {docsRequest && (approvedRound || !inDocumentsStage)
@@ -386,7 +386,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                     )}
 
                     {awaitingReview > 0 && (
-                        <div className="rounded-xl px-4 py-2.5 mb-4 text-sm bg-amber-50 ring-1 ring-amber-200 text-amber-900 flex items-start gap-2">
+                        <div className="rounded-2xl px-4 py-2.5 mb-4 text-sm bg-amber-50 ring-1 ring-amber-200 text-amber-900 flex items-start gap-2">
                             <FaInbox className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                             <span>
                                 <strong>{awaitingReview} {awaitingReview === 1 ? "documento recebido" : "documentos recebidos"} do proprietário por validar.</strong>{" "}
@@ -513,12 +513,12 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                     </ul>
 
                     {delivered.length > 0 && (
-                        <div className="mt-5 pt-4 border-t border-gray-100">
+                        <div className="mt-5 pt-4 border-t border-neutral-50">
                             <p className="text-sm font-bold text-black">
                                 Já entregues, fora da checklist atual
                                 <span className="ml-2 text-neutral-600 text-xs font-normal">({delivered.length})</span>
                             </p>
-                            <p className="text-xs text-gray-500 mt-0.5 mb-3">
+                            <p className="text-xs text-neutral-600 mt-0.5 mb-3">
                                 O proprietário entregou estes documentos quando a checklist deste imóvel era outra.
                                 Continuam guardados e não contam para a checklist de agora.
                             </p>
@@ -527,10 +527,10 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                                     const file = (item.files || [])[0];
 
                                     return (
-                                        <li key={`entregue-${item.id}-${file?.id}`} className="flex flex-wrap items-center justify-between gap-3 bg-gray-50 rounded-xl px-4 py-2.5">
+                                        <li key={`entregue-${item.id}-${file?.id}`} className="flex flex-wrap items-center justify-between gap-3 bg-neutral-50 rounded-2xl px-4 py-2.5">
                                             <div className="min-w-0">
-                                                <p className="text-sm font-bold text-gray-700 break-words">{item.title}</p>
-                                                <p className="text-xs text-gray-500 break-all">
+                                                <p className="text-sm font-bold text-neutral-800 break-words">{item.title}</p>
+                                                <p className="text-xs text-neutral-600 break-all">
                                                     {file?.name} · {file?.uploaded_by ? `carregado por ${file.uploaded_by}` : "enviado pelo proprietário"} em {file?.uploaded_at_formatted}
                                                 </p>
                                                 {/* Títulos que só diferem em acentos não são cruzados de

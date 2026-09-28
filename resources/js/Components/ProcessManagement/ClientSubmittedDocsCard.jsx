@@ -39,12 +39,12 @@ const STATUS = {
     // (LF-119, ex.: "Escritura do imóvel" na Transferência). Não pode vestir o
     // vermelho de "Não submetido" de um obrigatório em falta — usa um estilo
     // neutro para o gestor perceber logo que não está à espera de nada.
-    nao_submetido_opcional: { label: 'Opcional — não entregue', dot: 'bg-gray-300', badge: 'bg-gray-100 text-gray-500' },
+    nao_submetido_opcional: { label: 'Opcional — não entregue', dot: 'bg-neutral-200', badge: 'bg-neutral-50 text-neutral-600' },
     // Identification collected at registration that is not a Cartão de Cidadão:
     // on file, outside the validation cycle, so it carries no verdict.
     // Identification kept on file / staff uploads outside the cycle. Only the
     // dot renders (the per-file text is the ProvenanceBadge, "Carregado por X").
-    arquivo:       { label: 'Carregado pela equipa', dot: 'bg-gray-300', badge: 'bg-gray-100 text-gray-600' },
+    arquivo:       { label: 'Carregado pela equipa', dot: 'bg-neutral-200', badge: 'bg-neutral-50 text-neutral-700' },
 };
 
 // The checklist slot the identification lands in is flagged `is_cc_slot` by
@@ -211,9 +211,9 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
     };
 
     const row = (key, label, file) => (
-        <div key={key} className="flex items-center gap-3 px-3 sm:px-4 py-3 hover:bg-gray-50">
+        <div key={key} className="flex items-center gap-3 px-3 sm:px-4 py-3 hover:bg-neutral-50">
             <span className="w-32 shrink-0 text-xs font-bold text-primary uppercase">{label}</span>
-            <span className="flex-1 min-w-0 truncate text-sm text-gray-700" title={file?.name}>
+            <span className="flex-1 min-w-0 truncate text-sm text-neutral-800" title={file?.name}>
                 {file ? file.name : <span className="italic text-neutral-600">Por carregar</span>}
             </span>
             <div className="shrink-0 flex items-center gap-2 justify-end">
@@ -223,7 +223,7 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
                             href={route('documents.view', file.id)}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 shrink-0"
+                            className="inline-flex items-center gap-1.5 rounded-full border border-neutral-100 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 shrink-0"
                         >
                             <FaEye className="text-accent-ink" /> Visualizar
                         </a>
@@ -261,13 +261,13 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
     );
 
     return (
-        <div className="rounded-xl overflow-hidden border border-gray-100">
+        <div className="rounded-2xl overflow-hidden border border-neutral-50">
             <div className="flex items-center gap-3 bg-neutral-700 px-3 sm:px-4 py-3 text-white">
                 <span className="font-semibold text-sm truncate flex-1">
                     {IDENTITY_TYPE_LABELS[idType] || 'Documento de Identificação'}
                 </span>
             </div>
-            <div className="divide-y divide-gray-100 bg-white">
+            <div className="divide-y divide-neutral-50 bg-white">
                 {slots.map((s) => row(s.side, s.label, fileFor(s.side)))}
                 {extras.map((f) => row(`extra-${f.id}`, 'Enviado pelo cliente', f))}
             </div>
@@ -945,7 +945,7 @@ export default function ClientSubmittedDocsCard({
             target="_blank"
             rel="noopener noreferrer"
             title="Abre o portal Hapi num novo separador"
-            className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-4 py-2 text-xs font-bold text-gray-700 hover:bg-gray-50 transition-colors shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-full border border-neutral-100 bg-white px-4 py-2 text-xs font-bold text-neutral-800 hover:bg-neutral-50 transition-colors shrink-0"
         >
             <ExternalLink size={13} className="text-accent-ink" /> Portal Hapi
         </a>
@@ -972,7 +972,7 @@ export default function ClientSubmittedDocsCard({
     );
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             {/* Cabeçalho */}
             <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
                 <div>
@@ -1010,7 +1010,7 @@ export default function ClientSubmittedDocsCard({
                         the WhatsApp conversation (LF-100371). Saying so avoids it being
                         read as a checklist the client failed to fill. */}
                     {!showDocsChrome && (
-                        <p className="text-sm text-gray-500 mt-1 max-w-xl">
+                        <p className="text-sm text-neutral-600 mt-1 max-w-xl">
                             Identificação recolhida no registo do processo e documentos carregados
                             pela equipa — em «Outros Documentos» ou guardados a partir da conversa
                             WhatsApp. A checklist de validação aparece quando o cliente submeter a
@@ -1022,7 +1022,7 @@ export default function ClientSubmittedDocsCard({
                     <div className="text-right">
                         {isReturned ? (
                             <>
-                                <p className="text-sm text-gray-500">Devolvida em <span className="font-bold text-gray-800">{returnedAt}</span></p>
+                                <p className="text-sm text-neutral-600">Devolvida em <span className="font-bold text-neutral-900">{returnedAt}</span></p>
                                 {lastSubmission && (
                                     <p className="text-xs text-neutral-600">Última submissão em {lastSubmission}</p>
                                 )}
@@ -1030,7 +1030,7 @@ export default function ClientSubmittedDocsCard({
                         ) : (
                             <>
                                 {lastSubmission && (
-                                    <p className="text-sm text-gray-500">Última submissão em <span className="font-bold text-gray-800">{lastSubmission}</span></p>
+                                    <p className="text-sm text-neutral-600">Última submissão em <span className="font-bold text-neutral-900">{lastSubmission}</span></p>
                                 )}
                                 {approvedAt && (
                                     <p className="text-sm text-green-700 font-semibold mt-1">✅ Documentação aprovada em {approvedAt}</p>
@@ -1152,7 +1152,7 @@ export default function ClientSubmittedDocsCard({
             {/* What the client was asked to correct. Rendered as the list it is —
                 cramming it into a sentence made it unreadable. */}
             {isReturned && returnedLines.length > 0 && (
-                <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4">
+                <div className="mb-4 rounded-2xl border border-amber-300 bg-amber-50 p-4">
                     <p className="text-xs font-black uppercase text-amber-700 mb-2">O que foi pedido corrigir</p>
                     <ul className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
                         {returnedLines.map((line, i) => (
@@ -1221,7 +1221,7 @@ export default function ClientSubmittedDocsCard({
                 send moved up to the header, where it is reachable with an empty
                 selection. Each action still gates itself on its own permission. */}
             {showBulkBar && (
-                <div className="rounded-t-xl bg-neutral-700 px-4 py-3 flex flex-wrap items-center gap-2">
+                <div className="rounded-t-2xl bg-neutral-700 px-4 py-3 flex flex-wrap items-center gap-2">
                     <span className="text-white font-semibold text-sm mr-2">{selectedIds.length}/{totalFiles} Selecionados</span>
                     <div className="flex flex-wrap gap-2 sm:ml-auto">
                         {canValidate && (
@@ -1266,7 +1266,7 @@ export default function ClientSubmittedDocsCard({
             {/* Cabeçalho de colunas. Selecionar só faz sentido enquanto há algo
                 para validar — devolvida ao cliente, a lista é de leitura. */}
             {showDocsChrome && (
-                <div ref={docsListRef} tabIndex={-1} className={`focus:outline-none flex items-center gap-3 px-4 py-3 border-b border-gray-200 ${showBulkBar ? '' : 'rounded-t-xl bg-white'}`}>
+                <div ref={docsListRef} tabIndex={-1} className={`focus:outline-none flex items-center gap-3 px-4 py-3 border-b border-neutral-100 ${showBulkBar ? '' : 'rounded-t-2xl bg-white'}`}>
                     {selectable && (
                         <input
                             type="checkbox"
@@ -1275,7 +1275,7 @@ export default function ClientSubmittedDocsCard({
                             title={canValidate && hasJudged
                                 ? 'Seleciona todos os documentos. As ações de validação atuam apenas sobre os que ainda estão por validar.'
                                 : 'Seleciona todos os documentos'}
-                            className="w-4 h-4 rounded accent-accent cursor-pointer"
+                            className="w-4 h-4 rounded-none accent-accent cursor-pointer"
                         />
                     )}
                     <span className="font-bold text-primary text-sm flex-1 min-w-0">
@@ -1310,7 +1310,7 @@ export default function ClientSubmittedDocsCard({
                                             type="checkbox"
                                             checked={groupAllSel}
                                             onChange={() => toggleGroupSel(groupBulkIds, groupAllSel)}
-                                            className="w-4 h-4 rounded accent-white cursor-pointer"
+                                            className="w-4 h-4 rounded-none accent-white cursor-pointer"
                                         />
                                     )}
                                     {/* The chevron belongs inside the button: as a sibling
@@ -1364,14 +1364,14 @@ export default function ClientSubmittedDocsCard({
                     }
 
                     return (
-                        <div key={catKey} className="rounded-xl overflow-hidden border border-gray-100">
+                        <div key={catKey} className="rounded-2xl overflow-hidden border border-neutral-50">
                             {/* Barra da categoria */}
                             <div className="flex items-center gap-3 bg-neutral-700 px-3 sm:px-4 py-3 text-white">
                                 {/* With no submission chrome there is no status to
                                     announce: the identification came from the agent, it
                                     is not "por validar" waiting on anyone. */}
                                 {showDocsChrome && (isOptionalEmpty ? (
-                                    <span className="w-2.5 h-2.5 rounded-full shrink-0 bg-gray-300" />
+                                    <span className="w-2.5 h-2.5 rounded-full shrink-0 bg-neutral-200" />
                                 ) : notSubmitted ? (
                                     <FaExclamationTriangle className="text-amber-400 text-sm shrink-0" />
                                 ) : (
@@ -1405,18 +1405,18 @@ export default function ClientSubmittedDocsCard({
 
                             {/* Documentos */}
                             {!isCollapsed && !notSubmitted && (
-                                <div className="divide-y divide-gray-100 bg-white">
+                                <div className="divide-y divide-neutral-50 bg-white">
                                     {cat.activeFiles.map((f) => (
-                                        <div key={f.id} className="flex items-center gap-3 px-3 sm:px-4 py-3 hover:bg-gray-50">
+                                        <div key={f.id} className="flex items-center gap-3 px-3 sm:px-4 py-3 hover:bg-neutral-50">
                                             {selectable && (
                                                 <input
                                                     type="checkbox"
                                                     checked={selected.has(f.id)}
                                                     onChange={() => toggleFile(f.id)}
-                                                    className="w-4 h-4 rounded accent-accent cursor-pointer"
+                                                    className="w-4 h-4 rounded-none accent-accent cursor-pointer"
                                                 />
                                             )}
-                                            <span className="flex-1 min-w-0 truncate text-sm text-gray-700 pl-1" title={f.name}>{f.name}</span>
+                                            <span className="flex-1 min-w-0 truncate text-sm text-neutral-800 pl-1" title={f.name}>{f.name}</span>
                                             {(showDocsChrome || f.outside_cycle) && (
                                                 <div className="w-40 shrink-0 flex justify-center text-center">
                                                     {/* Files outside the validation cycle show WHO filed
@@ -1436,7 +1436,7 @@ export default function ClientSubmittedDocsCard({
                                                     href={route('documents.view', f.id)}
                                                     target="_blank"
                                                     rel="noreferrer"
-                                                    className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 shrink-0"
+                                                    className="inline-flex items-center gap-1.5 rounded-full border border-neutral-100 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 shrink-0"
                                                 >
                                                     <FaEye className="text-accent-ink" /> Visualizar
                                                 </a>
@@ -2101,7 +2101,7 @@ export function OtherDocumentsCard({
             ? {
                 // After approval the client's page is locked to the banner —
                 // he does not see this upload.
-                tone: 'border-gray-200 bg-gray-50 text-gray-600',
+                tone: 'border-neutral-100 bg-neutral-50 text-neutral-700',
                 node: (
                     <><strong>A página do cliente já está fechada</strong> — ele não volta a ver o
                     Cartão de Cidadão. Fica guardado cifrado, e carregar de novo substitui o lado
@@ -2120,7 +2120,7 @@ export function OtherDocumentsCard({
                 ),
             })
         : {
-            tone: 'border-gray-200 bg-gray-50 text-gray-600',
+            tone: 'border-neutral-100 bg-neutral-50 text-neutral-700',
             node: (
                 <><strong>Documento de identificação.</strong> Fica guardado cifrado e <strong>não</strong>
                 {' '}aparece na página do cliente — só o Cartão de Cidadão aparece lá. Carregar de novo
@@ -2211,7 +2211,7 @@ export function OtherDocumentsCard({
     };
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             <div className="flex items-center justify-between">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">Outros Documentos</h3>
                 <button type="button" onClick={() => setCollapsed((v) => !v)} className="p-1">
@@ -2221,7 +2221,7 @@ export function OtherDocumentsCard({
 
             {open && (
                 <>
-                    <p className="text-sm text-gray-500 mt-1 mb-4">
+                    <p className="text-sm text-neutral-600 mt-1 mb-4">
                         {canUpload
                             ? 'Recebeste um documento exterior ao formulário? Adiciona-o aqui:'
                             : 'Documentos carregados pela equipa neste processo.'}
@@ -2240,17 +2240,17 @@ export function OtherDocumentsCard({
                                 type="button"
                                 onClick={() => setCatOpen((v) => !v)}
                                 aria-expanded={catOpen}
-                                className="w-full text-left rounded-xl border-2 border-accent/40 px-4 py-3 flex items-center justify-between gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                                className="w-full text-left rounded-full border-2 border-accent/40 px-4 py-3 flex items-center justify-between gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                             >
                                 <span className="min-w-0">
-                                    <span className="block text-sm font-semibold text-gray-700">Categoria <span className="font-normal text-neutral-600">(opcional)</span></span>
-                                    <span className="block text-xs text-gray-500 truncate">{categoryTitle || 'Sem categoria — documento interno'}</span>
+                                    <span className="block text-sm font-semibold text-neutral-800">Categoria <span className="font-normal text-neutral-600">(opcional)</span></span>
+                                    <span className="block text-xs text-neutral-600 truncate">{categoryTitle || 'Sem categoria — documento interno'}</span>
                                 </span>
                                 <FaChevronDown className={`text-accent-ink shrink-0 transition-transform ${catOpen ? '' : '-rotate-90'}`} />
                             </button>
                             {catOpen && (
-                                <div className="mt-2 rounded-xl border border-gray-200 max-h-32 overflow-y-auto divide-y divide-gray-50">
-                                    <label className="flex items-center gap-2 px-3 py-2 text-sm text-gray-600 cursor-pointer hover:bg-gray-50">
+                                <div className="mt-2 rounded-2xl border border-neutral-100 max-h-32 overflow-y-auto divide-y divide-neutral-50">
+                                    <label className="flex items-center gap-2 px-3 py-2 text-sm text-neutral-700 cursor-pointer hover:bg-neutral-50">
                                         <input
                                             type="radio"
                                             name="other-doc-category"
@@ -2264,7 +2264,7 @@ export function OtherDocumentsCard({
                                         <p className="px-3 py-2 text-xs text-neutral-600 italic">Sem categorias disponíveis.</p>
                                     )}
                                     {categoryOptions.map((c) => (
-                                        <label key={c.id} className="flex items-center gap-2 px-3 py-2 text-sm text-gray-600 cursor-pointer hover:bg-gray-50">
+                                        <label key={c.id} className="flex items-center gap-2 px-3 py-2 text-sm text-neutral-700 cursor-pointer hover:bg-neutral-50">
                                             <input
                                                 type="radio"
                                                 name="other-doc-category"
@@ -2287,11 +2287,11 @@ export function OtherDocumentsCard({
                                 type="button"
                                 onClick={() => setHolderOpen((v) => !v)}
                                 aria-expanded={holderOpen}
-                                className="w-full text-left rounded-xl border-2 border-accent/40 px-4 py-3 flex items-center justify-between gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                                className="w-full text-left rounded-full border-2 border-accent/40 px-4 py-3 flex items-center justify-between gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                             >
                                 <span className="min-w-0">
-                                    <span className="block text-sm font-semibold text-gray-700">Titular do documento</span>
-                                    <span className="block text-xs text-gray-500 truncate">
+                                    <span className="block text-sm font-semibold text-neutral-800">Titular do documento</span>
+                                    <span className="block text-xs text-neutral-600 truncate">
                                         {categoryIsShared
                                             ? 'Não se aplica — documento comum ao processo'
                                             : (holderOptions.find((h) => h.id === holderId)?.label || 'Sem titulares')}
@@ -2300,12 +2300,12 @@ export function OtherDocumentsCard({
                                 <FaChevronDown className={`text-accent-ink shrink-0 transition-transform ${holderOpen ? '' : '-rotate-90'}`} />
                             </button>
                             {holderOpen && (
-                                <div className={`mt-2 rounded-xl border border-gray-200 divide-y divide-gray-50 ${categoryIsShared ? 'opacity-50 pointer-events-none' : ''}`}>
+                                <div className={`mt-2 rounded-2xl border border-neutral-100 divide-y divide-neutral-50 ${categoryIsShared ? 'opacity-50 pointer-events-none' : ''}`}>
                                     {holderOptions.length === 0 && (
                                         <p className="px-3 py-2 text-xs text-neutral-600 italic">Sem titulares.</p>
                                     )}
                                     {holderOptions.map((h) => (
-                                        <label key={h.id} className="flex items-center gap-2 px-3 py-2 text-sm text-gray-600 cursor-pointer hover:bg-gray-50">
+                                        <label key={h.id} className="flex items-center gap-2 px-3 py-2 text-sm text-neutral-700 cursor-pointer hover:bg-neutral-50">
                                             <input
                                                 type="radio"
                                                 name="other-doc-holder"
@@ -2325,7 +2325,7 @@ export function OtherDocumentsCard({
                     {/* Onde o ficheiro vai parar. É a diferença que importa e não
                         estava dita em lado nenhum antes de o upload arrancar. */}
                     {canUpload && (
-                    <div className={`mt-4 rounded-xl border p-3 text-sm leading-snug ${!categoryId ? 'border-gray-200 bg-gray-50 text-gray-600' : (isIdentity ? identityVisibility.tone : 'border-amber-300 bg-amber-50 text-amber-900')}`}>
+                    <div className={`mt-4 rounded-2xl border p-3 text-sm leading-snug ${!categoryId ? 'border-neutral-100 bg-neutral-50 text-neutral-700' : (isIdentity ? identityVisibility.tone : 'border-amber-300 bg-amber-50 text-amber-900')}`}>
                         {!categoryId && (
                             <><strong>Documento interno.</strong> Sem categoria, o ficheiro fica só nesta página — o cliente não o vê nem é notificado.</>
                         )}
@@ -2353,7 +2353,7 @@ export function OtherDocumentsCard({
                             onDragLeave={() => setDragOver(false)}
                             onDrop={(e) => { e.preventDefault(); setDragOver(false); startUpload(e.dataTransfer.files); }}
                             {...pressable(() => !uploading && inputRef.current?.click(), "Escolher ficheiros para carregar")}
-                            className={`mt-4 rounded-2xl border-2 border-dashed px-4 py-10 text-center cursor-pointer transition-colors ${PRESSABLE_FOCUS} ${dragOver ? 'border-accent bg-accent/5' : 'border-gray-300 hover:border-accent/60'}`}
+                            className={`mt-4 rounded-2xl border-2 border-dashed px-4 py-10 text-center cursor-pointer transition-colors ${PRESSABLE_FOCUS} ${dragOver ? 'border-accent bg-accent/5' : 'border-neutral-200 hover:border-accent/60'}`}
                         >
                             <input
                                 ref={inputRef}
@@ -2366,13 +2366,13 @@ export function OtherDocumentsCard({
                             {uploading ? (
                                 <FaSpinner className="animate-spin mx-auto text-2xl text-accent-ink" />
                             ) : (
-                                <FaPlus className="mx-auto text-2xl text-gray-700" />
+                                <FaPlus className="mx-auto text-2xl text-neutral-800" />
                             )}
-                            <p className="mt-2 text-sm font-bold text-gray-700">Arrasta para aqui o teu documento</p>
+                            <p className="mt-2 text-sm font-bold text-neutral-800">Arrasta para aqui o teu documento</p>
                             <p className="text-xs text-neutral-600">Ou clica para fazer upload</p>
                         </div>
                     ) : (
-                        <div className="mt-4 rounded-2xl border-2 border-dashed border-gray-200 bg-gray-50 px-4 py-10 text-center cursor-not-allowed">
+                        <div className="mt-4 rounded-2xl border-2 border-dashed border-neutral-100 bg-neutral-50 px-4 py-10 text-center cursor-not-allowed">
                             <FaPlus className="mx-auto text-2xl text-neutral-600" />
                             <p className="mt-2 text-sm font-bold text-neutral-600">{uploadDisabledNotice({ rgpdWithdrawn, rgpdRejectionKind }).title}</p>
                             <p className="text-xs text-neutral-600">{uploadDisabledNotice({ rgpdWithdrawn, rgpdRejectionKind }).detail}</p>
@@ -2384,7 +2384,7 @@ export function OtherDocumentsCard({
                     {canView && existingDocuments.length > 0 && (
                         <div className="mt-5">
                             <p className="text-xs font-bold text-neutral-600 uppercase tracking-wide mb-2">Documentos carregados</p>
-                            <div className="rounded-xl border border-gray-100 divide-y divide-gray-100">
+                            <div className="rounded-2xl border border-neutral-50 divide-y divide-neutral-50">
                                 {existingDocuments.map((d) => {
                                     // A slot upload is named after its own category (see
                                     // fieldLabel() on the controller), sometimes with a
@@ -2394,18 +2394,18 @@ export function OtherDocumentsCard({
                                         && (d.name || '').replace(/\s*\(\d+\)\s*$/, '') === d.categoryLabel;
                                     const meta = [categoryIsName ? null : d.categoryLabel, d.holderLabel].filter(Boolean).join(' · ');
                                     return (
-                                    <div key={d.id} className="flex items-center gap-3 px-3 sm:px-4 py-2.5 hover:bg-gray-50">
+                                    <div key={d.id} className="flex items-center gap-3 px-3 sm:px-4 py-2.5 hover:bg-neutral-50">
                                         {/* Name on top, then who it belongs to and, for a
                                             slot upload, the category it was filed under. */}
                                         <div className="flex-1 min-w-0">
-                                            <p className="truncate text-sm text-gray-700" title={d.name}>{d.name}</p>
+                                            <p className="truncate text-sm text-neutral-800" title={d.name}>{d.name}</p>
                                             {meta && <p className="truncate text-xs text-neutral-600" title={meta}>{meta}</p>}
                                         </div>
                                         <a
                                             href={route('documents.view', d.id)}
                                             target="_blank"
                                             rel="noreferrer"
-                                            className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 shrink-0"
+                                            className="inline-flex items-center gap-1.5 rounded-full border border-neutral-100 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 shrink-0"
                                         >
                                             <FaEye className="text-accent-ink" /> Visualizar
                                         </a>

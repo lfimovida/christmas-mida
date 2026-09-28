@@ -69,7 +69,7 @@ export default function ActiveListFilters({ filters = {} }) {
 
     return (
         <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-gray-500">A mostrar apenas</span>
+            <span className="text-xs text-neutral-600">A mostrar apenas</span>
 
             {chips.map((chip) => (
                 <button
@@ -87,7 +87,7 @@ export default function ActiveListFilters({ filters = {} }) {
 
             {/* Naming directors invites the reader to assume their teams came
                 along. They did not. */}
-            {team?.note && <span className="text-xs text-gray-500">{team.note}</span>}
+            {team?.note && <span className="text-xs text-neutral-600">{team.note}</span>}
         </div>
     );
 }

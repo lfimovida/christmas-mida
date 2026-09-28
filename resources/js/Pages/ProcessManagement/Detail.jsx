@@ -280,7 +280,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
     // empurrar para uma terceira folha — e aí a folha 3 dizia «Página 2 de 2».
     // A etiqueta da secção continua verdadeira em qualquer paginação.
     const ProofFooter = ({ section }) => (
-        <div className="rgpd-proof-footer hidden bg-primary text-white text-center px-8 py-3 rounded-b-xl">
+        <div className="rgpd-proof-footer hidden bg-primary text-white text-center px-8 py-3 rounded-b-2xl">
             <p className="text-xs">
                 Este registo serve como prova do consentimento dado pelo cliente ao abrigo do RGPD
             </p>
@@ -446,8 +446,8 @@ function RgpdConsentProofModal({ consent, onClose }) {
                     <h4 className="mt-5 text-base font-bold">
                         2. Identificação do Titular dos Dados Consentidos:
                     </h4>
-                    <div className="mt-3 rounded-xl border border-neutral-100 shadow-sm overflow-hidden">
-                        <div className="inline-block rounded-t-xl bg-accent px-5 py-2 text-accent-foreground font-bold text-sm">
+                    <div className="mt-3 rounded-2xl border border-neutral-100 shadow-sm overflow-hidden">
+                        <div className="inline-block rounded-t-2xl bg-accent px-5 py-2 text-accent-foreground font-bold text-sm">
                             {holderTab}
                         </div>
                         <dl>
@@ -460,7 +460,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
 
                     {/* 3. Histórico de Consentimento Granular */}
                     <h4 className="mt-6 text-base font-bold">3. Histórico de Consentimento Granular</h4>
-                    <div className="mt-3 overflow-hidden rounded-xl border border-neutral-100">
+                    <div className="mt-3 overflow-hidden rounded-2xl border border-neutral-100">
                         <div className="flex bg-accent text-accent-foreground text-sm font-bold">
                             <div className="w-1/2 px-4 py-3">Finalidade do Tratamento</div>
                             <div className="w-1/4 px-4 py-3">Estado do Consentimento</div>
@@ -581,8 +581,8 @@ function RgpdConsentProofModal({ consent, onClose }) {
                     {Array.isArray(proof.documents) && proof.documents.length > 0 && (
                         <>
                             <h4 className="text-base font-bold">5. Inventário de Documentos Abrangidos</h4>
-                            <div className="mt-3 rounded-xl border border-neutral-100 shadow-sm overflow-hidden">
-                                <div className="inline-block rounded-t-xl bg-accent px-5 py-2 text-accent-foreground font-bold text-sm">
+                            <div className="mt-3 rounded-2xl border border-neutral-100 shadow-sm overflow-hidden">
+                                <div className="inline-block rounded-t-2xl bg-accent px-5 py-2 text-accent-foreground font-bold text-sm">
                                     Documentos Abrangidos
                                 </div>
                                 <ul>
@@ -659,7 +659,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
 
                 {/* Rodapé — screen only (each printed page carries its own pinned
                     footer via <ProofFooter> above). */}
-                <div className="bg-primary text-white text-center text-xs px-8 py-4 rounded-b-xl print:hidden">
+                <div className="bg-primary text-white text-center text-xs px-8 py-4 rounded-b-2xl print:hidden">
                     <p>Este registo serve como prova do consentimento dado pelo cliente ao abrigo do RGPD</p>
                 </div>
             </div>
@@ -670,7 +670,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
 // Contact Card Component
 function ContactCard({ title, name, phone, email, emissionDate }) {
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
             <h3 className="text-base font-bold text-neutral-900 mb-4">{title}</h3>
             <div className="flex items-start gap-3">
                 <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
@@ -694,7 +694,7 @@ function ContactCard({ title, name, phone, email, emissionDate }) {
 // Website Submission Card Component
 function WebsiteSubmissionCard() {
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
             <h3 className="text-base font-bold text-neutral-900 mb-4">Origem do pedido</h3>
             <div className="flex items-start gap-3">
                 <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
@@ -714,7 +714,7 @@ function WebsiteSubmissionCard() {
 function ResponsibleCard({ responsible, isAlsoSubmitter = false, emissionDate }) {
     if (!responsible) return null;
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
             <h3 className="text-base font-bold text-neutral-900 mb-4">
                 {isAlsoSubmitter ? 'Responsável / Submetido por' : 'Responsável pelo Processo'}
             </h3>
@@ -806,7 +806,7 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
     };
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
             <Modal
                 show={!!offerResponsible}
                 onClose={() => setOfferResponsible(null)}
@@ -1066,7 +1066,7 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
     const newInvalid = isNew && (!newPartner.name.trim() || !newPartner.email.trim());
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
             <div className="flex items-center justify-between gap-2 mb-4">
                 <h3 className="text-base font-bold text-neutral-900">Parceiro de Negócio</h3>
                 {canAssign && !isEditing && (
@@ -1212,7 +1212,7 @@ function PendingSideCard({ pendingSide, isManual = false, canEdit = false, onSel
     const otherSides = allSides.filter(s => s.id !== pendingSide);
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full h-full flex flex-col">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm w-full h-full flex flex-col">
             <div className="flex items-start justify-between gap-2 mb-2">
                 <h2 className="text-xl font-bold text-neutral-900">
                     De que lado estão as pendências?
@@ -1357,7 +1357,7 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
     };
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full h-full flex flex-col">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm w-full h-full flex flex-col">
             <h2 className="text-xl font-bold text-neutral-900 mb-6">
                 Em que etapa se encontra o processo?
             </h2>
@@ -1401,7 +1401,7 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
                                     disabled={!canSelectThisStage}
                                     className="sr-only"
                                 />
-                                <div className={`w-5 h-5 border-2 rounded ${
+                                <div className={`w-5 h-5 border-2 rounded-lg ${
                                     isCurrent
                                         ? 'bg-primary border-primary'
                                         : 'border-neutral-300'
@@ -1546,7 +1546,7 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
                                 // to view/download something the server can't serve.
                                 <div
                                     key={f.id}
-                                    className="flex items-center justify-between gap-2 bg-neutral-100 border border-neutral-200 rounded px-2 py-1 text-neutral-600"
+                                    className="flex items-center justify-between gap-2 bg-neutral-100 border border-neutral-200 rounded-lg px-2 py-1 text-neutral-600"
                                     title="Documento removido após retirada de consentimento RGPD"
                                 >
                                     <span className="flex items-center gap-1.5 min-w-0 text-xs italic">
@@ -1555,7 +1555,7 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
                                     </span>
                                 </div>
                             ) : (
-                                <div key={f.id} className="flex items-center justify-between gap-2 bg-green-50 border border-green-200 rounded px-2 py-1">
+                                <div key={f.id} className="flex items-center justify-between gap-2 bg-green-50 border border-green-200 rounded-lg px-2 py-1">
                                     <a
                                         href={route('documents.view', f.id)}
                                         target="_blank"
@@ -1856,7 +1856,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
     };
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             {/* Header: Title, Edit Button and collapse chevron */}
             <div className="flex justify-between items-center mb-6">
                 <h2 className="text-xl font-bold text-neutral-900">
@@ -2049,7 +2049,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                                 setWhatsappOptInValue(e.target.checked);
                             }}
                             disabled={!isEditing}
-                            className="h-4 w-4 rounded border-neutral-300 text-neutral-800 focus:ring-primary disabled:opacity-60"
+                            className="h-4 w-4 rounded-none border-neutral-300 text-neutral-800 focus:ring-primary disabled:opacity-60"
                         />
                         <span>O cliente autorizou o contacto via WhatsApp (RGPD)</span>
                     </label>
@@ -2064,7 +2064,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                         este aviso é indistinguível de um titular contactável, e
                         o WhatsApp limita-se a não sair. */}
                     {whatsappOptIn && !whatsappPhoneUsable && (
-                        <p className="mt-1 ml-6 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-800">
+                        <p className="mt-1 ml-6 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-800">
                             Autorizou o contacto por WhatsApp, mas o número não é utilizável pelo canal.
                             Corrige o contacto acima para o WhatsApp poder sair.
                         </p>
@@ -2442,7 +2442,7 @@ function AddSecondHolderCard({ proposalId, currentStage, firstHolderName }) {
     );
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             <div className="flex justify-between items-center gap-4">
                 <h2 className="text-xl font-bold text-neutral-900">
                     Adicionar 2.º Titular
@@ -2748,7 +2748,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     };
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             {/* Header */}
             <div className="flex items-center justify-between mb-6">
                 <h2 className="text-xl font-bold text-neutral-900">Notas sobre o processo</h2>
@@ -2811,23 +2811,23 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
 
                             {/* Atribuição */}
                             <div>
-                                <button type="button" onClick={() => setAssignOpen((v) => !v)} className="w-full flex items-center justify-between bg-neutral-100 rounded-xl px-4 py-3 text-sm text-neutral-700">
+                                <button type="button" onClick={() => setAssignOpen((v) => !v)} className="w-full flex items-center justify-between bg-neutral-100 rounded-full px-4 py-3 text-sm text-neutral-700">
                                     <span>A quem queres atribuir esta nota?</span>
                                     <FaChevronDown className={`text-accent-ink transition-transform ${assignOpen ? "rotate-180" : ""}`} />
                                 </button>
                                 {assignOpen && (
-                                    <div className="bg-neutral-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
+                                    <div className="bg-neutral-100 rounded-2xl px-4 py-3 mt-2 space-y-2.5">
                                         {/* #159: o slot "consultor" é o interlocutor interno
                                             e o rótulo depende de quem escreve — Gestora de
                                             Crédito (autor Consultor) ou Consultor (autor GC/CEO). */}
                                         <label className="flex items-center gap-2 text-sm text-neutral-700 cursor-pointer">
-                                            <input type="checkbox" checked={assign.consultor} onChange={(e) => setAssign((a) => ({ ...a, consultor: e.target.checked }))} className="w-5 h-5 rounded-md border-neutral-300 text-accent-ink focus:ring-accent" /> {counterpartLabel}
+                                            <input type="checkbox" checked={assign.consultor} onChange={(e) => setAssign((a) => ({ ...a, consultor: e.target.checked }))} className="w-5 h-5 rounded-none border-neutral-300 text-accent-ink focus:ring-accent" /> {counterpartLabel}
                                         </label>
                                         <label className="flex items-center gap-2 text-sm text-neutral-700 cursor-pointer">
-                                            <input type="checkbox" checked={assign.cliente} onChange={(e) => setAssign((a) => ({ ...a, cliente: e.target.checked }))} className="w-5 h-5 rounded-md border-neutral-300 text-accent-ink focus:ring-accent" /> Cliente
+                                            <input type="checkbox" checked={assign.cliente} onChange={(e) => setAssign((a) => ({ ...a, cliente: e.target.checked }))} className="w-5 h-5 rounded-none border-neutral-300 text-accent-ink focus:ring-accent" /> Cliente
                                         </label>
                                         <label className={`flex items-center gap-2 text-sm ${hasPartner ? "text-neutral-700 cursor-pointer" : "text-neutral-600 cursor-not-allowed"}`} title={hasPartner ? undefined : "Associe um Parceiro de Negócio ao processo para o poder incluir."}>
-                                            <input type="checkbox" disabled={!hasPartner} checked={hasPartner && assign.parceiro} onChange={(e) => setAssign((a) => ({ ...a, parceiro: e.target.checked }))} className="w-5 h-5 rounded-md border-neutral-300 text-accent-ink focus:ring-accent disabled:opacity-50" /> Parceiro de Negócio
+                                            <input type="checkbox" disabled={!hasPartner} checked={hasPartner && assign.parceiro} onChange={(e) => setAssign((a) => ({ ...a, parceiro: e.target.checked }))} className="w-5 h-5 rounded-none border-neutral-300 text-accent-ink focus:ring-accent disabled:opacity-50" /> Parceiro de Negócio
                                         </label>
                                     </div>
                                 )}
@@ -2835,19 +2835,19 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
 
                             {/* Canais de entrega */}
                             <div>
-                                <button type="button" onClick={() => setChannelsOpen((v) => !v)} className="w-full flex items-center justify-between bg-neutral-100 rounded-xl px-4 py-3 text-sm text-neutral-700 text-left gap-2">
+                                <button type="button" onClick={() => setChannelsOpen((v) => !v)} className="w-full flex items-center justify-between bg-neutral-100 rounded-full px-4 py-3 text-sm text-neutral-700 text-left gap-2">
                                     <span>Por que via queres que seja entregue um alerta desta nota?</span>
                                     <FaChevronDown className={`text-accent-ink transition-transform flex-shrink-0 ${channelsOpen ? "rotate-180" : ""}`} />
                                 </button>
                                 {channelsOpen && (
-                                    <div className="bg-neutral-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
+                                    <div className="bg-neutral-100 rounded-2xl px-4 py-3 mt-2 space-y-2.5">
                                         {[
                                             ["email", "Email", false, undefined],
                                             ["site", `Site (apenas ${counterpartLabel.toLowerCase()})`, siteDisabled, `O Site só se aplica ao interlocutor interno — inclui ${counterpartLabel} na atribuição para o ativar.`],
                                             ["whatsapp", "WhatsApp (só ao cliente)", whatsappDisabled, whatsappChannelHint],
                                         ].map(([k, lbl, disabled, why]) => (
                                             <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-neutral-600 cursor-not-allowed" : "text-neutral-700 cursor-pointer"}`} title={disabled ? why : undefined}>
-                                                <input type="checkbox" disabled={disabled} checked={disabled ? false : channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-md border-neutral-300 text-accent-ink focus:ring-accent disabled:opacity-50" /> {lbl}
+                                                <input type="checkbox" disabled={disabled} checked={disabled ? false : channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-none border-neutral-300 text-accent-ink focus:ring-accent disabled:opacity-50" /> {lbl}
                                             </label>
                                         ))}
                                         {canAttach && (
@@ -2886,7 +2886,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                                     ...c,
                                                     ...Object.fromEntries(availableChannels.map((k) => [k, e.target.checked])),
                                                 }))}
-                                                className="w-5 h-5 rounded-md border-neutral-300 text-accent-ink focus:ring-accent"
+                                                className="w-5 h-5 rounded-none border-neutral-300 text-accent-ink focus:ring-accent"
                                             /> Todos
                                         </label>
                                     </div>
@@ -4699,7 +4699,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                         <button
                             key={v.key}
                             onClick={() => setView(v.key)}
-                            className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                            className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
                                 view === v.key ? 'bg-primary text-white' : 'text-neutral-700 hover:text-neutral-900'
                             }`}
                         >
@@ -4865,7 +4865,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     {expense.key === 'seguroVida' && proposalId && (
                                         activeScenario.expenses.seguroVidaFonte?.[bankIndex] ? (
                                             <span
-                                                className="text-xs text-success bg-green-50 rounded px-1.5 py-0.5 text-center"
+                                                className="text-xs text-success bg-green-50 rounded-lg px-1.5 py-0.5 text-center"
                                                 title={`Valor ESTIMADO: prémio mensal do 1.º ano calculado pelo nosso simulador (Real Vida) com a data de nascimento dos titulares, o montante e o prazo desta coluna.${lifeQuoteCoverages ? ` Coberturas: ${lifeQuoteCoverages}.` : ''} A Real Vida recalcula o prémio todos os anos com a idade e o capital em dívida.`}
                                             >
                                                 estimado pelo nosso simulador
@@ -5164,7 +5164,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     Banco detetado na FINE: <strong>{fineReview.fineBankName || fineReview.suggestedBank}</strong> — pré-selecionado automaticamente. Corrija se não for o certo.
                                 </p>
                             ) : (
-                                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5 mt-1">
+                                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5 mt-1">
                                     {fineReview.fineBankName
                                         ? <>A FINE identifica o mutuante <strong>«{fineReview.fineBankName}»</strong>, que não corresponde com confiança a nenhuma coluna do mapa — confirme a escolha do banco.</>
                                         : <>Não foi possível identificar o banco desta FINE com confiança — escolha o banco manualmente.</>}
@@ -5174,7 +5174,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 mutuante da FINE — a troca é por vezes intencional. */}
                             {fineReview.bankName && fineReview.fineBankName
                                 && !simBankMatches(fineReview.fineBankName, fineReview.bankName) && (
-                                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5 mt-1">
+                                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5 mt-1">
                                     Esta FINE parece ser do <strong>«{fineReview.fineBankName}»</strong>, mas vai ser
                                     aplicada na coluna <strong>«{fineReview.bankName}»</strong>. Confirme que é o banco certo.
                                 </p>
@@ -5272,7 +5272,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 <div className="flex items-center gap-2 mb-2">
                                     <span className="text-xs sm:text-sm font-bold text-neutral-800">{group.extra && String(fineReview.scenarioName || '').trim() ? fineReview.scenarioName.trim() : group.label}</span>
                                     {group.isNew && (
-                                        <span className="text-xs font-bold text-neutral-800 bg-primary/10 rounded px-1.5 py-0.5">
+                                        <span className="text-xs font-bold text-neutral-800 bg-primary/10 rounded-lg px-1.5 py-0.5">
                                             novo cenário
                                         </span>
                                     )}
@@ -5295,11 +5295,11 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                         <div className="flex items-center gap-2 flex-wrap">
                                             <span className="text-xs sm:text-sm font-semibold text-neutral-800">{f.label}</span>
                                             {f.low ? (
-                                                <span className="text-xs font-bold text-amber-700 bg-amber-200 rounded px-1.5 py-0.5">
+                                                <span className="text-xs font-bold text-amber-700 bg-amber-200 rounded-lg px-1.5 py-0.5">
                                                     Rever{f.confidence != null ? ` · ${Math.round(f.confidence * 100)}%` : ''}
                                                 </span>
                                             ) : (
-                                                <span className="text-xs font-bold text-success bg-green-100 rounded px-1.5 py-0.5">
+                                                <span className="text-xs font-bold text-success bg-green-100 rounded-lg px-1.5 py-0.5">
                                                     {f.confidence != null ? `${Math.round(f.confidence * 100)}%` : 'OK'}
                                                 </span>
                                             )}
@@ -5521,7 +5521,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
     };
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below relative">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm relative">
             <div className="flex justify-between items-center mb-6">
                 <h2 className="text-xl font-bold text-neutral-900">Detalhes</h2>
                 <div className="flex items-center gap-2">
@@ -5566,7 +5566,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                         <p className="mt-2 text-xs text-gray-600">{typeLockedReason}</p>
                     )}
                     {isEditing && isLegacyDocsNoResend && (
-                        <p className="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+                        <p className="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                             ⚠️ Processo anterior ao pedido de documentos online. Ao alterar o tipo, o pedido
                             de documentos <strong>não é reenviado automaticamente</strong> — contacte o cliente
                             para atualizar a documentação.
@@ -5791,7 +5791,7 @@ function EmailLogCard({ logs = [] }) {
     const visibleLogs = expanded ? logs : logs.slice(0, 5);
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             <div className="flex items-center justify-between mb-4">
                 <h2 className="text-xl font-bold text-neutral-900">Emails enviados</h2>
                 <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
@@ -5967,7 +5967,7 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCatego
     }, []);
 
     return (
-        <div id="conversa-whatsapp" className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div id="conversa-whatsapp" className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             <h2 className="text-xl font-bold text-neutral-900 mb-4">
                 Conversa WhatsApp
             </h2>
@@ -6024,7 +6024,7 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCatego
                                 : (log.type_key === 'manual_reply' ? 'Resposta manual' : log.type_name);
                             return (
                                 <div key={log.id} className={`flex ${isInbound ? 'justify-start' : 'justify-end'}`}>
-                                    <div className={`max-w-[85%] sm:max-w-[70%] rounded-xl px-3 py-2 ${isInbound ? 'bg-neutral-100' : 'bg-emerald-50'}`}>
+                                    <div className={`max-w-[85%] sm:max-w-[70%] rounded-2xl px-3 py-2 ${isInbound ? 'bg-neutral-100' : 'bg-emerald-50'}`}>
                                         <p className="text-xs font-bold text-neutral-600 mb-0.5">
                                             {heading}
                                             {!isInbound && who && <span className="font-normal"> (para {who})</span>}
@@ -6143,7 +6143,7 @@ function DevReminderDebugCard({ proposalId }) {
                         type="checkbox"
                         checked={reset}
                         onChange={(e) => setReset(e.target.checked)}
-                        className="rounded border-amber-300"
+                        className="rounded-none border-amber-300"
                     />
                     Limpar registo de lembretes desta janela (permite repetir dias)
                 </label>
@@ -6692,7 +6692,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                 <div className="flex flex-wrap gap-4">
                     {fines.map((f) => (
                         <div key={f.id} className="relative w-28 group">
-                            <a href={f.url} target="_blank" rel="noreferrer" className="block bg-white border border-neutral-200 rounded-xl p-3 hover:shadow-md transition-shadow">
+                            <a href={f.url} target="_blank" rel="noreferrer" className="block bg-white border border-neutral-200 rounded-2xl p-3 hover:shadow-lg transition-shadow">
                                 <div className="flex items-center justify-center h-14 mb-2">
                                     <FaFile className="text-accent-ink w-9 h-9" />
                                 </div>
@@ -6740,7 +6740,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             onClick={() => (onAnalyzeFine ? onAnalyzeFine() : fileRef.current?.click())}
                             disabled={uploading || fineAnalyzing}
                             title={onAnalyzeFine ? 'Carregar uma FINE: os valores são extraídos e o banco é sugerido automaticamente' : undefined}
-                            className="w-28 border-2 border-dashed border-accent/60 rounded-xl p-3 hover:bg-accent/5 transition-colors disabled:opacity-50"
+                            className="w-28 border-2 border-dashed border-accent/60 rounded-full p-3 hover:bg-accent/5 transition-colors disabled:opacity-50"
                         >
                             <div className="flex items-center justify-center h-14 mb-2 text-accent-ink">
                                 {(uploading || fineAnalyzing) ? <FaSpinner className="animate-spin w-8 h-8" /> : <FaPlus className="w-8 h-8" />}
@@ -6769,7 +6769,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                 type="button"
                                 onClick={onRetryFine}
                                 disabled={fineAnalyzing}
-                                className="shrink-0 rounded-md border border-red-300 bg-white px-2 py-1 font-semibold text-danger hover:bg-red-100 disabled:opacity-50"
+                                className="shrink-0 rounded-full border border-red-300 bg-white px-2 py-1 font-semibold text-danger hover:bg-red-100 disabled:opacity-50"
                             >
                                 {fineAnalyzing ? 'A analisar…' : 'Tentar de novo'}
                             </button>
@@ -6786,7 +6786,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                     escolha do cliente. Em vez de falhar em silêncio, avisa e deixa
                     associar aqui mesmo. */}
                 {finesWithoutBank.length > 0 && (
-                    <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+                    <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3">
                         <p className="text-sm text-amber-800 font-semibold mb-2">
                             {finesWithoutBank.length === 1
                                 ? '1 FINE sem banco associado — não aparece ao cliente.'
@@ -6825,7 +6825,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
 
                     {/* Escolha do banco pelo cliente (página pública — LF-100065). */}
                     {bankChoice?.selected_bank_name ? (
-                        <div className="mt-3 flex flex-wrap items-center gap-2 bg-green-50 border border-green-200 rounded-xl px-4 py-3">
+                        <div className="mt-3 flex flex-wrap items-center gap-2 bg-green-50 border border-green-200 rounded-2xl px-4 py-3">
                             <span className="w-2.5 h-2.5 rounded-full bg-green-500 shrink-0" />
                             <p className="text-sm text-success flex-1 min-w-0">
                                 Cliente escolheu <strong>{bankChoice.selected_bank_name}</strong>
@@ -6837,7 +6837,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             </button>
                         </div>
                     ) : bankChoice?.sent_at ? (
-                        <div className="mt-3 flex flex-wrap items-center gap-2 bg-neutral-50 border border-neutral-200 rounded-xl px-4 py-3">
+                        <div className="mt-3 flex flex-wrap items-center gap-2 bg-neutral-50 border border-neutral-200 rounded-2xl px-4 py-3">
                             <p className="text-sm text-neutral-700 flex-1 min-w-0">
                                 Aguarda a escolha do banco pelo cliente (link enviado em {bankChoice.sent_at}).
                             </p>
@@ -6991,7 +6991,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                 {aiDraft && (
                                     <>
                                         {aiDraftIsPrevious && (
-                                            <p data-testid="ai-draft-previous" className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 mb-2">
+                                            <p data-testid="ai-draft-previous" className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 mb-2">
                                                 Rascunho anterior — a nova geração falhou, este não é um rascunho novo.
                                             </p>
                                         )}
@@ -8555,7 +8555,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 </button>
                                 <button
                                     onClick={() => setIsMobileMenuOpen(true)}
-                                    className="bg-white rounded-lg p-3 shadow-below hover:shadow-lg transition-shadow flex-shrink-0"
+                                    className="bg-white rounded-lg p-3 shadow-sm hover:shadow-lg transition-shadow flex-shrink-0"
                                     aria-label="Abrir menu"
                                 >
                                     <FaBars className="w-6 h-6 text-accent-ink" />
@@ -9082,9 +9082,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     (independente da janela "Outros Documentos"). */}
                                 {showImportantDocs && (
                                     <section className="mb-6 sm:mb-8">
-                                        <div className="rounded-xl border border-neutral-200 bg-white p-5">
+                                        <div className="rounded-2xl border border-neutral-200 bg-white p-5">
                                             <h2 className="text-xl font-bold text-neutral-900 mb-3">Documento Importante</h2>
-                                            <div className="rounded-xl border border-neutral-100 divide-y divide-neutral-100">
+                                            <div className="rounded-2xl border border-neutral-100 divide-y divide-neutral-100">
                                                 {importantDocuments.map((d) => (
                                                     <div key={d.id} className="flex items-center gap-3 px-3 sm:px-4 py-2.5 hover:bg-neutral-50">
                                                         <div className="flex-1 min-w-0">
@@ -9181,7 +9181,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     ProcessManagementController. */}
                                 {showSimulationMap && (
                                 <section className="mb-6 sm:mb-8">
-                                    <div className="bg-white rounded-2xl shadow-below overflow-hidden">
+                                    <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
                                         {/* key={proposal?.id}: navegar entre processos remonta o
                                             cartão do zero — nenhum estado do mapa (cenários, refs
                                             de auto-save, revisão de FINE) sobrevive a uma troca de

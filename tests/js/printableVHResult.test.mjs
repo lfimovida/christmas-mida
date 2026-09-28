@@ -155,7 +155,7 @@ test('o que o ecrã não mostrava continua a não mostrar: só vai para o papel'
     assert.match(html, /<div class="hidden print:block">\s*<br\/>\s*<p><b>Projeção<\/b><\/p>/, 'linha Projeção só na impressão');
     assert.match(html, /<section class="hidden print:block[^"]*">\s*<p>Simulação emitida em/, 'aviso legal só na impressão');
     // O cartão da esquerda que fica no ecrã continua a ser o de sempre (2 cartões).
-    const screenCards = (html.match(/<div class="p-4 md:p-8[^"]*bg-white rounded-3xl[^"]*"/g) || []).length;
+    const screenCards = (html.match(/<div class="p-4 md:p-8[^"]*bg-white rounded-2xl[^"]*"/g) || []).length;
     assert.equal(screenCards, 3, 'no ecrã: pessoas seguras + coberturas à esquerda, datas/prazo à direita');
 });
 

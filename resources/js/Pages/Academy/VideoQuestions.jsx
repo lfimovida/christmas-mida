@@ -37,7 +37,7 @@ function ReplyForm({ questionId }) {
                 rows={2}
                 maxLength={2000}
                 placeholder="Escreve a resposta…"
-                className="flex-1 rounded-xl border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                className="flex-1 rounded-2xl border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
             />
             <button
                 type="submit"
@@ -60,13 +60,13 @@ export default function VideoQuestions({ auth, questions = [] }) {
     const QuestionCard = ({ q }) => (
         <div className="bg-white rounded-2xl shadow-sm p-5">
             <div className="flex items-center justify-between gap-2 mb-1">
-                <p className="text-sm font-bold text-gray-800">{q.author}</p>
+                <p className="text-sm font-bold text-neutral-900">{q.author}</p>
                 <span className="text-xs text-neutral-600">{formatDate(q.created_at)}</span>
             </div>
-            <p className="text-xs text-gray-500 mb-2">
+            <p className="text-xs text-neutral-600 mb-2">
                 {q.module ? `${q.module} · ` : ''}Vídeo: <span className="font-semibold">{q.video || '-'}</span>
             </p>
-            <p className="text-sm text-gray-700 whitespace-pre-wrap">{q.body}</p>
+            <p className="text-sm text-neutral-800 whitespace-pre-wrap">{q.body}</p>
 
             {q.replies.length > 0 && (
                 <div className="mt-3 space-y-2 border-l-2 border-accent pl-3">
@@ -76,7 +76,7 @@ export default function VideoQuestions({ auth, questions = [] }) {
                                 <p className="text-xs font-bold text-primary">{r.author}</p>
                                 <span className="text-xs text-neutral-600">{formatDate(r.created_at)}</span>
                             </div>
-                            <p className="text-sm text-gray-700 whitespace-pre-wrap">{r.body}</p>
+                            <p className="text-sm text-neutral-800 whitespace-pre-wrap">{r.body}</p>
                         </div>
                     ))}
                 </div>
@@ -97,7 +97,7 @@ export default function VideoQuestions({ auth, questions = [] }) {
                     </h1>
 
                     {questions.length === 0 ? (
-                        <div className="bg-white rounded-2xl shadow-sm p-10 text-center text-gray-500">
+                        <div className="bg-white rounded-2xl shadow-sm p-10 text-center text-neutral-600">
                             Ainda não há perguntas de formandos nos vídeos da formação.
                         </div>
                     ) : (

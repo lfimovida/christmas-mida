@@ -85,12 +85,12 @@ const SimpleDropdown = ({
             {/* Dropdown Menu */}
             {isOpen && (
                 <div
-                    className={`absolute z-50 mt-2 rounded-md shadow-lg ${
+                    className={`absolute z-50 mt-2 rounded-lg shadow-lg ${
                         searchable ? "w-64" : "w-48"
                     } bg-white overflow-hidden`}
                 >
                     {searchable && (
-                        <div className="p-2 border-b border-gray-200 bg-white sticky top-0">
+                        <div className="p-2 border-b border-neutral-100 bg-white sticky top-0">
                             <div className="relative">
                                 <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-600" />
                                 <input
@@ -99,7 +99,7 @@ const SimpleDropdown = ({
                                     value={searchTerm}
                                     onChange={(e) => setSearchTerm(e.target.value)}
                                     placeholder={searchPlaceholder}
-                                    className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary"
+                                    className="w-full pl-9 pr-3 py-2 text-sm border border-neutral-200 rounded-full focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary"
                                 />
                             </div>
                         </div>
@@ -123,7 +123,7 @@ const SimpleDropdown = ({
                                             setSearchTerm("");
                                         }}
                                         className={
-                                            "block w-full px-4 py-2 text-start text-sm leading-5 transition duration-150 ease-in-out uppercase hover:bg-gray-100 focus:outline-none focus:bg-gray-100 " +
+                                            "block w-full px-4 py-2 text-start text-sm leading-5 transition duration-150 ease-in-out uppercase hover:bg-neutral-50 focus:outline-none focus:bg-neutral-50 " +
                                             (selectedOption == option.id
                                                 ? "text-primary"
                                                 : "text-black")
@@ -134,7 +134,7 @@ const SimpleDropdown = ({
                                 </div>
                             ))
                         ) : (
-                            <div className="px-4 py-3 text-sm text-gray-500 text-center">
+                            <div className="px-4 py-3 text-sm text-neutral-600 text-center">
                                 {emptyMessage}
                             </div>
                         )}

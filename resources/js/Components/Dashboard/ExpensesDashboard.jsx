@@ -59,7 +59,7 @@ export default function ExpensesDashboard({ resultados }) {
 
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20">
-            <section className="py-4 sm:py-6 md:py-8 px-4 sm:px-6 md:px-10 pt-6 sm:pt-8 md:pt-10 mb-4 sm:mb-6 bg-white rounded-3xl rounded-tr-none flex flex-col space-y-6 sm:space-y-8">
+            <section className="py-4 sm:py-6 md:py-8 px-4 sm:px-6 md:px-10 pt-6 sm:pt-8 md:pt-10 mb-4 sm:mb-6 bg-white rounded-2xl rounded-tr-none flex flex-col space-y-6 sm:space-y-8">
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
                     <span className="font-black text-lg sm:text-xl text-primary">
                         Total de Despesas e Entradas deste Mês
@@ -86,7 +86,7 @@ export default function ExpensesDashboard({ resultados }) {
                     {(expenseItems.length > 0 ? expenseItems : []).map((item, index) => {
                         return (
                             <div key={index + 1} className="pt-0 pl-0 p-2 sm:p-4">
-                                <div className="bg-white text-center shadow-md p-2 sm:p-3">
+                                <div className="bg-white text-center shadow-sm p-2 sm:p-3">
                                     <p className="flex justify-center">
                                         {item.icon}
                                     </p>
@@ -139,7 +139,7 @@ export default function ExpensesDashboard({ resultados }) {
                                         key={index + 1}
                                         className="pt-0 pl-0 p-2 sm:p-4 fill-white"
                                     >
-                                        <div className="bg-accent text-center text-accent-foreground shadow-md p-2 sm:p-3">
+                                        <div className="bg-accent text-center text-accent-foreground shadow-sm p-2 sm:p-3">
                                             <p className="flex justify-center">
                                                 {item.icon}
                                             </p>
