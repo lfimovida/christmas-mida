@@ -980,6 +980,9 @@ class RealEstateProcessController extends Controller
                     'enabled' => (bool) $process->auto_advance_enabled,
                     'stop_stage' => RealEstateStageAutoAdvance::STOP_STAGE,
                     'pending_reason' => RealEstateStageAutoAdvance::pendingReason($process),
+                    // LF-100385 — the «CPCV» confirmation says the process goes
+                    // straight on to «Processo em Análise de Crédito».
+                    'credit_handed_off' => $process->creditHandedOffInternally(),
                 ],
                 'notes' => $process->notes->map(fn ($n) => [
                     'id' => $n->id,

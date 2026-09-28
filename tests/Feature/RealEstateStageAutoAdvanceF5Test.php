@@ -265,6 +265,19 @@ class RealEstateStageAutoAdvanceF5Test extends TestCase
             ->assertInertia(fn ($page) => $page->where('process.offers.still_advertised', false));
     }
 
+    public function test_the_detail_knows_when_cpcv_will_carry_on_to_credit_analysis(): void
+    {
+        $offer = $this->acceptedOffer();
+        $prop = fn () => $this->actingAs($this->consultant)
+            ->get(route('real-estate.process.detail', ['id' => $this->process->id]));
+
+        $prop()->assertInertia(fn ($page) => $page->where('process.auto_advance.credit_handed_off', false));
+
+        $this->openCredit($offer)->assertSessionHasNoErrors();
+
+        $prop()->assertInertia(fn ($page) => $page->where('process.auto_advance.credit_handed_off', true));
+    }
+
     // ------------------------------------------------------------- helpers
 
     private function sendToOwner(array $offerIds)

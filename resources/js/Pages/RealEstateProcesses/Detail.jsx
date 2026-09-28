@@ -821,8 +821,13 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
         // published_by_this_process, not published: when another process of the
         // same house is the one advertising it, this change takes nothing off the site.
         if (exitWord && process.advertising?.published_by_this_process) {
+            // LF-100385 — with the credit already open with us, «CPCV» carries
+            // straight on; say so before the click, not only in the toast.
+            const carriesOn = selectedStage === "CPCV" && process.auto_advance?.enabled && process.auto_advance?.credit_handed_off
+                ? "\n\nComo o processo de crédito já está aberto connosco, segue logo para «Processo em Análise de Crédito»."
+                : "";
             const ok = window.confirm(
-                `Ao mudar para «${selectedStage}», o imóvel passa a ${exitWord} e SAI do site público — deixa de aparecer em /imobiliario e as fotografias deixam de estar acessíveis a quem não tem o processo.\n\nContinuar?`,
+                `Ao mudar para «${selectedStage}», o imóvel passa a ${exitWord} e SAI do site público — deixa de aparecer em /imobiliario e as fotografias deixam de estar acessíveis a quem não tem o processo.${carriesOn}\n\nContinuar?`,
             );
             if (!ok) return;
         }
