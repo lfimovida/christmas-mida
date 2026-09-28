@@ -77,6 +77,39 @@ class MidaVisualAssetsTest extends TestCase
         $this->assertNull(DB::table('mida_visual_active')->where('id', 1)->value('release_id'));
     }
 
+    public function test_3d_designer_manages_releases_through_the_dedicated_role_permission(): void
+    {
+        config()->set('services.mida.enabled', true);
+        config()->set('services.mida.avatar_roles', 'CEO,MarketingDirector,3D Designer');
+        $role = Role::findByName('3D Designer', 'web');
+        $this->assertSame(['manage mida visual assets'], $role->permissions->pluck('name')->all());
+
+        $designer = User::factory()->create();
+        $designer->assignRole($role);
+        $this->assertTrue($designer->getDirectPermissions()->isEmpty());
+        $this->assertTrue($designer->can('manage mida visual assets'));
+
+        $this->actingAs($designer)->get(route('admin.mida-assets.index'))->assertOk();
+        $first = $this->release($designer);
+        $this->actingAs($designer)->get(route('admin.mida-assets.preview', $first))->assertOk();
+        $this->actingAs($designer)->post(route('admin.mida-assets.activate', $first), ['expected_revision' => 0])->assertRedirect();
+        $asset = json_decode(DB::table('mida_visual_releases')->find($first)->bust, true);
+        $this->actingAs($designer)->get(route('mida.visual-assets.file', [
+            'release' => $first, 'slot' => 'bust', 'hash' => $asset['hash'],
+        ]))->assertOk();
+        $second = $this->release($designer, $first);
+        $this->actingAs($designer)->post(route('admin.mida-assets.activate', $second), ['expected_revision' => 1])->assertRedirect();
+        $this->actingAs($designer)->post(route('admin.mida-assets.activate', $first), ['expected_revision' => 2])->assertRedirect();
+
+        $this->assertSame($first, (int) DB::table('mida_visual_active')->where('id', 1)->value('release_id'));
+        $this->assertSame(2, DB::table('mida_visual_releases')->count());
+        $this->actingAs($designer)->get(route('admin.general-settings.index'))->assertForbidden();
+
+        $marketing = User::factory()->create();
+        $marketing->assignRole(Role::findOrCreate('MarketingDirector', 'web'));
+        $this->actingAs($marketing)->get(route('admin.mida-assets.index'))->assertForbidden();
+    }
+
     public function test_upload_validation_reuse_activation_and_rollback(): void
     {
         $manager = $this->manager();

@@ -21,11 +21,9 @@ use Illuminate\Http\Request;
  * a second control would only create states where the two disagree and nobody
  * can say from the screen who actually has her.
  *
- * A migração inicial trazia CEO + SuperAdmin apenas. Desde 11/09 (decisão
- * André, LF-100209) o default é CEO + SuperAdmin + MarketingDirector: a
- * Diretora de Marketing é uma das pessoas para quem a Mida foi feita. Continua
- * a ser um default estreito — nenhum outro cargo a vê sem alguém o escolher em
- * Definições Gerais.
+ * The default includes CEO, SuperAdmin, MarketingDirector and the 3D Designer
+ * responsible for MIDA's visual releases. An explicit business setting still
+ * takes precedence.
  *
  * MIDA_ENABLED still wins over everything: an environment without the agent
  * configured shows her to nobody, whatever the list says.
@@ -50,7 +48,7 @@ use Illuminate\Http\Request;
  *
  * ── Avatar and voice ────────────────────────────────────────────────────────
  * Two further role lists, this time from the ENVIRONMENT (MIDA_AVATAR_ROLES,
- * MIDA_VOICE_ROLES — set in Coolify, default CEO + MarketingDirector), decide
+ * MIDA_VOICE_ROLES — set in Coolify), decide
  * who, among the people who already see her, also gets the 3D avatar and the
  * voice (microphone + read-aloud). They are capabilities on top of visibility,
  * never a way in: a role listed here that is not on `mida_visible_roles`
@@ -60,8 +58,8 @@ use Illuminate\Http\Request;
  */
 class MidaAccess
 {
-    /** Quem a vê quando a definição ainda não foi gravada (11/09, LF-100209). */
-    public const DEFAULT_ROLES = ['CEO', 'SuperAdmin', 'MarketingDirector'];
+    /** Quem a vê quando a definição ainda não foi gravada. */
+    public const DEFAULT_ROLES = ['CEO', 'SuperAdmin', 'MarketingDirector', '3D Designer'];
 
     /** Quem pode abrir o escape hatch `?mode=god` — só quem administra. */
     public const GOD_MODE_ROLES = ['CEO', 'SuperAdmin'];
@@ -69,7 +67,10 @@ class MidaAccess
     /** Session key holding the god-mode escape hatch, once ?mode=god was seen. */
     public const GOD_SESSION_KEY = 'mida.god_mode';
 
-    /** Who gets the avatar and the voice when the env says nothing usable. */
+    /** Who gets the avatar when the env says nothing usable. */
+    public const DEFAULT_AVATAR_ROLES = ['CEO', 'MarketingDirector', '3D Designer'];
+
+    /** Who gets voice when the env says nothing usable. */
     public const DEFAULT_CAPABILITY_ROLES = ['CEO', 'MarketingDirector'];
 
     /** Env value meaning "nobody" — the only way to switch a capability off. */
@@ -167,7 +168,7 @@ class MidaAccess
      */
     public static function avatarRoles(): array
     {
-        return self::roleList(config('services.mida.avatar_roles'));
+        return self::roleList(config('services.mida.avatar_roles'), self::DEFAULT_AVATAR_ROLES);
     }
 
     /**
@@ -200,12 +201,12 @@ class MidaAccess
      *
      * @return string[]
      */
-    public static function roleList(mixed $value): array
+    public static function roleList(mixed $value, array $default = self::DEFAULT_CAPABILITY_ROLES): array
     {
         $roles = array_values(array_filter(array_map('trim', explode(',', (string) $value))));
 
         if ($roles === []) {
-            return self::DEFAULT_CAPABILITY_ROLES;
+            return $default;
         }
 
         if (count($roles) === 1 && strcasecmp($roles[0], self::NOBODY) === 0) {

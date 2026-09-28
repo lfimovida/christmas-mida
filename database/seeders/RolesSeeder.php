@@ -24,6 +24,7 @@ class RolesSeeder extends Seeder
                 'OperationsDirector' => 'Diretor(a) de Operações',
                 'AdministrativeCoordinator' => 'Coordenador(a) Administrativo(a)',
                 'MarketingDirector' => 'Diretor(a) de Marketing',
+                '3D Designer' => '3D Designer',
                 'CEO' => 'CEO',
                 'AcademyDirector' => 'Director(a) da Academia',
                 'Trainer' => 'Formador(a)',

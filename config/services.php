@@ -86,7 +86,7 @@ return [
         // definida como "", e o default do env() só vale para chave AUSENTE —
         // sem isto um deploy sem a variável deixava toda a gente sem avatar/voz.
         // Valor literal `none` = ninguém (a única forma de desligar de todo).
-        'avatar_roles' => env('MIDA_AVATAR_ROLES') ?: 'CEO,MarketingDirector',
+        'avatar_roles' => env('MIDA_AVATAR_ROLES') ?: 'CEO,MarketingDirector,3D Designer',
         'voice_roles' => env('MIDA_VOICE_ROLES') ?: 'CEO,MarketingDirector',
 
         // Azure Speech (wave 2): neural pt-PT voice + cloud recognition for the

@@ -36,6 +36,7 @@ class HomepagePerRoleTest extends TestCase
         'OperationsDirector' => 'Homepage/OperationsDirector',
         'AdministrativeCoordinator' => 'Homepage/AdministrativeCoordinator',
         'MarketingDirector' => 'Homepage/MarketingDirector',
+        '3D Designer' => 'Homepage/3DDesigner',
         'CEO' => 'Homepage/CEO',
         'AcademyDirector' => 'Homepage/AcademyDirector',
         'Trainer' => 'Homepage/Trainer',
@@ -107,6 +108,27 @@ class HomepagePerRoleTest extends TestCase
         $this->assertCount(count(self::EXPECTED_PAGE) - 1, $opened);
     }
 
+    public function test_3d_designer_homepage_exposes_only_its_visual_assets_permission(): void
+    {
+        config()->set('services.mida.visual_assets_enabled', true);
+        $designer = $this->userWithRole('3D Designer');
+
+        $this->actingAs($designer)->get(route('homepage'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Homepage/3DDesigner')
+                ->where('canManageMidaVisualAssets', true));
+
+        $this->assertSame('/admin/mida-assets', route('admin.mida-assets.index', [], false));
+        $this->actingAs($designer)->get(route('admin.mida-assets.index'))->assertOk();
+        $this->actingAs($designer)->get(route('admin.general-settings.index'))->assertForbidden();
+
+        $consultant = $this->userWithRole('Consultant');
+        $this->actingAs($consultant)->get(route('homepage'))
+            ->assertInertia(fn (Assert $page) => $page->where('canManageMidaVisualAssets', false));
+        $this->actingAs($consultant)->get(route('admin.mida-assets.index'))->assertForbidden();
+    }
+
     public function test_inactive_user_with_a_live_session_is_logged_out_with_the_login_message(): void
     {
         $user = $this->userWithRole('Inactive');
@@ -132,6 +154,7 @@ class HomepagePerRoleTest extends TestCase
         // Âncora: um papel com página recebe a sua.
         $this->assertSame('CEO', HomepageController::pageFor('CEO'));
         $this->assertSame('RealEstateManager', HomepageController::pageFor('RealEstateManager'));
+        $this->assertSame('3DDesigner', HomepageController::pageFor('3DDesigner'));
 
         $this->assertSame(HomepageController::FALLBACK_PAGE, HomepageController::pageFor('PapelSemPagina'));
         $this->assertSame(HomepageController::FALLBACK_PAGE, HomepageController::pageFor(''));

@@ -16,8 +16,8 @@ use Tests\TestCase;
  * Seeing her is a business setting (`mida_visible_roles`, MidaVisibilityTest).
  * The 3D avatar and the voice (microphone + read-aloud) are CAPABILITIES on top
  * of that, decided per environment in Coolify: MIDA_AVATAR_ROLES and
- * MIDA_VOICE_ROLES, comma-separated Spatie role names, default
- * CEO,MarketingDirector.
+ * MIDA_VOICE_ROLES, comma-separated Spatie role names. The avatar also defaults
+ * to 3D Designer; voice remains CEO,MarketingDirector.
  *
  * The interaction that matters, spelled out: a capability never opens the
  * door. Desde 11/09 (LF-100209) o MarketingDirector está nas duas listas de
@@ -34,20 +34,21 @@ class MidaCapabilityRolesTest extends TestCase
     private User $ceo;
     private User $superAdmin;
     private User $marketing;
+    private User $designer;
     private User $consultant;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        foreach (['CEO', 'SuperAdmin', 'MarketingDirector', 'Consultant'] as $role) {
+        foreach (['CEO', 'SuperAdmin', 'MarketingDirector', '3D Designer', 'Consultant'] as $role) {
             Role::findOrCreate($role, 'web');
         }
 
         config()->set('services.mida.enabled', true);
         // What a fresh deploy has: the env unset (Coolify passes it as ""),
         // which config/services.php already turned into the default list.
-        config()->set('services.mida.avatar_roles', 'CEO,MarketingDirector');
+        config()->set('services.mida.avatar_roles', 'CEO,MarketingDirector,3D Designer');
         config()->set('services.mida.voice_roles', 'CEO,MarketingDirector');
         config()->set('services.mida.speech.key', null);
 
@@ -56,6 +57,7 @@ class MidaCapabilityRolesTest extends TestCase
         $this->ceo = $this->userWith('CEO');
         $this->superAdmin = $this->userWith('SuperAdmin');
         $this->marketing = $this->userWith('MarketingDirector');
+        $this->designer = $this->userWith('3D Designer');
         $this->consultant = $this->userWith('Consultant');
     }
 
@@ -91,9 +93,9 @@ class MidaCapabilityRolesTest extends TestCase
 
     // ---------------------------------------------------------------- DEFAULTS --
 
-    public function test_the_default_capability_lists_are_ceo_and_marketing_director(): void
+    public function test_the_default_avatar_and_voice_lists_are_independent(): void
     {
-        $this->assertSame(['CEO', 'MarketingDirector'], MidaAccess::avatarRoles());
+        $this->assertSame(['CEO', 'MarketingDirector', '3D Designer'], MidaAccess::avatarRoles());
         $this->assertSame(['CEO', 'MarketingDirector'], MidaAccess::voiceRoles());
     }
 
@@ -105,7 +107,7 @@ class MidaCapabilityRolesTest extends TestCase
             config()->set('services.mida.avatar_roles', $value);
             config()->set('services.mida.voice_roles', $value);
 
-            $this->assertSame(MidaAccess::DEFAULT_CAPABILITY_ROLES, MidaAccess::avatarRoles());
+            $this->assertSame(MidaAccess::DEFAULT_AVATAR_ROLES, MidaAccess::avatarRoles());
             $this->assertSame(MidaAccess::DEFAULT_CAPABILITY_ROLES, MidaAccess::voiceRoles());
         }
     }
@@ -147,6 +149,14 @@ class MidaCapabilityRolesTest extends TestCase
         $this->assertTrue(MidaAccess::avatarForUser($this->marketing));
         $this->assertTrue(MidaAccess::voiceForUser($this->marketing));
         $this->assertProps($this->marketing, enabled: true, avatar: true, voice: true);
+    }
+
+    public function test_3d_designer_sees_mida_with_avatar_but_without_voice(): void
+    {
+        $this->assertTrue(MidaAccess::allowsUser($this->designer));
+        $this->assertTrue(MidaAccess::avatarForUser($this->designer));
+        $this->assertFalse(MidaAccess::voiceForUser($this->designer));
+        $this->assertProps($this->designer, enabled: true, avatar: true, voice: false);
     }
 
     public function test_a_role_taken_off_the_visible_list_loses_the_capabilities_too(): void
