@@ -62,10 +62,14 @@ export default defineConfig<E2EOptions>({
     ['list'],
   ],
   outputDir: 'test-results/e2e',
+  // Vestígios (trace/vídeo/screenshot) DESLIGADOS por omissão: um trace grava
+  // em claro o que se escreve (passwords do login) e o DOM/rede da página
+  // (dados reais no DEV). Só o projecto `write-tests` (staging sanitizada) os
+  // liga — e mesmo aí o login.spec desliga-os (revisão A do #425, H1).
   use: {
-    trace: 'retain-on-failure',
-    screenshot: 'only-on-failure',
-    video: 'retain-on-failure',
+    trace: 'off',
+    screenshot: 'off',
+    video: 'off',
     actionTimeout: 20_000,
     navigationTimeout: 60_000,
   },
@@ -94,7 +98,14 @@ export default defineConfig<E2EOptions>({
       name: 'write-tests',
       dependencies: SESSION_ROLES.map((r) => `setup-write-${r}`),
       testMatch: '**/regression/write/**/*.spec.ts',
-      use: { ...desktop, baseURL: WRITE_URL || undefined, side: 'write' as const },
+      use: {
+        ...desktop,
+        baseURL: WRITE_URL || undefined,
+        side: 'write' as const,
+        trace: 'retain-on-failure',
+        screenshot: 'only-on-failure',
+        video: 'retain-on-failure',
+      },
     },
 
     // Telemóvel: 390×844, toque, Chromium (o CI só instala o Chromium).

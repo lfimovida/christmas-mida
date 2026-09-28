@@ -5,7 +5,7 @@ import { fieldByTitle } from '../../../helpers/form.helper';
 import { e2eEmail, e2eName, e2ePhone } from '../../../helpers/test-data.helper';
 import { WRITE_URL, MICROSITE_SLUG } from '../../../helpers/env';
 import { denyOptionalCookies } from '../../../helpers/cookies.helper';
-import { canDeleteLeads, deleteLeadViaUi, openLeadByName } from '../../../helpers/leads.helper';
+import { canDeleteLeads, deleteLeadViaUi, openLeadByName } from '../../../helpers/write/leads.helper';
 import { anonymousContext } from '../../../helpers/session.helper';
 
 // Microsite → lead: um visitante (sem sessão) pede contacto na página pública

@@ -1,6 +1,7 @@
 import { Browser, Page } from '@playwright/test';
 import { RoleKey, Side, authFile, baseFor } from './env';
 import { gotoReady } from './wait.helper';
+import { guardReadOnlyContext } from './read-guard';
 
 /** Nome do utilizador com sessão, lido das props partilhadas do Inertia (`auth.user.name`). */
 export async function sessionUserName(page: Page): Promise<string> {
@@ -18,10 +19,15 @@ export async function sessionUserName(page: Page): Promise<string> {
 /** Nome de apresentação da conta de teste de um papel (abre um contexto próprio). */
 export async function displayNameOf(browser: Browser, role: RoleKey, side: Side = 'read'): Promise<string> {
   const ctx = await browser.newContext({ storageState: authFile(role, side), baseURL: baseFor(side) });
+  // Sessão no lado só-leitura (DEV): a mesma guarda da fixture.
+  const blocked: string[] = [];
+  if (side === 'read') await guardReadOnlyContext(ctx, baseFor('read'), blocked);
   try {
     const page = await ctx.newPage();
     await gotoReady(page, '/perfil');
-    return await sessionUserName(page);
+    const name = await sessionUserName(page);
+    if (blocked.length > 0) throw new Error(`Escrita bloqueada no lado só-leitura: ${blocked.join(', ')}`);
+    return name;
   } finally {
     await ctx.close();
   }

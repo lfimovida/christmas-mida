@@ -11,6 +11,11 @@ import { mockApiSlow } from '../../../helpers/api-mock.helper';
 // Login / logout / recuperação de password / teclado. Cada teste inicia a sua
 // própria sessão com a conta do Consultor (a sessão guardada pelo setup não é
 // tocada: o logout do Laravel só invalida a sessão corrente).
+// Estes testes escrevem passwords: sem trace, vídeo nem screenshot — um trace
+// guarda em claro o que o `fill` escreveu (revisão A do #425, H1). Tem de ser
+// ao nível do ficheiro (trace é opção de worker).
+test.use({ trace: 'off', video: 'off', screenshot: 'off' });
+
 test.describe('Autenticação', () => {
   test.skip(!WRITE_URL, 'E2E_WRITE_URL não definido');
   const consultant = credentials('consultant', 'write');

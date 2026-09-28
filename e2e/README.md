@@ -81,6 +81,11 @@ Na staging `lf-staging-authz` (uuid `f11fk8vyq1avqaxi7wahp0yu`) as contas de
 escrita são as `dev+N` sanitizadas + e2e+ para CEO, Coordenador Norte/Sul,
 Gestor Imobiliário e um 2.º Agente Imobiliário (ids 399–403).
 
+As contas só-leitura do DEV (`e2e+<papel>` no DEV) **não** são criadas por
+este script — ele recusa o DEV. Criá-las é uma escrita no DEV feita fora da
+suite, por decisão e mão do André; quando existirem, regista aqui quem as
+criou, quando e como.
+
 ## Estrutura
 
 ```
@@ -101,7 +106,9 @@ e2e/
 │   ├── api-mock.helper.ts    mockApiError, mockApiSlow, mockNetworkFailure
 │   ├── mobile.helper.ts      sem scroll horizontal, tamanho de letra, menu móvel
 │   ├── test-data.helper.ts   e2eName / e2eEmail / e2ePhone, TestData (limpeza)
-│   ├── leads.helper.ts       abrir lead pelo nome, apagar pela UI
+│   ├── write/leads.helper.ts abrir lead pelo nome, apagar pela UI (só para regression/write)
+│   ├── read-guard.ts         guarda do lado só-leitura (context.route + APIRequestContext)
+│   ├── targets.ts            guardas dos URLs por hostname (testes em e2e/unit/)
 │   ├── form.helper.ts        fieldByTitle (campos sem <label>, C1), dialogWithTitle
 │   ├── smoke.helper.ts       expectPageLoads, expectRefused
 │   ├── homepage.helper.ts    fechar pop-ups da página inicial
@@ -144,8 +151,33 @@ violada; o workflow nocturno corre-o antes da suite.
 10. **Um teste novo prova-se com uma mutação**: aplica o defeito de propósito,
     vê o teste ficar vermelho, reverte.
 
+A auditoria percorre `e2e/regression`, `e2e/smoke`, `e2e/helpers`,
+`e2e/fixtures` e `e2e/auth.setup.ts`. Além das regras acima apanha: `.soft(`
+e aliases de `expect`, `expect(<literal>)`, `expect(…).catch(`, `test.skip`
+sem condição e razão, `return` no corpo do teste (também dentro de um
+`if`/bloco, ou na linha a seguir a um `if`), `side:` num `test.use` (o lado é
+do projecto), import de `helpers/write/` fora de `regression/write/`, e
+métodos de escrita (`'post'`, `method: 'delete'`, `request.post(`,
+`setInputFiles`, sem distinguir maiúsculas) fora das zonas de escrita
+(`regression/write/`, `helpers/write/`, `regression/public/`).
+
 Excepção pontual e justificada: `// @audit-allowed: <razão>` na linha ou na
-anterior (não vale para `.only` nem para contas no código).
+anterior (não vale para `.only`, contas no código, escrita, `side` nem
+imports de escrita).
+
+## Vestígios (trace, vídeo, screenshot) e o que sai para o GitHub
+
+Um trace do Playwright guarda em claro o que o `fill` escreveu (passwords) e o
+DOM/rede da página. Por isso:
+- desligados por omissão em TODOS os projectos (setups, público, só-leitura,
+  telemóvel); ligados só em `write-tests` (staging sanitizada), e desligados
+  outra vez em `write/auth/login.spec.ts`, que escreve passwords;
+- no workflow, o DEV corre num passo SEM relatório nem artefactos; só o passo
+  da staging de escrita gera e publica o relatório HTML;
+- os contextos de escrita só recebem cookies da staging (nada do DEV).
+Prova (28/09): corrida com falhas de propósito no DEV, em `login.spec` e em
+`leads-centre`; nos artefactos que o workflow publicaria (relatório + traces
+descompactados): 0 ocorrências da password e 0 do host do DEV.
 
 ## Armadilhas já pagas
 

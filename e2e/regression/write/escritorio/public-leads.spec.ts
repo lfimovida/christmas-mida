@@ -5,7 +5,7 @@ import { collectPageErrors, expectNoPageErrors } from '../../../helpers/page-err
 import { WRITE_URL } from '../../../helpers/env';
 import { denyOptionalCookies } from '../../../helpers/cookies.helper';
 import { birthDateForAge, e2eEmail, e2eName, e2ePhone } from '../../../helpers/test-data.helper';
-import { canDeleteLeads, deleteLeadViaUi, openLeadByName } from '../../../helpers/leads.helper';
+import { canDeleteLeads, deleteLeadViaUi, openLeadByName } from '../../../helpers/write/leads.helper';
 import { anonymousContext } from '../../../helpers/session.helper';
 
 // Site público → Centro de Leads. Corre no site público DA STAGING (o do

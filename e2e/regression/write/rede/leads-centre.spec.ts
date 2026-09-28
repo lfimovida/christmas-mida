@@ -3,7 +3,7 @@ import { gotoReady } from '../../../helpers/wait.helper';
 import { expectNoPageErrors } from '../../../helpers/page-errors.helper';
 import { dialogWithTitle, fieldByTitle } from '../../../helpers/form.helper';
 import { e2eEmail, e2eName, e2ePhone } from '../../../helpers/test-data.helper';
-import { canDeleteLeads, deleteLeadViaUi, openLeadByName } from '../../../helpers/leads.helper';
+import { canDeleteLeads, deleteLeadViaUi, openLeadByName } from '../../../helpers/write/leads.helper';
 import { authFile, credentials } from '../../../helpers/env';
 
 // Centro de Leads: o Consultor cria uma lead pela UI, ela persiste depois de

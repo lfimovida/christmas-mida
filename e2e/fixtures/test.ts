@@ -12,6 +12,7 @@ import {
 import { denyOptionalCookies } from '../helpers/cookies.helper';
 import { collectPageErrors, PageErrors } from '../helpers/page-errors.helper';
 import { retryOnNetworkBlip } from '../helpers/wait.helper';
+import { guardReadOnlyContext, guardRequestContext } from '../helpers/read-guard';
 
 export interface E2EOptions {
   /**
@@ -53,6 +54,15 @@ export const test = base.extend<E2EFixtures & E2EOptions>({
 
   storageState: async ({ role, side, storageState }, use, testInfo) => {
     assertSafeTargets();
+    // O lado é do PROJECTO (write-tests = escrita, o resto = só-leitura): um
+    // `test.use({ side })` num ficheiro não o pode trocar — era a forma de
+    // desligar a guarda sem mudar de pasta (revisão A, M1).
+    const projectSide = (testInfo.project.use as { side?: Side }).side ?? 'read';
+    if (side !== projectSide) {
+      throw new Error(
+        `side «${side}» ≠ lado do projecto «${projectSide}»: um teste que grava vive em e2e/regression/write/`,
+      );
+    }
     if (!role) {
       await use(storageState);
       return;
@@ -66,30 +76,9 @@ export const test = base.extend<E2EFixtures & E2EOptions>({
     await use(authFile(role, side));
   },
 
-  context: async ({ context }, use) => {
-    await denyOptionalCookies(context, [PUBLIC_URL, baseFor('read'), WRITE_URL]);
-    await use(context);
-  },
-
   blockedWrites: [
-    async ({ page, role, side }, use) => {
+    async ({}, use) => {
       const blocked: string[] = [];
-      const backoffice = baseFor('read');
-      if (role && side === 'read' && backoffice) {
-        const origin = new URL(backoffice).origin;
-        await page.route(
-          (url) => url.origin === origin,
-          async (route) => {
-            const req = route.request();
-            if (['GET', 'HEAD', 'OPTIONS'].includes(req.method())) {
-              await route.fallback();
-              return;
-            }
-            blocked.push(`${req.method()} ${new URL(req.url()).pathname}`);
-            await route.abort('blockedbyclient');
-          },
-        );
-      }
       await use(blocked);
       expect(blocked, 'pedidos de escrita no backoffice só-leitura (move o teste para e2e/regression/write/)').toEqual(
         [],
@@ -98,6 +87,23 @@ export const test = base.extend<E2EFixtures & E2EOptions>({
     // Automática: activa em todos os testes, usem-na ou não.
     { auto: true },
   ],
+
+  context: async ({ context, role, side, blockedWrites }, use) => {
+    // Só as origens deste lado: um contexto de escrita não leva nada do DEV
+    // (nem o nome do host) para os vestígios da staging.
+    await denyOptionalCookies(context, side === 'write' ? [WRITE_URL] : [PUBLIC_URL, baseFor('read')]);
+    const backoffice = baseFor('read');
+    if (role && side === 'read' && backoffice) {
+      await guardReadOnlyContext(context, backoffice, blockedWrites);
+    }
+    await use(context);
+  },
+
+  request: async ({ request, role, side, blockedWrites }, use) => {
+    const backoffice = baseFor('read');
+    if (role && side === 'read' && backoffice) guardRequestContext(request, backoffice, blockedWrites);
+    await use(request);
+  },
 
   // Ambiente, não app: numa máquina com Docker a navegação pode falhar com
   // ERR_NETWORK_CHANGED quando um contentor arranca. Só essa falha de rede

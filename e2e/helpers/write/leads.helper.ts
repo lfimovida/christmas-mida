@@ -1,6 +1,6 @@
 import { Browser, Page, expect } from '@playwright/test';
-import { gotoReady, retryOnNetworkBlip } from './wait.helper';
-import { authFile, credentials } from './env';
+import { gotoReady, retryOnNetworkBlip } from '../wait.helper';
+import { authFile, credentials } from '../env';
 
 /**
  * Procura uma lead pelo nome no Centro de Leads (já com a página aberta),

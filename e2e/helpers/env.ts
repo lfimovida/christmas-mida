@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { checkTargets, normalizeOrigin } from './targets';
 
 /**
  * Configuração da suite vinda SÓ do ambiente (ficheiro `.env.e2e`, ignorado
@@ -191,18 +192,14 @@ export function hasAuthState(key: RoleKey, side: Side = 'read'): boolean {
   return fs.existsSync(authFile(key, side));
 }
 
-function trimSlash(url: string): string {
-  return url.replace(/\/+$/, '');
-}
-
 /** Site público (páginas e simuladores). Por omissão, DEV. */
-export const PUBLIC_URL = trimSlash(process.env.E2E_PUBLIC_URL || 'https://lf.outsmartis.dev');
+export const PUBLIC_URL = normalizeOrigin(process.env.E2E_PUBLIC_URL || 'https://lf.outsmartis.dev');
 
 /** Backoffice, lado só-leitura (DEV, com as contas e2e+). */
-export const BACKOFFICE_URL = process.env.E2E_BACKOFFICE_URL ? trimSlash(process.env.E2E_BACKOFFICE_URL) : '';
+export const BACKOFFICE_URL = normalizeOrigin(process.env.E2E_BACKOFFICE_URL);
 
 /** Backoffice, lado que grava: SEMPRE uma staging sanitizada. */
-export const WRITE_URL = process.env.E2E_WRITE_URL ? trimSlash(process.env.E2E_WRITE_URL) : '';
+export const WRITE_URL = normalizeOrigin(process.env.E2E_WRITE_URL);
 
 export function baseFor(side: Side): string {
   return side === 'write' ? WRITE_URL : BACKOFFICE_URL;
@@ -220,23 +217,12 @@ export function backofficeUrl(p = '/'): string {
   return BACKOFFICE_URL + (p.startsWith('/') ? p : `/${p}`);
 }
 
-const PRODUCTION = /lfimovida\.pt|portugalatrabalhar\.pt/i;
-const DEV = /\/\/lf\.outsmartis\.dev\b/i;
-
 /**
- * Guardas dos alvos: produção nunca; o lado que grava nunca no DEV (dump de
- * produção com SMTP real). O lado só-leitura pode ser o DEV — e aí a fixture
- * bloqueia qualquer pedido que não seja GET (ver fixtures/test.ts).
+ * Guardas dos alvos (ver helpers/targets.ts): produção nunca; o lado que grava
+ * só numa staging lf-staging-*.outsmartis.dev. O lado só-leitura pode ser o
+ * DEV — e aí a fixture bloqueia qualquer pedido que não seja GET.
  */
 export function assertSafeTargets(): void {
-  for (const [name, url] of [
-    ['E2E_PUBLIC_URL', PUBLIC_URL],
-    ['E2E_BACKOFFICE_URL', BACKOFFICE_URL],
-    ['E2E_WRITE_URL', WRITE_URL],
-  ] as const) {
-    if (PRODUCTION.test(url)) throw new Error(`${name} aponta para produção (${url}). Recusado.`);
-  }
-  if (DEV.test(WRITE_URL)) {
-    throw new Error('E2E_WRITE_URL aponta para o DEV. Os fluxos que gravam correm só numa staging sanitizada.');
-  }
+  const errors = checkTargets({ publicUrl: PUBLIC_URL, backofficeUrl: BACKOFFICE_URL, writeUrl: WRITE_URL });
+  if (errors.length > 0) throw new Error(`Alvos recusados: ${errors.join('; ')}`);
 }
