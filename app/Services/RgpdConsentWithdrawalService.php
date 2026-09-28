@@ -108,6 +108,8 @@ class RgpdConsentWithdrawalService
             self::anonymiseWhatsAppMessages($proposal);
             self::anonymiseAccountHolders($proposal);
             self::purgeDocuments($proposal);
+            self::purgeFines($proposal);
+            self::deleteBankSendDrafts($proposal);
             self::anonymiseProcessNotes($proposal);
             self::anonymiseStatusHistories($proposal);
             self::deleteSimulationMaps($proposal);
@@ -343,6 +345,13 @@ class RgpdConsentWithdrawalService
                 'note'    => self::PURGED_PLACEHOLDER,
                 'subject' => self::PURGED_PLACEHOLDER,
                 'error'   => null,
+                // `attachments` guarda [{path, name, mime}] dos ficheiros que
+                // foram anexados: o `name` é o nome do ficheiro do cliente
+                // ("CC Joana Martins.pdf") e o `path` aponta para bytes que o
+                // purgeBankEmailAttachments() acima já apagou. O que fica é a
+                // linha do histórico — banco, quando, estado —, não a lista dos
+                // papéis do cliente.
+                'attachments' => null,
             ]);
 
         // Nothing may still be queued to go out to a bank from a process whose
@@ -356,6 +365,93 @@ class RgpdConsentWithdrawalService
                 'note'        => self::PURGED_PLACEHOLDER,
                 'subject'     => self::PURGED_PLACEHOLDER,
             ]);
+    }
+
+    /**
+     * FINEs (LF-100183).
+     *
+     * A FINE — Ficha de Informação Normalizada Europeia — is the bank's own
+     * offer document, and it carries the client's NAME, NIF, loan amount, term
+     * and rates. It lives in its own table (`bank_fines`), outside `documents`,
+     * with the PDF on the private disk, so `purgeDocuments()` never saw it: a
+     * withdrawal reported a complete erasure while the file and the row stayed.
+     * `fine_extractions` is the same data a second time — the model's reading
+     * of the PDF (name, NIF, amounts, rates) in `extracted`/`mapped`/
+     * `scenarios`/`raw_response`, plus the uploaded filename — and it exists
+     * even for a FINE the GC only analysed and never submitted.
+     *
+     * The rows are kept, not deleted, following `purgeDocuments()`: `purged_at`
+     * says the FINE existed and was expurged for RGPD reasons, and what stays
+     * (which bank, which rate scenario, when) is a fact about the process, not
+     * about the person — the same line `anonymiseEmailLogs()` draws when it
+     * keeps `bank_name` and drops everything else.
+     */
+    private static function purgeFines(?Proposal $proposal): void
+    {
+        if (!$proposal) {
+            return;
+        }
+
+        // Bytes first, and by directory: every FINE of the process — submitted
+        // or merely analysed — is stored under the same per-process folder, so
+        // one delete covers both tables plus any file whose row is already gone.
+        \App\Http\Controllers\ProcessManagementController::purgeFines($proposal);
+
+        // `whereNull('purged_at')` as in purgeDocuments(): a second withdrawal
+        // must not restamp a row that was already expurged.
+        \App\Models\BankFine::where('proposal_id', $proposal->id)
+            ->whereNull('purged_at')
+            ->update([
+                // O nome do ficheiro é escolhido pelo banco ou pela GC e traz,
+                // quase sempre, o nome do cliente.
+                'original_name' => self::PURGED_PLACEHOLDER,
+                'path'          => null,
+                'size'          => null,
+                'purged_at'     => now(),
+            ]);
+
+        \App\Models\FineExtraction::where('proposal_id', $proposal->id)
+            ->whereNull('purged_at')
+            ->update([
+                'original_filename' => self::PURGED_PLACEHOLDER,
+                'stored_path'       => null,
+                // Tudo o que o modelo leu da FINE: nome, NIF, montante, prazo,
+                // taxas — em três formatos (normalizado, mapeado para o Mapa de
+                // Simulações, por cenário) mais a resposta em bruto.
+                'extracted'         => null,
+                'confidence'        => null,
+                'mapped'            => null,
+                'scenarios'         => null,
+                'raw_response'      => null,
+                // A mensagem de erro de uma extração falhada cita o ficheiro.
+                'error_message'     => null,
+                'purged_at'         => now(),
+            ]);
+    }
+
+    /**
+     * `bank_send_drafts` (LF-100186).
+     *
+     * The draft of the note the Gestora de Crédito is writing to the banks,
+     * saved per process until it is sent or discarded. The text is free-form
+     * and routinely names the client and describes their financial situation.
+     *
+     * Deleted, not anonymised: a draft is something that never happened. It has
+     * no audit value — nothing references its id, and the record of what WAS
+     * sent lives in `proposal_email_logs` and `scheduled_bank_sends`, both of
+     * which this service purges and keeps. Same reasoning as
+     * `deleteMarketingConsents()`.
+     *
+     * The row holds no file paths of its own: `document_ids` points at
+     * `documents` rows, whose bytes `purgeDocuments()` has already deleted.
+     */
+    private static function deleteBankSendDrafts(?Proposal $proposal): void
+    {
+        if (!$proposal) {
+            return;
+        }
+
+        \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->delete();
     }
 
     /**
