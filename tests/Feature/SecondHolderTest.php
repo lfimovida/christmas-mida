@@ -471,6 +471,65 @@ class SecondHolderTest extends TestCase
             ->assertInertia(fn ($page) => $page->where('awaitingRgpd', true));
     }
 
+    /**
+     * A corrida da revisão do #309: o pedido leu o processo vivo, a retirada
+     * terminou enquanto esperava pelo bloqueio, e o add() escrevia o novo
+     * titular num processo expurgado e repunha «RGPD enviado». A etapa relida
+     * debaixo do bloqueio recusa.
+     */
+    public function test_adding_a_titular_to_a_process_withdrawn_mid_request_is_refused(): void
+    {
+        $this->proposalStatus('funding-rgpd-rejected');
+        $proposal = $this->makeProcess('Documentos Aprovados');
+        $stale = Proposal::find($proposal->id);
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['stage' => 'Recusado RGPD']);
+
+        try {
+            \App\Services\SecondHolderService::add($stale, [
+                'name' => 'Maria Santos', 'email' => 'maria@teste.pt', 'phone' => '913333333', 'birth_date' => '1992-05-04',
+            ], $this->creditManager);
+            $this->fail('o titular foi acrescentado a um processo já retirado');
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $this->assertStringContainsString('Recusado RGPD', $e->errors()['titular'][0]);
+        }
+
+        $this->assertSame('Recusado RGPD', Proposal::find($proposal->id)->stage);
+        $this->assertSame(0, AccountHolder::where('email', 'maria@teste.pt')->count());
+    }
+
+    /** Controlo: o mesmo add() num processo vivo acrescenta o titular. */
+    public function test_adding_a_titular_to_a_live_process_through_the_service_still_works(): void
+    {
+        $proposal = $this->makeProcess('Documentos Aprovados');
+
+        \App\Services\SecondHolderService::add(Proposal::find($proposal->id), [
+            'name' => 'Maria Santos', 'email' => 'maria@teste.pt', 'phone' => '913333333', 'birth_date' => '1992-05-04',
+        ], $this->creditManager);
+
+        $this->assertSame(1, AccountHolder::where('email', 'maria@teste.pt')->count());
+        $this->assertSame('RGPD enviado', Proposal::find($proposal->id)->stage);
+    }
+
+    /** E o remove() de um titular num processo retirado a meio nunca o tira de «Recusado RGPD». */
+    public function test_removing_the_added_titular_never_reopens_a_process_withdrawn_mid_request(): void
+    {
+        $this->proposalStatus('funding-rgpd-rejected');
+        $proposal = $this->makeProcess('Documentos Aprovados');
+        $this->addHolder($this->creditManager, $proposal)->assertRedirect();
+        $fresh = Proposal::find($proposal->id);
+        $fresh->loadProposalDetails();
+        $added = $fresh->proposalDetails->accountHolders()->where('first_holder', false)->first();
+        $this->assertNotNull($added);
+
+        $stale = Proposal::find($proposal->id);
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['stage' => 'Recusado RGPD']);
+
+        \App\Services\SecondHolderService::remove($stale, $added, $this->creditManager);
+
+        $this->assertSame('Recusado RGPD', Proposal::find($proposal->id)->stage);
+        $this->assertNull(AccountHolder::find($added->id), 'os dados do titular acrescentado saem na mesma');
+    }
+
     public function test_the_original_titular_refusing_still_closes_the_process(): void
     {
         $this->proposalStatus('funding-rgpd-rejected');

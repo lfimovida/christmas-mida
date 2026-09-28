@@ -51,6 +51,8 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         'updateAssignment'     => 'quem é o responsável — dado da equipa, não do titular',
         'updatePendingSide'    => 'de que lado está a pendência — dado do processo',
         'updatePriority'       => 'prioridade — dado do processo',
+        'addAccountHolder'     => 'delega no SecondHolderService::add(), que relê a etapa debaixo do bloqueio e recusa (SecondHolderTest::test_adding_a_titular_to_a_process_withdrawn_mid_request_is_refused)',
+        'removeAccountHolder'  => 'delega no SecondHolderService::remove(), que relê o processo debaixo do bloqueio e nunca o tira de uma etapa fechada; apagar o titular não traz dados novos',
     ];
 
     protected function setUp(): void
@@ -1260,9 +1262,13 @@ class RgpdWithdrawnProcessLockTest extends TestCase
             // `review_note`, a coluna que este PR expurga, fora do bloqueio.
             // Um predicado por DECLARAÇÃO é cego a quem nunca soube da
             // retirada; cada portão de edição tem de entrar nesta rede.
+            // E o quarto: acrescentar/remover titulares tem portão próprio
+            // (`canAddAccountHolder`) — a revisão do #309 encontrou lá a mesma
+            // corrida.
             $caresAboutWithdrawal = str_contains($body, 'canEditProposal(')
                 || str_contains($body, 'assertNotRgpdWithdrawn(')
-                || str_contains($body, 'canManageDocsValidation(');
+                || str_contains($body, 'canManageDocsValidation(')
+                || str_contains($body, 'canAddAccountHolder(');
 
             if (! $caresAboutWithdrawal || array_key_exists($name, self::WRITES_WITHOUT_THE_LOCK)) {
                 continue;
@@ -1289,7 +1295,8 @@ class RgpdWithdrawnProcessLockTest extends TestCase
             $this->assertTrue(
                 str_contains($methods[$name], 'canEditProposal(')
                     || str_contains($methods[$name], 'assertNotRgpdWithdrawn(')
-                    || str_contains($methods[$name], 'canManageDocsValidation('),
+                    || str_contains($methods[$name], 'canManageDocsValidation(')
+                    || str_contains($methods[$name], 'canAddAccountHolder('),
                 "`{$name}` já não é um endpoint de edição — tire-o da lista.",
             );
             $this->assertNotSame('', trim($reason), "`{$name}` está dispensado sem motivo.");

@@ -110,8 +110,17 @@ class RgpdConsentWithdrawalService
             // uma linha criada entre a varredura e a mudança de etapa (que só
             // acontece no fim) escapava às duas.
             if ($proposal) {
-                Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+                $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+                // Relidos a cada tentativa: depois de um rollback, os modelos em
+                // memória ainda têm os valores da tentativa falhada como
+                // «originais», e um update igual (mesmo segundo) ou a etapa já
+                // «Recusado RGPD» no modelo não se escreviam — o consentimento
+                // ficava anonimizado sem rejected_at e o processo fora da etapa
+                // terminal (revisão do #309, 28/09). setRawAttributes e não
+                // refresh(): o proposalDetails é uma relação posta à mão.
+                $proposal->setRawAttributes($locked->getAttributes(), true);
             }
+            $consent->refresh();
 
             self::markConsentRejected($consent, $request);
             // First, while the emails are still readable: the two steps below
@@ -143,8 +152,10 @@ class RgpdConsentWithdrawalService
             self::moveProposalToRejected($proposal, $consent);
         // Três tentativas: um deadlock do InnoDB (duas transações a tocarem nas
         // mesmas linhas) não pode ser o fim de um pedido de apagamento. Os passos
-        // acima são repetíveis — cada um ignora o que já está expurgado —, por
-        // isso repetir a transação inteira é seguro.
+        // em base de dados são repetíveis — cada um ignora o que já está
+        // expurgado — e o processo e o consentimento são relidos no início de
+        // cada tentativa (acima), por isso repetir a transação inteira é seguro.
+        // Os apagamentos no disco não voltam com o rollback: ver o corpo do PR.
         }, 3);
 
         // Best-effort post-transaction notifications.
