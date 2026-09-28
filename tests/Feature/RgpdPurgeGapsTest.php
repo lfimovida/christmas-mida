@@ -215,6 +215,83 @@ class RgpdPurgeGapsTest extends TestCase
     }
 
     /**
+     * Cada submissão do Simulador de Crédito escreve no `meta` da linha do tempo
+     * as datas de nascimento e os contactos que a pessoa deu nessa submissão
+     * (CreditSimulatorController::logSimulation), e o Centro de Leads mostra-os.
+     * Essas chaves saem; o resto do meta (o funil) fica. Revisão do #309, 28/09.
+     */
+    public function test_withdrawal_strips_the_personal_keys_from_the_simulation_timeline(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        [$neighbour] = $this->makeConsentedProcess('LFS.09.902');
+
+        $simulationMeta = fn (string $birth, string $contact) => [
+            'source'             => 'simulador_credito',
+            'submission'         => 2,
+            'submitted_contacts' => [$contact],
+            'loan_amount'        => 187500.0,
+            'term_years'         => 35,
+            'birth_date_1'       => $birth,
+            'birth_date_2'       => '1987-02-11',
+        ];
+
+        $lead = Lead::create(['source' => 'simulador_credito', 'name' => 'Joana Martins', 'email' => 'joana@teste.pt', 'interest' => 'financiamento', 'proposal_id' => $proposal->id]);
+        $lead->logActivity('simulation', null, 'Nova simulação', $simulationMeta('1985-03-14', 'joana.outra@teste.pt'));
+
+        $other = Lead::create(['source' => 'simulador_credito', 'name' => 'Rui Costa', 'email' => 'rui@teste.pt', 'interest' => 'financiamento', 'proposal_id' => $neighbour->id]);
+        $other->logActivity('simulation', null, 'Nova simulação', $simulationMeta('1979-11-02', 'rui.outro@teste.pt'));
+
+        $this->withdraw($consent);
+
+        $meta = json_decode(DB::table('lead_activities')->where('lead_id', $lead->id)->where('event', 'simulation')->value('meta'), true);
+        // Âncora: o funil fica.
+        $this->assertSame(187500, (int) $meta['loan_amount']);
+        $this->assertSame(35, $meta['term_years']);
+        $this->assertSame('simulador_credito', $meta['source']);
+        foreach (RgpdConsentWithdrawalService::LEAD_ACTIVITY_PERSONAL_META_KEYS as $key) {
+            $this->assertArrayNotHasKey($key, $meta);
+        }
+
+        // A lead de outro processo não é tocada.
+        $otherMeta = json_decode(DB::table('lead_activities')->where('lead_id', $other->id)->where('event', 'simulation')->value('meta'), true);
+        $this->assertSame('1979-11-02', $otherMeta['birth_date_1']);
+        $this->assertSame(['rui.outro@teste.pt'], $otherMeta['submitted_contacts']);
+    }
+
+    /**
+     * A memória da Mida recusa identificadores, mas não um nome solto. A que
+     * cita o número do processo sai em qualquer utilizador; a que cita o nome
+     * completo do titular sai nas memórias de quem teve conversas do processo;
+     * a de um homónimo noutro utilizador fica.
+     */
+    public function test_withdrawal_deletes_the_mida_memories_about_the_process(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $gc = User::factory()->create();
+        $stranger = User::factory()->create();
+
+        $conversation = MidaConversation::create(['user_id' => $gc->id, 'title' => 'Processo LFS.09.901']);
+        $conversation->messages()->create(['role' => 'user', 'content' => 'Resume o processo LFS.09.901']);
+
+        $now = now();
+        $memory = fn (int $userId, string $key, string $value) => DB::table('mida_memories')->insertGetId([
+            'user_id' => $userId, 'key' => $key, 'value' => $value, 'source' => 'stated', 'created_at' => $now, 'updated_at' => $now,
+        ]);
+        $byName = $memory($gc->id, 'cliente_joana', 'A Joana Martins prefere contacto de manhã.');
+        $byNumber = $memory($stranger->id, 'processo_urgente', 'O LFS.09.901 é prioritário esta semana.');
+        $keptPreference = $memory($gc->id, 'tratamento', 'Trata-me por tu.');
+        $namesake = $memory($stranger->id, 'formanda', 'A Joana Martins da academia começa em outubro.');
+
+        $this->withdraw($consent);
+
+        // Âncora: as memórias que não falam deste processo ficam.
+        $this->assertSame('Trata-me por tu.', DB::table('mida_memories')->where('id', $keptPreference)->value('value'));
+        $this->assertSame('A Joana Martins da academia começa em outubro.', DB::table('mida_memories')->where('id', $namesake)->value('value'));
+        $this->assertFalse(DB::table('mida_memories')->where('id', $byName)->exists());
+        $this->assertFalse(DB::table('mida_memories')->where('id', $byNumber)->exists());
+    }
+
+    /**
      * Conversas da Mida ligadas ao processo (MidaChatService regista a ligação
      * quando uma ferramenta lê ou escreve o processo): a pergunta e a resposta
      * perdem o texto; o título, quando foi tirado da pergunta, também.

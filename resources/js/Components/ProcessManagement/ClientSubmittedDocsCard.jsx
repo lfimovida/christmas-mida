@@ -1639,6 +1639,7 @@ export function OtherDocumentsCard({
     // LF-100200: um processo apagado por retirada de consentimento não é um
     // processo aprovado — a caixa desativada tem de dizer o que aconteceu.
     rgpdWithdrawn = false,
+    rgpdRejectionKind = null,
 }) {
     // A caixa arranca aberta; o que se guarda é o estado recolhido (LF-1086).
     const [collapsed, setCollapsed] = useCollapseMemory('other-documents');
@@ -1950,8 +1951,8 @@ export function OtherDocumentsCard({
                     ) : (
                         <div className="mt-4 rounded-2xl border-2 border-dashed border-gray-200 bg-gray-50 px-4 py-10 text-center cursor-not-allowed">
                             <FaPlus className="mx-auto text-2xl text-gray-300" />
-                            <p className="mt-2 text-sm font-bold text-gray-400">{uploadDisabledNotice({ rgpdWithdrawn }).title}</p>
-                            <p className="text-xs text-gray-400">{uploadDisabledNotice({ rgpdWithdrawn }).detail}</p>
+                            <p className="mt-2 text-sm font-bold text-gray-400">{uploadDisabledNotice({ rgpdWithdrawn, rgpdRejectionKind }).title}</p>
+                            <p className="text-xs text-gray-400">{uploadDisabledNotice({ rgpdWithdrawn, rgpdRejectionKind }).detail}</p>
                         </div>
                     )}
 

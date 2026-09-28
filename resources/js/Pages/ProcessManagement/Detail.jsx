@@ -8089,6 +8089,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             <section className="mb-6 sm:mb-8">
                                 <OtherDocumentsCard
                                     rgpdWithdrawn={isRgpdRejected}
+                                    rgpdRejectionKind={proposal?.rgpdRejectionKind}
                                     proposalId={proposal?.id}
                                     categoryOptions={docCategoryOptions}
                                     holderOptions={docHolderOptions}

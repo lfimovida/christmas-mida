@@ -45,6 +45,12 @@ class RgpdConsentWithdrawalService
     // client email that did not go out (LF-1133); the relay's 'error' text is
     // dropped with the rest because it usually quotes the address.
     // 'holder_id' is the titular's row id — a structural link, not a name.
+    /**
+     * Chaves de `lead_activities.meta` que são da PESSOA (datas de nascimento e
+     * contactos dados numa submissão do simulador) e saem na retirada.
+     */
+    public const LEAD_ACTIVITY_PERSONAL_META_KEYS = ['birth_date_1', 'birth_date_2', 'submitted_contacts'];
+
     public const EMAIL_LOG_KEEP_CONTEXT_KEYS = ['bank_name', 'daily_reminder', 'has_documents', 'document_categories', 'failed', 'attempted_type_key', 'audience', 'attempts', 'holder_id'];
 
     /**
@@ -606,6 +612,29 @@ class RgpdConsentWithdrawalService
                 'updated_at' => now(),
             ]);
 
+        // O `meta` da linha do tempo é quase todo funil (estados, origem, ids da
+        // equipa, montantes) e fica. Mas cada submissão do Simulador de Crédito
+        // escreve lá também as datas de nascimento dos proponentes e os contactos
+        // que a pessoa deu nessa submissão (CreditSimulatorController::
+        // logSimulation), e o Centro de Leads mostra-os: essas chaves saem.
+        DB::table('lead_activities')
+            ->whereIn('lead_id', $leads->pluck('id'))
+            ->whereNotNull('meta')
+            ->get(['id', 'meta'])
+            ->each(function ($activity) {
+                $meta = json_decode((string) $activity->meta, true);
+                if (! is_array($meta)) {
+                    return;
+                }
+                $kept = array_diff_key($meta, array_flip(self::LEAD_ACTIVITY_PERSONAL_META_KEYS));
+                if ($kept !== $meta) {
+                    DB::table('lead_activities')->where('id', $activity->id)->update([
+                        'meta'       => json_encode($kept, JSON_UNESCAPED_UNICODE),
+                        'updated_at' => now(),
+                    ]);
+                }
+            });
+
         // A simulação que trouxe a lead (#286, 1:1 com a lead): as datas de
         // nascimento dos proponentes são da pessoa e saem, como saem as dos
         // titulares em anonymiseAccountHolders(). Montante, valor de aquisição,
@@ -744,6 +773,8 @@ class RgpdConsentWithdrawalService
 
         $byName = self::midaMessagesMatching($names, $scopedConversations);
 
+        self::deleteMidaMemories($numbers, $names, $scopedConversations);
+
         $ids = $linked->merge($byNumber)->merge($byName)->unique()->values();
 
         $messages = MidaMessage::whereIn('id', $ids)
@@ -786,6 +817,47 @@ class RgpdConsentWithdrawalService
                 'by_holder_name'    => $byName->count(),
                 'linked'            => $linked->count(),
             ]);
+        }
+    }
+
+    /**
+     * A memória da Mida (`mida_memories`, por utilizador) recusa identificadores
+     * e contactos, mas não um nome solto: «a Joana Martins prefere manhãs»
+     * sobrevivia à retirada. Apaga-se a memória que cita o NÚMERO do processo
+     * (em qualquer utilizador — é preciso) ou o nome completo de um titular, este
+     * só nas memórias de quem teve conversas deste processo — a mesma regra dos
+     * homónimos das mensagens. É uma preferência de trabalho, não um registo:
+     * apagar a linha não perde rasto nenhum.
+     *
+     * @param array<int, string> $numbers
+     * @param array<int, string> $names
+     * @param \Illuminate\Support\Collection<int, int> $scopedConversations
+     */
+    private static function deleteMidaMemories(array $numbers, array $names, $scopedConversations): void
+    {
+        if (($numbers === [] && $names === []) || ! \Illuminate\Support\Facades\Schema::hasTable('mida_memories')) {
+            return;
+        }
+
+        $owners = MidaConversation::whereIn('id', $scopedConversations)->pluck('user_id')->unique();
+
+        $ids = DB::table('mida_memories')
+            ->where(function ($q) use ($numbers, $names) {
+                foreach (array_merge($numbers, $names) as $term) {
+                    $q->orWhere(function ($inner) use ($term) {
+                        foreach (preg_split('/\s+/u', $term) as $word) {
+                            $inner->where('value', 'like', '%' . self::escapeLike($word) . '%');
+                        }
+                    });
+                }
+            })
+            ->get(['id', 'user_id', 'value'])
+            ->filter(fn ($m) => self::mentionsAny((string) $m->value, $numbers)
+                || ($owners->contains($m->user_id) && self::mentionsAny((string) $m->value, $names)))
+            ->pluck('id');
+
+        if ($ids->isNotEmpty()) {
+            DB::table('mida_memories')->whereIn('id', $ids)->delete();
         }
     }
 
