@@ -81,7 +81,8 @@ como desligada, aceita-se `true`/`1`/`on`/`yes`). Mudar a variável na Coolify e
 basta restart. No backend pergunta-se
 `App\Support\Features::experimental()`; no frontend `useFeatures()`
 (`resources/js/Components/Hooks/useFeatures.jsx`) — nunca `env()` nem `config()` diretamente.
-Ver LF-100260.
+Esconder no frontend não chega: uma rota ou um dado novo atrás da flag recusa-se também no
+servidor (`abort_unless(Features::experimental(), 404)`). Ver LF-100260.
 
 ### Deploy
 
