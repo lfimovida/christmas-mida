@@ -23,5 +23,8 @@ class ProposalClientReport extends Model
         // carregar para seguir no relatório em vez da nossa (LF-1099). O
         // ficheiro está no disco PRIVADO; aqui fica só o ponteiro.
         'insurance_pdf_uploaded_at' => 'datetime',
+        // LF-1158: o texto do relatório foi expurgado por retirada de
+        // consentimento RGPD (a linha fica para o histórico).
+        'purged_at' => 'datetime',
     ];
 }

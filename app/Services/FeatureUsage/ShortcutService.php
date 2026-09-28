@@ -2,6 +2,7 @@
 
 namespace App\Services\FeatureUsage;
 
+use App\Http\Middleware\DashboardAccess;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -35,7 +36,7 @@ class ShortcutService
     {
         $today = Carbon::today();
 
-        return Cache::remember(
+        $keys = Cache::remember(
             "shortcuts:{$user->id}:{$today->toDateString()}",
             $today->copy()->endOfDay(),
             function () use ($user, $today) {
@@ -58,5 +59,36 @@ class ShortcutService
                     ->all();
             }
         );
+
+        // LF-100124 — o gate de papel do /painel/* torna esta invariante do
+        // FeatureCatalog falsa RETROATIVAMENTE: "o quadro nunca guarda uma
+        // funcionalidade que o utilizador não consiga abrir, porque lá chegou
+        // com um 2xx". Quem abriu /painel/carteiras antes do gate (e antes
+        // toda a gente conseguia) tem a visita gravada e continuaria a ver o
+        // cartão "Carteiras" durante 90 dias — a clicar num 403.
+        //
+        // O filtro corre FORA da cache de propósito: assim uma mudança de
+        // papel vale já, em vez de esperar pela meia-noite.
+        return array_values(array_filter(
+            $keys,
+            fn (string $key) => $this->canOpen($user, FeatureCatalog::FEATURES[$key] ?? null)
+        ));
+    }
+
+    /**
+     * Uma chave só fica no quadro se a rota que ela abre aceitar este
+     * utilizador. Só as rotas do grupo /painel/* têm audiência declarada
+     * (DashboardAccess::ROUTE_ROLES); as restantes gerem o seu próprio acesso e
+     * passam.
+     */
+    private function canOpen(User $user, ?string $routeName): bool
+    {
+        if ($routeName === null) {
+            return false;
+        }
+
+        $roles = DashboardAccess::ROUTE_ROLES[$routeName] ?? null;
+
+        return $roles === null || $user->hasAnyRole($roles);
     }
 }

@@ -3,6 +3,7 @@
 namespace Tests\Fixtures;
 
 use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\Contracts\MidaStreamingProvider;
 use RuntimeException;
 
 /**
@@ -22,11 +23,24 @@ use RuntimeException;
  * Everything this double lets us pin is behaviour we wrote. Whether the real
  * model *picks* the right tool for a sentence is a different question, and only
  * the live suite can answer it (tests/Feature/Mida/MidaLiveEvalTest.php).
+ *
+ * ------------------------------------------------------------------ streaming
+ * O duplo implementa TAMBÉM MidaStreamingProvider. Sem isso, o
+ * MidaChatService caía sempre no ramo `! $provider instanceof
+ * MidaStreamingProvider` e o chatStream() real nunca corria em teste nenhum —
+ * o caminho streaming do servidor era, na prática, território por cobrir.
+ * chatStream() aqui reproduz a forma do Azure: um turno de ferramenta pode
+ * trazer um PREÂMBULO de texto antes da tool_call (é o que o modelo faz
+ * mesmo), e esse preâmbulo sai pelo $onDelta. É assim que se torna assertável
+ * a divergência entre o que o browser vê a chegar e o que fica persistido.
  */
-class MidaFakeProvider implements MidaProvider
+class MidaFakeProvider implements MidaProvider, MidaStreamingProvider
 {
     /** @var array<int, array{messages: array, tools: array}> */
     public array $requests = [];
+
+    /** Quantos turnos passaram por chatStream() em vez de chat(). */
+    public int $streamedTurns = 0;
 
     /** @var array<int, array> queued responses, FIFO */
     private array $script = [];
@@ -43,6 +57,22 @@ class MidaFakeProvider implements MidaProvider
     public function willCallTool(string $tool, array $arguments = [], string $id = 'call_1'): self
     {
         $this->script[] = self::toolCallResponse($tool, $arguments, $id);
+
+        return $this;
+    }
+
+    /**
+     * O mesmo, mas com o modelo a dizer algo ANTES de pedir a ferramenta.
+     *
+     * É a forma real de um turno do Azure: os deltas de `content` chegam antes
+     * dos fragmentos de `tool_calls`, pelo que o preâmbulo já está no ecrã (e já
+     * foi lido em voz alta) quando o servidor decide o que persistir.
+     */
+    public function willCallToolAfterSaying(string $preamble, string $tool, array $arguments = [], string $id = 'call_1'): self
+    {
+        $response = self::toolCallResponse($tool, $arguments, $id);
+        $response['content'] = $preamble;
+        $this->script[] = $response;
 
         return $this;
     }
@@ -97,6 +127,27 @@ class MidaFakeProvider implements MidaProvider
             'MidaFakeProvider: turn ' . count($this->requests) . ' was not scripted. '
             . 'Queue another willAnswer()/willCallTool(), or set alwaysAnswers().'
         );
+    }
+
+    /**
+     * O mesmo turno que chat(), com os fragmentos de texto entregues ao $onDelta.
+     *
+     * Deliberadamente grosseiro — um delta por turno, não um por token: o que os
+     * testes precisam de pinar é QUANDO o texto sai, não em quantos pedaços. Um
+     * turno de ferramenta só emite alguma coisa se tiver preâmbulo, tal como o
+     * provider real.
+     */
+    public function chatStream(array $messages, array $tools, callable $onDelta): array
+    {
+        $this->streamedTurns++;
+        $response = $this->chat($messages, $tools);
+
+        $text = (string) ($response['content'] ?? '');
+        if ($text !== '') {
+            $onDelta($text);
+        }
+
+        return $response;
     }
 
     // ------------------------------------------------------------ inspection

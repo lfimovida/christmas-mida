@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 import {
+    FaArrowLeft,
     FaDownload,
     FaExternalLinkAlt,
     FaEye,
@@ -93,6 +94,13 @@ export default function Documents({ auth, documents = [], categories = [] }) {
 
             <div className="py-6 sm:py-10">
                 <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+                    {/* LF-11 — navegação de regresso ao início do formando. */}
+                    <Link
+                        href={route('homepage')}
+                        className="inline-flex items-center gap-2 mb-4 text-sm font-semibold text-gray-500 hover:text-primary transition-colors"
+                    >
+                        <FaArrowLeft /> Voltar ao Início
+                    </Link>
                     <div className="flex flex-col lg:flex-row gap-6 items-start">
                         {/* Sidebar de categorias */}
                         <aside className="w-full lg:w-64 shrink-0">
