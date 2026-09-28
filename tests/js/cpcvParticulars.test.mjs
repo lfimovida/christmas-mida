@@ -102,6 +102,10 @@ test('dados do comprador anterior postos de lado: o bloco diz de quem eram e par
     const text = plain(cardHtml(false, true, { previous_buyer: 'Ana Compradora', deal: { buyer_name: 'Bruno Comprador', amount_formatted: '170 000,00 €', accepted: true, is_live: true } })).replace(/ \./g, '.');
     assert.ok(text.includes('O estado civil, o documento e a morada do comprador eram de Ana Compradora — preenche-os para Bruno Comprador.'), text.slice(0, 1200));
     assert.ok(!plain(cardHtml(false)).includes('eram de'), 'o aviso aparece sem comprador anterior');
+    // With no deal yet there is no buyer to fill them in for.
+    const noDeal = plain(cardHtml(false, true, { previous_buyer: 'Ana Compradora' })).replace(/ \./g, '.');
+    assert.ok(noDeal.includes('eram de Ana Compradora. Preenche-os quando houver uma proposta aceite.'), noDeal.slice(0, 1200));
+    assert.ok(!noDeal.includes('comprador atual'));
 });
 
 // ------------------------------------------------ 3. clause lines say how

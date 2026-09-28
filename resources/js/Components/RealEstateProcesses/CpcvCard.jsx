@@ -236,7 +236,9 @@ export default function CpcvCard({ process, constants = {}, canManage }) {
                         {cpcv.previous_buyer && (
                             <p className="mt-2 text-sm text-amber-900 bg-amber-50 rounded-lg px-3 py-2 flex items-start gap-2">
                                 <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
-                                <span>O estado civil, o documento e a morada do comprador eram de <strong>{cpcv.previous_buyer}</strong> — preenche-os para {cpcv.deal?.buyer_name ? <strong>{cpcv.deal.buyer_name}</strong> : "o comprador atual"}.</span>
+                                <span>O estado civil, o documento e a morada do comprador eram de <strong>{cpcv.previous_buyer}</strong>{cpcv.deal?.buyer_name
+                                    ? <> — preenche-os para <strong>{cpcv.deal.buyer_name}</strong>.</>
+                                    : ". Preenche-os quando houver uma proposta aceite."}</span>
                             </p>
                         )}
                         {missingCount > 0 ? (
