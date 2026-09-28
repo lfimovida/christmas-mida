@@ -115,7 +115,7 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                                 {returnedAt && <p className="mt-1 text-xs">Devolvidos em {formatDate(returnedAt)}:</p>}
                                 {returnNote && <p className="mt-1 whitespace-pre-line break-words">{returnNote}</p>}
                                 <p className="mt-1">
-                                    Envia outro ficheiro em cada um e volta a carregar em <strong>«Submeter documentos»</strong>. Podes remover o ficheiro rejeitado.
+                                    Em cada um, carrega em <strong>«Enviar outro»</strong> (o ficheiro rejeitado sai) e no fim volta a carregar em <strong>«Submeter documentos»</strong>.
                                 </p>
                             </div>
                         )}

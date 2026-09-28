@@ -284,9 +284,11 @@ class RealEstatePropertyDocsRequestTest extends TestCase
                 ->where('documents.0.files.0.canRemove', true)
                 ->where('returnNote', $fresh->property_docs_return_note));
 
-        // Sending again adds a new draft; the rejected file stays until he removes it.
+        // «Enviar outro» replaces the returned rejection (Ricardo, 28/09/2026):
+        // the new file is a draft until he submits, and the rejected one goes.
         $this->ownerUpload($request->token, $rows[0]->id)->assertRedirect();
-        $this->assertSame(2, $this->process->propertyDocuments()->where('property_required_document_id', $rows[0]->id)->count());
+        $this->assertSame(1, $this->process->propertyDocuments()->where('property_required_document_id', $rows[0]->id)->count());
+        $this->assertDatabaseMissing('documents', ['id' => $a->id]);
         $this->assertNull($this->ownerFile($rows[0]->id)->submitted_at, 'sent again = a new draft until he submits');
 
         // A returned rejection no longer blocks «Concluir»: the row is simply missing.
@@ -651,6 +653,21 @@ class RealEstatePropertyDocsRequestTest extends TestCase
         ]])->render();
         $this->assertStringContainsString('Recebemos e aprovámos todos os documentos', $html);
         $this->assertStringContainsString('Rua X', $html);
+    }
+
+    public function test_a_rejection_not_yet_returned_is_kept_when_the_owner_adds_a_file(): void
+    {
+        $request = $this->enterDocumentsStage();
+        $row = $this->rows()->first();
+        $this->ownerSends($request->token, $row->id);
+        $file = $this->ownerFile($row->id);
+        $this->reject([$file->id], [$file->id => 'Ilegível.']);
+
+        // He does not know about it yet (no «Devolver»): his upload adds, and
+        // the consultant's rejection stays.
+        $this->ownerUpload($request->token, $row->id)->assertRedirect();
+        $this->assertDatabaseHas('documents', ['id' => $file->id, 'review_status' => 'rejected']);
+        $this->assertSame(2, $this->process->propertyDocuments()->where('property_required_document_id', $row->id)->count());
     }
 
     // ------------------------------------------------------------- helpers

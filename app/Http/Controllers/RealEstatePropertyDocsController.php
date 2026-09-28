@@ -73,9 +73,14 @@ class RealEstatePropertyDocsController extends Controller
     }
 
     /**
-     * Adds a file to a row. Nothing is replaced (several files per row, as in
-     * credit): a row that already has an accepted or a team file still takes
-     * more — the owner may have a newer certidão.
+     * Adds a file to a row (several files per row, as in credit): a row that
+     * already has an accepted or a team file still takes more — the owner may
+     * have a newer certidão.
+     *
+     * «Enviar outro» on a row sent back to him replaces what was turned down:
+     * his own rejected files on that row, already returned to him, go (credit's
+     * «Remover e enviar outro»; Ricardo, 28/09/2026). Team files and accepted
+     * files never do.
      */
     public function upload(Request $request, string $token)
     {
@@ -111,7 +116,7 @@ class RealEstatePropertyDocsController extends Controller
         $path = DocumentStorageService::storePersonalFile($file, 'real-estate-processes/' . $process->id . '/documentos-imovel');
 
         try {
-            DB::transaction(function () use ($file, $path, $process, $rowId) {
+            $replaced = DB::transaction(function () use ($file, $path, $process, $rowId) {
                 // Only real_estate_process_id, NEVER house_id: with house_id the
                 // file would fall into the public house-documents branch and be
                 // readable by any real-estate agent (H1 of LF-1166).
@@ -131,10 +136,28 @@ class RealEstatePropertyDocsController extends Controller
                     // consultant does not see it before that (as in credit).
                     'submitted_at' => null,
                 ]);
+
+                // Only rejections he was told about: one not returned yet still
+                // reads «a aguardar validação» to him and stays for the consultant.
+                return $process->propertyDocuments()
+                    ->where('property_required_document_id', $rowId)
+                    ->whereNull('created_by')
+                    ->where('review_status', 'rejected')
+                    ->when($process->property_docs_returned_at, fn ($q, $at) => $q->where('reviewed_at', '<=', $at), fn ($q) => $q->whereRaw('1 = 0'))
+                    ->get();
             });
         } catch (\Throwable $e) {
             DocumentStorageService::deleteFile($path);
             throw $e;
+        }
+
+        foreach ($replaced as $old) {
+            if (! DocumentStorageService::deleteDocument($old)) {
+                Log::warning('Documento rejeitado (proprietário) não apagado ao enviar outro', [
+                    'process_id' => $process->id,
+                    'document_id' => $old->id,
+                ]);
+            }
         }
 
         return redirect()
