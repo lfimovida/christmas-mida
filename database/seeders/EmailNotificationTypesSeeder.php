@@ -1125,7 +1125,8 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_type' => 'user_related',
                     'recipient_roles' => null,
                     'recipient_emails' => [],
-                    'user_related_field' => 'assigned_user_id',
+                    // LF-100383 — assigned, else creator, else the CEO.
+                    'user_related_field' => 'responsible_consultant_id',
                 ],
             ],
             [

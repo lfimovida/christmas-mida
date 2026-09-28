@@ -572,6 +572,33 @@ class RealEstatePropertyDocsRequestTest extends TestCase
         $this->assertSame('Marketing do Imóvel', $fresh->stage);
     }
 
+    public function test_the_submission_notice_goes_to_the_assigned_consultant_else_the_creator_else_the_ceo(): void
+    {
+        // Ricardo, 28/09/2026: the consultant the card shows — assigned, else
+        // who created the process — and the CEO when neither exists.
+        $ceo = $this->userWithRole('CEO');
+        $creator = $this->userWithRole('Consultant');
+        $request = $this->enterDocumentsStage();
+        $rows = $this->rows();
+
+        $this->ownerUpload($request->token, $rows[0]->id);
+        $this->ownerSubmit($request->token);
+        Notification::assertSentToTimes($this->consultant, RealEstatePropertyDocumentsSubmittedNotification::class, 1);
+
+        // No assigned consultant: the creator.
+        $this->process->forceFill(['assigned_user_id' => null, 'creator_id' => $creator->id])->save();
+        $this->ownerUpload($request->token, $rows[1]->id);
+        $this->ownerSubmit($request->token);
+        Notification::assertSentToTimes($creator, RealEstatePropertyDocumentsSubmittedNotification::class, 1);
+        Notification::assertSentToTimes($this->consultant, RealEstatePropertyDocumentsSubmittedNotification::class, 1);
+
+        // Neither (both users gone): the CEO, so the notice never goes to nobody.
+        $this->process->forceFill(['assigned_user_id' => null, 'creator_id' => null])->save();
+        $this->ownerUpload($request->token, $rows[2]->id);
+        $this->ownerSubmit($request->token);
+        Notification::assertSentToTimes($ceo, RealEstatePropertyDocumentsSubmittedNotification::class, 1);
+    }
+
     // ------------------------------------------------------------- helpers
 
     private function approve(array $ids)

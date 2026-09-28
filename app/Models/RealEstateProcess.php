@@ -810,6 +810,19 @@ class RealEstateProcess extends Model
         return $this->assignee ?? $this->creator;
     }
 
+    /**
+     * Who is told when the owner acts (LF-100383, Ricardo 28/09/2026): the
+     * consultant the card shows — assigned, else who created the process —
+     * and the CEO when neither exists any more, so the notice never goes to
+     * nobody. Read by EmailNotificationService as the type's
+     * `user_related_field` (same pattern as Proposal::structure_ddj_id).
+     */
+    public function getResponsibleConsultantIdAttribute(): ?int
+    {
+        return $this->responsibleConsultant()?->id
+            ?? User::role('CEO')->orderBy('id')->value('id');
+    }
+
     // ------------------------------------------- documentos do imóvel (F3)
 
     /** `documents.document_type` do material de marketing do imóvel. */
