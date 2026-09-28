@@ -19,6 +19,8 @@ import { SINGLE_ICON_DATETIME_INPUT } from '@/Components/ProcessManagement/dateT
 import { parseScheduledAt, nextPendingSend, isSendDue } from '@/lib/bankSchedule';
 import { CONTACT_FIELDS, syncContactFields } from '@/lib/bankContactSync';
 import MessageTextarea, { MessagePreview } from '@/Components/ProcessManagement/MessageTextarea';
+import Modal from '@/Components/Modal';
+import { Button } from '@/Components/ui/button';
 
 // Nomes curtos para exibição (o valor real enviado é o bank_name do contacto).
 const SHORT = {
@@ -597,6 +599,12 @@ export default function BanksCommunicationCard({
     // 'responded' | 'reopen' | null — which channel confirmation dialog is open.
     // The app's own dialogs, never window.confirm (page-wide convention).
     const [confirmAction, setConfirmAction] = useState(null);
+    // O modal fecha com animação: enquanto sai, continua a mostrar o texto da
+    // ação que se confirmou (o estado já voltou a null), em vez de trocar para
+    // o da outra ação durante 200 ms.
+    const lastConfirmActionRef = useRef(null);
+    if (confirmAction) lastConfirmActionRef.current = confirmAction;
+    const shownConfirmAction = confirmAction ?? lastConfirmActionRef.current;
 
     const confirmChannelAction = () => {
         const responded = confirmAction === 'responded';
@@ -1321,37 +1329,31 @@ export default function BanksCommunicationCard({
             )}
 
             {/* Confirmação de desligar/reativar a automação — no padrão dos dialogs da página. */}
-            {confirmAction && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setConfirmAction(null)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
-                        <h3 className="text-lg font-black text-primary mb-3">
-                            {confirmAction === 'responded' ? 'Todos os bancos responderam?' : 'Voltar a aguardar respostas?'}
-                        </h3>
-                        <p className="text-sm text-gray-600 mb-4">
-                            {confirmAction === 'responded'
-                                ? 'Os lembretes automáticos são desligados e os agendamentos por sair são cancelados. Continuas a poder escrever aos bancos por aqui, com anexos, a qualquer momento.'
-                                : 'O processo volta a contar como estando à espera dos bancos. Podes reativar os lembretes automáticos na aba "Lembretes"; o histórico mantém-se.'}
-                        </p>
-                        <div className="flex justify-end gap-2">
-                            <button
-                                type="button"
-                                onClick={() => setConfirmAction(null)}
-                                className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50"
-                            >
-                                Cancelar
-                            </button>
-                            <button
-                                type="button"
-                                onClick={confirmChannelAction}
-                                disabled={busy}
-                                className="px-6 py-2 rounded-lg bg-primary text-white font-bold hover:bg-primary/90 disabled:opacity-60"
-                            >
-                                {confirmAction === 'responded' ? 'Desligar lembretes' : 'Reabrir'}
-                            </button>
-                        </div>
+            <Modal
+                show={!!confirmAction}
+                onClose={() => setConfirmAction(null)}
+                maxWidth="lg"
+                labelledBy="banks-confirm-action-title"
+            >
+                <div className="p-6">
+                    <h2 id="banks-confirm-action-title" className="text-lg font-black text-primary mb-3">
+                        {shownConfirmAction === 'responded' ? 'Todos os bancos responderam?' : 'Voltar a aguardar respostas?'}
+                    </h2>
+                    <p className="text-sm text-neutral-700 mb-4">
+                        {shownConfirmAction === 'responded'
+                            ? 'Os lembretes automáticos são desligados e os agendamentos por sair são cancelados. Continuas a poder escrever aos bancos por aqui, com anexos, a qualquer momento.'
+                            : 'O processo volta a contar como estando à espera dos bancos. Podes reativar os lembretes automáticos na aba "Lembretes"; o histórico mantém-se.'}
+                    </p>
+                    <div className="flex flex-wrap justify-end gap-2">
+                        <Button type="button" variant="secondary" onClick={() => setConfirmAction(null)}>
+                            Cancelar
+                        </Button>
+                        <Button type="button" onClick={confirmChannelAction} disabled={busy}>
+                            {shownConfirmAction === 'responded' ? 'Desligar lembretes' : 'Reabrir'}
+                        </Button>
                     </div>
                 </div>
-            )}
+            </Modal>
         </div>
     );
 }

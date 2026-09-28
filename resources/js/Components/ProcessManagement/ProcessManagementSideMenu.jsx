@@ -5,7 +5,8 @@ import { creditRoute } from "@/lib/creditListScope";
 import { FaStar, FaTimes, FaExclamationTriangle, FaBan } from "react-icons/fa";
 import { useState, useEffect, useRef, memo, useMemo } from "react";
 import { FaTimes as FaClose } from "react-icons/fa";
-import { useFocusTrap } from "@/lib/focusTrap";
+import * as SheetPrimitive from "@radix-ui/react-dialog";
+import { Sheet, SheetPortal, SheetOverlay, SheetTitle } from "@/Components/ui/sheet";
 
 // Priority Icon Components
 function PriorityHighIcon({ className = "" }) {
@@ -90,8 +91,19 @@ function ProcessManagementSideMenu({
     const [internalMobileMenuOpen, setInternalMobileMenuOpen] = useState(false);
     const menuOpen = setIsMobileMenuOpen ? isMobileMenuOpen : internalMobileMenuOpen;
     const setMenuOpen = setIsMobileMenuOpen || setInternalMobileMenuOpen;
-    const mobilePanelRef = useRef(null);
-    useFocusTrap(mobilePanelRef, menuOpen, { onEscape: () => setMenuOpen(false) });
+    // LF-100369 B4 — o menu do telemóvel é uma folha lateral (Radix Dialog):
+    // nome, Tab preso, Esc e clique fora fecham, o foco volta ao botão que o
+    // abriu. Só existe abaixo de `lg`; se o ecrã crescer com ele aberto (rodar um
+    // tablet), fecha-se, senão ficava um diálogo modal invisível a bloquear a página.
+    useEffect(() => {
+        if (!menuOpen || typeof window === "undefined" || !window.matchMedia) return undefined;
+        const lg = window.matchMedia("(min-width: 1024px)");
+        const onChange = () => { if (lg.matches) setMenuOpen(false); };
+        onChange();
+        lg.addEventListener?.("change", onChange);
+        return () => lg.removeEventListener?.("change", onChange);
+    }, [menuOpen]);
+    const openerRef = useRef(null);
     const [showMorePriority, setShowMorePriority] = useState(false);
     const [showMoreStage, setShowMoreStage] = useState(false);
     const [showMoreIssuer, setShowMoreIssuer] = useState(false);
@@ -596,46 +608,39 @@ function ProcessManagementSideMenu({
         <>
             {/* Mobile Menu Button - Will be rendered by parent component */}
 
-            {/* Mobile Menu Overlay */}
-            {/* LF-100369 B6 — fechado, o painel ficava só transparente e os
-                links continuavam no Tab; agora é `inert`. Aberto: diálogo com
-                nome, Tab preso e Esc a fechar. */}
-            <div
-                className={`lg:hidden fixed inset-0 z-40 transition-opacity duration-300 ${
-                    menuOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-                }`}
-                inert={menuOpen ? undefined : ""}
-            >
-                <div
-                    className="fixed inset-0 bg-black/50"
-                    onClick={() => setMenuOpen(false)}
-                />
-                <div
-                    ref={mobilePanelRef}
-                    role="dialog"
-                    aria-modal="true"
-                    aria-labelledby="pm-side-menu-title"
-                    className={`absolute left-0 top-0 bottom-0 w-full bg-white shadow-xl flex flex-col transition-transform duration-300 ease-in-out ${
-                        menuOpen ? 'translate-x-0' : '-translate-x-full'
-                    }`}
-                    onClick={(e) => e.stopPropagation()}
-                >
-                    <div className="p-4 flex justify-between items-center border-b flex-shrink-0">
-                        <h2 id="pm-side-menu-title" className="text-primary font-bold text-lg">Processos de Crédito</h2>
-                        <button
-                            type="button"
-                            onClick={() => setMenuOpen(false)}
-                            aria-label="Fechar menu"
-                            className="p-3 hover:bg-gray-100 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                        >
-                            <FaClose className="w-5 h-5 text-gray-600" />
-                        </button>
-                    </div>
-                    <div className="flex-1 overflow-hidden">
-                        {MenuContent({ isMobile: true })}
-                    </div>
-                </div>
-            </div>
+            {/* Mobile Menu — folha lateral (ver o efeito lá em cima). Só se
+                monta aberta; o painel de secretária abaixo não muda. */}
+            <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+                <SheetPortal>
+                    <SheetOverlay className="lg:hidden z-40 bg-neutral-900/50 motion-reduce:animate-none" />
+                    <SheetPrimitive.Content
+                        aria-describedby={undefined}
+                        onOpenAutoFocus={() => { openerRef.current = document.activeElement; }}
+                        onCloseAutoFocus={(e) => {
+                            // Sem <DialogTrigger> o Radix mandava o foco para o <body>:
+                            // devolve-o a quem abriu (o botão do menu / a miniatura).
+                            const el = openerRef.current;
+                            if (el && el.isConnected && typeof el.focus === "function") { e.preventDefault(); el.focus(); }
+                        }}
+                        className="lg:hidden fixed inset-y-0 left-0 z-40 w-full bg-white shadow-lg flex flex-col focus:outline-none motion-reduce:animate-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:duration-300 data-[state=open]:duration-300 data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left"
+                    >
+                        <div className="p-4 flex justify-between items-center border-b border-neutral-200 flex-shrink-0">
+                            <SheetTitle className="text-primary font-bold text-lg">Processos de Crédito</SheetTitle>
+                            <button
+                                type="button"
+                                onClick={() => setMenuOpen(false)}
+                                aria-label="Fechar menu"
+                                className="p-3 hover:bg-neutral-100 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                            >
+                                <FaClose className="w-5 h-5 text-neutral-700" />
+                            </button>
+                        </div>
+                        <div className="flex-1 overflow-hidden">
+                            {MenuContent({ isMobile: true })}
+                        </div>
+                    </SheetPrimitive.Content>
+                </SheetPortal>
+            </Sheet>
 
             {/* Desktop Side Menu */}
             <aside className="hidden lg:block w-80 xl:w-96 flex-shrink-0 sticky top-24 self-start">

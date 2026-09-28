@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { usePage } from '@inertiajs/react';
 import PopupClientDetails, { PhoneLine, ProcessLink } from './PopupClientDetails';
-import { useFocusTrap } from '@/lib/focusTrap';
+import Modal from '@/Components/Modal';
 
 // Pop-up de notificação de prioridade alta: aniversários de clientes hoje.
 // Aparece na homepage (só para perfis com carteira própria — o backend decide
@@ -20,19 +20,15 @@ export default function BirthdayPopup() {
         try { return localStorage.getItem(todayKey) === '1'; } catch { return false; }
     });
 
-    // LF-100369 U12/B4 (mínimo) — diálogo a sério: nome, foco no título ao
-    // abrir, Tab preso lá dentro e Esc a esconder SÓ nesta visita (como o
-    // pop-up de apólices em risco: um Esc por engano não o apaga até amanhã).
+    // LF-100369 U12/B4 — o Modal partilhado: nome, foco no título ao abrir,
+    // Tab preso lá dentro, foco devolvido, animação; o Esc (e o clique no fundo)
+    // escondem SÓ nesta visita (como o pop-up de apólices em risco: um Esc por
+    // engano não o apaga até amanhã). «Fechar» é que o dá por visto hoje.
     const [hiddenNow, setHiddenNow] = useState(false);
     const open = birthdaysToday.length > 0 && !dismissed && !hiddenNow;
-    const dialogRef = useRef(null);
     const titleRef = useRef(null);
-    useFocusTrap(dialogRef, open, { onEscape: () => setHiddenNow(true) });
-    useEffect(() => {
-        if (open) titleRef.current?.focus?.();
-    }, [open]);
 
-    if (!open) return null;
+    if (birthdaysToday.length === 0) return null;
 
     const close = () => {
         setDismissed(true);
@@ -49,13 +45,16 @@ export default function BirthdayPopup() {
     const multiple = birthdaysToday.length > 1;
 
     return (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4">
+        <Modal
+            show={open}
+            onClose={() => setHiddenNow(true)}
+            maxWidth="xl"
+            zIndex="z-[100]"
+            labelledBy="birthday-popup-title"
+            initialFocus={titleRef}
+        >
             <div
-                ref={dialogRef}
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="birthday-popup-title"
-                className="relative w-full max-w-xl rounded-[36px] px-8 sm:px-12 py-12 text-center text-neutral-900 shadow-2xl"
+                className="px-8 sm:px-12 py-12 text-center text-neutral-900"
                 style={{ background: 'linear-gradient(135deg, #F6C63C 0%, #EFA92C 55%, #E08A1E 100%)' }}
             >
                 {multiple ? (
@@ -81,7 +80,7 @@ export default function BirthdayPopup() {
                                             type="button"
                                             onClick={() => contact(c.phone)}
                                             disabled={!c.phone}
-                                            className="bg-white text-gray-900 px-4 py-2 rounded-full text-xs font-bold hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                                            className="bg-white text-neutral-900 px-4 py-2 rounded-full text-xs font-bold hover:bg-neutral-100 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900"
                                         >
                                             Entra em contacto
                                         </button>
@@ -118,7 +117,7 @@ export default function BirthdayPopup() {
                             <button
                                 type="button"
                                 onClick={() => contact(birthdaysToday[0].phone)}
-                                className="bg-black text-white px-8 py-3 rounded-full font-bold hover:bg-black/80 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-2"
+                                className="bg-neutral-900 text-white px-8 py-3 rounded-full font-bold hover:bg-neutral-800 transition-colors motion-reduce:transition-none focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-2"
                             >
                                 Entra em contacto
                             </button>
@@ -127,6 +126,6 @@ export default function BirthdayPopup() {
                     </>
                 )}
             </div>
-        </div>
+        </Modal>
     );
 }

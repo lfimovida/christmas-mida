@@ -1,6 +1,7 @@
 import { router } from "@inertiajs/react";
-import { memo, useRef, useState } from "react";
-import { useFocusTrap } from "@/lib/focusTrap";
+import { memo, useEffect, useRef, useState } from "react";
+import * as SheetPrimitive from "@radix-ui/react-dialog";
+import { Sheet, SheetPortal, SheetOverlay, SheetTitle } from "@/Components/ui/sheet";
 import { FaStar, FaTimes, FaExclamationTriangle, FaHourglassEnd, FaTimes as FaClose } from "react-icons/fa";
 import { PersonIcon } from "@/Components/Icons";
 import PriorityIcon from "./PriorityIcon";
@@ -58,9 +59,19 @@ function SideMenu({
     const [internalOpen, setInternalOpen] = useState(false);
     const menuOpen = setIsMobileMenuOpen ? isMobileMenuOpen : internalOpen;
     const setMenuOpen = setIsMobileMenuOpen || setInternalOpen;
-    // LF-100369 B6 — diálogo no telemóvel: Tab preso, Esc fecha.
-    const mobilePanelRef = useRef(null);
-    useFocusTrap(mobilePanelRef, menuOpen, { onEscape: () => setMenuOpen(false) });
+    // LF-100369 B6/B4 — no telemóvel é uma folha lateral (Radix Dialog): nome,
+    // Tab preso, Esc e clique fora fecham, o foco volta ao botão que a abriu.
+    // Só existe abaixo de `lg`; se o ecrã crescer com ela aberta (rodar um
+    // tablet), fecha-se, senão ficava um diálogo modal invisível a bloquear a página.
+    useEffect(() => {
+        if (!menuOpen || typeof window === "undefined" || !window.matchMedia) return undefined;
+        const lg = window.matchMedia("(min-width: 1024px)");
+        const onChange = () => { if (lg.matches) setMenuOpen(false); };
+        onChange();
+        lg.addEventListener?.("change", onChange);
+        return () => lg.removeEventListener?.("change", onChange);
+    }, [menuOpen]);
+    const openerRef = useRef(null);
     const [showMoreConsultants, setShowMoreConsultants] = useState(false);
 
     const go = (url) => {
@@ -144,16 +155,28 @@ function SideMenu({
 
     return (
         <>
-            <div className={`lg:hidden fixed inset-0 z-40 transition-opacity duration-300 ${menuOpen ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"}`} inert={menuOpen ? undefined : ""}>
-                <div className="fixed inset-0 bg-black/50" onClick={() => setMenuOpen(false)} />
-                <div ref={mobilePanelRef} role="dialog" aria-modal="true" aria-labelledby="re-side-menu-title" className={`absolute left-0 top-0 bottom-0 w-full bg-white shadow-xl flex flex-col transition-transform duration-300 ease-in-out ${menuOpen ? "translate-x-0" : "-translate-x-full"}`} onClick={(e) => e.stopPropagation()}>
-                    <div className="p-4 flex justify-between items-center border-b flex-shrink-0">
-                        <h2 id="re-side-menu-title" className="text-primary font-bold text-lg">Processos de Imobiliário</h2>
-                        <button type="button" onClick={() => setMenuOpen(false)} className="p-3 hover:bg-gray-100 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-label="Fechar menu"><FaClose className="w-5 h-5 text-gray-600" /></button>
-                    </div>
-                    <div className="flex-1 overflow-hidden">{content(true)}</div>
-                </div>
-            </div>
+            <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+                <SheetPortal>
+                    <SheetOverlay className="lg:hidden z-40 bg-neutral-900/50 motion-reduce:animate-none" />
+                    <SheetPrimitive.Content
+                        aria-describedby={undefined}
+                        onOpenAutoFocus={() => { openerRef.current = document.activeElement; }}
+                        onCloseAutoFocus={(e) => {
+                            // Sem <DialogTrigger> o Radix mandava o foco para o <body>:
+                            // devolve-o a quem abriu (o botão do menu / a miniatura).
+                            const el = openerRef.current;
+                            if (el && el.isConnected && typeof el.focus === "function") { e.preventDefault(); el.focus(); }
+                        }}
+                        className="lg:hidden fixed inset-y-0 left-0 z-40 w-full bg-white shadow-lg flex flex-col focus:outline-none motion-reduce:animate-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:duration-300 data-[state=open]:duration-300 data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left"
+                    >
+                        <div className="p-4 flex justify-between items-center border-b border-neutral-200 flex-shrink-0">
+                            <SheetTitle className="text-primary font-bold text-lg">Processos de Imobiliário</SheetTitle>
+                            <button type="button" onClick={() => setMenuOpen(false)} className="p-3 hover:bg-neutral-100 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-label="Fechar menu"><FaClose className="w-5 h-5 text-neutral-700" /></button>
+                        </div>
+                        <div className="flex-1 overflow-hidden">{content(true)}</div>
+                    </SheetPrimitive.Content>
+                </SheetPortal>
+            </Sheet>
 
             {/* Cresce com o conteúdo; só quando não cabe no ecrã é que faz scroll —
                 e faz-o na própria coluna, com a barra visível, em vez de num
