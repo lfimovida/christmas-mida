@@ -307,6 +307,27 @@ class FineSameBankOffersTest extends TestCase
         $this->assertSame(2, BankFine::where('proposal_id', $p->id)->count());
     }
 
+    public function test_a_renamed_or_free_text_column_is_still_the_same_bank_slot(): void
+    {
+        // Revisão r10 F1: com a coluna principal renomeada para «CGD –
+        // AQUISIÇÃO», o diálogo não encontra o contacto pelo nome exato e o envio
+        // chega sem bank_contact_id. Continua a ser a CGD: 409, nada criado.
+        $p = $this->makeProposal();
+        $first = $this->withFirstFine($p);
+        // E uma FINE antiga da CGD submetida por uma coluna sem contacto.
+        $legacy = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'CGD', 'scenario_type' => 'mista', 'path' => 'x/legacy.pdf']);
+
+        $res = $this->actingAs($this->gc)->postJson(route('process.fines.submit-analysed', $p->id), [
+            'extraction_id' => $this->extraction($p, 'cgd-obras.pdf')->id,
+            'bank_name' => 'CGD – AQUISIÇÃO',
+            'scenario_type' => 'mista',
+        ]);
+
+        $res->assertStatus(409);
+        $this->assertEqualsCanonicalizing([$first->id, $legacy->id], array_column($res->json('existing'), 'id'));
+        $this->assertSame(2, BankFine::where('proposal_id', $p->id)->count());
+    }
+
     public function test_a_first_fine_in_an_empty_slot_needs_no_choice(): void
     {
         $p = $this->makeProposal();
@@ -614,6 +635,29 @@ class FineSameBankOffersTest extends TestCase
             $message = $e->getMessage();
         }
         $this->assertStringContainsString('Valor de Aquisição', (string) $message);
+    }
+
+    public function test_with_both_cgd_columns_renamed_a_bare_cgd_may_be_either_but_a_full_name_is_strict(): void
+    {
+        // Revisão r10 F3.
+        $make = function (): Proposal {
+            $p = $this->makeProposal();
+            $this->twoOfferMap($p);
+            FundingSimulationMap::where('proposal_id', $p->id)->where('bank_name', 'CGD')->update(['bank_name' => 'CGD – Aquisição', 'valor_aquisicao' => '200.000,00']);
+            FundingSimulationMap::where('proposal_id', $p->id)->where('bank_name', 'CGD – Aquisição + obras')->update(['valor_aquisicao' => '235.000,00']);
+
+            return $p;
+        };
+        $ok = (new FineReportWriter($this->fakeProvider('Na CGD, com um valor de aquisição de 235.000€, a prestação mensal é de 950,00€.', new \stdClass())))->writeFor($make(), 0);
+        $this->assertStringContainsString('235.000€', $ok['draft']);
+
+        $message = null;
+        try {
+            (new FineReportWriter($this->fakeProvider('Na CGD – Aquisição + obras, com um valor de aquisição de 200.000€, a prestação mensal é de 950,00€.', new \stdClass())))->writeFor($make(), 0);
+        } catch (\RuntimeException $e) {
+            $message = $e->getMessage();
+        }
+        $this->assertStringContainsString('CGD – Aquisição + obras', (string) $message);
     }
 
     public function test_deleting_one_offer_excludes_only_that_column_from_the_draft(): void

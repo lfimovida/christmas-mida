@@ -34,7 +34,7 @@ test('nome da oferta: ganha o banco à frente quando não o diz, recusa só o ba
     assert.equal(fineOfferColumnName('CGD', 'x'.repeat(100)).length, 60);
 });
 
-test('conflitos: a mesma chave do servidor (contacto do banco, senão o nome exato) e o mesmo cenário', () => {
+test('conflitos: a mesma chave do servidor (contacto do banco, ou o mesmo banco pelo nome) e o mesmo cenário', () => {
     const fines = [
         { id: 1, bank_contact_id: 7, bank_name: 'CGD', scenario_type: 'mista' },
         { id: 2, bank_contact_id: 7, bank_name: 'CGD', scenario_type: 'fixa' },
@@ -44,6 +44,8 @@ test('conflitos: a mesma chave do servidor (contacto do banco, senão o nome exa
     assert.deepEqual(fineSlotConflicts(fines, { bankContactId: '7', bankName: 'CGD', scenarioType: 'mista' }).map(f => f.id), [1]);
     assert.deepEqual(fineSlotConflicts(fines, { bankContactId: '7', bankName: 'CGD', scenarioType: 'variavel_6m' }).map(f => f.id), []);
     assert.deepEqual(fineSlotConflicts(fines, { bankContactId: null, bankName: 'BANCO X', scenarioType: '' }).map(f => f.id), [4]);
+    // Revisão r10 F1: uma coluna renomeada, sem contacto exato, continua a ser a CGD.
+    assert.deepEqual(fineSlotConflicts(fines, { bankContactId: null, bankName: 'CGD – AQUISIÇÃO', scenarioType: 'mista' }).map(f => f.id), [1]);
 });
 
 test('nome sugerido: a finalidade que a FINE indica, senão «Opção N», nunca um nome já usado', () => {
@@ -81,6 +83,12 @@ test('coluna de destino: a FINE principal nunca escreve na coluna da outra ofert
     // Revisão r7/r8: a coluna principal renomeada (carimbada com a FINE 10) é
     // a da próxima FINE principal — nada de uma segunda «CGD».
     assert.equal(fineTargetColumnIndex({ type: 'mista', banks: ['CGD – AQUISIÇÃO', 'CGD – Aquisição + obras'], expenses: { sourceBankFineId: ['10', '11'] } }, 'CGD', { fines }), 0);
+    // Revisão r10 F6: a única coluna da CGD do separador é a de uma oferta (de
+    // outro cenário) sem proveniência — a FINE principal não escreve nela.
+    assert.equal(fineTargetColumnIndex({ type: 'fixa', banks: ['CGD – Aquisição + obras'], expenses: {} }, 'CGD', { fines: [{ ...fines[1], scenario_type: 'mista' }] }), -1);
+    // Revisão r9 I1: uma coluna carimbada com a principal de OUTRO cenário não é
+    // a principal deste (com uma oferta a mais aqui).
+    assert.equal(fineTargetColumnIndex({ type: 'mista', banks: ['CGD – FIXA', 'CGD – Aquisição + obras'], expenses: { sourceBankFineId: ['12', '11'] } }, 'CGD', { fines: [...fines.map(f => ({ ...f, scenario_type: 'mista' })), { id: 12, bank_name: 'CGD', scenario_type: 'fixa', offer_label: null }] }), -1);
     // Revisão r5 R5/J1: o fluxo real — «CGD» escolhida, só a coluna «CGD/125.000»
     // no separador, sem ofertas: é essa a coluna (nada de uma segunda).
     assert.equal(fineTargetColumnIndex({ type: 'fixa', banks: ['ATUAL', 'CGD/125.000'], expenses: {} }, 'CGD', { fines: [fines[0]] }), 1);
@@ -127,6 +135,9 @@ test('nota «sem FINE» do PDF: por coluna, como na página do cliente', () => {
     const renamed = { type: 'mista', banks: ['CGD – AQUISIÇÃO', 'CGD – Obras'], expenses: { sourceBankFineId: ['10', '11'] } };
     assert.equal(fineColumnHasFine(fines, 'CGD – AQUISIÇÃO', renamed), true);
     assert.equal(fineColumnHasFine(fines, 'CGD – AQUISIÇÃO', { ...renamed, expenses: {} }), false);
+    // Revisão r9 L1: a coluna de uma oferta renomeada, carimbada com a sua FINE.
+    const renamedOffer = { type: 'mista', banks: ['CGD', 'CGD – Aq. + Obras'], expenses: { sourceBankFineId: ['10', '11'] } };
+    assert.equal(fineColumnHasFine(fines, 'CGD – Aq. + Obras', renamedOffer), true);
 });
 
 test('o diálogo pergunta substituir / novo cenário e não submete sem escolha', () => {

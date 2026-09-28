@@ -866,7 +866,11 @@ PROMPT;
                     // LF-100380: «CGD» sozinho, com duas propostas da CGD no
                     // mapa, pode ser qualquer uma delas — o valor tem de ser o
                     // de uma das colunas desse banco (nunca um valor inventado).
-                    foreach ($this->sameBankColumns($banks, $index) as $sibling) {
+                    // …e, quando a mesma menção designou várias colunas do mesmo
+                    // banco (todas renomeadas, «CGD» sozinho), qualquer uma delas.
+                    $code = BankNameMatcher::canonical((string) ($banks[$index]['bank_name'] ?? ''));
+                    $group = array_filter($resolved, fn ($i) => BankNameMatcher::canonical((string) ($banks[$i]['bank_name'] ?? '')) === $code);
+                    foreach (array_unique(array_merge($this->sameBankColumns($banks, $index), count($group) > 1 ? $group : [])) as $sibling) {
                         $value = $this->mapNumber($banks[$sibling]['valor_aquisicao'] ?? null);
                         foreach ($amount as $candidate) {
                             $matches = $matches || ($value !== null && abs($value - $candidate) < 0.005);
@@ -1044,6 +1048,19 @@ PROMPT;
         return $out;
     }
 
+    /** LF-100380 — o banco tem uma coluna cujo cabeçalho é SÓ o banco («CGD»)? */
+    private function bankHasBareColumn(array $banks, string $code): bool
+    {
+        foreach ($banks as $bank) {
+            $name = (string) ($bank['bank_name'] ?? '');
+            if (BankNameMatcher::canonical($name) === $code && isset(BankNameMatcher::lookup()[BankNameMatcher::normalize($name)])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** Revisão C-2 — o nome da coluna e os aliases do BankNameMatcher, normalizados. */
     private function bankForms(array $bank): array
     {
@@ -1077,7 +1094,11 @@ PROMPT;
         $spans = [];
         foreach ($banks as $index => $bank) {
             $own = BankNameMatcher::normalize((string) ($bank['bank_name'] ?? ''));
-            $isExtraOffer = ($shared[$canonicals[$index]] ?? 0) > 1 && $own !== '' && ! isset(BankNameMatcher::lookup()[$own]);
+            // Só quando o banco TEM uma coluna que é só o banco («CGD»): com as
+            // duas renomeadas («CGD – Aquisição» / «CGD – Aquisição + obras»),
+            // «CGD» sozinho pode ser qualquer uma (revisão r10 F3).
+            $isExtraOffer = ($shared[$canonicals[$index]] ?? 0) > 1 && $own !== '' && ! isset(BankNameMatcher::lookup()[$own])
+                && $this->bankHasBareColumn($banks, $canonicals[$index]);
             foreach ($isExtraOffer ? [$own] : $this->bankForms($bank) as $form) {
                 $needle = ' ' . $form . ' ';
                 for ($at = strpos($flat, $needle); $at !== false; $at = strpos($flat, $needle, $at + 1)) {

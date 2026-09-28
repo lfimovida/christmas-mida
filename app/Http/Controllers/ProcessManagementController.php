@@ -10453,6 +10453,15 @@ class ProcessManagementController extends Controller
         $bank = !empty($validated['bank_contact_id'])
             ? \App\Models\BankContact::find($validated['bank_contact_id'])
             : null;
+        // LF-100380 (revisão r10 F1): como no uploadFine, uma coluna sem
+        // contacto exato («CGD – AQUISIÇÃO», «CGD HABITAÇÃO») é do banco que o
+        // nome designa. Sem isto, a FINE caía noutro «lugar» que as FINEs já
+        // submetidas do mesmo banco e a escolha substituir/novo cenário nunca
+        // era pedida.
+        if (! $bank && ! empty($validated['bank_name']) && ! \App\Support\BankNameMatcher::isCurrentLoan($validated['bank_name'])) {
+            $bank = \App\Models\BankContact::all(['id', 'bank_name'])
+                ->first(fn ($bc) => \App\Support\BankNameMatcher::matches($bc->bank_name, $validated['bank_name']));
+        }
         $bankName = $bank?->bank_name ?? ($validated['bank_name'] ?? $extraction->bank_name);
 
         // The scenario the GC confirmed in the dialog; when the request carries
@@ -10507,12 +10516,22 @@ class ProcessManagementController extends Controller
             // As FINEs vivas deste banco NESTE cenário (LF-100181). Uma linha
             // expurgada não é «a FINE anterior»: é o registo de uma que já foi
             // apagada por RGPD, e fica (LF-100200).
+            // O lugar é o BANCO (canonicamente — contacto ou nome livre, que
+            // designem o mesmo banco) neste cenário: FINEs antigas submetidas
+            // por uma coluna sem contacto também contam (revisão r10 F1).
             $sameSlot = \App\Models\BankFine::where('proposal_id', $proposal->id)
-                ->forBankAndScenario($bank, $bankName, $scenarioType)
+                ->when(
+                    $scenarioType !== null,
+                    fn ($q) => $q->where('scenario_type', $scenarioType),
+                    fn ($q) => $q->whereNull('scenario_type')
+                )
                 ->whereNull('purged_at')
                 ->orderBy('id')
                 ->lockForUpdate()
-                ->get();
+                ->get()
+                ->filter(fn ($f) => ($bank && (int) $f->bank_contact_id === (int) $bank->id)
+                    || \App\Support\BankNameMatcher::matches($f->bank_name, $bankName))
+                ->values();
 
             $offerLabel = null;
             $toReplace = collect();

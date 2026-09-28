@@ -61,6 +61,7 @@ import {
     simAppendBankColumn,
     simBankCanonical,
     simBankMatches,
+    simBankNormalize,
     simBankIsCurrentLoan,
     simOrphanedBankNames,
     simRemapSourceFineIds,
@@ -3229,9 +3230,15 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             if (next.fineChoice === 'new_offer' && !next.offerLabel) {
                 next.offerLabel = fineDefaultOfferLabel(next.bankName, next.purpose, conflicts);
             }
-            // Escrever o nome não mexe nos checks; mudar a escolha muda a
-            // coluna comparada («atual: …»), por isso recalcula os blocos.
-            if (patch.fineChoice === undefined && patch.replaceFineId === undefined) return next;
+            // Escrever o nome não mexe nos checks — salvo quando o nome passa a
+            // ser (ou deixa de ser) o de uma coluna que já existe: aí o «atual:
+            // …» e os checks têm de ser os dessa coluna (revisão r10 F4). Mudar
+            // a escolha muda a coluna comparada, por isso recalcula os blocos.
+            const labelCol = fineOfferColumnName(next.bankName, next.offerLabel);
+            const hitsColumn = !!labelCol && (scenariosRef.current || []).some(sc => (sc?.banks || []).some(b => simBankNormalize(b) === simBankNormalize(labelCol)));
+            const hitChanged = next.fineChoice === 'new_offer' && hitsColumn !== !!prev.offerHitsColumn;
+            next.offerHitsColumn = hitsColumn;
+            if (patch.fineChoice === undefined && patch.replaceFineId === undefined && !hitChanged) return next;
             return { ...next, groups: buildFineGroups(next.rawGroups, next.bankName, next.threshold, fineReviewTarget(next)) };
         });
     };

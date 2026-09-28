@@ -165,15 +165,16 @@ export function fineOfferColumnName(bankName, label) {
 
 /**
  * As FINEs já submetidas que ocupam o lugar desta: o mesmo banco no mesmo
- * cenário. A MESMA chave que o servidor usa (BankFine::scopeForBankAndScenario):
- * o contacto do banco quando há um, senão o nome exato de uma coluna livre.
+ * cenário. A MESMA chave que o servidor usa em submitAnalysedFine: o contacto
+ * do banco, ou o nome que designa o mesmo banco (canonicamente) — uma coluna
+ * renomeada («CGD – AQUISIÇÃO») continua a ser a CGD (revisão r10 F1).
  */
 export function fineSlotConflicts(fines = [], { bankContactId = null, bankName = "", scenarioType = null } = {}) {
     const type = scenarioType || null;
+    const code = simBankCanonical(bankName);
     return (fines || []).filter((f) => {
-        const sameBank = bankContactId
-            ? String(f.bank_contact_id ?? "") === String(bankContactId)
-            : (f.bank_contact_id == null && String(f.bank_name ?? "") === String(bankName ?? ""));
+        const sameBank = (bankContactId && String(f.bank_contact_id ?? "") === String(bankContactId))
+            || (code !== "" && simBankCanonical(f.bank_name) === code);
         return sameBank && (f.scenario_type || null) === type;
     });
 }
@@ -238,7 +239,7 @@ export function fineTargetColumnIndex(scenario, bankName, { fineId = null, offer
     const chosen = simBankNormalize(bankName);
     // Uma coluna carimbada com a FINE principal do banco É a coluna principal,
     // mesmo renomeada («CGD – Aquisição»), como no servidor (revisão r7/r8).
-    const mainIds = new Set((fines || []).filter((f) => f && !f.offer_label && simBankCanonical(f.bank_name) === target).map((f) => String(f.id)));
+    const mainIds = new Set((fines || []).filter((f) => f && !f.offer_label && simBankCanonical(f.bank_name) === target && fineFitsScenario(f, scenario)).map((f) => String(f.id)));
     return banks.findIndex((b, i) => simBankCanonical(b) === target
         && simBankIsCurrentLoan(b) === isCurrent
         && (isCurrent || !bankHasExtra || fineIsBareBankHeader(b) || simBankNormalize(b) === chosen || (ids[i] && mainIds.has(String(ids[i]))))
@@ -270,6 +271,9 @@ export function fineColumnHasFine(fines = [], columnName = "", scenario = null) 
     // renomeada (revisão r7/r8).
     const col = (scenario?.banks || []).indexOf(columnName);
     const sourceId = col >= 0 ? scenario?.expenses?.sourceBankFineId?.[col] : null;
+    // A coluna de uma oferta a mais renomeada continua presa à sua FINE (como
+    // no servidor) — revisão r9 L1.
+    if (sourceId && live.some((f) => f.offer_label && String(f.id) === String(sourceId) && simBankCanonical(f.bank_name) === code)) return true;
     const isMainColumn = !!sourceId && live.some((f) => !f.offer_label && String(f.id) === String(sourceId) && simBankCanonical(f.bank_name) === code);
     if (bankHasExtra && !fineIsBareBankHeader(columnName) && !isMainColumn) return false;
     return live.some((f) => !f.offer_label && simBankCanonical(f.bank_name) === code);
