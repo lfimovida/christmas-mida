@@ -434,25 +434,22 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                         })}
                     </ul>
 
-                    {/* ------------------------------------------ closing the round */}
-                    {canManage && !approvedRound && (
+                    {/* ------------------------------------------ closing the round
+                        «Devolver» lives in the alert on top (not repeated here). */}
+                    {canManage && !approvedRound && round.ready !== "return" && (
                         <div className="mt-4 rounded-xl bg-gray-50 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <p className="text-sm text-gray-700">
                                 {round.ready === "approve"
                                     ? "Tudo validado. Concluir fecha o link do proprietário e leva o processo para «Marketing do Imóvel»."
-                                    : round.ready === "return"
-                                        ? (round.can_return
-                                            ? `${round.rejected === 1 ? "1 documento rejeitado" : `${round.rejected} documentos rejeitados`} por devolver ao proprietário.`
-                                            : "Há documentos rejeitados. Só se devolvem na etapa «Requisição de Documentos do Imóvel».")
-                                        : notReadyReason || "Ainda não há nada para concluir."}
+                                    : notReadyReason || "Ainda não há nada para concluir."}
                             </p>
                             <button
                                 type="button"
                                 onClick={finalize}
-                                disabled={busy || !round.ready || (round.ready === "return" && !round.can_return)}
-                                className={`w-full sm:w-auto text-sm font-bold text-white px-5 py-2 rounded-full disabled:opacity-40 ${round.ready === "return" ? "bg-red-600 hover:bg-red-700" : "bg-green-600 hover:bg-green-700"}`}
+                                disabled={busy || round.ready !== "approve"}
+                                className="w-full sm:w-auto text-sm font-bold text-white px-5 py-2 rounded-full disabled:opacity-40 bg-green-600 hover:bg-green-700"
                             >
-                                {round.ready === "return" ? "Devolver ao proprietário" : "Concluir e aprovar"}
+                                Concluir e aprovar
                             </button>
                         </div>
                     )}
