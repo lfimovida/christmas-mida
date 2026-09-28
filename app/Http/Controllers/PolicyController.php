@@ -57,15 +57,9 @@ class PolicyController extends Controller
             $policy = Policy::with('proposal')->findOrFail($id);
             $policyNumber = $policy->number; // Store before deletion
 
-            // #region agent log
-            file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'E','location'=>'PolicyController.php:55','message'=>'Before payments access','data'=>['policy_id'=>$policy->id,'has_method'=>method_exists($policy, 'payments')],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-            // #endregion
             // Delete related policy payments (cascade)
             try {
                 $paymentsRelation = $policy->payments();
-                // #region agent log
-                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'E','location'=>'PolicyController.php:58','message'=>'payments relation result','data'=>['is_null'=>is_null($paymentsRelation),'type'=>gettype($paymentsRelation)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                // #endregion
                 if ($paymentsRelation !== null) {
                     $paymentsRelation->delete();
                 } else {
@@ -73,9 +67,6 @@ class PolicyController extends Controller
                     \App\Models\PolicyPayment::where('policy_id', $policy->id)->delete();
                 }
             } catch (\Exception $e) {
-                // #region agent log
-                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'E','location'=>'PolicyController.php:64','message'=>'payments error','data'=>['error'=>$e->getMessage(),'trace'=>$e->getTraceAsString()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                // #endregion
                 // If relationship doesn't exist, try direct query
                 \App\Models\PolicyPayment::where('policy_id', $policy->id)->delete();
             }
