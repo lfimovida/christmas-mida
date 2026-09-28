@@ -12,6 +12,9 @@ import MarketingCard from "@/Components/RealEstateProcesses/MarketingCard";
 import AdvertisingCard from "@/Components/RealEstateProcesses/AdvertisingCard";
 import CampaignsCard from "@/Components/RealEstateProcesses/CampaignsCard";
 import FlyersCard from "@/Components/RealEstateProcesses/FlyersCard";
+import OffersCard from "@/Components/RealEstateProcesses/OffersCard";
+import CpcvCard from "@/Components/RealEstateProcesses/CpcvCard";
+import CreditAnalysisCard from "@/Components/RealEstateProcesses/CreditAnalysisCard";
 import { PRIORITY_META, PRIORITY_ORDER, formatPrice, formatArea, stageOptionState, hasReachedStage, formatPercent } from "@/lib/realEstateProcess";
 
 const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
@@ -806,6 +809,22 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
             lines.push("", "Continuar?");
             if (!window.confirm(lines.join("\n"))) return;
         }
+
+        // LF-100244 — a publicação é DERIVADA da etapa: mudar para CPCV,
+        // Análise de Crédito ou Escriturado tira o imóvel do site público e,
+        // com ele, as fotografias (que passam por uma rota que faz a mesma
+        // pergunta). Não se avisa «vai sair do site» sobre um imóvel que já
+        // não lá está — o aviso é derivado do estado de agora, não prometido.
+        const exitWord = (constants.advertisingExitReasons || {})[selectedStage];
+        // published_by_this_process, not published: when another process of the
+        // same house is the one advertising it, this change takes nothing off the site.
+        if (exitWord && process.advertising?.published_by_this_process) {
+            const ok = window.confirm(
+                `Ao mudar para «${selectedStage}», o imóvel passa a ${exitWord} e SAI do site público — deixa de aparecer em /imobiliario e as fotografias deixam de estar acessíveis a quem não tem o processo.\n\nContinuar?`,
+            );
+            if (!ok) return;
+        }
+
         setSavingStage(true);
         router.patch(route("real-estate.process.update-stage", { id: process.id }), { stage: selectedStage }, {
             preserveScroll: true,
@@ -896,6 +915,10 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                         <AdvertisingCard process={process} constants={constants} canManage={permissions.canManageMarketing} />
                         <CampaignsCard process={process} constants={constants} canManage={permissions.canManageCampaigns} />
                         <FlyersCard process={process} constants={constants} canManage={permissions.canManageFlyers} />
+                        {/* LF-100244 — propostas, CPCV e a ligação à análise de crédito. */}
+                        <OffersCard process={process} canManage={permissions.canManageOffers} />
+                        <CpcvCard process={process} canManage={permissions.canManageCpcv} />
+                        <CreditAnalysisCard process={process} canManage={permissions.canManageCredit} />
                         <NotesCard process={process} canAdd={permissions.canAddNote} />
                         <RemindersCard process={process} canManage={permissions.canManageReminders} />
                         <StageHistoryCard history={process.stage_history} />

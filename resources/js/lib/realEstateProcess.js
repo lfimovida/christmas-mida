@@ -90,9 +90,61 @@ export function processCountLabel(n) {
  * processo**.
  */
 export function formatPrice(value) {
+    if (!hasPrice(value)) return "—";
     const n = Math.round(Number(value));
-    if (!(n > 0)) return "—";
     return `${n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}€`;
+}
+
+/**
+ * O imóvel tem preço? A regra do `formatPrice` acima (0 = não há), num sítio
+ * só, para os ecrãs de propostas da F5 (LF-100244) não a reescreverem cada um
+ * à sua maneira. null, "", "0.00" e lixo → false.
+ */
+export function hasPrice(value) {
+    return Math.round(Number(value)) > 0;
+}
+
+/**
+ * O preço pedido no formato do `formatEuros` ("250 000,00 €"), ou `fallback`
+ * quando o imóvel não tem preço — **incluindo o 0**. O `formatEuros` sozinho
+ * escreve «0,00 €», e foi assim que a proposta pública, a página de escolha do
+ * proprietário e o cartão do consultor mostravam «Preço pedido: 0,00 €» de uma
+ * casa que o site anuncia como «Sob consulta».
+ */
+export function formatAskingPrice(value, fallback = "—") {
+    return hasPrice(value) ? formatEuros(value, fallback) : fallback;
+}
+
+/**
+ * 232000 → "232 000,00 €" — o mesmo número que o servidor mostra.
+ *
+ * Escrito à mão e **não** com `Intl.NumberFormat("pt-PT", { currency })`, por
+ * duas razões, ambas medidas:
+ *
+ *  1. o pt-PT tem `minimumGroupingDigits: 2`, por isso o Intl **não agrupa
+ *     milhares de quatro dígitos**. Na página do proprietário saía
+ *     «−8000,00 €» na linha imediatamente abaixo de «232 000,00 €» — duas
+ *     grafias do mesmo tipo de número, lado a lado. E o mesmo valor saía
+ *     «8 000,00 €» no ecrã do consultor, onde quem formata é o
+ *     `number_format($v, 2, ',', ' ')` do PHP, que agrupa sempre;
+ *  2. assim o formato deixa de depender dos dados de locale do browser, que
+ *     podem mudar por baixo de nós sem ninguém dar por isso — e este número
+ *     aparece ao lado de um formatado pelo servidor.
+ *
+ * O separador de milhares é um espaço **inquebrável**: o servidor usa um espaço
+ * normal e vê-se igual, mas aqui evita que «232 000,00 €» parta a meio num
+ * telemóvel.
+ *
+ * O `fallback` é parâmetro porque nem todos os sítios querem «—»: a página
+ * pública do comprador precisa de `null` para poder esconder a linha inteira.
+ */
+export function formatEuros(value, fallback = "—") {
+    if (value === null || value === undefined || value === "" || !Number.isFinite(Number(value))) return fallback;
+    const n = Number(value);
+    const [int, dec] = Math.abs(n).toFixed(2).split(".");
+    const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0");
+
+    return `${n < 0 ? "−" : ""}${grouped},${dec}\u00a0€`;
 }
 
 /**
