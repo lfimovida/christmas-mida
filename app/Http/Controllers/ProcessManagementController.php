@@ -45,7 +45,7 @@ class ProcessManagementController extends Controller
      * the 7-day RGPD window lapses unsigned. Listing it here ahead of that PR
      * is a no-op until proposals start being stamped with that stage.
      */
-    private const COMPLETED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+    private const COMPLETED_STAGES = \App\Models\Proposal::COMPLETED_STAGES;
 
     /**
      * Roles whose credit scope is the whole company, in getFilteredProposalsQuery().
@@ -707,15 +707,63 @@ class ProcessManagementController extends Controller
         });
         }
 
-        // The type changed: discard the documents uploaded for the PREVIOUS type.
-        // Their slots (funding_required_document_id) belong to the old type and
-        // would otherwise surface under "Outros documentos". Genuine ad-hoc
-        // attachments (no slot, funding_required_document_id NULL) are kept.
+        // The type changed. LF-298: a document the client already submitted that
+        // is ALSO required by the new type must be kept — only documents whose
+        // slot is exclusive to the old type are removed. The required-document
+        // rows are per-type (same title exists once per financing_type), so a
+        // kept document is RE-LINKED to the new type's matching slot; otherwise
+        // its FK would still point at the old type and it would fall out of the
+        // validation cycle into "Outros documentos". Genuine ad-hoc attachments
+        // (no slot, funding_required_document_id NULL) are always kept.
         if (($validated['old_financing_type'] ?? null) !== $newType) {
-            $staleDocs = \App\Models\Document::where('proposal_id', $proposal->id)
+            // Titles required by the NEW type → the new required-document ROW
+            // (its id AND is_per_holder). Keyed by title, which is the natural
+            // cross-type identity of a slot.
+            $newRows = \App\Models\FundingRequiredDocument::forType((string) $newType)->get();
+            // A type with no list of its own («Crédito ao Consumo», legacy free-text
+            // types) is served the «Crédito Pessoal» list everywhere else — the
+            // client page, the validation summary, the request email. Without the
+            // same fallback here every submitted document looked exclusive to the
+            // old type and was deleted, while the new checklist asked for the very
+            // same documents again.
+            if ($newRows->isEmpty()) {
+                $newRows = \App\Models\FundingRequiredDocument::forType('Crédito Pessoal')->get();
+            }
+            $newRowByTitle = $newRows->keyBy('title');
+
+            $slotDocs = \App\Models\Document::where('proposal_id', $proposal->id)
                 ->whereNotNull('funding_required_document_id')
                 ->get();
-            foreach ($staleDocs as $doc) {
+
+            // Old slot id → title, to decide what each existing document was for.
+            $oldTitleById = \App\Models\FundingRequiredDocument::whereIn(
+                'id',
+                $slotDocs->pluck('funding_required_document_id')->unique()->all()
+            )->get()->keyBy('id')->map(fn ($r) => $r->title);
+
+            foreach ($slotDocs as $doc) {
+                $title = $oldTitleById[$doc->funding_required_document_id] ?? null;
+                $newRow = $title !== null ? $newRowByTitle->get($title) : null;
+
+                // Still required by the new type → keep it, re-linked to the new
+                // slot. The client does not have to submit it again.
+                if ($newRow) {
+                    $doc->funding_required_document_id = $newRow->id;
+                    // If the slot is per-holder in one type but not the other, the
+                    // account_holder_id has to follow — a document keyed to a
+                    // holder but pointing at a shared (":null") slot would render
+                    // outside the checklist and silently leave the cycle.
+                    if (!$newRow->is_per_holder) {
+                        $doc->account_holder_id = null;
+                    }
+                    $doc->save();
+                    continue;
+                }
+
+                // Exclusive to the old type → discard file + row. #191 moved
+                // client docs to the private disk behind DocumentStorageService —
+                // deleteFile() knows both disks, so it replaces the old
+                // Storage::disk('public'/'private') pair.
                 DocumentStorageService::deleteFile($doc->path);
                 $doc->delete();
             }
@@ -826,10 +874,12 @@ class ProcessManagementController extends Controller
     }
 
     /**
-     * Put the last "documentação devolvida" email back in the client's inbox,
-     * unchanged. Clients lose emails and that message carries the only
-     * explanation of what has to be corrected; re-sending it must not touch the
-     * proposal state, so the deadline and history stay as they were.
+     * Put the last "documentação devolvida" email back in the client's inbox.
+     * Clients lose emails and that message carries the only explanation of what
+     * has to be corrected; re-sending it does not touch the deadline or the
+     * history. The one write: the note is rebuilt from what is rejected NOW
+     * (LF-1097), under the process lock (LF-100200), and the email goes out
+     * after the commit.
      */
     public function resendDocsRejection(Request $request, $proposalId)
     {
@@ -851,6 +901,20 @@ class ProcessManagementController extends Controller
         }
         if ($proposal->docs_approved_at) {
             return back()->withErrors(['docs_validate' => 'A documentação já foi aprovada.']);
+        }
+
+        // Documents can be rejected after the devolution went out — e.g. a
+        // second outdated file found after a post-approval invalidation
+        // (LF-1097). "Rejeitar Seleção" only records the verdict and, with no
+        // submission on file, there is nothing to devolve again, so this resend
+        // is the only way the client hears about them. Rebuild the note from
+        // what is rejected now instead of replaying the stored one.
+        $note = $this->currentRejectionNote($proposal);
+        if ($note !== '' && $note !== $proposal->docs_last_rejection_note) {
+            $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $note) {
+                $proposal->docs_last_rejection_note = $note;
+                $proposal->save();
+            });
         }
 
         $ok = \App\Services\FundingDocumentRequestService::notifyRejection(
@@ -1132,6 +1196,309 @@ class ProcessManagementController extends Controller
         });
 
         return back()->with('success', 'Documentos marcados como rejeitados.');
+    }
+
+    /**
+     * LF-1097 — invalidar um documento JÁ VALIDADO com a documentação aprovada
+     * e o processo em etapa avançada (ex.: Simulação de Bancos Enviada).
+     * Reutiliza o caminho reject() através de
+     * FundingDocumentRequestService::invalidateApproved(): limpa
+     * docs_approved_at (desbloqueia os uploads do cliente), reabre a janela de
+     * 30 dias, devolve o processo a "Documentos requisitados" e envia o mesmo
+     * email agregado de devolução (gated por funding_documents_rejected). As
+     * etapas de docs são AUTO_MANAGED — este é o caminho sancionado interno.
+     * Disponível até às etapas terminais, exclusive.
+     *
+     * A etapa descartada é guardada (docs_stage_before_invalidation): tira o
+     * processo da pista do cancelamento automático — sem isso o cron
+     * docs:check-expired cancelava ao dia 31 um crédito que o banco já tinha
+     * aprovado — e é reposta por approve() quando a documentação corrigida
+     * voltar a ser validada.
+     */
+    public function invalidateValidatedDoc(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode invalidar documentos validados.');
+        }
+
+        $data = $request->validate([
+            'document_id' => 'required|integer',
+            'note'        => 'required|string|min:5|max:1000',
+        ], [
+            'note.required' => 'A justificação é obrigatória — é o que o cliente recebe para saber o que corrigir.',
+            'note.min'      => 'A justificação é demasiado curta (mínimo 5 caracteres).',
+            'note.max'      => 'A justificação não pode exceder 1000 caracteres.',
+        ]);
+
+        $note = trim($data['note']);
+        $actor = Auth::user();
+
+        // Tudo o que decide E muda estado corre sob o mesmo lock de linha: dois
+        // POSTs concorrentes (duplo clique, dois separadores) liam ambos
+        // docs_approved_at preenchido e mandavam DOIS emails de devolução ao
+        // cliente. Com o lockForUpdate o segundo só entra depois do commit do
+        // primeiro, já com docs_approved_at a null, e sai pela recusa.
+        //
+        // O email de devolução sai de dentro da transação (reject() envia-o).
+        // Nada falível corre depois dele — o registo de histórico está em
+        // try/catch —, por isso não há caminho em que o cliente receba o email
+        // de um estado que acabe por reverter.
+        $outcome = DB::transaction(function () use ($proposal, $data, $note, $actor) {
+            // Retirada de consentimento (LF-100200): relida debaixo do bloqueio,
+            // como todas as escritas de dados do cliente. Reabrir o ciclo
+            // reescreveria o review_note e mandaria a nota ao titular de um
+            // processo já expurgado.
+            if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
+                abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
+            }
+
+            $locked = Proposal::where('business_sector_id', 2)
+                ->lockForUpdate()
+                ->find($proposal->id);
+
+            if (!$locked) {
+                return ['error' => 'Documento não encontrado neste processo.'];
+            }
+            // A devolution is already with the client (after an invalidation, or
+            // a normal return) and another approved document turns out wrong: it
+            // joins the correction list and the devolution email goes out again.
+            // Without this path nothing on the page let the GC tell the client
+            // about a second document before the next round.
+            $devolutionOpen = !$locked->docs_approved_at
+                && !$locked->docs_submitted_at
+                && $locked->docs_last_rejection_at !== null;
+            // Antes da aprovação, com uma submissão por validar, o caminho normal
+            // é "Rejeitar Seleção" + finalizar.
+            if (!$locked->docs_approved_at && !$devolutionOpen) {
+                return ['error' => 'A documentação ainda não está aprovada — usa «Rejeitar Seleção» e «Devolver ao cliente».'];
+            }
+            // Num processo terminado já não há ciclo documental para reabrir.
+            if (in_array($locked->stage, self::COMPLETED_STAGES, true)) {
+                return ['error' => 'O processo está concluído — já não é possível invalidar documentos.'];
+            }
+
+            $document = Document::where('proposal_id', $locked->id)
+                ->where('id', $data['document_id'])
+                ->whereNull('purged_at')
+                ->lockForUpdate()
+                ->first();
+            if (!$document) {
+                return ['error' => 'Documento não encontrado neste processo.'];
+            }
+            if ($document->review_status !== 'approved') {
+                return ['error' => 'Só um documento validado pode ser invalidado.'];
+            }
+
+            // A etapa que a reabertura vai descartar — é isto que o histórico
+            // tem de nomear e que approve() vai repor.
+            $stageBefore = $locked->stage;
+
+            // Veredicto por documento, com autor e nota — o mesmo rasto que a
+            // rejeição normal deixa.
+            $document->forceFill([
+                'review_status' => 'rejected',
+                'reviewed_at'   => now(),
+                'reviewed_by'   => $actor->id,
+                'review_note'   => $note,
+            ])->save();
+
+            if ($devolutionOpen) {
+                // The note now lists every rejected document, so the client
+                // receives one complete list instead of a second partial email.
+                // Stage, 30-day window and the stored stage stay as they are:
+                // the cycle is already reopened.
+                $aggregatedNote = $this->currentRejectionNote($locked);
+                $locked->forceFill([
+                    'docs_last_rejection_note'       => $aggregatedNote,
+                    'docs_last_rejection_at'         => now(),
+                    'docs_last_rejection_by_user_id' => $actor->id,
+                ])->save();
+
+                $clientNotified = \App\Services\FundingDocumentRequestService::notifyRejection($locked, $aggregatedNote);
+                $cancelledSends = $this->cancelPendingBankSends($locked);
+
+                $label = \App\Models\FundingRequiredDocument::find($document->funding_required_document_id)?->title
+                    ?? $document->name;
+                try {
+                    // Same row reject() writes: the panel's devolution history
+                    // (and its "por <GC>" line) is built from it, so the resent
+                    // devolution must appear there too.
+                    ProposalStatusHistory::create([
+                        'proposal_id'        => $locked->id,
+                        'proposal_status_id' => $locked->proposal_status_id,
+                        'user_id'            => $actor->id,
+                        'description'        => 'Documentação rejeitada. Nota: ' . $aggregatedNote,
+                    ]);
+                    ProposalStatusHistory::create([
+                        'proposal_id'        => $locked->id,
+                        'proposal_status_id' => $locked->proposal_status_id,
+                        'user_id'            => $actor->id,
+                        'description'        => 'Documento validado invalidado com a devolução em curso: ' . $label
+                            . ($cancelledSends > 0 ? '. Envios agendados aos bancos cancelados: ' . $cancelledSends : '')
+                            . '. Nota: ' . $note,
+                    ]);
+                } catch (\Throwable $e) {
+                    Log::warning('Failed to write doc invalidation history', [
+                        'proposal_id' => $locked->id,
+                        'error'       => $e->getMessage(),
+                    ]);
+                }
+
+                return [
+                    'devolution_open' => true,
+                    'stage_before'    => $stageBefore,
+                    'restored_stage'  => null,
+                    'client_notified' => $clientNotified,
+                    'cancelled_sends' => $cancelledSends,
+                ];
+            }
+
+            // O documento agora rejeitado é o único item rejeitado do processo
+            // (a aprovação exigiu zero rejeições), por isso a nota agregada sai
+            // exatamente como na devolução normal.
+            $locked->loadProposalDetails();
+            $summary = $locked->fundingValidationSummary();
+            $aggregatedNote = count($summary['rejected_items']) > 0
+                ? $this->buildRejectionNote($summary['rejected_items'])
+                : $note;
+            $invalidatedLabels = count($summary['rejected_items']) > 0
+                ? implode(', ', array_unique(array_column($summary['rejected_items'], 'label')))
+                : $document->name;
+
+            $clientNotified = false;
+            $ok = \App\Services\FundingDocumentRequestService::invalidateApproved(
+                $locked,
+                $actor,
+                $aggregatedNote,
+                $clientNotified
+            );
+
+            if (!$ok) {
+                // Repor o veredicto: nada mudou no processo.
+                $document->forceFill([
+                    'review_status' => 'approved',
+                    'review_note'   => null,
+                ])->save();
+
+                return ['error' => 'Não foi possível invalidar o documento.'];
+            }
+
+            $cancelledSends = $this->cancelPendingBankSends($locked);
+
+            $restoredStage = $locked->docs_stage_before_invalidation;
+
+            // Auditoria dedicada: quem invalidou, quando, que documento — e de
+            // que etapa o processo caiu. Sem a etapa, depois da reaprovação
+            // ninguém consegue provar que o processo estava em «Crédito
+            // Aprovado». A linha de reject() ("Documentação rejeitada…")
+            // alimenta o histórico de devoluções; esta identifica o ato de
+            // invalidação pós-aprovação.
+            try {
+                ProposalStatusHistory::create([
+                    'proposal_id'        => $locked->id,
+                    'proposal_status_id' => $locked->proposal_status_id,
+                    'user_id'            => $actor->id,
+                    'description'        => 'Documento validado invalidado após aprovação: ' . $invalidatedLabels
+                        . '. Etapa no momento da invalidação: «' . $stageBefore . '»'
+                        . ($restoredStage ? ' — será reposta quando a documentação voltar a ser aprovada' : '')
+                        . ($cancelledSends > 0 ? '. Envios agendados aos bancos cancelados: ' . $cancelledSends : '')
+                        . '. Nota: ' . $note,
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to write doc invalidation history', [
+                    'proposal_id' => $locked->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+
+            return [
+                'stage_before'    => $stageBefore,
+                'restored_stage'  => $restoredStage,
+                'client_notified' => $clientNotified,
+                'cancelled_sends' => $cancelledSends,
+            ];
+        });
+
+        if (isset($outcome['error'])) {
+            return back()->withErrors(['docs_invalidate' => $outcome['error']]);
+        }
+
+        // Mensagem honesta: o email pode não ter saído (titular sem email, ou
+        // com um endereço inválido — a coluna é NOT NULL, lixo lá dentro é
+        // realista), e prometer "o cliente foi notificado" nesse caso faria a
+        // GC deixar o processo à espera de uma resposta que nunca vem.
+        if (!empty($outcome['devolution_open'])) {
+            $message = $outcome['client_notified']
+                ? 'Documento invalidado. O cliente recebeu de novo o email de devolução, agora com todas as correções pedidas.'
+                : 'Documento invalidado e junto às correções pedidas. ATENÇÃO: não foi possível notificar o cliente por email — confirma o endereço do titular e avisa-o por outra via.';
+        } else {
+            $message = 'Documento invalidado. O processo regressou a «Documentos requisitados»';
+            if ($outcome['restored_stage']) {
+                $message .= ' — a etapa «' . $outcome['restored_stage'] . '» será reposta quando a documentação voltar a ser aprovada';
+            }
+            $message .= $outcome['client_notified']
+                ? ' e o cliente foi notificado por email.'
+                : '. ATENÇÃO: não foi possível notificar o cliente por email — confirma o endereço do titular e avisa-o por outra via.';
+        }
+        if ($outcome['cancelled_sends'] > 0) {
+            $message .= ' '
+                . ($outcome['cancelled_sends'] === 1
+                    ? 'O envio agendado aos bancos foi cancelado'
+                    : 'Os ' . $outcome['cancelled_sends'] . ' envios agendados aos bancos foram cancelados')
+                . ' — levariam o documento invalidado. Volta a agendar depois de aprovares a documentação corrigida.';
+        }
+
+        return back()->with('success', $message);
+    }
+
+    /**
+     * The devolution note as it stands now: every document currently rejected,
+     * folded the same way finalizeDocsValidation() folds them. Falls back to the
+     * stored note when nothing is rejected (e.g. the client already replaced the
+     * files).
+     */
+    private function currentRejectionNote(Proposal $proposal): string
+    {
+        $proposal->loadProposalDetails();
+        $rejectedItems = $proposal->fundingValidationSummary()['rejected_items'];
+
+        return count($rejectedItems) > 0
+            ? $this->buildRejectionNote($rejectedItems)
+            : (string) $proposal->docs_last_rejection_note;
+    }
+
+    /**
+     * Cancels the process's pending scheduled bank sends and returns how many.
+     *
+     * Used when a document is invalidated (LF-1097): a send scheduled while the
+     * documentation was approved still carries that document, and neither the
+     * cron (banks:send-scheduled) nor dispatchBankDocuments() looks at the
+     * approval. The card that offered the cancel button is hidden once the
+     * stage is back in the docs phase, so the GC could no longer stop it
+     * herself. Same gesture as cancelScheduledBankSend().
+     */
+    private function cancelPendingBankSends(Proposal $proposal): int
+    {
+        $pending = \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
+            ->where('status', 'pending')
+            ->lockForUpdate()
+            ->get();
+        if ($pending->isEmpty()) {
+            return 0;
+        }
+
+        foreach ($pending as $send) {
+            self::deleteBankEmailAttachments($send->attachments);
+        }
+        \App\Models\ScheduledBankSend::whereIn('id', $pending->pluck('id'))->update([
+            'status'      => 'cancelled',
+            'attachments' => null,
+            'error'       => 'Cancelado automaticamente: um documento do processo foi invalidado.',
+        ]);
+
+        return $pending->count();
     }
 
     /**
@@ -3885,6 +4252,10 @@ class ProcessManagementController extends Controller
                     'last_rejection_note'         => $proposal->docs_last_rejection_note,
                     'last_rejection_by_name'      => $rejectedByUser?->name,
                     'can_validate'                => $this->canManageDocsValidation($proposal),
+                    // The stage the approval will leave the process in, so the
+                    // confirmation dialog names it (LF-1097: a post-approval
+                    // invalidation restores the stage it took the process from).
+                    'stage_after_approval'        => \App\Services\FundingDocumentRequestService::stageAfterApproval($proposal),
                     // What the client still owes, in the exact words the
                     // reminder email uses — the panel shows the same list in
                     // the confirmation dialog so nobody sends blind.
@@ -4604,6 +4975,11 @@ class ProcessManagementController extends Controller
             'docsComplete' => $docsSlotSummary['total'] > 0 && $docsSlotSummary['filled'] === $docsSlotSummary['total'],
             'docsTotalCount' => $docsSlotSummary['total'],
             'docsValidation' => $docsValidation,
+            // LF-299: documentação submetida tem de ser atualizada de 3 em 3
+            // meses. Quando a submissão/aprovação atual já passou os 3 meses, a
+            // GC vê um aviso no cartão para pedir a atualização.
+            'docsRefreshDue' => $proposal->fundingDocsNeedRefresh(),
+            'docsRefreshDueAt' => $proposal->fundingDocsRefreshDueAt()?->format('d-m-Y'),
             'isCoordinator' => $isCoordinator, // Pass flag to frontend
             'assignableUsers' => $assignableUsers,
             'gcOptions' => $gcOptions,
@@ -5709,12 +6085,36 @@ class ProcessManagementController extends Controller
             abort(403, 'You do not have permission to delete documents');
         }
 
+        // LF-100101: deleting a document the credit team had ALREADY validated
+        // silently reopened its slot to "Não submetido" — the client only found
+        // out from the next generic reminder, or never. Capture whether it was
+        // validated (and its client-facing name) BEFORE the row is gone, so we
+        // can notify him to reenviar. Rejecting is the preferred path (it carries
+        // a reason and its own email); this covers the exceptional deletion.
+        $wasValidated = $document->review_status === 'approved';
+        $removedLabel = $this->documentClientLabel($document, $proposal);
+
         // Delete the file from storage. Everything lives on the private disk
         // since LF-100089; rows predating documents:move-to-private may still
-        // have their only copy on the public one.
+        // have their only copy on the public one — deleteFile() covers both.
         DocumentStorageService::deleteFile($document->path);
 
         $document->delete();
+
+        // Notify the client that a validated document was removed and must be
+        // reenviado. Gated through EmailNotificationService (admin-toggleable);
+        // best-effort, so a mail failure never blocks the deletion.
+        if ($wasValidated) {
+            try {
+                \App\Services\FundingDocumentRequestService::notifyValidatedDocumentRemoved($proposal, $removedLabel);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to notify client of validated document removal', [
+                    'proposal_id' => $proposal->id,
+                    'document_id' => $documentId,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
@@ -5726,6 +6126,41 @@ class ProcessManagementController extends Controller
             'success' => true,
             'message' => 'Document deleted successfully',
         ]);
+    }
+
+    /**
+     * Client-facing name of a document, for the "documento removido" notice: the
+     * required-document title when it fills a slot (e.g. "Recibos de vencimento"),
+     * otherwise the file's own label/name. Mirrors how the validation panel and
+     * the rejection email name a document.
+     */
+    private function documentClientLabel(Document $document, Proposal $proposal): string
+    {
+        // fieldLabel() is the required-document title for a slot doc;
+        // identityLabel() names an identity document; otherwise the file's name.
+        $label = trim((string) ($document->fieldLabel() ?: $document->identityLabel() ?: $document->name));
+        if ($label === '') {
+            $label = 'Documento';
+        }
+
+        // With two titulares the same category exists twice ("Recibos de
+        // vencimento" for each). The notice goes to the 1st holder's inbox, so
+        // without the name he cannot tell WHICH holder's document to reenviar —
+        // prefix it, exactly as the rejection email does.
+        if ($document->account_holder_id) {
+            $proposal->loadProposalDetails();
+            $holders = $proposal->proposalDetails?->accountHolders()
+                ->orderByDesc('first_holder')->orderBy('id')->get(['id', 'name', 'first_holder']);
+            if ($holders && $holders->count() > 1) {
+                $holder = $holders->firstWhere('id', $document->account_holder_id);
+                $name = trim((string) ($holder?->name ?? ''));
+                if ($name !== '') {
+                    $label = $name . ' — ' . $label;
+                }
+            }
+        }
+
+        return $label;
     }
 
     /**

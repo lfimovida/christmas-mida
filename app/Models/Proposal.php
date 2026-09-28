@@ -76,6 +76,15 @@ class Proposal extends Model
     public const RGPD_PENDING_STAGES = ['Novo', 'RGPD enviado', 'RGPD Submetido'];
 
     /**
+     * Terminal stages — a process that reached one of these is closed and is no
+     * longer waiting on the client for anything. Single source of truth reused by
+     * ProcessManagementController::COMPLETED_STAGES, the docs-refresh window
+     * (LF-299) and the validated-document-removed notice (LF-100101), so a
+     * cancelled process never emails the client "reenvie este documento".
+     */
+    public const COMPLETED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+
+    /**
      * The documental window (LF-100081, L&F decision 20/08). The client has 30
      * days from the document request to deliver a COMPLETE set; after that the
      * process is cancelled automatically. This replaces the 90-day / 18-reminder
@@ -868,6 +877,16 @@ class Proposal extends Model
      * existe para evitar. Um reenvio bem-sucedido limpa a flag e o prazo volta
      * a correr.
      *
+     * The third exception is the post-approval invalidation (LF-1097). When a
+     * GC invalidates a validated document on a process that had already LEFT
+     * the documentation phase, the cycle reopens in "Documentos requisitados"
+     * with a fresh 30-day window — but this is not a client who never
+     * delivered: the bank may already have approved the credit. Cancelling it
+     * over one late correction would close a live deal by cron, so a process
+     * carrying docs_stage_before_invalidation is off the track entirely. It
+     * still receives the reminder ladder; only the deadline threat is dropped,
+     * because this predicate is also what makes that copy truthful.
+     *
      * Requires proposalDetails to be loaded (the slot count reads them).
      *
      * $slotSummary is passed through to documentsSubmissionComplete() by callers
@@ -881,6 +900,7 @@ class Proposal extends Model
             && $this->docs_request_sent_at !== null
             && !$this->docs_request_send_failed
             && $this->docs_approved_at === null
+            && $this->docs_stage_before_invalidation === null
             && !$nothingOwed;
     }
 
@@ -1316,6 +1336,35 @@ class Proposal extends Model
             'ready'          => $ready,
             'rejected_items' => $rejectedItems,
         ];
+    }
+
+    /**
+     * LF-299: client-submitted documentation must be refreshed every 3 months.
+     * A funding proposal whose documents were submitted (or approved) more than
+     * 3 months ago is stale — the bank analysis needs current recibos, extratos
+     * and responsabilidades. This returns the date the current submission falls
+     * due for a refresh, anchored on the approval (preferred, it is the moment
+     * the set was accepted) or, before approval, the submission. Null when there
+     * is nothing submitted, or once the process is closed/cancelled.
+     */
+    public function fundingDocsRefreshDueAt(): ?\Carbon\Carbon
+    {
+        // A closed process is not waiting on fresh documents.
+        if (in_array($this->stage, self::COMPLETED_STAGES, true)) {
+            return null;
+        }
+        $anchor = $this->docs_approved_at ?? $this->docs_submitted_at;
+        return $anchor ? $anchor->copy()->addMonths(3) : null;
+    }
+
+    /**
+     * True when the client-submitted documentation is older than 3 months and
+     * has to be re-collected (LF-299).
+     */
+    public function fundingDocsNeedRefresh(): bool
+    {
+        $due = $this->fundingDocsRefreshDueAt();
+        return $due !== null && $due->isPast();
     }
 
     /**

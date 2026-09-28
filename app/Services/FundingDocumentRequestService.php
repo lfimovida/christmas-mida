@@ -312,9 +312,53 @@ class FundingDocumentRequestService
     }
 
     /**
+     * Stages from which the client's bank choice moves the process forward
+     * (mirrors BankChoiceController::ADVANCE_FROM).
+     */
+    private const BANK_CHOICE_ADVANCE_FROM = ['Simulação banco', 'Simulação de Bancos Enviada'];
+
+    /**
+     * The stage approve() leaves the process in. Shared with the detail page so
+     * the confirmation dialog names the stage the service will actually set.
+     *
+     * - No stored stage: "Documentos Aprovados", as always.
+     * - Stored stage and the process still in the docs phase: the stored stage
+     *   comes back (LF-1097).
+     * - Stored stage but the process was moved by hand out of the docs phase
+     *   after the invalidation: that decision is the more recent one, so the
+     *   current stage is kept.
+     * - The stored stage is a simulation stage and the client picked a bank
+     *   while the cycle was reopened: the public page records the choice but
+     *   only advances from the simulation stages, so restoring one of them
+     *   would park the process there — land on "Banco Selecionado", the stage
+     *   the choice would have produced.
+     */
+    public static function stageAfterApproval(Proposal $proposal): string
+    {
+        $memo = $proposal->docs_stage_before_invalidation;
+        if ($memo === null) {
+            return 'Documentos Aprovados';
+        }
+        if (!in_array($proposal->stage, Proposal::DOCS_WINDOW_STAGES, true)) {
+            return $proposal->stage;
+        }
+        if (in_array($memo, self::BANK_CHOICE_ADVANCE_FROM, true) && !empty($proposal->selected_bank_name)) {
+            return 'Banco Selecionado';
+        }
+
+        return $memo;
+    }
+
+    /**
      * Staff approved the submitted documentation. Closes the validation cycle:
      * stage moves to "Documentos Aprovados", a positive notification fires to
      * the client. Clears any previous rejection state.
+     *
+     * LF-1097 — when the cycle had been reopened by a post-approval
+     * invalidation, the process does NOT land on "Documentos Aprovados": it
+     * goes back to where the invalidation took it from (e.g. "Crédito
+     * Aprovado"). Sending it to "Documentos Aprovados" would silently undo the
+     * bank simulation / approval the process had already earned.
      */
     public static function approve(Proposal $proposal, ?\App\Models\User $approver = null): bool
     {
@@ -325,18 +369,36 @@ class FundingDocumentRequestService
             return true; // already approved (idempotent)
         }
 
-        DB::transaction(function () use ($proposal) {
+        $memo = $proposal->docs_stage_before_invalidation;
+        $inDocsWindow = in_array($proposal->stage, Proposal::DOCS_WINDOW_STAGES, true);
+        $restores = $memo !== null && $inDocsWindow;
+        $keepsManualStage = $memo !== null && !$inDocsWindow;
+        $targetStage = self::stageAfterApproval($proposal);
+
+        DB::transaction(function () use ($proposal, $targetStage) {
             $proposal->docs_approved_at = now();
-            $proposal->stage = 'Documentos Aprovados';
+            $proposal->stage = $targetStage;
+            $proposal->docs_stage_before_invalidation = null;
             $proposal->save();
         });
+
+        $description = 'Documentação aprovada pela equipa de crédito.';
+        if ($restores) {
+            $description .= ' Etapa reposta em «' . $targetStage . '» ('
+                . ($targetStage !== $memo
+                    ? 'o cliente escolheu o banco enquanto a documentação estava reaberta'
+                    : 'era onde o processo estava antes da invalidação do documento')
+                . ').';
+        } elseif ($keepsManualStage) {
+            $description .= ' Etapa mantida em «' . $targetStage . '» (alterada manualmente depois da invalidação do documento).';
+        }
 
         try {
             \App\Models\ProposalStatusHistory::create([
                 'proposal_id'        => $proposal->id,
                 'proposal_status_id' => $proposal->proposal_status_id,
                 'user_id'            => $approver?->id ?? $proposal->creator_id,
-                'description'        => 'Documentação aprovada pela equipa de crédito.',
+                'description'        => $description,
             ]);
         } catch (\Throwable $e) {
             Log::warning('Failed to write docs approval history', [
@@ -405,9 +467,17 @@ class FundingDocumentRequestService
      * forwarded to the client by email, the upload page becomes editable
      * again, and the proposal rolls back to "Documentos requisitados" so the
      * client can fix the flagged items and re-submit.
+     *
+     * $clientNotified comes back false when no "documentação devolvida" email
+     * actually reached the client (no holder on file, or an address that isn't
+     * a valid email — the column is NOT NULL, so junk values are real). The
+     * caller's confirmation message must not promise a notification that never
+     * left.
      */
-    public static function reject(Proposal $proposal, \App\Models\User $rejecter, string $note): bool
+    public static function reject(Proposal $proposal, \App\Models\User $rejecter, string $note, ?bool &$clientNotified = null): bool
     {
+        $clientNotified = false;
+
         if (!$proposal->docs_submitted_at) {
             return false; // nothing to reject
         }
@@ -442,9 +512,60 @@ class FundingDocumentRequestService
             ]);
         }
 
-        self::notifyRejection($proposal, $note);
+        $clientNotified = self::notifyRejection($proposal, $note);
 
         return true;
+    }
+
+    /**
+     * A GC invalida um documento JÁ VALIDADO depois de a documentação ter sido
+     * aprovada (LF-1097 — aconteceu na prática em "Simulação de Bancos
+     * Enviada"). Reutiliza a semântica de reject(): limpa docs_approved_at (o
+     * carimbo que tranca os uploads do cliente), reabre a janela de 30 dias,
+     * devolve o processo a "Documentos requisitados" e envia o MESMO email
+     * agregado de devolução ao cliente. As etapas de docs são AUTO_MANAGED —
+     * este é o caminho sancionado interno, não uma transição manual.
+     *
+     * O chamador marca o documento como rejeitado (review_status/review_note)
+     * ANTES de chamar isto, para que a nota agregada e o painel contem a mesma
+     * história.
+     *
+     * A ETAPA DESCARTADA fica guardada em docs_stage_before_invalidation
+     * quando o processo já tinha saído da fase documental (ex.: "Crédito
+     * Aprovado"). Sem isso o rollback tinha duas consequências graves: o
+     * processo voltava à pista do cancelamento automático — docs:check-expired
+     * cancelava ao dia 31 um crédito que o banco já tinha aprovado — e a
+     * posição no funil desaparecia sem rasto. Com a coluna, o processo sai da
+     * pista (Proposal::docsWindowExpires) e approve() repõe a etapa.
+     *
+     * $clientNotified diz se o email de devolução chegou mesmo a sair.
+     */
+    public static function invalidateApproved(Proposal $proposal, \App\Models\User $rejecter, string $note, ?bool &$clientNotified = null): bool
+    {
+        $clientNotified = false;
+
+        if (!$proposal->docs_approved_at) {
+            return false; // nothing approved — the normal reject() path applies
+        }
+        if (!$proposal->docs_submitted_at) {
+            return false; // no submission on file — nothing to send back
+        }
+
+        // Reabrir o ciclo: sem docs_approved_at, reject() volta a aceitar o
+        // processo e o DocumentUploadController volta a aceitar uploads do
+        // cliente (o gate é exatamente este timestamp).
+        //
+        // Uma invalidação a partir de "Documentos Aprovados" não guarda nada:
+        // é para lá que approve() devolve o processo de qualquer forma, e o
+        // processo continua legitimamente na fase documental (o cancelamento
+        // automático aplica-se-lhe como a qualquer outro).
+        $proposal->docs_approved_at = null;
+        if ($proposal->stage !== 'Documentos Aprovados') {
+            $proposal->docs_stage_before_invalidation = $proposal->stage;
+        }
+        $proposal->save();
+
+        return self::reject($proposal, $rejecter, $note, $clientNotified);
     }
 
     /**
@@ -529,6 +650,78 @@ class FundingDocumentRequestService
         }
 
         return $sentToClient;
+    }
+
+    /**
+     * A document the credit team had ALREADY validated was deleted (LF-100101).
+     * Deleting a validated document silently reopened its slot to "Não submetido"
+     * and the client only found out — if ever — from the next generic reminder.
+     * Now he is told, by name, that a document he had submitted was removed and
+     * has to be sent again.
+     *
+     * Rides the existing return-to-client email channel (same service, same
+     * gate) — no new delivery channel, just a dedicated, admin-toggleable
+     * notification type. Best-effort: never throws, so a deletion is never
+     * blocked by a mail failure.
+     */
+    public static function notifyValidatedDocumentRemoved(Proposal $proposal, string $documentLabel): bool
+    {
+        // A closed process (Cancelado / Descontinuado / Escriturado / Recusado
+        // RGPD) is not waiting on the client — emailing him "reenvie este
+        // documento" with a live upload link would be wrong. ('Recusado RGPD' is
+        // already blocked upstream by canEditProposal; the others are not.)
+        if (in_array($proposal->stage, Proposal::COMPLETED_STAGES, true)) {
+            return false;
+        }
+
+        // Documentação já APROVADA: a página pública recusa carregar, apagar e
+        // submeter ("A documentação já foi aprovada. Não é possível alterar."),
+        // por isso um email «Reenviar documento» mandava o cliente para um beco
+        // sem saída. A eliminação fica sem aviso ao cliente de propósito: o
+        // caminho para lhe pedir um ficheiro novo depois da aprovação é
+        // «Invalidar» (invalidateApproved(), LF-1097), que reabre o pedido e
+        // o avisa com o motivo. Antes da aprovação a página aceita reenvios e
+        // o aviso segue.
+        if ($proposal->docs_approved_at !== null) {
+            return false;
+        }
+
+        $proposal->loadProposalDetails();
+        $details = $proposal->proposalDetails;
+        $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()
+            ?? $details?->accountHolders()->first();
+
+        self::recordInvalidClientAddress($proposal, 'funding_document_removed_client', $firstHolder);
+        if (!$firstHolder || !filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+            return false;
+        }
+
+        try {
+            return EmailNotificationService::send(
+                'funding_document_removed_client',
+                [
+                    'client_name'     => $firstHolder->name,
+                    'proposal_id'     => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'financing_type'  => $details?->financing_type,
+                    'document_label'  => $documentLabel,
+                    // The client re-submits through the same upload page the docs
+                    // request used, when it is still open.
+                    'upload_url'      => $proposal->docs_request_token
+                        ? route('public.docs.show', ['token' => $proposal->docs_request_token])
+                        : null,
+                    'rgpd_withdraw_url' => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
+                ],
+                $proposal,
+                $firstHolder->email
+            );
+        } catch (\Throwable $e) {
+            Log::warning('Failed to send funding_document_removed_client notification', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+            return false;
+        }
     }
 
     /**
