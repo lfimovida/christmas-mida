@@ -50,6 +50,11 @@ class SimulationMapService
                         ->first(fn ($v) => $v !== null && trim((string) $v) !== ''),
                     'banks' => $rows->map(fn ($m) => [
                         'bank_name' => $m->bank_name,
+                        // LF-100233 — qual BankFine preencheu esta coluna, se
+                        // alguma (nunca uma FK: ver a migração). O
+                        // FineReportWriter usa-o para excluir um banco cuja FINE
+                        // foi entretanto apagada.
+                        'source_bank_fine_id' => $m->source_bank_fine_id,
                         // "Valor do empréstimo" por banco (loan_amount da linha).
                         'loan_amount' => $m->loan_amount,
                         'valor_aquisicao' => $m->valor_aquisicao,
@@ -112,6 +117,7 @@ class SimulationMapService
             'loan_amount',
             'valor_credito',      // espelha loan_amount na coluna legada
             'seguro_vida_fonte',  // proveniência, não um valor
+            'source_bank_fine_id', // proveniência (LF-100233), não um valor
             // LF-1150: dizer "esta coluna tem valor próprio" não é um valor —
             // o valor está em impostos_escritura, que já conta acima.
             'impostos_escritura_proprio',
@@ -148,7 +154,7 @@ class SimulationMapService
      */
     public static function scenarioHasAnyValue(array $scenario): bool
     {
-        $inherited = ['bank_name', 'seguro_vida_fonte', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio'];
+        $inherited = ['bank_name', 'seguro_vida_fonte', 'source_bank_fine_id', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio'];
 
         foreach ($scenario['banks'] ?? [] as $bank) {
             foreach ($bank as $key => $value) {
@@ -377,6 +383,12 @@ class SimulationMapService
                 }
             }
             $scenarios[] = array_merge($scenario, [
+                // LF-100233 — o id da FINE de origem é proveniência interna:
+                // não segue para a página pública do cliente.
+                'banks'       => array_map(
+                    fn (array $bank) => array_diff_key($bank, ['source_bank_fine_id' => true]),
+                    $scenario['banks'] ?? []
+                ),
                 // Só rotulamos o cenário quando há mais do que um publicável
                 // (LF-1090) — um processo de cenário único não tem "cenários".
                 'label'       => $multiple ? ($scenario['type_label'] ?? $scenario['name'] ?? null) : null,
@@ -415,7 +427,7 @@ class SimulationMapService
      */
     public static function bankColumnHasValue(array $bank): bool
     {
-        $inherited = ['bank_name', 'seguro_vida_fonte', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio'];
+        $inherited = ['bank_name', 'seguro_vida_fonte', 'source_bank_fine_id', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio'];
 
         foreach ($bank as $key => $value) {
             if (in_array($key, $inherited, true)) {

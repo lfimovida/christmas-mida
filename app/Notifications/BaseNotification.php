@@ -29,6 +29,7 @@ abstract class BaseNotification extends Notification implements ShouldQueue
         'funding_documents_reminder',
         'funding_documents_expired',
         'funding_documents_rejected',
+        'funding_document_removed_client',
         'funding_documents_approved',
         'funding_approved_client',
         'funding_cancelled_client',

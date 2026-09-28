@@ -147,6 +147,7 @@ const SIM_NOT_OFFER_EXPENSES = [
     "valorAquisicao",
     "valorEmprestimo",
     "seguroVidaFonte", // proveniência, não um valor
+    "sourceBankFineId", // proveniência (LF-100233), não um valor
     // LF-1150: "esta coluna tem valor próprio" é metadado; o valor está em
     // impostosEscritura, que já conta.
     "impostosEscrituraProprio",
@@ -567,6 +568,11 @@ export function simScenarioFromBackend(sc, capital, acquisition = "") {
             // Proveniência do seguro de vida: "simulador_lf" quando foi o nosso
             // simulador a calculá-lo. Nunca vem da FINE do banco (linha 340).
             seguroVidaFonte: col(b => b.seguro_vida_fonte),
+            // LF-100233 — qual BankFine preencheu esta coluna, se alguma; usado
+            // só para o aviso de "FINE apagada" (a exclusão real é no servidor).
+            // Sempre string: o frontend carimba String(id), e um número vindo do
+            // servidor mudava a chave do payload (simMapPayloadKey) sem mudar nada.
+            sourceBankFineId: col(b => (b.source_bank_fine_id == null ? "" : String(b.source_bank_fine_id))),
             multirriscos: col(b => b.multirriscos),
             outrasObrigacoes: col(b => b.outras_obrigacoes),
             custosOperacao: col(b => b.custos_operacao),
@@ -612,6 +618,7 @@ export function simBlankScenario(indexForName, capital, isTransfer = false, acqu
             duracao: Array(n).fill(""),
             seguroVida: Array(n).fill(""),
             seguroVidaFonte: Array(n).fill(""),
+            sourceBankFineId: Array(n).fill(""),
             multirriscos: Array(n).fill(""),
             outrasObrigacoes: Array(n).fill(""),
             custosOperacao: Array(n).fill(""),
@@ -754,6 +761,78 @@ export function simBankColumnIndex(scenario, bankName) {
     const targetIsCurrent = simBankIsCurrentLoan(bankName);
     return (scenario.banks || []).findIndex(b =>
         simBankCanonical(b) === target && simBankIsCurrentLoan(b) === targetIsCurrent);
+}
+
+/**
+ * LF-100233 — nomes dos bancos cuja coluna aponta para uma FINE
+ * (`sourceBankFineId`) que já não existe em `fines` (a lista viva vinda do
+ * processo, a mesma que alimenta "FINEs submetidas"). Espelha em JS a mesma
+ * regra do FineReportWriter::writeFor() (PHP) — uma coluna sem
+ * sourceBankFineId nunca foi rastreada (preenchida à mão) e não conta.
+ * Derivado do estado já carregado na página, por isso fica sempre atual: ao
+ * recarregar, ou depois de apagar/reenviar uma FINE, o resultado reflete
+ * logo o estado novo, sem depender de ter clicado "Gerar rascunho".
+ */
+export function simOrphanedBankNames(scenarios = [], fines = []) {
+    const liveIds = new Set((fines || []).map(f => String(f.id)));
+    const names = new Set();
+    for (const scenario of (scenarios || [])) {
+        const sourceIds = scenario?.expenses?.sourceBankFineId || [];
+        (scenario?.banks || []).forEach((name, i) => {
+            const sourceId = sourceIds[i];
+            if (!sourceId) return; // nunca rastreada — preenchida à mão
+            if (!liveIds.has(String(sourceId))) names.add(name);
+        });
+    }
+    return [...names];
+}
+
+/**
+ * LF-100233 — ao reenviar a FINE de um banco (mesmo banco, mesmo cenário), o
+ * servidor apaga a anterior e cria uma nova com outro id. Todas as colunas que
+ * apontavam para uma das FINEs substituídas passam a apontar para a nova —
+ * tenha a GC marcado campos ou não (sem isto, reenviar sem marcar nada deixava
+ * a coluna a apontar para uma FINE que já não existe, e o banco saía do
+ * relatório como «sem FINE válida»). Devolve cenários novos (sem mutar) e o
+ * mesmo objeto quando nada muda.
+ */
+export function simRemapSourceFineIds(scenarios = [], replacedIds = [], newId = null) {
+    if (!newId || !replacedIds?.length) return scenarios;
+    const replaced = new Set(replacedIds.map(String));
+    let changed = false;
+    const next = (scenarios || []).map((scenario) => {
+        const ids = scenario?.expenses?.sourceBankFineId;
+        if (!ids || !ids.some((id) => id && replaced.has(String(id)))) return scenario;
+        changed = true;
+        return {
+            ...scenario,
+            expenses: {
+                ...scenario.expenses,
+                sourceBankFineId: ids.map((id) => (id && replaced.has(String(id)) ? String(newId) : id)),
+            },
+        };
+    });
+    return changed ? next : scenarios;
+}
+
+/**
+ * LF-100233 — o que o aviso junto ao rascunho da Mida pode afirmar.
+ *
+ * `orphanNames` são os bancos do cenário ativo que HOJE não têm FINE válida
+ * (simOrphanedBankNames). `draftExcludedBanks` é o `excluded_banks` devolvido
+ * pelo servidor quando o rascunho foi gerado NESTA sessão, ou `null` quando o
+ * rascunho mostrado é anterior (veio da base de dados, ou a geração falhou).
+ *
+ * - `excluded`: bancos que o servidor excluiu mesmo deste rascunho — só estes
+ *   se podem dizer «excluídos».
+ * - `stale`: órfãos que este rascunho NÃO excluiu (rascunho anterior, ou FINE
+ *   apagada depois de gerar): o rascunho ainda os pode incluir, gera de novo.
+ */
+export function simDraftFineNotice(orphanNames = [], draftExcludedBanks = null) {
+    const excluded = Array.isArray(draftExcludedBanks) ? [...draftExcludedBanks] : [];
+    const covered = new Set(excluded.map((n) => simBankCanonical(n)));
+    const stale = (orphanNames || []).filter((n) => !covered.has(simBankCanonical(n)));
+    return { excluded, stale };
 }
 
 /**

@@ -87,6 +87,12 @@ class RgpdConsentWithdrawalService
             'had_bank_simulations' => $proposal
                 ? DB::table('funding_simulation_maps')->where('proposal_id', $proposal->id)->exists()
                 : false,
+            // Captured for the same reason as the co-holders below: the tx
+            // stamps 'Recusado RGPD' over it. A withdrawal can arrive long after
+            // acceptance, so this is often "Documentos em validação" or
+            // "Documentos Aprovados" — not the 'RGPD enviado' the co-holder
+            // email used to state unconditionally.
+            'old_stage'            => $proposal?->stage,
             // Signed co-holders (excluding the one withdrawing) captured here
             // because anonymiseAllConsents() wipes their name/email in the tx.
             'co_holders'           => $proposal
@@ -179,7 +185,7 @@ class RgpdConsentWithdrawalService
         self::notifyStaff($consent, $proposal, $context);
         // Warn the co-holders who had signed (data captured pre-anonymisation).
         if ($proposal) {
-            RgpdCancellationNotifier::notify($proposal, $context['co_holders'] ?? []);
+            RgpdCancellationNotifier::notify($proposal, $context['co_holders'] ?? [], $context['old_stage'] ?? null);
         }
 
         // The three notifiers above run outside the transaction on purpose, so
