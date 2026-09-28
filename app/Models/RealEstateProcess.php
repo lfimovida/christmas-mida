@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -50,6 +51,14 @@ class RealEstateProcess extends Model
         'marketing_listing_text_updated_by' => 'integer',
         'marketing_listing_text_updated_at' => 'datetime',
         'auto_advance_enabled' => 'boolean',
+        // LF-100244 — ligação à análise de crédito.
+        'credit_proposal_id' => 'integer',
+        'credit_offer_id' => 'integer',
+        'credit_handoff_at' => 'datetime',
+        'credit_handoff_by' => 'integer',
+        'credit_approval_document_id' => 'integer',
+        'credit_approval_registered_at' => 'datetime',
+        'credit_approval_registered_by' => 'integer',
     ];
 
     /** Slug do sector de negócio criado pelo BusinessSectorSeeder. */
@@ -1144,5 +1153,171 @@ class RealEstateProcess extends Model
             ->last();
 
         return $row?->created_at;
+    }
+
+    // ------------------ propostas, CPCV e análise de crédito (F5, LF-100244)
+
+    public function offers(): HasMany
+    {
+        return $this->hasMany(RealEstateOffer::class)->orderByDesc('id');
+    }
+
+    public function offerLinks(): HasMany
+    {
+        return $this->hasMany(RealEstateOfferLink::class)->orderByDesc('id');
+    }
+
+    public function offerChoiceRequests(): HasMany
+    {
+        return $this->hasMany(RealEstateOfferChoiceRequest::class)->orderByDesc('id');
+    }
+
+    public function cpcv(): HasOne
+    {
+        return $this->hasOne(RealEstateCpcv::class);
+    }
+
+    public function creditProposal(): BelongsTo
+    {
+        return $this->belongsTo(Proposal::class, 'credit_proposal_id');
+    }
+
+    public function creditOffer(): BelongsTo
+    {
+        return $this->belongsTo(RealEstateOffer::class, 'credit_offer_id');
+    }
+
+    public function creditHandoffBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'credit_handoff_by');
+    }
+
+    public function creditApprovalDocument(): BelongsTo
+    {
+        return $this->belongsTo(Document::class, 'credit_approval_document_id');
+    }
+
+    /** As duas vias da Q7: análise nossa ou crédito trazido de fora. */
+    public const CREDIT_MODE_INTERNAL = 'interna';
+
+    public const CREDIT_MODE_EXTERNAL = 'externa';
+
+    public const CREDIT_MODES = [self::CREDIT_MODE_INTERNAL, self::CREDIT_MODE_EXTERNAL];
+
+    public const CREDIT_MODE_LABELS = [
+        self::CREDIT_MODE_INTERNAL => 'Análise de crédito connosco',
+        self::CREDIT_MODE_EXTERNAL => 'Crédito fora da empresa',
+    ];
+
+    /** A etapa em que a ligação ao crédito passa a fazer sentido (ecrãs 55/56). */
+    public const CREDIT_STAGE = 'Processo em Análise de Crédito';
+
+    /**
+     * As propostas que contam: registadas e ainda em jogo.
+     *
+     * Uma proposta que chegou pelo link e ainda não foi registada NÃO está
+     * aqui, de propósito — «recebida» não é «registada».
+     */
+    public function liveOffers()
+    {
+        return $this->offers()->live()->get();
+    }
+
+    /** O pedido de escolha activo (o único link do proprietário que abre). */
+    public function activeOfferChoiceRequest(): ?RealEstateOfferChoiceRequest
+    {
+        return RealEstateOfferChoiceRequest::activeFor($this);
+    }
+
+    /**
+     * A proposta que o proprietário escolheu, se escolheu **e se ela ainda
+     * está em vigor** — derivada do pedido activo, nunca guardada no processo.
+     * Se o pedido for substituído, a escolha deixa de valer com ele, e é assim
+     * que tem de ser: a escolha era sobre aquela lista.
+     *
+     * O `live()` não é decoração. Sem ele, o proprietário escolhia pelo link,
+     * o consultor recusava essa proposta, e o processo continuava a dizer que
+     * o negócio era aquele — uma afirmação verdadeira sobre um estado que já
+     * não existe, dentro da fatia que nomeia esse defeito.
+     */
+    public function ownerChosenOffer(): ?RealEstateOffer
+    {
+        $request = $this->activeOfferChoiceRequest();
+
+        if (! $request || ! $request->chosen_offer_id) {
+            return null;
+        }
+
+        return $this->offers()->live()->whereKey($request->chosen_offer_id)->first();
+    }
+
+    /**
+     * A proposta em que assenta o CPCV e a análise de crédito.
+     *
+     * ## Com o crédito aberto, o negócio deixa de ser derivado
+     *
+     * A partir do momento em que existe um processo de crédito, **o negócio é a
+     * proposta sobre a qual ele foi aberto** (`credit_offer_id`) e mais nada.
+     *
+     * A razão não é que o módulo de crédito mande — é a **pergunta que cada
+     * consumidor faz**, e o `credit_offer_id` responde certo a todas:
+     *
+     *  - `credit.deal` pergunta «para quem é este processo de crédito?». A
+     *    resposta é um facto do outro módulo, com titular, Gestora e RGPD
+     *    disparado em nome daquela pessoa;
+     *  - `cpcv.deal` pergunta «contra que proposta foram escritas estas
+     *    cláusulas?». É uma pergunta **sobre o passado**, que continua
+     *    verdadeira independentemente do que o crédito faça a seguir —
+     *    mostrar outra proposta seria o defeito da F3 ao contrário;
+     *  - o `openCreditAnalysis` continua protegido pela idempotência do
+     *    `open()`, e não precisa desta.
+     *
+     * O `live()` responde a «esta proposta ainda está em jogo?», que **não é a
+     * pergunta que aqueles dois cartões fazem**. Sem crédito aberto, é: e aí o
+     * `live()` está lá, nos dois ramos.
+     *
+     * Isto é a correcção do H1 da segunda ronda, e a forma importa. A guarda
+     * `assertNoOpenCreditProcess()` fecha o `acceptOffer`, mas **o negócio
+     * mudava por uma porta que a enumeração não apanhou**: recusar a proposta
+     * do crédito (o `rejectOffer` não tem guarda), enviar ao proprietário uma
+     * lista nova (o `sendOfferChoice` também não), e o proprietário escolher
+     * outra pelo link público — e este `dealOffer()` caía no ramo da escolha e
+     * devolvia a nova. O último passo é de alguém de fora.
+     *
+     * A resposta **não** é uma guarda em cada uma dessas portas — são três
+     * guardas onde cabe uma autoridade, e é a forma que já falhou uma vez.
+     *
+     * **Sem `live()` neste ramo, e de propósito.** Se a proposta do crédito for
+     * recusada ou retirada, o negócio continua a ser ela — é o que o processo
+     * de crédito diz. O que o ecrã tem de fazer é dizer que ela já não está em
+     * vigor (os payloads levam o estado), e não fingir que não há negócio
+     * nenhum: um `deal: null` ao lado de um crédito aberto é tão falso como o
+     * comprador errado.
+     *
+     * Sem crédito aberto, o negócio é derivado como antes: a aceite, e na falta
+     * dela a escolhida pelo proprietário — **as duas pelo mesmo `live()`**, que
+     * é a definição única de «esta proposta ainda conta» (H3 da primeira ronda).
+     */
+    public function dealOffer(): ?RealEstateOffer
+    {
+        if ($this->credit_proposal_id && $this->credit_offer_id) {
+            // Consulta explícita e não a relação: este caminho corre com o
+            // lazy loading proibido e `creditOffer` não vem no eager load.
+            return $this->offers()->whereKey($this->credit_offer_id)->first();
+        }
+
+        return $this->offers()->live()->whereNotNull('accepted_at')->latest('accepted_at')->first()
+            ?? $this->ownerChosenOffer();
+    }
+
+    /**
+     * O negócio está preso ao crédito? (e portanto já não muda por aqui)
+     *
+     * É o que o ecrã lê para explicar porque é que a proposta que mostra pode
+     * não ser a que o proprietário escolheu por último.
+     */
+    public function dealIsPinnedByCredit(): bool
+    {
+        return (bool) ($this->credit_proposal_id && $this->credit_offer_id);
     }
 }

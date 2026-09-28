@@ -191,6 +191,37 @@ class AppServiceProvider extends ServiceProvider
         // Com o LF-1129 (#241) aterrado, request->ip() já é o IP do cliente e
         // esse risco deixou de existir nesta forma — os tetos podem ser
         // revistos, no LF-100138 e não aqui.
+        // LF-100244 — a proposta de compra pelo link público é a porta mais
+        // aberta da F5: escrita anónima, num link feito para circular com o
+        // anúncio. DOIS baldes, pelas mesmas razões do `marketing-consent`:
+        //
+        //  - por TOKEN, para que um IP partilhado (NAT/CGNAT de um escritório,
+        //    um proxy de cliques de email) não consiga impedir um comprador
+        //    genuíno de enviar a proposta dele gastando o balde de outro;
+        //  - por IP, folgado, porque o token vem de quem chama e variá-lo
+        //    abriria baldes novos sem limite — cada pedido custa uma consulta.
+        //
+        // Dez por minuto no mesmo link é muito acima do que uma pessoa a
+        // preencher um formulário alcança, e bem abaixo do que serve para
+        // encher o ecrã do consultor de propostas falsas.
+        RateLimiter::for('public-real-estate-offer', fn (Request $request) => [
+            Limit::perMinute(10)->by('re-offer-token:'.($request->route('token') ?: $request->ip())),
+            Limit::perMinute(60)->by('re-offer-ip:'.$request->ip()),
+        ]);
+
+        // LF-100244 (M3 da revisão) — o CPCV assinado que chega de fora é um
+        // upload ANÓNIMO de 16 MB. O raciocínio do tecto foi escrito ao lado,
+        // para a proposta, e não tinha sido aplicado aqui.
+        //
+        // Os números são mais apertados do que os da proposta e por uma razão:
+        // este link vai para UMA pessoa, não circula com o anúncio, e um envio
+        // substitui o anterior. Ninguém legítimo precisa de mais do que isto —
+        // corrigir um PDF errado são dois ou três envios, não trinta.
+        RateLimiter::for('public-real-estate-cpcv', fn (Request $request) => [
+            Limit::perMinute(5)->by('re-cpcv-token:'.($request->route('token') ?: $request->ip())),
+            Limit::perMinute(30)->by('re-cpcv-ip:'.$request->ip()),
+        ]);
+
         RateLimiter::for('public-real-estate-lead', fn (Request $request) => [
             Limit::perMinute(10)->by($sessionBucket($request, 'lead')),
             Limit::perMinute(300)->by('lead-ip:'.$request->ip()),

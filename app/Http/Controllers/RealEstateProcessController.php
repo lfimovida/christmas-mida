@@ -8,8 +8,13 @@ use App\Models\HouseImage;
 use App\Models\Lead;
 use App\Models\PropertyRequiredDocument;
 use App\Models\RealEstateCampaign;
+use App\Models\RealEstateCpcv;
+use App\Models\RealEstateCpcvSignatureRequest;
 use App\Models\RealEstateFlyer;
 use App\Models\RealEstateListingContractRequest;
+use App\Models\RealEstateOffer;
+use App\Models\RealEstateOfferChoiceRequest;
+use App\Models\RealEstateOfferLink;
 use App\Models\RealEstateProcess;
 use App\Models\RealEstateProcessNote;
 use App\Models\RealEstateProcessStageHistory;
@@ -19,7 +24,10 @@ use App\Models\RealEstateRgpdConsent;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\DocumentStorageService;
+use App\Services\RealEstateCpcvClauseWriter;
+use App\Services\RealEstateCreditHandoff;
 use App\Services\RealEstateListingTextWriter;
+use App\Services\RealEstateOfferRegister;
 use App\Services\RealEstateOwnerReminderService;
 use App\Services\RealEstateStageAutoAdvance;
 use Carbon\Carbon;
@@ -151,6 +159,11 @@ class RealEstateProcessController extends Controller
             'canManageCampaigns' => $edit,
             'canManageFlyers' => $edit,
             'canManageAutoAdvance' => $edit,
+            // LF-100244 — propostas, CPCV e crédito seguem a mesma permissão
+            // de edição: quem trabalha o processo fecha o negócio.
+            'canManageOffers' => $edit,
+            'canManageCpcv' => $edit,
+            'canManageCredit' => $edit,
         ];
     }
 
@@ -219,6 +232,13 @@ class RealEstateProcessController extends Controller
             'flyerTextFields' => RealEstateFlyer::TEXT_FIELDS,
             'flyerFieldMax' => RealEstateFlyer::FIELD_MAX,
             'flyerMaxSpecs' => RealEstateFlyer::MAX_SPECS,
+            // LF-100244 — o vocabulário das propostas, do CPCV e das duas vias
+            // da análise de crédito vive no servidor, como o resto.
+            'offerStatusLabels' => RealEstateOffer::STATUS_LABELS,
+            'offerSourceLabels' => RealEstateOffer::SOURCE_LABELS,
+            'creditStage' => RealEstateProcess::CREDIT_STAGE,
+            'creditModes' => RealEstateProcess::CREDIT_MODES,
+            'creditModeLabels' => RealEstateProcess::CREDIT_MODE_LABELS,
         ];
     }
 
@@ -827,6 +847,15 @@ class RealEstateProcessController extends Controller
                 // do campaignsPayload. Carregá-las aqui sem escopo e filtrar
                 // depois era a maneira de a regra se perder numa refactorização.
                 'campaigns.creator', 'flyers.heroImage', 'flyers.creator', 'flyers.editor',
+                // LF-100244 — propostas, CPCV e a ligação ao crédito.
+                'offers.registrar', 'offerLinks.creator',
+                'cpcv.signedDocument', 'cpcv.signedRegistrar', 'cpcv.author',
+                // `creditProposal.proposalDetails` NÃO entra: essa relação
+                // resolve-se por `business_sector_id` e devolve null num
+                // contexto de consulta, o que rebenta o eager load. O capital
+                // é lido por consulta explícita no RealEstateCreditHandoff.
+                'creditProposal.creditManager', 'creditHandoffBy',
+                'creditApprovalDocument',
                 // .roles: os autores das notas passam por getRoleNames() e a
                 // guarda de lazy loading (fora de produção) não perdoa.
                 'notes.user.roles', 'stageHistories.user', 'reminderLogs.sender',
@@ -927,6 +956,10 @@ class RealEstateProcessController extends Controller
                 // The date pickers cannot go before the process existed.
                 'campaigns_min_date' => $this->campaignMinDate($process),
                 'flyers' => $this->flyersPayload($process),
+                // LF-100244 — propostas de compra, CPCV e análise de crédito.
+                'offers' => $this->offersPayload($process),
+                'cpcv' => $this->cpcvPayload($process),
+                'credit' => $this->creditPayload($process),
                 'flyers_locked_reason' => $this->gateLockedReason($process, 'Os flyers deste imóvel só abrem'),
                 'auto_advance' => [
                     'enabled' => (bool) $process->auto_advance_enabled,
@@ -2791,5 +2824,1041 @@ class RealEstateProcessController extends Controller
             'photos' => $house ? $house->images->map(fn ($i) => ['id' => $i->id, 'src' => $i->url])->values() : [],
             'process' => ['id' => $process->id, 'number' => $process->number],
         ]);
+    }
+
+    /**
+     * The whole CPCV — generated part plus the consultant's clauses — alone on
+     * a page to print or save as PDF, the same way the flyers are printed.
+     */
+    public function printCpcv($id): Response
+    {
+        $this->checkAccess();
+        $process = $this->scopedQuery()->findOrFail($id);
+        $deal = $process->dealOffer();
+        $cpcv = $process->cpcv;
+
+        return Inertia::render('RealEstateProcesses/CpcvPrint', [
+            'process' => ['id' => $process->id, 'number' => $process->number],
+            'sections' => RealEstateCpcv::generatedSections($process, $deal),
+            'clauses' => $cpcv?->clauseList() ?: [],
+            'deal_is_live' => $deal ? $deal->isLive() : null,
+            'deal_status_label' => $deal?->statusLabel(),
+            'changes_since_snapshot' => $cpcv ? $cpcv->changesSinceSnapshot($process, $deal) : [],
+            'detail_url' => route('real-estate.process.detail', ['id' => $process->id]),
+        ]);
+    }
+
+    // ============================================ propostas de compra (F5, LF-100244)
+
+    /**
+     * As propostas deste processo, para o ecrã.
+     *
+     * **A diferença face ao preço pedido é calculada aqui, ao vivo**, contra o
+     * preço que o imóvel tem agora. Não há coluna `diferenca` e não pode
+     * haver: um preço revisto tornaria todas as diferenças guardadas falsas no
+     * mesmo instante, e continuariam a ser mostradas como verdadeiras.
+     */
+    private function offersPayload(RealEstateProcess $process): array
+    {
+        $house = $process->resolvedHouse();
+        $asking = $house?->askingPrice();
+        $choice = $process->activeOfferChoiceRequest();
+        $chosenId = $choice?->chosen_offer_id;
+        $sentIds = array_map('intval', array_column((array) ($choice?->offers_snapshot ?: []), 'id'));
+        $link = RealEstateOfferLink::activeFor($process);
+
+        $offers = $process->offers->map(function (RealEstateOffer $offer) use ($asking, $chosenId, $sentIds) {
+            $diff = $offer->differenceAgainst($asking);
+            $priceChange = $offer->askingPriceChange($asking);
+
+            return [
+                'id' => $offer->id,
+                'buyer_name' => $offer->buyer_name,
+                'buyer_email' => $offer->buyer_email,
+                'buyer_phone' => $offer->buyer_phone,
+                'buyer_nif' => $offer->buyer_nif,
+                'amount' => (float) $offer->amount,
+                'amount_formatted' => number_format((float) $offer->amount, 2, ',', ' ') . ' €',
+                'source' => $offer->source,
+                'source_label' => RealEstateOffer::SOURCE_LABELS[$offer->source] ?? $offer->source,
+                'wants_our_credit' => $offer->wants_our_credit,
+                'message' => $offer->message,
+                'consultant_notes' => $offer->consultant_notes,
+                'received_at_formatted' => $offer->received_at?->format('d-m-Y H:i'),
+                'status' => $offer->status(),
+                'status_label' => $offer->statusLabel(),
+                'awaits_registration' => $offer->awaitsRegistration(),
+                'registered_at_formatted' => $offer->registered_at?->format('d-m-Y H:i'),
+                'registered_by' => $offer->registrar?->name,
+                'rejection_reason' => $offer->rejection_reason,
+                'withdrawal_reason' => $offer->withdrawal_reason,
+                'accepted_at_formatted' => $offer->accepted_at?->format('d-m-Y H:i'),
+                // Diferença face ao preço PEDIDO, agora. Null quando não há preço.
+                'difference' => $diff,
+                'difference_formatted' => $diff
+                    ? (($diff['amount'] >= 0 ? '+' : '−') . number_format(abs($diff['amount']), 2, ',', ' ') . ' € ('
+                        . ($diff['pct'] >= 0 ? '+' : '−') . number_format(abs($diff['pct']), 2, ',', ' ') . '%)')
+                    : null,
+                // O preço pedido mudou desde que esta proposta entrou?
+                'asking_price_change' => $priceChange,
+                'chosen_by_owner' => (int) $chosenId === (int) $offer->id,
+                'sent_to_owner' => in_array((int) $offer->id, $sentIds, true),
+            ];
+        })->values()->all();
+
+        return [
+            'asking_price' => $asking,
+            'asking_price_formatted' => $asking !== null ? number_format($asking, 2, ',', ' ') . ' €' : null,
+            'items' => $offers,
+            'awaiting_registration' => $process->offers->filter(fn (RealEstateOffer $o) => $o->awaitsRegistration())->count(),
+            'live_count' => $process->offers->filter(fn (RealEstateOffer $o) => $o->isLive())->count(),
+            'register_url' => route('real-estate.process.offer-register', ['id' => $process->id]),
+            'link' => $link ? [
+                'id' => $link->id,
+                'url' => $link->publicUrl(),
+                'created_at_formatted' => $link->created_at?->format('d-m-Y H:i'),
+                'created_by' => $link->creator?->name,
+                // O link só recolhe propostas enquanto o imóvel estiver
+                // anunciado: a página pública fecha-se sozinha fora disso, e
+                // dizê-lo aqui evita o consultor partilhar um link morto.
+                'collecting' => $process->advertises(),
+            ] : null,
+            'choice' => $choice ? [
+                'id' => $choice->id,
+                'url' => $choice->publicUrl(),
+                'sent_at_formatted' => $choice->sent_at?->format('d-m-Y H:i'),
+                'email_sent' => $choice->sent_at !== null,
+                'offers_count' => count((array) ($choice->offers_snapshot ?: [])),
+                'chosen_offer_id' => $choice->chosen_offer_id,
+                'chosen_at_formatted' => $choice->chosen_at?->format('d-m-Y H:i'),
+                'awaits_acknowledgement' => $choice->awaitsAcknowledgement(),
+                'acknowledged_at_formatted' => $choice->acknowledged_at?->format('d-m-Y H:i'),
+                // Propostas registadas que NÃO foram nesta lista: é isto que
+                // diz ao consultor que a lista do proprietário está velha.
+                'not_sent_count' => $process->offers
+                    ->filter(fn (RealEstateOffer $o) => $o->isLive() && ! in_array((int) $o->id, $sentIds, true))
+                    ->count(),
+            ] : null,
+        ];
+    }
+
+    /** Guarda de etapa: as propostas só se trabalham depois de o imóvel ser anunciado. */
+    private function assertOffersUnlocked(RealEstateProcess $process): void
+    {
+        if ($reason = $process->gateBlockReason()) {
+            throw ValidationException::withMessages([
+                'offers' => $reason . ' As propostas de compra abrem depois disso.',
+            ]);
+        }
+    }
+
+    private function findOffer(RealEstateProcess $process, $offerId): RealEstateOffer
+    {
+        return $process->offers()->whereKey($offerId)->firstOrFail();
+    }
+
+    /** A entrada manual: a outra via da Q5. Nasce REGISTADA — quem a escreveu foi o consultor. */
+    public function storeOffer(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'offers')) {
+            abort(403, 'Não tens permissão para gerir propostas neste processo.');
+        }
+        $this->assertOffersUnlocked($process);
+
+        $validated = $this->validateOffer($request);
+        $house = $process->resolvedHouse();
+
+        $process->offers()->create($validated + [
+            'source' => RealEstateOffer::SOURCE_CONSULTANT,
+            'asking_price_snapshot' => $house?->askingPrice(),
+            'received_at' => $validated['received_at'] ?? now(),
+            'registered_at' => now(),
+            'registered_by' => Auth::id(),
+        ]);
+
+        return redirect()->back()->with('success', 'Proposta registada.');
+    }
+
+    public function updateOffer(Request $request, $id, $offerId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'offers')) {
+            abort(403, 'Não tens permissão para gerir propostas neste processo.');
+        }
+
+        $offer = $this->findOffer($process, $offerId);
+
+        // Uma proposta fechada não se edita: aceite, recusada ou retirada, o
+        // que está escrito é o que aconteceu.
+        if (in_array($offer->status(), ['aceite', 'recusada', 'retirada'], true)) {
+            throw ValidationException::withMessages([
+                'offers' => 'Esta proposta já está ' . mb_strtolower($offer->statusLabel()) . ' e não se altera.',
+            ]);
+        }
+
+        $offer->update($this->validateOffer($request));
+
+        return redirect()->back()->with('success', 'Proposta actualizada.');
+    }
+
+    /**
+     * O acto que transforma «recebida» em «registada».
+     *
+     * É o coração da regra desta fatia. Uma proposta que chegou pelo link
+     * público não conta para nada até um consultor, autenticado, carregar
+     * aqui — antes disso não vai ao proprietário, não pode ser aceite e não
+     * dá origem a CPCV nenhum.
+     */
+    public function registerOffer(Request $request, $id, $offerId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'offers')) {
+            abort(403, 'Não tens permissão para gerir propostas neste processo.');
+        }
+        $this->assertOffersUnlocked($process);
+
+        $offer = $this->findOffer($process, $offerId);
+
+        if (! $offer->awaitsRegistration()) {
+            throw ValidationException::withMessages([
+                'offers' => 'Esta proposta já não está à espera de registo (' . mb_strtolower($offer->statusLabel()) . ').',
+            ]);
+        }
+
+        $validated = $request->validate([
+            'consultant_notes' => 'nullable|string|max:2000',
+            'buyer_nif' => 'nullable|string|max:20',
+        ]);
+
+        $offer->update([
+            'registered_at' => now(),
+            'registered_by' => Auth::id(),
+            'consultant_notes' => $validated['consultant_notes'] ?? $offer->consultant_notes,
+            'buyer_nif' => $validated['buyer_nif'] ?? $offer->buyer_nif,
+        ]);
+
+        return redirect()->back()->with('success', 'Proposta registada. Já pode ir ao proprietário.');
+    }
+
+    /** O consultor descarta uma proposta (spam, valor irrealista, duplicada). */
+    public function rejectOffer(Request $request, $id, $offerId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'offers')) {
+            abort(403, 'Não tens permissão para gerir propostas neste processo.');
+        }
+
+        $offer = $this->findOffer($process, $offerId);
+
+        if (in_array($offer->status(), ['recusada', 'retirada'], true)) {
+            throw ValidationException::withMessages(['offers' => 'Esta proposta já está fechada.']);
+        }
+
+        $validated = $request->validate([
+            'reason' => 'required|string|max:500',
+        ], ['reason.required' => 'Escreve porque é que recusas esta proposta — fica no registo.']);
+
+        $offer->update([
+            'rejected_at' => now(),
+            'rejected_by' => Auth::id(),
+            'rejection_reason' => $validated['reason'],
+        ]);
+
+        return redirect()->back()->with('success', 'Proposta recusada.');
+    }
+
+    /** O comprador desistiu: regista-se, não se apaga. */
+    public function withdrawOffer(Request $request, $id, $offerId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'offers')) {
+            abort(403, 'Não tens permissão para gerir propostas neste processo.');
+        }
+
+        $offer = $this->findOffer($process, $offerId);
+
+        if (in_array($offer->status(), ['recusada', 'retirada'], true)) {
+            throw ValidationException::withMessages(['offers' => 'Esta proposta já está fechada.']);
+        }
+
+        $validated = $request->validate([
+            'reason' => 'nullable|string|max:500',
+        ]);
+
+        $offer->update([
+            'withdrawn_at' => now(),
+            'withdrawn_by' => Auth::id(),
+            'withdrawal_reason' => $validated['reason'] ?? null,
+        ]);
+
+        return redirect()->back()->with('success', 'Proposta marcada como retirada.');
+    }
+
+    /**
+     * O consultor regista a aceitação.
+     *
+     * Normalmente depois de o proprietário escolher — mas não obrigatoriamente
+     * (uma decisão tomada ao telefone é igualmente válida, e travá-la aqui
+     * obrigaria a fabricar uma escolha por link que não aconteceu). O que o
+     * ecrã faz é avisar quando se aceita uma proposta diferente da escolhida.
+     */
+    public function acceptOffer(Request $request, $id, $offerId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'offers')) {
+            abort(403, 'Não tens permissão para gerir propostas neste processo.');
+        }
+        $this->assertOffersUnlocked($process);
+
+        $offer = $this->findOffer($process, $offerId);
+
+        if (! $offer->isLive()) {
+            throw ValidationException::withMessages([
+                'offers' => 'Só se aceita uma proposta registada e em vigor.',
+            ]);
+        }
+
+        // M1 — aceitar OUTRA proposta depois de o crédito estar aberto deixava
+        // duas verdades no mesmo ecrã: o cartão mostrava o comprador B e o
+        // processo de crédito tinha o A como titular. E o `open()` é
+        // idempotente, por isso não havia como corrigir pela aplicação. Aceitar
+        // de novo a MESMA proposta continua a passar.
+        $this->assertNoOpenCreditProcess($process, 'offers', (int) $offer->id);
+
+        DB::transaction(function () use ($process, $offer) {
+            // Uma aceitação nova desfaz a anterior: só há um negócio.
+            $process->offers()
+                ->whereNotNull('accepted_at')
+                ->where('id', '!=', $offer->id)
+                ->update(['accepted_at' => null, 'accepted_by' => null]);
+
+            $offer->update(['accepted_at' => now(), 'accepted_by' => Auth::id()]);
+
+            // A escolha do proprietário fica registada como vista: é este o
+            // acto do consultor que fecha o circuito aberto na página pública.
+            $choice = $process->activeOfferChoiceRequest();
+            if ($choice && $choice->awaitsAcknowledgement()) {
+                $choice->update(['acknowledged_at' => now(), 'acknowledged_by' => Auth::id()]);
+            }
+        });
+
+        return redirect()->back()->with('success', 'Proposta aceite. O CPCV pode ser redigido sobre ela.');
+    }
+
+    /** Abre (ou reabre) o link público onde os compradores enviam propostas. */
+    public function createOfferLink(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'offers')) {
+            abort(403, 'Não tens permissão para gerir propostas neste processo.');
+        }
+        $this->assertOffersUnlocked($process);
+
+        if (RealEstateOfferLink::activeFor($process)) {
+            return redirect()->back()->with('success', 'O link de propostas já está aberto.');
+        }
+
+        RealEstateOfferLink::create([
+            'real_estate_process_id' => $process->id,
+            'created_by' => Auth::id(),
+        ]);
+
+        return redirect()->back()->with('success', 'Link de propostas criado.');
+    }
+
+    /** Fecha a porta. As propostas que já entraram ficam onde estão. */
+    public function revokeOfferLink(Request $request, $id, $linkId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'offers')) {
+            abort(403, 'Não tens permissão para gerir propostas neste processo.');
+        }
+
+        $link = $process->offerLinks()->whereKey($linkId)->firstOrFail();
+
+        if ($link->isOpen()) {
+            $link->update(['revoked_at' => now(), 'revoked_by' => Auth::id()]);
+        }
+
+        return redirect()->back()->with('success', 'Link de propostas revogado. Deixa de aceitar propostas novas.');
+    }
+
+    /**
+     * «Enviar a proprietário» (XD 53), sobre as propostas seleccionadas.
+     *
+     * Só entram propostas REGISTADAS: mandar ao proprietário uma proposta que
+     * ninguém confirmou era deixar o link público decidir o que ele vê.
+     */
+    public function sendOfferChoice(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'offers')) {
+            abort(403, 'Não tens permissão para gerir propostas neste processo.');
+        }
+        $this->assertOffersUnlocked($process);
+
+        $validated = $request->validate([
+            'offer_ids' => 'required|array|min:1',
+            'offer_ids.*' => 'integer',
+        ], [
+            'offer_ids.required' => 'Escolhe pelo menos uma proposta para enviar ao proprietário.',
+        ]);
+
+        if (! filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)) {
+            throw ValidationException::withMessages([
+                'owner_email' => 'O proprietário não tem um email válido — preenche-o nos Detalhes do Proprietário antes de lhe enviar as propostas.',
+            ]);
+        }
+
+        $offers = $process->offers()
+            ->live()
+            ->whereIn('id', $validated['offer_ids'])
+            ->reorder('received_at')
+            ->orderBy('id')
+            ->get();
+
+        if ($offers->count() !== count(array_unique($validated['offer_ids']))) {
+            throw ValidationException::withMessages([
+                'offer_ids' => 'Só se enviam propostas registadas e em vigor. Regista-as primeiro.',
+            ]);
+        }
+
+        $choice = RealEstateOfferChoiceRequest::dispatchForProcess($process, $offers, Auth::id());
+
+        return redirect()->back()->with(
+            $choice->sent_at ? 'success' : 'error',
+            $choice->sent_at
+                ? 'Propostas enviadas ao proprietário (' . $offers->count() . ').'
+                : 'O pedido foi criado mas o email não saiu. Confirma o email do proprietário e tenta de novo.'
+        );
+    }
+
+    /**
+     * O consultor toma conhecimento da escolha sem a aceitar já.
+     *
+     * Existe porque «vi» e «aceito» não são a mesma coisa: pode haver uma
+     * conversa a ter antes de fechar o negócio, e obrigar a aceitar para
+     * calar o aviso faria aceitar por engano.
+     */
+    public function acknowledgeOfferChoice(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'offers')) {
+            abort(403, 'Não tens permissão para gerir propostas neste processo.');
+        }
+
+        $choice = $process->activeOfferChoiceRequest();
+
+        if (! $choice || ! $choice->awaitsAcknowledgement()) {
+            throw ValidationException::withMessages(['offers' => 'Não há escolha do proprietário por registar.']);
+        }
+
+        $choice->update(['acknowledged_at' => now(), 'acknowledged_by' => Auth::id()]);
+
+        return redirect()->back()->with('success', 'Escolha do proprietário registada.');
+    }
+
+    /** O registo de propostas, do lado de dentro (mesmo gerador do lado do proprietário). */
+    public function downloadOfferRegister($id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+
+        return RealEstateOfferRegister::download($process, RealEstateOfferRegister::AUDIENCE_STAFF);
+    }
+
+    /** @return array<string, mixed> */
+    private function validateOffer(Request $request): array
+    {
+        return $request->validate([
+            'buyer_name' => 'required|string|max:255',
+            'buyer_email' => 'nullable|email|max:255',
+            'buyer_phone' => 'nullable|string|max:40',
+            'buyer_nif' => 'nullable|string|max:20',
+            'amount' => 'required|numeric|min:1|max:99999999',
+            'wants_our_credit' => 'nullable|boolean',
+            'message' => 'nullable|string|max:2000',
+            'consultant_notes' => 'nullable|string|max:2000',
+            'received_at' => 'nullable|date',
+        ], [
+            'buyer_name.required' => 'Indica o nome do comprador.',
+            'amount.required' => 'Indica o valor da proposta.',
+            'amount.min' => 'O valor da proposta tem de ser maior do que zero.',
+        ]);
+    }
+
+    // ============================================================ CPCV (F5)
+
+    private function cpcvPayload(RealEstateProcess $process): array
+    {
+        $cpcv = $process->cpcv;
+        $deal = $process->dealOffer();
+        $signatureRequest = RealEstateCpcvSignatureRequest::activeFor($process);
+        $pending = RealEstateCpcvSignatureRequest::where('real_estate_process_id', $process->id)
+            ->whereNull('superseded_at')
+            ->whereNull('validated_at')
+            ->whereNotNull('document_id')
+            ->latest('id')
+            ->first();
+
+        return [
+            'exists' => (bool) $cpcv,
+            'clauses' => $cpcv?->clauseList() ?: [],
+            'clauses_updated_at_formatted' => $cpcv?->clauses_updated_at?->format('d-m-Y H:i'),
+            'clauses_updated_by' => $cpcv?->author?->name,
+            // O negócio sobre o qual as cláusulas foram escritas, e o que
+            // mudou desde então. Lista vazia com `clauses_updated_at` = nada
+            // mudou; lista vazia SEM ele = nunca foi gravado.
+            'changes_since_snapshot' => $cpcv ? $cpcv->changesSinceSnapshot($process, $deal) : [],
+            'deal' => $deal ? [
+                'id' => $deal->id,
+                'buyer_name' => $deal->buyer_name,
+                'buyer_email' => $deal->buyer_email,
+                'amount' => (float) $deal->amount,
+                'amount_formatted' => number_format((float) $deal->amount, 2, ',', ' ') . ' €',
+                'status' => $deal->status(),
+                'status_label' => $deal->statusLabel(),
+                'accepted' => $deal->accepted_at !== null,
+                // Com o crédito aberto o negócio fica preso à proposta sobre a
+                // qual ele foi aberto — mesmo que ela seja recusada depois. O
+                // ecrã tem de o dizer, não de esconder.
+                'is_live' => $deal->isLive(),
+                'pinned_by_credit' => $process->dealIsPinnedByCredit(),
+            ] : null,
+            'signed' => $cpcv?->signedDocument ? [
+                'id' => $cpcv->signedDocument->id,
+                'name' => $cpcv->signedDocument->name,
+                'url' => route('documents.view', ['id' => $cpcv->signedDocument->id]),
+                'registered_at_formatted' => $cpcv->signed_registered_at?->format('d-m-Y H:i'),
+                'registered_by' => $cpcv->signedRegistrar?->name,
+            ] : null,
+            'signature_request' => $signatureRequest ? [
+                'id' => $signatureRequest->id,
+                'url' => $signatureRequest->publicUrl(),
+                'recipient_name' => $signatureRequest->recipient_name,
+                'recipient_email' => $signatureRequest->recipient_email,
+                'sent_at_formatted' => $signatureRequest->sent_at?->format('d-m-Y H:i'),
+                'email_sent' => $signatureRequest->sent_at !== null,
+            ] : null,
+            // Chegou de fora e ainda ninguém validou. É isto que o ecrã
+            // destaca, e é o que NÃO conta como CPCV assinado.
+            'awaiting_validation' => $pending ? [
+                'id' => $pending->id,
+                'document_name' => $pending->document?->name,
+                'document_url' => $pending->document_id ? route('documents.view', ['id' => $pending->document_id]) : null,
+                'uploaded_at_formatted' => $pending->uploaded_at?->format('d-m-Y H:i'),
+            ] : null,
+            // The part generated from the process data (24/09 meeting), derived
+            // live — see RealEstateCpcv::generatedSections().
+            'generated' => RealEstateCpcv::generatedSections($process, $deal),
+            'print_url' => route('real-estate.process.print-cpcv', ['id' => $process->id]),
+            'brief_min' => RealEstateCpcvClauseWriter::BRIEF_MIN,
+            'brief_max' => RealEstateCpcvClauseWriter::BRIEF_MAX,
+            'max_clauses' => RealEstateCpcv::MAX_CLAUSES,
+            'accepted_formats' => RealEstateCpcvSignatureController::UPLOAD_MIMES,
+        ];
+    }
+
+    private function cpcvFor(RealEstateProcess $process): RealEstateCpcv
+    {
+        return $process->cpcv ?: $process->cpcv()->create([]);
+    }
+
+    private function assertCpcvUnlocked(RealEstateProcess $process): void
+    {
+        if ($reason = $process->gateBlockReason()) {
+            throw ValidationException::withMessages([
+                'cpcv' => $reason . ' O CPCV abre depois disso.',
+            ]);
+        }
+    }
+
+    /**
+     * As cláusulas, escritas pelo consultor.
+     *
+     * Substitui a lista inteira: é uma lista ordenada e o ecrã manda-a toda.
+     * Grava também o snapshot do negócio — é contra ele que se compara depois.
+     */
+    public function saveCpcvClauses(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'cpcv')) {
+            abort(403, 'Não tens permissão para editar o CPCV deste processo.');
+        }
+        $this->assertCpcvUnlocked($process);
+
+        $validated = $request->validate([
+            'clauses' => 'present|array|max:' . RealEstateCpcv::MAX_CLAUSES,
+            'clauses.*.title' => 'nullable|string|max:' . RealEstateCpcv::CLAUSE_TITLE_MAX,
+            'clauses.*.body' => 'nullable|string|max:' . RealEstateCpcv::CLAUSE_BODY_MAX,
+        ], [
+            'clauses.max' => 'Não podes ter mais de ' . RealEstateCpcv::MAX_CLAUSES . ' cláusulas.',
+            'clauses.*.body.max' => 'Uma cláusula não pode exceder ' . RealEstateCpcv::CLAUSE_BODY_MAX . ' caracteres.',
+        ]);
+
+        $clauses = array_values(array_filter(
+            array_map(fn ($c) => [
+                'title' => trim((string) ($c['title'] ?? '')),
+                'body' => trim((string) ($c['body'] ?? '')),
+            ], $validated['clauses']),
+            fn ($c) => $c['title'] !== '' || $c['body'] !== ''
+        ));
+
+        $cpcv = $this->cpcvFor($process);
+        $deal = $process->dealOffer();
+
+        $cpcv->update([
+            'clauses' => $clauses,
+            'real_estate_offer_id' => $deal?->id,
+            'clauses_updated_at' => now(),
+            'clauses_updated_by' => Auth::id(),
+            // O que era verdade agora. É contra isto que se compara depois.
+            'source_snapshot' => RealEstateCpcv::snapshotOf($process, $deal),
+        ]);
+
+        return redirect()->back()->with('success', 'Cláusulas do CPCV guardadas.');
+    }
+
+    /**
+     * «A Mida ajuda-te a redigir»: devolve um RASCUNHO de UMA cláusula.
+     *
+     * Devolve, não guarda — como no texto do anúncio. E precisa da instrução
+     * do consultor: sem ela não há rascunho, porque as cláusulas são dele.
+     */
+    public function draftCpcvClause(Request $request, $id, RealEstateCpcvClauseWriter $writer)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'cpcv')) {
+            abort(403, 'Não tens permissão para editar o CPCV deste processo.');
+        }
+        $this->assertCpcvUnlocked($process);
+
+        $validated = $request->validate([
+            'brief' => 'required|string|min:' . RealEstateCpcvClauseWriter::BRIEF_MIN . '|max:' . RealEstateCpcvClauseWriter::BRIEF_MAX,
+        ], [
+            'brief.required' => 'Escreve por palavras tuas o que a cláusula tem de dizer.',
+            'brief.min' => 'Escreve um pouco mais sobre o que a cláusula tem de dizer.',
+        ]);
+
+        try {
+            $draft = $writer->draftClause($process, $validated['brief'], $process->dealOffer());
+        } catch (\Throwable $e) {
+            Log::warning('Rascunho de cláusula do CPCV não gerado', [
+                'process_id' => $process->id,
+                'error' => $e->getMessage(),
+            ]);
+
+            throw ValidationException::withMessages([
+                'brief' => $e instanceof \RuntimeException
+                    ? $e->getMessage()
+                    : 'A Mida não conseguiu redigir a cláusula agora. Tenta novamente daqui a pouco.',
+            ]);
+        }
+
+        return response()->json(['success' => true, 'draft' => $draft]);
+    }
+
+    /** O consultor carrega o CPCV assinado directamente: fica registado de imediato. */
+    public function uploadSignedCpcv(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'cpcv')) {
+            abort(403, 'Não tens permissão para editar o CPCV deste processo.');
+        }
+        $this->assertCpcvUnlocked($process);
+
+        $request->validate([
+            // Um CPCV assinado é um DOCUMENTO. Nada de SVG, nada de disco
+            // público: mesma lista do contrato de angariação (LF-1422).
+            'file' => 'required|file|mimes:' . RealEstateCpcvSignatureController::UPLOAD_MIMES . '|max:' . self::CONTRACT_MAX_KB,
+        ], [
+            'file.required' => 'Escolhe o ficheiro do CPCV assinado.',
+            'file.mimes' => 'O CPCV tem de ser um PDF ou uma fotografia (JPG ou PNG).',
+            'file.max' => 'O ficheiro não pode exceder 16MB.',
+        ]);
+
+        $cpcv = $this->cpcvFor($process);
+        $file = $request->file('file');
+
+        $path = DocumentStorageService::storePersonalFile(
+            $file,
+            'real-estate-processes/' . $process->id . '/cpcv'
+        );
+
+        try {
+            $old = DB::transaction(function () use ($file, $path, $process, $cpcv) {
+                $document = Document::create([
+                    'name' => $file->getClientOriginalName(),
+                    'path' => $path,
+                    'size' => $file->getSize(),
+                    'url' => '',
+                    'is_public' => false,
+                    'is_sensitive' => true,
+                    'document_type' => 'cpcv_signed',
+                    'real_estate_process_id' => $process->id,
+                    'created_by' => Auth::id(),
+                ]);
+
+                $old = $cpcv->signedDocument;
+
+                $cpcv->update([
+                    'signed_document_id' => $document->id,
+                    'signed_registered_at' => now(),
+                    'signed_registered_by' => Auth::id(),
+                ]);
+
+                return $old;
+            });
+        } catch (\Throwable $e) {
+            DocumentStorageService::deleteFile($path);
+            throw $e;
+        }
+
+        if ($old && ! DocumentStorageService::deleteDocument($old)) {
+            Log::warning('CPCV assinado anterior não apagado', [
+                'process_id' => $process->id,
+                'document_id' => $old->id,
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'CPCV assinado registado.');
+    }
+
+    /** Pede o CPCV assinado por link, a quem tem de assinar. */
+    public function sendCpcvSignatureLink(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'cpcv')) {
+            abort(403, 'Não tens permissão para editar o CPCV deste processo.');
+        }
+        $this->assertCpcvUnlocked($process);
+
+        $validated = $request->validate([
+            'recipient_name' => 'required|string|max:255',
+            'recipient_email' => 'required|email|max:255',
+        ], [
+            'recipient_name.required' => 'Indica o nome de quem vai enviar o CPCV assinado.',
+            'recipient_email.required' => 'Indica o email de quem vai enviar o CPCV assinado.',
+            'recipient_email.email' => 'O email não parece válido.',
+        ]);
+
+        $cpcv = $this->cpcvFor($process);
+
+        $signatureRequest = RealEstateCpcvSignatureRequest::dispatchForProcess(
+            $process,
+            $cpcv,
+            $validated['recipient_name'],
+            $validated['recipient_email'],
+            Auth::id()
+        );
+
+        return redirect()->back()->with(
+            $signatureRequest->sent_at ? 'success' : 'error',
+            $signatureRequest->sent_at
+                ? 'Pedido do CPCV assinado enviado.'
+                : 'O pedido foi criado mas o email não saiu. Confirma o email e tenta de novo.'
+        );
+    }
+
+    /**
+     * O consultor valida o CPCV que chegou de fora.
+     *
+     * É AQUI, e só aqui, que o ficheiro passa a ser o CPCV assinado do
+     * processo — o irmão exacto do `validateListingContract`, pela mesma
+     * razão: quem assina pode enganar-se no ficheiro.
+     */
+    public function validateCpcvSignature(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'cpcv')) {
+            abort(403, 'Não tens permissão para editar o CPCV deste processo.');
+        }
+
+        $this->assertCpcvUnlocked($process);
+
+        $signatureRequest = RealEstateCpcvSignatureRequest::activeFor($process);
+
+        if (! $signatureRequest || ! $signatureRequest->awaitsValidation()) {
+            throw ValidationException::withMessages([
+                'cpcv' => 'Não há CPCV enviado à espera de validação.',
+            ]);
+        }
+
+        $cpcv = $this->cpcvFor($process);
+
+        $old = DB::transaction(function () use ($cpcv, $signatureRequest) {
+            $old = $cpcv->signedDocument;
+
+            $cpcv->update([
+                'signed_document_id' => $signatureRequest->document_id,
+                'signed_registered_at' => now(),
+                'signed_registered_by' => Auth::id(),
+            ]);
+
+            $signatureRequest->update([
+                'validated_at' => now(),
+                'validated_by' => Auth::id(),
+            ]);
+
+            return $old;
+        });
+
+        if ($old && $old->id !== $signatureRequest->document_id
+            && ! DocumentStorageService::deleteDocument($old)) {
+            Log::warning('CPCV assinado anterior não apagado', [
+                'process_id' => $process->id,
+                'document_id' => $old->id,
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'CPCV assinado validado e registado.');
+    }
+
+    // ================================== ligação à análise de crédito (F5)
+
+    /**
+     * O estado da análise de crédito — derivado, nunca copiado.
+     *
+     * `can_open_module` é o que impede o «Ver» sem destino da F3: o link para
+     * o processo de crédito só aparece a quem o módulo de Financiamentos
+     * deixa entrar. Um Agente Imobiliário não entra lá hoje (ver
+     * ProcessManagementAccess::ROLES), por isso a ele mostra-se o
+     * resumo e diz-se com quem falar, em vez de um botão que dava 404.
+     */
+    private function creditPayload(RealEstateProcess $process): array
+    {
+        $document = $process->creditApprovalDocument;
+
+        return [
+            'stage' => RealEstateProcess::CREDIT_STAGE,
+            'mode' => $process->credit_mode,
+            'mode_labels' => RealEstateProcess::CREDIT_MODE_LABELS,
+            'modes' => RealEstateProcess::CREDIT_MODES,
+            'is_at_stage' => $process->stage === RealEstateProcess::CREDIT_STAGE,
+            'handoff_at_formatted' => $process->credit_handoff_at?->format('d-m-Y H:i'),
+            'handoff_by' => $process->creditHandoffBy?->name,
+            'proposal' => RealEstateCreditHandoff::snapshot($process),
+            // Não basta o papel entrar no módulo: um Consultor abre
+            // /processos e ainda assim leva 404 num processo que não é dele.
+            // A pergunta é feita ao módulo de crédito, com a MESMA consulta
+            // que serve o detalhe de lá.
+            'can_open_module' => ProcessManagementController::userSeesProposal($process->credit_proposal_id),
+            'deal' => ($deal = $process->dealOffer()) ? [
+                'id' => $deal->id,
+                'buyer_name' => $deal->buyer_name,
+                'buyer_email' => $deal->buyer_email,
+                'buyer_phone' => $deal->buyer_phone,
+                'amount' => (float) $deal->amount,
+                'amount_formatted' => number_format((float) $deal->amount, 2, ',', ' ') . ' €',
+                'wants_our_credit' => $deal->wants_our_credit,
+                'accepted' => $deal->accepted_at !== null,
+                'status' => $deal->status(),
+                'status_label' => $deal->statusLabel(),
+                'is_live' => $deal->isLive(),
+                'pinned_by_credit' => $process->dealIsPinnedByCredit(),
+            ] : null,
+            'approval_document' => $document ? [
+                'id' => $document->id,
+                'name' => $document->name,
+                'url' => route('documents.view', ['id' => $document->id]),
+                'registered_at_formatted' => $process->credit_approval_registered_at?->format('d-m-Y H:i'),
+            ] : null,
+            'accepted_formats' => RealEstateCpcvSignatureController::UPLOAD_MIMES,
+        ];
+    }
+
+    /**
+     * Já há um processo de crédito aberto sobre este negócio?
+     *
+     * A guarda vive aqui, e não copiada em cada endpoint, porque foi
+     * exactamente assim que ela falhou: o `updateCreditMode` recusava mudar de
+     * via com um processo aberto, e o `uploadCreditApproval` — o botão do lado,
+     * no mesmo cartão — escrevia `credit_mode = externa` sem perguntar nada,
+     * deixando lá uma `proposals` do sector 2 com Gestora atribuída e RGPD
+     * disparado que o imobiliário deixava de olhar.
+     *
+     * Uma guarda que existe numa porta e não na vizinha é pior do que guarda
+     * nenhuma: o caminho testado ensina toda a gente que a regra é cumprida.
+     *
+     * @param  int|null  $allowedOfferId  a proposta sobre a qual o crédito já
+     *                                    foi aberto continua a poder ser aceite
+     *                                    (é o mesmo negócio, não uma troca).
+     */
+    private function assertNoOpenCreditProcess(RealEstateProcess $process, string $field, ?int $allowedOfferId = null): void
+    {
+        if (! $process->credit_proposal_id) {
+            return;
+        }
+
+        if ($allowedOfferId !== null && (int) $process->credit_offer_id === $allowedOfferId) {
+            return;
+        }
+
+        throw ValidationException::withMessages([
+            $field => 'Já existe um processo de crédito aberto para este negócio. Fala com a Gestora de Crédito antes de o mudar — o processo de crédito não se fecha a partir daqui.',
+        ]);
+    }
+
+    /** Dentro ou fora da empresa — os dois ecrãs (55 e 56). */
+    public function updateCreditMode(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'credit')) {
+            abort(403, 'Não tens permissão para gerir a análise de crédito deste processo.');
+        }
+
+        $validated = $request->validate([
+            'credit_mode' => 'nullable|in:' . implode(',', RealEstateProcess::CREDIT_MODES),
+        ]);
+
+        $mode = $validated['credit_mode'] ?? null;
+
+        // Voltar a «fora da empresa» com um processo de crédito já aberto seria
+        // deixar o processo do lado do crédito órfão e sem ninguém avisado.
+        if ($mode !== RealEstateProcess::CREDIT_MODE_INTERNAL) {
+            $this->assertNoOpenCreditProcess($process, 'credit_mode');
+        }
+
+        $process->credit_mode = $mode;
+        $process->save();
+
+        return redirect()->back()->with('success', 'Via da análise de crédito actualizada.');
+    }
+
+    /**
+     * «O trabalho passa para a Gestora de Crédito» (Q7).
+     *
+     * Abre um processo de crédito de verdade no módulo de Financiamentos e
+     * guarda a ligação. O trabalho de análise é feito lá — aqui só se sabe
+     * onde ele está.
+     */
+    public function openCreditAnalysis(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'credit')) {
+            abort(403, 'Não tens permissão para gerir a análise de crédito deste processo.');
+        }
+        $this->assertCpcvUnlocked($process);
+
+        $validated = $request->validate([
+            'requested_capital' => 'nullable|numeric|min:1|max:99999999',
+        ]);
+
+        $deal = $process->dealOffer();
+
+        if (! $deal) {
+            throw ValidationException::withMessages([
+                'credit' => 'Ainda não há proposta aceite (nem escolhida pelo proprietário). A análise de crédito é sobre o comprador de uma proposta.',
+            ]);
+        }
+
+        try {
+            $proposal = RealEstateCreditHandoff::open(
+                $process,
+                $deal,
+                Auth::user(),
+                isset($validated['requested_capital']) ? (float) $validated['requested_capital'] : null
+            );
+        } catch (\App\Exceptions\RealEstateCreditHandoffException $e) {
+            throw ValidationException::withMessages(['credit' => $e->getMessage()]);
+        } catch (\Throwable $e) {
+            Log::error('Imobiliário → crédito: não foi possível abrir o processo', [
+                'process_id' => $process->id,
+                'error' => $e->getMessage(),
+            ]);
+
+            throw ValidationException::withMessages([
+                'credit' => 'Não foi possível abrir o processo de crédito. Tenta novamente.',
+            ]);
+        }
+
+        return redirect()->back()->with(
+            'success',
+            'Processo de crédito ' . ($proposal->number ?: ('#' . $proposal->id)) . ' aberto e entregue à Gestora de Crédito.'
+        );
+    }
+
+    /** O ecrã 55: o comprador traz o crédito aprovado de fora. */
+    public function uploadCreditApproval(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'credit')) {
+            abort(403, 'Não tens permissão para gerir a análise de crédito deste processo.');
+        }
+        $this->assertCpcvUnlocked($process);
+        // H1 — este upload escreve `credit_mode = externa`. Sem esta linha
+        // fazia-o com um processo de crédito nosso ainda aberto.
+        $this->assertNoOpenCreditProcess($process, 'file');
+
+        $request->validate([
+            'file' => 'required|file|mimes:' . RealEstateCpcvSignatureController::UPLOAD_MIMES . '|max:' . self::CONTRACT_MAX_KB,
+        ], [
+            'file.required' => 'Escolhe o documento de crédito aprovado.',
+            'file.mimes' => 'O documento tem de ser um PDF ou uma fotografia (JPG ou PNG).',
+            'file.max' => 'O ficheiro não pode exceder 16MB.',
+        ]);
+
+        $file = $request->file('file');
+        $path = DocumentStorageService::storePersonalFile(
+            $file,
+            'real-estate-processes/' . $process->id . '/credit'
+        );
+
+        try {
+            $old = DB::transaction(function () use ($file, $path, $process) {
+                $document = Document::create([
+                    'name' => $file->getClientOriginalName(),
+                    'path' => $path,
+                    'size' => $file->getSize(),
+                    'url' => '',
+                    'is_public' => false,
+                    'is_sensitive' => true,
+                    'document_type' => 'credit_approval',
+                    'real_estate_process_id' => $process->id,
+                    'created_by' => Auth::id(),
+                ]);
+
+                $old = $process->creditApprovalDocument;
+
+                $process->credit_mode = RealEstateProcess::CREDIT_MODE_EXTERNAL;
+                $process->credit_approval_document_id = $document->id;
+                $process->credit_approval_registered_at = now();
+                $process->credit_approval_registered_by = Auth::id();
+                $process->save();
+
+                return $old;
+            });
+        } catch (\Throwable $e) {
+            DocumentStorageService::deleteFile($path);
+            throw $e;
+        }
+
+        if ($old && ! DocumentStorageService::deleteDocument($old)) {
+            Log::warning('Documento de crédito aprovado anterior não apagado', [
+                'process_id' => $process->id,
+                'document_id' => $old->id,
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Documento de crédito aprovado registado.');
     }
 }
