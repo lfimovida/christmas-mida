@@ -3,6 +3,7 @@ import { router } from "@inertiajs/react";
 import { FaChevronDown, FaExclamationTriangle, FaExternalLinkAlt, FaEyeSlash, FaGlobe, FaLock, FaPause, FaPlay } from "react-icons/fa";
 import { hasReachedStage } from "@/lib/realEstateProcess";
 import { handleToast, toastFlash } from "@/Components/toast";
+import { useAskDialog } from "@/Components/AskDialog";
 
 const toastErrors = (errors, fallback) =>
     handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
@@ -21,6 +22,7 @@ const toastErrors = (errors, fallback) =>
  * a frase vem do servidor, da mesma função que decide.
  */
 export default function AdvertisingCard({ process, constants, canManage = false }) {
+    const [ask, askDialog] = useAskDialog();
     const ad = process.advertising || {};
     // Começa recolhido até o processo chegar a «Anúncio do Imóvel» — a etapa a
     // que este bloco pertence — e abre-se sozinho quando lá chegar. É o padrão
@@ -62,8 +64,8 @@ export default function AdvertisingCard({ process, constants, canManage = false 
         });
     };
 
-    const resume = () => {
-        if (!window.confirm("Voltar a publicar o imóvel no site público?")) return;
+    const resume = async () => {
+        if (!(await ask({ title: "Voltar a publicar o imóvel no site público?", confirmLabel: "Publicar" }))) return;
         setBusy(true);
         router.patch(route("real-estate.process.resume-advertising", { id: process.id }), {}, {
             preserveScroll: true,
@@ -83,6 +85,7 @@ export default function AdvertisingCard({ process, constants, canManage = false 
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            {askDialog}
             <div className="flex items-center justify-between gap-3 mb-4">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">Anúncio do Imóvel</h3>
                 <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>

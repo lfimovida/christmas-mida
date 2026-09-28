@@ -3,6 +3,7 @@ import { router } from "@inertiajs/react";
 import axios from "axios";
 import { FaChevronDown, FaDownload, FaExclamationTriangle, FaGlobe, FaLock, FaMagic, FaPlus, FaSpinner, FaTrash } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
+import { useAskDialog } from "@/Components/AskDialog";
 import { hasReachedStage } from "@/lib/realEstateProcess";
 
 const toastErrors = (errors, fallback) =>
@@ -23,6 +24,7 @@ const toastErrors = (errors, fallback) =>
  * de 06/09): visível, desativado, sem backend.
  */
 export default function MarketingCard({ process, canManage, stages = [] }) {
+    const [ask, askDialog] = useAskDialog();
     const marketing = process.marketing || {};
     // M3 — sem RGPD assinado e contrato registado não se trabalha o anúncio
     // deste imóvel. (Desde a LF-1421 carregar já NÃO é publicar: as
@@ -108,8 +110,8 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
         );
     };
 
-    const removePhoto = (image) => {
-        if (!window.confirm("Remover esta fotografia do imóvel?")) return;
+    const removePhoto = async (image) => {
+        if (!(await ask({ title: "Remover esta fotografia do imóvel?", confirmLabel: "Remover", tone: "danger" }))) return;
         router.delete(route("real-estate.process.delete-house-image", { id: process.id, imageId: image.id }), {
             preserveScroll: true,
             onSuccess: (page) => toastFlash(page, "Fotografia removida."),
@@ -136,8 +138,8 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
         );
     };
 
-    const removeMaterial = (doc) => {
-        if (!window.confirm(`Remover «${doc.name}»?`)) return;
+    const removeMaterial = async (doc) => {
+        if (!(await ask({ title: `Remover «${doc.name}»?`, confirmLabel: "Remover", tone: "danger" }))) return;
         router.delete(route("real-estate.process.delete-marketing-material", { id: process.id, documentId: doc.id }), {
             preserveScroll: true,
             onSuccess: (page) => toastFlash(page, "Material removido."),
@@ -147,6 +149,7 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            {askDialog}
             <div className="flex items-center justify-between gap-3 mb-4">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">Marketing do Imóvel</h3>
                 <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>

@@ -1,5 +1,6 @@
 import { useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
+import { useAskDialog } from "@/Components/AskDialog";
 
 // Os quatro campos que o proprietário confirma antes de consentir — a mesma
 // tabela da página do crédito (Public/RgpdConsent.jsx).
@@ -17,6 +18,7 @@ const DATA_FIELDS = [
  * (obrigatória + marketing opcional).
  */
 export default function RealEstateRgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, rejectedExplicit, marketingConsent = null }) {
+    const [ask, askDialog] = useAskDialog();
     const { data, setData, post, processing, errors, setError, clearErrors } = useForm({
         name: clientData?.name || "",
         email: clientData?.email || "",
@@ -48,8 +50,13 @@ export default function RealEstateRgpdConsent({ state, token, clientName, client
         post(route("public.real-estate-rgpd.accept", { token }));
     };
 
-    const handleReject = () => {
-        if (!window.confirm("Tens a certeza que pretendes RECUSAR o consentimento RGPD?\n\nEsta ação não pode ser anulada e o processo de mediação do teu imóvel será encerrado.")) return;
+    const handleReject = async () => {
+        if (!(await ask({
+            title: "Tens a certeza que pretendes RECUSAR o consentimento RGPD?",
+            message: "Esta ação não pode ser anulada e o processo de mediação do teu imóvel será encerrado.",
+            confirmLabel: "Recusar consentimento",
+            tone: "danger",
+        }))) return;
         post(route("public.real-estate-rgpd.reject", { token }));
     };
 
@@ -58,6 +65,7 @@ export default function RealEstateRgpdConsent({ state, token, clientName, client
     return (
         <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
             <SeoHead title="Consentimento RGPD — Imobiliário" />
+            {askDialog}
             <img src="/img/rgpd-flame.webp" alt="" aria-hidden="true" className="pointer-events-none absolute bottom-0 right-[2%] z-0 w-[42%] max-w-[560px] translate-y-[16%] select-none" />
 
             <div className="relative z-10 mx-auto w-full max-w-5xl rounded-[20px] bg-white px-6 py-12 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
