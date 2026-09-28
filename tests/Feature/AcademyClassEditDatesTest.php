@@ -20,8 +20,9 @@ use Tests\TestCase;
  * save moved the class back one day. Winter dates hid it (Lisbon is UTC+0).
  *
  * These tests use a summer range and replay exactly what the form does —
- * read the edit page props, slice, submit — so the regression is caught
- * whatever the app timezone is.
+ * read the edit page props, slice, submit. They run in Europe/Lisbon, the
+ * timezone dev and the stagings run in (the suite's .env says UTC, where the
+ * drift does not happen and only the exact-string assertion would catch it).
  */
 class AcademyClassEditDatesTest extends TestCase
 {
@@ -31,14 +32,29 @@ class AcademyClassEditDatesTest extends TestCase
 
     private const SUMMER = ['2026-07-15', '2026-08-28'];
 
+    private string $previousPhpTimezone;
+
     protected function setUp(): void
     {
         parent::setUp();
+
+        // O fuso de dev e das stagings: é nele que o dia recuava no verão.
+        $this->previousPhpTimezone = date_default_timezone_get();
+        config(['app.timezone' => 'Europe/Lisbon']);
+        date_default_timezone_set('Europe/Lisbon');
 
         Role::findOrCreate('AcademyDirector', 'web');
         // AcademyTrainer::selectableInstructors() (director edit page) resolves
         // the Trainer role and throws if it does not exist yet.
         Role::findOrCreate('Trainer', 'web');
+    }
+
+    protected function tearDown(): void
+    {
+        // O fuso do PHP é global ao processo: não pode passar para o teste seguinte.
+        date_default_timezone_set($this->previousPhpTimezone);
+
+        parent::tearDown();
     }
 
     private function director(): User
