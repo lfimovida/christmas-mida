@@ -223,6 +223,26 @@ class WhatsAppPublicOptInTest extends TestCase
         $this->assertNull($signedHolder->fresh()->whatsapp_opt_in_ip);
     }
 
+    /**
+     * Mas RETIRAR a permissão continua possível num processo «Recusado RGPD»:
+     * uma recusa ou um prazo expirado fecham o processo sem expurgo, o canal
+     * pode ter ficado ligado, e retirar tem de ser tão fácil como dar.
+     */
+    public function test_the_whatsapp_opt_out_still_works_on_a_refused_process(): void
+    {
+        [$signed, $holder] = $this->makePendingConsent(optIn: true, source: AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE);
+        $signed->forceFill(['signed_at' => now()->subDay()])->save();
+        Proposal::whereKey($signed->proposal_id)->update(['stage' => 'Recusado RGPD']);
+        $this->assertTrue((bool) $holder->fresh()->whatsapp_opt_in);
+
+        $this->post(route('public.rgpd.whatsapp', ['token' => $signed->token]), ['whatsapp_opt_in' => false])
+            ->assertRedirect();
+
+        $fresh = $holder->fresh();
+        $this->assertFalse((bool) $fresh->whatsapp_opt_in);
+        $this->assertNull($fresh->whatsapp_opt_in_ip);
+    }
+
     // -----------------------------------------------------------------
 
     private function acceptPayload(array $overrides = []): array

@@ -555,15 +555,18 @@ class RgpdConsentController extends Controller
             abort(404);
         }
 
-        // Assinado não chega: num processo retirado (pelo outro titular, por
-        // exemplo) o opt-in gravava a prova — IP incluído — depois do expurgo.
-        if ($consent->proposal?->rgpdWithdrawn()) {
-            abort(404);
-        }
-
         $validated = $request->validate([
             'whatsapp_opt_in' => 'required|boolean',
         ]);
+
+        // Assinado não chega para DAR a permissão: num processo retirado (pelo
+        // outro titular, por exemplo) o opt-in gravava a prova — IP incluído —
+        // depois do expurgo. RETIRÁ-LA continua sempre possível (Art. 7(3)): só
+        // limpa as colunas, e um processo recusado sem expurgo (prazo, recusa
+        // antes de assinar) ainda pode ter o canal ligado.
+        if ($validated['whatsapp_opt_in'] && $consent->proposal?->rgpdWithdrawn()) {
+            abort(404);
+        }
 
         $holder = $consent->accountHolder;
         if ($holder) {
