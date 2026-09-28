@@ -1201,6 +1201,22 @@ class RealEstateProcess extends Model
         return $this->property_docs_approved_at !== null;
     }
 
+    /**
+     * «Concluir e aprovar» only from the documents stage on, after the owner
+     * was sent the link — he always goes through it (Ricardo, 28/09/2026).
+     * Later stages stay allowed: a round reopened in «Marketing do Imóvel» by
+     * removing the only approved file is closed again there. One rule for the
+     * server and for the card's button.
+     */
+    public function canConcludePropertyDocuments(): bool
+    {
+        $at = array_search($this->stage, self::STAGES, true);
+
+        return $at !== false
+            && $at >= array_search(RealEstatePropertyDocsRequest::STAGE, self::STAGES, true)
+            && RealEstatePropertyDocsRequest::activeFor($this)?->sent_at !== null;
+    }
+
     /** Quantas linhas obrigatórias ainda não têm ficheiro aprovado. */
     public function propertyDocumentsMissingCount(): int
     {

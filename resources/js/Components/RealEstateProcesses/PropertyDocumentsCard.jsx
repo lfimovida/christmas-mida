@@ -98,6 +98,19 @@ function FileLine({ file, canManage, selectable, checked, onToggle, onRemove, on
     );
 }
 
+/**
+ * Why «Concluir e aprovar» is off even with everything validated: the round
+ * only closes from «Requisição de Documentos do Imóvel» on, after the owner
+ * was sent the link (Ricardo, 28/09/2026) — staff may still upload ahead.
+ * Null when the server allows concluding (`can_conclude`).
+ */
+export function concludeBlockedReason(round, reachedDocumentsStage) {
+    if (round.can_conclude !== false) return null;
+    return reachedDocumentsStage
+        ? "O pedido ao proprietário ainda não saiu — envia-o («Reenviar pedido de documentos») antes de concluir."
+        : "Podes adiantar documentos. O pedido ao proprietário sai quando o processo chegar a «Requisição de Documentos do Imóvel», e só aí se concluem.";
+}
+
 export default function PropertyDocumentsCard({ process, canManage, stages = [] }) {
     const items = process.property_documents || [];
     // Starts collapsed until the process reaches «Requisição de Documentos do Imóvel» — the stage this
@@ -238,11 +251,13 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
 
     // Why the closing button is not available, said in the same words the
     // server refuses with.
-    const notReadyReason = round.pending > 0
+    const canConclude = round.can_conclude !== false;
+    const notReadyReason = concludeBlockedReason(round, reached) ?? (round.pending > 0
         ? (round.pending === 1 ? "Ainda há 1 documento por validar." : `Ainda há ${round.pending} documentos por validar.`)
         : round.missing_required > 0
             ? (round.missing_required === 1 ? "Falta 1 documento obrigatório." : `Faltam ${round.missing_required} documentos obrigatórios.`)
-            : null;
+            : null);
+    const readyToConclude = round.ready === "approve" && canConclude;
 
     const approvedCount = current.filter((i) => i.is_required && i.document).length;
     const requiredCount = current.filter((i) => i.is_required).length;
@@ -339,16 +354,16 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                         not available yet. Hidden while rejections wait to be
                         returned — the red alert above is then the next step. */}
                     {canManage && !approvedRound && round.ready !== "return" && (
-                        <div className={`rounded-xl px-4 py-3 mb-4 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${round.ready === "approve" ? "bg-green-50 ring-1 ring-green-200 text-green-900" : "bg-gray-50 text-gray-700"}`}>
+                        <div className={`rounded-xl px-4 py-3 mb-4 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${readyToConclude ? "bg-green-50 ring-1 ring-green-200 text-green-900" : "bg-gray-50 text-gray-700"}`}>
                             <span>
-                                {round.ready === "approve"
+                                {readyToConclude
                                     ? "Tudo validado. Concluir fecha o link do proprietário e leva o processo para «Marketing do Imóvel»."
                                     : notReadyReason || "Ainda não há nada para concluir."}
                             </span>
                             <button
                                 type="button"
                                 onClick={finalize}
-                                disabled={busy || round.ready !== "approve"}
+                                disabled={busy || !readyToConclude}
                                 className="w-full sm:w-auto flex-shrink-0 text-xs font-bold text-white px-4 py-1.5 rounded-full disabled:opacity-40 bg-green-600 hover:bg-green-700"
                             >
                                 Concluir e aprovar
@@ -371,7 +386,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                             <FaInbox className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                             <span>
                                 <strong>{awaitingReview} {awaitingReview === 1 ? "documento recebido" : "documentos recebidos"} do proprietário por validar.</strong>{" "}
-                                Seleciona-os e aprova ou rejeita. O proprietário só é avisado quando devolveres.
+                                {awaitingReview === 1 ? "Seleciona-o" : "Seleciona-os"} e aprova ou rejeita. O proprietário só é avisado quando devolveres.
                             </span>
                         </div>
                     )}

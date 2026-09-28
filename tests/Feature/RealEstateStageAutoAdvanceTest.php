@@ -110,6 +110,8 @@ class RealEstateStageAutoAdvanceTest extends TestCase
         $process = $this->makeProcess($this->consultant, ['stage' => 'Requisição de Documentos do Imóvel']);
         $this->signRgpd($process);
         $this->registerContract($process);
+        // Seeded straight into the stage: send the owner's link, as entering it does.
+        \App\Models\RealEstatePropertyDocsRequest::dispatchForProcess($process);
 
         $items = PropertyRequiredDocument::forProperty($process->house);
         $last = $items->pop();
@@ -191,6 +193,8 @@ class RealEstateStageAutoAdvanceTest extends TestCase
         $process = $this->makeProcess($this->consultant, ['stage' => 'Requisição de Documentos do Imóvel']);
         $this->signRgpd($process);
         $this->registerContract($process);
+        // Seeded straight into the stage: send the owner's link, as entering it does.
+        \App\Models\RealEstatePropertyDocsRequest::dispatchForProcess($process);
         $this->completeChecklist($process);
 
         // Recuar por causa de um documento rejeitado: sem o interruptor, o
@@ -254,6 +258,8 @@ class RealEstateStageAutoAdvanceTest extends TestCase
         $process = $this->makeProcess($this->consultant, ['stage' => 'Requisição de Documentos do Imóvel']);
         $this->signRgpd($process);
         $this->registerContract($process);
+        // Seeded straight into the stage: send the owner's link, as entering it does.
+        \App\Models\RealEstatePropertyDocsRequest::dispatchForProcess($process);
 
         foreach (PropertyRequiredDocument::forProperty($process->house) as $item) {
             $this->actingAs($this->consultant)->post(

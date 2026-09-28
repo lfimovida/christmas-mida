@@ -517,6 +517,60 @@ class RealEstatePropertyDocsRequestTest extends TestCase
         $this->assertSame('Marketing do Imóvel', $this->process->fresh()->stage);
     }
 
+    // The owner always goes through the link (Ricardo, 28/09/2026): the team may
+    // upload ahead, but the round only closes in the documents stage.
+
+    public function test_concluding_before_the_documents_stage_is_refused_and_emails_nobody(): void
+    {
+        foreach (['Novo', 'Angariação do Imóvel'] as $stage) {
+            $this->process->forceFill(['stage' => $stage])->save();
+            $this->teamUploadsEverything();
+
+            $this->finalize()->assertSessionHasErrors('property_documents');
+
+            $this->assertNull($this->process->fresh()->property_docs_approved_at, $stage);
+            $this->assertSame($stage, $this->process->fresh()->stage);
+        }
+        Notification::assertSentOnDemandTimes(\App\Notifications\RealEstatePropertyDocumentsApprovedNotification::class, 0);
+    }
+
+    public function test_files_uploaded_ahead_still_send_the_owner_an_open_link(): void
+    {
+        $this->teamUploadsEverything();
+        $this->finalize();
+
+        // Reaching the stage asks the owner and stops there: the link works.
+        $request = $this->enterDocumentsStage();
+        $this->assertNotNull($request->sent_at);
+        $this->assertTrue($request->fresh()->acceptsUploads());
+        Notification::assertSentOnDemandTimes(RealEstatePropertyDocumentsRequestNotification::class, 1);
+
+        $this->finalize()->assertSessionHasNoErrors();
+        $this->assertSame('Marketing do Imóvel', $this->process->fresh()->stage);
+    }
+
+    public function test_concluding_in_the_stage_needs_the_link_to_have_been_sent(): void
+    {
+        $this->process->forceFill(['owner_email' => 'sem-email'])->save();
+        $request = $this->enterDocumentsStage();
+        $this->assertNull($request->sent_at);
+        $this->teamUploadsEverything();
+
+        $this->finalize()->assertSessionHasErrors('property_documents');
+        $this->assertNull($this->process->fresh()->property_docs_approved_at);
+        $this->assertFalse($this->process->fresh()->canConcludePropertyDocuments());
+    }
+
+    private function teamUploadsEverything(): void
+    {
+        foreach ($this->rows() as $row) {
+            $this->actingAs($this->consultant)->post(route('real-estate.process.upload-property-document', ['id' => $this->process->id]), [
+                'property_required_document_id' => $row->id,
+                'file' => UploadedFile::fake()->create('doc.pdf', 40, 'application/pdf'),
+            ])->assertSessionHasNoErrors();
+        }
+    }
+
     public function test_invalidating_in_marketing_goes_back_to_documents_and_forward_again(): void
     {
         $request = $this->enterDocumentsStage();
@@ -599,6 +653,15 @@ class RealEstatePropertyDocsRequestTest extends TestCase
         $fresh = $this->process->fresh();
         $this->assertNull($fresh->property_docs_approved_at);
         $this->assertSame('Marketing do Imóvel', $fresh->stage);
+
+        // The reopened round closes again right there — the stage guard only
+        // stops concluding before «Requisição de Documentos do Imóvel».
+        $this->actingAs($this->consultant)->post(route('real-estate.process.upload-property-document', ['id' => $this->process->id]), [
+            'property_required_document_id' => $this->rows()->first()->id,
+            'file' => UploadedFile::fake()->create('doc.pdf', 40, 'application/pdf'),
+        ])->assertSessionHasNoErrors();
+        $this->finalize()->assertSessionHasNoErrors();
+        $this->assertNotNull($this->process->fresh()->property_docs_approved_at);
     }
 
     public function test_the_submission_notice_goes_to_the_assigned_consultant_else_the_creator_else_the_ceo(): void
