@@ -134,15 +134,15 @@ test('cartão: «Concluir e aprovar» desativado fora da etapa ou sem o link env
     assert.ok(!concludeDisabled(inStage), 'na etapa, com o link enviado, tem de estar ativo');
     assert.ok(plain(inStage).includes('Tudo validado.'));
 
+    const noLink = cardHtml(proc([file({ status: 'approved', staff_upload: true })], { ...ready, can_conclude: false }));
+    assert.ok(concludeDisabled(noLink));
+    assert.ok(plain(noLink).includes('O pedido ao proprietário ainda não saiu'), plain(noLink).slice(0, 700));
+
     // Before the stage the card starts collapsed, so the reason is checked on
     // the helper the card uses.
     assert.strictEqual(concludeBlockedReason({ can_conclude: false }, false),
         'Podes adiantar documentos. O pedido ao proprietário sai quando o processo chegar a «Requisição de Documentos do Imóvel», e só aí se concluem.');
     assert.strictEqual(concludeBlockedReason({ can_conclude: true }, false), null);
-
-    const noLink = cardHtml(proc([file({ status: 'approved', staff_upload: true })], { ...ready, can_conclude: false }));
-    assert.ok(concludeDisabled(noLink));
-    assert.ok(plain(noLink).includes('O pedido ao proprietário ainda não saiu'), plain(noLink).slice(0, 700));
 });
 
 test('cartão: «Seleciona-o» com um documento por validar, «Seleciona-os» com vários', () => {
