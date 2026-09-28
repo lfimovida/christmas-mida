@@ -1498,7 +1498,12 @@ export default function ClientSubmittedDocsCard({
                 the upload confirmation above. */}
             {rejectOpen && (
                 <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !busy && setRejectOpen(false)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl max-h-[85vh] flex flex-col">
+                    {/* max-w-2xl e caixas redimensionáveis (LF-100174): o motivo
+                        é o que o cliente lê no email, e em duas linhas de
+                        max-w-lg a GC escrevia às cegas. Os motivos são curtos
+                        por natureza (um por documento), por isso ficam mais
+                        pequenos do que as caixas de mensagem — mas puxam-se. */}
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-2xl shadow-xl max-h-[85vh] flex flex-col">
                         <h3 className="text-lg font-black text-primary mb-3">
                             Rejeitar {selectedForReject.length} documento{selectedForReject.length === 1 ? '' : 's'}
                         </h3>
@@ -1514,10 +1519,10 @@ export default function ClientSubmittedDocsCard({
                                 <textarea
                                     value={rejectCommonNote}
                                     onChange={(e) => setRejectCommonNote(e.target.value)}
-                                    rows={2}
+                                    rows={4}
                                     maxLength={1000}
                                     placeholder="Ex.: Os documentos estão ilegíveis. Volta a submeter com melhor qualidade."
-                                    className="w-full border border-gray-300 rounded-lg p-2 text-sm focus:border-accent focus:ring-accent"
+                                    className="w-full border border-gray-300 rounded-lg p-2 text-sm resize-y focus:border-accent focus:ring-accent"
                                 />
                                 <div className="flex justify-end mt-2">
                                     <button
@@ -1546,10 +1551,10 @@ export default function ClientSubmittedDocsCard({
                                         <textarea
                                             value={value}
                                             onChange={(e) => setRejectNotes((prev) => ({ ...prev, [row.id]: e.target.value }))}
-                                            rows={2}
+                                            rows={3}
                                             maxLength={1000}
                                             placeholder="Motivo desta rejeição…"
-                                            className={`w-full border rounded-lg p-2 text-sm focus:border-accent focus:ring-accent ${short ? 'border-red-400' : 'border-gray-300'}`}
+                                            className={`w-full border rounded-lg p-2 text-sm resize-y focus:border-accent focus:ring-accent ${short ? 'border-red-400' : 'border-gray-300'}`}
                                         />
                                         {short && <p className="text-xs text-red-500">Mínimo 5 caracteres.</p>}
                                     </div>

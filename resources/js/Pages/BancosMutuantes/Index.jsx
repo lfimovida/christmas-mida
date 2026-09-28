@@ -94,8 +94,53 @@ function SectionTitle({ children }) {
     return <h3 className="text-[15px] font-bold text-gray-900 mb-3">{children}</h3>;
 }
 
+// Small logo box used by the edit form. Same guarded pattern as BankCard: the
+// image stays hidden until it genuinely loads; otherwise we render the brand
+// wordmark fallback (or the bank name) — never a broken image icon.
+export function BankLogoBox({ src, name }) {
+    const brand = KNOWN_BRANDS[normalize(name)];
+    const [imgLoaded, setImgLoaded] = useState(false);
+
+    return (
+        <div className="w-24 h-24 rounded-2xl bg-gray-100 border border-gray-200 flex items-center justify-center overflow-hidden shrink-0">
+            {src && (
+                <img
+                    src={src}
+                    alt={name}
+                    onLoad={() => setImgLoaded(true)}
+                    onError={() => setImgLoaded(false)}
+                    className={imgLoaded ? "w-full h-full object-contain p-2" : "hidden"}
+                />
+            )}
+            {!(src && imgLoaded) && (
+                brand ? (
+                    <div className="flex flex-col items-center leading-tight w-full px-1">
+                        <span style={{ color: brand.fg }} className="text-lg font-black whitespace-nowrap max-w-full truncate">
+                            {brand.short}
+                        </span>
+                        {brand.sub && (
+                            <span style={{ color: brand.fg }} className="text-[10px] font-semibold mt-0.5 text-center">
+                                {brand.sub}
+                            </span>
+                        )}
+                    </div>
+                ) : name ? (
+                    <span className="text-center text-xs font-bold text-primary leading-tight px-1">
+                        {name}
+                    </span>
+                ) : (
+                    <span className="text-gray-300 text-xs text-center px-1">Sem foto</span>
+                )
+            )}
+        </div>
+    );
+}
+
 function BankDetail({ bank, onBack }) {
-    const { data, setData, patch, processing } = useForm({
+    const { data, setData, post, processing, errors } = useForm({
+        // Sent as POST + _method: PHP does not parse multipart bodies on a real
+        // PATCH, so a picked logo would arrive as an empty request (LF-1103).
+        _method: "patch",
         bank_name: bank.bank_name || "",
         gestor_nome: bank.gestor_nome || "",
         gestor_contacto: bank.gestor_contacto || "",
@@ -133,7 +178,7 @@ function BankDetail({ bank, onBack }) {
 
     const submit = (e) => {
         e.preventDefault();
-        patch(route("bancos-mutuantes.update", bank.id), { preserveScroll: true });
+        post(route("bancos-mutuantes.update", bank.id), { forceFormData: true, preserveScroll: true });
     };
 
     const remove = () => {
@@ -154,13 +199,7 @@ function BankDetail({ bank, onBack }) {
             </div>
 
             <div className="flex items-center gap-5 mb-10">
-                <div className="w-24 h-24 rounded-2xl bg-gray-100 border border-gray-200 flex items-center justify-center overflow-hidden shrink-0">
-                    {(logoPreview || bank.logo) ? (
-                        <img src={logoPreview || bank.logo} alt={data.bank_name} className="w-full h-full object-contain p-2" />
-                    ) : (
-                        <span className="text-gray-300 text-xs text-center px-1">Sem foto</span>
-                    )}
-                </div>
+                <BankLogoBox key={logoPreview || bank.logo || "none"} src={logoPreview || bank.logo} name={data.bank_name} />
                 <div className="flex-1">
                     <input
                         type="text"
@@ -172,6 +211,8 @@ function BankDetail({ bank, onBack }) {
                         {data.logo ? "Trocar foto" : "Alterar foto"}
                         <input type="file" accept="image/*" className="hidden" onChange={(e) => pickLogo(e.target.files?.[0])} />
                     </label>
+                    {errors.bank_name && <p className="mt-1 text-sm text-red-600">{errors.bank_name}</p>}
+                    {errors.logo && <p className="mt-1 text-sm text-red-600">{errors.logo}</p>}
                 </div>
             </div>
 

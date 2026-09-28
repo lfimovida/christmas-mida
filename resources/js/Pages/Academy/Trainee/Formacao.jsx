@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import { handleToast } from '@/Components/toast';
 import MidaInlinePanel from '@/Components/Mida/MidaInlinePanel';
 import {
+    FaArrowLeft,
     FaBackward,
     FaCheck,
     FaCheckCircle,
@@ -344,9 +345,23 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
         });
     };
 
+    // Contexto que a Mida recebe com a primeira mensagem (MidaInlinePanel):
+    // formação, módulo e a sua descrição — o único "conteúdo" que a plataforma
+    // tem sobre os vídeos —, secção e vídeo atual. 08/09: à pergunta «do que
+    // fala este vídeo» a Mida só tinha o título, ia ao manual e não encontrava
+    // nada. Com a descrição do módulo responde ao que sabe; sem ela, diz que
+    // ainda não tem o conteúdo (bloco ACADEMIA do MidaSystemPrompt).
     const midaContext = useMemo(() => {
-        if (!current) return formacao?.titulo || 'Formação';
-        return `${formacao?.titulo || 'Formação'} — vídeo "${current.titulo}"`;
+        const formacaoTitulo = formacao?.titulo || 'Formação';
+        if (!current) return `formação "${formacaoTitulo}"`;
+        const desc = (current.module_descricao || '').trim();
+        return [
+            `formação "${formacaoTitulo}"`,
+            `módulo "${current.module_nome || ''}"`,
+            desc ? `descrição do módulo: «${desc}»` : 'o módulo não tem descrição registada',
+            `secção "${current.section_titulo || 'Geral'}"`,
+            `vídeo ${current.numero ? `${current.numero}. ` : ''}"${current.titulo}" (${current.completed ? 'já concluído' : 'por concluir'})`,
+        ].join('; ');
     }, [formacao, current]);
 
     const tabs = [
@@ -364,6 +379,14 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
 
             <div className="py-6 sm:py-10">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                    {/* LF-11 — navegação de regresso: dentro de um módulo/vídeo o
+                        formando tem sempre como sair e voltar ao seu início. */}
+                    <Link
+                        href={route('homepage')}
+                        className="inline-flex items-center gap-2 mb-4 text-sm font-semibold text-gray-500 hover:text-primary transition-colors"
+                    >
+                        <FaArrowLeft /> Voltar ao Início
+                    </Link>
                     <h1 className="font-black text-2xl sm:text-3xl lg:text-4xl text-primary mb-6">
                         {formacao?.titulo || 'A Minha Formação'}
                     </h1>

@@ -15,6 +15,7 @@ import { router, usePage } from '@inertiajs/react';
 import { FaSpinner, FaRegCalendarAlt, FaRegClock, FaExclamationTriangle } from 'react-icons/fa';
 import { handleToast } from '@/Components/toast';
 import { SINGLE_ICON_DATETIME_INPUT } from '@/Components/ProcessManagement/dateTimeInput';
+import MessageTextarea from '@/Components/ProcessManagement/MessageTextarea';
 
 // Nomes curtos para exibição (o valor real enviado é o bank_name do contacto).
 const SHORT = {
@@ -205,7 +206,10 @@ export default function SendToBanksModal({
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
-            <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl max-h-[92vh] overflow-y-auto p-6 sm:p-8" onClick={(e) => e.stopPropagation()}>
+            {/* max-w-4xl (LF-100174): a nota é o que a GC mais escreve aqui, e
+                num modal estreito o texto quebrava a cada meia dúzia de
+                palavras. Em mobile a largura é a do ecrã (w-full), como era. */}
+            <div className="bg-white rounded-2xl shadow-xl w-full max-w-4xl max-h-[92vh] overflow-y-auto p-6 sm:p-8" onClick={(e) => e.stopPropagation()}>
                 <h3 className="text-primary font-extrabold text-xl mb-1">Escreve aqui uma nota para o banco</h3>
                 <p className="text-sm text-gray-500 mb-4">
                     Vão os <strong>{selectedDocumentIds.length}</strong> documento{selectedDocumentIds.length === 1 ? '' : 's'} que
@@ -219,13 +223,12 @@ export default function SendToBanksModal({
                     {tabButton('agendar', 'Agendar Envio')}
                 </div>
 
-                {/* Nota */}
-                <textarea
+                {/* Nota — 8 linhas e redimensionável (LF-100174). */}
+                <MessageTextarea
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
-                    rows={4}
                     placeholder="Insere aqui as tuas observações…"
-                    className="w-full bg-gray-100 rounded-xl text-sm text-gray-700 placeholder-gray-400 p-4 border-0 focus:outline-none focus:ring-2 focus:ring-accent mb-4 resize-none"
+                    className="mb-4"
                 />
 
                 {/* Data + hora (só no agendamento) */}
