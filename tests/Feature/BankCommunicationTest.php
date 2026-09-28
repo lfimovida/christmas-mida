@@ -1761,11 +1761,39 @@ class BankCommunicationTest extends TestCase
     public function test_the_body_preview_is_collapsed_and_truncated(): void
     {
         $preview = \App\Http\Controllers\ProcessManagementController::emailBodyPreview(
-            "Linha um\n\n   Linha    dois " . str_repeat('x', 300)
+            "Linha um\r\n\r\n\r\n   Linha    dois \n  Linha três " . str_repeat('x', 1200)
         );
 
-        $this->assertStringStartsWith('Linha um Linha dois', $preview);
-        $this->assertLessThanOrEqual(163, strlen($preview)); // 160 + o "..."
+        // LF-100174: os parágrafos sobrevivem (um máximo de uma linha em
+        // branco), o espaço horizontal continua a colapsar, e o limite passou
+        // de 160 para 1000 — é o que se lê no histórico.
+        $this->assertStringStartsWith("Linha um\n\nLinha dois\nLinha três", $preview);
+        // Exatamente 1000 + o "..." (caracteres, não bytes: "três"). Um
+        // `<=` deixava o limite voltar a 160 sem nenhum teste dar por isso.
+        $this->assertSame(1003, mb_strlen($preview));
+        $this->assertStringEndsWith('...', $preview);
+    }
+
+    public function test_the_body_preview_keeps_an_angle_bracket_from_a_plain_text_note(): void
+    {
+        // A nota é texto simples e segue escapada para o banco; "<" é
+        // vocabulário normal numa nota financeira. strip_tags() lia-o como
+        // uma tag por fechar e deitava fora tudo o que vinha a seguir —
+        // «Spread » era o que ficava no histórico.
+        $preview = \App\Http\Controllers\ProcessManagementController::emailBodyPreview(
+            "Spread <1,2% e TAN < 3%.\n\nContacto: <joao@banco.pt>"
+        );
+
+        $this->assertSame("Spread <1,2% e TAN < 3%.\n\nContacto: <joao@banco.pt>", $preview);
+    }
+
+    public function test_the_body_preview_keeps_a_short_email_whole(): void
+    {
+        $preview = \App\Http\Controllers\ProcessManagementController::emailBodyPreview(
+            "Boa tarde,\n\nJunto envio a documentação.\n\nCumprimentos"
+        );
+
+        $this->assertSame("Boa tarde,\n\nJunto envio a documentação.\n\nCumprimentos", $preview);
     }
 
     // -- Admin → Definições de Email gates the bank mail ---------------------
