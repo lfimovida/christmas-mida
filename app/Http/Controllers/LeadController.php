@@ -5,6 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\AccountHolder;
 use App\Models\FundingProposal;
 use App\Models\Lead;
+use App\Models\LeadCreditSimulation;
+use App\Models\LeadDeletion;
+use App\Models\LeadPerson;
+use App\Models\MarketingConsent;
 use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
@@ -12,6 +16,7 @@ use App\Models\ProposalStatusHistory;
 use App\Models\User;
 use App\Services\EmailNotificationService;
 use App\Services\ProcessAssignmentService;
+use App\Support\CsvValue;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -19,14 +24,26 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class LeadController extends Controller
 {
     /**
-     * Roles that see every lead in the company, regardless of ownership.
-     * Mirrors DashboardController::leadsScopeIds so the two stay consistent.
+     * Quem pode **distribuir** leads do Centro de Leads por outros consultores.
+     *
+     * Era `COMPANY_WIDE_ROLES` e o docblock dizia «vê todas as leads da
+     * empresa». Desde a LF-100243 **não é isso que faz**: a visibilidade mudou-se
+     * para `Lead::COMPANY_WIDE_ROLES`, porque havia dois ecrãs a responder à
+     * mesma pergunta de maneira diferente, e o que aqui ficou só alimenta
+     * `canDistribute()`. Uma constante cujo docblock descreve um trabalho que já
+     * não tem é exactamente como a segunda resposta volta a nascer.
+     *
+     * **A lista coincide hoje com a da visibilidade, e mesmo assim não se
+     * funde**: «ver todas as leads» e «poder atribuí-las a outra pessoa» são
+     * duas decisões, e fundi-las faria uma alteração à visibilidade mudar em
+     * silêncio quem distribui.
      */
-    private const COMPANY_WIDE_ROLES = [
+    private const DISTRIBUTOR_ROLES = [
         'CEO',
         'AdministrativeCoordinator',
         'Coordinator',
@@ -66,8 +83,18 @@ class LeadController extends Controller
         'RealEstateAgent',
     ];
 
-    /** XD "Origem da Lead" sub-nav buckets (Todas + the four origins). */
-    private const ORIGINS = ['todas', 'pessoais', 'centro_lf', 'microsite', 'resgatadas'];
+    /** XD "Origem da Lead" sub-nav buckets (Todas + the origins). */
+    private const ORIGINS = ['todas', 'centro_lf', 'microsite'];
+
+    /**
+     * LF-1137 — quem exporta a base de contactos em CSV e quem apaga uma lead
+     * (direito ao esquecimento, RGPD). É a decisão do Francisco de 29/08 para
+     * as leads do simulador (LF-1131): CEO + SuperAdmin + Super Gestor(a) de
+     * Crédito (CreditManager). Ver uma lead é uma coisa; levar a lista inteira
+     * num ficheiro, ou apagar irreversivelmente, é outra. A decisão sobre GC /
+     * Diretor de Marketing continua em aberto na LF-1131.
+     */
+    private const LEAD_ADMIN_ROLES = ['CEO', 'SuperAdmin', 'CreditManager'];
 
     /**
      * The user ids whose leads the viewer may see. Null means "no scoping"
@@ -76,20 +103,12 @@ class LeadController extends Controller
      */
     private function scopeIds(User $user, string $role): ?array
     {
-        if (in_array($role, self::COMPANY_WIDE_ROLES, true)) {
-            return null;
-        }
-
-        if ($role === 'Consultant' || $role === 'Trainee' || $role === 'RealEstateAgent') {
-            return [$user->id];
-        }
-
-        return $user->getAllSubordinates()
-            ->pluck('id')
-            ->push($user->id)
-            ->unique()
-            ->values()
-            ->all();
+        // A regra vive no modelo desde a LF-100243 (Lead::visibleScopeIds):
+        // o cartão de campanhas do processo de imobiliário faz a MESMA
+        // pergunta, e duas cópias desta lista acabariam a discordar sobre o
+        // que um papel pode ver. `$role` fica na assinatura porque os
+        // chamadores já o têm calculado, mas a decisão é uma só.
+        return Lead::visibleScopeIds($user);
     }
 
     /**
@@ -104,19 +123,14 @@ class LeadController extends Controller
      * the company-wide roles and never reached the people who work them. It
      * also means no lead can ever fall out of every board — releasing an
      * assignment leaves the lead visible instead of stranding it.
+     *
+     * Credit-simulator leads (LF-1137) follow this same rule as any other
+     * origin since LF-100251 — no per-origin carve-out.
      */
     private function applyScope($query, ?array $scopeIds)
     {
-        if ($scopeIds === null) {
-            return $query;
-        }
-
-        return $query->where(function ($q) use ($scopeIds) {
-            $q->whereIn('owner_id', $scopeIds)
-                ->orWhereIn('assigned_consultant_id', $scopeIds)
-                ->orWhere(fn ($p) => $p->availableInPool())
-                ->orWhere(fn ($p) => $p->unowned());
-        });
+        // Mesma razão do scopeIds(): o filtro é o do modelo (LF-100243).
+        return $query->visibleToScopeIds($scopeIds);
     }
 
     /**
@@ -207,17 +221,29 @@ class LeadController extends Controller
     private function findScopedLead(int $id, User $user, string $role): Lead
     {
         $lead = Lead::findOrFail($id);
-        $scopeIds = $this->scopeIds($user, $role);
 
-        if ($scopeIds !== null
-            && ! in_array($lead->owner_id, $scopeIds, true)
-            && ! in_array($lead->assigned_consultant_id, $scopeIds, true)
-            && ! $lead->isAvailableInPool()
-            && ! $lead->isUnowned()) {
+        if (! $this->canViewLead($lead, $user, $this->scopeIds($user, $role))) {
             abort(403, 'Esta lead não pertence à sua estrutura.');
         }
 
         return $lead;
+    }
+
+    /**
+     * Pode este utilizador abrir esta lead? A regra de findScopedLead() —
+     * a mesma do applyScope() — num predicado, para a usar também na lista
+     * «Outras leads desta pessoa» do detalhe (LF-1137): só se liga o que a
+     * pessoa a ver pode abrir.
+     */
+    private function canViewLead(Lead $lead, User $user, ?array $scopeIds): bool
+    {
+        if ($scopeIds === null
+            || in_array($lead->owner_id, $scopeIds, true)
+            || in_array($lead->assigned_consultant_id, $scopeIds, true)) {
+            return true;
+        }
+
+        return $lead->isAvailableInPool() || $lead->isUnowned();
     }
 
     /**
@@ -243,10 +269,32 @@ class LeadController extends Controller
         return $lead;
     }
 
+    /**
+     * The `?campanha=` filter, resolved only for someone who sees the campaign's
+     * process (LF-100243). Shared by index() and export() so the CSV exports
+     * exactly the list the campaign banner is showing.
+     */
+    private function visibleCampaignFilter(Request $request, User $user): ?\App\Models\RealEstateCampaign
+    {
+        $campaignId = ctype_digit((string) $request->get('campanha')) ? (int) $request->get('campanha') : null;
+
+        return $campaignId
+            ? \App\Models\RealEstateCampaign::whereKey($campaignId)
+                ->whereHas('process', fn ($p) => $p->visibleTo($user))
+                ->first()
+            : null;
+    }
+
     /** Whether this user may distribute pool leads to other consultants. */
     private function canDistribute(string $role): bool
     {
-        return in_array($role, self::COMPANY_WIDE_ROLES, true);
+        return in_array($role, self::DISTRIBUTOR_ROLES, true);
+    }
+
+    /** LF-1137 — exportar a base de contactos / apagar leads (ver LEAD_ADMIN_ROLES). */
+    private function canManageLeads(User $user): bool
+    {
+        return $user->hasAnyRole(self::LEAD_ADMIN_ROLES);
     }
 
     /** Constrain a lead query to one XD origin bucket. */
@@ -256,18 +304,22 @@ class LeadController extends Controller
             'pessoais' => $query->where('source', 'pessoal')->whereNull('resgatada_at'),
             'centro_lf' => $query->where('source', 'centro_lf')->whereNull('resgatada_at'),
             'microsite' => $query->where('source', 'microsite')->whereNull('resgatada_at'),
+            'simulador' => $query->where('source', Lead::SOURCE_CREDIT_SIMULATOR)->whereNull('resgatada_at'),
             'resgatadas' => $query->whereNotNull('resgatada_at'),
             default => $query,
         };
     }
 
     /** Scope-aware count of leads per origin bucket for the sub-nav badges. */
-    private function originCounts(?array $scopeIds): array
+    private function originCounts(?array $scopeIds, array $origins, ?int $campaignId = null): array
     {
-        $counts = ['todas' => 0, 'pessoais' => 0, 'centro_lf' => 0, 'microsite' => 0, 'resgatadas' => 0];
+        $counts = [];
 
-        foreach (array_keys($counts) as $origin) {
+        foreach ($origins as $origin) {
             $q = $this->applyScope(Lead::query(), $scopeIds);
+            if ($campaignId) {
+                $q->where('real_estate_campaign_id', $campaignId);
+            }
             $this->applyOrigin($q, $origin);
             $counts[$origin] = (int) $q->count();
         }
@@ -282,18 +334,19 @@ class LeadController extends Controller
             'pessoais' => 'Leads Pessoais',
             'centro_lf' => 'Centro de Leads da L&F',
             'microsite' => 'Leads da Microsite',
+            'simulador' => 'Simulador de Crédito',
             'resgatadas' => 'Leads Resgatadas',
             default => Str::ucfirst($origin),
         };
     }
 
-    private function originOptions(array $counts): array
+    private function originOptions(array $counts, array $origins): array
     {
         return array_map(fn ($o) => [
             'id' => $o,
             'name' => $this->originLabel($o),
             'count' => $counts[$o] ?? 0,
-        ], self::ORIGINS);
+        ], $origins);
     }
 
     // Index: Kanban board + list ------------------------------------------
@@ -303,8 +356,20 @@ class LeadController extends Controller
         $user = Auth::user();
         $role = $this->currentRole($user);
         $scopeIds = $this->scopeIds($user, $role);
+        $origins = self::ORIGINS;
 
-        $origin = in_array($request->get('origin'), self::ORIGINS, true) ? $request->get('origin') : 'todas';
+        $origin = in_array($request->get('origin'), $origins, true) ? $request->get('origin') : 'todas';
+
+        // LF-100243 — «Analisar leads» de uma campanha de imobiliário abre o
+        // Centro de Leads já filtrado por essa campanha. O filtro é um id, não
+        // uma pesquisa por texto: o nome da campanha pode mudar.
+        //
+        // A campanha só é resolvida para quem VÊ o processo dela. Sem isso,
+        // qualquer utilizador do Centro de Leads lia o **nome** de qualquer
+        // campanha a adivinhar ids — e o nome de uma campanha diz de que
+        // imóvel e de que proprietário se trata. As leads em si nunca
+        // estiveram expostas (o escopo abaixo trata disso); o nome estava.
+        $campaign = $this->visibleCampaignFilter($request, $user);
 
         $filters = [
             'interest' => $request->get('interest'),
@@ -312,13 +377,21 @@ class LeadController extends Controller
             'origin' => $origin,
             'search' => $request->get('search'),
             'view' => in_array($request->get('view'), ['board', 'list'], true) ? $request->get('view') : 'board',
+            // Null quando a campanha não existe (apagada, id inventado): o ecrã
+            // mostra todas as leads e não uma lista vazia com o nome de uma
+            // campanha que já não existe.
+            'campaign_id' => $campaign?->id,
+            'campaign_name' => $campaign?->name,
         ];
 
-        // Per-origin counts for the "ORIGEM DA LEAD" sub-nav (scope-aware).
-        $originCounts = $this->originCounts($scopeIds);
+        // Contadores por origem do sub-nav «ORIGEM DA LEAD» — com escopo E
+        // com o filtro de campanha. Sem o segundo, a faixa dizia «(1)» e as
+        // abas logo por baixo diziam «Todas as Leads 2»: dois números sobre a
+        // mesma lista, um deles a contar o que a lista não mostra.
+        $originCounts = $this->originCounts($scopeIds, $origins, $campaign?->id);
 
         $query = Lead::query()
-            ->with(['assignedConsultant:id,name', 'owner:id,name'])
+            ->with(['assignedConsultant:id,name', 'owner:id,name', 'creditSimulation'])
             ->latest('updated_at');
 
         $query = $this->applyScope($query, $scopeIds);
@@ -330,13 +403,20 @@ class LeadController extends Controller
         if ($filters['source']) {
             $query->where('source', $filters['source']);
         }
+        if ($filters['campaign_id']) {
+            $query->where('real_estate_campaign_id', $filters['campaign_id']);
+        }
         if ($filters['search']) {
             $term = trim($filters['search']);
             $query->where(function ($q) use ($term) {
                 $q->where('name', 'like', "%{$term}%")
                     ->orWhere('email', 'like', "%{$term}%")
-                    ->orWhere('phone', 'like', "%{$term}%")
-                    ->orWhere('phone_normalized', 'like', '%' . Lead::normalisePhone($term) . '%');
+                    ->orWhere('phone', 'like', "%{$term}%");
+                // A non-numeric term normalises to null, and LIKE '%%' would
+                // match every lead with a phone (#286 validation 17/09, A6).
+                if ($phoneKey = Lead::normalisePhone($term)) {
+                    $q->orWhere('phone_normalized', 'like', '%' . $phoneKey . '%');
+                }
             });
         }
 
@@ -355,9 +435,15 @@ class LeadController extends Controller
             'statuses' => $this->statusOptions(),
             'sources' => $this->sourceOptions(),
             'interests' => $this->interestOptions(),
-            'origins' => $this->originOptions($originCounts),
+            'origins' => $this->originOptions($originCounts, $origins),
             'assignableUsers' => $this->assignableUsers($user, $scopeIds),
             'filters' => $filters,
+            // O link do microsite do próprio utilizador, para ele o abrir/partilhar
+            // a partir do Centro de Leads. null quando não tem microsite.
+            'micrositeUrl' => $user->micrositeUrl(),
+            // #286 validation 17/09 (A9) — the GDPR deletion log the old
+            // simulator list showed; only for whoever may delete leads.
+            'deletionLog' => $this->canManageLeads($user) ? $this->recentDeletions() : [],
             'pool' => [
                 'max_active' => Lead::MAX_ACTIVE_POOL_LEADS,
                 'active_count' => Lead::activePoolLeadCount($user->id),
@@ -367,6 +453,10 @@ class LeadController extends Controller
                 'seeAll' => $scopeIds === null,
                 'assign' => true,
                 'distribute' => $this->canDistribute($role),
+                // LF-1137 — a exportação CSV das leads (a do LF-1131, agora por
+                // origem) e o apagamento RGPD vivem aqui.
+                'export' => $this->canManageLeads($user),
+                'delete' => $this->canManageLeads($user),
             ],
         ]);
     }
@@ -385,14 +475,67 @@ class LeadController extends Controller
             'createdBy:id,name',
             'activities.author:id,name',
             'proposal:id,number',
+            'creditSimulation',
+            'person',
+            'simulations:id,lead_id,user_id,simulation_type,premium_total,capital,wants_contact,created_at',
         ]);
 
         $scopeIds = $this->scopeIds($user, $role);
 
+        // LF-1137 (decisão do André, 05/09, tarde) — as OUTRAS leads da mesma
+        // pessoa, da mais recente para a mais antiga. Só se liga o que quem
+        // está a ver pode abrir (a regra de findScopedLead); o total conta
+        // sempre, para se saber que há mais.
+        $person = $lead->person;
+        $otherLeads = $person
+            ? $person->leads()
+                ->where('id', '!=', $lead->id)
+                ->with('assignedConsultant:id,name')
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->get()
+            : collect();
+        $visibleOtherLeads = $otherLeads
+            ->filter(fn (Lead $other) => $this->canViewLead($other, $user, $scopeIds))
+            ->values();
+        $personLeads = $otherLeads->concat([$lead]);
+        $visiblePersonLeads = $visibleOtherLeads->concat([$lead]);
+
         return Inertia::render('Leads/Show', [
+            'person' => $person ? $this->transformPerson($person, $personLeads, $visiblePersonLeads) : null,
+            'personLeads' => $visibleOtherLeads->map(fn (Lead $other) => [
+                'id' => $other->id,
+                'reference' => $other->reference(),
+                'origin_label' => $this->originLabel($other->origin()),
+                'source_label' => $other->displaySourceLabel(),
+                'status' => $other->status,
+                'status_label' => Lead::statusLabel($other->status),
+                'is_closed' => $other->isClosed(),
+                'assigned_consultant' => $other->assignedConsultant?->only(['id', 'name']),
+                'created_at' => $other->created_at?->toIso8601String(),
+                'closed_at' => $other->closedAt()?->toIso8601String(),
+            ])->values(),
+            'personLeadsTotal' => $otherLeads->count(),
             'lead' => array_merge($this->transform($lead), [
                 'created_by' => $lead->createdBy?->only(['id', 'name']),
                 'proposal' => $lead->proposal ? $lead->proposal->only(['id', 'number']) : null,
+                // LF-1137 — o estado canónico de marketing (duplo opt-in,
+                // retirada) só no detalhe: é uma query por lead.
+                'marketing_state' => $lead->isFromCreditSimulator() ? $lead->marketingState() : null,
+                'marketing_state_label' => $lead->isFromCreditSimulator() ? Lead::marketingStateLabel($lead->marketingState()) : null,
+                // LF-100249 — the public insurance simulations behind this lead.
+                'simulations' => $lead->simulations->map(fn ($s) => [
+                    'id' => $s->id,
+                    'simulation_type' => $s->simulation_type,
+                    'premium_total' => $s->premium_total,
+                    'capital' => $s->capital,
+                    'wants_contact' => (bool) $s->wants_contact,
+                    // Same gate as simulation.view: insurance access, and the
+                    // simulation is ownerless or the viewer's own.
+                    'can_view' => (bool) $user->can_access_insurance
+                        && ($s->user_id === null || (int) $s->user_id === (int) $user->id),
+                    'created_at' => $s->created_at?->toIso8601String(),
+                ])->values(),
                 'timeline' => $lead->activities->map(fn ($a) => [
                     'id' => $a->id,
                     'event' => $a->event,
@@ -415,6 +558,7 @@ class LeadController extends Controller
             'can' => [
                 'seeAll' => $scopeIds === null,
                 'distribute' => $this->canDistribute($role),
+                'delete' => $this->canManageLeads($user),
             ],
         ]);
     }
@@ -431,7 +575,9 @@ class LeadController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'nullable|email|max:255',
             'phone' => 'nullable|string|max:32',
-            'source' => 'required|in:' . implode(',', Lead::SOURCES),
+            // Revisão #286 — a origem «Simulador de Crédito» não se escolhe à
+            // mão (ver Lead::MANUAL_SOURCES).
+            'source' => 'required|in:' . implode(',', Lead::MANUAL_SOURCES),
             'interest' => 'required|in:' . implode(',', Lead::INTERESTS),
             'status' => 'nullable|in:' . implode(',', Lead::STATUSES),
             'assigned_consultant_id' => 'nullable|exists:users,id',
@@ -496,16 +642,26 @@ class LeadController extends Controller
         $request->merge(['email' => $request->email ? Str::lower($request->email) : null]);
 
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
+            // Simulator leads may have no name (#286 validation 17/09, A5).
+            'name' => 'nullable|string|max:255',
             'email' => 'nullable|email|max:255',
             'phone' => 'nullable|string|max:32',
-            'source' => 'required|in:' . implode(',', Lead::SOURCES),
+            // Revisão #286 — a origem de uma lead do simulador é um facto, não
+            // se edita (o formulário mostra-a como texto); nas outras leads só
+            // se escolhe entre as origens manuais (ver Lead::MANUAL_SOURCES).
+            'source' => $lead->isFromCreditSimulator()
+                ? 'sometimes'
+                : 'required|in:' . implode(',', Lead::MANUAL_SOURCES),
             'interest' => 'required|in:' . implode(',', Lead::INTERESTS),
             'status' => 'required|in:' . implode(',', Lead::STATUSES),
             'priority_flag' => 'nullable|boolean',
             'rating' => 'nullable|integer|min:0|max:3',
             'notes' => 'nullable|string',
         ]);
+
+        if ($lead->isFromCreditSimulator()) {
+            unset($validated['source']);
+        }
 
         $previousStatus = $lead->status;
         $lead->fill($validated);
@@ -581,6 +737,8 @@ class LeadController extends Controller
                 abort(422, 'O consultor já atingiu o máximo de ' . Lead::MAX_ACTIVE_POOL_LEADS . ' leads ativas.');
             }
 
+            $this->notifyCreditSimulationAssignment($lead, null, $user);
+
             return back()->with('success', 'Atribuição atualizada.');
         }
 
@@ -595,9 +753,46 @@ class LeadController extends Controller
                 'to_id' => $lead->assigned_consultant_id,
                 'to' => $lead->assignedConsultant?->name,
             ]);
+            $this->notifyCreditSimulationAssignment($lead, $previous, $user);
         }
 
         return back()->with('success', 'Atribuição atualizada.');
+    }
+
+    /**
+     * LF-1131 / LF-1137 — quem recebe uma lead do simulador de crédito é
+     * avisado por email («Lead do Simulador Atribuída», gated pelas
+     * Definições de Email; o destinatário é lido de assigned_consultant_id).
+     * Só para leads do simulador: é a regra que existia na listagem antiga e
+     * que a LF-1137 traz para o Centro de Leads; as restantes origens nunca
+     * tiveram este aviso. Best effort — uma falha no email nunca desfaz a
+     * atribuição. Quem se atribui a si próprio não recebe (excludeUserId).
+     */
+    private function notifyCreditSimulationAssignment(Lead $lead, ?int $previousId, User $actor): void
+    {
+        if (! $lead->isFromCreditSimulator() || ! $lead->assigned_consultant_id) {
+            return;
+        }
+
+        try {
+            $lead->loadMissing(['creditSimulation', 'assignedConsultant:id,name']);
+            $previous = $previousId ? User::find($previousId) : null;
+
+            EmailNotificationService::send('credit_simulation_lead_assigned', [
+                'lead_id' => $lead->id,
+                'lead_name' => $lead->name,
+                'lead_email' => $lead->email,
+                'lead_phone' => $lead->phone,
+                'loan_amount' => $lead->creditSimulation?->loan_amount,
+                'term_years' => $lead->creditSimulation?->term_years,
+                'assigned_to_name' => $lead->assignedConsultant?->name,
+                'previous_assignee_name' => $previous?->name,
+                'assigned_by_name' => $actor->name,
+                'detail_url' => route('leads.show', $lead->id),
+            ], $lead->fresh(), null, $actor->id);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to send credit simulation lead assignment notification: ' . $e->getMessage());
+        }
     }
 
     // Centro de Leads da L&F: pool distribution ---------------------------
@@ -648,11 +843,15 @@ class LeadController extends Controller
             return back()->withErrors(['pool' => 'Esta lead não está no centro para distribuição.']);
         }
 
+        $previous = $lead->assigned_consultant_id;
+
         try {
             $lead->distributeTo($targetId, $user->id);
         } catch (\DomainException $e) {
             abort(422, 'O consultor já atingiu o máximo de ' . Lead::MAX_ACTIVE_POOL_LEADS . ' leads ativas.');
         }
+
+        $this->notifyCreditSimulationAssignment($lead, $previous, $user);
 
         return back()->with('success', 'Lead distribuída.');
     }
@@ -823,8 +1022,19 @@ class LeadController extends Controller
         }
 
         // Credit (financiamento / imobiliário) → real funding proposal draft.
+        // The first account holder needs a name (account_holders.name is NOT
+        // NULL, and the RGPD request goes out in that name). Credit-simulator
+        // leads are often nameless, and site captures carry the «Sem nome»
+        // placeholder — ask for the name instead of failing with the generic
+        // error (#286 validation 17/09, A8).
+        $holderName = trim((string) $lead->name);
+        if ($holderName === '' || $holderName === Lead::PLACEHOLDER_NAME) {
+            return back()->withErrors(['convert' => 'Indique o nome do cliente (em Editar) antes de converter em proposta.']);
+        }
+
         try {
-            $proposal = DB::transaction(function () use ($lead, $user) {
+            $gcFromWebsiteRule = false;
+            $proposal = DB::transaction(function () use ($lead, $user, &$gcFromWebsiteRule) {
                 // The responsible follows the lead: whoever the lead was assigned
                 // to, else its owner, else the acting user.
                 $responsibleId = $lead->assigned_consultant_id ?: ($lead->owner_id ?: $user->id);
@@ -842,6 +1052,17 @@ class LeadController extends Controller
                 $proposal->creator_id = $responsible->id;
                 $proposal->assigned_id = $responsible->id;
                 $proposal->credit_manager_id = ProcessAssignmentService::creditManagerOnCreate($responsible);
+                // LF-100248 — a lead from the public financing form keeps the
+                // website rule (29/07): when the responsible has no GC of her
+                // own/default, the process goes to the Super Gestor(a) instead
+                // of the «Por atribuir» queue.
+                // #286 validation 17/09 (A1) — a public credit-simulator lead is a
+                // website request too and follows the same rule.
+                if (! $proposal->credit_manager_id
+                    && ($lead->capture_channel === Lead::CHANNEL_SITE_FINANCING || $lead->isFromCreditSimulator())) {
+                    $proposal->credit_manager_id = ProcessAssignmentService::creditManagerForWebsiteSubmission();
+                    $gcFromWebsiteRule = (bool) $proposal->credit_manager_id;
+                }
                 $proposal->proposal_status_id = $status->id;
                 $proposal->stage = 'Novo';
                 $proposal->priority = 'media';
@@ -855,8 +1076,14 @@ class LeadController extends Controller
                 ]));
 
                 $funding = new FundingProposal();
-                $funding->requested_capital = 0; // column is NOT NULL; filled in the detail flow
-                $funding->loan_capital = 0;
+                // What the client asked for on the public form (LF-100248);
+                // 0 otherwise — the column is NOT NULL, filled in the detail flow.
+                // A credit-simulator lead carries the simulated loan amount instead
+                // (A1, #286 validation 17/09).
+                $requestedCapital = $lead->requested_capital ?? $lead->creditSimulation?->loan_amount ?? 0;
+                $funding->requested_capital = $requestedCapital;
+                $funding->loan_capital = $requestedCapital;
+                $funding->financing_type = $lead->financing_type;
                 $funding->notes = $lead->notes;
                 $proposal->proposalDetails()->save($funding);
 
@@ -895,7 +1122,11 @@ class LeadController extends Controller
         // invisible to GC triage. All best-effort — a failure must not lose the
         // process that is already committed.
         try {
-            ProcessAssignmentService::recordDefaultGcAssignment($proposal, $lead->name);
+            if ($gcFromWebsiteRule) {
+                ProcessAssignmentService::recordWebsiteLeadGcAssignment($proposal, $lead->name);
+            } else {
+                ProcessAssignmentService::recordDefaultGcAssignment($proposal, $lead->name);
+            }
         } catch (\Throwable $e) {
             Log::warning('Lead convert: failed to record default-GC assignment for proposal ' . $proposal->id . ': ' . $e->getMessage());
         }
@@ -1031,17 +1262,376 @@ class LeadController extends Controller
         ]);
     }
 
+    // Export (CSV) --------------------------------------------------------
+
+    /**
+     * LF-1137 — exportação CSV do Centro de Leads, com a mesma origem e
+     * pesquisa da listagem. É a exportação do LF-1131 (leads do simulador)
+     * trazida para aqui: com a origem «Simulador de Crédito» saem as colunas
+     * da simulação (montante, valor de aquisição, prazo, datas de nascimento,
+     * consentimentos, marketing e o «Pedido» do #267); nas outras origens
+     * saem só os campos comuns.
+     *
+     * Reservada a LEAD_ADMIN_ROLES (levar a base de contactos inteira num
+     * ficheiro) e, ainda assim, limitada ao que a pessoa vê (scope).
+     *
+     * TODAS as células passam pelo CsvValue::row(): nome, email e telefone
+     * vêm de formulários PÚBLICOS e o ficheiro abre no Excel — sem o escape,
+     * uma lead chamada `=cmd|' /C calc'!A1` executava no computador de quem
+     * exporta (ver CsvValue). Aplica-se à linha inteira de propósito, para
+     * que uma coluna nova não reabra o buraco.
+     */
+    public function export(Request $request): StreamedResponse
+    {
+        $user = Auth::user();
+        if (! $this->canManageLeads($user)) {
+            abort(403, 'Não tem permissão para exportar leads.');
+        }
+
+        $role = $this->currentRole($user);
+        $scopeIds = $this->scopeIds($user, $role);
+        $origin = in_array($request->get('origin'), self::ORIGINS, true) ? $request->get('origin') : 'todas';
+        $search = trim((string) $request->get('search'));
+        $withSimulation = $origin === 'simulador';
+
+        $columns = ['ID', 'Data de Submissão', 'Nome', 'Email', 'Telefone'];
+        if ($withSimulation) {
+            $columns = array_merge($columns, [
+                'Montante do Crédito (€)',
+                'Valor de Aquisição (€)',
+                'Prazo (anos)',
+                // LF-100235 — a escolha do cliente muda os impostos de
+                // escritura; sem ela, a coluna do montante conta metade.
+                'Tipo de Financiamento',
+                'Data de Nascimento 1.º Titular',
+                'Data de Nascimento 2.º Titular',
+                'Consentimento de Dados',
+                'Política de Privacidade',
+                'Marketing',
+                // LF-100171 (revisão #267) — o que a pessoa pediu no passo de
+                // contacto: é daí que a GC trabalha a lista de follow-up.
+                'Pedido',
+            ]);
+        } else {
+            $columns = array_merge($columns, ['Origem', 'Interesse']);
+        }
+        $columns = array_merge($columns, ['Estado', 'Responsável']);
+
+        $filename = ($withSimulation ? 'leads-simulador-credito-' : 'leads-') . now()->format('Y-m-d-His') . '.csv';
+
+        Log::info('LF-1137: exportação CSV de leads', [
+            'user_id' => $user->id,
+            'origin' => $origin,
+            'search' => $search !== '' ? $search : null,
+        ]);
+
+        $query = Lead::query()->with(['assignedConsultant:id,name', 'creditSimulation']);
+        $query = $this->applyScope($query, $scopeIds);
+        $this->applyOrigin($query, $origin);
+        if ($campaign = $this->visibleCampaignFilter($request, $user)) {
+            $query->where('real_estate_campaign_id', $campaign->id);
+        }
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->where('name', 'like', "%{$search}%")
+                    ->orWhere('email', 'like', "%{$search}%")
+                    ->orWhere('phone', 'like', "%{$search}%");
+                // Same guard as index(): no phone clause for a non-numeric term (A6).
+                if ($phoneKey = Lead::normalisePhone($search)) {
+                    $q->orWhere('phone_normalized', 'like', '%' . $phoneKey . '%');
+                }
+            });
+        }
+
+        return response()->streamDownload(function () use ($query, $columns, $withSimulation) {
+            $handle = fopen('php://output', 'w');
+            // BOM: o Excel em PT abre o ficheiro em UTF-8 e não parte os acentos.
+            fwrite($handle, "\xEF\xBB\xBF");
+            fputcsv($handle, CsvValue::row($columns), ';');
+
+            $query->orderByDesc('created_at')->orderByDesc('id')->chunk(500, function ($leads) use ($handle, $withSimulation) {
+                foreach ($leads as $lead) {
+                    $row = [
+                        $lead->id,
+                        $lead->created_at?->format('Y-m-d H:i:s'),
+                        $lead->name,
+                        $lead->email,
+                        $lead->phone,
+                    ];
+
+                    if ($withSimulation) {
+                        $sim = $lead->creditSimulation;
+                        $row = array_merge($row, [
+                            $this->csvNumber($sim?->loan_amount),
+                            $this->csvNumber($sim?->acquisition_value),
+                            $sim?->term_years,
+                            $sim?->financingTypeLabel() ?? '',
+                            $sim?->birth_date_1?->format('Y-m-d'),
+                            $sim?->birth_date_2?->format('Y-m-d'),
+                            $sim?->data_consent ? 'Sim' : 'Não',
+                            $sim?->privacy_consent ? 'Sim' : 'Não',
+                            Lead::marketingStateLabel($lead->marketingState()),
+                            $sim?->requestLabel() ?? '',
+                        ]);
+                    } else {
+                        $row = array_merge($row, [
+                            $lead->displaySourceLabel(),
+                            $this->interestLabel($lead->interest),
+                        ]);
+                    }
+
+                    $row = array_merge($row, [
+                        Lead::statusLabel($lead->status),
+                        $lead->assignedConsultant?->name,
+                    ]);
+
+                    fputcsv($handle, CsvValue::row($row), ';');
+                }
+            });
+
+            fclose($handle);
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    /** Números no CSV com vírgula decimal (convenção PT do Excel). */
+    private function csvNumber($value): ?string
+    {
+        return $value === null ? null : number_format((float) $value, 2, ',', '');
+    }
+
+    // Destroy (RGPD) ------------------------------------------------------
+
+    /**
+     * LF-1137 — apagar uma lead: é isto que serve o direito ao esquecimento
+     * (RGPD art.º 17). Veio do LF-1131 (leads do simulador) e vale para
+     * qualquer lead do Centro de Leads.
+     *
+     * UMA LEAD DO SIMULADOR ESCREVE A PESSOA EM VÁRIOS SÍTIOS, NÃO NUM. Apagar
+     * só a linha de `leads` seria um apagamento a fingir:
+     *   - lead_credit_simulations (FK em cascata) e lead_activities (idem);
+     *   - marketing_consents — nome, email, IP, user-agent e os tokens, com um
+     *     morph para a lead;
+     *   - notifications — o BaseNotification::toArray() guarda o payload
+     *     INTEIRO no canal database, com nome, email e telefone.
+     *
+     * Fica uma linha de auditoria (quem apagou o quê e quando) SEM os dados
+     * pessoais — só o email mascarado: ver LeadDeletion. Tudo ou nada
+     * (transação): uma auditoria escrita com a lead ainda de pé, ou uma lead
+     * apagada com o email vivo noutra tabela, são os dois piores do que falhar.
+     */
+    public function destroy(Request $request, $id)
+    {
+        $user = Auth::user();
+        if (! $this->canManageLeads($user)) {
+            abort(403, 'Não tem permissão para apagar leads.');
+        }
+
+        $role = $this->currentRole($user);
+        $lead = $this->findScopedLead((int) $id, $user, $role);
+
+        $validated = $request->validate([
+            'reason' => 'nullable|string|max:255',
+        ]);
+
+        // LF-1137 — a pessoa só desaparece com a ÚLTIMA lead dela: enquanto
+        // outra lead a referir, os contactos da pessoa fazem parte dessa
+        // lead. Sem leads, uma pessoa é PII sem razão de ser.
+        $personId = $lead->person_id;
+
+        DB::transaction(function () use ($lead, $user, $validated, $personId) {
+            LeadDeletion::create([
+                'lead_id' => $lead->id,
+                'lead_email_masked' => LeadDeletion::maskEmail($lead->email),
+                'lead_created_at' => $lead->created_at,
+                'deleted_by' => $user->id,
+                // Nome desnormalizado: o registo tem de continuar legível mesmo
+                // que a conta de quem apagou seja removida (FK nullOnDelete).
+                'deleted_by_name' => $user->name,
+                'reason' => $validated['reason'] ?? null,
+                'created_at' => now(),
+            ]);
+
+            $this->purgeMarketingConsents($lead);
+            $this->purgeStaffNotifications($lead);
+            $this->purgeLinkedSimulations($lead);
+
+            $lead->delete();
+
+            // Revisão v2 do #286 — e o que fica na pessoa é só o que as leads
+            // restantes lhe trouxeram (um email que só esta lead tinha sai);
+            // sem leads, a pessoa desaparece.
+            if ($personId !== null) {
+                LeadPerson::find($personId)?->refreshFromLeads();
+            }
+        });
+
+        Log::info('LF-1137: lead apagada (RGPD)', [
+            'lead_id' => $lead->id,
+            'user_id' => $user->id,
+        ]);
+
+        return redirect()
+            ->route('leads.index', ['origin' => 'todas'])
+            ->with('success', 'Lead apagada. O apagamento ficou registado.');
+    }
+
+    /**
+     * The most recent GDPR deletions (#286 validation 17/09, A9) — proof that an
+     * erasure request was served. Masked email only, never the erased data.
+     */
+    private function recentDeletions(): array
+    {
+        return LeadDeletion::query()
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->limit(100)
+            ->get()
+            ->map(fn (LeadDeletion $row) => [
+                'id' => $row->id,
+                'lead_id' => $row->lead_id,
+                'lead_email_masked' => $row->lead_email_masked,
+                'deleted_by_name' => $row->deleted_by_name,
+                'reason' => $row->reason,
+                'created_at' => $row->created_at?->toIso8601String(),
+            ])
+            ->all();
+    }
+
+    /**
+     * O registo canónico de marketing desta pessoa: por email E pelo morph,
+     * agrupados. O email é o que serve um pedido de apagamento («apaguem tudo
+     * o que têm sobre mim»); o morph apanha a linha mesmo que o endereço tenha
+     * entretanto mudado. O agrupamento é o que impede o orWhere de se alargar
+     * para lá desta lead — o mesmo cuidado do RgpdConsentWithdrawalService.
+     */
+    private function purgeMarketingConsents(Lead $lead): void
+    {
+        $email = mb_strtolower(trim((string) $lead->email));
+
+        // #286 validation 17/09 (A4) — the marketing record is per address. While
+        // another lead still carries this email, that lead relies on it (opt-in
+        // or opt-out), so only this lead's own morph rows go.
+        if ($email !== '' && Lead::query()->where('id', '!=', $lead->id)->whereRaw('LOWER(email) = ?', [$email])->exists()) {
+            $email = '';
+        }
+
+        MarketingConsent::query()
+            ->where(function ($q) use ($email, $lead) {
+                if ($email !== '') {
+                    $q->where('email', $email);
+                }
+
+                $q->orWhere(function ($inner) use ($lead) {
+                    $inner->where('consentable_type', $lead->getMorphClass())
+                        ->where('consentable_id', $lead->getKey());
+                });
+            })
+            ->delete();
+    }
+
+    /**
+     * As notificações internas que levam os contactos da pessoa no payload —
+     * só as desta lead, pelo par related_model_type/related_model_id que o
+     * BaseNotification grava. As leads migradas da LF-1131 têm as suas
+     * notificações reapontadas para a Lead pela migração de dados.
+     */
+    private function purgeStaffNotifications(Lead $lead): void
+    {
+        DB::table('notifications')
+            ->where('data->related_model_type', $lead->getMorphClass())
+            ->where('data->related_model_id', $lead->getKey())
+            ->delete();
+    }
+
+    /**
+     * #286 validation 17/09 (A2) — the insurance simulations linked to this lead
+     * (LF-100249) hold the person's email, phone and NIF (columns, form_data and
+     * the insurer response), and the staff notifications about them point at the
+     * Simulation, not the Lead. `simulations.lead_id` is nullOnDelete, so without
+     * this the rows would survive the erasure, detached and untraceable. Both go.
+     */
+    private function purgeLinkedSimulations(Lead $lead): void
+    {
+        $simulationIds = $lead->simulations()->pluck('id');
+        if ($simulationIds->isEmpty()) {
+            return;
+        }
+
+        DB::table('notifications')
+            ->where('data->related_model_type', (new \App\Models\Simulation)->getMorphClass())
+            ->whereIn('data->related_model_id', $simulationIds->all())
+            ->delete();
+
+        DB::table('simulations')->whereIn('id', $simulationIds->all())->delete();
+    }
+
     // Transform / option helpers ------------------------------------------
+
+    /**
+     * LF-1137 — a pessoa por trás da lead: o que ela tem (email, telefone,
+     * nome) e QUAL das leads dela trouxe cada contacto (a mais antiga que o
+     * tem — barato, porque as leads da pessoa já vêm carregadas para a
+     * lista «Outras leads desta pessoa»).
+     *
+     * Revisão v2 do #286 — só se mostra o que vem de uma lead que quem está
+     * a ver PODE ABRIR ($visibleLeads: a lead atual + as de «Outras leads»
+     * com link). Um contacto que só existe em leads fora do âmbito de quem
+     * vê fica de fora e conta em `hidden_contacts`: senão um telefone
+     * partilhado (casal, escritório) dava a um consultor o email e o nome
+     * do cliente de OUTRA estrutura — que o Centro de Leads lhe esconde. A
+     * direção vê tudo, porque abre tudo.
+     */
+    private function transformPerson(LeadPerson $person, $leads, $visibleLeads): array
+    {
+        $byAge = $visibleLeads->sortBy([['created_at', 'asc'], ['id', 'asc']]);
+        $emailFrom = $person->email !== null
+            ? $byAge->first(fn (Lead $l) => $l->email !== null && mb_strtolower($l->email) === $person->email)
+            : null;
+        $phoneFrom = $person->phone_normalized !== null
+            ? $byAge->first(fn (Lead $l) => $l->phone_normalized === $person->phone_normalized)
+            : null;
+        $nameVisible = $person->name !== null
+            && $byAge->contains(fn (Lead $l) => mb_strtolower(trim((string) $l->name)) === mb_strtolower($person->name));
+
+        $hidden = (int) ($person->email !== null && $emailFrom === null)
+            + (int) ($person->phone_normalized !== null && $phoneFrom === null);
+
+        $shown = new LeadPerson([
+            'name' => $nameVisible ? $person->name : null,
+            'email' => $emailFrom ? $person->email : null,
+            'phone' => $phoneFrom ? $person->phone : null,
+        ]);
+        $shown->id = $person->id;
+
+        return [
+            'id' => $person->id,
+            'name' => $shown->name,
+            'display_name' => $shown->displayName(),
+            'email' => $shown->email,
+            'phone' => $shown->phone,
+            'email_from' => $emailFrom?->reference(),
+            'phone_from' => $phoneFrom?->reference(),
+            'hidden_contacts' => $hidden,
+            'leads_count' => $leads->count(),
+        ];
+    }
 
     private function transform(Lead $lead): array
     {
         return [
             'id' => $lead->id,
             'name' => $lead->name,
+            // LF-1137 — uma lead do simulador pode não ter nome: o ecrã mostra
+            // o contacto que existe, nunca um nome inventado.
+            'display_name' => $lead->displayName(),
+            // LF-1137 — a simulação que trouxe a lead (só origem simulador).
+            'credit_simulation' => $lead->relationLoaded('creditSimulation')
+                ? $lead->creditSimulation?->toPayload()
+                : null,
             'email' => $lead->email,
             'phone' => $lead->phone,
             'source' => $lead->source,
-            'source_label' => $this->sourceLabel($lead->source),
+            'source_label' => $lead->displaySourceLabel(),
             'interest' => $lead->interest,
             'interest_label' => $this->interestLabel($lead->interest),
             'status' => $lead->status,
@@ -1061,6 +1651,8 @@ class LeadController extends Controller
             'first_attempt_at' => $lead->first_attempt_at?->toIso8601String(),
             'resgatada_at' => $lead->resgatada_at?->toIso8601String(),
             'notes' => $lead->notes,
+            'requested_capital' => $lead->requested_capital,
+            'financing_type' => $lead->financing_type,
             'assigned_consultant_id' => $lead->assigned_consultant_id,
             'assigned_consultant' => $lead->assignedConsultant?->only(['id', 'name']),
             'owner' => $lead->owner?->only(['id', 'name']),
@@ -1075,9 +1667,10 @@ class LeadController extends Controller
         return array_map(fn ($s) => ['id' => $s, 'name' => Lead::statusLabel($s)], Lead::STATUSES);
     }
 
+    /** As origens que se escolhem ao criar/editar uma lead à mão (ver Lead::MANUAL_SOURCES). */
     private function sourceOptions(): array
     {
-        return array_map(fn ($s) => ['id' => $s, 'name' => $this->sourceLabel($s)], Lead::SOURCES);
+        return array_map(fn ($s) => ['id' => $s, 'name' => $this->sourceLabel($s)], Lead::MANUAL_SOURCES);
     }
 
     private function interestOptions(): array

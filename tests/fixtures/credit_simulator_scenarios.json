@@ -11,7 +11,14 @@
             "custos contratuais",
             "Imposto do Selo do crédito"
         ],
+        "impostos_aquisicao_incluidos": true,
+        "impostos_aquisicao_motivo": null,
         "taeg_note": null,
+        "taxa_esforco": null,
+        "taxa_esforco_excede": false,
+        "taxa_esforco_limite": 45,
+        "taxa_esforco_label": null,
+        "taxa_esforco_nota": null,
         "banks": [
             {
                 "bank_name": "Estimativa L&F",
@@ -43,7 +50,14 @@
             "custos contratuais",
             "Imposto do Selo do crédito"
         ],
+        "impostos_aquisicao_incluidos": true,
+        "impostos_aquisicao_motivo": null,
         "taeg_note": null,
+        "taxa_esforco": null,
+        "taxa_esforco_excede": false,
+        "taxa_esforco_limite": 45,
+        "taxa_esforco_label": null,
+        "taxa_esforco_nota": null,
         "banks": [
             {
                 "bank_name": "Estimativa L&F",
@@ -75,7 +89,14 @@
             "custos contratuais",
             "Imposto do Selo do crédito"
         ],
+        "impostos_aquisicao_incluidos": true,
+        "impostos_aquisicao_motivo": null,
         "taeg_note": null,
+        "taxa_esforco": null,
+        "taxa_esforco_excede": false,
+        "taxa_esforco_limite": 45,
+        "taxa_esforco_label": null,
+        "taxa_esforco_nota": null,
         "banks": [
             {
                 "bank_name": "Estimativa L&F",
@@ -107,7 +128,14 @@
             "custos contratuais",
             "Imposto do Selo do crédito"
         ],
+        "impostos_aquisicao_incluidos": true,
+        "impostos_aquisicao_motivo": null,
         "taeg_note": null,
+        "taxa_esforco": null,
+        "taxa_esforco_excede": false,
+        "taxa_esforco_limite": 45,
+        "taxa_esforco_label": null,
+        "taxa_esforco_nota": null,
         "banks": [
             {
                 "bank_name": "Estimativa L&F",
