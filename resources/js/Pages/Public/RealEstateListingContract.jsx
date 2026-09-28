@@ -15,11 +15,16 @@ const TYPE_LABELS = { exclusivo: "Exclusivo", aberto: "Aberto" };
  * ficheiro — não para as negociar.
  */
 export default function RealEstateListingContract({ state, token, clientName, propertyLabel, propertyCity, terms, hasDocument = false, uploadedAt, uploadedName, acceptedFormats }) {
-    const { data, setData, post, processing, errors, progress } = useForm({ file: null });
+    const { data, setData, post, processing, errors, progress, reset } = useForm({ file: null });
 
     const submit = (e) => {
         e.preventDefault();
-        post(route("public.real-estate-listing-contract.upload", { token }), { forceFormData: true });
+        post(route("public.real-estate-listing-contract.upload", { token }), {
+            forceFormData: true,
+            // The page moves to «recebido» with a fresh replace form: the file just
+            // sent must not show there as if it were already picked.
+            onSuccess: () => reset("file"),
+        });
     };
 
     const formatDate = (iso) => { try { return iso ? new Date(iso).toLocaleString("pt-PT") : ""; } catch { return iso; } };

@@ -39,10 +39,12 @@ export function useAskDialog() {
     return [ask, element];
 }
 
+const focusRing = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2";
+
 export const dialogButtonClass = {
-    cancel: "px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50 disabled:opacity-50",
-    default: "px-4 py-2 rounded-md bg-accent text-black text-sm font-semibold hover:bg-accent/90 disabled:opacity-50",
-    danger: "px-4 py-2 rounded-md bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-50",
+    cancel: `px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50 disabled:opacity-50 ${focusRing}`,
+    default: `px-4 py-2 rounded-md border border-transparent bg-accent text-black text-sm font-semibold hover:bg-accent/90 disabled:opacity-50 ${focusRing}`,
+    danger: `px-4 py-2 rounded-md border border-transparent bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-50 ${focusRing}`,
 };
 
 /**
@@ -56,15 +58,15 @@ export function DialogShell({ title, description, onCancel, children, footer, wi
             <DialogPrimitive.Portal>
                 <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50" />
                 <DialogPrimitive.Content
+                    // Without a description the title says it all: no aria-describedby.
+                    {...(description ? {} : { "aria-describedby": undefined })}
                     className={`fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-[calc(100%-2rem)] ${wide ? "max-w-2xl" : "max-w-lg"} max-h-[calc(100dvh-2rem)] overflow-y-auto bg-white rounded-xl p-6 sm:p-8 shadow-xl focus:outline-none`}
                 >
                     <DialogPrimitive.Title className="text-lg font-bold text-gray-900 mb-2">{title}</DialogPrimitive.Title>
-                    {description ? (
+                    {description && (
                         <DialogPrimitive.Description asChild>
                             <div className="text-sm text-gray-600 mb-4 whitespace-pre-line">{description}</div>
                         </DialogPrimitive.Description>
-                    ) : (
-                        <DialogPrimitive.Description className="sr-only">{title}</DialogPrimitive.Description>
                     )}
                     {children}
                     <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 mt-4">{footer}</div>

@@ -58,6 +58,12 @@ test('the file input speaks pt-PT and names the chosen file', () => {
     assert.match(empty, /Nenhum ficheiro escolhido/);
     assert.doesNotMatch(empty, /Choose File|No file chosen/);
 
+    // The native input would announce «No file chosen» to a screen reader:
+    // it is out of the accessibility tree, and our button is the control.
+    const raw = renderToStaticMarkup(React.createElement(FileInput, { accept: '.pdf' }));
+    assert.match(raw, /<input[^>]*type="file"[^>]*tabindex="-1"[^>]*aria-hidden="true"/);
+    assert.match(raw, /<button[^>]*type="button"[^>]*aria-describedby="[^"]+-name"[^>]*>Escolher ficheiro<\/button>/);
+
     const chosen = plain(renderToStaticMarkup(React.createElement(FileInput, { file: { name: 'cpcv-assinado.pdf' } })));
     assert.match(chosen, /cpcv-assinado\.pdf/);
     assert.doesNotMatch(chosen, /Nenhum ficheiro escolhido/);

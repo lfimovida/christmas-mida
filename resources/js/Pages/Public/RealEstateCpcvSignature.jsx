@@ -10,11 +10,16 @@ import FileInput from "@/Components/FileInput";
  * «recebido» — o documento está connosco, **ainda não está confirmado**.
  */
 export default function RealEstateCpcvSignature({ state, token, recipientName, propertyLabel, propertyCity, uploadedAt, uploadedName, acceptedFormats }) {
-    const { data, setData, post, processing, errors, progress } = useForm({ file: null });
+    const { data, setData, post, processing, errors, progress, reset } = useForm({ file: null });
 
     const submit = (e) => {
         e.preventDefault();
-        post(route("public.real-estate-cpcv.upload", { token }), { forceFormData: true });
+        post(route("public.real-estate-cpcv.upload", { token }), {
+            forceFormData: true,
+            // The page moves to «recebido» with a fresh replace form: the file just
+            // sent must not show there as if it were already picked.
+            onSuccess: () => reset("file"),
+        });
     };
 
     const formatDate = (iso) => { try { return iso ? new Date(iso).toLocaleString("pt-PT") : ""; } catch { return iso; } };

@@ -453,7 +453,7 @@ function RegisterOfferDialog({ offer, busy, onCancel, onConfirm }) {
         >
             <div className="space-y-4">
                 <NifInput
-                    title="NIF do comprador"
+                    title={<>NIF do comprador <span className="font-normal text-gray-500">(opcional)</span></>}
                     titleColor="text-gray-800"
                     noUppercase
                     optional
@@ -467,7 +467,7 @@ function RegisterOfferDialog({ offer, busy, onCancel, onConfirm }) {
                     disabled={busy}
                 />
                 <div>
-                    <label htmlFor="register-offer-notes" className="block text-sm font-semibold text-gray-800 mb-1">
+                    <label htmlFor="register-offer-notes" className="block font-bold text-gray-800 mb-1">
                         Notas internas <span className="font-normal text-gray-500">(opcional)</span>
                     </label>
                     <textarea
@@ -477,7 +477,7 @@ function RegisterOfferDialog({ offer, busy, onCancel, onConfirm }) {
                         value={notes}
                         onChange={(e) => setNotes(e.target.value)}
                         disabled={busy}
-                        className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-accent focus:ring-2 focus:ring-accent"
+                        className="w-full rounded-3xl border-none bg-primary-light px-4 py-3 text-black focus:ring-2 focus:ring-accent"
                     />
                 </div>
             </div>
