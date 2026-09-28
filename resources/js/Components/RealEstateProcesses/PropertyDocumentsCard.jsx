@@ -324,7 +324,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                                 </span>
                             </span>
                             {canManage && inDocumentsStage && !approvedRound && (
-                                <Button variant="primary" size="sm" type="button" onClick={resendRequest} disabled={requesting} className="w-full sm:w-auto">
+                                <Button variant="secondary" size="sm" type="button" onClick={resendRequest} disabled={requesting} className="w-full sm:w-auto">
                                     {requesting && <FaSpinner className="animate-spin w-3 h-3" />}
                                     {docsRequest && !docsRequest.email_failed ? "Reenviar pedido de documentos" : "Enviar pedido de documentos"}
                                 </Button>

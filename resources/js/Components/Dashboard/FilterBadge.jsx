@@ -27,7 +27,7 @@ export default function FilterBadge({ startDate, endDate, onClear }) {
         : shortDate(startDate || endDate);
 
     return (
-        <Button variant="primary" size="sm" className="gap-1"
+        <Button variant="primary" size="sm" className="whitespace-nowrap gap-1"
             type="button"
             onClick={onClear}
             title={`A mostrar ${period}. Clica para voltar ao mês atual.`}

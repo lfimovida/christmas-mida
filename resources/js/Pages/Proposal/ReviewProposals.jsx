@@ -633,7 +633,7 @@ export default function ReviewProposals({
                             equipa" — que já estão todos aqui. O botão diz o que faz;
                             o que aparece a seguir depende do que o cargo pode ver.
                             Também evita ficar ao lado do "Mostrar todas" das datas. */}
-                        <Button variant="dark" className="self-start sm:self-auto"
+                        <Button variant="dark" className="whitespace-nowrap self-start sm:self-auto"
                             onClick={() => handleUserFilter(0)}
                             title="Mostra a lista sem esta limitação"
                         >
@@ -676,7 +676,7 @@ export default function ReviewProposals({
                         <p className="text-sm text-amber-800">
                             <span className="font-semibold">{hiddenPoliciesCount}</span> {hiddenPoliciesCount === 1 ? 'apólice não está visível' : 'apólices não estão visíveis'} com o intervalo de datas atual.
                         </p>
-                        <Button variant="dark" className="ml-4"
+                        <Button variant="dark" className="whitespace-nowrap ml-4"
                             onClick={handleShowAllPolicies}
                         >
                             Mostrar todas

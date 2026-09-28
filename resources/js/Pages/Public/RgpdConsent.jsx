@@ -577,7 +577,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                 aria-invalid={withdrawForm.errors.nif ? true : undefined}
                                 value={withdrawForm.data.nif}
                                 onChange={(e) => withdrawForm.setData("nif", e.target.value.replace(/\D/g, ""))}
-                                className={cn(fieldClass({ size: "lg", invalid: !!withdrawForm.errors.nif }), "w-full text-center")}
+                                className={cn(fieldClass({ size: "lg", invalid: !!withdrawForm.errors.nif }), "bg-white w-full text-center")}
                                 required
                                 autoFocus
                                 data-autofocus

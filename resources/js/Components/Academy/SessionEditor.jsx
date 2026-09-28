@@ -126,7 +126,7 @@ export default function SessionEditor({ sessions, onChange, errors = {} }) {
                                 type="datetime-local"
                                 value={session.start_time || ''}
                                 onChange={(e) => handleStartChange(index, e.target.value)}
-                                className={cn(fieldClass(), "w-full")}
+                                className={cn(fieldClass(), "bg-white border-neutral-300 w-full")}
                                 required
                             />
                             <InputError message={errors[`sessions.${index}.start_time`]} />
@@ -141,7 +141,7 @@ export default function SessionEditor({ sessions, onChange, errors = {} }) {
                                 onChange={(e) => handleEndChange(index, e.target.value)}
                                 min={session.start_time || undefined}
                                 max={session.start_time ? endOfDayFor(session.start_time) : undefined}
-                                className={cn(fieldClass(), "w-full")}
+                                className={cn(fieldClass(), "bg-white border-neutral-300 w-full")}
                             />
                             <InputError message={errors[`sessions.${index}.end_time`]} />
                         </div>

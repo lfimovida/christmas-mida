@@ -112,7 +112,7 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                                 <InputReadOnly title="Número da Apólice" value={policy.number || "—"} />
                             </div>
                             {canEditNumber && (
-                                <Button variant="primary" size="sm" className="mb-1 gap-1.5"
+                                <Button variant="secondary" size="sm" className="mb-1 gap-1.5"
                                     type="button"
                                     onClick={() => { setNewNumber(policy.number || ""); setEditError(""); setIsEditOpen(true); }}
                                     title="Editar número da apólice"

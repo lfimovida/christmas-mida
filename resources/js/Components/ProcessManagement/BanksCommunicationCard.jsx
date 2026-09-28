@@ -770,7 +770,7 @@ export default function BanksCommunicationCard({
                         <div className="sm:w-[168px] shrink-0 flex flex-col items-start sm:items-end gap-0.5">
                             {contactedBankNames.has(b.bank_name) && (
                                 responses[b.bank_name]?.responded ? (
-                                    <Button variant="primary" size="sm"
+                                    <Button className="text-success whitespace-nowrap" variant="secondary" size="sm"
                                         type="button"
                                         onClick={() => toggleBankResponded(b.bank_name, false)}
                                         disabled={!canManage || busy}

@@ -593,7 +593,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                                 </Button>
                                             )}
                                             {schedule.status !== 'in_progress' && (
-                                                <Button variant="secondary" className="gap-1.5"
+                                                <Button variant="secondary" className="gap-1.5 text-warning"
                                                     onClick={() => handleUpdateStatus('in_progress')}
                                                 >
                                                     <span className="w-2 h-2 rounded-full bg-yellow-500"></span>
@@ -601,7 +601,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                                 </Button>
                                             )}
                                             {schedule.schedule_type === 'other' && (
-                                                <Button variant="secondary" className="gap-1.5"
+                                                <Button variant="secondary" className="gap-1.5 text-success"
                                                     onClick={() => handleUpdateStatus('completed')}
                                                 >
                                                     <span className="w-2 h-2 rounded-full bg-green-500"></span>
@@ -609,7 +609,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                                 </Button>
                                             )}
                                             {schedule.status !== 'cancelled' && (
-                                                <Button variant="danger" className="gap-1.5"
+                                                <Button variant="secondary" className="gap-1.5 text-danger"
                                                     onClick={() => handleUpdateStatus('cancelled')}
                                                 >
                                                     <span className="w-2 h-2 rounded-full bg-red-500"></span>
@@ -794,7 +794,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                                         </div>
                                                     </div>
                                                     <div className="flex rounded-lg border border-neutral-200 overflow-hidden shadow-sm">
-                                                        <Button variant="secondary" size="sm" type="button" onClick={() => markAllAs(session.id, 'present')}>Todos Presente</Button>
+                                                        <button type="button" onClick={() => markAllAs(session.id, 'present')} className="px-3 py-1.5 text-sm font-medium bg-white text-neutral-800 hover:bg-green-50 hover:text-green-800 transition-colors border-r border-neutral-200">Todos Presente</button>
                                                         <button type="button" onClick={() => markAllAs(session.id, 'absent')} className="px-3 py-1.5 text-sm font-medium bg-white text-neutral-800 hover:bg-red-50 hover:text-red-800 transition-colors">Todos Falta</button>
                                                     </div>
                                                 </div>
@@ -863,7 +863,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                                                             Falta justificada
                                                                         </label>
                                                                         {justifyFor(session.id, traineeId).justified && (
-                                                                            <input type="text" value={justifyFor(session.id, traineeId).justification} onChange={(e) => setJustificationText(session.id, traineeId, e.target.value)} placeholder="Motivo (ex: atestado médico)" className={cn(fieldClass(), "w-full")} />
+                                                                            <input type="text" value={justifyFor(session.id, traineeId).justification} onChange={(e) => setJustificationText(session.id, traineeId, e.target.value)} placeholder="Motivo (ex: atestado médico)" className={cn(fieldClass(), "bg-white border-neutral-300 w-full")} />
                                                                         )}
                                                                         {justifyFor(session.id, traineeId).justified && (
                                                                             <p className="text-xs text-neutral-600">Ao guardar, o formando é movido para a próxima formação.</p>

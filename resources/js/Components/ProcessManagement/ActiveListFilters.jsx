@@ -73,7 +73,7 @@ export default function ActiveListFilters({ filters = {} }) {
             <span className="text-xs text-neutral-600">A mostrar apenas</span>
 
             {chips.map((chip) => (
-                <Button variant="primary" size="sm" className="gap-1"
+                <Button variant="primary" size="sm" className="whitespace-nowrap gap-1"
                     key={String(chip.key)}
                     type="button"
                     onClick={() => clear(chip.key)}

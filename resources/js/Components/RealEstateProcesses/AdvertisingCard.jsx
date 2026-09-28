@@ -172,7 +172,7 @@ export default function AdvertisingCard({ process, constants, canManage = false 
                                     rows={2}
                                     maxLength={500}
                                     placeholder="Ex.: o proprietário pediu uma pausa; vamos refazer as fotografias."
-                                    className={cn(fieldClass({ multiline: true }), "w-full")}
+                                    className={cn(fieldClass({ multiline: true }), "bg-white border-neutral-300 w-full")}
                                 />
                                 <p className="text-xs text-neutral-600">
                                     O imóvel sai do site já, e o processo continua em «{process.stage}». O motivo fica nas notas do processo.

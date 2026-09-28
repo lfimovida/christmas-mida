@@ -1765,7 +1765,7 @@ export default function ClientSubmittedDocsCard({
                                     rows={4}
                                     maxLength={1000}
                                     placeholder="Ex.: Os documentos estão ilegíveis. Volta a submeter com melhor qualidade."
-                                    className={cn(fieldClass({ multiline: true }), 'w-full min-h-0 bg-white resize-y')}
+                                    className={cn(fieldClass({ multiline: true }), 'bg-white border-neutral-300 w-full min-h-0 resize-y')}
                                 />
                                 <div className="flex justify-end mt-2">
                                     <Button variant="dark" size="sm"

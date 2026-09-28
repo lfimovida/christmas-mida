@@ -6764,7 +6764,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             <p className="break-words">{fineError.message}</p>
                         </div>
                         {onRetryFine && (
-                            <Button variant="danger" size="sm" className="shrink-0"
+                            <Button variant="secondary" size="sm" className="text-danger shrink-0"
                                 type="button"
                                 onClick={onRetryFine}
                                 disabled={fineAnalyzing}

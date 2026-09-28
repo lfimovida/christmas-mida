@@ -79,7 +79,7 @@ export default function TrainerDashboard({ auth, stats = {}, trainer, myClasses 
                                 </button>
                             </Link>
                             <Link href={route('academy.trainer.trainees.index')}>
-                                <Button variant="primary" size="lg" className="w-full">
+                                <Button variant="secondary" size="lg" className="w-full">
                                     Formandos
                                 </Button>
                             </Link>
@@ -89,7 +89,7 @@ export default function TrainerDashboard({ auth, stats = {}, trainer, myClasses 
                                 </button>
                             </Link>
                             <Link href={route('academy.trainer.schedule.index')}>
-                                <Button variant="primary" size="lg" className="w-full text-indigo-800">
+                                <Button variant="secondary" size="lg" className="w-full">
                                     Calendário
                                 </Button>
                             </Link>

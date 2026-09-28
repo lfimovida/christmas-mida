@@ -207,7 +207,7 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                                                 value={traineeSearch}
                                                 onChange={(e) => setTraineeSearch(e.target.value)}
                                                 placeholder="Pesquisar por nome ou email..."
-                                                className={cn(fieldClass(), "w-full mb-2")}
+                                                className={cn(fieldClass(), "bg-white border-neutral-300 w-full mb-2")}
                                             />
 
                                             {/* Contador + atalhos */}

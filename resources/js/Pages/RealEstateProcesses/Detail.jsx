@@ -491,7 +491,7 @@ function OwnerCard({ process, permissions, constants }) {
                                 )}
                                 <div className="md:col-span-2 flex flex-wrap justify-end gap-3">
                                     <button type="button" onClick={() => { setContractForm(savedTerms); clearFiles(); setContractErrors({}); setContractOpen(false); }} className="text-sm font-bold text-neutral-700 px-4 py-2 rounded-full bg-neutral-50">Anular</button>
-                                    {rgpdSigned && signMode === "link" && !contract.complete && !contract.request?.awaiting && <Button variant="primary" type="button" onClick={requestContract} disabled={contractSaving}>{contract.request ? "Reenviar pedido ao proprietário" : "Pedir ao proprietário"}</Button>}
+                                    {rgpdSigned && signMode === "link" && !contract.complete && !contract.request?.awaiting && <Button variant="secondary" type="button" onClick={requestContract} disabled={contractSaving}>{contract.request ? "Reenviar pedido ao proprietário" : "Pedir ao proprietário"}</Button>}
                                     <Button variant="primary" type="submit" disabled={contractSaving || !contractDirty} title={contractDirty ? undefined : "Ainda não alteraste nada"}>{contractSaving ? <><FaSpinner className="animate-spin" />A guardar…</> : <><FaFilePdf />{signMode === "paper" && contractFile ? "Registar contrato" : "Guardar"}</>}</Button>
                                 </div>
                             </form>

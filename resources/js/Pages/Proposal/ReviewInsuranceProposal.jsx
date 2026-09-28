@@ -882,7 +882,7 @@ export default function ReviewInsuranceProposal({
                                                 className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
                                             />
                                             {canEditNumber && (
-                                                <Button variant="primary" size="sm" className="mt-2 gap-1.5"
+                                                <Button variant="secondary" size="sm" className="mt-2 gap-1.5"
                                                     type="button"
                                                     onClick={() => { setNewNumber(policy.number || ""); setEditNumberError(""); setIsEditNumberOpen(true); }}
                                                     title="Editar número da apólice"
@@ -959,7 +959,7 @@ export default function ReviewInsuranceProposal({
                                         </div>
                                     </div>
                                     {canEditApi && (
-                                        <Button variant="primary" size="sm" className="gap-1.5"
+                                        <Button variant="secondary" size="sm" className="gap-1.5"
                                             type="button"
                                             onClick={() => {
                                                 setNewBaseApi(String(policy.base_api ?? ""));
