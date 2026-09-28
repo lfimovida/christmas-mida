@@ -3199,7 +3199,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     // A coluna de destino que a escolha implica (fineTargetColumnIndex).
     const fineReviewTarget = (review) => {
         const conflicts = fineReviewConflicts(review);
-        if (!conflicts.length || !review.fineChoice) return { fines: bankFines };
+        if (!conflicts.length || !review.fineChoice || review.fineChoice === 'main') return { fines: bankFines };
         if (review.fineChoice === 'replace') {
             const replaced = conflicts.find(f => String(f.id) === String(review.replaceFineId));
             return { fineId: review.replaceFineId || null, offerLabel: replaced?.offer_label || null, fines: bankFines };
@@ -3207,11 +3207,15 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         // Nova oferta: a coluna com esse nome (normalmente ainda não existe).
         return { offerLabel: fineOfferColumnName(review.bankName, review.offerLabel) || '\u0000', fines: bankFines };
     };
+    // O lugar só tem ofertas a mais (a principal foi apagada)? Então esta pode
+    // ser a FINE principal do banco — sem apagar nenhuma (revisão r8 F2).
+    const fineSlotHasMain = (review) => fineReviewConflicts(review).some(f => !f.offer_label);
     // Falta a escolha que o servidor exige? (o botão fica desativado)
     const fineChoiceMissing = (review) => {
         if (!fineReviewConflicts(review).length) return false;
         if (review.fineChoice === 'replace') return !review.replaceFineId;
         if (review.fineChoice === 'new_offer') return !fineOfferColumnName(review.bankName, review.offerLabel);
+        if (review.fineChoice === 'main') return fineSlotHasMain(review);
         return true;
     };
     const changeFineChoice = (patch) => {
@@ -4609,6 +4613,22 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                         {conflicts.map(f => `«${fineConflictLabel(f, fineReview.bankName)}»`).join(', ')}.
                                         {' '}Esta FINE é a mesma oferta (corrigida) ou outra oferta do mesmo banco, por exemplo aquisição + obras?
                                     </p>
+                                    {!fineSlotHasMain(fineReview) && (
+                                        <label className="flex items-start gap-2 text-xs sm:text-sm text-gray-800 mb-2 cursor-pointer">
+                                            <input
+                                                type="radio"
+                                                name="fine-choice"
+                                                value="main"
+                                                checked={fineReview.fineChoice === 'main'}
+                                                onChange={() => changeFineChoice({ fineChoice: 'main' })}
+                                                className="mt-0.5 accent-primary"
+                                            />
+                                            <span>
+                                                <strong>Submeter como a FINE principal do banco</strong>
+                                                <span className="block text-[10px] sm:text-[11px] text-gray-600">Este banco não tem FINE principal neste cenário: esta fica na coluna «{fineReview.bankName}», e as outras mantêm-se.</span>
+                                            </span>
+                                        </label>
+                                    )}
                                     <label className="flex items-start gap-2 text-xs sm:text-sm text-gray-800 mb-2 cursor-pointer">
                                         <input
                                             type="radio"

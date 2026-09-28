@@ -369,7 +369,12 @@ class SimulationMapService
             // never takes the main one.
             $offerKey = 'offer:' . BankNameMatcher::normalize($column);
             $isExtraOffer = $source !== null && $source->offer_label !== null;
-            $mainAllowed = ! $isExtraOffer && ($bare || empty($hasExtraOffer[$key]));
+            // A column recorded with a live main FINE of its bank IS the main
+            // column, whatever the GC renamed it to («CGD – Aquisição»): it
+            // still resolves by name, so a reissued main FINE wins (revisão
+            // r7 N1 / r8 F1).
+            $isMainColumn = $source !== null && $fits($source);
+            $mainAllowed = ! $isExtraOffer && ($bare || empty($hasExtraOffer[$key]) || $isMainColumn);
             $id = $exact[$offerKey] ?? $untyped[$offerKey]
                 ?? ($mainAllowed ? ($exact[$key] ?? $untyped[$key] ?? null) : null);
             if ($id !== null) {

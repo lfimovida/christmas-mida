@@ -10417,7 +10417,8 @@ class ProcessManagementController extends Controller
             // cenário: substituir UMA delas (replace_fine_id) ou juntar uma
             // oferta nova com o seu nome (offer_label). Ausente = não há
             // conflito; havendo, a resposta é 409 e nada é apagado.
-            'fine_action'     => ['nullable', 'string', \Illuminate\Validation\Rule::in(['replace', 'new_offer'])],
+            // «main» = a oferta principal do banco, quando o lugar só tem ofertas a mais.
+            'fine_action'     => ['nullable', 'string', \Illuminate\Validation\Rule::in(['replace', 'new_offer', 'main'])],
             'replace_fine_id' => ['nullable', 'integer', 'required_if:fine_action,replace'],
             'offer_label'     => ['nullable', 'string', 'max:' . \App\Models\BankFine::OFFER_LABEL_MAX, 'required_if:fine_action,new_offer'],
         ], [
@@ -10541,7 +10542,10 @@ class ProcessManagementController extends Controller
                         'message' => 'Já existe uma FINE deste banco com o nome «' . $offerLabel . '» neste cenário. Escolha «Substituir» ou dê outro nome.',
                     ], 422);
                 }
-            } elseif ($sameSlot->isNotEmpty()) {
+            } elseif ($sameSlot->contains(fn ($f) => $f->offer_label === null)) {
+                // Já há uma FINE principal deste banco neste cenário. (Sem ela —
+                // só ofertas a mais, ou a principal foi apagada — esta FINE é a
+                // principal, com «main» ou sem escolha: não apaga nada.)
                 return response()->json([
                     'success' => false,
                     'code' => 'fine_conflict',

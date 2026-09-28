@@ -78,6 +78,9 @@ test('coluna de destino: a FINE principal nunca escreve na coluna da outra ofert
     // Revisão r4 F7: a coluna de uma oferta renomeada para «CGD» continua a ser
     // da oferta (proveniência) — a FINE principal vai para a outra.
     assert.equal(fineTargetColumnIndex({ banks: ['CGD', 'CGD'], expenses: { sourceBankFineId: ['11', ''] } }, 'CGD', { fines }), 1);
+    // Revisão r7/r8: a coluna principal renomeada (carimbada com a FINE 10) é
+    // a da próxima FINE principal — nada de uma segunda «CGD».
+    assert.equal(fineTargetColumnIndex({ type: 'mista', banks: ['CGD – AQUISIÇÃO', 'CGD – Aquisição + obras'], expenses: { sourceBankFineId: ['10', '11'] } }, 'CGD', { fines }), 0);
     // Revisão r5 R5/J1: o fluxo real — «CGD» escolhida, só a coluna «CGD/125.000»
     // no separador, sem ofertas: é essa a coluna (nada de uma segunda).
     assert.equal(fineTargetColumnIndex({ type: 'fixa', banks: ['ATUAL', 'CGD/125.000'], expenses: {} }, 'CGD', { fines: [fines[0]] }), 1);
@@ -118,12 +121,20 @@ test('nota «sem FINE» do PDF: por coluna, como na página do cliente', () => {
     // Revisão r6 F4: uma oferta de OUTRO cenário não muda a regra deste separador.
     assert.equal(fineColumnHasFine([{ ...fines[0], scenario_type: 'fixa' }, fines[1]], 'CGD 125K', { type: 'fixa' }), true);
     assert.equal(fineColumnHasFine(fines, 'BPI', mista), false);
+    // E o PDF do mapa usa mesmo esta regra (revisão r7 L3).
+    assert.match(detail, /const hasFine = \(bankName\) => fineColumnHasFine\(bankFines, bankName, scen\);/);
+    // Revisão r7/r8: a coluna principal renomeada, carimbada com a FINE principal.
+    const renamed = { type: 'mista', banks: ['CGD – AQUISIÇÃO', 'CGD – Obras'], expenses: { sourceBankFineId: ['10', '11'] } };
+    assert.equal(fineColumnHasFine(fines, 'CGD – AQUISIÇÃO', renamed), true);
+    assert.equal(fineColumnHasFine(fines, 'CGD – AQUISIÇÃO', { ...renamed, expenses: {} }), false);
 });
 
 test('o diálogo pergunta substituir / novo cenário e não submete sem escolha', () => {
     assert.match(detail, /Substituir a FINE existente/);
     assert.match(detail, /Criar um novo cenário de comparação/);
     assert.match(detail, /data-testid="fine-conflict-choice"/);
+    // Sem FINE principal no lugar (foi apagada), a nova pode ser a principal.
+    assert.match(detail, /Submeter como a FINE principal do banco/);
     assert.match(detail, /disabled=\{fineSubmitting \|\| !fineReview\.bankName \|\| fineChoiceMissing\(fineReview\)\}/);
     assert.match(detail, /fine_action: choice \|\| null/);
     assert.match(detail, /offer_label: choice === 'new_offer' \? fineReview\.offerLabel : null/);

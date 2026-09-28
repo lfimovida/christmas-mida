@@ -236,9 +236,12 @@ export function fineTargetColumnIndex(scenario, bankName, { fineId = null, offer
     // deste separador (ou sem cenário) contam.
     const bankHasExtra = extra.some((f) => simBankCanonical(f.bank_name) === target && fineFitsScenario(f, scenario));
     const chosen = simBankNormalize(bankName);
+    // Uma coluna carimbada com a FINE principal do banco É a coluna principal,
+    // mesmo renomeada («CGD – Aquisição»), como no servidor (revisão r7/r8).
+    const mainIds = new Set((fines || []).filter((f) => f && !f.offer_label && simBankCanonical(f.bank_name) === target).map((f) => String(f.id)));
     return banks.findIndex((b, i) => simBankCanonical(b) === target
         && simBankIsCurrentLoan(b) === isCurrent
-        && (isCurrent || !bankHasExtra || fineIsBareBankHeader(b) || simBankNormalize(b) === chosen)
+        && (isCurrent || !bankHasExtra || fineIsBareBankHeader(b) || simBankNormalize(b) === chosen || (ids[i] && mainIds.has(String(ids[i]))))
         && !extraNames.has(simBankNormalize(b))
         && !(ids[i] && extraIds.has(String(ids[i]))));
 }
@@ -263,7 +266,12 @@ export function fineColumnHasFine(fines = [], columnName = "", scenario = null) 
     const code = simBankCanonical(columnName);
     if (code === "") return false;
     const bankHasExtra = live.some((f) => f.offer_label && simBankCanonical(f.bank_name) === code);
-    if (bankHasExtra && !fineIsBareBankHeader(columnName)) return false;
+    // A coluna carimbada com a FINE principal do banco é a principal, mesmo
+    // renomeada (revisão r7/r8).
+    const col = (scenario?.banks || []).indexOf(columnName);
+    const sourceId = col >= 0 ? scenario?.expenses?.sourceBankFineId?.[col] : null;
+    const isMainColumn = !!sourceId && live.some((f) => !f.offer_label && String(f.id) === String(sourceId) && simBankCanonical(f.bank_name) === code);
+    if (bankHasExtra && !fineIsBareBankHeader(columnName) && !isMainColumn) return false;
     return live.some((f) => !f.offer_label && simBankCanonical(f.bank_name) === code);
 }
 

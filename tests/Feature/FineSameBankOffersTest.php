@@ -286,6 +286,27 @@ class FineSameBankOffersTest extends TestCase
         $this->assertSame(80, mb_strlen($purpose->invoke(null, ['finalidade' => str_repeat('á', 200)])));
     }
 
+    public function test_with_the_main_fine_gone_the_next_one_is_the_main_offer_again(): void
+    {
+        // Revisão r8 F2: A (principal) + B («CGD – Obras»); A é apagada. A
+        // próxima FINE da CGD neste cenário é a principal — sem 409 que só
+        // deixasse «substituir B» (apagar a oferta de obras) ou outro nome.
+        $p = $this->makeProposal();
+        $a = $this->withFirstFine($p);
+        $b = (int) $this->submit($p, $this->extraction($p, 'cgd-obras.pdf'), ['fine_action' => 'new_offer', 'offer_label' => 'Obras'])->json('bank_fine.id');
+        $a->delete();
+
+        $res = $this->submit($p, $this->extraction($p, 'cgd-aquisicao-v2.pdf'));
+
+        $res->assertOk();
+        $this->assertNull($res->json('bank_fine.offer_label'));
+        $this->assertTrue(BankFine::whereKey($b)->exists());
+
+        // «main» explícito com uma principal viva: 409, nada muda.
+        $this->submit($p, $this->extraction($p, 'cgd-aquisicao-v3.pdf'), ['fine_action' => 'main'])->assertStatus(409);
+        $this->assertSame(2, BankFine::where('proposal_id', $p->id)->count());
+    }
+
     public function test_a_first_fine_in_an_empty_slot_needs_no_choice(): void
     {
         $p = $this->makeProposal();
@@ -421,6 +442,21 @@ class FineSameBankOffersTest extends TestCase
 
         $this->assertSame(['CGD/125.000' => $fine->id, 'CGD/160.000' => $fine->id], $scenario['finesByBank']);
         $this->assertSame(['CGD/125.000', 'CGD/160.000'], SimulationMapService::selectableBanksInScenario($scenario));
+    }
+
+    public function test_a_renamed_main_column_keeps_the_main_fine(): void
+    {
+        // Revisão r7 N1 / r8 F1: com «CGD – Aquisição + obras» ao lado, a GC
+        // renomeia «CGD» para «CGD – AQUISIÇÃO» (a proveniência fica). A coluna
+        // continua a ser a principal: com FINE, selecionável.
+        $p = $this->makeProposal();
+        [$main, $offer] = $this->twoOfferMap($p);
+        FundingSimulationMap::where('proposal_id', $p->id)->where('bank_name', 'CGD')->update(['bank_name' => 'CGD – AQUISIÇÃO']);
+
+        $scenario = SimulationMapService::clientScenarios($p, 0)['scenarios'][0];
+
+        $this->assertSame(['CGD – AQUISIÇÃO' => $main->id, 'CGD – Aquisição + obras' => $offer->id], $scenario['finesByBank']);
+        $this->assertSame(['CGD – AQUISIÇÃO', 'CGD – AQUISIÇÃO + OBRAS'], SimulationMapService::selectableBanksInScenario($scenario));
     }
 
     public function test_a_stamped_column_whose_fine_moved_to_another_bank_loses_it(): void
