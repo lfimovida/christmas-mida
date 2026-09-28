@@ -99,6 +99,13 @@ class RgpdConsentController extends Controller
     {
         $consent = ProposalRgpdConsent::with('accountHolder')->where('token', $token)->firstOrFail();
 
+        // Um processo retirado já foi expurgado e o withdraw() não volta a
+        // correr: aceitar aqui o consentimento pendente de um co-titular
+        // reescrevia nome, NIF e telefone no processo erradicado (LF-100200).
+        if ($consent->proposal?->rgpdWithdrawn()) {
+            abort(404);
+        }
+
         if ($consent->isPending()) {
             $validated = $request->validate([
                 'name'  => ['required', 'string', 'max:255'],
@@ -551,6 +558,15 @@ class RgpdConsentController extends Controller
         $validated = $request->validate([
             'whatsapp_opt_in' => 'required|boolean',
         ]);
+
+        // Assinado não chega para DAR a permissão: num processo retirado (pelo
+        // outro titular, por exemplo) o opt-in gravava a prova — IP incluído —
+        // depois do expurgo. RETIRÁ-LA continua sempre possível (Art. 7(3)): só
+        // limpa as colunas, e um processo recusado sem expurgo (prazo, recusa
+        // antes de assinar) ainda pode ter o canal ligado.
+        if ($validated['whatsapp_opt_in'] && $consent->proposal?->rgpdWithdrawn()) {
+            abort(404);
+        }
 
         $holder = $consent->accountHolder;
         if ($holder) {

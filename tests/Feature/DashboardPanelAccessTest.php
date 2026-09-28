@@ -345,13 +345,19 @@ class DashboardPanelAccessTest extends TestCase
      *
      * @dataProvider dashboardsAvailableValues
      */
-    public function test_a_recusa_nao_depende_do_flag_dashboards_available(string $flag): void
+    public function test_a_recusa_nao_depende_do_flag_dashboards_available(string $flag, bool $aberto): void
     {
         putenv("DASHBOARDS_AVAILABLE={$flag}");
         $_ENV['DASHBOARDS_AVAILABLE'] = $flag;
         $_SERVER['DASHBOARDS_AVAILABLE'] = $flag;
 
         try {
+            // A rota lê config('lf.dashboards_available'), carregada no arranque,
+            // antes deste putenv: relê config/lf.php com a variável já trocada,
+            // senão os três casos corriam todos com o valor por omissão (PR #303).
+            config(['lf.dashboards_available' => (require config_path('lf.php'))['dashboards_available']]);
+            $this->assertSame($aberto, config('lf.dashboards_available'), "DASHBOARDS_AVAILABLE='{$flag}' não chegou à rota.");
+
             foreach (['dashboard.production', 'dashboard.total', 'dashboard.wallets', 'dashboard.payments', 'dashboard.expenses', 'dashboard.contracts'] as $name) {
                 $this->actingAs($this->users['Consultant'])
                     ->get(route($name))
@@ -366,9 +372,9 @@ class DashboardPanelAccessTest extends TestCase
     public static function dashboardsAvailableValues(): array
     {
         return [
-            'flag ligado' => ['true'],
-            'flag vazio (LF-100120)' => [''],
-            'flag desligado' => ['false'],
+            'flag ligado' => ['true', true],
+            'flag vazio (LF-100120)' => ['', false],
+            'flag desligado' => ['false', false],
         ];
     }
 
