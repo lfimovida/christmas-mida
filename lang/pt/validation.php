@@ -44,7 +44,7 @@ return [
     'email' => 'O campo ":attribute" deve ser um endereço de e-mail válido.',
     'ends_with' => 'O campo ":attribute" deve terminar com um de: :values',
     'exists' => 'O campo ":attribute" selecionado é inválido.',
-    'file' => 'O campo ":attribute" deve ser um arquivo.',
+    'file' => 'O campo ":attribute" deve ser um ficheiro.',
     'filled' => 'O campo ":attribute" deve ter um valor.',
     'gt' => [
         'numeric' => 'O campo ":attribute" deve ser maior que ":value".',
@@ -84,8 +84,8 @@ return [
         'string' => 'O campo ":attribute" não pode ser superior a :max caracteres.',
         'array' => 'O campo ":attribute" não pode ter mais do que :max itens.',
     ],
-    'mimes' => 'O campo ":attribute" deve ser um arquivo do tipo: :values.',
-    'mimetypes' => 'O campo ":attribute" deve ser um arquivo do tipo: :values.',
+    'mimes' => 'O campo ":attribute" deve ser um ficheiro do tipo: :values.',
+    'mimetypes' => 'O campo ":attribute" deve ser um ficheiro do tipo: :values.',
     'min' => [
         'numeric' => 'O campo ":attribute" deve ser pelo menos :min.',
         'file' => 'O campo ":attribute" deve ter pelo menos :min kilobytes.',
@@ -148,5 +148,15 @@ return [
     |
     */
 
-    'attributes' => [],
+    'attributes' => [
+        // LF-100235 — os campos NOVOS do simulador de crédito. Sem isto o
+        // utilizador lia «O campo "income 1" deve ser um número» e «O campo
+        // "financing type" selecionado é inválido»: o nome da coluna em inglês,
+        // à frente de quem está a preencher um formulário em português.
+        // (A lista vazia é anterior a este PR; estes três nomes são os que
+        // chegaram agora ao ecrã.)
+        'income_1' => 'rendimento do 1.º tomador',
+        'income_2' => 'rendimento do 2.º tomador',
+        'financing_type' => 'tipo de financiamento',
+    ],
 ];

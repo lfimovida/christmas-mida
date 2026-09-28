@@ -1,4 +1,5 @@
-import { Link } from "@inertiajs/react";
+import { Link, usePage } from "@inertiajs/react";
+import { openCookiePreferences } from "@/lib/cookieConsent";
 import { FaPhone } from "react-icons/fa6";
 import { IoIosMail } from "react-icons/io";
 import { FaLocationDot } from "react-icons/fa6";
@@ -12,20 +13,40 @@ import { FaLinkedinIn } from "react-icons/fa";
 // and drops the insurance-only blurb at the bottom. Everything else (layout,
 // social icons, legal links) stays identical so the footer looks uniform
 // across the site.
+//
+// The "real-estate" variant is used on the public property pages: the group's
+// identity with the real-estate team's contacts, and the mediation disclosure
+// instead of the insurance and credit texts (config/real_estate_mediator.php).
 export default function GuestFooter({ variant = "default" }) {
     const isCredit = variant === "credit";
+    const isRealEstate = variant === "real-estate";
+    const rem = usePage().props.realEstateMediator;
 
+    // The credit-intermediation disclosure (LF-100167). Shared by
+    // HandleInertiaRequests from config/credit_intermediary.php, which is also
+    // what the email footer renders. No default value on purpose: a fallback
+    // list here would be the fourth hand-typed copy of a legal statement that
+    // has already drifted twice. If it is ever missing the disclosure must be
+    // visibly gone, not quietly out of date.
+    const ci = usePage().props.creditIntermediary;
+
+    // The credit side of the footer names the intermediary; the default side
+    // names a different company (the insurance agent), which is not part of the
+    // BdP registration and stays local to this file.
     const entityName = isCredit
-        ? "LIBERDADE FINANCEIRA, LDA"
+        ? ci.entity
         : "GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA";
-    const nif = isCredit ? "517750201" : "515326720";
+    const nif = isCredit ? ci.nif : "515326720";
     const address = isCredit
-        ? "Rua João Pinto Delgado, Lote 17, 6º 9.D, 8500-326 Portimão"
+        ? ci.address
         : "Regia Douro Park, Edif. Incubadora, Sala Cowork, 5000-033 Andrães";
     const mapsUrl = isCredit
         ? "https://www.google.com/maps/search/?api=1&query=Rua+João+Pinto+Delgado,+8500-326+Portimão"
         : "https://www.google.com/maps/search/?api=1&query=Regia-Douro+Park,+Vila+Real,+Portugal,+5000-033";
-    const email = isCredit ? "financiamento@lfimovida.pt" : "geral@lfimovida.pt";
+    const email = isCredit ? "financiamento@lfimovida.pt" : isRealEstate ? rem.email : "geral@lfimovida.pt";
+    const phone = isRealEstate ? rem.phone : "+351 912 653 866";
+    const phoneHref = isRealEstate ? rem.phoneE164 : "+351912653866";
+    const whatsapp = isRealEstate ? rem.whatsapp : "351912653866";
 
     return (
         <footer className="bg-neutral-900 text-white">
@@ -61,11 +82,11 @@ export default function GuestFooter({ variant = "default" }) {
                             <span>{email}</span>
                         </a>
                         <a
-                            href="tel:+351912653866"
+                            href={`tel:${phoneHref}`}
                             className="flex gap-2 items-center text-white/80 text-xs sm:text-sm hover:text-white transition-colors w-fit"
                         >
                             <FaPhone className="w-4 h-4 flex-shrink-0 text-accent" />
-                            <span>+351 912 653 866</span>
+                            <span>{phone}</span>
                         </a>
                     </div>
                 </div>
@@ -76,7 +97,7 @@ export default function GuestFooter({ variant = "default" }) {
                         <a href="https://www.facebook.com/seguroslf" target="_blank" rel="noopener noreferrer" className="p-2 rounded-full bg-white/10 text-accent hover:bg-white/20 transition-colors" aria-label="Facebook">
                             <FaFacebook size={14} />
                         </a>
-                        <a href="https://wa.me/351912653866" target="_blank" rel="noopener noreferrer" className="p-2 rounded-full bg-white/10 text-accent hover:bg-white/20 transition-colors" aria-label="WhatsApp">
+                        <a href={`https://wa.me/${whatsapp}`} target="_blank" rel="noopener noreferrer" className="p-2 rounded-full bg-white/10 text-accent hover:bg-white/20 transition-colors" aria-label="WhatsApp">
                             <FaWhatsapp size={14} />
                         </a>
                         <a href="https://www.instagram.com/lf_seguros_financiamentos/" target="_blank" rel="noopener noreferrer" className="p-2 rounded-full bg-white/10 text-accent hover:bg-white/20 transition-colors" aria-label="Instagram">
@@ -93,13 +114,18 @@ export default function GuestFooter({ variant = "default" }) {
                         <span className="text-white/40">·</span>
                         <Link href={route("cookies")} className="hover:text-white hover:underline transition-colors">Cookies</Link>
                         <span className="text-white/40">·</span>
+                        {/* The cookie policy promises the visitor can change
+                            their mind "a qualquer momento" — this is that door. */}
+                        <button type="button" onClick={openCookiePreferences} className="hover:text-white hover:underline transition-colors">Definições de cookies</button>
+                        <span className="text-white/40">·</span>
                         <a href="https://www.livroreclamacoes.pt" target="_blank" rel="noopener noreferrer" className="hover:text-white hover:underline transition-colors">Livro de reclamações</a>
                     </nav>
                 </div>
 
                 {/* Aviso legal */}
                 <div className="pt-4 border-t border-white/10 text-[11px] sm:text-xs text-white/50 leading-relaxed">
-                    {!isCredit && (
+                    {isRealEstate && <p>{rem.disclosure}</p>}
+                    {!isCredit && !isRealEstate && (
                         <>
                             <p>
                                 O &quot;Grupo L&F&quot; é uma marca titulada pelo Grupo Liberdade Financeira, Unipessoal LDA, registada na Autoridade de Supervisão de Seguros e Fundos de Pensões, com a categoria de Agente de Seguros, sob o n.º 419555048, com autorização para os Ramos Vida e Não Vida, verificável em{" "}
@@ -109,10 +135,12 @@ export default function GuestFooter({ variant = "default" }) {
                             <p className="mt-2 italic">A presente informação não dispensa a leitura da documentação pré-contratual e contratual legalmente exigida.</p>
                         </>
                     )}
-                    <p className={isCredit ? '' : 'mt-3'}>
-                        <span className="font-semibold text-white/70">Intermediação de Crédito:</span>{" "}
-                        Serviços prestados por LIBERDADE FINANCEIRA, LDA (NIF 517750201), pertencente ao GRUPO LIBERDADE FINANCEIRA. Registo BdP n.º 0007611. Sede: Rua João Pinto Delgado, Lote 17, 6º 9.D, 8500-326 Portimão. Mutuantes: Caixa Geral de Depósitos, S.A.; Banco BPI, S.A.; Banco Santander Totta, S.A.; Unión de Créditos Inmobiliarios, Sucursal em Portugal; Caixa Central – Caixa Central de Crédito Agrícola Mútuo, C.R.L.; Bankinter, S.A. - Sucursal em Portugal. É proibida a receção ou entrega de valores aos consumidores no âmbito desta atividade. Supervisão: Banco de Portugal.
-                    </p>
+                    {!isRealEstate && (
+                        <p className={isCredit ? '' : 'mt-3'}>
+                            <span className="font-semibold text-white/70">Intermediação de Crédito:</span>{" "}
+                            {`Serviços prestados por ${ci.entity} (NIF ${ci.nif}), pertencente ao ${ci.group}. Registo BdP n.º ${ci.bdpRegistrationNumber}. Sede: ${ci.address}. Mutuantes: ${ci.lendersSentence} É proibida a receção ou entrega de valores aos consumidores no âmbito desta atividade. Supervisão: Banco de Portugal.`}
+                        </p>
+                    )}
                 </div>
             </div>
         </footer>

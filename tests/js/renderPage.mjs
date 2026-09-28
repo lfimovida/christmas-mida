@@ -1,0 +1,139 @@
+// Renderiza uma PÁGINA Inertia real (um .jsx de resources/js/Pages) para HTML,
+// sem browser e sem runner de testes — a mesma convenção dos outros testes JS
+// deste repositório (`node tests/js/*.test.mjs`, node:assert, zero configuração).
+//
+// Existe porque um teste que exercita a biblioteca partilhada NÃO prova o que o
+// cliente vê: a página é que decide se uma célula vazia sai "—" ou "0,00€".
+// Aqui empacota-se o componente com o esbuild (que já vem com o Vite), com
+// «stubs» para o que só existe no browser (@inertiajs/react, o helper global
+// route() do Ziggy), e renderiza-se com react-dom/server.
+import { build } from 'esbuild';
+import { renderToStaticMarkup } from 'react-dom/server';
+import React from 'react';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, '..', '..');
+
+// Ziggy publica route() como global; nas páginas públicas só serve para gerar
+// hrefs, por isso um href inerte chega para renderizar.
+globalThis.route = (name, params) => `/__route__/${name}`;
+
+// As páginas de convidado (GuestLayout → GuestFooter) leem auth e
+// creditIntermediary das props partilhadas (LF-100167); sem eles o rodapé
+// rebenta antes de a página chegar a renderizar.
+const INERTIA_STUB = `
+export const router = { post() {}, get() {}, visit() {} };
+export const usePage = () => ({ props: {
+    errors: {},
+    auth: { user: null },
+    creditIntermediary: {
+        entity: 'LIBERDADE FINANCEIRA, LDA',
+        nif: '517750201',
+        group: 'GRUPO LIBERDADE FINANCEIRA',
+        bdpRegistrationNumber: '0007611',
+        address: 'Rua João Pinto Delgado, Lote 17, 6.º 9.D, 8500-326 Portimão',
+        addressFull: 'Rua João Pinto Delgado, Lote 17, 6.º 9.D, 8500-326 Portimão',
+        lenders: [],
+        lendersSentence: '',
+    },
+} });
+export const Link = ({ children }) => children ?? null;
+export const Head = () => null;
+export const useForm = (data) => ({ data, setData() {}, post() {}, get() {}, processing: false, errors: {} });
+`;
+
+/**
+ * O MÓDULO da página, não só o componente — para os testes que precisam de um
+ * export nomeado (ex.: `serverStateFromResponse`, LF-100281).
+ *
+ * @param {string} pagePath  caminho relativo a resources/js/Pages
+ * @param {{inertiaStub?: string}} [options]
+ * @returns {Promise<Record<string, unknown>>}
+ */
+export async function loadPageModule(pagePath, options = {}) {
+    return loadEntry(join(root, 'resources/js/Pages', pagePath), options);
+}
+
+/**
+ * @param {string} pagePath  caminho relativo a resources/js/Pages (ex.: 'Public/BankChoice.jsx')
+ * @param {{inertiaStub?: string}} [options]  inertiaStub: módulo que substitui @inertiajs/react
+ * @returns {Promise<Function>} o componente da página
+ */
+export async function loadPage(pagePath, options = {}) {
+    return (await loadPageModule(pagePath, options)).default;
+}
+
+/**
+ * O mesmo, para um componente que NÃO é uma página: há ecrãs cujo estado só
+ * existe depois de uma chamada à API — os resultados do simulador de saúde, por
+ * exemplo — por isso a página nunca os renderiza estaticamente, mas o componente
+ * recebe a resposta da API tal e qual e pode ser renderizado sozinho
+ * (LF-100172).
+ *
+ * @param {string} componentPath  caminho relativo a resources/js (ex.: 'Components/Simulator/X.jsx')
+ * @param {{inertiaStub?: string}} [options]
+ * @returns {Promise<Function>} o componente
+ */
+export async function loadComponent(componentPath, options = {}) {
+    return (await loadEntry(join(root, 'resources/js', componentPath), options)).default;
+}
+
+async function loadEntry(entryPoint, { inertiaStub = INERTIA_STUB } = {}) {
+    // O bundle fica DENTRO do projeto (node_modules/.cache): em /tmp o `import`
+    // do node não conseguia resolver o `react` que deixámos externo.
+    const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
+    mkdirSync(cache, { recursive: true });
+    const dir = mkdtempSync(join(cache, 'page-'));
+    const stub = join(dir, 'inertia-stub.js');
+    writeFileSync(stub, inertiaStub);
+    const out = join(dir, 'page.mjs');
+
+    await build({
+        entryPoints: [entryPoint],
+        outfile: out,
+        bundle: true,
+        format: 'esm',
+        platform: 'node',
+        jsx: 'automatic',
+        logLevel: 'silent',
+        // Dependências CommonJS (react-to-print, …) fazem require('react') em
+        // runtime; num bundle ESM isso só existe se o criarmos.
+        banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
+        // import.meta.env é do Vite; fora dele não existe.
+        define: { 'import.meta.env': '{}' },
+        // React fica externo para a página e o renderizador partilharem a mesma
+        // instância; o resto (incluindo @/lib/simulationMap) é empacotado, que é
+        // exatamente o que se quer verificar.
+        external: ['react', 'react-dom', 'react/jsx-runtime'],
+        // Bundled CJS deps (e.g. lucide-react) call require('react'); ESM output
+        // has no require, so give it one that resolves from the project.
+        banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
+        alias: {
+            '@': join(root, 'resources/js'),
+            '@inertiajs/react': stub,
+        },
+        loader: { '.jsx': 'jsx', '.js': 'jsx', '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl', '.webp': 'dataurl' },
+    });
+
+    return import(pathToFileURL(out).href);
+}
+
+/** HTML estático da página com estes props. */
+export function renderPage(Component, props) {
+    return renderToStaticMarkup(React.createElement(Component, props));
+}
+
+/** HTML sem entidades e sem espaços repetidos — para asserções legíveis. */
+export function plain(html) {
+    return html
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&#x27;/g, "'")
+        .replace(/&quot;/g, '"')
+        .replace(/&amp;/g, '&')
+        .replace(/&mdash;/g, '—')
+        .replace(/\s+/g, ' ')
+        .trim();
+}

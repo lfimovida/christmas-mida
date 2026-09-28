@@ -15,6 +15,26 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
         trainee_ids: [],
     });
 
+    // LF-8 — seleção de formandos: pesquisa + checkboxes (clicar alterna cada um,
+    // sem Ctrl e sem perder a seleção), em vez da caixa de lista com Ctrl.
+    const [traineeSearch, setTraineeSearch] = useState('');
+    const traineeLabel = (t) => t.user?.name || t.candidate?.nome_completo || 'N/A';
+    const traineeEmail = (t) => t.user?.email || t.candidate?.email || '';
+    const filteredTrainees = availableTrainees.filter((t) => {
+        const q = traineeSearch.trim().toLowerCase();
+        return q === '' || `${traineeLabel(t)} ${traineeEmail(t)}`.toLowerCase().includes(q);
+    });
+    const toggleTrainee = (id) => {
+        setData('trainee_ids', data.trainee_ids.includes(id)
+            ? data.trainee_ids.filter((x) => x !== id)
+            : [...data.trainee_ids, id]);
+    };
+    const selectAllFiltered = () => {
+        const ids = filteredTrainees.map((t) => t.id);
+        setData('trainee_ids', Array.from(new Set([...data.trainee_ids, ...ids])));
+    };
+    const clearSelection = () => setData('trainee_ids', []);
+
     const { flash } = usePage().props;
     useEffect(() => {
         if (flash?.success) {
@@ -79,6 +99,7 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
         post(route(enrollRoute, classItem.id), {
             onSuccess: () => {
                 reset();
+                setTraineeSearch('');
                 setShowEnrollForm(false);
             },
         });
@@ -182,24 +203,67 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                                     </label>
                                     {availableTrainees.length > 0 ? (
                                         <>
-                                            <select
-                                                multiple
-                                                value={data.trainee_ids}
-                                                onChange={(e) => {
-                                                    const selectedOptions = Array.from(e.target.selectedOptions, option => parseInt(option.value));
-                                                    setData('trainee_ids', selectedOptions);
-                                                }}
-                                                className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 min-h-[120px]"
-                                            >
-                                                {availableTrainees.map((trainee) => (
-                                                    <option key={trainee.id} value={trainee.id}>
-                                                        {trainee.user?.name || trainee.candidate?.nome_completo || 'N/A'} - {trainee.user?.email || trainee.candidate?.email}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                            <p className="text-xs text-gray-500 mt-1">Segure Ctrl (Cmd no Mac) para selecionar múltiplos</p>
-                                            <PrimaryButton type="submit" disabled={processing} className="mt-3">
-                                                {processing ? 'A inscrever...' : 'Inscrever Selecionados'}
+                                            {/* Pesquisa */}
+                                            <input
+                                                type="text"
+                                                value={traineeSearch}
+                                                onChange={(e) => setTraineeSearch(e.target.value)}
+                                                placeholder="Pesquisar por nome ou email..."
+                                                className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 mb-2"
+                                            />
+
+                                            {/* Contador + atalhos */}
+                                            <div className="flex justify-between items-center text-xs text-gray-500 mb-1">
+                                                <span>{data.trainee_ids.length} selecionado(s)</span>
+                                                <div className="space-x-3">
+                                                    <button
+                                                        type="button"
+                                                        onClick={selectAllFiltered}
+                                                        className="text-blue-600 hover:underline"
+                                                    >
+                                                        Selecionar todos{traineeSearch.trim() !== '' ? ' (filtrados)' : ''}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={clearSelection}
+                                                        disabled={data.trainee_ids.length === 0}
+                                                        className="text-gray-600 hover:underline disabled:opacity-40 disabled:no-underline"
+                                                    >
+                                                        Limpar
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            {/* Lista de checkboxes */}
+                                            <div className="max-h-64 overflow-y-auto border border-gray-300 rounded-md divide-y divide-gray-100 bg-white">
+                                                {filteredTrainees.length > 0 ? (
+                                                    filteredTrainees.map((trainee) => {
+                                                        const checked = data.trainee_ids.includes(trainee.id);
+                                                        return (
+                                                            <label
+                                                                key={trainee.id}
+                                                                className={`flex items-center gap-3 px-3 py-2 cursor-pointer hover:bg-gray-50 ${checked ? 'bg-blue-50' : ''}`}
+                                                            >
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={checked}
+                                                                    onChange={() => toggleTrainee(trainee.id)}
+                                                                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                                                />
+                                                                <span className="min-w-0">
+                                                                    <span className="block font-medium text-gray-900 truncate">{traineeLabel(trainee)}</span>
+                                                                    <span className="block text-xs text-gray-500 truncate">{traineeEmail(trainee)}</span>
+                                                                </span>
+                                                            </label>
+                                                        );
+                                                    })
+                                                ) : (
+                                                    <p className="px-3 py-3 text-sm text-gray-500">Nenhum formando corresponde à pesquisa.</p>
+                                                )}
+                                            </div>
+
+                                            <PrimaryButton type="submit" disabled={processing || data.trainee_ids.length === 0} className="mt-3">
+                                                {processing ? 'A inscrever...' : `Inscrever Selecionados${data.trainee_ids.length > 0 ? ` (${data.trainee_ids.length})` : ''}`}
                                             </PrimaryButton>
                                         </>
                                     ) : (

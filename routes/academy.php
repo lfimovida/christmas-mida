@@ -12,10 +12,12 @@ use App\Http\Controllers\AcademyQuizAttemptsController;
 use App\Http\Controllers\AcademyModuleEvaluationsController;
 use App\Http\Controllers\AcademyDocumentsController;
 use App\Http\Controllers\AcademyScheduleController;
+use App\Http\Controllers\AcademyTraineeFormacaoController;
 use Illuminate\Support\Facades\Route;
 
 // Academy routes - Read-only access (all academy roles)
-Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirector|NationalCoordinator|Coordinator|AdministrativeCoordinator'])->prefix('academia')->group(function () {
+// LF-100326 — os Coordenadores Norte/Sul entram como o Coordenador (decisão do André, 24/09).
+Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirector|NationalCoordinator|Coordinator|NorthCoordinator|SouthCoordinator|AdministrativeCoordinator'])->prefix('academia')->group(function () {
     // Dashboard
     Route::get('/', [AcademyController::class, 'index'])->name('academy.index');
     Route::get('/dashboard', [AcademyController::class, 'dashboard'])->name('academy.dashboard');
@@ -117,8 +119,12 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin'])->prefix('acad
     Route::post('/formandos/{id}/concluir', [AcademyTraineesController::class, 'complete'])->name('academy.trainees.complete');
 });
 
-// Candidates routes (CEO, SuperAdmin, AcademyDirector = full access; supervisors = read-only)
-Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirector|NationalCoordinator|Coordinator|AdministrativeCoordinator|TeamDirector'])->prefix('academia')->group(function () {
+// Candidates routes — recruitment tier (Package U, LF-100082/83/189).
+// CEO/SuperAdmin/AcademyDirector + the whole director tier can recruit; per-action
+// authorization (create/edit/upload/note/advance-stage vs. read-only, and the
+// pre-formando scope) is enforced by AcademyCandidatePolicy inside the controller.
+// JuniorDistrictDirector (DDJ) is added here — it had zero candidate access before.
+Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirector|NationalCoordinator|Coordinator|NorthCoordinator|SouthCoordinator|AdministrativeCoordinator|TeamDirector|JuniorDistrictDirector'])->prefix('academia')->group(function () {
     // Candidates - general access
     Route::get('/candidatos', [AcademyCandidatesController::class, 'index'])->name('academy.candidates.index');
     Route::get('/candidatos/criar', [AcademyCandidatesController::class, 'create'])->name('academy.candidates.create');
@@ -127,6 +133,7 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirect
     Route::patch('/candidatos/{id}', [AcademyCandidatesController::class, 'update'])->name('academy.candidates.update');
     Route::post('/candidatos/{id}/documentos', [AcademyCandidatesController::class, 'uploadDocument'])->name('academy.candidates.upload-document');
     Route::post('/candidatos/{id}/notas', [AcademyCandidatesController::class, 'addNote'])->name('academy.candidates.add-note');
+    Route::post('/candidatos/{id}/etapa', [AcademyCandidatesController::class, 'advanceStage'])->name('academy.candidates.advance-stage');
 });
 
 // Candidates routes (admin only - management actions)
@@ -220,17 +227,41 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirect
     ->where('id', '[0-9]+')
     ->name('academy.modules.videos.stream');
 
+// Q&A dos vídeos — respostas dos formadores / Diretor da Academia (Área do Formando, LF-100057)
+Route::middleware(['auth', 'role:Trainer|AcademyDirector|CEO|SuperAdmin'])->prefix('academia')->group(function () {
+    Route::get('/formador/perguntas', [AcademyTraineeFormacaoController::class, 'questionsIndex'])->name('academy.trainer.questions');
+    Route::post('/formador/perguntas/{questionId}/responder', [AcademyTraineeFormacaoController::class, 'storeReply'])->where('questionId', '[0-9]+')->name('academy.trainer.questions.reply');
+});
+
 // Trainee routes (Trainee role)
 Route::middleware(['auth', 'role:Trainee'])->prefix('academia')->group(function () {
     Route::get('/meu-calendario', [AcademyScheduleController::class, 'traineeSchedule'])->name('academy.trainee.schedule');
     Route::get('/meus-documentos', [AcademyDocumentsController::class, 'traineeDocuments'])->name('academy.trainee.documents');
+    // Ver/descarregar documentos como formando (as rotas gerais estão atrás de
+    // middleware de papéis de gestão; o controlo de acesso por documento é
+    // feito no controller)
+    Route::get('/meus-documentos/{id}/ver', [AcademyDocumentsController::class, 'view'])->where('id', '[0-9]+')->name('academy.trainee.documents.view');
+    Route::get('/meus-documentos/{id}/descarregar', [AcademyDocumentsController::class, 'download'])->where('id', '[0-9]+')->name('academy.trainee.documents.download');
     Route::get('/meu-progresso', [AcademyTraineesController::class, 'myProgress'])->name('academy.trainee.progress');
     Route::get('/meus-quizzes', [AcademyQuizzesController::class, 'traineeQuizzes'])->name('academy.trainee.quizzes');
 
-    // Módulos do formando (vídeos + conclusão)
-    Route::get('/meus-modulos', [AcademyTraineeModulesController::class, 'index'])->name('academy.trainee.modules');
-    Route::post('/meus-modulos/videos/{videoId}/visto', [AcademyTraineeModulesController::class, 'markReachedEnd'])->where('videoId', '[0-9]+')->name('academy.trainee.modules.video-watched');
+    // Área do Formando — "A Minha Formação" (XD): player sem avanço + sidebar
+    // "Conteúdo da Formação | Mida" + separadores Vista Geral / Perguntas e
+    // Respostas / Observações / Feedbacks. Página única da formação (a antiga
+    // "Os Meus Módulos" foi absorvida por esta).
+    Route::get('/formacao/{videoId?}', [AcademyTraineeModulesController::class, 'show'])->where('videoId', '[0-9]+')->name('academy.trainee.formacao');
+    // Redireciona o URL antigo (bookmarks) e mantém o nome de rota vivo.
+    Route::get('/meus-modulos', fn () => redirect()->route('academy.trainee.formacao'))->name('academy.trainee.modules');
+    // Heartbeat de progresso do player (no-skip validado no servidor — LF-271).
+    // throttle (defesa em profundidade): o player faz ~1 beat/4s; 40/min dá folga
+    // ao uso honesto e limita o "walk" forjado de reportes (BLOCKER 2).
+    Route::post('/meus-modulos/videos/{videoId}/progresso', [AcademyTraineeModulesController::class, 'progress'])->where('videoId', '[0-9]+')->middleware('throttle:40,1')->name('academy.trainee.modules.video-progress');
     Route::post('/meus-modulos/videos/{videoId}/concluir', [AcademyTraineeModulesController::class, 'complete'])->where('videoId', '[0-9]+')->name('academy.trainee.modules.video-complete');
+
+    // Q&A / Observações / Feedback por vídeo (Área do Formando, LF-100057)
+    Route::post('/formacao/videos/{videoId}/perguntas', [AcademyTraineeFormacaoController::class, 'storeQuestion'])->where('videoId', '[0-9]+')->name('academy.trainee.formacao.question');
+    Route::post('/formacao/videos/{videoId}/observacao', [AcademyTraineeFormacaoController::class, 'saveNote'])->where('videoId', '[0-9]+')->name('academy.trainee.formacao.note');
+    Route::post('/formacao/videos/{videoId}/feedback', [AcademyTraineeFormacaoController::class, 'saveFeedback'])->where('videoId', '[0-9]+')->name('academy.trainee.formacao.feedback');
     
     // Quiz Attempts
     Route::post('/quizzes/{quizId}/iniciar', [AcademyQuizAttemptsController::class, 'start'])->name('academy.trainee.quizzes.start');

@@ -5,6 +5,7 @@ import SeoHead from "@/Components/SeoHead";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import { maybeCompressImage } from "@/lib/compressImage";
+import { financingTypeLabel } from "@/lib/financingTypes";
 
 const MAX_UPLOAD_BYTES = 16 * 1024 * 1024; // 16MB — matches server max:16384 and PHP upload_max_filesize
 const SIZE_ERROR_MESSAGE = "O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.";
@@ -303,6 +304,8 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
 export default function DocumentsRequest({
     token,
     financingType,
+    awaitingRgpd = false,
+    awaitingRgpdHolders = [],
     isSubmitted,
     isApproved,
     rejectionPending,
@@ -353,7 +356,16 @@ export default function DocumentsRequest({
     // Lifecycle: the link stays editable until the staff approves. Partial
     // submissions don't lock it — the client can keep adding documents and
     // re-submit. Only approval makes the page final (read-only).
-    const inEditMode = !isApproved;
+    //
+    // A titular without RGPD also freezes it: we may not process his documents
+    // before he consents, and the backend refuses uploads and submissions
+    // while that is true, so the page must not offer them.
+    const inEditMode = !isApproved && !awaitingRgpd;
+
+    // "Maria Santos" / "Maria Santos e João Silva"
+    const awaitingNames = (awaitingRgpdHolders || []).length > 1
+        ? `${awaitingRgpdHolders.slice(0, -1).join(', ')} e ${awaitingRgpdHolders[awaitingRgpdHolders.length - 1]}`
+        : (awaitingRgpdHolders || [])[0];
 
     return (
         <div className="min-h-screen bg-[#E6E6E6] flex flex-col font-sans">
@@ -368,7 +380,7 @@ export default function DocumentsRequest({
                         </div>
                         {financingType && (
                             <p className="text-sm font-black">
-                                <span className="text-[#E2A90C]">#</span><span className="text-black">{financingType}</span>
+                                <span className="text-[#E2A90C]">#</span><span className="text-black">{financingTypeLabel(financingType)}</span>
                             </p>
                         )}
                         <h1 className="text-black font-black text-2xl sm:text-3xl mt-2">
@@ -432,6 +444,30 @@ export default function DocumentsRequest({
                     )
                 )}
 
+                {/* Waiting on a titular's RGPD — the page accepts nothing until
+                    then, so say so plainly instead of showing dead buttons.
+                    Sits above the approved banner because it can only happen
+                    on a process that is NOT approved. */}
+                {awaitingRgpd && (
+                    <div className="bg-blue-50 border border-blue-200 rounded-2xl p-8 text-center my-8">
+                        <p className="text-3xl mb-4">✍️</p>
+                        <h3 className="text-xl font-bold text-blue-800 mb-2">
+                            Falta a autorização de tratamento de dados
+                        </h3>
+                        <p className="text-blue-700 leading-relaxed">
+                            {awaitingNames ? (
+                                <>Estamos à espera que <strong>{awaitingNames}</strong> assine a autorização de tratamento de dados (RGPD), enviada por email.</>
+                            ) : (
+                                <>Estamos à espera que todos os titulares assinem a autorização de tratamento de dados (RGPD), enviada por email.</>
+                            )}
+                            {' '}Só depois disso podemos receber e tratar os documentos.
+                        </p>
+                        <p className="text-blue-700 text-sm mt-3">
+                            Os documentos que já nos enviaste estão guardados — não precisas de os voltar a carregar.
+                        </p>
+                    </div>
+                )}
+
                 {/* Approved — terminal positive state */}
                 {isApproved && (
                     <div className="bg-green-50 border border-green-200 rounded-2xl p-8 text-center my-8">
@@ -450,7 +486,7 @@ export default function DocumentsRequest({
                     editable, so this is a non-terminal banner above the upload
                     list (not a read-only end state). Turns amber when the client
                     has uploaded documents that haven't been submitted yet. */}
-                {!isApproved && isSubmitted && (
+                {!isApproved && !awaitingRgpd && isSubmitted && (
                     <div className={`rounded-2xl p-6 text-center my-6 border ${hasPending ? 'bg-amber-50 border-amber-200' : 'bg-blue-50 border-blue-200'}`}>
                         <p className="text-2xl mb-2">{hasPending ? '🕒' : '✅'}</p>
                         <h3 className={`text-lg font-bold mb-1 ${hasPending ? 'text-amber-900' : 'text-blue-800'}`}>
@@ -544,27 +580,67 @@ export default function DocumentsRequest({
                                             <div className="grid sm:grid-cols-2 gap-3 mt-4">
                                                 {req.slots.map((slot, idx) => (
                                                     req.is_cc ? (
-                                                        // Cartão de Cidadão → two upload targets (frente/verso)
-                                                        // so they map straight to the staff identity section.
-                                                        ['front', 'back'].map((side) => (
-                                                            <DocumentUploadSlot
-                                                                key={`${req.id}-${slot.holder_id || 'shared'}-${idx}-${side}`}
-                                                                token={token}
-                                                                requiredDocId={req.id}
-                                                                holderId={slot.holder_id}
-                                                                holderLabel={slot.holder_label}
-                                                                holderName={slot.holder_name}
-                                                                ccSide={side}
-                                                                sideLabel={side === 'front' ? 'Frente do CC' : 'Verso do CC'}
-                                                                singleFile={true}
-                                                                uploaded={(slot.uploaded || []).filter((u) =>
-                                                                    side === 'front' ? (u.cc_side || 'front') === 'front' : u.cc_side === 'back'
+                                                        req.slots.length > 1 ? (
+                                                            // Dois titulares: uma COLUNA por titular — 1º à
+                                                            // esquerda, 2º à direita, como as secções
+                                                            // seguintes (Mapa BdP, Recibos) — com a frente e
+                                                            // o verso empilhados dentro da coluna do seu
+                                                            // titular (LF-1117). Antes, os quatro alvos
+                                                            // corriam em linha e os titulares ficavam
+                                                            // empilhados. Em ecrãs estreitos as colunas
+                                                            // empilham como as das outras secções.
+                                                            <div
+                                                                key={`${req.id}-${slot.holder_id || 'shared'}-${idx}`}
+                                                                className="flex flex-col gap-3"
+                                                            >
+                                                                {slot.holder_label && (
+                                                                    <p className="text-xs text-gray-500 font-medium">
+                                                                        {slot.holder_label}{slot.holder_name ? ` — ${slot.holder_name}` : ''}
+                                                                    </p>
                                                                 )}
-                                                                onFile={null}
-                                                                disabled={!inEditMode}
-                                                                showRejections={inEditMode && rejectionPending}
-                                                            />
-                                                        ))
+                                                                {['front', 'back'].map((side) => (
+                                                                    <DocumentUploadSlot
+                                                                        key={`${req.id}-${slot.holder_id || 'shared'}-${idx}-${side}`}
+                                                                        token={token}
+                                                                        requiredDocId={req.id}
+                                                                        holderId={slot.holder_id}
+                                                                        holderLabel={null}
+                                                                        holderName={null}
+                                                                        ccSide={side}
+                                                                        sideLabel={side === 'front' ? 'Frente do CC' : 'Verso do CC'}
+                                                                        singleFile={true}
+                                                                        uploaded={(slot.uploaded || []).filter((u) =>
+                                                                            side === 'front' ? (u.cc_side || 'front') === 'front' : u.cc_side === 'back'
+                                                                        )}
+                                                                        onFile={null}
+                                                                        disabled={!inEditMode}
+                                                                        showRejections={inEditMode && rejectionPending}
+                                                                    />
+                                                                ))}
+                                                            </div>
+                                                        ) : (
+                                                            // Titular único: frente e verso lado a lado,
+                                                            // como sempre — não há segunda coluna a ganhar.
+                                                            ['front', 'back'].map((side) => (
+                                                                <DocumentUploadSlot
+                                                                    key={`${req.id}-${slot.holder_id || 'shared'}-${idx}-${side}`}
+                                                                    token={token}
+                                                                    requiredDocId={req.id}
+                                                                    holderId={slot.holder_id}
+                                                                    holderLabel={slot.holder_label}
+                                                                    holderName={slot.holder_name}
+                                                                    ccSide={side}
+                                                                    sideLabel={side === 'front' ? 'Frente do CC' : 'Verso do CC'}
+                                                                    singleFile={true}
+                                                                    uploaded={(slot.uploaded || []).filter((u) =>
+                                                                        side === 'front' ? (u.cc_side || 'front') === 'front' : u.cc_side === 'back'
+                                                                    )}
+                                                                    onFile={null}
+                                                                    disabled={!inEditMode}
+                                                                    showRejections={inEditMode && rejectionPending}
+                                                                />
+                                                            ))
+                                                        )
                                                     ) : (
                                                         <DocumentUploadSlot
                                                             key={`${req.id}-${slot.holder_id || 'shared'}-${idx}`}

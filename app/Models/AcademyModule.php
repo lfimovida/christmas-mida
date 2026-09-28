@@ -42,6 +42,34 @@ class AcademyModule extends Model
         return $this->hasMany(AcademyModuleVideo::class, 'module_id')->orderBy('ordem');
     }
 
+    public function sections()
+    {
+        return $this->hasMany(AcademyModuleSection::class, 'module_id')->orderBy('ordem');
+    }
+
+    /**
+     * O formando (user) concluiu TODOS os vídeos deste módulo?
+     *
+     * Usado como pré-requisito para desbloquear o teste do módulo (LF-271) —
+     * validado no servidor, não confiável apenas no cliente. Um módulo sem
+     * vídeos não impõe qualquer bloqueio (retorna true).
+     */
+    public function videosCompletedBy(int $userId): bool
+    {
+        $videoIds = $this->videos()->pluck('id');
+
+        if ($videoIds->isEmpty()) {
+            return true;
+        }
+
+        $completedCount = AcademyVideoProgress::where('user_id', $userId)
+            ->whereIn('video_id', $videoIds)
+            ->whereNotNull('completed_at')
+            ->count();
+
+        return $completedCount === $videoIds->count();
+    }
+
     /**
      * Mapeia o cargo pretendido do formando (candidato) para o `tipo` do módulo.
      * Os valores de cargo_pretendido vêm do formulário de candidatos

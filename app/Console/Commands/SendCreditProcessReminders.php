@@ -6,6 +6,8 @@ use App\Models\Proposal;
 use App\Models\ProposalEmailLog;
 use App\Models\ProposalRgpdConsent;
 use App\Services\EmailNotificationService;
+use App\Services\WhatsAppService;
+use App\Support\FinancingType;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
@@ -17,12 +19,14 @@ use Illuminate\Support\Facades\Log;
  *    rgpd:check-expired, which fires from day 8 on.
  *  - Document upload: the client has 30 days after "Documentos requisitados".
  *    Reminders on days 5, 10, 15, 20 and 25, then daily on the last 5 days
- *    (26–30, day 30 being the final alert).
+ *    (26–30, day 30 being the final alert). Expiry itself stays in
+ *    docs:check-expired, which cancels the process from day 31 on.
  *
- * Day counting is calendar-based (send date → today), matching the daily cron.
- * Idempotency: each send is recorded in proposal_email_logs with a dedupe_key;
- * a reminder whose key already exists is skipped, so re-runs on the same day
- * (or the dev day-simulator) never double-send.
+ * Day counting is calendar-based in the CLIENT's timezone (Europe/Lisbon — see
+ * Proposal::docsWindowDay), matching the daily cron. Idempotency: each send is
+ * recorded in proposal_email_logs with a dedupe_key; a reminder whose key
+ * already exists is skipped, so re-runs on the same day (or the dev
+ * day-simulator) never double-send.
  */
 class SendCreditProcessReminders extends Command
 {
@@ -33,20 +37,11 @@ class SendCreditProcessReminders extends Command
     public const RGPD_WINDOW_DAYS = 7;
     public const RGPD_REMINDER_DAYS = [2, 4, 6, 7];
 
-    public const DOCS_WINDOW_DAYS = 30;
+    public const DOCS_WINDOW_DAYS = Proposal::DOCS_WINDOW_DAYS;
     public const DOCS_REMINDER_DAYS = [5, 10, 15, 20, 25, 26, 27, 28, 29, 30];
 
-    /**
-     * Partial submissions outlive the 30-day window: docs:check-expired never
-     * cancels a process the client already sent something to, so the reminders
-     * carry on weekly instead of falling silent. Capped — past three months an
-     * extra email is not what unblocks the process.
-     */
-    public const DOCS_PARTIAL_TAIL_EVERY_DAYS = 7;
-    public const DOCS_PARTIAL_LAST_DAY = 90;
-
     /** Stages where the client can still upload into the docs link. */
-    private const DOCS_PENDING_STAGES = ['Documentos requisitados', 'Documentos em validação'];
+    private const DOCS_PENDING_STAGES = Proposal::DOCS_WINDOW_STAGES;
 
     /** Stages where the process is closed — never remind. */
     private const TERMINAL_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
@@ -75,7 +70,7 @@ class SendCreditProcessReminders extends Command
             // deadline that no longer threatens the process.
             ->whereHas('proposal', fn ($q) => $q->whereIn('stage', Proposal::RGPD_PENDING_STAGES))
             ->when($proposalId, fn ($q) => $q->where('proposal_id', $proposalId))
-            ->with('proposal.creator')
+            ->with(['proposal.creator', 'accountHolder'])
             ->get();
 
         $sent = 0;
@@ -87,6 +82,18 @@ class SendCreditProcessReminders extends Command
                 }
 
                 if (!filter_var($consent->client_email, FILTER_VALIDATE_EMAIL)) {
+                    // LF-1133: the 7-day clock keeps running against a client
+                    // nobody can reach — the process has to show it. One
+                    // pending row per address (attempts++), not one per day.
+                    if ($consent->proposal) {
+                        ProposalEmailLog::recordClientFailure(
+                            $consent->proposal,
+                            'rgpd_consent_reminder',
+                            $consent->client_email,
+                            $consent->client_name,
+                            \App\Models\ProposalEmailLog::invalidAddressReason($consent->client_email)
+                        );
+                    }
                     continue;
                 }
 
@@ -99,6 +106,12 @@ class SendCreditProcessReminders extends Command
                 $proposal->loadProposalDetails();
                 $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
 
+                // A titular added mid-process is exempt from the 7-day
+                // auto-refusal (see rgpd:check-expired), so his reminder must
+                // not threaten a deadline that will never fire — the template
+                // drops the "será descontinuado" copy when this is false.
+                $expires = !$consent->isLateAddition();
+
                 $ok = EmailNotificationService::send(
                     'rgpd_consent_reminder',
                     [
@@ -110,13 +123,41 @@ class SendCreditProcessReminders extends Command
                         'reminder_day'      => $day,
                         'reminder_window'   => 'rgpd',
                         'days_left'         => max(0, self::RGPD_WINDOW_DAYS - $day),
-                        'is_final_day'      => $day >= self::RGPD_WINDOW_DAYS,
+                        'expires'           => $expires,
+                        'is_final_day'      => $expires && $day >= self::RGPD_WINDOW_DAYS,
                         'deadline_date'     => $consent->sent_at->copy()->addDays(self::RGPD_WINDOW_DAYS)->format('d-m-Y'),
                         'consent_id'        => $consent->id,
                         '_dedupe_key'       => $dedupeKey,
+                        // Âmbito do consentimento (LF-225): o lembrete mostra o
+                        // mesmo que o pedido, senão a segunda vez que pedimos a
+                        // assinatura diz menos do que a primeira.
+                        'client_email'      => $consent->client_email,
+                        'client_nif'        => $consent->client_nif,
+                        'client_phone'      => $consent->client_phone,
+                        'scope_documents'   => \App\Support\ConsentDocumentScope::forProposal($proposal),
                     ],
                     $proposal,
                     $consent->client_email
+                );
+
+                // Same nudge on WhatsApp (LF-152). Outside the $ok guard on
+                // purpose: the two channels are independent, and a holder whose
+                // email bounces is exactly the one for whom WhatsApp is worth
+                // having — the same reasoning dispatchForHolder already applies
+                // to the original request.
+                //
+                // No deadline in the message: a template has a FIXED number of
+                // variables and cannot drop one, but `expires` is false for a
+                // titular added mid-process, who has no deadline to be told about.
+                $financingLabel = FinancingType::labelOrGeneric($proposal->proposalDetails?->financing_type);
+                WhatsAppService::sendToHolder(
+                    $consent->accountHolder,
+                    $proposal,
+                    'rgpd_consent_reminder',
+                    [$consent->client_name, WhatsAppService::processLabel($financingLabel, $proposal), $signingUrl],
+                    "Olá {$consent->client_name}, falta assinar o seu consentimento RGPD no processo de "
+                        . WhatsAppService::processLabel($financingLabel, $proposal)
+                        . " no Grupo L&F. Assine aqui: {$signingUrl} Obrigado.",
                 );
 
                 if ($ok) {
@@ -153,8 +194,8 @@ class SendCreditProcessReminders extends Command
         foreach ($proposals as $proposal) {
             try {
                 $isPartial = $proposal->docs_submitted_at !== null;
-                $day = (int) $proposal->docs_request_sent_at->copy()->startOfDay()->diffInDays(today());
-                if (!$this->isDocsReminderDay($day, $isPartial)) {
+                $day = (int) $proposal->docsWindowDay();
+                if (!in_array($day, self::DOCS_REMINDER_DAYS, true)) {
                     continue;
                 }
 
@@ -171,7 +212,20 @@ class SendCreditProcessReminders extends Command
                 $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()
                     ?? $details?->accountHolders()->first();
 
-                if (!$firstHolder || !filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                if (!$firstHolder) {
+                    continue;
+                }
+                if (!filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                    // LF-1133: same as the RGPD loop — the 30-day clock (and
+                    // the day-31 cancellation) runs against a client nobody
+                    // can reach; the process has to show it.
+                    ProposalEmailLog::recordClientFailure(
+                        $proposal,
+                        'funding_documents_reminder',
+                        $firstHolder->email,
+                        $firstHolder->name,
+                        \App\Models\ProposalEmailLog::invalidAddressReason($firstHolder->email)
+                    );
                     continue;
                 }
 
@@ -195,6 +249,8 @@ class SendCreditProcessReminders extends Command
                     $firstHolder->email
                 );
 
+                self::sendDocumentsReminderWhatsApp($proposal, $firstHolder, $details);
+
                 if ($ok) {
                     $sent++;
                     $this->line("Docs reminder (day {$day}) → proposal {$proposal->id}, {$firstHolder->email}");
@@ -208,26 +264,6 @@ class SendCreditProcessReminders extends Command
         }
 
         return $sent;
-    }
-
-    /**
-     * Whether day N of the docs window is a reminder day.
-     *
-     * Nothing submitted → the original schedule, which stops at day 30 because
-     * docs:check-expired cancels the process at day 31. With a partial
-     * submission there is no expiry, so the schedule keeps going weekly rather
-     * than leaving the client in silence with documents still owed.
-     */
-    private function isDocsReminderDay(int $day, bool $isPartial): bool
-    {
-        if (in_array($day, self::DOCS_REMINDER_DAYS, true)) {
-            return true;
-        }
-
-        return $isPartial
-            && $day > self::DOCS_WINDOW_DAYS
-            && $day <= self::DOCS_PARTIAL_LAST_DAY
-            && ($day - self::DOCS_WINDOW_DAYS) % self::DOCS_PARTIAL_TAIL_EVERY_DAYS === 0;
     }
 
     /**
@@ -256,10 +292,11 @@ class SendCreditProcessReminders extends Command
      * staff-triggered reminder on the proposal detail page so both channels
      * always send exactly the same email.
      *
-     * With a partial submission the deadline copy must not fire: the process is
-     * no longer subject to automatic cancellation, so promising the client it
-     * expires tomorrow would be false. days_left is nulled and is_final_day
-     * forced off; the template picks the "partial" variant from is_partial.
+     * The deadline copy fires whenever the process really is on the cancelling
+     * track — which, since LF-100081, includes partial submissions: they lost
+     * their exemption, so telling a client who sent four documents out of twelve
+     * that there is no deadline would now be the lie. is_partial only changes
+     * WHAT is asked for (the rest of the set, not a first submission).
      *
      * A returned process is a third case. Its slots all still hold a file — a
      * rejected upload is a filled slot — so the missing list comes back empty
@@ -269,6 +306,32 @@ class SendCreditProcessReminders extends Command
      * is_returned + rejection_lines carry the corrections the devolution email
      * already asked for, so every reminder in that window repeats them.
      */
+    /**
+     * The funding_documents_reminder WhatsApp message, shared by this command
+     * and the staff-triggered reminder on the proposal detail page — the same
+     * reason documentsReminderPayload() is shared: the two entry points must
+     * never end up telling the client different things.
+     *
+     * No deadline and no missing-document list in the message. A template has a
+     * FIXED number of variables and cannot drop one, and the deadline does not
+     * always apply (docsWindowExpires()); the list is what the link is for.
+     */
+    public static function sendDocumentsReminderWhatsApp(Proposal $proposal, $firstHolder, $details): void
+    {
+        $financingLabel = FinancingType::labelOrGeneric($details?->financing_type);
+        $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+
+        WhatsAppService::sendToHolder(
+            $firstHolder,
+            $proposal,
+            'funding_documents_reminder',
+            [$firstHolder?->name, WhatsAppService::processLabel($financingLabel, $proposal), $uploadUrl],
+            "Olá {$firstHolder?->name}, continuam em falta documentos no seu processo de "
+                . WhatsAppService::processLabel($financingLabel, $proposal)
+                . " no Grupo L&F. Pode enviá-los aqui: {$uploadUrl} Obrigado.",
+        );
+    }
+
     public static function documentsReminderPayload(
         Proposal $proposal,
         $firstHolder,
@@ -280,19 +343,18 @@ class SendCreditProcessReminders extends Command
         $summary = $proposal->fundingDocumentSlotSummary(true);
 
         // The deadline copy is only true when the process actually matches
-        // docs:check-expired's own filter. Anything else — a partial
-        // submission, or a stage moved by hand — must not be told it expires
-        // tomorrow. Note this is NOT simply !$isPartial: a devolution nulls
-        // docs_submitted_at and restarts the window, so a returned process is
-        // back on the expiring track and the warning is honest again.
-        $canExpire = $proposal->stage === 'Documentos requisitados'
-            && $proposal->docs_submitted_at === null;
+        // docs:check-expired's own filter — the SAME predicate, so the two can
+        // never drift into promising one thing and doing another. A complete
+        // set awaiting validation, or a stage moved past documentation by hand,
+        // is not on the cancelling track and must not be told it expires.
+        //
+        // $summary is handed over because the predicate would otherwise walk the
+        // slots a second time — three more queries per reminder email.
+        $canExpire = $proposal->docsWindowExpires($summary);
 
-        // The documentation was sent back and has not come in again. reject()
-        // nulls docs_submitted_at, so this is exactly the window between the
-        // devolution and the next submission — the same one $canExpire covers.
-        $isReturned = $proposal->docs_last_rejection_at !== null
-            && $proposal->docs_submitted_at === null;
+        // The documentation was sent back and has not come in again — exactly
+        // the window between the devolution and the next submission.
+        $isReturned = $proposal->docsReturnedToClient();
 
         return [
             'client_name'         => $firstHolder->name,
@@ -313,7 +375,7 @@ class SendCreditProcessReminders extends Command
                 ? self::rejectionNoteLines($proposal->docs_last_rejection_note)
                 : [],
             'deadline_date'       => $canExpire
-                ? $proposal->docs_request_sent_at?->copy()->addDays(self::DOCS_WINDOW_DAYS)->format('d-m-Y')
+                ? $proposal->docsWindowDeadline()?->format('d-m-Y')
                 : null,
             'documents_filled'    => $summary['filled'],
             'documents_total'     => $summary['total'],

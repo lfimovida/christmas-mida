@@ -1,11 +1,18 @@
 import ComissoesLayout from "@/Layouts/ComissoesLayout";
 import ComissaoMonth from "@/Components/Comissoes/ComissaoMonth";
+import { Link } from "@inertiajs/react";
 
-export default function ComissoesConsultor({ auth, role, reference, resultados, commissionPolicies, pendingReceipt, pendingPayment, paid, monthlySummaries, debtBalance = 0, retentionFundTotal = 0 }) {
+export default function ComissoesConsultor({ auth, role, reference, resultados, commissionPolicies, pendingReceipt, pendingPayment, paid, monthlySummaries, period = null, debtBalance = 0, retentionFundTotal = 0 }) {
     const isMockMode = auth?.user?.roles?.includes('Trainee') || false;
     
     return (
         <ComissoesLayout auth={auth} news={true}>
+            {period && (
+                <div className="mb-4 flex flex-wrap items-center gap-3" role="status">
+                    <span>Filtro dos recibos: {String(period.month).padStart(2, '0')}/{period.year} (os restantes separadores mantêm os filtros habituais)</span>
+                    <Link href={route('comissoes')} className="underline">Ver todos os meses</Link>
+                </div>
+            )}
             {/* Mock Mode Banner */}
             {isMockMode && (
                 <div className="mb-6 bg-orange-100 border-2 border-orange-400 rounded-lg p-4">

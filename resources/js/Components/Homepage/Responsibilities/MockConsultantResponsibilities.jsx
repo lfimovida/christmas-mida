@@ -39,7 +39,7 @@ export default function MockConsultantResponsibilities() {
                         <DashboardCard invertColors />
                     </div>
                 )}
-                <SimulateCard invertColors forceInternal />
+                <SimulateCard invertColors />
                 <div onClick={() => handleCardClick('simulations.index')}>
                     <SimulationsCard invertColors />
                 </div>

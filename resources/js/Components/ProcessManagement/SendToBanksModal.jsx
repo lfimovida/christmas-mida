@@ -10,10 +10,11 @@
 // banco, e o que escreve aqui é gravado no cadastro global (bank_contacts) pelo
 // próprio envio/agendamento, que é de onde as outras duas secções se
 // pré-preenchem.
-import React, { useMemo, useState } from 'react';
-import { router } from '@inertiajs/react';
-import { FaSpinner, FaRegCalendarAlt, FaRegClock } from 'react-icons/fa';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { router, usePage } from '@inertiajs/react';
+import { FaSpinner, FaRegCalendarAlt, FaRegClock, FaExclamationTriangle } from 'react-icons/fa';
 import { handleToast } from '@/Components/toast';
+import { SINGLE_ICON_DATETIME_INPUT } from '@/Components/ProcessManagement/dateTimeInput';
 
 // Nomes curtos para exibição (o valor real enviado é o bank_name do contacto).
 const SHORT = {
@@ -27,6 +28,7 @@ const SHORT = {
     // the design writes them.
     'BANKINTER': 'Bankinter',
     'SANTANDER': 'Santander',
+    'NOVOBANCO': 'Novobanco',
 };
 
 export default function SendToBanksModal({
@@ -36,6 +38,11 @@ export default function SendToBanksModal({
     bankContacts = [],
     selectedDocumentIds = [],
     draft = null,
+    // Banks this process already emailed, and when. The modal is reopened for
+    // every top-up send (LF-353) — four papers to the BPI today, two to the CGD
+    // tomorrow — so it has to say who already heard from us, or the GC has no
+    // way of telling a first contact from a repeat.
+    previousSends = {},
 }) {
     const initialBanks = useMemo(() => {
         const draftByName = {};
@@ -63,6 +70,36 @@ export default function SendToBanksModal({
     // set on a failed validation, self-clearing as the fields are filled.
     // Declared BEFORE the early return below: hooks must run on every render.
     const [showEmailErrors, setShowEmailErrors] = useState(false);
+
+    // A send where some banks succeeded and one failed comes back as a validation
+    // error, so the modal stays open — correct, the draft is preserved. But the
+    // toast used to read "não foi possível concluir", which is how a GC ends up
+    // pressing Enviar again and sending twice to the banks that had already
+    // received the documentation.
+    //
+    // The server flashes which banks made it. Read it from the page props rather
+    // than from the request callback: Inertia's onError is handed the errors bag
+    // and nothing else, so there is no page to read there.
+    const partial = usePage().props?.flash?.bankSendPartial;
+    const handledPartialRef = useRef(null);
+    useEffect(() => {
+        if (!partial?.sent?.length) {
+            return;
+        }
+        const signature = JSON.stringify(partial);
+        if (handledPartialRef.current === signature) {
+            return;
+        }
+        handledPartialRef.current = signature;
+
+        const done = new Set(partial.sent);
+        setBanks((prev) => prev.map((b) => (done.has(b.bank_name) ? { ...b, include: false } : b)));
+        handleToast({
+            message: `Enviado a ${partial.sent.length} banco(s), falhou ${partial.failed?.length ?? 0}.`,
+            description: `Já receberam: ${partial.sent.join(', ')}. Reenvia só a ${(partial.failed || []).join(', ')}.`,
+            type: 'error',
+        });
+    }, [partial]);
 
     if (!open) return null;
 
@@ -124,7 +161,11 @@ export default function SendToBanksModal({
         router.post(route(routeName, { id: proposalId }), { ...commonPayload(), ...extra }, {
             preserveScroll: true,
             onSuccess: () => { handleToast({ message: successMsg, type: 'success' }); onClose?.(); },
-            onError: (e) => handleToast({ message: 'Não foi possível concluir', description: Object.values(e)[0], type: 'error' }),
+            onError: (e) => handleToast({
+                message: 'Não foi possível concluir',
+                description: Object.values(e)[0],
+                type: 'error',
+            }),
             onFinish: () => setBusy(false),
         });
     };
@@ -165,7 +206,12 @@ export default function SendToBanksModal({
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
             <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl max-h-[92vh] overflow-y-auto p-6 sm:p-8" onClick={(e) => e.stopPropagation()}>
-                <h3 className="text-primary font-extrabold text-xl mb-4">Escreve aqui uma nota para o banco</h3>
+                <h3 className="text-primary font-extrabold text-xl mb-1">Escreve aqui uma nota para o banco</h3>
+                <p className="text-sm text-gray-500 mb-4">
+                    Vão os <strong>{selectedDocumentIds.length}</strong> documento{selectedDocumentIds.length === 1 ? '' : 's'} que
+                    selecionaste, só para os bancos que marcares. Podes voltar aqui sempre que chegar documentação nova,
+                    até teres as simulações todas.
+                </p>
 
                 {/* Abas */}
                 <div className="flex gap-2 mb-4">
@@ -185,31 +231,53 @@ export default function SendToBanksModal({
                 {/* Data + hora (só no agendamento) */}
                 {tab === 'agendar' && (
                     <div className="flex flex-wrap gap-3 mb-4">
-                        <label className="inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700">
+                        <label className="relative inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700 cursor-pointer">
                             <FaRegCalendarAlt className="text-accent" />
-                            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="bg-transparent border-0 p-0 text-sm focus:ring-0 focus:outline-none" />
+                            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={SINGLE_ICON_DATETIME_INPUT} />
                         </label>
-                        <label className="inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700">
+                        <label className="relative inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700 cursor-pointer">
                             <FaRegClock className="text-accent" />
-                            <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="bg-transparent border-0 p-0 text-sm focus:ring-0 focus:outline-none" />
+                            <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className={SINGLE_ICON_DATETIME_INPUT} />
                         </label>
                     </div>
                 )}
 
                 {/* Grelha de bancos — mesma estrutura da box "Comunicação com os
                     Bancos": uma linha por banco, com gestor, email e contacto. */}
-                <p className="text-sm text-gray-600 mb-3">Escolhe os Bancos que receberão os documentos:</p>
+                <p className="text-sm text-gray-600 mb-1">Escolhe os Bancos que receberão os documentos:</p>
+                {/* Estes três campos parecem ser deste processo e não são: o envio
+                    grava-os em `bank_contacts`, que tem uma linha por BANCO e
+                    nenhuma por processo. Corrigir aqui um email muda-o para toda
+                    a equipa, em todos os processos — e sem isto escrito, parece
+                    uma correção local e inofensiva. */}
+                <p className="text-xs text-gray-500 mb-3 flex items-start gap-1.5">
+                    <FaExclamationTriangle className="shrink-0 text-accent mt-0.5" />
+                    <span>
+                        O gestor, email e contacto são do <strong>cadastro partilhado por todos os processos</strong> —
+                        o que alterares aqui passa a valer para toda a equipa. Podes geri-los em{' '}
+                        <a href={route('bancos-mutuantes.index')} className="underline font-semibold" target="_blank" rel="noreferrer">
+                            Bancos Mutuantes
+                        </a>.
+                    </span>
+                </p>
                 <div className="space-y-2 mb-6">
                     {banks.map((b, idx) => (
                         <div key={b.bank_name} className="flex flex-col sm:flex-row sm:items-center gap-2">
-                            <label className="flex items-center gap-2 sm:w-28 shrink-0 cursor-pointer">
+                            <label className="flex items-center gap-2 sm:w-36 shrink-0 cursor-pointer">
                                 <input
                                     type="checkbox"
                                     checked={b.include}
                                     onChange={(e) => setBank(idx, { include: e.target.checked })}
                                     className="w-5 h-5 rounded accent-[#EAB849] cursor-pointer shrink-0"
                                 />
-                                <span className="font-bold text-sm text-gray-800">{b.label}</span>
+                                <span className="min-w-0">
+                                    <span className="block font-bold text-sm text-gray-800 truncate">{b.label}</span>
+                                    {previousSends[b.bank_name] && (
+                                        <span className="block text-[11px] text-gray-400 truncate" title={`Último envio: ${previousSends[b.bank_name]}`}>
+                                            enviado {previousSends[b.bank_name]}
+                                        </span>
+                                    )}
+                                </span>
                             </label>
                             <input
                                 type="text"

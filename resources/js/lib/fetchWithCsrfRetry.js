@@ -1,12 +1,15 @@
 /**
  * Fetch wrapper with automatic CSRF token refresh on 419 errors
- * 
+ *
  * This function wraps the native fetch() API and automatically:
- * - Includes CSRF token in headers
+ * - Includes the CSRF token in headers (from the `XSRF-TOKEN` COOKIE — never
+ *   from the `<meta name="csrf-token">` tag, which freezes at page load and
+ *   goes stale the moment Laravel rotates the session token; see LF-1149 and
+ *   `lib/csrfToken.js`)
  * - Detects 419 (Page Expired) errors
- * - Refreshes the CSRF token and retries the request once
+ * - Refreshes the CSRF cookie and retries the request once
  * - Falls back to page reload if token refresh fails
- * 
+ *
  * @param {string|Request} url - The URL or Request object to fetch
  * @param {RequestInit} options - Fetch options (same as native fetch)
  * @param {Object} retryOptions - Optional retry configuration
@@ -14,53 +17,51 @@
  * @param {Function} retryOptions.onRetryFailed - Callback called when retry fails (for toast notifications)
  * @returns {Promise<Response>} The fetch response
  */
-import { getCsrfToken, refreshCsrfToken } from './csrfToken';
+import { csrfHeaders, refreshCsrfToken } from './csrfToken';
 
 export async function fetchWithCsrfRetry(url, options = {}, retryOptions = {}) {
     const { onRetry, onRetryFailed } = retryOptions;
-    
-    // Get current CSRF token
-    let csrfToken = getCsrfToken();
-    
+
     // Ensure headers object exists
     const headers = new Headers(options.headers || {});
-    
-    // Add CSRF token to headers if not already present
-    if (csrfToken && !headers.has('X-CSRF-TOKEN')) {
-        headers.set('X-CSRF-TOKEN', csrfToken);
+
+    // Add the CSRF token to the headers if not already present
+    const initial = csrfHeaders();
+    if (initial['X-XSRF-TOKEN'] && !headers.has('X-XSRF-TOKEN')) {
+        headers.set('X-XSRF-TOKEN', initial['X-XSRF-TOKEN']);
     }
-    
+
     // Create options with updated headers
     const fetchOptions = {
         ...options,
         headers: headers,
         credentials: options.credentials || 'include', // Ensure cookies are sent
     };
-    
+
     // Make the initial request
     let response = await fetch(url, fetchOptions);
-    
+
     // Check for 419 CSRF token expired error
     if (response.status === 419) {
-        console.log('CSRF token expired, attempting to refresh...');
-        
+        console.warn('CSRF token expired, attempting to refresh...');
+
         // Notify about retry if callback provided
         if (onRetry) {
             onRetry();
         }
-        
-        // Try to refresh the CSRF token
+
+        // Try to refresh the CSRF cookie
         const newToken = await refreshCsrfToken();
-        
+
         if (newToken) {
             // Update headers with new token
-            headers.set('X-CSRF-TOKEN', newToken);
+            headers.set('X-XSRF-TOKEN', newToken);
             fetchOptions.headers = headers;
-            
+
             // Retry the request with the new token
-            console.log('CSRF token refreshed, retrying request...');
+            console.warn('CSRF token refreshed, retrying request...');
             response = await fetch(url, fetchOptions);
-            
+
             // If still 419 after refresh, something is wrong
             if (response.status === 419) {
                 console.error('CSRF token refresh failed, still getting 419 error');
@@ -86,6 +87,6 @@ export async function fetchWithCsrfRetry(url, options = {}, retryOptions = {}) {
             }
         }
     }
-    
+
     return response;
 }

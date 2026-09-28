@@ -74,6 +74,75 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-1131 — aviso de que entrou uma lead pelo simulador de
+                // crédito público (no Centro de Leads, LF-1137). Destinatários
+                // por defeito: CEO + CreditManager, que já recebe o
+                // new_funding_proposal das leads de crédito vindas do site.
+                'key' => 'new_credit_simulation_lead',
+                'name' => 'Nova Lead do Simulador de Crédito',
+                'description' => 'Quando alguém faz uma simulação no simulador de crédito público e deixa contacto.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['CEO', 'CreditManager'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
+                // LF-100171 — a pessoa pediu, no passo opcional de contacto do
+                // simulador público, para receber a sua simulação por email.
+                // Vai para o endereço do formulário (form_email).
+                'key' => 'credit_simulation_sent',
+                'name' => 'Simulação de Crédito Enviada ao Cliente',
+                'description' => 'Quando alguém pede, no simulador de crédito público, para receber a sua simulação por email.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                // LF-100248 — the public financing form creates a lead, not a
+                // process; this is its internal alert to management.
+                'key' => 'new_financing_request_lead',
+                'name' => 'Novo Pedido de Financiamento (site)',
+                'description' => 'Quando alguém envia o formulário de financiamento do site. Entra como lead no Centro de Leads.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['CEO', 'AdministrativeCoordinator', 'CreditManager', 'FinancialDirector'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
+                // LF-1131 / LF-1137 — uma lead do simulador de crédito foi
+                // atribuída a alguém no Centro de Leads. O destinatário muda a
+                // cada atribuição, por isso é user_related sobre
+                // assigned_consultant_id (a coluna da Lead) e não uma lista de papéis.
+                'key' => 'credit_simulation_lead_assigned',
+                'name' => 'Lead do Simulador Atribuída',
+                'description' => 'Quando uma lead do simulador de crédito é atribuída a um utilizador no Centro de Leads, avisa quem a recebeu.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'assigned_consultant_id',
+                ],
+            ],
+            [
                 'key' => 'proposal_status_changed',
                 'name' => 'Estado da Proposta Alterado',
                 'description' => 'Quando o estado de uma proposta é alterado',
@@ -300,6 +369,57 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-100094: o relatório que a Gestora de Crédito envia ao cliente
+                // (mapa de simulações + FINEs) passa por este portão. Semeado aqui
+                // — e não só na migração 2026_08_14_130000 — para o interruptor se
+                // auto-curar se a linha se perder (o entrypoint re-semeia a cada
+                // boot). O envio inteiro (cliente + cópias internas) é bloqueado se
+                // este tipo estiver desligado.
+                'key' => 'client_report_sent',
+                'name' => 'Relatório enviado ao cliente',
+                'description' => 'Relatório do processo de crédito enviado ao cliente (com o mapa de simulações e as FINEs em anexo). Esta configuração define quem recebe CÓPIA além do cliente (ex.: CEO e responsável hierárquico) e desligá-la impede o envio ao cliente.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'mixed',
+                    'recipient_roles' => ['CEO'],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
+            [
+                // Recipients are the banks the Gestora de Crédito picks on each
+                // process, so there is no recipient rule to configure here —
+                // what this entry gives the admin page is the on/off switch.
+                'key' => 'documents_sent_to_bank',
+                'name' => 'Documentação enviada ao Banco',
+                'description' => 'Email da Gestora de Crédito para o banco com a documentação do processo em anexo e o pedido explícito de envio das simulações. Os destinatários são os bancos escolhidos em cada processo; esta definição é o interruptor geral do envio.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => null,
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'bank_daily_reminder',
+                'name' => 'Lembrete diário ao Banco',
+                'description' => 'Lembrete automático diário aos bancos que ainda não responderam, a partir do dia seguinte ao primeiro envio da documentação. Além deste interruptor geral, a automação tem de ser ligada pela Gestora de Crédito processo a processo — por omissão está desligada.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => null,
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
                 'key' => 'funding_documents_rejected',
                 'name' => 'Documentação Rejeitada (Notificação ao Cliente)',
                 'description' => 'Email ao cliente quando a equipa de crédito rejeita a documentação submetida. Inclui a nota explicativa para o cliente saber o que corrigir.',
@@ -414,6 +534,20 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                'key' => 'funding_approved_client',
+                'name' => 'Crédito Aprovado (Cliente)',
+                'description' => 'Email ao cliente a avisar que o banco aprovou o crédito e que se segue a escritura.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
                 'key' => 'funding_deeded_client',
                 'name' => 'Financiamento Escriturado (Cliente)',
                 'description' => 'Email ao cliente a confirmar que o seu financiamento foi escriturado com sucesso.',
@@ -425,6 +559,24 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => null,
                     'recipient_emails' => [],
                     'user_related_field' => 'form_email',
+                ],
+            ],
+            // LF-152 — recipients are resolved in code (the assigned GC AND the
+            // responsible consultant, two fields), so this row exists for the
+            // on/off switch in Definições de Email. Empty roles on purpose:
+            // filled roles would send a second, duplicate copy.
+            [
+                'key' => 'whatsapp_client_replied',
+                'name' => 'Cliente respondeu por WhatsApp',
+                'description' => 'Quando um cliente envia uma mensagem de WhatsApp num processo de crédito. Avisa quem trata do processo, com a hora até à qual é possível responder — a Meta só permite resposta em texto livre durante 24 horas.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
                 ],
             ],
             [
@@ -549,6 +701,20 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                'key' => 'policy_created_client',
+                'name' => 'Seguro Ativo — Pedido de Feedback (Cliente)',
+                'description' => 'Email ao tomador do seguro quando a apólice é emitida, a pedir avaliação no Google.',
+                'category' => 'policies',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
                 'key' => 'policy_status_changed',
                 'name' => 'Estado da Apólice Alterado',
                 'description' => 'Quando o estado de uma apólice é alterado (cancelamento/reativação)',
@@ -611,7 +777,7 @@ class EmailNotificationTypesSeeder extends Seeder
             [
                 'key' => 'policy_payment_at_risk',
                 'name' => 'Apólice em Risco de Cancelamento',
-                'description' => 'Dispara quando uma apólice passa a ter pagamentos pendentes/em cobrança (risco de cancelamento) após uma Sincronização RVS. Notifica o consultor responsável.',
+                'description' => 'Depois de cada Sincronização RVS, avisa o consultor responsável das apólices que entraram em atraso de pagamento, em processo de anulação ou com recibos anulados — um email por consultor, com a lista. Desligado, o aviso fica só no sininho.',
                 'category' => 'reminders',
                 'is_active' => true,
                 'default_setting' => [
@@ -698,6 +864,20 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => null,
                     'recipient_emails' => [],
                     'user_related_field' => 'form_email', // Sends to the email from the form
+                ],
+            ],
+            [
+                'key' => 'marketing_consent_confirmation',
+                'name' => 'Confirmação de Subscrição de Marketing (Double Opt-in)',
+                'description' => 'Email de confirmação enviado ao endereço que subscreveu comunicações de marketing. A subscrição só fica ativa depois de confirmada a partir deste email.',
+                'category' => 'system',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related', // Sends to the subscriber's own address
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email', // Dynamic email passed by MarketingConsent
                 ],
             ],
 
@@ -801,6 +981,167 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'sent_by', // The director who sent the form
                 ],
             ],
+            // LF-306 — notify the DA (Diretor de Academia) when a trainee submits the test.
+            [
+                'key' => 'test_submitted',
+                'name' => 'Formando Submeteu o Teste (Notificação ao DA)',
+                'description' => 'Dispara quando um formando submete o teste de avaliação. Notifica o Diretor de Academia (DA).',
+                'category' => 'academy',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['AcademyDirector'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            // LF-258 — issue the day's document to the trainee once the test is completed.
+            [
+                'key' => 'academy_day_document_issued',
+                'name' => 'Documento da Formação Emitido ao Formando',
+                'description' => 'Dispara quando um formando conclui o teste do dia; envia-lhe o documento referente à formação desse dia.',
+                'category' => 'academy',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email', // dynamic email (trainee)
+                ],
+            ],
+            // LF-261 — trainee moved to the next training after a justified absence.
+            [
+                'key' => 'academy_absence_advanced',
+                'name' => 'Formando Movido para a Próxima Formação',
+                'description' => 'Dispara quando um formando com falta justificada é automaticamente movido para a próxima formação. Notifica o formando.',
+                'category' => 'academy',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email', // dynamic email (trainee)
+                ],
+            ],
+
+            // Processos de Imobiliário (LF-1166). A mesma lista vive na migração
+            // 2026_09_09_120100 para as bases que só migram; aqui é para
+            // instalações novas e testes. Muda numa, muda na outra.
+            [
+                'key' => 'real_estate_rgpd_consent_request',
+                'name' => 'Imobiliário — Pedido de Consentimento RGPD ao Proprietário',
+                'description' => 'Email ao proprietário do imóvel com o link público para assinar o consentimento RGPD do processo de imobiliário.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'real_estate_listing_contract_request',
+                'name' => 'Imobiliário — Pedido do Contrato de Angariação ao Proprietário',
+                'description' => 'Email ao proprietário do imóvel com o link público para rever as condições e enviar o contrato de angariação assinado.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'real_estate_property_documents_request',
+                'name' => 'Imobiliário — Pedido de Documentos do Imóvel ao Proprietário',
+                'description' => 'Email ao proprietário do imóvel com a lista de documentos pedidos e o link público para os enviar.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'real_estate_property_document_rejected',
+                'name' => 'Imobiliário — Documento do Imóvel Rejeitado',
+                'description' => 'Email ao proprietário quando o consultor rejeita um documento do imóvel, com o motivo e o link para enviar outro.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'real_estate_rgpd_consent_confirmed',
+                'name' => 'Imobiliário — Confirmação de Consentimento RGPD ao Proprietário',
+                'description' => 'Recibo enviado ao proprietário depois de assinar o consentimento RGPD (prova, Art. 7.º).',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'real_estate_property_documents_submitted',
+                'name' => 'Imobiliário — Proprietário Submeteu Documentos (Notificação ao Consultor)',
+                'description' => 'Avisa o consultor responsável quando o proprietário submete documentos do imóvel para validação.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'assigned_user_id',
+                ],
+            ],
+            [
+                'key' => 'real_estate_rgpd_signed',
+                'name' => 'Imobiliário — RGPD Assinado (Notificação ao Consultor)',
+                'description' => 'Avisa o consultor responsável pelo processo de imobiliário quando o proprietário assina (ou recusa) o RGPD.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'assigned_user_id',
+                ],
+            ],
+            [
+                'key' => 'real_estate_owner_reminder',
+                'name' => 'Imobiliário — Lembrete Diário ao Proprietário',
+                'description' => 'Lembrete automático diário ao proprietário enquanto a pendência do processo estiver do seu lado (RGPD, contrato de angariação, documentos, propostas). Também usado pelo disparo manual «Dispara o email agora».',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
         ];
 
         // Internal process notifications (seguros + financiamentos) that should
@@ -814,6 +1155,7 @@ class EmailNotificationTypesSeeder extends Seeder
             'funding_created',
             'funding_documents_submitted',
             'funding_bank_selected',
+            'client_report_sent',
             'funding_documents_rejected_consultant',
             'rgpd_consent_expired',
             'process_note_added',

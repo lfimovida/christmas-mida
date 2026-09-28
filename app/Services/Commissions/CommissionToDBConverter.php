@@ -115,6 +115,11 @@ class CommissionToDBConverter
                 );
                 $commissionSummary->retention_fund = round($newRetention, 2);
                 $commissionSummary->net_amount = round(max(0, $newGross - $newRetention), 2);
+                // net_amount was just rebuilt from gross, i.e. BEFORE any debt
+                // amortization. Clear the generator's deduction so the block
+                // below doesn't add it back on top of a net that no longer
+                // contains it.
+                $commissionSummary->cancellation_debt_deducted = 0;
                 Log::info("Applied exclusion adjustments for user {$userId}: -{$excludedActive}€ active, +{$excludedCancelled}€ cancelled → gross {$newGross}, retention {$newRetention}, net {$commissionSummary->net_amount}");
             }
 
@@ -124,8 +129,13 @@ class CommissionToDBConverter
             // the read was against a stale balance. After we've deleted the old ledger
             // entries above, the balance reflects the true debt (imported opening minus any
             // non-regenerated recoveries/deductions), so we can compute the correct amortization.
-            if ($commissionSummary->net_amount > 0) {
-                $preDebtNet = $commissionSummary->net_amount + ($commissionSummary->cancellation_debt_deducted ?? 0);
+            // Note the guard is on the PRE-debt net, not on net_amount: when the
+            // generator's stale read consumed the whole month (net driven to
+            // exactly 0), `net_amount > 0` was false and the recompute was
+            // skipped, so a debt that had since been cleared kept eating the
+            // agent's payout on every regeneration.
+            $preDebtNet = round($commissionSummary->net_amount + ($commissionSummary->cancellation_debt_deducted ?? 0), 2);
+            if ($preDebtNet > 0) {
                 $latestEntry = CancellationDebtBalance::where('user_id', $userId)
                     ->lockForUpdate()
                     ->orderByDesc('id')

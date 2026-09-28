@@ -128,7 +128,8 @@ export default function WelcomePage() {
                         href="https://wa.me/351912653866"
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="fixed bottom-20 right-6 z-50 bg-[#25D366] hover:bg-[#20BA5A] text-white rounded-full p-4 shadow-lg hover:shadow-xl transition-all duration-300 flex items-center justify-center group"
+                        className="fixed lf-lift-above-cookies right-6 z-50 bg-[#25D366] hover:bg-[#20BA5A] text-white rounded-full p-4 shadow-lg hover:shadow-xl transition-all duration-300 flex items-center justify-center group"
+                        style={{ "--lf-lift-base": "5rem" }}
                         aria-label="Contact us on WhatsApp"
                     >
                         <FaWhatsapp className="w-6 h-6 sm:w-7 sm:h-7" />
@@ -570,7 +571,7 @@ export default function WelcomePage() {
                                         className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></GiHealthNormal>
                                     <div className="mt-6 sm:mt-8 md:mt-10">
-                                        <Link href={route("simulate.health.rvs.public")}>
+                                        <Link href={route("simulate.health.public")}>
                                             <PrimaryButton>
                                             Simular
                                             </PrimaryButton>
@@ -701,7 +702,7 @@ export default function WelcomePage() {
                                         className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></FaPills>
                                     <div className="mt-6 sm:mt-8 md:mt-10">
-                                        <Link href={route("simulate.health.rvs.public")} className="inline-flex items-center rounded-full text-primary font-bold bg-white px-6 sm:px-[30px] py-2 sm:py-[10px] text-sm sm:text-base uppercase hover:px-8 sm:hover:px-[40px] transition-all duration-500 ease-in-out">
+                                        <Link href={route("simulate.health.public")} className="inline-flex items-center rounded-full text-primary font-bold bg-white px-6 sm:px-[30px] py-2 sm:py-[10px] text-sm sm:text-base uppercase hover:px-8 sm:hover:px-[40px] transition-all duration-500 ease-in-out">
                                             Simular
                                         </Link>
                                     </div>
