@@ -8,11 +8,15 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /**
  * CPCV — Contrato-Promessa de Compra e Venda (LF-100244, ecrã 54 do XD).
  *
- * **Não há template.** A Margarida foi explícita (09/09, Q6): cada CPCV é
- * diferente, a Mida *ajuda a redigir*, mas as cláusulas são escritas pelo
- * consultor. Por isso esta classe não tem nem uma linha de texto jurídico:
- * tem uma lista ordenada de cláusulas que nasce vazia. O apoio jurídico ao
- * conteúdo é do Francisco e não está nesta fatia.
+ * **Generated from the process data, plus manual clauses** (meeting of
+ * 24/09, which superseded Margarida's 09/09 «no template»). The part the
+ * system knows — the parties, the property and the price — comes from
+ * `generatedSections()`, derived live and never stored, so it cannot go stale.
+ * What the system does not know (the deposit, the deed deadline, identity
+ * documents) is left as `[a preencher]` for the consultant to settle in the
+ * clauses. The clauses themselves are still written by the consultant, with
+ * the Mida's help. No legal clause text is invented here: the draft must be
+ * validated by Francisco before anyone signs it.
  *
  * ## Snapshot e comparação
  *
@@ -48,6 +52,76 @@ class RealEstateCpcv extends Model
         'owner_name' => 'Proprietário',
         'property_label' => 'Imóvel',
     ];
+
+    /** What the system cannot know; printed as-is for the consultant to fill in. */
+    public const MISSING = '[a preencher]';
+
+    public const MISSING_IN_CLAUSES = '[a definir nas cláusulas]';
+
+    /**
+     * The part of the CPCV generated from the process data.
+     *
+     * Derived on every call from the process and the deal offer — the same
+     * `dealOffer()` the card and the credit analysis use — so the printed
+     * contract always names the deal the screen names.
+     *
+     * @return array<int, array{key: string, title: string, lines: array<int, array{label: string, value: string, missing: bool}>}>
+     */
+    public static function generatedSections(RealEstateProcess $process, ?RealEstateOffer $offer): array
+    {
+        $house = $process->resolvedHouse();
+        $line = function (string $label, $value, string $missing = self::MISSING): array {
+            $value = is_string($value) ? trim($value) : $value;
+            $absent = $value === null || $value === '';
+
+            return ['label' => $label, 'value' => $absent ? $missing : (string) $value, 'missing' => $absent];
+        };
+
+        $area = $house && (float) $house->area > 0
+            ? rtrim(rtrim(number_format((float) $house->area, 2, ',', ' '), '0'), ',') . ' m²'
+            : null;
+
+        return [
+            [
+                'key' => 'seller',
+                'title' => 'Primeiro outorgante — promitente-vendedor',
+                'lines' => [
+                    $line('Nome', $process->owner_name),
+                    $line('NIF', $process->owner_nif),
+                    $line('Morada e documento de identificação', null),
+                ],
+            ],
+            [
+                'key' => 'buyer',
+                'title' => 'Segundo outorgante — promitente-comprador',
+                'lines' => [
+                    $line('Nome', $offer?->buyer_name),
+                    $line('NIF', $offer?->buyer_nif),
+                    $line('Morada e documento de identificação', null),
+                ],
+            ],
+            [
+                'key' => 'property',
+                'title' => 'Imóvel prometido vender',
+                'lines' => [
+                    $line('Morada', $house?->location),
+                    $line('Zona e localidade', trim(implode(', ', array_filter([$house?->district, $house?->city])))),
+                    $line('Tipologia', $house?->property_type),
+                    $line('Área', $area),
+                    $line('Descrição predial e inscrição matricial', null),
+                ],
+            ],
+            [
+                'key' => 'price',
+                'title' => 'Preço',
+                'lines' => [
+                    $line('Preço acordado', $offer ? number_format((float) $offer->amount, 2, ',', ' ') . ' €' : null),
+                    $line('Sinal e forma de pagamento', null, self::MISSING_IN_CLAUSES),
+                    $line('Prazo para a escritura', null, self::MISSING_IN_CLAUSES),
+                ],
+            ],
+        ];
+    }
 
     public function process(): BelongsTo
     {

@@ -314,6 +314,20 @@ class RealEstateOfferTest extends TestCase
         $this->assertStringContainsString("'=cmd", $csv);
     }
 
+    /** A negative difference is a number the spreadsheet can add up, not text with a plica. */
+    public function test_the_register_keeps_a_negative_difference_a_number(): void
+    {
+        $asking = (float) $this->process->resolvedHouse()->price;
+        $this->makeRegisteredOffer($this->process, ['amount' => $asking - 5000]);
+
+        $csv = $this->actingAs($this->consultant)
+            ->get(route('real-estate.process.offer-register', ['id' => $this->process->id]))
+            ->streamedContent();
+
+        $this->assertStringContainsString(';-5000,00;', $csv);
+        $this->assertStringNotContainsString("'-5000,00", $csv);
+    }
+
     // ------------------------------------------------------------ permissões
 
     public function test_a_consultant_from_another_structure_cannot_touch_the_offers(): void

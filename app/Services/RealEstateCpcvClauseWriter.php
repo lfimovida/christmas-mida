@@ -18,6 +18,11 @@ use RuntimeException;
  * está com o Francisco. Um gerador de contrato a partir de um modelo fixo
  * seria texto nosso com peso jurídico, escrito por quem não o pode escrever.
  *
+ * Since the 24/09 meeting the CPCV does have a generated part — parties,
+ * property and price, from the process data — but it lives in
+ * `RealEstateCpcv::generatedSections()`, not here: this service still only
+ * turns the consultant's instruction into ONE clause.
+ *
  * ## O que faz
  *
  * Recebe **a instrução do consultor** («o sinal é de 10% pago na assinatura, o
@@ -138,8 +143,15 @@ PROMPT;
         $add('Promitente-comprador', $offer?->buyer_name);
         $add('Imóvel', trim(implode(', ', array_filter([$house?->location, $house?->city]))));
         $add('Tipologia', $house?->property_type);
-        $add('Preço pedido (EUR)', $house?->price !== null ? number_format((float) $house->price, 2, ',', ' ') : null);
-        $add('Valor da proposta aceite (EUR)', $offer ? number_format((float) $offer->amount, 2, ',', ' ') : null);
+        // askingPrice(): 0 is «Sob consulta», not a price — sending «0,00» let the
+        // model write a zero price into a contract clause.
+        $asking = $house?->askingPrice();
+        $add('Preço pedido (EUR)', $asking !== null ? number_format($asking, 2, ',', ' ') : null);
+        // The deal may be only the owner's choice, not yet accepted: say which.
+        $add(
+            $offer?->accepted_at ? 'Valor da proposta aceite (EUR)' : 'Valor da proposta escolhida pelo proprietário, ainda não aceite (EUR)',
+            $offer ? number_format((float) $offer->amount, 2, ',', ' ') : null
+        );
 
         if ($offer && $offer->wants_our_credit) {
             $lines[] = 'O comprador declarou que quer recorrer a crédito através da L&F.';

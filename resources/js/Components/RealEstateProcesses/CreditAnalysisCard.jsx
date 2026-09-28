@@ -80,7 +80,10 @@ export default function CreditAnalysisCard({ process, canManage }) {
                 <div className="space-y-5">
                     {!credit.is_at_stage && (
                         <p className="text-sm text-gray-600">
-                            Este cartão é a etapa «{credit.stage}». O processo ainda não lá está — podes preparar a via na mesma.
+                            {/* Opening the credit process does not move this process's stage — say so instead of "not there yet". */}
+                            {credit.proposal
+                                ? <>O processo de crédito já está aberto. Muda a etapa deste processo para «{credit.stage}» quando fizer sentido.</>
+                                : <>Este cartão é a etapa «{credit.stage}». O processo ainda não lá está — podes preparar a via na mesma.</>}
                         </p>
                     )}
 
@@ -108,7 +111,8 @@ export default function CreditAnalysisCard({ process, canManage }) {
                             {credit.deal.pinned_by_credit && !credit.deal.is_live && (
                                 <p className="mt-2 text-sm text-red-700 flex items-start gap-2">
                                     <FaExclamationTriangle className="w-3 h-3 mt-1 flex-shrink-0" />
-                                    Esta proposta está <strong>{(credit.deal.status_label || "").toLowerCase()}</strong> — mas o processo de crédito foi aberto em nome deste comprador e continua aberto. Fala com a Gestora de Crédito.
+                                    {/* One span: bare text + <strong> as direct flex children became three columns. */}
+                                    <span>Esta proposta está <strong>{(credit.deal.status_label || "").toLowerCase()}</strong> — mas o processo de crédito foi aberto em nome deste comprador e continua aberto. Fala com a Gestora de Crédito.</span>
                                 </p>
                             )}
                         </div>

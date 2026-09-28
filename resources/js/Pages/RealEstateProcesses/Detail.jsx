@@ -816,7 +816,9 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
         // pergunta). Não se avisa «vai sair do site» sobre um imóvel que já
         // não lá está — o aviso é derivado do estado de agora, não prometido.
         const exitWord = (constants.advertisingExitReasons || {})[selectedStage];
-        if (exitWord && process.advertising?.published) {
+        // published_by_this_process, not published: when another process of the
+        // same house is the one advertising it, this change takes nothing off the site.
+        if (exitWord && process.advertising?.published_by_this_process) {
             const ok = window.confirm(
                 `Ao mudar para «${selectedStage}», o imóvel passa a ${exitWord} e SAI do site público — deixa de aparecer em /imobiliario e as fotografias deixam de estar acessíveis a quem não tem o processo.\n\nContinuar?`,
             );

@@ -123,6 +123,49 @@ class RealEstateCreditLinkTest extends TestCase
         $this->assertSame(1, Proposal::where('business_sector_id', 2)->count());
     }
 
+    /**
+     * Two requests that both loaded the process before either opened credit —
+     * a double click, or two consultants at once. The first test above goes
+     * through the controller, which reloads the process each time, so it could
+     * not see this: here the second call gets the STALE model.
+     */
+    public function test_a_second_open_with_a_stale_process_reuses_the_first(): void
+    {
+        $offer = $this->acceptedOffer();
+        $staleA = RealEstateProcess::find($this->process->id);
+        $staleB = RealEstateProcess::find($this->process->id);
+
+        $first = \App\Services\RealEstateCreditHandoff::open($staleA, $offer, $this->consultant);
+        $second = \App\Services\RealEstateCreditHandoff::open($staleB, $offer, $this->consultant);
+
+        $this->assertSame($first->id, $second->id);
+        $this->assertSame(1, Proposal::where('business_sector_id', 2)->count());
+        $this->assertSame($first->id, (int) $this->process->fresh()->credit_proposal_id);
+        // The stale model now tells the truth too.
+        $this->assertSame($first->id, (int) $staleB->credit_proposal_id);
+    }
+
+    /** A database failure is logged and the consultant sees a plain sentence, never SQL. */
+    public function test_a_database_failure_is_logged_and_never_shown_raw(): void
+    {
+        $this->acceptedOffer();
+        \Illuminate\Support\Facades\Log::spy();
+
+        Proposal::creating(function () {
+            throw new \Illuminate\Database\QueryException('mysql', 'insert into `proposals` (`secret_column`) values (?)', [1], new \Exception('SQLSTATE[23000]: boom'));
+        });
+
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.open-credit-analysis', ['id' => $this->process->id]))
+            ->assertSessionHasErrors('credit');
+
+        $message = session('errors')->first('credit');
+        $this->assertSame('Não foi possível abrir o processo de crédito. Tenta novamente.', $message);
+        $this->assertStringNotContainsString('SQLSTATE', $message);
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('error')->once();
+        $this->assertSame(0, Proposal::where('business_sector_id', 2)->count());
+    }
+
     public function test_there_is_no_handoff_without_a_deal(): void
     {
         $this->actingAs($this->consultant)

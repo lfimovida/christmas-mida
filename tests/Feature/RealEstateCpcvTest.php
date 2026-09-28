@@ -19,11 +19,12 @@ use Tests\TestCase;
  *
  * O que estes testes protegem:
  *
- *  1. **Não há template.** Um CPCV nasce sem uma única cláusula e a Mida não
- *     escreve nenhuma sem instrução do consultor. É a resposta da Margarida
- *     (09/09, Q6) transformada em testes, e a fronteira entre «ajudar a
- *     escrever» e «escrever» — que não é nossa para atravessar enquanto o
- *     apoio jurídico estiver com o Francisco.
+ *  1. **Gerado dos dados + cláusulas manuais** (reunião de 24/09). Partes,
+ *     imóvel e preço vêm do processo, derivados; o que o sistema não sabe fica
+ *     «[a preencher]». As cláusulas nascem vazias e a Mida não escreve
+ *     nenhuma sem instrução do consultor — a fronteira entre «ajudar a
+ *     escrever» e «escrever», enquanto o apoio jurídico estiver com o
+ *     Francisco.
  *  2. **O CPCV assinado que chega de fora entra RECEBIDO**, e só a validação
  *     do consultor o torna o documento do processo.
  *  3. **É um documento**: disco privado, atrás de rota autenticada, com a
@@ -177,6 +178,107 @@ class RealEstateCpcvTest extends TestCase
         $this->assertStringContainsString('231 500,00', $user);
         $this->assertStringContainsString('Maria Proprietária', $user);
         $this->assertStringContainsString('o sinal é de 10% pago na assinatura', $user);
+    }
+
+    // ------------------------------- parte gerada a partir dos dados (24/09)
+
+    public function test_the_generated_part_names_the_parties_the_property_and_the_price(): void
+    {
+        $this->process->forceFill(['owner_nif' => '123456789'])->save();
+        $offer = $this->makeRegisteredOffer($this->process, ['buyer_name' => 'Ana Compradora', 'buyer_nif' => '987654321', 'amount' => 231500]);
+        $this->acceptOffer($offer);
+
+        $generated = collect($this->cpcvPayload()['generated'])->keyBy('key');
+        $value = fn (string $section, string $label) => collect($generated[$section]['lines'])->firstWhere('label', $label);
+
+        $this->assertSame('Maria Proprietária', $value('seller', 'Nome')['value']);
+        $this->assertSame('123456789', $value('seller', 'NIF')['value']);
+        $this->assertSame('Ana Compradora', $value('buyer', 'Nome')['value']);
+        $this->assertSame('987654321', $value('buyer', 'NIF')['value']);
+        $this->assertSame($this->process->resolvedHouse()->location, $value('property', 'Morada')['value']);
+        $this->assertSame('231 500,00 €', $value('price', 'Preço acordado')['value']);
+        $this->assertFalse($value('price', 'Preço acordado')['missing']);
+        // What the system cannot know is never invented.
+        $this->assertSame(RealEstateCpcv::MISSING_IN_CLAUSES, $value('price', 'Sinal e forma de pagamento')['value']);
+        $this->assertTrue($value('price', 'Prazo para a escritura')['missing']);
+    }
+
+    public function test_without_a_deal_the_buyer_and_the_price_are_left_to_fill_in(): void
+    {
+        $generated = collect($this->cpcvPayload()['generated'])->keyBy('key');
+
+        foreach ($generated['buyer']['lines'] as $line) {
+            $this->assertTrue($line['missing'], $line['label']);
+            $this->assertSame(RealEstateCpcv::MISSING, $line['value']);
+        }
+        $price = collect($generated['price']['lines'])->firstWhere('label', 'Preço acordado');
+        $this->assertTrue($price['missing']);
+        $this->assertSame(RealEstateCpcv::MISSING, $price['value']);
+    }
+
+    /** Derived, never stored: a corrected owner NIF shows up without re-saving anything. */
+    public function test_the_generated_part_follows_the_process_live(): void
+    {
+        $this->saveClauses();
+        $this->process->forceFill(['owner_nif' => '111222333'])->save();
+
+        $seller = collect($this->cpcvPayload()['generated'])->firstWhere('key', 'seller');
+        $this->assertSame('111222333', collect($seller['lines'])->firstWhere('label', 'NIF')['value']);
+    }
+
+    public function test_the_print_page_carries_the_generated_part_and_the_clauses(): void
+    {
+        $offer = $this->makeRegisteredOffer($this->process, ['buyer_name' => 'Ana Compradora']);
+        $this->acceptOffer($offer);
+        $this->saveClauses();
+
+        $this->actingAs($this->consultant)
+            ->get(route('real-estate.process.print-cpcv', ['id' => $this->process->id]))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('RealEstateProcesses/CpcvPrint')
+                ->where('clauses.0.title', 'Preço')
+                ->where('sections.1.lines.0.value', 'Ana Compradora')
+                ->where('deal_is_live', true));
+    }
+
+    public function test_the_print_page_is_closed_to_whoever_cannot_see_the_process(): void
+    {
+        $stranger = $this->userWithRole('RealEstateAgent');
+
+        $this->actingAs($stranger)
+            ->get(route('real-estate.process.print-cpcv', ['id' => $this->process->id]))
+            ->assertNotFound();
+    }
+
+    /** «Sob consulta» (price 0) is not a price: the model must not get «0,00». */
+    public function test_the_clause_draft_never_sends_a_zero_asking_price(): void
+    {
+        $this->process->resolvedHouse()->update(['price' => 0]);
+        $offer = $this->makeRegisteredOffer($this->process, ['amount' => 200000]);
+        $provider = new FakeClauseProvider('Texto.');
+
+        (new RealEstateCpcvClauseWriter($provider))->draftClause($this->process->fresh(), 'o sinal é de 10% pago na assinatura', $offer);
+
+        $user = $provider->contentFor('user');
+        $this->assertStringNotContainsString('Preço pedido', $user);
+        $this->assertStringNotContainsString('«0,00»', $user);
+    }
+
+    /** A deal the owner only chose is not called accepted in the prompt. */
+    public function test_the_clause_draft_names_the_deal_by_its_real_state(): void
+    {
+        $offer = $this->makeRegisteredOffer($this->process);
+        $provider = new FakeClauseProvider('Texto.');
+        $writer = new RealEstateCpcvClauseWriter($provider);
+
+        $writer->draftClause($this->process, 'o sinal é de 10% pago na assinatura', $offer);
+        $this->assertStringContainsString('escolhida pelo proprietário, ainda não aceite', $provider->contentFor('user'));
+        $this->assertStringNotContainsString('proposta aceite', $provider->contentFor('user'));
+
+        $offer->update(['accepted_at' => now()]);
+        $writer->draftClause($this->process, 'o sinal é de 10% pago na assinatura', $offer->fresh());
+        $this->assertStringContainsString('Valor da proposta aceite', $provider->contentFor('user'));
     }
 
     // ----------------------------------------------- snapshot e comparação

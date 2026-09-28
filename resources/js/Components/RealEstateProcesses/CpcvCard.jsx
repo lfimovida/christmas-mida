@@ -1,18 +1,19 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { router } from "@inertiajs/react";
-import { FaChevronDown, FaCopy, FaExclamationTriangle, FaFilePdf, FaMagic, FaPlus, FaSpinner, FaTimes } from "react-icons/fa";
+import { FaArrowDown, FaArrowUp, FaChevronDown, FaCopy, FaPrint, FaExclamationTriangle, FaFilePdf, FaMagic, FaPlus, FaSpinner, FaTimes } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
 import { formatEuros } from "@/lib/realEstateProcess";
 
 /**
  * «Personaliza o CPCV» — LF-100244 (ecrã 54 do XD).
  *
- * **Não há template e não pode haver.** A Margarida (09/09, Q6): cada CPCV é
- * diferente, a Mida *ajuda a redigir*, as cláusulas são escritas pelo
- * consultor. Por isso este cartão começa vazio: uma lista de cláusulas que
- * alguém escreve, e um botão que passa **a instrução do consultor** a
- * linguagem de cláusula. Sem instrução não há rascunho.
+ * **Generated from the process data, plus the consultant's clauses** (meeting
+ * of 24/09). The parties, the property and the price come from the process
+ * (`cpcv.generated`, read-only here, gaps shown as «[a preencher]»); below
+ * them, the clauses the consultant writes, with a button that turns **the
+ * consultant's own instruction** into clause language. No instruction, no
+ * draft. «Ver CPCV / Imprimir» opens the whole contract ready to print.
  *
  * O CPCV assinado é um **documento**: vai para o disco privado, atrás de uma
  * rota autenticada, como os documentos do imóvel — nunca com as fotografias.
@@ -42,6 +43,7 @@ export default function CpcvCard({ process, canManage }) {
 
     useEffect(() => setClauses(cpcv.clauses || []), [cpcv.clauses]);
 
+    const missingCount = (cpcv.generated || []).flatMap((s) => s.lines).filter((l) => l.missing).length;
     const dirty = JSON.stringify(clauses) !== JSON.stringify(cpcv.clauses || []);
 
     const setClause = (i, key, value) => setClauses((c) => c.map((cl, idx) => (idx === i ? { ...cl, [key]: value } : cl)));
@@ -137,7 +139,8 @@ export default function CpcvCard({ process, canManage }) {
                             {cpcv.deal.pinned_by_credit && !cpcv.deal.is_live && (
                                 <p className="mt-2 text-sm text-red-700 flex items-start gap-2">
                                     <FaExclamationTriangle className="w-3 h-3 mt-1 flex-shrink-0" />
-                                    Esta proposta está <strong>{(cpcv.deal.status_label || "").toLowerCase()}</strong>, mas continua a ser o negócio deste processo porque foi sobre ela que a análise de crédito foi aberta. Fala com a Gestora de Crédito antes de mudar o CPCV.
+                                    {/* One span: bare text + <strong> as direct flex children became three columns. */}
+                                    <span>Esta proposta está <strong>{(cpcv.deal.status_label || "").toLowerCase()}</strong>, mas continua a ser o negócio deste processo porque foi sobre ela que a análise de crédito foi aberta. Fala com a Gestora de Crédito antes de mudar o CPCV.</span>
                                 </p>
                             )}
                             {cpcv.deal.pinned_by_credit && cpcv.deal.is_live && (
@@ -172,11 +175,44 @@ export default function CpcvCard({ process, canManage }) {
                         </div>
                     )}
 
+                    {/* ------------------------- parte gerada a partir dos dados */}
+                    <div>
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                            <p className="font-extrabold text-primary text-sm sm:text-base">Gerado a partir dos dados do processo</p>
+                            {cpcv.print_url && (
+                                <a href={cpcv.print_url} className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-primary text-white px-5 py-2.5 rounded-full text-sm font-bold hover:opacity-90">
+                                    <FaPrint className="w-3 h-3" />Ver CPCV / Imprimir
+                                </a>
+                            )}
+                        </div>
+                        <p className="text-xs text-gray-500 mt-1">
+                            Partes, imóvel e preço vêm do processo e da proposta — para mudar, corrige-os lá. O que o sistema não sabe fica <span className="font-bold text-amber-800">[a preencher]</span>.
+                        </p>
+                        {missingCount > 0 && (
+                            <p className="mt-2 text-xs text-amber-800">{missingCount === 1 ? "Falta 1 elemento" : `Faltam ${missingCount} elementos`} — preenche-os nas cláusulas ou à mão antes da assinatura.</p>
+                        )}
+                        <div className="mt-3 grid grid-cols-1 lg:grid-cols-2 gap-3">
+                            {(cpcv.generated || []).map((section) => (
+                                <div key={section.key} className="rounded-2xl bg-gray-50 px-4 py-3 min-w-0">
+                                    <p className="text-[11px] font-black uppercase tracking-wide text-accent">{section.title}</p>
+                                    <dl className="mt-2 space-y-1.5">
+                                        {section.lines.map((line) => (
+                                            <div key={line.label} className="flex flex-col sm:flex-row sm:gap-2 text-sm min-w-0">
+                                                <dt className="text-gray-500 sm:w-40 flex-shrink-0">{line.label}</dt>
+                                                <dd className={`min-w-0 break-words ${line.missing ? "text-amber-800 italic" : "font-bold text-gray-900"}`}>{line.value}</dd>
+                                            </div>
+                                        ))}
+                                    </dl>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
                     {/* ---------------------------------------- as cláusulas */}
                     <div>
-                        <p className="font-extrabold text-primary text-sm sm:text-base">Personaliza o CPCV</p>
+                        <p className="font-extrabold text-primary text-sm sm:text-base">Cláusulas acrescentadas por ti</p>
                         <p className="text-xs text-gray-500 mt-1">
-                            As cláusulas são tuas. A Mida ajuda-te a passá-las a texto de contrato, mas não inventa cláusulas nem dá parecer jurídico.
+                            Sinal, prazos, condições — o que o negócio precisar. A Mida ajuda-te a passá-las a texto de contrato, mas não inventa cláusulas nem dá parecer jurídico. O texto final tem de ser validado pelo Francisco antes da assinatura.
                         </p>
 
                         {clauses.length === 0 && <p className="text-sm text-gray-500 mt-4">Ainda não há cláusulas. Acrescenta a primeira.</p>}
@@ -188,9 +224,9 @@ export default function CpcvCard({ process, canManage }) {
                                         <span className="text-xs font-black text-accent uppercase tracking-wide">Cláusula {i + 1}</span>
                                         {canManage && (
                                             <div className="flex gap-2 sm:ml-auto">
-                                                <button type="button" onClick={() => move(i, -1)} disabled={i === 0} className="text-xs font-bold text-primary px-3 py-1 rounded-full bg-gray-100 disabled:opacity-30">↑</button>
-                                                <button type="button" onClick={() => move(i, 1)} disabled={i === clauses.length - 1} className="text-xs font-bold text-primary px-3 py-1 rounded-full bg-gray-100 disabled:opacity-30">↓</button>
-                                                <button type="button" onClick={() => removeClause(i)} className="text-xs font-bold text-white px-3 py-1 rounded-full bg-black inline-flex items-center gap-1"><FaTimes className="w-2.5 h-2.5" />Remover</button>
+                                                <button type="button" onClick={() => move(i, -1)} disabled={i === 0} aria-label={`Subir a cláusula ${i + 1}`} title="Subir" className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-gray-200 text-primary hover:bg-gray-300 disabled:opacity-40"><FaArrowUp className="w-3.5 h-3.5" /></button>
+                                                <button type="button" onClick={() => move(i, 1)} disabled={i === clauses.length - 1} aria-label={`Descer a cláusula ${i + 1}`} title="Descer" className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-gray-200 text-primary hover:bg-gray-300 disabled:opacity-40"><FaArrowDown className="w-3.5 h-3.5" /></button>
+                                                <button type="button" onClick={() => removeClause(i)} className="h-9 text-xs font-bold text-white px-4 rounded-full bg-black inline-flex items-center gap-1"><FaTimes className="w-2.5 h-2.5" />Remover</button>
                                             </div>
                                         )}
                                     </div>

@@ -13,7 +13,7 @@ use App\Models\RealEstateProcess;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use RuntimeException;
+use App\Exceptions\RealEstateCreditHandoffException;
 
 /**
  * «O trabalho passa para a Gestora de Crédito» — LF-100244 (Q7, Margarida 09/09).
@@ -51,7 +51,7 @@ class RealEstateCreditHandoff
      * tem `credit_proposal_id`, devolve-a. Abrir um segundo processo para o
      * mesmo negócio seria duas análises para o mesmo comprador.
      *
-     * @throws RuntimeException quando falta o que é preciso para o abrir.
+     * @throws RealEstateCreditHandoffException quando falta o que é preciso para o abrir.
      */
     public static function open(
         RealEstateProcess $process,
@@ -66,15 +66,15 @@ class RealEstateCreditHandoff
         $buyerName = trim((string) $offer->buyer_name);
 
         if ($buyerName === '') {
-            throw new RuntimeException('A proposta não tem o nome do comprador — sem ele não se abre um processo de crédito.');
+            throw new RealEstateCreditHandoffException('A proposta não tem o nome do comprador — sem ele não se abre um processo de crédito.');
         }
 
         if (! $offer->buyer_email && ! $offer->buyer_phone) {
-            throw new RuntimeException('A proposta não tem email nem telefone do comprador. Preenche um contacto antes de entregar o processo à Gestora de Crédito.');
+            throw new RealEstateCreditHandoffException('A proposta não tem email nem telefone do comprador. Preenche um contacto antes de entregar o processo à Gestora de Crédito.');
         }
 
         if (! $offer->isLive()) {
-            throw new RuntimeException('Só se abre a análise de crédito sobre uma proposta registada e em vigor.');
+            throw new RealEstateCreditHandoffException('Só se abre a análise de crédito sobre uma proposta registada e em vigor.');
         }
 
         $consultant = $process->responsibleConsultant() ?: $actor;
@@ -82,13 +82,26 @@ class RealEstateCreditHandoff
             ? $requestedCapital
             : (float) $offer->amount;
 
-        $proposal = DB::transaction(function () use ($process, $offer, $actor, $consultant, $buyerName, $capital) {
+        $opened = DB::transaction(function () use ($process, $offer, $actor, $consultant, $buyerName, $capital) {
+            // The row lock is what makes open() idempotent under concurrency: the
+            // check at the top reads a model loaded before the click, so a double
+            // click or two consultants at once both saw no credit process and each
+            // opened one (two RGPD emails, the first process orphaned). Re-read
+            // under the lock; the second request waits here and finds the first.
+            $locked = RealEstateProcess::whereKey($process->id)->lockForUpdate()->first();
+
+            if ($locked && $locked->credit_proposal_id && ($existing = Proposal::find($locked->credit_proposal_id))) {
+                $process->setRawAttributes($locked->getAttributes(), true);
+
+                return [$existing, false];
+            }
+
             $status = ProposalStatus::where('business_sector_id', 2)
                 ->where('slug', 'funding-pending-validation')
                 ->first();
 
             if (! $status) {
-                throw new RuntimeException('Estado de proposta de financiamento não encontrado.');
+                throw new RealEstateCreditHandoffException('Estado de proposta de financiamento não encontrado.');
             }
 
             $proposal = new Proposal();
@@ -143,8 +156,14 @@ class RealEstateCreditHandoff
             $process->credit_handoff_by = $actor->id;
             $process->save();
 
-            return $proposal;
+            return [$proposal, true];
         });
+
+        [$proposal, $created] = $opened;
+
+        if (! $created) {
+            return $proposal;
+        }
 
         // Pós-commit, tudo best-effort: o processo já está gravado e uma falha
         // de email não o pode perder. Mas nenhum destes passos é opcional em

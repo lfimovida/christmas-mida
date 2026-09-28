@@ -860,6 +860,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/cpcv/assinado', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadSignedCpcv'])->whereNumber('id')->name('upload-signed-cpcv');
         Route::post('/{id}/cpcv/pedir', [\App\Http\Controllers\RealEstateProcessController::class, 'sendCpcvSignatureLink'])->whereNumber('id')->name('request-cpcv');
         Route::post('/{id}/cpcv/validar', [\App\Http\Controllers\RealEstateProcessController::class, 'validateCpcvSignature'])->whereNumber('id')->name('validate-cpcv');
+        Route::get('/{id}/cpcv/imprimir', [\App\Http\Controllers\RealEstateProcessController::class, 'printCpcv'])->whereNumber('id')->name('print-cpcv');
 
         // -------------------------------- análise de crédito (LF-100244)
         Route::patch('/{id}/credito/via', [\App\Http\Controllers\RealEstateProcessController::class, 'updateCreditMode'])->whereNumber('id')->name('update-credit-mode');

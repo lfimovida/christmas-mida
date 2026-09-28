@@ -2826,6 +2826,28 @@ class RealEstateProcessController extends Controller
         ]);
     }
 
+    /**
+     * The whole CPCV — generated part plus the consultant's clauses — alone on
+     * a page to print or save as PDF, the same way the flyers are printed.
+     */
+    public function printCpcv($id): Response
+    {
+        $this->checkAccess();
+        $process = $this->scopedQuery()->findOrFail($id);
+        $deal = $process->dealOffer();
+        $cpcv = $process->cpcv;
+
+        return Inertia::render('RealEstateProcesses/CpcvPrint', [
+            'process' => ['id' => $process->id, 'number' => $process->number],
+            'sections' => RealEstateCpcv::generatedSections($process, $deal),
+            'clauses' => $cpcv?->clauseList() ?: [],
+            'deal_is_live' => $deal ? $deal->isLive() : null,
+            'deal_status_label' => $deal?->statusLabel(),
+            'changes_since_snapshot' => $cpcv ? $cpcv->changesSinceSnapshot($process, $deal) : [],
+            'detail_url' => route('real-estate.process.detail', ['id' => $process->id]),
+        ]);
+    }
+
     // ============================================ propostas de compra (F5, LF-100244)
 
     /**
@@ -3337,6 +3359,10 @@ class RealEstateProcessController extends Controller
                 'document_url' => $pending->document_id ? route('documents.view', ['id' => $pending->document_id]) : null,
                 'uploaded_at_formatted' => $pending->uploaded_at?->format('d-m-Y H:i'),
             ] : null,
+            // The part generated from the process data (24/09 meeting), derived
+            // live — see RealEstateCpcv::generatedSections().
+            'generated' => RealEstateCpcv::generatedSections($process, $deal),
+            'print_url' => route('real-estate.process.print-cpcv', ['id' => $process->id]),
             'brief_min' => RealEstateCpcvClauseWriter::BRIEF_MIN,
             'brief_max' => RealEstateCpcvClauseWriter::BRIEF_MAX,
             'max_clauses' => RealEstateCpcv::MAX_CLAUSES,
@@ -3751,7 +3777,7 @@ class RealEstateProcessController extends Controller
                 Auth::user(),
                 isset($validated['requested_capital']) ? (float) $validated['requested_capital'] : null
             );
-        } catch (\RuntimeException $e) {
+        } catch (\App\Exceptions\RealEstateCreditHandoffException $e) {
             throw ValidationException::withMessages(['credit' => $e->getMessage()]);
         } catch (\Throwable $e) {
             Log::error('Imobiliário → crédito: não foi possível abrir o processo', [

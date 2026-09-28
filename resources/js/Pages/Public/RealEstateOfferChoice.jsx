@@ -44,6 +44,9 @@ export default function RealEstateOfferChoice({
     const priceMoved = hasPrice(askingPrice) && hasPrice(askingPriceNow)
         && Math.abs(askingPrice - askingPriceNow) > 0.005;
     const askingLabel = formatAskingPrice(askingPrice, null);
+    // The owner chose, and that offer has since been rejected or withdrawn:
+    // "A tua escolha está registada" in green would contradict the red line below it.
+    const chosenGone = state === "chosen" && offers.some((o) => o.is_chosen && !o.selectable);
 
     return (
         <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
@@ -75,11 +78,15 @@ export default function RealEstateOfferChoice({
                 {state !== "expired" && state !== "closed" && (
                     <>
                         <h1 className="text-2xl font-black text-black sm:text-4xl">
-                            {state === "chosen" ? "A tua escolha está registada" : "As propostas para o teu imóvel"}
+                            {chosenGone
+                                ? "A proposta que escolheste já não está disponível"
+                                : state === "chosen" ? "A tua escolha está registada" : "As propostas para o teu imóvel"}
                         </h1>
                         <h2 className="mt-5 text-lg font-bold text-black sm:text-2xl">Olá{ownerName ? `, ${ownerName}` : ""}!</h2>
                         <p className="mt-4 leading-relaxed text-neutral-700">
-                            {state === "chosen"
+                            {chosenGone
+                                ? <>Registámos a tua escolha{chosenAt ? ` em ${dt(chosenAt)}` : ""}, mas essa proposta entretanto deixou de estar disponível. O teu consultor vai falar contigo sobre os passos seguintes.</>
+                                : state === "chosen"
                                 ? <>Registámos a tua escolha{chosenAt ? ` em ${dt(chosenAt)}` : ""}. O teu consultor vai falar contigo sobre os passos seguintes. Se mudaste de ideias, diz-lhe — a escolha só se altera por essa via.</>
                                 : <>Estas são as propostas de compra que recebemos{propertyLabel ? <> para <span className="font-bold text-black">{propertyLabel}{propertyCity ? `, ${propertyCity}` : ""}</span></> : ""}{sentAt ? `, tal como te foram enviadas em ${dt(sentAt)}` : ""}. Escolhe a que preferes.</>}
                         </p>
@@ -109,13 +116,14 @@ export default function RealEstateOfferChoice({
                                     const d = difference(offer.amount);
                                     const selected = String(data.offer_id) === String(offer.id);
                                     const isChosen = offer.is_chosen;
+                                    const chosenLive = isChosen && offer.selectable;
                                     const disabled = state === "chosen" || !offer.selectable;
 
                                     return (
                                         <label
                                             key={offer.id ?? i}
                                             className={`block rounded-2xl border-2 p-5 transition ${
-                                                isChosen ? "border-green-600 bg-green-50"
+                                                chosenLive ? "border-green-600 bg-green-50"
                                                     : selected ? "border-[#E2A90C] bg-[#FFF8E1]"
                                                     : disabled ? "border-neutral-200 bg-neutral-50 opacity-70"
                                                     : "border-neutral-200 bg-white hover:border-[#E2A90C]"
@@ -143,7 +151,7 @@ export default function RealEstateOfferChoice({
                                                         Crédito connosco: <span className="font-bold">{offer.wants_our_credit === null || offer.wants_our_credit === undefined ? "não indicado" : offer.wants_our_credit ? "sim" : "não"}</span>
                                                     </p>
                                                     {offer.message && <p className="mt-2 whitespace-pre-wrap break-words rounded-lg bg-[#E6E6E6] px-3 py-2 text-xs text-neutral-700">{offer.message}</p>}
-                                                    {isChosen && <p className="mt-3 text-xs font-black uppercase tracking-wide text-green-700">A tua escolha</p>}
+                                                    {isChosen && <p className={`mt-3 text-xs font-black uppercase tracking-wide ${chosenLive ? "text-green-700" : "text-neutral-600"}`}>A tua escolha</p>}
                                                     {offer.unavailable_reason && <p className="mt-3 text-xs font-bold text-red-600">{offer.unavailable_reason}</p>}
                                                 </div>
                                             </div>

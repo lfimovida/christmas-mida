@@ -38,6 +38,11 @@ export default function OffersCard({ process, canManage }) {
     const [collapsed, setCollapsed] = useState(false);
     const [showForm, setShowForm] = useState(false);
     const [selected, setSelected] = useState([]);
+    // Only offers that can still go to the owner count. An offer rejected or
+    // withdrawn after being ticked loses its checkbox, so it must also leave the
+    // selection — otherwise the button kept counting it and the send failed.
+    const sendable = new Set(items.filter((o) => isSendable(o)).map((o) => o.id));
+    const picked = selected.filter((id) => sendable.has(id));
     const [busy, setBusy] = useState(false);
 
     const post = (routeName, params, payload, okMsg, failMsg, onOk) => {
@@ -93,8 +98,8 @@ export default function OffersCard({ process, canManage }) {
     };
 
     const sendToOwner = () => {
-        if (!selected.length) return;
-        post("real-estate.process.send-offer-choice", { id: process.id }, { offer_ids: selected }, "Propostas enviadas ao proprietário.", "Não foi possível enviar as propostas.", () => setSelected([]));
+        if (!picked.length) return;
+        post("real-estate.process.send-offer-choice", { id: process.id }, { offer_ids: picked }, "Propostas enviadas ao proprietário.", "Não foi possível enviar as propostas.", () => setSelected([]));
     };
 
     const acknowledge = () => post("real-estate.process.acknowledge-offer-choice", { id: process.id }, {}, "Escolha registada.", "Não foi possível registar a escolha.");
@@ -165,7 +170,7 @@ export default function OffersCard({ process, canManage }) {
                                 offer={offer}
                                 canManage={canManage}
                                 busy={busy}
-                                selectable={offer.status === "registada" || offer.status === "aceite"}
+                                selectable={isSendable(offer)}
                                 checked={selected.includes(offer.id)}
                                 onToggle={() => toggle(offer.id)}
                                 onAccept={() => acceptOffer(offer)}
@@ -181,10 +186,10 @@ export default function OffersCard({ process, canManage }) {
                                 {showForm ? <FaTimes className="w-3 h-3" /> : <FaPlus className="w-3 h-3" />}
                                 {showForm ? "Cancelar" : "Registar proposta à mão"}
                             </button>
-                            <button type="button" onClick={sendToOwner} disabled={busy || !selected.length} title={!selected.length ? "Seleciona as propostas registadas que queres enviar" : undefined}
+                            <button type="button" onClick={sendToOwner} disabled={busy || !picked.length} title={!picked.length ? "Seleciona as propostas registadas que queres enviar" : undefined}
                                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-primary text-white px-5 py-2.5 rounded-full text-sm font-bold hover:opacity-90 disabled:opacity-40">
                                 <FaPaperPlane className="w-3 h-3" />
-                                Enviar a proprietário{selected.length ? ` (${selected.length})` : ""}
+                                Enviar a proprietário{picked.length ? ` (${picked.length})` : ""}
                             </button>
                             <a href={offers.register_url} className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-gray-100 text-primary px-5 py-2.5 rounded-full text-sm font-bold hover:bg-gray-200">
                                 <FaDownload className="w-3 h-3" />
@@ -230,16 +235,18 @@ export default function OffersCard({ process, canManage }) {
                             )}
                             <p className="text-sm text-gray-800 mt-1">
                                 {offers.choice.chosen_at_formatted
-                                    ? <>Escolheu uma das {offers.choice.offers_count} propostas enviadas, em <strong>{offers.choice.chosen_at_formatted}</strong>.</>
-                                    : <>Enviadas {offers.choice.offers_count} propostas {offers.choice.sent_at_formatted ? <>em <strong>{offers.choice.sent_at_formatted}</strong></> : null}. Ainda não escolheu.</>}
+                                    ? <>{offers.choice.offers_count === 1 ? "Escolheu a proposta enviada" : `Escolheu uma das ${offers.choice.offers_count} propostas enviadas`}, em <strong>{offers.choice.chosen_at_formatted}</strong>.</>
+                                    : <>{offers.choice.offers_count === 1 ? "Enviada 1 proposta" : `Enviadas ${offers.choice.offers_count} propostas`} {offers.choice.sent_at_formatted ? <>em <strong>{offers.choice.sent_at_formatted}</strong></> : null}. Ainda não escolheu.</>}
                             </p>
                             {offers.choice.not_sent_count > 0 && (
                                 <p className="text-sm text-amber-800 mt-2 flex items-start gap-2">
                                     <FaExclamationTriangle className="w-3 h-3 mt-1 flex-shrink-0" />
-                                    {offers.choice.not_sent_count === 1
-                                        ? "Há 1 proposta registada que não foi nesta lista."
-                                        : `Há ${offers.choice.not_sent_count} propostas registadas que não foram nesta lista.`}{" "}
-                                    O proprietário está a escolher entre as que lhe enviaste. Envia de novo para atualizar a lista do proprietário.
+                                    <span>
+                                        {offers.choice.not_sent_count === 1
+                                            ? "Há 1 proposta registada que não foi nesta lista."
+                                            : `Há ${offers.choice.not_sent_count} propostas registadas que não foram nesta lista.`}{" "}
+                                        O proprietário está a escolher entre as que lhe enviaste. Envia de novo para atualizar a lista do proprietário.
+                                    </span>
                                 </p>
                             )}
                             <div className="mt-3 flex flex-col sm:flex-row gap-2 sm:items-center">
@@ -262,9 +269,14 @@ export default function OffersCard({ process, canManage }) {
     );
 }
 
+/** Registered and still in play: what may go to the owner (mirrors RealEstateOffer::isLive). */
+const isSendable = (offer) => offer.status === "registada" || offer.status === "aceite";
+
 function OfferRow({ offer, canManage, busy, selectable, checked, onToggle, onRegister, onReject, onWithdraw, onAccept }) {
+    const chosenLive = offer.chosen_by_owner && isSendable(offer);
+
     return (
-        <div className={`rounded-2xl border p-4 ${offer.chosen_by_owner ? "border-green-500 bg-green-50" : "border-gray-200 bg-white"}`}>
+        <div className={`rounded-2xl border p-4 ${chosenLive ? "border-green-500 bg-green-50" : "border-gray-200 bg-white"}`}>
             <div className="flex flex-col sm:flex-row sm:items-start gap-3">
                 {selectable && canManage && (
                     <input type="checkbox" checked={!!checked} onChange={onToggle} className="mt-1 w-5 h-5 rounded text-accent focus:ring-accent flex-shrink-0" aria-label={`Selecionar a proposta de ${offer.buyer_name}`} />
@@ -273,7 +285,9 @@ function OfferRow({ offer, canManage, busy, selectable, checked, onToggle, onReg
                     <div className="flex flex-wrap items-center gap-2">
                         <span className="text-lg sm:text-xl font-black text-black">{offer.amount_formatted}</span>
                         <span className={`text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full ${STATUS_STYLE[offer.status] || "bg-gray-100 text-gray-600"}`}>{offer.status_label}</span>
-                        {offer.chosen_by_owner && <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-green-600 text-white">Escolhida pelo proprietário</span>}
+                        {chosenLive && <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-green-600 text-white">Escolhida pelo proprietário</span>}
+                        {/* Chosen, then rejected or withdrawn: say it, without the green that reads as "this is the deal". */}
+                        {offer.chosen_by_owner && !chosenLive && <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-gray-200 text-gray-700">Escolhida pelo proprietário — já não em vigor</span>}
                         {offer.sent_to_owner && !offer.chosen_by_owner && <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">Enviada</span>}
                     </div>
 
@@ -288,7 +302,7 @@ function OfferRow({ offer, canManage, busy, selectable, checked, onToggle, onReg
                     {offer.asking_price_change && hasPrice(offer.asking_price_change.before) && hasPrice(offer.asking_price_change.after) && (
                         <p className="text-xs text-amber-800 mt-1 flex items-start gap-1.5">
                             <FaExclamationTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />
-                            O preço pedido era {eur(offer.asking_price_change.before)} quando esta proposta chegou e está agora em {eur(offer.asking_price_change.after)}.
+                            <span>O preço pedido era {eur(offer.asking_price_change.before)} quando esta proposta chegou e está agora em {eur(offer.asking_price_change.after)}.</span>
                         </p>
                     )}
 
@@ -298,8 +312,13 @@ function OfferRow({ offer, canManage, busy, selectable, checked, onToggle, onReg
                         {offer.buyer_nif ? ` · NIF ${offer.buyer_nif}` : ""}
                     </p>
                     <p className="text-xs text-gray-500 mt-1">
-                        {offer.source_label}{offer.received_at_formatted ? ` · ${offer.received_at_formatted}` : ""}
-                        {offer.registered_at_formatted ? ` · registada em ${offer.registered_at_formatted}${offer.registered_by ? ` por ${offer.registered_by}` : ""}` : ""}
+                        {/* A manual entry is received and registered in the same act: say it once. */}
+                        {offer.source === "consultor"
+                            ? `Registada à mão${offer.registered_by ? ` por ${offer.registered_by}` : ""}${offer.received_at_formatted ? ` · ${offer.received_at_formatted}` : ""}`
+                            : <>
+                                {offer.source_label}{offer.received_at_formatted ? ` · ${offer.received_at_formatted}` : ""}
+                                {offer.registered_at_formatted ? ` · registada em ${offer.registered_at_formatted}${offer.registered_by ? ` por ${offer.registered_by}` : ""}` : ""}
+                            </>}
                     </p>
                     <p className="text-xs text-gray-600 mt-1">
                         Crédito connosco: <span className="font-bold">{offer.wants_our_credit === null || offer.wants_our_credit === undefined ? "não indicado" : offer.wants_our_credit ? "sim" : "não"}</span>
