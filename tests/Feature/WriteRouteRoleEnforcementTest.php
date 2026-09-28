@@ -496,6 +496,20 @@ class WriteRouteRoleEnforcementTest extends TestCase
         $this->assertNotSame($someoneElse->id, session('proposal.creator_id'));
     }
 
+    /** "N.9" passava o (int) como o próprio e o MySQL arredondava-o para N+1. */
+    public function test_a_fractional_creator_id_in_a_draft_is_refused(): void
+    {
+        $consultant = $this->userWithRole('Consultant');
+        $draft = ['steps' => ['proposal.business-sector' => ['business_sector' => 2]], 'creator_id' => $consultant->id . '.9'];
+
+        $this->actingAs($consultant)
+            ->withSession($this->startedWizardSession())
+            ->postJson('/proposta/restaurar-rascunho', ['draft_data' => $draft])
+            ->assertStatus(422);
+
+        $this->assertNull(session('proposal.creator_id'));
+    }
+
     public function test_a_consultant_still_restores_their_own_draft_and_a_coordinator_one_made_for_someone_else(): void
     {
         $consultant = $this->userWithRole('Consultant');

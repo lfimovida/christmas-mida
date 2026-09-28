@@ -301,8 +301,15 @@ class ProposalEmissionController extends Controller
         // localStorage do browser, logo do cliente: o `creator_id` que traz
         // decide a autoria (e a comissão) tal como no selectCreatorPost(), por
         // isso passa pela mesma regra. Um rascunho do próprio passa sempre.
+        // Normaliza ANTES de verificar e grava o valor normalizado: um "5.9"
+        // passava o (int) como 5 e o MySQL gravava-o como 6 (revisão 3).
         if (isset($draftData['creator_id']) && $draftData['creator_id'] !== '') {
-            $this->assertCanIssueAs((int) $draftData['creator_id']);
+            $creatorId = filter_var($draftData['creator_id'], FILTER_VALIDATE_INT);
+            if ($creatorId === false) {
+                abort(422, 'Rascunho com autor inválido.');
+            }
+            $this->assertCanIssueAs($creatorId);
+            $draftData['creator_id'] = $creatorId;
         }
 
         // Restore proposal session
