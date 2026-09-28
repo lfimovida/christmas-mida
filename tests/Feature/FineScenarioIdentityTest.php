@@ -168,6 +168,44 @@ class FineScenarioIdentityTest extends TestCase
     }
 
     /**
+     * LF-100233 — reenviar a FINE de um banco (mesmo cenário) cria-a com outro
+     * id. As colunas do mapa que apontavam para a anterior passam para a nova
+     * — aqui no servidor e, pelo `replaced_fine_ids` da resposta, no frontend —
+     * senão reenviar sem marcar campos deixava a coluna «sem FINE válida».
+     * A FINE de OUTRO cenário do mesmo banco não é substituída nem remapeada.
+     */
+    public function test_resubmitting_remaps_the_map_columns_to_the_new_fine(): void
+    {
+        $this->actingAs($this->makeUser('CreditManager'));
+        $proposal = $this->makeCreditProposal();
+        $bank = BankContact::create(['bank_name' => 'Banco Teste']);
+
+        $firstId = $this->submit($proposal, $this->makeExtraction($proposal, SimulationScenarioType::FIXA, 'fixa-v1.pdf'), $bank)
+            ->assertOk()->json('bank_fine.id');
+        $mistaId = $this->submit($proposal, $this->makeExtraction($proposal, SimulationScenarioType::MISTA, 'mista.pdf'), $bank)
+            ->assertOk()->json('bank_fine.id');
+
+        $row = fn (int $scenario, ?int $fineId) => \App\Models\FundingSimulationMap::create([
+            'proposal_id' => $proposal->id,
+            'scenario_index' => $scenario,
+            'bank_name' => 'Banco Teste',
+            'source_bank_fine_id' => $fineId,
+        ]);
+        $fixaCol = $row(0, $firstId);
+        $mistaCol = $row(1, $mistaId);
+
+        $res = $this->submit($proposal, $this->makeExtraction($proposal, SimulationScenarioType::FIXA, 'fixa-v2.pdf'), $bank)->assertOk();
+        $newId = $res->json('bank_fine.id');
+
+        // Âncora: houve mesmo uma substituição, com um id novo.
+        $this->assertNotSame($firstId, $newId);
+        $this->assertSame([$firstId], $res->json('replaced_fine_ids'));
+        $this->assertSame($newId, (int) $fixaCol->fresh()->source_bank_fine_id);
+        // O outro cenário do mesmo banco fica como estava.
+        $this->assertSame($mistaId, (int) $mistaCol->fresh()->source_bank_fine_id);
+    }
+
+    /**
      * A FINE whose scenario was never identified is its own bucket: it coexists
      * with the same bank's typed FINEs instead of being replaced by them.
      */

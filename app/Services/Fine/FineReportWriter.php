@@ -195,7 +195,9 @@ class FineReportWriter
         // sustentasse. As células do mapa mantêm-se; o banco é excluído deste
         // rascunho e o nome fica em $excludedBanks para o aviso na página.
         $excludedBanks = [];
-        $liveFineIds = BankFine::where('proposal_id', $proposal->id)->pluck('id')->all();
+        // Uma FINE expurgada (RGPD) já não sustenta nada: conta como apagada,
+        // como no finesForScenario e na lista «FINEs submetidas».
+        $liveFineIds = BankFine::where('proposal_id', $proposal->id)->whereNull('purged_at')->pluck('id')->all();
         $banks = array_values(array_filter($banks, function (array $bank) use ($liveFineIds, &$excludedBanks) {
             $sourceId = $bank['source_bank_fine_id'] ?? null;
             if ($sourceId === null || $sourceId === '') {

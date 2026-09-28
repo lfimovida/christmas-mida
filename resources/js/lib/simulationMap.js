@@ -786,6 +786,54 @@ export function simOrphanedBankNames(scenarios = [], fines = []) {
 }
 
 /**
+ * LF-100233 — ao reenviar a FINE de um banco (mesmo banco, mesmo cenário), o
+ * servidor apaga a anterior e cria uma nova com outro id. Todas as colunas que
+ * apontavam para uma das FINEs substituídas passam a apontar para a nova —
+ * tenha a GC marcado campos ou não (sem isto, reenviar sem marcar nada deixava
+ * a coluna a apontar para uma FINE que já não existe, e o banco saía do
+ * relatório como «sem FINE válida»). Devolve cenários novos (sem mutar) e o
+ * mesmo objeto quando nada muda.
+ */
+export function simRemapSourceFineIds(scenarios = [], replacedIds = [], newId = null) {
+    if (!newId || !replacedIds?.length) return scenarios;
+    const replaced = new Set(replacedIds.map(String));
+    let changed = false;
+    const next = (scenarios || []).map((scenario) => {
+        const ids = scenario?.expenses?.sourceBankFineId;
+        if (!ids || !ids.some((id) => id && replaced.has(String(id)))) return scenario;
+        changed = true;
+        return {
+            ...scenario,
+            expenses: {
+                ...scenario.expenses,
+                sourceBankFineId: ids.map((id) => (id && replaced.has(String(id)) ? String(newId) : id)),
+            },
+        };
+    });
+    return changed ? next : scenarios;
+}
+
+/**
+ * LF-100233 — o que o aviso junto ao rascunho da Mida pode afirmar.
+ *
+ * `orphanNames` são os bancos do cenário ativo que HOJE não têm FINE válida
+ * (simOrphanedBankNames). `draftExcludedBanks` é o `excluded_banks` devolvido
+ * pelo servidor quando o rascunho foi gerado NESTA sessão, ou `null` quando o
+ * rascunho mostrado é anterior (veio da base de dados, ou a geração falhou).
+ *
+ * - `excluded`: bancos que o servidor excluiu mesmo deste rascunho — só estes
+ *   se podem dizer «excluídos».
+ * - `stale`: órfãos que este rascunho NÃO excluiu (rascunho anterior, ou FINE
+ *   apagada depois de gerar): o rascunho ainda os pode incluir, gera de novo.
+ */
+export function simDraftFineNotice(orphanNames = [], draftExcludedBanks = null) {
+    const excluded = Array.isArray(draftExcludedBanks) ? [...draftExcludedBanks] : [];
+    const covered = new Set(excluded.map((n) => simBankCanonical(n)));
+    const stale = (orphanNames || []).filter((n) => !covered.has(simBankCanonical(n)));
+    return { excluded, stale };
+}
+
+/**
  * Acrescenta a coluna do banco ao cenário (mutando-o) e devolve o novo índice.
  * Todas as linhas crescem em conjunto, senão os arrays ficavam desalinhados.
  */

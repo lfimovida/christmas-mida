@@ -1902,6 +1902,26 @@ class FineReportWriterTest extends TestCase
         $this->assertSame([], $result['excluded_banks']);
     }
 
+    public function test_bank_whose_source_fine_was_purged_is_excluded_like_a_deleted_one(): void
+    {
+        // Uma FINE expurgada por RGPD (linha fica, ficheiro não) já não sustenta
+        // a oferta — conta como apagada, como no finesForScenario.
+        $p = $this->makeProposal();
+        $live = $this->fine($p, ['bank_name' => 'CGD']);
+        $purged = $this->fine($p, ['bank_name' => 'BPI']);
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '600,00', 'despesas_totais' => '600,00', 'source_bank_fine_id' => $live->id]);
+        $this->bank($p, ['bank_name' => 'BPI', 'prestacao' => '700,00', 'despesas_totais' => '700,00', 'source_bank_fine_id' => $purged->id]);
+        $purged->forceFill(['purged_at' => now()])->save();
+
+        $captured = new \stdClass();
+        $result = (new FineReportWriter($this->fakeProvider('Resumo por banco.', $captured)))->writeFor($p, 0);
+
+        // Âncora: a CGD, com FINE viva, segue; só a BPI sai.
+        $this->assertStringContainsString('CGD', $captured->user);
+        $this->assertSame(['BPI'], $result['excluded_banks']);
+        $this->assertStringNotContainsString('BPI', $captured->user);
+    }
+
     public function test_bank_never_tracked_by_a_fine_is_not_treated_as_orphaned(): void
     {
         // A manually-typed column (no source_bank_fine_id at all) is a

@@ -9430,7 +9430,9 @@ class ProcessManagementController extends Controller
                         // bank_fines aqui: uma FINE apagada depois disto tem de
                         // deixar o id "pendurado" para o FineReportWriter o
                         // detetar — não é reposto a null neste pedido.
-                        'source_bank_fine_id' => is_numeric($expenses['sourceBankFineId'] ?? null)
+                        // Só um inteiro positivo: is_numeric aceitava "-5" e "1e30",
+                        // que numa coluna UNSIGNED davam um 500 no autosave.
+                        'source_bank_fine_id' => ctype_digit((string) ($expenses['sourceBankFineId'] ?? '')) && (int) $expenses['sourceBankFineId'] > 0
                             ? (int) $expenses['sourceBankFineId']
                             : null,
                         // "Valor do crédito" is stored in the legacy "mensalidade" column.
@@ -9942,14 +9944,19 @@ class ProcessManagementController extends Controller
         // replaces it — and dropping its file (private + any legacy public copy)
         // leaves no orphan and no stale client link — but the SAME bank's other
         // scenarios are a different offer and are left alone.
-        $bankFine = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $bank, $bankName, $scenarioType, $storedPath, $extraction) {
+        // LF-100233 — ids das FINEs que este envio substitui: as colunas do mapa
+        // que lhes apontavam passam para a nova (aqui e no frontend, que devolve
+        // o estado dele no próximo autosave).
+        $replacedIds = [];
+        $bankFine = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $bank, $bankName, $scenarioType, $storedPath, $extraction, &$replacedIds) {
             \App\Models\BankFine::where('proposal_id', $proposal->id)
                 ->forBankAndScenario($bank, $bankName, $scenarioType)
                 // Uma linha expurgada não é «a FINE anterior»: é o registo de uma
                 // que já foi apagada por RGPD, e fica (LF-100200).
                 ->whereNull('purged_at')
                 ->get()
-                ->each(function ($old) {
+                ->each(function ($old) use (&$replacedIds) {
+                    $replacedIds[] = $old->id;
                     foreach ([self::FINE_DISK, 'public'] as $disk) {
                         if ($old->path && Storage::disk($disk)->exists($old->path)) {
                             Storage::disk($disk)->delete($old->path);
@@ -9974,10 +9981,20 @@ class ProcessManagementController extends Controller
                 'uploaded_by'     => Auth::id(),
             ]);
 
+            if ($replacedIds) {
+                \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
+                    ->whereIn('source_bank_fine_id', $replacedIds)
+                    ->update(['source_bank_fine_id' => $bankFine->id]);
+            }
+
             return $bankFine;
         });
 
-        return response()->json(['success' => true, 'bank_fine' => $this->finePayload($proposal, $bankFine)]);
+        return response()->json([
+            'success' => true,
+            'bank_fine' => $this->finePayload($proposal, $bankFine),
+            'replaced_fine_ids' => $replacedIds,
+        ]);
     }
 
     /**

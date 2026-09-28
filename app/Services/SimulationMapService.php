@@ -383,6 +383,12 @@ class SimulationMapService
                 }
             }
             $scenarios[] = array_merge($scenario, [
+                // LF-100233 — o id da FINE de origem é proveniência interna:
+                // não segue para a página pública do cliente.
+                'banks'       => array_map(
+                    fn (array $bank) => array_diff_key($bank, ['source_bank_fine_id' => true]),
+                    $scenario['banks'] ?? []
+                ),
                 // Só rotulamos o cenário quando há mais do que um publicável
                 // (LF-1090) — um processo de cenário único não tem "cenários".
                 'label'       => $multiple ? ($scenario['type_label'] ?? $scenario['name'] ?? null) : null,
