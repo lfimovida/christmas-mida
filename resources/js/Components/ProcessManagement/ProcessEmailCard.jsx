@@ -257,7 +257,7 @@ function SaveDocumentModal({ attachment, data, proposalId, onClose, onSaved }) {
                 funding_required_document_id: Number(categoryId),
                 holder_id: category.is_per_holder ? Number(holderId) : null,
             });
-            handleToast({ message: "Anexo guardado nos documentos do processo, por validar.", type: "success" });
+            handleToast({ message: "Anexo guardado nos documentos do processo.", type: "success" });
             onSaved();
         } catch (e) {
             setError(errorMessage(e, "Não foi possível guardar o anexo."));
@@ -270,7 +270,7 @@ function SaveDocumentModal({ attachment, data, proposalId, onClose, onSaved }) {
         <Modal show={!!attachment} onClose={onClose} maxWidth="md">
             <div className="p-5">
                 <h4 className="text-primary font-extrabold text-base mb-1">Guardar como documento do processo</h4>
-                <p className="text-xs text-gray-500 mb-4 break-all">{attachment?.name} — fica «Por validar» nos documentos do processo. O anexo continua no email.</p>
+                <p className="text-xs text-gray-500 mb-4 break-all">{attachment?.name} — entra nos documentos do processo como carregado pela equipa, já validado. O anexo continua no email.</p>
                 <label className="block text-xs font-bold text-gray-600">
                     Categoria
                     <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="mt-1 block w-full rounded-lg border-gray-300 text-sm">
@@ -388,7 +388,7 @@ export default function ProcessEmailCard({ proposalId }) {
                         <>
                             {data.mailbox.needs_reconnect && (
                                 <div role="alert" className="mb-3 rounded-lg border-2 border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
-                                    <p className="font-extrabold">Volte a ligar a sua caixa de email</p>
+                                    <p className="font-extrabold">Volta a ligar a tua caixa de email</p>
                                     {data.mailbox.reconnect_reason && <p>{data.mailbox.reconnect_reason}</p>}
                                     <a href={route("process-email.inbox")} className="font-bold underline">Ligar de novo</a>
                                 </div>

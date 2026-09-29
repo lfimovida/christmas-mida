@@ -478,11 +478,12 @@ class ProcessEmailController extends Controller
 
     /**
      * «Guardar como documento»: o anexo passa a documento do processo, na
-     * categoria escolhida, POR VALIDAR pela gestora. O mesmo caminho do upload
-     * da equipa para uma categoria (FundingDocumentRequestService, cifrado no
-     * disco privado; submitted_at + created_by põem-no «Por validar»), como o
-     * «Guardar como documento» dos ficheiros do WhatsApp (#434). O anexo fica
-     * onde está; o documento é uma cópia com o seu próprio ciclo e expurgo.
+     * categoria escolhida, como UPLOAD DA EQUIPA — já validado, fora do ciclo
+     * de validação (created_by != null), como o «Guardar como documento» dos
+     * ficheiros do WhatsApp depois do #434. Mesmo caminho do upload da equipa
+     * para uma categoria (FundingDocumentRequestService, cifrado no disco
+     * privado). O anexo fica onde está; o documento é uma cópia com o seu
+     * próprio ciclo e expurgo.
      */
     public function saveAsDocument(Request $request, $id, $attachmentId): JsonResponse
     {
@@ -550,7 +551,7 @@ class ProcessEmailController extends Controller
             'document_id'   => $document->id,
         ]);
 
-        return response()->json(['success' => true, 'document_id' => $document->id, 'message' => 'Anexo guardado nos documentos do processo, por validar.']);
+        return response()->json(['success' => true, 'document_id' => $document->id, 'message' => 'Anexo guardado nos documentos do processo.']);
     }
 
     // ------------------------------------------------------------------
@@ -582,8 +583,8 @@ class ProcessEmailController extends Controller
             'email'           => $mailbox?->email ?? mb_strtolower((string) $user->email),
             'status'          => $mailbox?->status,
             // A leitura parou (palavra-passe recusada, ou guardada com uma
-            // APP_KEY que já não é a atual): a página mostra a faixa «Volte a
-            // ligar a sua caixa de email».
+            // APP_KEY que já não é a atual): a página mostra a faixa «Volta a
+            // ligar a tua caixa de email».
             'needs_reconnect' => $mailbox?->status === UserMailbox::STATUS_AUTH_FAILED,
             'reconnect_reason' => $mailbox?->status === UserMailbox::STATUS_AUTH_FAILED
                 ? ($mailbox->last_error_code === MailboxException::CREDENTIAL

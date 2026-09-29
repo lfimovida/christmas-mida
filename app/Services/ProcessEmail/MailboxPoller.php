@@ -454,7 +454,7 @@ class MailboxPoller
      * O aviso de que a caixa deixou de ligar, uma vez por falha. O EMAIL passa
      * por Definições de Email (mailbox_connection_failed) como qualquer email;
      * a notificação na plataforma (sininho) sai sempre — nunca uma falha
-     * silenciosa. A caixa inteligente mostra também a faixa «Volte a ligar».
+     * silenciosa. A caixa inteligente mostra também a faixa «Volta a ligar».
      */
     private function alertOwner(UserMailbox $mailbox): void
     {

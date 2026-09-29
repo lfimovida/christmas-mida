@@ -380,7 +380,7 @@ class ProcessEmailHttpTest extends TestCase
         $this->actingAs($otherGc)->get(route('process.email.attachment', ['id' => $a->id, 'attachmentId' => $attachment->id]))->assertForbidden();
     }
 
-    public function test_save_as_document_creates_a_pending_document_once(): void
+    public function test_save_as_document_creates_a_team_upload_once(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         [$proposal] = $this->creditProcess($gc, '5001');
@@ -389,7 +389,7 @@ class ProcessEmailHttpTest extends TestCase
 
         $this->actingAs($gc)->postJson(route('process.email.save-document', ['id' => $proposal->id, 'attachmentId' => $attachment->id]), [
             'funding_required_document_id' => $category->id,
-        ])->assertOk();
+        ])->assertOk()->assertJsonPath('message', 'Anexo guardado nos documentos do processo.');
 
         $document = Document::sole();
         $this->assertNotNull($document->submitted_at);
