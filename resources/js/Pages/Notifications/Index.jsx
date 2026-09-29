@@ -55,6 +55,7 @@ export default function NotificationsIndex({ auth, notifications }) {
             'process_assigned': 'Processo Atribuído',
             'process_note_added': 'Nova Nota no Processo',
             'whatsapp_client_replied': 'Cliente Respondeu por WhatsApp',
+            'mailbox_connection_failed': 'Caixa de Email Desligada',
             'policy_created': 'Apólice Criada',
             'policy_status_changed': 'Estado da Apólice Alterado',
             'funding_created': 'Financiamento Escriturado',
@@ -138,6 +139,9 @@ export default function NotificationsIndex({ auth, notifications }) {
                 const forClient = data.client_name ? ` — ${data.client_name}` : '';
                 return `Nova nota no processo ${processRef}${author}${forClient}`;
             }
+            case 'mailbox_connection_failed':
+                // LF-100372 — a caixa ligada deixou de aceitar a palavra-passe.
+                return `A tua caixa ${data.mailbox_email || 'de email'} deixou de estar ligada — volta a ligá-la em Email`;
             case 'whatsapp_client_replied': {
                 // O prazo vem à frente de propósito: a Meta só deixa responder
                 // em texto livre durante 24 horas, e é isso que decide se esta
@@ -490,6 +494,10 @@ export default function NotificationsIndex({ auth, notifications }) {
                 // Pre-fill the anniversaries search with the client's NIF so the
                 // birthday client is immediately isolated in the list.
                 router.visit(route('reminders.anniversaries', data.nif ? { search: data.nif } : {}));
+                break;
+
+            case 'mailbox_connection_failed':
+                router.visit(route('process-email.inbox'));
                 break;
 
             case 'policy_payment_at_risk':

@@ -16,6 +16,7 @@ import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal"
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
+import ProcessEmailCard from "@/Components/ProcessManagement/ProcessEmailCard";
 import MessageTextarea, { MessagePreview } from "@/Components/ProcessManagement/MessageTextarea";
 import AssignmentCard from "@/Components/AssignmentCard";
 import { FINANCING_TYPES, financingTypeLabel } from "@/lib/financingTypes";
@@ -8335,6 +8336,16 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     logs={proposal?.whatsappLogs || []}
                                     meta={proposal?.whatsappMeta || null}
                                 />
+                            </section>
+                        )}
+
+                        {/* Email do processo (LF-100372): os emails da caixa da
+                            gestora ligados a este processo, nos dois sentidos,
+                            com resposta e «Guardar como documento». Só para a
+                            regra dos Bancos Mutuantes (permissão do servidor). */}
+                        {!proposal?.is_mock && effectivePermissions.canUseProcessEmail && (
+                            <section className="mb-6 sm:mb-8">
+                                <ProcessEmailCard proposalId={proposal?.id} />
                             </section>
                         )}
 

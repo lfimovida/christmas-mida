@@ -707,6 +707,48 @@ Route::middleware('auth')->group(function () {
             ->middleware('throttle:20,1')
             ->name('process.add-note');
 
+        // LF-100372 + LF-100393 — email dos processos: cada gestora liga a SUA
+        // caixa @lfimovida.pt; os emails de um processo aparecem no detalhe e
+        // na caixa inteligente. Autorização no controlador (ProcessEmailAccess:
+        // a regra dos Bancos Mutuantes), declarada aqui por nome.
+        Route::get('/email', [\App\Http\Controllers\ProcessEmailController::class, 'inbox'])
+            ->name('process-email.inbox');
+        // Testa a palavra-passe no servidor de email: limitado, para a rota não
+        // servir de banco de ensaio de palavras-passe.
+        Route::post('/email/caixa', [\App\Http\Controllers\ProcessEmailController::class, 'connect'])
+            ->middleware(['authz:assertCanUseMailbox', 'throttle:5,1'])
+            ->name('process-email.connect');
+        Route::delete('/email/caixa', [\App\Http\Controllers\ProcessEmailController::class, 'disconnect'])
+            ->middleware('authz:assertCanUseMailbox')
+            ->name('process-email.disconnect');
+        Route::post('/email/caixa/sincronizar', [\App\Http\Controllers\ProcessEmailController::class, 'syncNow'])
+            ->middleware(['authz:assertCanUseMailbox', 'throttle:6,1'])
+            ->name('process-email.sync');
+        Route::post('/email/lidos', [\App\Http\Controllers\ProcessEmailController::class, 'markAllRead'])
+            ->middleware('authz:assertCanUseMailbox')
+            ->name('process-email.read-all');
+        Route::get('/{id}/emails', [\App\Http\Controllers\ProcessEmailController::class, 'thread'])
+            ->whereNumber('id')
+            ->name('process.email.thread');
+        // Um email para fora, da caixa dela: o mesmo teto das notas (LF-152).
+        Route::post('/{id}/emails', [\App\Http\Controllers\ProcessEmailController::class, 'send'])
+            ->whereNumber('id')
+            ->middleware(['authz:authorizeProcess', 'throttle:20,1'])
+            ->name('process.email.send');
+        Route::post('/{id}/emails/resumo', [\App\Http\Controllers\ProcessEmailController::class, 'summarize'])
+            ->whereNumber('id')
+            ->middleware(['authz:authorizeProcess', 'throttle:10,1'])
+            ->name('process.email.summarize');
+        Route::get('/{id}/emails/anexos/{attachmentId}', [\App\Http\Controllers\ProcessEmailController::class, 'attachment'])
+            ->whereNumber('id')
+            ->whereNumber('attachmentId')
+            ->name('process.email.attachment');
+        Route::post('/{id}/emails/anexos/{attachmentId}/documento', [\App\Http\Controllers\ProcessEmailController::class, 'saveAsDocument'])
+            ->whereNumber('id')
+            ->whereNumber('attachmentId')
+            ->middleware('authz:authorizeProcess')
+            ->name('process.email.save-document');
+
         Route::post('/{id}/enviar-aos-bancos', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocumentsToBanks'])
             ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.send-documents-to-banks');

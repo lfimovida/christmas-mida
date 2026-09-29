@@ -90,6 +90,10 @@ class RgpdRetentionInventoryTest extends TestCase
         'scheduled_bank_sends'      => 'ScheduledBankSend::where',
         'whatsapp_messages'         => "'whatsapp_messages'",
         'whatsapp_unmatched_messages' => "DB::table('whatsapp_unmatched_messages')",
+        // LF-100372 / LF-100393 — email dos processos, anexos e resumos por IA.
+        'process_emails'            => "DB::table('process_emails')",
+        'process_email_attachments' => "DB::table('process_email_attachments')",
+        'process_email_summaries'   => "DB::table('process_email_summaries')->where('proposal_id', \$proposal->id)->delete();",
     ];
 
     /**
@@ -101,6 +105,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'anexos de email aos bancos'     => 'purgeBankEmailAttachments',
         'simulação de seguro do relatório' => 'purgeClientReportInsurance',
         'FINEs (submetidas e analisadas)' => 'ProcessManagementController::purgeFines',
+        'anexos dos emails dos processos' => 'AttachmentStore::purgeFilesFor',
     ];
 
     /**
@@ -131,6 +136,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'deleteSimulationMaps',
         'deleteStaffNotifications',
         'anonymiseWhatsAppMessages',
+        'purgeProcessEmails',
     ];
 
     /**
@@ -383,6 +389,29 @@ class RgpdRetentionInventoryTest extends TestCase
         'whatsapp_unmatched_messages.wa_message_id'  => 'mantida: identificador técnico da Meta',
         'whatsapp_unmatched_messages.message_type'   => 'mantida: texto/imagem/…',
         'whatsapp_unmatched_messages.reason'         => 'mantida: porque ficou retida (código fixo do webhook)',
+
+        // --- LF-100372 / LF-100393: email dos processos ---
+        'process_emails.subject'                     => self::PURGED_TEXT . ' (purgeProcessEmails)',
+        'process_emails.body_text'                   => self::PURGED_TEXT . ' (purgeProcessEmails)',
+        'process_emails.from_name'                   => self::PURGED_TEXT . ' (purgeProcessEmails)',
+        'process_emails.from_email'                  => self::PURGED_TEXT . ' (purgeProcessEmails) num email recebido; fica quando é de um banco (contacto profissional) ou num enviado (a própria gestora)',
+        'process_emails.to'                          => self::PURGED_TEXT . ' (purgeProcessEmails)',
+        'process_emails.cc'                          => self::PURGED_TEXT . ' (purgeProcessEmails)',
+        'process_emails.message_id'                  => self::PURGED_TEXT . ' (purgeProcessEmails)',
+        'process_emails.in_reply_to'                 => self::PURGED_TEXT . ' (purgeProcessEmails)',
+        'process_emails.references'                  => self::PURGED_TEXT . ' (purgeProcessEmails)',
+        'process_emails.message_id_hash'             => 'mantida: sha1 do Message-ID, só para um email expurgado não voltar a entrar',
+        'process_emails.direction'                   => 'mantida: entrada/saída',
+        'process_emails.folder'                      => 'mantida: pasta da caixa (INBOX/enviados/plataforma), sem dados da pessoa',
+        'process_emails.matched_by'                  => 'mantida: como foi ligado ao processo (token/resposta/plataforma)',
+        'process_emails.bank_name'                   => 'mantida: que banco escreveu',
+        'process_email_attachments.original_name'    => self::PURGED_TEXT . ' (purgeProcessEmails)',
+        'process_email_attachments.path'             => self::PURGED_TEXT . ' (purgeProcessEmails: o ficheiro sai do disco com a pasta do processo)',
+        'process_email_attachments.sha256'           => self::PURGED_TEXT . ' (purgeProcessEmails)',
+        'process_email_attachments.mime'             => 'mantida: que tipo de ficheiro era',
+        'process_email_attachments.status'           => 'mantida: fica «purged»',
+        'process_email_attachments.refusal_reason'   => 'mantida: código fixo do motivo da recusa',
+        'process_email_summaries.summary'            => 'linha apagada (purgeProcessEmails)',
     ];
 
     private const ACADEMIA = 'Academia/pós-formação: formandos e colaboradores, não titulares de um processo (LF-100185 / LF-100129)';
@@ -501,6 +530,10 @@ class RgpdRetentionInventoryTest extends TestCase
         'real_estate_property_docs_requests'    => self::IMOBILIARIO,
         'real_estate_reminder_logs'             => self::IMOBILIARIO,
         'rvs_cancelled_receipts'                => self::SEGUROS . ' — recibos anulados vistos na RVS',
+        // LF-100372 — a caixa da própria colaboradora (endereço dela, palavra-passe
+        // cifrada, estado da leitura). Não guarda nada de um titular; desligar
+        // a caixa apaga a linha.
+        'user_mailboxes'                        => 'caixa de email da própria gestora (credencial cifrada e estado da leitura), não dados de um titular',
     ];
 
     public function test_every_free_text_column_is_classified(): void

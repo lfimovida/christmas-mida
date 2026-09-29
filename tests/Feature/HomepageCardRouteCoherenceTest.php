@@ -71,6 +71,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'financialEscriturados' => 'financial.escriturados',
         'generateCommissions' => 'commissions.generate',
         'rvsSync' => 'rvs.sync',
+        // LF-100372 — o envelope do topo (caixa inteligente do email dos processos).
+        'processEmail' => 'process-email.inbox',
     ];
 
     /**
@@ -94,6 +96,7 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'financialEscriturados' => 'homepage',
         'generateCommissions' => 'homepage',
         'rvsSync' => 'homepage',
+        'processEmail' => 404,
     ];
 
     protected function setUp(): void

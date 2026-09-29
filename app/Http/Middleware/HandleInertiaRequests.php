@@ -89,7 +89,19 @@ class HandleInertiaRequests extends Middleware
                 'financialEscriturados' => RouteRoleGate::allows($user, 'financial.escriturados'),
                 'generateCommissions' => RouteRoleGate::allows($user, 'commissions.generate'),
                 'rvsSync' => RouteRoleGate::allows($user, 'rvs.sync'),
+                // LF-100372 — o envelope do topo (caixa inteligente): a mesma
+                // guarda da rota process-email.inbox.
+                'processEmail' => \App\Support\ProcessEmailAccess::canUseMailbox($user),
             ],
+            // Emails de processo por ler na caixa da própria gestora (o número
+            // no envelope). Só se conta para quem tem o envelope.
+            'processEmailUnread' => $user && \App\Support\ProcessEmailAccess::canUseMailbox($user)
+                ? \App\Models\ProcessEmail::where('user_id', $user->id)
+                    ->where('direction', \App\Models\ProcessEmail::DIRECTION_IN)
+                    ->whereNull('read_at')
+                    ->whereNull('purged_at')
+                    ->count()
+                : 0,
             // LF-100308 — desenha o cartão «Registos Internos» e o botão «Criar
             // user». A MESMA função que guarda /equipa/criar, para o botão nunca
             // aparecer a quem a rota recusa. Fora de `auth` porque há páginas

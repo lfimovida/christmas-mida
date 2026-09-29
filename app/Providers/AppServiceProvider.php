@@ -30,6 +30,13 @@ class AppServiceProvider extends ServiceProvider
             }
         );
 
+        // LF-100372 — as caixas de email das gestoras lêem-se por IMAP; os
+        // testes do poller trocam o conector por um falso.
+        $this->app->bind(
+            \App\Services\ProcessEmail\MailboxConnector::class,
+            \App\Services\ProcessEmail\ImapConnector::class
+        );
+
         // LF-1165 — a extração da FINE partilha o provider da Mida mas NÃO o
         // seu limite de resposta: 2048 tokens chegam para uma conversa, não
         // para o JSON de uma FINE com vários cenários (chegava cortado em

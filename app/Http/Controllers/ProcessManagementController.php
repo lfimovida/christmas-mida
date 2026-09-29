@@ -4644,6 +4644,9 @@ class ProcessManagementController extends Controller
                 ['CreditTeamManager', 'CreditManager', 'CEO'],
                 true
             ),
+            // LF-100372 — o separador de email do processo (fio, responder,
+            // anexos): a regra dos Bancos Mutuantes, em ProcessEmailAccess.
+            'canUseProcessEmail' => \App\Support\ProcessEmailAccess::allows(Auth::user(), $proposal),
             // Atribuir Gestor(a) de Crédito (LF-148) — CEO/CreditManager
             // anywhere, DDJ inside his own structure.
             'canAssignGc' => $this->canAssignGc($proposal),

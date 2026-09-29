@@ -1,0 +1,159 @@
+<?php
+
+namespace App\Services\ProcessEmail;
+
+use App\Models\ProcessEmail;
+use App\Models\Proposal;
+use App\Models\ProposalBankResponse;
+use App\Models\ProposalEmailLog;
+use App\Models\User;
+use App\Services\DocumentStorageService;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+
+/**
+ * Grava um email de processo — lido numa caixa ou enviado pela plataforma —
+ * e o que se segue dele («banco respondeu»).
+ *
+ * A escrita é feita com a linha do processo BLOQUEADA e a etapa relida, como
+ * o writeUnlessRgpdWithdrawn do ProcessManagementController: ou o email fica
+ * gravado antes de uma retirada de consentimento e a varredura dela apanha-o,
+ * ou a retirada acabou primeiro e o email não chega a existir.
+ */
+class ProcessEmailRecorder
+{
+    public function __construct(private readonly ProcessEmailMatcher $matcher)
+    {
+    }
+
+    /**
+     * @param  array{folder?: ?string, uid?: ?int, uidvalidity?: ?int, mailbox_id?: ?int, truncated?: bool}  $source
+     */
+    public function record(
+        User $owner,
+        Proposal $proposal,
+        ParsedEmail $parsed,
+        string $direction,
+        string $matchedBy,
+        array $source = [],
+        ?ProposalEmailLog $repliedTo = null,
+    ): ?ProcessEmail {
+        $hash = ProcessEmail::hashMessageId($parsed->messageId)
+            ?? sha1('uid:' . ($source['mailbox_id'] ?? 0) . ':' . ($source['folder'] ?? '') . ':' . ($source['uidvalidity'] ?? 0) . ':' . ($source['uid'] ?? 0));
+
+        if (ProcessEmail::where('user_id', $owner->id)->where('message_id_hash', $hash)->exists()) {
+            return null;
+        }
+
+        // Na hora da aplicação: o Eloquent grava a hora «de parede» do Carbon
+        // que recebe, e um Date em UTC ou -0300 ficava gravado desfasado.
+        $sentAt = $parsed->date ? Carbon::instance($parsed->date)->setTimezone(config('app.timezone')) : now();
+        if ($sentAt->gt(now()->addDay())) {
+            $sentAt = now();
+        }
+
+        $written = [];
+        try {
+            $email = DB::transaction(function () use ($owner, $proposal, $parsed, $direction, $matchedBy, $source, $hash, $sentAt, &$written) {
+                $stage = Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage');
+                if ($stage === null || $stage === 'Recusado RGPD') {
+                    return null;
+                }
+
+                $email = ProcessEmail::create([
+                    'proposal_id'     => $proposal->id,
+                    'user_id'         => $owner->id,
+                    'direction'       => $direction,
+                    'folder'          => isset($source['folder']) ? mb_substr((string) $source['folder'], 0, 190) : null,
+                    'imap_uid'        => $source['uid'] ?? null,
+                    'uid_validity'    => $source['uidvalidity'] ?? null,
+                    'message_id'      => $parsed->messageId !== null ? mb_substr($parsed->messageId, 0, 998) : null,
+                    'message_id_hash' => $hash,
+                    'in_reply_to'     => $parsed->inReplyTo,
+                    'references'      => $parsed->references ? implode(' ', array_map(fn ($r) => '<' . $r . '>', $parsed->references)) : null,
+                    'from_email'      => $parsed->fromEmail !== null ? mb_substr($parsed->fromEmail, 0, 255) : null,
+                    'from_name'       => $parsed->fromName,
+                    'to'              => $parsed->to,
+                    'cc'              => $parsed->cc,
+                    'subject'         => $parsed->subject,
+                    'body_text'       => $parsed->text,
+                    'matched_by'      => $matchedBy,
+                    'truncated'       => (bool) ($source['truncated'] ?? false),
+                    'sent_at'         => $sentAt,
+                    // O que ela própria escreveu não fica «por ler» na caixa dela.
+                    'read_at'         => $direction === ProcessEmail::DIRECTION_OUT ? now() : null,
+                ]);
+
+                $written = AttachmentStore::storeFor($email, $parsed->attachments);
+
+                return $email;
+            });
+        } catch (UniqueConstraintViolationException) {
+            // A mesma mensagem gravada entretanto por outra leitura.
+            $this->deleteFiles($written);
+
+            return null;
+        } catch (\Throwable $e) {
+            $this->deleteFiles($written);
+            throw $e;
+        }
+
+        if ($email && $direction === ProcessEmail::DIRECTION_IN) {
+            $this->markBankResponded($email, $proposal, $repliedTo);
+        }
+
+        return $email;
+    }
+
+    /**
+     * Um email de um banco contactado neste processo marca «banco respondeu»
+     * sozinho — e é isso que pára o lembrete diário a esse banco
+     * (SendDailyBankReminders exclui quem tem responded_at). Só marca: não
+     * mexe na etapa, não fecha a cadência do processo inteiro (essa continua a
+     * ser a decisão explícita de «Todos os bancos responderam», LF-358), e não
+     * mexe numa linha que já diz que o banco respondeu. O silenciar dos
+     * lembretes (reminders_muted_at) é outra decisão e fica como estava.
+     */
+    private function markBankResponded(ProcessEmail $email, Proposal $proposal, ?ProposalEmailLog $repliedTo): void
+    {
+        try {
+            $bank = $this->matcher->bankFor($proposal, $email->from_email, $repliedTo);
+            if ($bank === null) {
+                return;
+            }
+
+            $email->update(['bank_name' => $bank]);
+
+            $row = ProposalBankResponse::firstOrNew(['proposal_id' => $proposal->id, 'bank_name' => $bank]);
+            if ($row->responded_at === null) {
+                $row->responded_at = $email->sent_at && $email->sent_at->lte(now()) ? $email->sent_at : now();
+                $row->responded_by = null;
+                $row->save();
+
+                Log::info('Email do banco marcou «banco respondeu»', [
+                    'proposal_id' => $proposal->id,
+                    'bank'        => $bank,
+                    'email_id'    => $email->id,
+                ]);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Não foi possível marcar «banco respondeu» a partir de um email', [
+                'proposal_id' => $proposal->id,
+                'email_id'    => $email->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /** @param array<int, string> $paths */
+    private function deleteFiles(array $paths): void
+    {
+        $disk = Storage::disk(DocumentStorageService::DISK);
+        foreach ($paths as $path) {
+            $disk->delete($path);
+        }
+    }
+}

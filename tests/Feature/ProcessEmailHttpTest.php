@@ -1,0 +1,448 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Document;
+use App\Models\FundingRequiredDocument;
+use App\Models\ProcessEmail;
+use App\Models\ProcessEmailAttachment;
+use App\Models\ProcessEmailSummary;
+use App\Models\UserMailbox;
+use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\ProcessEmail\MailboxPoller;
+use App\Services\ProcessEmail\SmtpMailerFactory;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Inertia\Testing\AssertableInertia as Assert;
+use Tests\Concerns\MakesProcessEmailFixtures;
+use Tests\Support\FakeSmtpMailerFactory;
+use Tests\TestCase;
+
+/**
+ * LF-100372 + LF-100393 — as rotas: ligar a caixa (credencial cifrada, nunca
+ * devolvida), quem vê o fio de que processo, responder (cabeçalhos do fio,
+ * token, sem injeção), anexos e «Guardar como documento», e o resumo por IA.
+ */
+class ProcessEmailHttpTest extends TestCase
+{
+    use MakesProcessEmailFixtures;
+    use RefreshDatabase;
+
+    private FakeSmtpMailerFactory $smtp;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->setUpProcessEmail();
+        Storage::fake('private');
+        $this->smtp = new FakeSmtpMailerFactory();
+        $this->app->instance(SmtpMailerFactory::class, $this->smtp);
+    }
+
+    // ------------------------------------------------------------------
+    // Ligar a caixa
+    // ------------------------------------------------------------------
+
+    public function test_connecting_tests_the_password_and_stores_it_encrypted_and_never_returns_it(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $this->imap->account($gc->email, 'Segredo123');
+        $this->smtp->passwords[$gc->email] = 'Segredo123';
+
+        $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'errada'])
+            ->assertSessionHasErrors(['password' => 'O servidor de email recusou a palavra-passe de gc.teste@lfimovida.pt.']);
+        $this->assertSame(0, UserMailbox::count());
+
+        $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'Segredo123'])
+            ->assertSessionHasNoErrors();
+
+        $mailbox = UserMailbox::sole();
+        $this->assertSame('Segredo123', $mailbox->password);
+        $raw = DB::table('user_mailboxes')->value('password');
+        $this->assertStringNotContainsString('Segredo123', $raw);
+        $this->assertArrayNotHasKey('password', $mailbox->toArray());
+
+        $this->actingAs($gc)->get(route('process-email.inbox'))
+            ->assertOk()
+            ->assertDontSee('Segredo123')
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('ProcessEmail/Inbox')
+                ->where('mailbox.connected', true)
+                ->where('mailbox.email', 'gc.teste@lfimovida.pt')
+                ->missing('mailbox.password'));
+    }
+
+    public function test_only_her_own_lfimovida_address_can_be_connected(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@gmail.test');
+        $this->imap->account($gc->email, 'x');
+
+        $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'x'])
+            ->assertSessionHasErrors('password');
+        $this->assertSame(0, UserMailbox::count());
+        $this->assertSame(0, $this->imap->opens);
+    }
+
+    public function test_disconnecting_deletes_the_credential(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $this->connectMailbox($gc);
+
+        $this->actingAs($gc)->delete(route('process-email.disconnect'))->assertRedirect();
+
+        $this->assertSame(0, DB::table('user_mailboxes')->count());
+    }
+
+    public function test_reconnecting_after_an_auth_failure_resumes_reading(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $mailbox = $this->connectMailbox($gc, 'antiga');
+        $mailbox->forceFill(['status' => UserMailbox::STATUS_AUTH_FAILED, 'next_poll_at' => null, 'consecutive_failures' => 3, 'alerted_at' => now()])->save();
+        $this->imap->setPassword($gc->email, 'nova');
+        $this->smtp->passwords[$gc->email] = 'nova';
+
+        $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'nova'])->assertSessionHasNoErrors();
+
+        $mailbox->refresh();
+        $this->assertSame(UserMailbox::STATUS_ACTIVE, $mailbox->status);
+        $this->assertSame('nova', $mailbox->password);
+        $this->assertNull($mailbox->alerted_at);
+        $this->assertSame(1, $this->app->make(MailboxPoller::class)->pollDue()['mailboxes']);
+    }
+
+    // ------------------------------------------------------------------
+    // Quem vê o quê
+    // ------------------------------------------------------------------
+
+    public function test_thread_access_follows_the_bank_manager_rule(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $otherGc = $this->staff('CreditTeamManager', 'outra.gc@lfimovida.pt');
+        $super = $this->staff('CreditManager', 'super@lfimovida.pt');
+        $ceo = $this->staff('CEO', 'ceo@lfimovida.pt');
+        $consultant = $this->staff('Consultant', 'consultor@lfimovida.pt');
+        $ops = $this->staff('OperationsDirector', 'ops@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $this->storeEmail($gc, $proposal, ['subject' => '[LF-5001] FINE', 'body_text' => 'texto do banco']);
+
+        $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))
+            ->assertOk()->assertJsonPath('items.0.body', 'texto do banco');
+        $this->actingAs($super)->getJson(route('process.email.thread', ['id' => $proposal->id]))->assertOk();
+        $this->actingAs($ceo)->getJson(route('process.email.thread', ['id' => $proposal->id]))->assertOk();
+
+        $this->actingAs($otherGc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->assertForbidden();
+        $this->actingAs($consultant)->getJson(route('process.email.thread', ['id' => $proposal->id]))->assertNotFound();
+        $this->actingAs($ops)->getJson(route('process.email.thread', ['id' => $proposal->id]))->assertNotFound();
+        $this->actingAs($consultant)->get(route('process-email.inbox'))->assertNotFound();
+    }
+
+    public function test_opening_the_thread_marks_only_her_received_emails_as_read(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $super = $this->staff('CreditManager', 'super@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $hers = $this->storeEmail($gc, $proposal, []);
+        $supers = $this->storeEmail($super, $proposal, []);
+
+        $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->assertOk();
+
+        $this->assertNotNull($hers->fresh()->read_at);
+        $this->assertNull($supers->fresh()->read_at);
+    }
+
+    // ------------------------------------------------------------------
+    // Responder
+    // ------------------------------------------------------------------
+
+    public function test_a_reply_goes_out_from_her_mailbox_with_the_token_and_thread_headers(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $this->connectMailbox($gc);
+        $incoming = $this->storeEmail($gc, $proposal, [
+            'subject' => 'RE: Re: [LF-4999] Simulação', 'message_id' => 'orig-1@bpi.test',
+            'references' => '<first@lfimovida.pt>', 'from_email' => 'gestor@bpi.test',
+        ]);
+
+        $this->actingAs($gc)->postJson(route('process.email.send', ['id' => $proposal->id]), [
+            'to'          => ['gestor@bpi.test'],
+            'body'        => "Obrigada.\nCumprimentos",
+            'reply_to_id' => $incoming->id,
+        ])->assertOk();
+
+        [$sent] = $this->smtp->sent();
+        $message = $sent->getOriginalMessage();
+        $this->assertSame('gc.teste@lfimovida.pt', $message->getFrom()[0]->getAddress());
+        // O token deste processo, e só este; um «Re:».
+        $this->assertSame('Re: [LF-5001] Simulação', $message->getSubject());
+        $this->assertSame('<orig-1@bpi.test>', $message->getHeaders()->get('In-Reply-To')->getBodyAsString());
+        $this->assertSame('<first@lfimovida.pt> <orig-1@bpi.test>', $message->getHeaders()->get('References')->getBodyAsString());
+
+        $out = ProcessEmail::where('direction', 'out')->sole();
+        $this->assertSame('platform', $out->matched_by);
+        $this->assertSame(trim($message->getHeaders()->get('Message-ID')->getBodyAsString(), '<>'), $out->message_id);
+        $this->assertStringStartsWith('lf.' . $proposal->id . '.', $out->message_id);
+        $this->assertSame([['email' => 'gestor@bpi.test', 'name' => null]], $out->to);
+
+        // Cópia na pasta dos enviados dela.
+        $this->assertSame('Sent', $this->imap->appended[0]['folder']);
+    }
+
+    public function test_the_reply_to_our_platform_message_comes_back_to_the_same_process(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $mailbox = $this->connectMailbox($gc);
+
+        $this->actingAs($gc)->postJson(route('process.email.send', ['id' => $proposal->id]), [
+            'to' => ['gestor@bpi.test'], 'subject' => 'Pedido', 'body' => 'Olá',
+        ])->assertOk();
+        $ours = ProcessEmail::sole()->message_id;
+
+        // O banco responde e apaga o token do assunto.
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => 'Resposta', 'in_reply_to' => $ours]));
+        DB::table('user_mailboxes')->where('id', $mailbox->id)->update(['next_poll_at' => now()->subMinute()]);
+        $this->app->make(MailboxPoller::class)->pollMailbox($mailbox->id);
+
+        $reply = ProcessEmail::where('direction', 'in')->sole();
+        $this->assertSame($proposal->id, $reply->proposal_id);
+        $this->assertSame('reply', $reply->matched_by);
+        // A cópia nos enviados (mesmo Message-ID) não entrou uma segunda vez.
+        $this->assertSame(1, ProcessEmail::where('direction', 'out')->count());
+    }
+
+    public function test_crlf_in_subject_or_recipients_never_becomes_a_header(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $this->connectMailbox($gc);
+
+        $this->actingAs($gc)->postJson(route('process.email.send', ['id' => $proposal->id]), [
+            'to' => ["gestor@bpi.test\r\nBcc: espiao@mal.test"], 'subject' => 'x', 'body' => 'y',
+        ])->assertStatus(422);
+        $this->assertSame([], $this->smtp->sent());
+
+        $this->actingAs($gc)->postJson(route('process.email.send', ['id' => $proposal->id]), [
+            'to' => ['gestor@bpi.test'], 'subject' => "Pedido\r\nBcc: espiao@mal.test", 'body' => 'y',
+        ])->assertOk();
+        $message = $this->smtp->sent()[0]->getOriginalMessage();
+        $this->assertSame([], $message->getBcc());
+        $this->assertSame('[LF-5001] Pedido Bcc: espiao@mal.test', $message->getSubject());
+        $this->assertStringNotContainsString("\r\nBcc:", $this->smtp->sent()[0]->toString());
+    }
+
+    public function test_replying_to_an_email_of_another_process_is_refused(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$a] = $this->creditProcess($gc, '5001');
+        [$b] = $this->creditProcess($gc, '5002', 'Rui Costa', '123456789');
+        $this->connectMailbox($gc);
+        $emailOfB = $this->storeEmail($gc, $b, []);
+
+        $this->actingAs($gc)->postJson(route('process.email.send', ['id' => $a->id]), [
+            'to' => ['x@bpi.test'], 'body' => 'y', 'reply_to_id' => $emailOfB->id,
+        ])->assertNotFound();
+        $this->assertSame([], $this->smtp->sent());
+    }
+
+    public function test_sending_obeys_the_email_settings_switch_and_needs_a_mailbox(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+
+        $this->actingAs($gc)->postJson(route('process.email.send', ['id' => $proposal->id]), [
+            'to' => ['x@bpi.test'], 'subject' => 's', 'body' => 'y',
+        ])->assertStatus(422)->assertJsonPath('errors.body.0', 'Liga primeiro a tua caixa de email (Email, no topo da página).');
+
+        $this->connectMailbox($gc);
+        DB::table('email_notification_settings')
+            ->where('email_notification_type_id', DB::table('email_notification_types')->where('key', 'process_email_reply')->value('id'))
+            ->update(['is_enabled' => false]);
+
+        $this->actingAs($gc)->postJson(route('process.email.send', ['id' => $proposal->id]), [
+            'to' => ['x@bpi.test'], 'subject' => 's', 'body' => 'y',
+        ])->assertStatus(422)->assertJsonPath('errors.body.0', 'O envio de emails a partir dos processos está desligado em Definições de Email.');
+        $this->assertSame([], $this->smtp->made);
+    }
+
+    public function test_the_test_recipient_override_applies_to_her_emails_too(): void
+    {
+        // O listener do desvio é registado no arranque do AppServiceProvider,
+        // só quando a variável existe: regista-se aqui com ela ligada.
+        config(['mail.override.recipient' => 'caixa-testes@lfimovida.pt']);
+        (new \App\Providers\AppServiceProvider($this->app))->boot();
+
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $this->connectMailbox($gc);
+
+        $this->actingAs($gc)->postJson(route('process.email.send', ['id' => $proposal->id]), [
+            'to' => ['cliente.real@exemplo.test'], 'subject' => 's', 'body' => 'y',
+        ])->assertOk();
+
+        $message = $this->smtp->sent()[0]->getOriginalMessage();
+        $this->assertSame(['caixa-testes@lfimovida.pt'], array_map(fn ($a) => $a->getAddress(), $message->getTo()));
+    }
+
+    // ------------------------------------------------------------------
+    // Anexos
+    // ------------------------------------------------------------------
+
+    public function test_attachment_is_served_only_inside_its_process_with_safe_headers(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $otherGc = $this->staff('CreditTeamManager', 'outra.gc@lfimovida.pt');
+        [$a] = $this->creditProcess($gc, '5001');
+        [$b] = $this->creditProcess($gc, '5002', 'Rui Costa', '123456789');
+        $attachment = $this->storedPdf($gc, $a);
+
+        $this->actingAs($gc)->get(route('process.email.attachment', ['id' => $a->id, 'attachmentId' => $attachment->id]))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')
+            ->assertHeader('X-Content-Type-Options', 'nosniff')
+            ->assertHeader('Content-Security-Policy', 'sandbox');
+        $this->assertSame($this->pdfBytes(), $this->actingAs($gc)->get(route('process.email.attachment', ['id' => $a->id, 'attachmentId' => $attachment->id]))->getContent());
+
+        // O id do anexo pela porta de outro processo: 404.
+        $this->actingAs($gc)->get(route('process.email.attachment', ['id' => $b->id, 'attachmentId' => $attachment->id]))->assertNotFound();
+        $this->actingAs($otherGc)->get(route('process.email.attachment', ['id' => $a->id, 'attachmentId' => $attachment->id]))->assertForbidden();
+    }
+
+    public function test_save_as_document_creates_a_pending_document_once(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $category = FundingRequiredDocument::create(['financing_type' => 'Crédito Pessoal', 'title' => 'Declaração do banco', 'order' => 1, 'is_per_holder' => false]);
+        $attachment = $this->storedPdf($gc, $proposal);
+
+        $this->actingAs($gc)->postJson(route('process.email.save-document', ['id' => $proposal->id, 'attachmentId' => $attachment->id]), [
+            'funding_required_document_id' => $category->id,
+        ])->assertOk();
+
+        $document = Document::sole();
+        $this->assertNotNull($document->submitted_at);
+        $this->assertSame($gc->id, (int) $document->created_by);
+        $this->assertSame($document->id, (int) $attachment->fresh()->document_id);
+
+        $this->actingAs($gc)->postJson(route('process.email.save-document', ['id' => $proposal->id, 'attachmentId' => $attachment->id]), [
+            'funding_required_document_id' => $category->id,
+        ])->assertStatus(422);
+        $this->assertSame(1, Document::count());
+    }
+
+    public function test_save_as_document_is_refused_after_consent_withdrawal(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $category = FundingRequiredDocument::create(['financing_type' => 'Crédito Pessoal', 'title' => 'Declaração do banco', 'order' => 1, 'is_per_holder' => false]);
+        $attachment = $this->storedPdf($gc, $proposal);
+        $proposal->update(['stage' => 'Recusado RGPD']);
+
+        $this->actingAs($gc)->postJson(route('process.email.save-document', ['id' => $proposal->id, 'attachmentId' => $attachment->id]), [
+            'funding_required_document_id' => $category->id,
+        ])->assertForbidden();
+        $this->assertSame(0, Document::count());
+    }
+
+    // ------------------------------------------------------------------
+    // Resumo por IA
+    // ------------------------------------------------------------------
+
+    public function test_summary_sends_only_the_redacted_minimum_and_is_stored(): void
+    {
+        config(['process_email.ai_summaries' => true, 'services.mida.azure.endpoint' => 'https://ia.test', 'services.mida.azure.api_key' => 'k']);
+        $provider = new class implements MidaProvider {
+            public array $calls = [];
+
+            public function chat(array $messages, array $tools = []): array
+            {
+                $this->calls[] = $messages;
+
+                return ['content' => 'O BPI enviou a FINE; falta a resposta da CGD.', 'tool_calls' => [], 'finish_reason' => 'stop', 'prompt_tokens' => 0, 'completion_tokens' => 0, 'total_tokens' => 0];
+            }
+
+            public function name(): string
+            {
+                return 'fake';
+            }
+        };
+        $this->app->instance(MidaProvider::class, $provider);
+
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $this->storeEmail($gc, $proposal, [
+            'subject'   => '[LF-5001] FINE Joana',
+            'body_text' => "Segue a FINE da cliente NIF 245678913, contacto joana@cliente.test.\n\nEm 27/09, Ana escreveu:\n> texto antigo",
+            'from_email' => 'gestor@bpi.test', 'bank_name' => 'BPI', 'to' => [['email' => 'gc.teste@lfimovida.pt', 'name' => null]],
+        ]);
+
+        $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => now()->toDateString()])
+            ->assertOk()->assertJsonPath('text', 'O BPI enviou a FINE; falta a resposta da CGD.');
+
+        $sent = $provider->calls[0][1]['content'];
+        $this->assertStringContainsString('Recebido do banco BPI', $sent);
+        $this->assertStringContainsString('Segue a FINE da cliente', $sent);
+        foreach (['245678913', 'joana@cliente.test', 'gc.teste@lfimovida.pt', 'texto antigo', '[LF-5001]'] as $leak) {
+            $this->assertStringNotContainsString($leak, $sent);
+        }
+        $this->assertSame(1, ProcessEmailSummary::where('proposal_id', $proposal->id)->count());
+    }
+
+    public function test_with_ai_off_nothing_is_sent(): void
+    {
+        config(['process_email.ai_summaries' => false, 'services.mida.azure.endpoint' => 'https://ia.test', 'services.mida.azure.api_key' => 'k']);
+        $provider = new class implements MidaProvider {
+            public int $calls = 0;
+
+            public function chat(array $messages, array $tools = []): array
+            {
+                $this->calls++;
+
+                return ['content' => 'x'];
+            }
+
+            public function name(): string
+            {
+                return 'fake';
+            }
+        };
+        $this->app->instance(MidaProvider::class, $provider);
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $this->storeEmail($gc, $proposal, []);
+
+        $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => now()->toDateString()])
+            ->assertStatus(422);
+        $this->assertSame(0, $provider->calls);
+    }
+
+    // ------------------------------------------------------------------
+
+    private function storeEmail($owner, $proposal, array $attrs): ProcessEmail
+    {
+        $messageId = $attrs['message_id'] ?? uniqid('t', true) . '@banco.test';
+
+        return ProcessEmail::create(array_merge([
+            'proposal_id'     => $proposal->id,
+            'user_id'         => $owner->id,
+            'direction'       => 'in',
+            'folder'          => 'INBOX',
+            'message_id'      => $messageId,
+            'message_id_hash' => ProcessEmail::hashMessageId($messageId),
+            'from_email'      => 'gestor@bpi.test',
+            'subject'         => '[LF-' . $proposal->number . '] assunto',
+            'body_text'       => 'corpo',
+            'matched_by'      => 'token',
+            'sent_at'         => now(),
+        ], $attrs));
+    }
+
+    private function storedPdf($owner, $proposal): ProcessEmailAttachment
+    {
+        $email = $this->storeEmail($owner, $proposal, []);
+        \App\Services\ProcessEmail\AttachmentStore::storeFor($email, [['filename' => 'FINE.pdf', 'mime' => 'application/pdf', 'content' => $this->pdfBytes()]]);
+
+        return ProcessEmailAttachment::where('process_email_id', $email->id)->sole();
+    }
+}

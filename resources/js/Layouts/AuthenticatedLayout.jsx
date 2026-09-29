@@ -3,13 +3,15 @@ import Dropdown from "@/Components/Dropdown";
 import { Link, usePage } from "@inertiajs/react";
 import { AiOutlineMenu } from "react-icons/ai";
 import { BellIcon } from "@/Components/Icons";
-import { BookOpen } from "lucide-react";
+import { BookOpen, Mail } from "lucide-react";
 import NewsContainer from "@/Components/NewsContainer";
 import SeoHead from "@/Components/SeoHead";
 import { useEffect, useState } from "react";
 
 export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-secondary" }) {
-    const { unreadNotificationsCount = 0 } = usePage().props;
+    const { unreadNotificationsCount = 0, routeAccess = {}, processEmailUnread = 0 } = usePage().props;
+    // LF-100372 — o envelope só aparece a quem a rota da caixa deixa entrar.
+    const showProcessEmail = !!routeAccess?.processEmail;
     const [unreadCount, setUnreadCount] = useState(unreadNotificationsCount || 0);
 
     const isTrainee = user?.roles?.some((r) => (typeof r === 'string' ? r : r?.name) === 'Trainee');
@@ -71,6 +73,21 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                             >
                                 <BookOpen className="w-6 h-6" />
                             </Link>
+                            {showProcessEmail && (
+                                <Link
+                                    href={route("process-email.inbox")}
+                                    className="relative text-white"
+                                    title="Email dos processos"
+                                    aria-label="Email dos processos"
+                                >
+                                    <Mail className="w-6 h-6" />
+                                    {processEmailUnread > 0 && (
+                                        <span className="absolute -top-1 -right-1 bg-accent text-white text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
+                                            {processEmailUnread}
+                                        </span>
+                                    )}
+                                </Link>
+                            )}
                             <Link
                                 href={route("notifications.index")}
                                 className="relative text-white"
@@ -122,6 +139,21 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                         >
                             <BookOpen className="w-6 h-6 sm:w-[30px] sm:h-[30px]" />
                         </Link>
+                        {showProcessEmail && (
+                            <Link
+                                href={route("process-email.inbox")}
+                                className="relative text-white hover:text-primary transition-colors"
+                                title="Email dos processos"
+                                aria-label="Email dos processos"
+                            >
+                                <Mail className="w-6 h-6 sm:w-[30px] sm:h-[30px]" />
+                                {processEmailUnread > 0 && (
+                                    <span className="absolute -top-1 -right-1 bg-accent text-white text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
+                                        {processEmailUnread}
+                                    </span>
+                                )}
+                            </Link>
+                        )}
                         <Link
                             href={route("notifications.index")}
                             className="relative text-white hover:text-primary transition-colors"

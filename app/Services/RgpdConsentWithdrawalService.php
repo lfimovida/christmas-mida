@@ -156,6 +156,7 @@ class RgpdConsentWithdrawalService
             // numbers are the only link from this proposal to the inbound
             // WhatsApp messages that never matched a process.
             self::anonymiseWhatsAppMessages($proposal);
+            self::purgeProcessEmails($proposal);
             self::anonymiseAccountHolders($proposal);
             self::purgeDocuments($proposal);
             self::purgeFines($proposal);
@@ -1333,6 +1334,63 @@ class RgpdConsentWithdrawalService
         DB::table('funding_simulation_maps')
             ->where('proposal_id', $proposal->id)
             ->delete();
+    }
+
+    /**
+     * Os emails do processo lidos nas caixas das gestoras e enviados por elas
+     * (LF-100372), os anexos e os resumos por IA (LF-100393).
+     *
+     * Mesma convenção do anonymiseEmailLogs e do WhatsApp: a linha do email
+     * fica — que houve um email, em que sentido, quando, de que banco —, o
+     * conteúdo não: assunto, texto, destinatários, ids de mensagem e o
+     * remetente de um email recebido (salvo quando é um banco, contacto
+     * profissional; o de um enviado é a própria gestora). Os anexos
+     * saem do disco (a pasta inteira do processo) e as linhas ficam só com o
+     * tipo e o tamanho. Os resumos por IA são texto sobre o cliente e são
+     * apagados. A deduplicação usa o hash do Message-ID, que fica: um email
+     * já expurgado que volte a ser lido não volta a entrar (e o poller também
+     * recusa processos em «Recusado RGPD»).
+     */
+    private static function purgeProcessEmails(?Proposal $proposal): void
+    {
+        if (!$proposal) {
+            return;
+        }
+
+        DB::table('process_emails')
+            ->where('proposal_id', $proposal->id)
+            ->update([
+                'subject'     => self::PURGED_PLACEHOLDER,
+                'body_text'   => null,
+                'from_name'   => null,
+                'to'          => null,
+                'cc'          => null,
+                'message_id'  => null,
+                'in_reply_to' => null,
+                'references'  => null,
+                'purged_at'   => now(),
+                'updated_at'  => now(),
+            ]);
+
+        DB::table('process_emails')
+            ->where('proposal_id', $proposal->id)
+            ->where('direction', 'in')
+            ->whereNull('bank_name')
+            ->update(['from_email' => self::PURGED_PLACEHOLDER]);
+
+        \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
+
+        DB::table('process_email_attachments')
+            ->where('proposal_id', $proposal->id)
+            ->update([
+                'original_name' => null,
+                'path'          => null,
+                'sha256'        => null,
+                'status'        => \App\Models\ProcessEmailAttachment::STATUS_PURGED,
+                'updated_at'    => now(),
+            ]);
+
+        DB::table('process_email_summaries')->where('proposal_id', $proposal->id)->delete();
     }
 
     /**
