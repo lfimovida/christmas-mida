@@ -33,17 +33,21 @@
 	<PropertyGroup>
 		<LfWebAppUrl Condition="'$(LfWebAppUrl)' == ''">$(LF_WEB_APP_URL)</LfWebAppUrl>
 		<LfWebAppUrl Condition="'$(LfWebAppUrl)' == ''">https://lfimovida.pt</LfWebAppUrl>
-		<ApplicationTitle Condition="'$(LfWebAppUrl)' != 'https://lfimovida.pt'">Grupo L&amp;F (teste)</ApplicationTitle>
+		<!-- -p:LfWebAppUrl is a global property and cannot be rewritten here. -->
+		<LfStartUrl>$(LfWebAppUrl.TrimEnd('/'))</LfStartUrl>
+		<ApplicationTitle Condition="'$(LfStartUrl)' != 'https://lfimovida.pt'">Grupo L&amp;F (teste)</ApplicationTitle>
 	</PropertyGroup>
 
 	<ItemGroup>
-		<AssemblyMetadata Include="LfWebAppUrl" Value="$(LfWebAppUrl)" />
+		<AssemblyMetadata Include="LfWebAppUrl" Value="$(LfStartUrl)" />
 	</ItemGroup>
 
 	<!-- Same rule as AppConfig.Create, checked before anything is built. -->
 	<Target Name="LfValidateWebAppUrl" BeforeTargets="BeforeBuild">
-		<Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(LfWebAppUrl)', '^https://(lfimovida\.pt|[a-z0-9-]+\.outsmartis\.dev)/?$'))"
+		<Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(LfStartUrl)', '^https://(lfimovida\.pt|[a-z0-9-]+\.outsmartis\.dev)/?$'))"
 		       Text="LfWebAppUrl '$(LfWebAppUrl)' não é permitido: use https://lfimovida.pt ou https://&lt;nome&gt;.outsmartis.dev." />
+		<!-- In the build log of every run: which platform this package opens. -->
+		<Message Importance="high" Text="LfWebAppUrl = $(LfStartUrl) ($(ApplicationTitle))" />
 	</Target>
 
 	<ItemGroup>

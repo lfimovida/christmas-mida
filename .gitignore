@@ -35,3 +35,14 @@ yarn-error.log
 /playwright-report/
 /test-results/
 /blob-report/
+
+# App móvel (LF-100395): chaves de assinatura nunca entram no repositório
+*.keystore
+*.jks
+*.p12
+*.p8
+*.mobileprovision
+*.key
+*.pem
+*.csr
+*.cer

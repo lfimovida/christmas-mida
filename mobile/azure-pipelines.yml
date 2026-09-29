@@ -83,9 +83,14 @@ parameters:
 
 # Chega ao dotnet publish como variável de ambiente; o csproj lê-a
 # (LfWebAppUrl), recusa tudo o que não seja lfimovida.pt ou *.outsmartis.dev
-# e marca os builds de teste com "(teste)" no nome da app.
+# e marca os builds de teste com "(teste)" no nome da app. Um valor com '$'
+# ou '%' nunca passa: o Azure DevOps expandiria $(SEGREDO) dentro dele, e um
+# segredo que parecesse um nome de host acabaria embutido na app.
 variables:
-  LF_WEB_APP_URL: ${{ parameters.webAppUrl }}
+  ${{ if or(contains(parameters.webAppUrl, '$'), contains(parameters.webAppUrl, '%')) }}:
+    LF_WEB_APP_URL: invalido
+  ${{ else }}:
+    LF_WEB_APP_URL: ${{ parameters.webAppUrl }}
 
 extends:
   template: pipelines/mobile/maui-app.yml@templates
@@ -102,9 +107,11 @@ extends:
     variableGroup: lfimovida-mobile
     appleCertificateSecureFile: lfimovida-apple-distribution.p12
     playServiceAccountSecureFile: lfimovida-play-sa.json
-    # iosProfileSecureFile, androidKeystoreSecureFile e storeEnvironment ficam
-    # nos nomes por omissão: lfimovida-appstore.mobileprovision,
-    # lfimovida-upload.keystore e lfimovida-store.
+    # iosProfileSecureFile e androidKeystoreSecureFile ficam nos nomes por
+    # omissão: lfimovida-appstore.mobileprovision e lfimovida-upload.keystore.
+    # Um build de teste promove-se para lfimovida-store-teste, um environment
+    # cuja verificação nunca passa: um build de teste nunca chega às lojas.
+    storeEnvironment: ${{ iif(eq(parameters.webAppUrl, 'https://lfimovida.pt'), 'lfimovida-store', 'lfimovida-store-teste') }}
     # SHA-256 da chave de upload: preencher quando o Ivo criar o keystore, e o
     # pipeline passa a recusar um AAB assinado por outra chave.
     androidUploadCertSha256: ''

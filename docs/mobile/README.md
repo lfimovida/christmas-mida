@@ -22,6 +22,12 @@ DevOps. Nunca no repositório, nunca em chat, nunca no cofre dos agentes. Um
 keystore Android perdido não se recupera: com Play App Signing a Google pode
 repor a chave de upload, mas é um processo manual de dias.
 
+Os comandos abaixo que geram chaves correm **fora do repositório** (ex.
+`cd "$(mktemp -d)"`): escrevem a chave privada em claro na pasta atual. Depois
+de guardar os ficheiros finais no KeePass e no Azure DevOps, apagar a pasta
+(`.key`, `.pem`, `.csr`, `.cer` incluídos). O `.gitignore` recusa estes
+tipos de ficheiro, mas não se conta com isso.
+
 ### 1. Apple (conta Apple Developer da L&F)
 
 1. **Team ID**: Membership details. Vai para o `apple-app-site-association` (passo 5).
@@ -81,12 +87,16 @@ repor a chave de upload, mas é um processo manual de dias.
    release, enviar o `.aab`. Isto também fixa o nome do pacote
    `pt.lfimovida.app`.
 4. **Conta de serviço** para o pipeline: Google Cloud Console (um projeto da
-   L&F) → IAM → Service accounts → criar (ex. `azure-devops-play`) → Keys →
-   Add key → JSON. Gravar como `lfimovida-play-sa.json`. Depois, Play Console
-   → Utilizadores e autorizações → Convidar o e-mail da conta de serviço → só
-   esta app, com: *Lançar apps para faixas de teste*, *Gerir faixas de teste e
-   editar listas de testadores* e *Lançar para produção, excluir dispositivos
-   e usar a assinatura de apps do Play*. Sem isto os envios falham com 403.
+   L&F) → APIs & Services → ativar a **Google Play Android Developer API**
+   (sem ela o primeiro envio falha com «API has not been used in project …
+   or it is disabled») → IAM → Service accounts → criar (ex.
+   `azure-devops-play`) → Keys → Add key → JSON (se a organização Google
+   bloquear chaves, é a política `iam.disableServiceAccountKeyCreation`).
+   Gravar como `lfimovida-play-sa.json`. Depois, Play Console → Utilizadores
+   e autorizações → Convidar o e-mail da conta de serviço → só esta app, com:
+   *Lançar apps para faixas de teste* e *Lançar para produção, excluir
+   dispositivos e usar a assinatura de apps do Play*. Sem isto os envios
+   falham com 403; as autorizações novas podem levar algumas horas a valer.
 5. **SHA-256 da chave de assinatura da app**: Play Console → Integridade da
    app → Assinatura de apps. Vai para o `assetlinks.json` (passo 5).
 6. **Ficha da loja e formulários**: descrição, capturas, ícone 512×512
@@ -116,9 +126,13 @@ repor a chave de upload, mas é um processo manual de dias.
    Outsmartis.Core → Security, dar **Read** a *LFSeguros Build Service
    (outsmartis)*. Se o projeto LFSeguros tiver *Limit job authorization scope
    to current project for non-release pipelines* ligado (Project settings →
-   Pipelines → Settings), desligar, ou o checkout do template falha. Enquanto
-   o template não estiver integrado no `main` do Outsmartis.Core, o YAML
-   aponta para o branch `claude/mobile-ci`.
+   Pipelines → Settings), o checkout do template falha. Desligá-lo alarga o
+   token de **todos** os pipelines do LFSeguros à organização inteira (e pode
+   estar bloqueado ao nível da organização): preferir, se funcionar, só dar o
+   Read acima e autorizar o repositório no primeiro run. Enquanto o template
+   não estiver integrado no `main` do Outsmartis.Core, o YAML aponta para o
+   branch `claude/mobile-ci`; antes do primeiro envio para produção, passar
+   para `refs/heads/main` (ou uma tag).
 4. **Grupo de variáveis** (Pipelines → Library → + Variable group), nome
    **`lfimovida-mobile`**. Marcar como secretas (cadeado) as que o são:
 
@@ -143,11 +157,26 @@ repor a chave de upload, mas é um processo manual de dias.
    | `lfimovida-apple-distribution.p12` | certificado Apple Distribution com a chave privada (1.3) |
    | `lfimovida-appstore.mobileprovision` | perfil App Store (1.4) |
 
-6. **Environment** (Pipelines → Environments → New environment), nome
-   **`lfimovida-store`**, sem recursos. Em *Approvals and checks* → +
-   **Approvals**, com quem pode aprovar uma publicação nas lojas. É a segunda
-   barreira dos stages de promoção.
-7. **Autorizar o pipeline**: no primeiro run o Azure DevOps pede *Permit*
+6. **Environments** (Pipelines → Environments → New environment), sem
+   recursos, **os dois criados antes do primeiro run** (o Azure DevOps cria
+   sozinho um environment que falte, sem verificação nenhuma):
+   - **`lfimovida-store`**: em *Approvals and checks* → + **Approvals**, com
+     quem pode aprovar uma publicação nas lojas, e desligar *Allow approvers
+     to approve their own runs*. É a segunda barreira dos stages de promoção.
+   - **`lfimovida-store-teste`**: para onde vão as promoções de builds de
+     teste. Em *Approvals and checks* → + **Branch control** com *Allowed
+     branches* `refs/heads/__nunca__`: a verificação nunca passa, por isso um
+     build de teste nunca é promovido.
+7. **Só o `main` chega às chaves**: no grupo `lfimovida-mobile`, em cada um
+   dos quatro ficheiros seguros e no environment `lfimovida-store`, *Approvals
+   and checks* → + **Branch control**, *Allowed branches* `refs/heads/main`,
+   e *Verify branch protection* ligado se o Azure DevOps o aceitar para um
+   repositório GitHub (senão, proteger o `main` no próprio GitHub). As autorizações do Azure DevOps são
+   por pipeline, não por branch: sem isto, quem pode fazer push de um branch
+   para o repositório (os agentes fazem-no todos os dias) e lançar o pipeline
+   nesse branch podia mudar o YAML desse branch e ler o keystore. Os builds
+   de teste também saem do `main`: o que muda é só `webAppUrl`.
+8. **Autorizar o pipeline**: no primeiro run o Azure DevOps pede *Permit*
    para o grupo de variáveis, cada ficheiro seguro, o environment e o
    repositório Outsmartis.Core. Sem isso o run fica parado sem erro. (Em
    alternativa, em cada recurso: *Pipeline permissions* → + → `LF Mobile -
@@ -194,9 +223,12 @@ Parâmetros do run (Run pipeline):
   `https://lf.outsmartis.dev`, ou um staging). Qualquer outro valor falha a
   compilação. Um build de teste chama-se **«Grupo L&F (teste)»** no telemóvel
   e só abre esse endereço. Vai para os mesmos testes internos da Play e do
-  TestFlight que os builds de produção, por isso **nunca se promove um build
-  de teste**: antes de promover, confirmar no run que `webAppUrl` era
-  `https://lfimovida.pt`.
+  TestFlight que os builds de produção, mas **nunca é promovido**: os seus
+  stages de promoção usam o environment `lfimovida-store-teste`, cuja
+  verificação nunca passa. O endereço de cada build aparece no log do passo
+  *dotnet publish* (`LfWebAppUrl = …`). Atenção ao `mode: promote` (promover
+  um número de build antigo): esse modo não sabe com que endereço o build
+  foi feito; confirmar no log do run original antes de o usar.
 - **`publish`**: desligado = só compila e verifica (os pacotes ficam como
   artefactos do run).
 - **`appVersion`**: a versão que o utilizador vê (X.Y.Z). `csproj` usa a do
