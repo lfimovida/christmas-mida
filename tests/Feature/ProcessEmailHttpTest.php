@@ -137,6 +137,22 @@ class ProcessEmailHttpTest extends TestCase
         $this->actingAs($consultant)->get(route('process-email.inbox'))->assertNotFound();
     }
 
+    public function test_the_envelope_counts_only_what_her_inbox_shows(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $otherGc = $this->staff('CreditTeamManager', 'outra.gc@lfimovida.pt');
+        [$mine] = $this->creditProcess($gc, '5001');
+        [$reassigned] = $this->creditProcess($otherGc, '5002', 'Rui Costa', '123456789');
+        $this->storeEmail($gc, $mine, []);
+        // Na caixa dela, mas de um processo que entretanto passou para outra gestora.
+        $this->storeEmail($gc, $reassigned, []);
+        // Mais antigo do que a caixa inteligente mostra.
+        $this->storeEmail($gc, $mine, ['sent_at' => now()->subDays(20)]);
+
+        $this->actingAs($gc)->get(route('process-email.inbox'))
+            ->assertInertia(fn (Assert $page) => $page->where('processEmailUnread', 1)->has('days', 1));
+    }
+
     public function test_opening_the_thread_marks_only_her_received_emails_as_read(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
@@ -390,6 +406,8 @@ class ProcessEmailHttpTest extends TestCase
 
         $sent = $provider->calls[0][1]['content'];
         $this->assertStringContainsString('Recebido do banco BPI', $sent);
+        // O nome do titular deste processo (no assunto) não sai.
+        $this->assertStringNotContainsString('Joana', $sent);
         $this->assertStringContainsString('Segue a FINE da cliente', $sent);
         foreach (['245678913', 'joana@cliente.test', 'gc.teste@lfimovida.pt', 'texto antigo', '[LF-5001]'] as $leak) {
             $this->assertStringNotContainsString($leak, $sent);

@@ -125,7 +125,7 @@ function EmailItem({ item, canReply, onReply, onSave }) {
                 {item.purged ? (
                     <p className="text-sm italic text-gray-500">Conteúdo removido (o titular retirou o consentimento).</p>
                 ) : item.truncated ? (
-                    <p className="text-sm italic text-gray-500">Mensagem demasiado grande para a plataforma — abre-a no teu programa de email.</p>
+                    <p className="text-sm italic text-gray-500">Não foi possível trazer o texto desta mensagem para a plataforma — abre-a no teu programa de email.</p>
                 ) : (
                     <EmailBody text={item.body} />
                 )}

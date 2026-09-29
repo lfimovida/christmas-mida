@@ -357,6 +357,14 @@ class MimeParser
             }
             $after = $pos + strlen($delimiter);
             $closing = substr($body, $after, 2) === '--';
+            // O delimitador é a linha inteira (fecho «--» ou espaços até ao fim
+            // da linha): «--b» não pode apanhar «--b-alt» de uma parte interior.
+            $rest = $closing ? $after + 2 : $after;
+            $next = $body[$rest] ?? "\n";
+            if (! in_array($next, ["\r", "\n", ' ', "\t"], true)) {
+                $offset = $after;
+                continue;
+            }
 
             if ($start !== null) {
                 $end = $pos;

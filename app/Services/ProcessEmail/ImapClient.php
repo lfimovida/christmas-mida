@@ -25,7 +25,7 @@ class ImapClient implements MailboxSession
     private const SENT_NAMES = ['sent', 'sent items', 'sent messages', 'enviados', 'itens enviados', 'mensagens enviadas', 'elementos enviados'];
 
     /** Os cabeçalhos que se pedem para decidir se um email é de um processo. */
-    public const MATCH_HEADERS = 'SUBJECT FROM MESSAGE-ID IN-REPLY-TO REFERENCES';
+    public const MATCH_HEADERS = 'SUBJECT FROM MESSAGE-ID IN-REPLY-TO REFERENCES DATE AUTO-SUBMITTED PRECEDENCE CONTENT-TYPE X-AUTOREPLY';
 
     /** @var resource|null */
     private $stream;

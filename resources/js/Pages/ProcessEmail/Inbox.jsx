@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Head, Link, router, useForm } from "@inertiajs/react";
 import axios from "axios";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { handleToast } from "@/Components/toast";
+import { handleToast, toastFlash } from "@/Components/toast";
 
 // LF-100372 + LF-100393 — a caixa inteligente da gestora: ligar a SUA caixa
 // @lfimovida.pt e ver, por dia e por processo, os emails dos processos dela,
@@ -18,9 +18,10 @@ function MailboxPanel({ mailbox }) {
         e.preventDefault();
         form.post(route("process-email.connect"), {
             preserveScroll: true,
-            onSuccess: () => {
+            onSuccess: (page) => {
                 form.reset("password");
                 setEditing(false);
+                toastFlash(page, "Caixa de email ligada.");
             },
             // A palavra-passe nunca fica no formulário depois de uma tentativa.
             onFinish: () => form.reset("password"),
@@ -29,13 +30,21 @@ function MailboxPanel({ mailbox }) {
 
     const disconnect = () => {
         if (!window.confirm("Desligar a caixa? A palavra-passe é apagada da plataforma e os emails deixam de ser lidos. Os emails já ligados aos processos ficam.")) return;
-        router.delete(route("process-email.disconnect"), { preserveScroll: true });
+        router.delete(route("process-email.disconnect"), {
+            preserveScroll: true,
+            onSuccess: (page) => toastFlash(page, "Caixa de email desligada."),
+        });
     };
 
     const sync = () => {
         setSyncing(true);
         router.post(route("process-email.sync"), {}, {
             preserveScroll: true,
+            // O servidor diz o que aconteceu (emails novos, leitura em curso,
+            // espera depois de uma falha): sem isto o botão voltava ao normal
+            // sem dizer nada.
+            onSuccess: (page) => toastFlash(page, "Caixa lida."),
+            onError: (errors) => handleToast({ message: errors.sync || "Não foi possível ler a caixa agora.", type: "error" }),
             onFinish: () => setSyncing(false),
         });
     };
@@ -178,7 +187,10 @@ function ProcessDayCard({ process, day, aiEnabled, aiNotice }) {
 }
 
 export default function Inbox({ auth, mailbox, days, onlyUnread, aiEnabled, aiNotice, inboxDays }) {
-    const markAllRead = () => router.post(route("process-email.read-all"), {}, { preserveScroll: true });
+    const markAllRead = () => router.post(route("process-email.read-all"), {}, {
+        preserveScroll: true,
+        onSuccess: (page) => toastFlash(page, "Emails marcados como lidos."),
+    });
 
     return (
         <>

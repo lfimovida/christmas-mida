@@ -108,11 +108,9 @@ class ProcessEmailSender
                 : 'O servidor de email não aceitou o envio. Tenta de novo dentro de instantes.');
         }
 
-        $raw = $sent?->getSymfonySentMessage()?->toString();
-        if ($raw) {
-            $this->copyToSent($mailbox->email, $password, $raw);
-        }
-
+        // Grava-se ANTES de pôr a cópia nos enviados dela: uma leitura da pasta
+        // dos enviados entre as duas coisas guardava a cópia primeiro, e este
+        // registo dava de caras com a deduplicação.
         $email = $this->recorder->record($user, $proposal, new ParsedEmail(
             messageId: $messageId,
             inReplyTo: $inReplyTo,
@@ -126,6 +124,11 @@ class ProcessEmailSender
             text: $body,
             attachments: [],
         ), ProcessEmail::DIRECTION_OUT, ProcessEmail::MATCHED_BY_PLATFORM, ['folder' => ProcessEmail::FOLDER_PLATFORM]);
+
+        $raw = $sent?->getSymfonySentMessage()?->toString();
+        if ($raw) {
+            $this->copyToSent($mailbox->email, $password, $raw);
+        }
 
         if (! $email) {
             // O email saiu mas o processo foi expurgado entretanto (retirada de

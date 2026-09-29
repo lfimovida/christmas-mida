@@ -216,6 +216,16 @@ class MailboxPoller
             $uids = array_slice($found, 0, self::MAX_HEADERS_PER_FOLDER);
             $completed = count($found) === count($uids);
 
+            // Na leitura pela janela (SINCE), o que está abaixo do 1.º UID da
+            // janela já não é para ler. Fixa-se ANTES do ciclo: o estado é
+            // gravado email a email, e uma leitura interrompida logo no 1.º
+            // deixava last_uid a 0 — a seguinte, já incremental, percorria a
+            // pasta desde sempre (revisões C e D).
+            if (! $sameValidity) {
+                $floor = $found !== [] ? min($found) : (int) ($info['uidnext'] ?? 1);
+                $lastUid = max($lastUid, $floor - 1);
+            }
+
             $headers = $uids === [] ? [] : $session->fetchHeaders($uids);
             // Há uma tentativa de corpo em curso (marca gravada, ainda sem êxito).
             $markerActive = false;
@@ -258,6 +268,8 @@ class MailboxPoller
                     $save(['uid' => $uid, 'attempts' => $attempts + 1]);
                     $markerActive = true;
 
+                    $gaveUp = $attempts > self::MAX_BODY_ATTEMPTS;
+                    $failed = null;
                     try {
                         $headersOnly = $attempts >= self::MAX_BODY_ATTEMPTS
                             || (int) $entry['size'] > (int) config('process_email.max_message_bytes');
@@ -270,24 +282,28 @@ class MailboxPoller
                             // tarde (a tentativa já ficou contada).
                             throw $e;
                         }
-                        Log::error('Email de processo não descarregado; nova tentativa na próxima leitura', [
-                            'mailbox_id' => $mailbox->id, 'uid' => $uid, 'attempt' => $attempts + 1, 'error' => $e->getMessage(),
-                        ]);
-                        $completed = false;
-                        break;
+                        $failed = $e;
+                        if (! $gaveUp) {
+                            Log::error('Email de processo não descarregado; nova tentativa na próxima leitura', self::failureContext($mailbox, $uid, $attempts + 1, $e));
+                            $completed = false;
+                            break;
+                        }
                     } catch (\Throwable $e) {
+                        $failed = $e;
                         // Uma falha passageira (bloqueio da base de dados, disco)
                         // não pode perder o email: a pasta pára aqui e a próxima
-                        // leitura tenta outra vez — até MAX_BODY_ATTEMPTS.
-                        Log::error('Email de processo não gravado; nova tentativa na próxima leitura', [
-                            'mailbox_id'  => $mailbox->id,
-                            'uid'         => $uid,
-                            'attempt'     => $attempts + 1,
-                            'proposal_id' => $match['proposal']->id ?? null,
-                            'error'       => $e->getMessage(),
-                        ]);
-                        $completed = false;
-                        break;
+                        // leitura tenta outra vez — até MAX_BODY_ATTEMPTS, e
+                        // depois só com os cabeçalhos. Se nem assim se deixa
+                        // gravar, fica em log e a leitura segue: um email não
+                        // prende a pasta para sempre.
+                        if (! $gaveUp) {
+                            Log::error('Email de processo não gravado; nova tentativa na próxima leitura', self::failureContext($mailbox, $uid, $attempts + 1, $e));
+                            $completed = false;
+                            break;
+                        }
+                    }
+                    if ($failed !== null) {
+                        Log::error('Email de processo abandonado depois de todas as tentativas', self::failureContext($mailbox, $uid, $attempts + 1, $failed));
                     }
 
                     $pending = null;
@@ -331,7 +347,23 @@ class MailboxPoller
             'uidvalidity' => $uidvalidity,
             'mailbox_id'  => $mailbox->id,
             'truncated'   => $headersOnly,
-        ], $match['log']) !== null;
+        ], $match['log'], (bool) ($match['ours'] ?? false)) !== null;
+    }
+
+    /**
+     * O que fica em log de uma falha: a classe e o código, nunca a mensagem —
+     * a de uma QueryException traz o SQL com os valores (assunto, texto,
+     * endereços), e o laravel.log não é alcançado pelo expurgo RGPD.
+     */
+    private static function failureContext(UserMailbox $mailbox, int $uid, int $attempt, \Throwable $e): array
+    {
+        return [
+            'mailbox_id' => $mailbox->id,
+            'uid'        => $uid,
+            'attempt'    => $attempt,
+            'exception'  => get_class($e),
+            'code'       => $e instanceof MailboxException ? $e->kind : (string) $e->getCode(),
+        ];
     }
 
     /** Um email grande de mais: guarda-se o que os cabeçalhos dizem, sem corpo. */
@@ -352,9 +384,10 @@ class MailboxPoller
             fromName: $parsed->fromName,
             to: [],
             cc: [],
-            date: null,
+            date: $parsed->date,
             text: '',
             attachments: [],
+            autoGenerated: $parsed->autoGenerated,
         );
     }
 

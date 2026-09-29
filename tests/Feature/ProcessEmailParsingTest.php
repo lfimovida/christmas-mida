@@ -111,6 +111,27 @@ class ProcessEmailParsingTest extends TestCase
         }
     }
 
+    public function test_an_inner_boundary_that_extends_the_outer_one_is_not_a_split(): void
+    {
+        $raw = "From: a@b.test\r\nSubject: x\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n"
+            . "--b\r\nContent-Type: multipart/alternative; boundary=b-alt\r\n\r\n"
+            . "--b-alt\r\nContent-Type: text/plain\r\n\r\nTexto certo\r\n--b-alt--\r\n"
+            . "--b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\n\r\n%PDF-1.4 x\r\n--b--\r\n";
+
+        $email = MimeParser::parse($raw);
+
+        $this->assertSame('Texto certo', $email->text);
+        $this->assertSame(['a.pdf'], array_column($email->attachments, 'filename'));
+    }
+
+    public function test_holder_name_redaction_matches_whole_words_only(): void
+    {
+        $out = ProcessEmailSummarizer::redact('Esta semana a Ana Sousa enviou; a Sra. Sousa confirma.', ['Ana Sousa']);
+
+        $this->assertStringContainsString('semana', $out);
+        $this->assertStringNotContainsString('Sousa', $out);
+    }
+
     public function test_html_only_email_becomes_text_without_scripts(): void
     {
         $raw = "From: a@b.test\r\nSubject: x\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"

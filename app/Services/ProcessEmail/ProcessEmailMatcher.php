@@ -46,7 +46,12 @@ class ProcessEmailMatcher
 
     /**
      * @param  array<string, string>  $headers  nome em minúsculas => valor (MimeParser::parseHeaderBlock)
-     * @return array{proposal: Proposal, matched_by: string, log: ?ProposalEmailLog}|null
+     * `ours` diz se o id citado é de um email que SAIU de nós (uma linha que a
+     * plataforma escreveu ao enviar, ou um email dela guardado como enviado).
+     * Um id de um email RECEBIDO foi escolhido por quem o mandou: serve para
+     * juntar a conversa ao processo, nunca para afirmar que um banco respondeu.
+     *
+     * @return array{proposal: Proposal, matched_by: string, log: ?ProposalEmailLog, ours: bool}|null
      */
     public function match(User $owner, array $headers): ?array
     {
@@ -55,17 +60,17 @@ class ProcessEmailMatcher
             array_reverse(MimeParser::messageIds($headers['references'] ?? ''))
         )));
 
-        foreach ($this->replyCandidates($references) as [$proposalId, $log]) {
+        foreach ($this->replyCandidates($references) as [$proposalId, $log, $ours]) {
             $proposal = Proposal::find($proposalId);
             if ($this->usable($owner, $proposal)) {
-                return ['proposal' => $proposal, 'matched_by' => ProcessEmail::MATCHED_BY_REPLY, 'log' => $log];
+                return ['proposal' => $proposal, 'matched_by' => ProcessEmail::MATCHED_BY_REPLY, 'log' => $log, 'ours' => $ours];
             }
         }
 
         $subject = MimeParser::decodeHeader($headers['subject'] ?? '');
         $proposal = $this->proposalForToken(BankEmailCorrelation::processReferenceFromSubject($subject));
         if ($this->usable($owner, $proposal)) {
-            return ['proposal' => $proposal, 'matched_by' => ProcessEmail::MATCHED_BY_TOKEN, 'log' => null];
+            return ['proposal' => $proposal, 'matched_by' => ProcessEmail::MATCHED_BY_TOKEN, 'log' => null, 'ours' => false];
         }
 
         return null;
@@ -84,7 +89,7 @@ class ProcessEmailMatcher
      * mais antigo).
      *
      * @param  array<int, string>  $references
-     * @return array<int, array{0: int, 1: ?ProposalEmailLog}>
+     * @return array<int, array{0: int, 1: ?ProposalEmailLog, 2: bool}>
      */
     private function replyCandidates(array $references): array
     {
@@ -101,19 +106,22 @@ class ProcessEmailMatcher
             ->keyBy(fn ($l) => strtolower(trim((string) $l->message_id, '<>')));
 
         $hashes = array_filter(array_map(fn ($id) => ProcessEmail::hashMessageId($id), $references));
+        // Por hash, os que SAÍRAM primeiro (um id pode estar guardado nos dois
+        // sentidos, em caixas diferentes).
         $stored = ProcessEmail::whereIn('message_id_hash', $hashes)
-            ->orderByDesc('id')
-            ->get(['proposal_id', 'message_id_hash'])
+            ->orderByRaw("direction = 'out' ASC")
+            ->orderBy('id')
+            ->get(['proposal_id', 'message_id_hash', 'direction'])
             ->keyBy('message_id_hash');
 
         $out = [];
         foreach ($references as $id) {
             $key = strtolower($id);
             if ($log = $logs->get($key)) {
-                $out[] = [(int) $log->proposal_id, $log];
+                $out[] = [(int) $log->proposal_id, $log, true];
             }
             if ($row = $stored->get(ProcessEmail::hashMessageId($id))) {
-                $out[] = [(int) $row->proposal_id, null];
+                $out[] = [(int) $row->proposal_id, null, $row->direction === ProcessEmail::DIRECTION_OUT];
             }
         }
 

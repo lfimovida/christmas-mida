@@ -35,7 +35,8 @@ interface MailboxSession
 
     /**
      * Só os cabeçalhos que servem para casar um email com um processo
-     * (Subject, Message-ID, In-Reply-To, References, From) e o tamanho.
+     * (Subject, Message-ID, In-Reply-To, References, From), os que permitem
+     * guardá-lo sem corpo (Date e os de resposta automática) e o tamanho.
      * Nada do corpo sai do servidor para um email que não case.
      *
      * @param  array<int, int>  $uids

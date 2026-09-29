@@ -191,7 +191,12 @@ class ProcessEmailSummarizer
                 $pattern = '/(?:PT)?' . implode('[ .]?', str_split($term)) . '/i';
                 $text = preg_replace($pattern, '[NIF]', $text) ?? $text;
             } else {
-                $text = preg_replace('/' . preg_quote($term, '/') . '/iu', '[titular]', $text) ?? $text;
+                // O nome completo e cada palavra dele com 3+ letras, como
+                // palavra inteira («Ana» não apaga «semana»).
+                $words = array_filter(preg_split('/\s+/u', $term), fn ($w) => mb_strlen($w) >= 3);
+                foreach (array_merge([$term], $words) as $piece) {
+                    $text = preg_replace('/(?<!\pL)' . preg_quote($piece, '/') . '(?!\pL)/iu', '[titular]', $text) ?? $text;
+                }
             }
         }
 
