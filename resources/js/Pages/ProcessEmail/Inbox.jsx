@@ -168,18 +168,20 @@ function ProcessDayCard({ process, day, aiEnabled, aiNotice }) {
 
             <ul className="mt-2 divide-y divide-gray-100">
                 {process.emails.map((e) => (
-                    <li key={e.id} className="py-2 text-sm">
-                        <div className="flex flex-wrap items-baseline gap-x-2">
-                            <span className="text-xs text-gray-500">{e.time}</span>
-                            <span className={`font-semibold ${e.unread ? "text-gray-900" : "text-gray-600"}`}>
-                                {e.unread && <span className="mr-1 inline-block h-2 w-2 rounded-full bg-accent" aria-label="por ler" />}
-                                {e.direction === "out" ? "Tu" : e.from}
-                            </span>
-                            {e.bank_name && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-800">{e.bank_name}</span>}
-                            {e.attachments_count > 0 && <span className="text-[11px] text-gray-500">📎 {e.attachments_count}</span>}
-                        </div>
-                        <p className="text-gray-800 break-words">{e.subject}</p>
-                        {e.snippet && <p className="text-xs text-gray-500 break-words">{e.snippet}</p>}
+                    <li key={e.id} className="text-sm">
+                        <a href={`${process.url.split("#")[0]}#email-${e.id}`} className="-mx-2 block rounded-lg px-2 py-2 hover:bg-gray-50 focus:bg-gray-50 focus:outline-none" title="Abrir no processo">
+                            <div className="flex flex-wrap items-baseline gap-x-2">
+                                <span className="text-xs text-gray-500">{e.time}</span>
+                                <span className={`font-semibold ${e.unread ? "text-gray-900" : "text-gray-600"}`}>
+                                    {e.unread && <span className="mr-1 inline-block h-2 w-2 rounded-full bg-accent" aria-label="por ler" />}
+                                    {e.direction === "out" ? "Tu" : e.from}
+                                </span>
+                                {e.bank_name && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-800">{e.bank_name}</span>}
+                                {e.attachments_count > 0 && <span className="text-[11px] text-gray-500">📎 {e.attachments_count}</span>}
+                            </div>
+                            <p className="text-gray-800 break-words">{e.subject}</p>
+                            {e.snippet && <p className="text-xs text-gray-500 break-words">{e.snippet}</p>}
+                        </a>
                     </li>
                 ))}
             </ul>

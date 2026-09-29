@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { FaChevronDown, FaEnvelope, FaPaperclip, FaReply } from "react-icons/fa";
 import Modal from "@/Components/Modal";
@@ -90,7 +90,7 @@ function AttachmentChip({ attachment, onSave }) {
     );
 }
 
-function EmailItem({ item, canReply, onReply, onSave }) {
+function EmailItem({ item, canReply, onReply, onSave, highlighted = false }) {
     if (item.kind === "platform") {
         return (
             <div className="flex justify-end">
@@ -110,8 +110,8 @@ function EmailItem({ item, canReply, onReply, onSave }) {
     const who = inbound ? (item.from_name ? `${item.from_name} <${item.from_email}>` : item.from_email) : "Enviado por email";
 
     return (
-        <div className={`flex ${inbound ? "justify-start" : "justify-end"}`}>
-            <div className={`max-w-[92%] sm:max-w-[80%] rounded-xl px-3 py-2 ${inbound ? "bg-gray-100" : "bg-blue-50"}`}>
+        <div id={`email-${item.id}`} className={`flex scroll-mt-24 ${inbound ? "justify-start" : "justify-end"}`}>
+            <div className={`max-w-[92%] sm:max-w-[80%] rounded-xl px-3 py-2 transition-shadow duration-500 ${inbound ? "bg-gray-100" : "bg-blue-50"} ${highlighted ? "ring-2 ring-accent shadow-lg" : ""}`}>
                 <p className="text-[11px] font-bold text-gray-500 break-words">
                     {who}
                     {item.bank_name && <span className="ml-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-amber-800">{item.bank_name}</span>}
@@ -366,6 +366,25 @@ export default function ProcessEmailCard({ proposalId }) {
         load();
     }, [load]);
 
+    // Arriving from «Email dos processos» with #email-<id>: show that email
+    // (even if older than the last 15), scroll to it and highlight it briefly.
+    const [highlightId, setHighlightId] = useState(null);
+    const targetDone = useRef(false);
+    useEffect(() => {
+        if (!data || targetDone.current) return;
+        const m = window.location.hash.match(/^#email-(\d+)$/);
+        if (!m) return;
+        targetDone.current = true;
+        const id = Number(m[1]);
+        const all = data.items || [];
+        const index = all.findIndex((i) => i.kind === "email" && i.id === id);
+        if (index === -1) return;
+        if (index < all.length - 15) setShowAll(true);
+        setHighlightId(id);
+        requestAnimationFrame(() => document.getElementById(`email-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
+        setTimeout(() => setHighlightId(null), 4000);
+    }, [data]);
+
     const items = data?.items || [];
     const visible = showAll ? items : items.slice(-15);
     const groups = groupByDay(visible);
@@ -446,6 +465,7 @@ export default function ProcessEmailCard({ proposalId }) {
                                                     <EmailItem
                                                         key={item.id}
                                                         item={item}
+                                                        highlighted={item.kind === "email" && item.id === highlightId}
                                                         canReply={canSend}
                                                         onReply={(it) => setComposer({ replyTo: it })}
                                                         onSave={(a) => setSaving(a)}
