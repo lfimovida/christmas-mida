@@ -14,10 +14,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadModule } from './renderPage.mjs';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { loadModule, plain } from './renderPage.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { simFineBelongsToColumn, simOrphanedBankNames, simSendFineWarnings } = await loadModule('lib/simulationMap.js');
+const dialogModule = await loadModule('Components/ProcessManagement/SendWithoutFineDialog.jsx');
 const cases = JSON.parse(readFileSync(join(here, 'fixtures', 'fineBelongsToColumn.json'), 'utf8'));
 
 // Cenário preenchido (tem uma taxa), com a proveniência de cada coluna.
@@ -55,4 +58,12 @@ test('coluna renomeada para outro banco: órfã; a oferta a mais «CGD – Obras
     assert.deepEqual(simOrphanedBankNames([scen('fixa', ['CGD', 'CGD – Obras'], ['10', '11'])], fines), []);
     // A GC renomeia a coluna principal para «BPI»: a FINE da CGD não é dela.
     assert.deepEqual(simOrphanedBankNames([scen('fixa', ['BPI', 'CGD – Obras'], ['10', '11'])], fines), ['BPI']);
+});
+
+test('o diálogo do «Enviar» não diz «apagada» a uma FINE que só mudou de banco', () => {
+    const Dialog = dialogModule.default;
+    const text = plain(renderToStaticMarkup(React.createElement(Dialog, { warnings: [{ label: null, banks: ['CGD'] }], onCancel() {}, onConfirm() {} })));
+    // Âncora: o banco está lá.
+    assert.match(text, /CGD/);
+    assert.match(text, /foi apagada, ou passou para outro banco/);
 });
