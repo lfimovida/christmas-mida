@@ -4,10 +4,12 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Inertia\Testing\AssertableInertia as Assert;
 use Mockery;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -230,13 +232,15 @@ class MidaVisualProductionAuditTest extends TestCase
         foreach (['mida_conversations', 'mida_messages', 'mida_memories', 'mida_message_proposals', 'mida_visual_activation_events'] as $table) {
             $before[$table] = Schema::hasTable($table) ? DB::table($table)->count() : null;
         }
-        $this->actingAs($manager)->get(route('admin.mida-assets.preview', $release))->assertOk();
+        $this->actingAs($manager)->get(route('admin.mida-assets.preview', $release))->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('suppressMidaMount', true)->where('midaVisualAssets', null));
         foreach ($before as $table => $count) {
             if ($count !== null) {
                 $this->assertSame($count, DB::table($table)->count(), $table);
             }
         }
         $this->assertNull(DB::table('mida_visual_active')->where('id', 1)->value('release_id'));
+        $this->get(route('admin.mida-assets.index'))->assertInertia(fn (Assert $page) => $page->where('suppressMidaMount', false));
     }
 
     public function test_activation_and_rollback_record_actor_revision_and_timestamps(): void
@@ -253,5 +257,35 @@ class MidaVisualProductionAuditTest extends TestCase
         $this->assertTrue($events->every(fn ($event) => $event->created_at !== null));
         $this->assertSame(3, (int) DB::table('mida_visual_active')->where('id', 1)->value('revision'));
         $this->assertSame($a, (int) DB::table('mida_visual_active')->where('id', 1)->value('release_id'));
+    }
+
+    public function test_new_requests_detect_same_size_and_mtime_corruption(): void
+    {
+        Storage::disk('private')->put('mida-visual/check.glb', 'abcdef');
+        $asset = ['path' => 'mida-visual/check.glb', 'hash' => hash('sha256', 'abcdef')];
+        $path = Storage::disk('private')->path($asset['path']);
+        $mtime = filemtime($path);
+        $this->app->instance('request', Request::create('/first'));
+        $this->assertTrue(\App\Support\MidaVisualAssets::assetPresent($asset, false));
+        $this->assertTrue(\App\Support\MidaVisualAssets::assetPresent($asset, false));
+        file_put_contents($path, 'xbcdef');
+        touch($path, $mtime);
+        clearstatcache(true, $path);
+        $this->assertSame(6, filesize($path));
+        $this->assertSame($mtime, filemtime($path));
+        $this->app->instance('request', Request::create('/next'));
+        $this->assertFalse(\App\Support\MidaVisualAssets::assetPresent($asset, false));
+    }
+
+    public function test_sensitive_operations_bypass_request_verification_cache(): void
+    {
+        Storage::disk('private')->put('mida-visual/check.glb', 'abcdef');
+        $asset = ['path' => 'mida-visual/check.glb', 'hash' => hash('sha256', 'abcdef')];
+        $path = Storage::disk('private')->path($asset['path']);
+        $mtime = filemtime($path);
+        $this->assertTrue(\App\Support\MidaVisualAssets::assetPresent($asset, false));
+        file_put_contents($path, 'xbcdef');
+        touch($path, $mtime);
+        $this->assertFalse(\App\Support\MidaVisualAssets::assetPresent($asset));
     }
 }

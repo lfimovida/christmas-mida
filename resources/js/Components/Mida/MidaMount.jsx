@@ -21,13 +21,13 @@ import { useLivePageFlag, useLivePageUserId, useLivePageVisualAssets } from "@/l
  * Por isso a ligação é feita aqui, num componente que:
  *  - lê os props através de um store externo (ver `@/lib/livePageProps`), o que
  *    é um RE-RENDER e não uma remontagem;
- *  - devolve SEMPRE o mesmo `<MidaWidget>` na mesma posição, sem `key` e sem
+ *  - fora do preview visual explícito, devolve o mesmo `<MidaWidget>` na mesma posição, sem `key` e sem
  *    ramos condicionais. Para o React é o mesmo elemento de sempre, logo a
  *    mesma instância: a conversa, a locução em curso e o modelo 3D (com a sua
  *    entrada de ~2,6 s) sobrevivem a cada navegação.
  *
  * Quem mexer aqui: não meta um `key` dependente do URL/página, não devolva
- * `null` antes do `<MidaWidget>` e não o envolva num ramo condicional — cada
+ * `null` antes do `<MidaWidget>` fora do preview visual e não o envolva num ramo condicional — cada
  * uma dessas coisas volta a remontá-la. `tests/js/midaLivePageProps.test.mjs`
  * prende as duas metades ao mesmo tempo.
  *
@@ -48,6 +48,8 @@ export default function MidaMount() {
     const userId = useLivePageUserId();
     const visualAssets = useLivePageVisualAssets();
     const visualAssetsEnabled = useLivePageFlag("midaVisualAssetsEnabled");
+    const suppress = useLivePageFlag("suppressMidaMount");
 
-    return <MidaWidget enabled={enabled} avatar={avatar} voice={voice} speech={speech} userId={userId} visualAssets={visualAssets} visualAssetsEnabled={visualAssetsEnabled} />;
+    // Visual preview explicitly unmounts voice, digest and conversation effects.
+    return suppress ? null : <MidaWidget enabled={enabled} avatar={avatar} voice={voice} speech={speech} userId={userId} visualAssets={visualAssets} visualAssetsEnabled={visualAssetsEnabled} />;
 }

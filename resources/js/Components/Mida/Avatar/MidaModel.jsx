@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { useAnimations, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
+import { useVisualAssetLease } from "./visualAssetCache";
 
 // Bump MODEL_VERSION whenever public/mida/avatar/mida.glb changes so browsers
 // (and the CDN/proxy) do not keep serving the previous model.
@@ -40,6 +41,8 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
     const group = useRef(null);
     const url = variant === "full" ? assetUrls?.full || MODEL_URL_FULL : assetUrls?.bust || MODEL_URL;
     const { scene, animations } = useGLTF(url);
+    const dynamicUrl = assetUrls?.[variant] || null;
+    useVisualAssetLease(dynamicUrl, scene);
     const { actions, names } = useAnimations(animations, group);
 
     // Every mesh in the scene that carries morph targets, so setMorph/setViseme

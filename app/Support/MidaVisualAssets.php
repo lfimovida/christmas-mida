@@ -51,10 +51,10 @@ class MidaVisualAssets
             : self::SCENE_DEFAULTS;
     }
 
-    public static function filesPresent(object $release): bool
+    public static function filesPresent(object $release, bool $forceVerification = true): bool
     {
         foreach (['bust', 'full'] as $slot) {
-            if (! self::assetPresent(self::asset($release, $slot))) {
+            if (! self::assetPresent(self::asset($release, $slot), $forceVerification)) {
                 return false;
             }
         }
@@ -62,14 +62,31 @@ class MidaVisualAssets
         return true;
     }
 
-    public static function assetPresent(array $asset): bool
+    public static function assetPresent(array $asset, bool $forceVerification = true): bool
     {
         if (empty($asset['path']) || empty($asset['hash']) || ! Storage::disk('private')->exists($asset['path'])) {
             return false;
         }
-        $actual = hash_file('sha256', Storage::disk('private')->path($asset['path']));
+        $path = Storage::disk('private')->path($asset['path']);
+        clearstatcache(true, $path);
+        $stat = @stat($path);
+        if ($stat === false) {
+            return false;
+        }
+        $fingerprint = array_intersect_key($stat, array_flip(['size', 'mtime', 'ctime', 'ino']));
+        $request = request();
+        $verified = $request->attributes->get('mida.visual.verified_assets', []);
+        $key = $path.'|'.$asset['hash'];
+        // Request-local only: a new request always hashes, including same-size/mtime corruption.
+        if (! $forceVerification && isset($verified[$key]) && $verified[$key]['stat'] === $fingerprint) {
+            return $verified[$key]['valid'];
+        }
+        $actual = hash_file('sha256', $path);
+        $valid = $actual !== false && hash_equals($asset['hash'], $actual);
+        $verified[$key] = ['stat' => $fingerprint, 'valid' => $valid];
+        $request->attributes->set('mida.visual.verified_assets', $verified);
 
-        return $actual !== false && hash_equals($asset['hash'], $actual);
+        return $valid;
     }
 
     public static function urls(object $release, bool $preview = false): array
@@ -87,7 +104,7 @@ class MidaVisualAssets
         $environment = self::environment($release);
         $urls['environment'] = null;
         if ($environment) {
-            if (self::assetPresent($environment)) {
+            if (self::assetPresent($environment, false)) {
                 $urls['environment'] = route($preview ? 'admin.mida-assets.environment' : 'mida.visual-assets.environment', [
                     'release' => $release->id,
                     'hash' => $environment['hash'],
@@ -112,7 +129,7 @@ class MidaVisualAssets
             if ($release === null) {
                 return null;
             }
-            if (! self::filesPresent($release)) {
+            if (! self::filesPresent($release, false)) {
                 Log::error('MIDA visual active release has missing files', ['release_id' => $release->id]);
 
                 return null;

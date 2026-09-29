@@ -17,7 +17,7 @@ const sceneGroups = [
     ["Luz", [["light_intensity", "Intensidade (×)", 0.2, 2, 0.1]]],
 ];
 
-export default function MidaVisualAssets({ auth, releases = [], activeReleaseId = null, revision = 0, events = [], uploadTooLarge = false }) {
+export default function MidaVisualAssets({ auth, releases = [], releasesPagination = {}, activeReleaseId = null, revision = 0, events = [], eventsPagination = {}, uploadTooLarge = false }) {
     const { data, setData, post, processing, errors } = useForm({
         bust_glb: null, full_glb: null, bust_source_release_id: "", full_source_release_id: "", note: "",
         environment_mode: "default", environment_glb: null, environment_source_release_id: "",
@@ -28,6 +28,25 @@ export default function MidaVisualAssets({ auth, releases = [], activeReleaseId 
     });
     const [actionError, setActionError] = useState("");
     const [serverRejectedUpload, setServerRejectedUpload] = useState(false);
+    const [releaseOptions, setReleaseOptions] = useState(releases);
+    const [releaseSearch, setReleaseSearch] = useState("");
+    const [sourceSearchError, setSourceSearchError] = useState(false);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        let cancelled = false;
+        const selected = [data.bust_source_release_id, data.full_source_release_id, data.environment_source_release_id, data.scene_source_release_id].filter(Boolean).join(",");
+        const timer = window.setTimeout(() => {
+            const params = new URLSearchParams({ q: releaseSearch, selected });
+            fetch(`${route("admin.mida-assets.release-options")}?${params}`, { signal: controller.signal, headers: { Accept: "application/json" } })
+                .then((response) => { if (!response.ok) throw new Error("Release search failed"); return response.json(); })
+                .then((payload) => { if (!cancelled) { setReleaseOptions(payload.options || []); setSourceSearchError(false); } })
+                .catch(() => { if (!cancelled) setSourceSearchError(true); });
+        }, releaseSearch ? 250 : 0);
+        return () => { cancelled = true; window.clearTimeout(timer); controller.abort(); };
+    }, [releaseSearch, data.bust_source_release_id, data.full_source_release_id, data.environment_source_release_id, data.scene_source_release_id]);
+
+    const sourceOptions = releaseOptions;
 
     useEffect(() => router.on("invalid", (event) => {
         const response = event.detail.response;
@@ -75,6 +94,10 @@ export default function MidaVisualAssets({ auth, releases = [], activeReleaseId 
                     <p className="mt-1 text-sm text-gray-600">Para cada avatar, carregue um GLB ou escolha uma release existente. O escritório 3D é opcional.</p>
                 </div>
                 {(uploadTooLarge || serverRejectedUpload) && <p role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">O upload excedeu o limite deste servidor. Reduza o tamanho dos ficheiros e tente novamente.</p>}
+                <label className="block text-sm text-gray-700">Procurar release para reutilizar assets ou cena
+                    <input value={releaseSearch} onChange={(e) => setReleaseSearch(e.target.value)} maxLength={200} placeholder="ID ou nota da release" className="mt-1 block w-full rounded border-gray-300 text-sm" />
+                </label>
+                {sourceSearchError && <p role="alert" className="text-sm text-red-600">Não foi possível procurar releases. Tente novamente.</p>}
                 {[["bust", "Busto"], ["full", "Corpo inteiro"]].map(([slot, label]) => <fieldset key={slot} className="min-w-0 rounded-lg border border-gray-200 p-4">
                     <legend className="px-1 font-medium text-gray-900">{label}</legend>
                     <div className="grid gap-4 sm:grid-cols-2">
@@ -85,7 +108,7 @@ export default function MidaVisualAssets({ auth, releases = [], activeReleaseId 
                         <label className="min-w-0 text-sm text-gray-700">Ou reutilizar da release
                             <select value={data[`${slot}_source_release_id`]} onChange={(e) => setData(`${slot}_source_release_id`, e.target.value)} className="mt-1 block w-full rounded border-gray-300 text-sm">
                                 <option value="">Selecionar release</option>
-                                {releases.map((release) => <option key={release.id} value={release.id}>#{release.id} — {release.note}</option>)}
+                                {sourceOptions.map((release) => <option key={release.id} value={release.id}>#{release.id} — {release.note}</option>)}
                             </select>
                             {errors[`${slot}_source_release_id`] && <span className="text-red-600 text-xs">{errors[`${slot}_source_release_id`]}</span>}
                         </label>
@@ -105,7 +128,7 @@ export default function MidaVisualAssets({ auth, releases = [], activeReleaseId 
                     {data.environment_mode === "reuse" && <label className="block text-sm text-gray-700">Release de origem
                         <select value={data.environment_source_release_id} onChange={(e) => setData("environment_source_release_id", e.target.value)} className="mt-1 block w-full rounded border-gray-300 text-sm">
                             <option value="">Selecionar release</option>
-                            {releases.filter((release) => release.environment).map((release) => <option key={release.id} value={release.id}>#{release.id} — {release.environment.original_name}</option>)}
+                            {sourceOptions.filter((release) => release.environment).map((release) => <option key={release.id} value={release.id}>#{release.id} — {release.environment.original_name}</option>)}
                         </select>
                     </label>}
                     {(errors.environment_mode || errors.environment_glb || errors.environment_source_release_id) && <p className="text-xs text-red-600">{errors.environment_mode || errors.environment_glb || errors.environment_source_release_id}</p>}
@@ -120,7 +143,7 @@ export default function MidaVisualAssets({ auth, releases = [], activeReleaseId 
                     {data.scene_mode === "reuse" && <label className="block text-sm text-gray-700">Release de origem
                         <select value={data.scene_source_release_id} onChange={(e) => setData("scene_source_release_id", e.target.value)} className="mt-1 block w-full rounded border-gray-300 text-sm">
                             <option value="">Selecionar release</option>
-                            {releases.map((release) => <option key={release.id} value={release.id}>#{release.id} — {release.note}</option>)}
+                            {sourceOptions.map((release) => <option key={release.id} value={release.id}>#{release.id} — {release.note}</option>)}
                         </select>
                     </label>}
                     {data.scene_mode === "new" && <div className="space-y-4">
@@ -194,6 +217,11 @@ export default function MidaVisualAssets({ auth, releases = [], activeReleaseId 
                         {release.id !== activeReleaseId && <button type="button" className="inline-flex items-center justify-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary/90" onClick={() => activate(release)}>{activeReleaseId && release.id < activeReleaseId ? "Reativar" : "Ativar"}</button>}
                     </div>
                 </article>)}
+                {releasesPagination.last_page > 1 && <nav className="flex gap-2 text-sm" aria-label="Paginação de releases">
+                    {releasesPagination.prev_page_url && <Link preserveState preserveScroll href={releasesPagination.prev_page_url}>Anterior</Link>}
+                    <span>Página {releasesPagination.current_page} de {releasesPagination.last_page}</span>
+                    {releasesPagination.next_page_url && <Link preserveState preserveScroll href={releasesPagination.next_page_url}>Seguinte</Link>}
+                </nav>}
             </section>
 
             <section className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-6 space-y-3">
@@ -209,6 +237,11 @@ export default function MidaVisualAssets({ auth, releases = [], activeReleaseId 
                         {event.reason && <p className="mt-1 break-words text-sm text-gray-700">Motivo: {event.reason}</p>}
                     </li>)}
                 </ol>}
+                {eventsPagination.last_page > 1 && <nav className="flex gap-2 text-sm" aria-label="Paginação do histórico">
+                    {eventsPagination.prev_page_url && <Link preserveState preserveScroll href={eventsPagination.prev_page_url}>Anterior</Link>}
+                    <span>Página {eventsPagination.current_page} de {eventsPagination.last_page}</span>
+                    {eventsPagination.next_page_url && <Link preserveState preserveScroll href={eventsPagination.next_page_url}>Seguinte</Link>}
+                </nav>}
             </section>
         </main>
     </AuthenticatedLayout>;

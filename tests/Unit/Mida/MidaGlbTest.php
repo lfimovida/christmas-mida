@@ -99,6 +99,115 @@ class MidaGlbTest extends TestCase
         }
     }
 
+    public function test_semantically_invalid_references_are_rejected(): void
+    {
+        $mutations = [
+            'bufferView buffer' => ['bufferView inválido', fn (&$json) => $json['bufferViews'][0]['buffer'] = 999999],
+            'accessor bufferView' => ['accessor referencia', fn (&$json) => $json['accessors'][0]['bufferView'] = 999999],
+            'accessor offset bounds' => ['limites de um accessor', fn (&$json) => $json['accessors'][0]['byteOffset'] = PHP_INT_MAX],
+            'accessor stride' => ['limites de um accessor', fn (&$json) => $json['bufferViews'][$json['accessors'][0]['bufferView']]['byteStride'] = -1],
+            'bufferView bounds' => ['limites de um bufferView', fn (&$json) => $json['bufferViews'][0]['byteLength'] = PHP_INT_MAX],
+            'animation sampler accessor' => ['animação referencia um accessor', fn (&$json) => $json['animations'][0]['samplers'][0]['input'] = 999999],
+            'animation channel sampler' => ['animação referencia um sampler', fn (&$json) => $json['animations'][0]['channels'][0]['sampler'] = 999999],
+            'animation channel node' => ['animação referencia um node', fn (&$json) => $json['animations'][0]['channels'][0]['target']['node'] = 999999],
+            'node child' => ['node filho inválido', fn (&$json) => $json['nodes'][0]['children'] = [999999]],
+            'node cycle' => ['ciclo de nodes', fn (&$json) => $json['nodes'][0]['children'] = [0]],
+            'morph target accessor' => ['morph target referencia', function (&$json) {
+                foreach ($json['meshes'] as &$mesh) {
+                    foreach ($mesh['primitives'] as &$primitive) {
+                        if (! empty($primitive['targets'])) {
+                            $primitive['targets'][0]['POSITION'] = 999999;
+
+                            return;
+                        }
+                    }
+                }
+                $this->fail('O fixture não contém morph targets para testar.');
+            }],
+        ];
+
+        foreach ($mutations as $label => [$message, $mutation]) {
+            $path = $this->mutate($mutation);
+            try {
+                MidaGlb::validate($path, 'bust');
+                $this->fail("O GLB inválido foi aceite: {$label}.");
+            } catch (InvalidArgumentException $exception) {
+                self::assertStringContainsString($message, $exception->getMessage());
+                $this->addToAssertionCount(1);
+            } finally {
+                unlink($path);
+            }
+        }
+    }
+
+    public function test_malformed_semantic_containers_are_rejected_cleanly(): void
+    {
+        foreach ([
+            ['dados binários', fn (&$json) => $json['bufferViews'] = 'broken'],
+            ['dados binários', fn (&$json) => $json['bufferViews'] = ['broken' => $json['bufferViews'][0]]],
+            ['animações', fn (&$json) => $json['animations'][0]['samplers'] = 'broken'],
+            ['children', fn (&$json) => $json['nodes'][0]['children'] = 'broken'],
+            ['morph targets', fn (&$json) => $json['meshes'][0]['primitives'][0]['targets'] = 'broken'],
+        ] as [$message, $mutation]) {
+            $path = $this->mutate($mutation);
+            try {
+                MidaGlb::validate($path, 'bust');
+                $this->fail("O GLB inválido foi aceite: {$message}.");
+            } catch (InvalidArgumentException $exception) {
+                self::assertStringContainsString($message, $exception->getMessage());
+            } finally {
+                unlink($path);
+            }
+        }
+    }
+
+    public function test_sparse_accessor_without_buffer_view_remains_supported(): void
+    {
+        $path = $this->mutate(function (&$json) {
+            unset($json['accessors'][0]['bufferView']);
+            $json['accessors'][0]['sparse'] = [
+                'count' => 1,
+                'indices' => ['bufferView' => 0, 'componentType' => 5123],
+                'values' => ['bufferView' => 0],
+            ];
+        });
+        try {
+            MidaGlb::validate($path, 'bust');
+            $this->addToAssertionCount(1);
+        } finally {
+            unlink($path);
+        }
+    }
+
+    public function test_matrix_bounds_allow_omitted_trailing_column_padding(): void
+    {
+        foreach ([['MAT2', 5121, 6], ['MAT3', 5121, 11], ['MAT3', 5123, 22]] as [$type, $component, $length]) {
+            $path = $this->mutate(function (&$json) use ($type, $component, $length) {
+                $view = count($json['bufferViews']);
+                $json['bufferViews'][] = ['buffer' => 0, 'byteOffset' => 0, 'byteLength' => $length];
+                $json['accessors'][] = ['bufferView' => $view, 'componentType' => $component, 'type' => $type, 'count' => 1];
+            });
+            try {
+                MidaGlb::validate($path, 'bust');
+                $this->addToAssertionCount(1);
+            } finally {
+                unlink($path);
+            }
+        }
+        $path = $this->mutate(function (&$json) {
+            $view = count($json['bufferViews']);
+            $json['bufferViews'][] = ['buffer' => 0, 'byteLength' => 10];
+            $json['accessors'][] = ['bufferView' => $view, 'componentType' => 5121, 'type' => 'MAT3', 'count' => 1];
+        });
+        try {
+            $this->expectException(InvalidArgumentException::class);
+            $this->expectExceptionMessage('limites de um accessor');
+            MidaGlb::validate($path, 'bust');
+        } finally {
+            unlink($path);
+        }
+    }
+
     private function mutate(callable $change): string
     {
         $bytes = file_get_contents(__DIR__.'/../../../public/mida/avatar/mida.glb');

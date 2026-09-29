@@ -1,6 +1,6 @@
 # LF-1437 — Production readiness audit
 
-This is the historical audit of the pre-fix branch. See **Blocker resolution follow-up** at the end for the subsequent main integration and B1/B2 validation; the original evidence below is preserved.
+This is the historical audit of the pre-fix branch. See **Blocker resolution follow-up** and **MEDIUM findings follow-up** at the end for current validation; the original evidence below is preserved.
 
 Audit date: 2026-09-29. Scope: current feature branch, without behavior changes, deployment, merge, commit or push. The final office GLB and Ingryd's workflow validation are not deployment gates.
 
@@ -439,3 +439,66 @@ foreach ($file in $auditPhpFiles) { C:\php82\php.exe -l $file }
 Initial failures were outdated feature-test expectations (General Settings 403 vs current main redirect, verified against origin/main source) and a test's missing Vite manifest while build was running. They were resolved with test changes; no authorization was relaxed. Earlier wrong GLB test paths aborted before any tests executed. No remaining failure in the requested suites. The full repository suite was not run. Build warnings about asset paths, chunk sizes and Browserslist remain outside this focused correction; controlled fallback test logs are expected.
 
 **A. BLOCKERS RESOLVED — READY FOR MANUAL VALIDATION.** The audit tests and historical report are retained because they provide reproducible regression evidence and a deploy runbook. Only schema behavior was corrected; no current assets or MEDIUM/LOW behavior was changed.
+
+## MEDIUM findings follow-up
+
+Compared against `origin/main` `ed7b4766e5003d99b0744b0843b8173801c71e6c` before implementation. Starting feature HEAD: `3a102a4668555ca71dccea9796e7710fb0cac08b`, clean, 9 ahead / 0 behind. B1/B2, existing assets, permissions, schema and process-data tools are unchanged in this follow-up.
+
+During the final fetch, main advanced by 17 commits to `b3fa30ea9ebe6a83d38b593e562d3e83bd340581`. This was reported before integration. Normal merge `3b8dfcee255949621320f8fa3a8465aa13728415` completed without conflicts and preserved the pending LF-1437 edits without stash/reset. The new main changes affect FINE processing/reporting and related RGPD cleanup; none change the relevant MIDA runtime, parser, support, controller, middleware or routes. Classification is unchanged. Those upstream changes are inherited through merge only and are excluded from the feature diff against current main.
+
+| Finding | Origin | Action | Status | Evidence |
+| --- | --- | --- | --- | --- |
+| GLTF release URL cache | A. INTRODUCED BY LF-1437 | Track mounted/pending URL owners; evict only the last released URL and dispose loaded geometry/material/texture once. | FIXED | Four runtime tests: 20 URL switches, shared owners, asynchronous Canvas child swap, immediate remount. |
+| Compact canvas behind fullscreen | C. BASELINE MAIN | Preserve main behavior; no rendering suspension added. | BASELINE MAIN | Main already keeps compact/fullscreen canvases mounted together; the feature did not add that behavior. |
+| Synchronous SHA-256 | A. INTRODUCED BY LF-1437 | Resolve active asset props lazily and reuse verified hashes only within the same request, guarded by stat fingerprint. | MITIGATED | Same-size/mtime corruption is detected on a new request; sensitive operations always rehash. Local timings below. |
+| Unbounded releases/history | A. INTRODUCED BY LF-1437 | Independent 25-row pagers; bounded 25-option reuse search by exact ID or note, including up to four selected old releases. | FIXED | Four PHP tests and two JS runtime tests cover ordering, page independence, old asset reuse, authorization and stale search responses. |
+| Global widget on preview | B. EXPOSED/AMPLIFIED BY LF-1437 | Explicit preview-only `suppressMidaMount`; unmount widget, invalidate turns, abort streaming and release voice. | FIXED | Direct preview mounts no widget; normal navigation retains it; PHP verifies no conversation/history/process-link writes. |
+| Partial GLB semantics | A. INTRODUCED BY LF-1437 | Validate references, byte bounds/stride, animation samplers/channels, node children/cycles and morph accessors in the existing parser. | FIXED | 11 GLB tests / 45 assertions include each negative check, malformed containers and valid padded matrix accessors. Legacy avatar and environment fixtures pass. |
+| RoomEnvironment cleanup | C. BASELINE MAIN | Preserve main behavior; no disposal refactor. | BASELINE MAIN | Existing main cleanup disposes the PMREM target but not the RoomEnvironment object. |
+
+### Cache and integrity boundaries
+
+`MidaModel` loads the selected bust/full URL; `MidaEnvironment` loads the selected environment URL. URLs include release ID and asset hash; reusing bytes preserves storage path/hash but still has a distinct release URL. No URL normalization or global `useGLTF.clear()` was introduced. URL owners outside and inside the asynchronous Canvas protect files still loading or mounted elsewhere. Cleanup runs after the final owner leaves, with a deferred task cancelled by an immediate remount. Legacy fixed URLs/preloads are untouched.
+
+Hashing remains mandatory on upload/import, reuse, activation and bootstrap (default forced verification). Active props and file delivery can reuse an existing verification in the current request only. Preview bust/full verification remains forced; environment URL generation can reuse that request's result. Binary/non-Inertia responses no longer eagerly compute unrelated active-release props. Every new relevant request still calculates full SHA-256: a cross-request path/size/mtime cache would miss equal-size/mtime corruption. This is a deliberate integrity boundary, not a claim that all runtime hashing was eliminated.
+
+Local measurement used an isolated copy of the actual full-body GLB (5,305,432 bytes), 50 verification calls, with no DB writes:
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| 50 checks within one request | 2453.452 ms | 302.730 ms |
+| 50 checks across fresh requests | 2904.915 ms | 2427.629 ms |
+
+These are local observations, not PROD benchmarks. The fresh-request variation is not an optimization claim. Large final office assets still need the existing post-delivery performance check.
+
+The GLB checks deliberately do not implement a complete glTF validator, geometric quality checks or full sparse accessor validation. Environment GLBs retain separate requirements and do not need avatar animations/mouth morphs. Matrix padding bounds follow [Khronos glTF 2.0 data alignment](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#data-alignment), including allowed omitted trailing padding.
+
+### Validation commands
+
+Database isolation was verified before execution: effective `APP_ENV=testing`, mysql connection and actual `SELECT DATABASE()` = `test_lf_seguros`. No destructive test used `lf_seguros`.
+
+```powershell
+$env:APP_ENV='testing'
+$env:DB_CONNECTION='mysql'
+$env:DB_DATABASE='test_lf_seguros'
+C:\php82\php.exe -d memory_limit=512M vendor/bin/phpunit tests/Feature/MidaVisualAssetsTest.php tests/Feature/MidaVisualReleaseBootstrapTest.php tests/Feature/MidaVisualProductionAuditTest.php tests/Feature/MidaVisualPaginationTest.php tests/Unit/Mida/MidaGlbTest.php tests/Feature/MidaProcessLinkTest.php tests/Feature/MidaCapabilityRolesTest.php tests/Feature/MidaVisibilityTest.php tests/Feature/HomepagePerRoleTest.php tests/Feature/Mida/MidaNavigationDeliveryTest.php tests/Feature/Mida/MidaReviewProposalsDestinationTest.php tests/Feature/Mida/MidaSpeechTokenTest.php
+# PASS after latest main merge: 114 tests, 1399 assertions, 02:13.803
+C:\php82\php.exe -d memory_limit=512M vendor/bin/phpunit --group migrations tests/Feature/MidaVisualSchemaTest.php tests/Feature/MidaVisualConcurrencyTest.php
+# PASS after latest main merge: 6 tests, 95 assertions, 02:55.803
+node --test tests/js/midaVisualAssetWiring.test.mjs tests/js/midaLivePageProps.test.mjs tests/js/midaDesignerHomepageCard.test.mjs tests/js/midaNavigation.test.mjs tests/js/midaWidgetNavigationWiring.test.mjs tests/js/midaEnvironmentFallbackAudit.test.mjs tests/js/midaVisualAssetCache.test.mjs tests/js/midaVisualPagination.test.mjs tests/js/midaSpeechQueue.test.mjs tests/js/midaSpeechFailure.test.mjs tests/js/midaOfficialLinks.test.mjs
+# PASS: 100 tests, zero failures/skips
+C:\php82\php.exe vendor/bin/pint --test app/Http/Controllers/Admin/MidaVisualAssetsController.php app/Http/Middleware/HandleInertiaRequests.php app/Support/MidaGlb.php app/Support/MidaVisualAssets.php tests/Feature/MidaVisualProductionAuditTest.php tests/Feature/MidaVisualPaginationTest.php tests/Unit/Mida/MidaGlbTest.php
+# PASS: 7 files
+foreach ($file in @('app/Http/Controllers/Admin/MidaVisualAssetsController.php','app/Http/Middleware/HandleInertiaRequests.php','app/Support/MidaGlb.php','app/Support/MidaVisualAssets.php','routes/web.php','tests/Feature/MidaVisualProductionAuditTest.php','tests/Feature/MidaVisualPaginationTest.php','tests/Unit/Mida/MidaGlbTest.php')) { C:\php82\php.exe -l $file }
+# PASS: 8 files
+npm run build
+# PASS after latest main merge: Vite 1m51s; Windows asset-copy fallback succeeded
+git diff --check
+# PASS
+```
+
+The separate `pint --test routes/web.php` reports formatting issues already present in the copy of `origin/main:routes/web.php`. Only one route line was added, matching the repository style; mass formatting was intentionally excluded. Initial failures in new tests were fixed (auto-increment fixture assumption and exact count of stale-turn guards); no current feature failure remains. The complete repository suite was not run. Existing build warnings remain.
+
+Manual validation and stale-revision validation passed before this follow-up according to the user. This follow-up has automated validation; no new browser/manual PROD validation is claimed. No introduced MEDIUM finding remains at deployment-blocking severity. Hashing is mitigated while preserving integrity; baseline canvas/RoomEnvironment and final asset performance remain non-blocking follow-ups.
+
+**B. READY WITH NON-BLOCKING FOLLOW-UPS.** This evidence supports moving PR #428 to PR Validated. The PR remains open and is not merged.

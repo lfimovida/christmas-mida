@@ -9,6 +9,7 @@ use App\Support\MidaVisualAssets;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
@@ -33,13 +34,11 @@ class MidaVisualAssetsController extends Controller
         $this->manage($request);
 
         $active = DB::table('mida_visual_active')->where('id', 1)->first();
-        // ponytail: keep the full DEV history visible; paginate if release counts make this page slow.
         $releases = DB::table('mida_visual_releases as releases')
             ->leftJoin('users', 'users.id', '=', 'releases.created_by')
             ->whereNull('releases.deleted_at')
             ->select('releases.*', 'users.name as creator_name')
-            ->orderByDesc('releases.id')->get()
-            ->map(fn ($release) => [
+            ->orderByDesc('releases.id')->paginate(25, ['*'], 'releases_page')->through(fn ($release) => [
                 'id' => $release->id,
                 'note' => $release->note,
                 'created_at' => $release->created_at,
@@ -52,15 +51,45 @@ class MidaVisualAssetsController extends Controller
         $events = DB::table('mida_visual_activation_events as events')
             ->leftJoin('users', 'users.id', '=', 'events.actor_id')
             ->select('events.*', 'users.name as actor_name')
-            ->orderByDesc('events.id')->get();
+            ->orderByDesc('events.id')->paginate(25, ['*'], 'events_page');
 
         return Inertia::render('Admin/MidaVisualAssets', [
-            'releases' => $releases,
+            'releases' => $releases->items(),
+            'releasesPagination' => collect($releases->withQueryString()->toArray())->except('data', 'links')->all(),
             'activeReleaseId' => $active?->release_id,
             'revision' => $active?->revision ?? 0,
-            'events' => $events,
+            'events' => $events->items(),
+            'eventsPagination' => collect($events->withQueryString()->toArray())->except('data', 'links')->all(),
             'uploadTooLarge' => $request->filled('upload_error'),
         ]);
+    }
+
+    public function releaseOptions(Request $request)
+    {
+        $this->manage($request);
+
+        $data = $request->validate(['q' => ['nullable', 'string', 'max:200'], 'selected' => ['nullable', 'string', 'max:100']]);
+        $selected = collect(explode(',', $data['selected'] ?? ''))
+            ->filter(fn ($id) => ctype_digit($id) && (int) $id > 0)
+            ->map(fn ($id) => (int) $id)->unique()->take(4)->values();
+        $query = trim($data['q'] ?? '');
+        $base = DB::table('mida_visual_releases')->select('id', 'note', 'environment')->whereNull('deleted_at');
+        $rows = $selected->isEmpty() ? collect() : (clone $base)->whereIn('id', $selected)->orderByDesc('id')->get();
+        $remaining = max(0, 25 - $rows->count());
+        if ($remaining > 0) {
+            $search = (clone $base)->when($selected->isNotEmpty(), fn ($q) => $q->whereNotIn('id', $selected))
+                ->when($query !== '', fn ($q) => ctype_digit($query)
+                    ? $q->where('id', (int) $query) : $q->where('note', 'like', "%{$query}%"))
+                ->orderByDesc('id')->limit($remaining)->get();
+            $rows = $rows->concat($search);
+        }
+
+        return response()->json(['options' => $rows->map(fn ($release) => [
+            'id' => $release->id,
+            'note' => Str::limit((string) $release->note, 120),
+            'environment' => $release->environment
+                ? ['original_name' => Str::limit(MidaVisualAssets::environment($release)['original_name'] ?? 'Ambiente 3D', 120)] : null,
+        ])->values()]);
     }
 
     public function store(Request $request)
@@ -361,7 +390,7 @@ class MidaVisualAssetsController extends Controller
         abort_unless($record, 404);
         $asset = MidaVisualAssets::asset($record, $slot);
         abort_unless(hash_equals($asset['hash'], $hash), 404);
-        abort_unless(MidaVisualAssets::assetPresent($asset), 404);
+        abort_unless(MidaVisualAssets::assetPresent($asset, false), 404);
 
         return Storage::disk('private')->response($asset['path'], "mida-{$slot}.glb", [
             'Content-Type' => 'model/gltf-binary',
@@ -377,7 +406,7 @@ class MidaVisualAssetsController extends Controller
             ->find($release);
         abort_unless($record, 404);
         $asset = MidaVisualAssets::environment($record);
-        abort_unless($asset && hash_equals($asset['hash'], $hash) && MidaVisualAssets::assetPresent($asset), 404);
+        abort_unless($asset && hash_equals($asset['hash'], $hash) && MidaVisualAssets::assetPresent($asset, false), 404);
 
         return Storage::disk('private')->response($asset['path'], 'mida-environment.glb', [
             'Content-Type' => 'model/gltf-binary',

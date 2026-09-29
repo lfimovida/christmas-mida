@@ -21,7 +21,7 @@ class HandleInertiaRequests extends Middleware
     /**
      * Determine the current asset version.
      */
-    public function version(Request $request): string|null
+    public function version(Request $request): ?string
     {
         return parent::version($request);
     }
@@ -124,7 +124,9 @@ class HandleInertiaRequests extends Middleware
             // and never fetches the three.js chunk).
             'midaAvatar' => $midaAvatar,
             'midaVisualAssetsEnabled' => (bool) config('services.mida.visual_assets_enabled'),
-            'midaVisualAssets' => $midaAvatar ? MidaVisualAssets::activeUrls() : null,
+            'suppressMidaMount' => $request->routeIs('admin.mida-assets.preview'),
+            'midaVisualAssets' => fn () => $midaAvatar && ! $request->routeIs('admin.mida-assets.preview')
+                ? MidaVisualAssets::activeUrls() : null,
             'canManageMidaVisualAssets' => (bool) ($user && config('services.mida.visual_assets_enabled')
                 && ($user->hasAnyRole(['CEO', 'SuperAdmin']) || $user->can('manage mida visual assets'))),
             // This user's role gets the voice: microphone + read-aloud controls.

@@ -186,6 +186,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     // chegaria se a resposta que estava a caminho da pessoa ANTERIOR aterrasse
     // — em texto ou em voz — no painel da pessoa seguinte.
     const turnGenRef = useRef(0);
+    const streamAbortRef = useRef(null);
 
     const loadConversations = useCallback(async () => {
         const gen = turnGenRef.current;
@@ -259,6 +260,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
             // lá dentro. Parar aqui poupa um pedido que só podia levar 403.
             if (gen !== turnGenRef.current) return;
             const streamed = await sendStreaming(id, text, gen);
+            if (gen !== turnGenRef.current) return;
             if (!streamed) {
                 // No streaming endpoint on this deployment: fall back to the original request.
                 const res = await window.axios.post(
@@ -300,9 +302,12 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     const sendStreaming = useCallback(async (conversationId, text, gen) => {
         if (typeof window.fetch !== "function" || typeof TextDecoder === "undefined") return false;
         let response;
+        const controller = new AbortController();
+        streamAbortRef.current = controller;
         try {
             response = await fetch(apiUrl(`/web-api/mida/conversations/${conversationId}/messages/stream`), {
                 method: "POST",
+                signal: controller.signal,
                 credentials: "same-origin",
                 headers: {
                     "Content-Type": "application/json",
@@ -315,7 +320,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 body: JSON.stringify({ message: text }),
             });
         } catch {
-            return false;
+            return gen !== turnGenRef.current;
         }
         if (!response.ok || !response.body || !/text\/event-stream/.test(response.headers.get("content-type") || "")) {
             return false;
@@ -466,6 +471,13 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         azureVoiceRef.current?.cancelSpeech?.();
         azureVoiceRef.current?.stopListening?.();
     }, []);
+
+    // Explicit visual-preview navigation unmounts this otherwise persistent widget.
+    useEffect(() => () => {
+        turnGenRef.current += 1;
+        streamAbortRef.current?.abort();
+        releaseVoice();
+    }, [releaseVoice]);
 
     // LF-100276 — SÉTIMO caminho de saída da fala, e ele só existe porque estas
     // capacidades deixaram de ser fixas: passaram a acompanhar a página actual

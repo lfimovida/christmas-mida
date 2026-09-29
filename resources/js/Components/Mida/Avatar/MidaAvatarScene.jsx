@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import MidaModel from "./MidaModel";
 import MidaEnvironment from "./MidaEnvironment";
+import { useVisualAssetLeases } from "./visualAssetCache";
 
 class EnvironmentBoundary extends Component {
     constructor(props) {
@@ -77,6 +78,7 @@ const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", re
     const [failedOffice, setFailedOffice] = useState(null);
     const requestedOffice = variant === "full" ? assetUrls?.environment : null;
     const office = requestedOffice === failedOffice ? null : requestedOffice;
+    useVisualAssetLeases(variant === "full" ? [assetUrls?.full, requestedOffice] : [assetUrls?.bust]);
     return (
         <Canvas
             shadows={!!office}

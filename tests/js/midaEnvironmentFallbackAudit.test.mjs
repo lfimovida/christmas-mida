@@ -14,7 +14,7 @@ async function loadScene() {
     const outfile = join(dir, `mida-scene-${Date.now()}.mjs`);
     const stubs = new Map([
         ['@react-three/fiber', `import React from 'react'; const C=React.createContext(null); export const Canvas=({children})=>React.createElement('canvas',null,React.createElement(C.Provider,{value:{gl:{},scene:{},camera:{position:{set(){}},lookAt(){},updateProjectionMatrix(){}},invalidate(){}}},children)); export const useThree=()=>React.useContext(C);`],
-        ['@react-three/drei', `import React from 'react'; export const Html=({children})=>React.createElement('html-message',null,children); export const ContactShadows=(p)=>React.createElement('contact-shadows',p);`],
+        ['@react-three/drei', `import React from 'react'; export const useGLTF={clear(){}}; export const Html=({children})=>React.createElement('html-message',null,children); export const ContactShadows=(p)=>React.createElement('contact-shadows',p);`],
         ['three', `export const ACESFilmicToneMapping=1,SRGBColorSpace='srgb'; export const MathUtils={degToRad:x=>x*Math.PI/180,lerp:(a,b,t)=>a+(b-a)*t}; export class PMREMGenerator{fromScene(){return{texture:{},dispose(){globalThis.__midaDisposed++}}} dispose(){}}`],
         ['three/examples/jsm/environments/RoomEnvironment.js', 'export class RoomEnvironment {}'],
     ]);
