@@ -443,9 +443,20 @@ class SupportTicketTest extends TestCase
                 && $n->logData()['reference'] === 'TK-' . $ticket->id
                 && ! str_contains(json_encode($n->logData(), JSON_UNESCAPED_UNICODE), 'Guardar'));
 
-        $this->open($this->otherConsultant);
+        // Uma resposta com os emails ligados: o autor sabe que há resposta, não o texto.
+        $this->actingAs($this->superAdmin)
+            ->post(route('tickets.comment', $ticket->id), ['body' => 'RESPOSTA-SECRETA'])
+            ->assertSessionHasNoErrors();
+        Notification::assertSentTo($this->consultant, SupportTicketUpdatedNotification::class,
+            fn ($n) => ($n->logData()['has_reply'] ?? false) === true
+                && ! str_contains(json_encode($n->logData(), JSON_UNESCAPED_UNICODE), 'RESPOSTA-SECRETA'));
+
+        $this->open($this->otherConsultant, ['title' => 'TITULO-SECRETO']);
         Notification::assertSentTo($this->ceo, SupportTicketCreatedNotification::class,
-            fn ($n, $channels) => $channels === ['mail']);
+            fn ($n, $channels) => $channels === ['mail']
+                && str_starts_with($n->logData()['reference'], 'TK-')
+                && ! str_contains(json_encode($n->logData(), JSON_UNESCAPED_UNICODE), 'TITULO-SECRETO')
+                && ! str_contains(json_encode($n->logData(), JSON_UNESCAPED_UNICODE), 'Consultora Vizinha'));
         Notification::assertNotSentTo($this->otherConsultant, SupportTicketCreatedNotification::class);
     }
 
