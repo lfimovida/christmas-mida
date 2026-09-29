@@ -32,12 +32,21 @@ class AcademyCandidate extends Model
         'localidade',
         'status',
         'referrer_id',
+        'owner_id',
+        'recruitment_stage',
     ];
 
     protected $casts = [
-        'data_nascimento' => 'date',
-        'validade_cc' => 'date',
+        'data_nascimento' => 'date:Y-m-d',
+        'validade_cc' => 'date:Y-m-d',
     ];
+
+    /**
+     * Pre-formando recruitment funnel (only meaningful while status = 'pending').
+     * The director tier moves the candidate along these; the academy transition
+     * out of 'pending' (register → formando) stays with Academia/CEO.
+     */
+    public const RECRUITMENT_STAGES = ['novo', 'entrevista', 'documentacao', 'pronto'];
 
     public function trainee()
     {
@@ -62,6 +71,15 @@ class AcademyCandidate extends Model
     public function referrer()
     {
         return $this->belongsTo(User::class, 'referrer_id');
+    }
+
+    /**
+     * The director accountable for this candidate (Package U). Distinct from the
+     * referrer, which stays informational.
+     */
+    public function owner()
+    {
+        return $this->belongsTo(User::class, 'owner_id');
     }
 
     public function register()

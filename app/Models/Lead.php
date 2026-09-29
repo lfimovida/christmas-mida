@@ -15,14 +15,54 @@ class Lead extends Model
     public const STATUSES = ['novo', 'contactado', 'qualificado', 'proposta', 'ganho', 'perdido'];
 
     /**
+     * Estados FECHADOS do pipeline: a lead deixou de ser trabalhada (ganha ou
+     * perdida). É o mesmo par que o teto de leads ativas já descontava
+     * (activePoolLeadCount); a LF-1137 (decisão do André, 05/09, tarde) usa-o
+     * para saber se uma pessoa que volta a simular acrescenta a simulação à
+     * lead aberta que tem ou ganha uma lead NOVA (as fechadas ficam como
+     * estão — ver LeadPerson).
+     */
+    public const CLOSED_STATUSES = ['ganho', 'perdido'];
+
+    /**
      * Origem da lead (XD taxonomy). The physical `source` column now carries one
      * of these three TRUE origins; "Resgatadas" is a state (resgatada_at set),
      * not a source, so it is derived, not stored here.
      *   - pessoal    → Pessoais (a consultant's own / referral / manual lead)
-     *   - centro_lf  → Centro de Leads da L&F (the central distribution pool)
-     *   - microsite  → Leads da Microsite (public site / simulador capture)
+     *   - centro_lf  → Centro de Leads da L&F (the central distribution pool;
+     *                  also every capture from the public website without
+     *                  login — contact form, financing form, simulators.
+     *                  LF-100249, Ricardo 17/09/2026)
+     *   - microsite  → Leads da Microsite (ONLY the per-agent microsite,
+     *                  /consultor/{slug})
+     *   - simulador_credito → Simulador de Crédito público (/simular-credito),
+     *     LF-1137: a pessoa que simulou e pediu contacto. A simulação em si
+     *     vive em lead_credit_simulations (1:1, ver creditSimulation()).
      */
-    public const SOURCES = ['pessoal', 'centro_lf', 'microsite'];
+    public const SOURCES = ['pessoal', 'centro_lf', 'microsite', 'simulador_credito'];
+
+    /** Origem das leads do simulador de crédito público (LF-1137). */
+    public const SOURCE_CREDIT_SIMULATOR = 'simulador_credito';
+
+    /**
+     * Revisão #286 — as origens que se podem ESCOLHER ao criar ou editar uma
+     * lead à mão. «Simulador de Crédito» não é uma delas: é um facto (a
+     * pessoa passou pelo simulador público e a simulação está em
+     * lead_credit_simulations), só o fluxo público e a migração a atribuem.
+     * Sem isto, quem tinha uma lead do simulador atribuída podia mudar-lhe a
+     * origem para «Pessoais» e tirá-la do separador da direção (e do dedupe:
+     * a simulação seguinte da mesma pessoa virava um segundo cartão); e uma
+     * lead pessoal marcada à mão como «Simulador» entrava na regra de
+     * reabertura sem nunca ter tido simulação.
+     */
+    public const MANUAL_SOURCES = ['pessoal', 'centro_lf', 'microsite'];
+
+    /**
+     * O nome com que uma captura pública SEM nome fica registada
+     * (LeadCaptureService). É um marcador da lead, não um nome: a pessoa
+     * (LeadPerson) ignora-o — revisão v2 do #286.
+     */
+    public const PLACEHOLDER_NAME = 'Sem nome';
 
     /**
      * Legacy → new source map so historic rows and any caller still passing the
@@ -30,13 +70,28 @@ class Lead extends Model
      * default. Kept in sync with the taxonomy migration's data backfill.
      */
     public const LEGACY_SOURCE_MAP = [
-        'site_simulador' => 'microsite',
+        'site_simulador' => 'centro_lf',
         'imobiliario' => 'pessoal',
         'manual' => 'pessoal',
         'indicacao' => 'pessoal',
     ];
 
     public const INTERESTS = ['seguro', 'financiamento', 'imobiliario'];
+
+    /**
+     * LF-100248 — `capture_channel` for leads created by the public financing
+     * form (/financiamento). Metadata only; does not affect visibility
+     * (LF-100251 unified every unowned public-site lead under the general pool
+     * rule — see isUnowned()).
+     */
+    public const CHANNEL_SITE_FINANCING = 'site_financiamento';
+
+    /**
+     * LF-100249 — `capture_channel` for leads created by the public insurance
+     * simulators (Vida Pleno, Vida Habitação, Saúde, Acidentes Pessoais).
+     * Metadata only; does not affect visibility (LF-100251).
+     */
+    public const CHANNEL_SITE_INSURANCE_SIMULATOR = 'site_simulador_seguro';
 
     /**
      * Pool lifecycle for Centro de Leads da L&F:
@@ -58,6 +113,9 @@ class Lead extends Model
 
     protected $fillable = [
         'source',
+        'capture_channel',
+        'requested_capital',
+        'financing_type',
         'name',
         'email',
         'phone',
@@ -77,6 +135,7 @@ class Lead extends Model
         'created_by_id',
         'notes',
         'real_estate_lead_id',
+        'real_estate_campaign_id',
         'proposal_id',
         'last_contacted_at',
     ];
@@ -89,6 +148,7 @@ class Lead extends Model
         'priority_flag' => 'boolean',
         'rating' => 'integer',
         'attempt_count' => 'integer',
+        'requested_capital' => 'decimal:2',
     ];
 
     /**
@@ -161,7 +221,30 @@ class Lead extends Model
         $this->attributes['phone_normalized'] = self::normalisePhone($value);
     }
 
+    /**
+     * LF-1137 (decisão do André, 05/09, tarde) — toda a lead nova, de
+     * qualquer origem (simulador, captura pública, criação manual), nasce
+     * ligada à sua PESSOA (LeadPerson): encontrada por email OU telefone, ou
+     * criada agora. Quem já traz `person_id` (o simulador, que precisa da
+     * pessoa antes de decidir se acrescenta ou cria) não é tocado. Uma lead
+     * sem contacto nenhum fica sem pessoa.
+     */
+    protected static function booted(): void
+    {
+        static::creating(function (Lead $lead) {
+            if ($lead->person_id === null) {
+                $lead->person_id = LeadPerson::resolveFor($lead->email, $lead->phone, $lead->name)?->id;
+            }
+        });
+    }
+
     // Relationships -------------------------------------------------------
+
+    /** LF-1137 — a pessoa por trás desta lead (ver LeadPerson). */
+    public function person()
+    {
+        return $this->belongsTo(LeadPerson::class, 'person_id');
+    }
 
     public function owner()
     {
@@ -178,9 +261,91 @@ class Lead extends Model
         return $this->belongsTo(User::class, 'created_by_id');
     }
 
+    /**
+     * A campanha de imobiliário que trouxe esta lead (LF-100243), quando veio
+     * de uma. A lead continua a ser uma lead do Centro de Leads como todas as
+     * outras — isto é só a origem.
+     */
+    public function realEstateCampaign()
+    {
+        return $this->belongsTo(RealEstateCampaign::class, 'real_estate_campaign_id');
+    }
+
+    // ------------------------------------------------------- visibilidade
+
+    /** Papéis que veem todas as leads da empresa, independentemente do dono. */
+    public const COMPANY_WIDE_ROLES = [
+        'CEO', 'AdministrativeCoordinator', 'Coordinator', 'NationalCoordinator',
+        'OperationsDirector', 'FinancialDirector', 'MarketingDirector', 'CreditManager',
+    ];
+
+    /** Papéis que só veem as suas próprias leads. */
+    public const OWN_ONLY_ROLES = ['Consultant', 'Trainee', 'RealEstateAgent'];
+
+    /**
+     * Os ids de utilizador cujas leads este utilizador pode ver. `null` = sem
+     * limite (toda a empresa).
+     *
+     * **Vive aqui e não no LeadController desde a LF-100243**, porque deixou de
+     * haver um ecrã só a fazer esta pergunta: o cartão de campanhas do processo
+     * de imobiliário mostra as leads de uma campanha, e estava a mostrá-las
+     * sem filtro nenhum. Medido: um Gestor(a) de Imobiliário via 1 lead no
+     * cartão e 0 no Centro de Leads, para a mesma campanha. Dois ecrãs a
+     * discordar sobre o que um papel pode ver é como se contorna uma regra de
+     * visibilidade sem ninguém dar por isso.
+     */
+    public static function visibleScopeIds(?User $user): ?array
+    {
+        if (! $user) {
+            return [];
+        }
+
+        $role = $user->getRoleNames()->first() ?? '';
+
+        if (in_array($role, self::COMPANY_WIDE_ROLES, true)) {
+            return null;
+        }
+
+        if (in_array($role, self::OWN_ONLY_ROLES, true)) {
+            return [$user->id];
+        }
+
+        return $user->getAllSubordinates()->pluck('id')->push($user->id)->unique()->values()->all();
+    }
+
+    /**
+     * O escopo de visibilidade das leads, em query.
+     *
+     * Além das suas e das da sua estrutura, toda a gente vê as leads que estão
+     * no Centro de Leads da L&F por distribuir e as que não pertencem a
+     * ninguém (garantia do Ricardo, 26/08: uma lead sem dono é visível a
+     * todos, senão as capturas do site público não chegavam a quem as trabalha).
+     */
+    public function scopeVisibleTo($query, ?User $user)
+    {
+        return $query->visibleToScopeIds(self::visibleScopeIds($user));
+    }
+
+    /** O mesmo filtro a partir dos ids já calculados (evita recalcular). */
+    public function scopeVisibleToScopeIds($query, ?array $scopeIds)
+    {
+        if ($scopeIds === null) {
+            return $query;
+        }
+
+        return $query->where(function ($q) use ($scopeIds) {
+            $q->whereIn('owner_id', $scopeIds)
+                ->orWhereIn('assigned_consultant_id', $scopeIds)
+                ->orWhere(fn ($p) => $p->availableInPool())
+                ->orWhere(fn ($p) => $p->unowned());
+        });
+    }
+
     public function activities()
     {
-        return $this->hasMany(LeadActivity::class)->latest();
+        // Desempate pelo id: uma reabertura escreve várias entradas no mesmo
+        // segundo e a cronologia tem de as mostrar pela ordem em que aconteceram.
+        return $this->hasMany(LeadActivity::class)->latest()->orderByDesc('id');
     }
 
     public function proposal()
@@ -188,9 +353,103 @@ class Lead extends Model
         return $this->belongsTo(Proposal::class, 'proposal_id');
     }
 
+    /** LF-100249 — public insurance simulations that created or updated this lead. */
+    public function simulations()
+    {
+        return $this->hasMany(Simulation::class, 'lead_id')->latest();
+    }
+
     public function realEstateLead()
     {
         return $this->belongsTo(RealEstateLead::class, 'real_estate_lead_id');
+    }
+
+    /**
+     * LF-1137 — a simulação que trouxe esta lead do simulador de crédito
+     * público (só nas leads de origem `simulador_credito`). Apagar a lead
+     * apaga-a em cascata.
+     */
+    public function creditSimulation()
+    {
+        return $this->hasOne(LeadCreditSimulation::class);
+    }
+
+    public function isFromCreditSimulator(): bool
+    {
+        return $this->source === self::SOURCE_CREDIT_SIMULATOR;
+    }
+
+    /**
+     * O nome a mostrar: uma lead do simulador pode não ter nome (#267 — nasce
+     * só com email ou só com telefone). Nunca inventamos um; o ecrã mostra o
+     * contacto que existe, e em último caso a referência.
+     */
+    public function displayName(): string
+    {
+        $name = trim((string) $this->name);
+        if ($name !== '') {
+            return $name;
+        }
+
+        return $this->email ?: ($this->phone ?: $this->reference());
+    }
+
+    /**
+     * O estado de marketing desta pessoa, lido do registo canónico (#209).
+     *
+     * Quatro respostas, e a diferença entre elas tem peso legal:
+     *   'confirmed' — deu, confirmou pelo email e não retirou. É a ÚNICA que
+     *                 autoriza um envio (ver MarketingConsent::isActive);
+     *   'pending'   — carregou na caixa mas nunca confirmou o duplo opt-in;
+     *   'withdrawn' — retirou, pelo link de cancelamento ou pelo painel;
+     *   'declined'  — respondeu que não;
+     *   'unknown'   — nunca foi perguntado (lead sem passo de contacto do
+     *                 simulador e sem linha no registo).
+     *
+     * Lê-se a linha mais recente do email — o critério do latestFor() do
+     * #195/#209 — em vez da caixa gravada na simulação, porque a caixa
+     * congela a submissão e não acompanha nem a confirmação nem a retirada.
+     * Sem email (lead só com telefone) ou sem linha no registo, a caixa da
+     * simulação é a única prova: um «sim» sem confirmação vale «por
+     * confirmar», nunca «Sim».
+     */
+    public function marketingState(): string
+    {
+        $simulation = $this->relationLoaded('creditSimulation') ? $this->creditSimulation : $this->creditSimulation()->first();
+        $flag = $simulation?->marketing_consent;
+        $fromFlag = $flag === null ? 'unknown' : ($flag ? 'pending' : 'declined');
+
+        $email = mb_strtolower(trim((string) $this->email));
+        if ($email === '') {
+            return $fromFlag;
+        }
+
+        $consent = MarketingConsent::latestFor($email);
+        if (! $consent) {
+            return $fromFlag;
+        }
+
+        if (! $consent->consented) {
+            return 'declined';
+        }
+
+        if ($consent->withdrawn_at !== null) {
+            return 'withdrawn';
+        }
+
+        return $consent->confirmed_at !== null ? 'confirmed' : 'pending';
+    }
+
+    /** Como se escreve cada marketingState() em português (ecrã e CSV). */
+    public static function marketingStateLabel(string $state): string
+    {
+        return match ($state) {
+            'confirmed' => 'Sim (confirmado)',
+            'pending' => 'Pendente de confirmação',
+            'withdrawn' => 'Retirado',
+            'declined' => 'Não',
+            default => 'Sem registo',
+        };
     }
 
     // Helpers -------------------------------------------------------------
@@ -235,8 +494,23 @@ class Lead extends Model
             'pessoal' => 'Pessoais',
             'centro_lf' => 'Centro de Leads da L&F',
             'microsite' => 'Microsite',
+            'simulador_credito' => 'Simulador de Crédito',
             default => Str::ucfirst($source),
         };
+    }
+
+    /**
+     * The «Origem» a person reads for THIS lead (LF-100243). A lead registered
+     * from a real-estate campaign keeps `source = pessoal` — the Centro de
+     * Leads tabs, reports and filters are built on that taxonomy and stay
+     * untouched — but it reads «Campanha de Imobiliário», not «Pessoais».
+     * Keyed on `capture_channel`, which survives the campaign being deleted.
+     */
+    public function displaySourceLabel(): string
+    {
+        return $this->capture_channel === \App\Http\Controllers\RealEstateProcessController::CAMPAIGN_LEAD_CHANNEL
+            ? 'Campanha de Imobiliário'
+            : self::sourceLabel((string) $this->source);
     }
 
     public static function poolStateLabel(?string $state): string
@@ -275,6 +549,7 @@ class Lead extends Model
         return match (self::normaliseSource($this->source)) {
             'centro_lf' => 'centro_lf',
             'microsite' => 'microsite',
+            'simulador_credito' => 'simulador',
             default => 'pessoais',
         };
     }
@@ -284,6 +559,7 @@ class Lead extends Model
     {
         $prefix = match ($this->origin()) {
             'microsite' => 'MKT',
+            'simulador' => 'SIM',
             'centro_lf', 'resgatadas' => 'GC',
             default => 'PS',
         };
@@ -301,6 +577,40 @@ class Lead extends Model
     public function isResgatada(): bool
     {
         return $this->resgatada_at !== null;
+    }
+
+    /** A lead está fechada (ganha ou perdida)? Ver CLOSED_STATUSES. */
+    public function isClosed(): bool
+    {
+        return in_array($this->status, self::CLOSED_STATUSES, true);
+    }
+
+    /**
+     * Quando é que a lead foi fechada: a data da última mudança de estado na
+     * cronologia (a que a levou a ganha/perdida). Null numa lead aberta; sem
+     * entrada na cronologia (fecho feito fora do ecrã) vale o updated_at.
+     */
+    public function closedAt(): ?\Illuminate\Support\Carbon
+    {
+        if (! $this->isClosed()) {
+            return null;
+        }
+
+        $change = $this->activities()->where('event', 'status_changed')->first();
+
+        return $change?->created_at ?? $this->updated_at;
+    }
+
+    /** Query scope: leads fechadas (ganhas ou perdidas). */
+    public function scopeClosed($query)
+    {
+        return $query->whereIn('status', self::CLOSED_STATUSES);
+    }
+
+    /** Query scope: leads ainda a ser trabalhadas. */
+    public function scopeOpen($query)
+    {
+        return $query->whereNotIn('status', self::CLOSED_STATUSES);
     }
 
     /** Query scope: leads currently sitting in the pool, ready to be taken. */
@@ -326,13 +636,37 @@ class Lead extends Model
         return $query->whereNull('owner_id')->whereNull('assigned_consultant_id');
     }
 
+    /**
+     * GANCHO DE RETENÇÃO (LF-100135) — NÃO apaga nada.
+     *
+     * As leads do simulador de crédito que JÁ passaram do prazo de retenção
+     * configurado em config('credit_simulator.lead_retention_months').
+     * Enquanto esse prazo for null — a política do §6 ainda não foi decidida —
+     * devolve deliberadamente um conjunto VAZIO: nenhuma rotina construída
+     * sobre ele pode apagar leads por engano. Quando a LF-100135 fixar o
+     * prazo: configurar os meses e escrever o comando que apaga estas leads
+     * pela mesma via do LeadController::destroy (com a linha de auditoria).
+     */
+    public function scopeCreditSimulatorRetentionDue($query, ?int $months = null)
+    {
+        $months = $months ?? config('credit_simulator.lead_retention_months');
+
+        if (! $months || $months < 1) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        return $query
+            ->where('source', self::SOURCE_CREDIT_SIMULATOR)
+            ->where('created_at', '<', now()->subMonths($months));
+    }
+
     /** How many active (not won/lost) pool leads a consultant currently holds. */
     public static function activePoolLeadCount(int $userId): int
     {
         return static::query()
             ->where('assigned_consultant_id', $userId)
             ->where('pool_state', 'distributed')
-            ->whereNotIn('status', ['ganho', 'perdido'])
+            ->whereNotIn('status', self::CLOSED_STATUSES)
             ->count();
     }
 
@@ -362,7 +696,7 @@ class Lead extends Model
                 $activeCount = static::query()
                     ->where('assigned_consultant_id', $consultantId)
                     ->where('pool_state', 'distributed')
-                    ->whereNotIn('status', ['ganho', 'perdido'])
+                    ->whereNotIn('status', self::CLOSED_STATUSES)
                     ->lockForUpdate()
                     ->count();
 

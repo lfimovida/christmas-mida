@@ -1,10 +1,14 @@
 import { useState, useEffect, useRef } from "react";
 import { BiChevronDown } from "react-icons/bi";
 import TextInput from "@/Components/TextInput";
+import InputError from "@/Components/InputError";
 
+// `errorMessage` (LF-100259): texto debaixo do campo + contorno vermelho, como
+// nos outros inputs; sem ele fica exactamente como estava.
 export default function PaymentSplittingSelector({
     paymentSplittings,
     onChange,
+    errorMessage = null,
 }) {
     const dropdownRef = useRef(null);
     const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -49,8 +53,10 @@ export default function PaymentSplittingSelector({
                     onClick={toggleDropdown}
                     className={`bg-gray-200 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary`}
                     value={paymentSplitting}
+                    errorMessage={errorMessage}
                     readOnly
                 ></TextInput>
+                <InputError message={errorMessage} />
                 {isDropdownOpen && (
                     <div className="absolute  w-full bg-white border border-gray-300 rounded shadow-lg z-10 text-center">
                         {paymentSplittings.map((option, index) => (

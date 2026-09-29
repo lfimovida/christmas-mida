@@ -7,50 +7,76 @@ use App\Models\AcademyEmailHistory;
 use App\Models\CandidateNote;
 use App\Models\Document;
 use App\Models\User;
+use App\Policies\AcademyCandidatePolicy;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use App\Services\DocumentStorageService;
 use App\Services\PdfCompressionService;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
 class AcademyCandidatesController extends Controller
 {
     /**
-     * Full management access (see all, create, edit, register, reject, delete)
+     * Cargos para os quais o utilizador pode recrutar (LF-1398: só para baixo).
+     * Quando há um candidato, o cargo já guardado continua aceite mesmo que
+     * esteja fora do nível do editor — senão um DE não conseguia editar a morada
+     * de um candidato a DDJ que a Academia lhe entregou.
      */
-    private function isAdminRole(User $user): bool
+    private function allowedTargetRoles(User $user, ?AcademyCandidate $candidate = null): array
     {
-        return $user->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector']);
+        $allowed = app(AcademyCandidatePolicy::class)->allowedTargetRoles($user);
+
+        if ($candidate && $candidate->cargo_pretendido && ! in_array($candidate->cargo_pretendido, $allowed, true)) {
+            $allowed[] = $candidate->cargo_pretendido;
+        }
+
+        return $allowed;
     }
 
-    /**
-     * Read-only access to all candidates (no create/edit/upload/notes)
-     */
-    private function isSupervisorRole(User $user): bool
+    private function targetRoleRule(array $allowed): array
     {
-        return $user->hasAnyRole([
-            'OperationsDirector',
-            'NationalCoordinator',
-            'Coordinator',
-            'AdministrativeCoordinator',
-            'TeamDirector',
-        ]);
+        return ['nullable', 'string', Rule::in($allowed)];
+    }
+
+    private function targetRoleMessage(array $allowed): string
+    {
+        if ($allowed === []) {
+            return 'O seu nível não permite indicar um cargo pretendido.';
+        }
+
+        return 'Ao seu nível só pode recrutar para: ' . implode(', ', $allowed) . '.';
+    }
+    /**
+     * The unscoped, act-at-any-status tier: CEO/SuperAdmin + AcademyDirector.
+     * Drives the management UI (Inscrever/Recusar/Eliminar, the referrer picker).
+     * All per-action authorization goes through AcademyCandidatePolicy.
+     */
+    private function isManager(User $user): bool
+    {
+        return $user->hasAnyRole(array_merge(
+            AcademyCandidatePolicy::CEO_TIER,
+            AcademyCandidatePolicy::ACADEMY_TIER
+        ));
     }
 
     public function index(Request $request)
     {
         $user = Auth::user();
-        $isAdmin = $this->isAdminRole($user);
-        $isSupervisor = !$isAdmin && $this->isSupervisorRole($user);
+        Gate::authorize('viewAny', AcademyCandidate::class);
+
+        $isManager = $this->isManager($user);
 
         $query = AcademyCandidate::query();
 
-        // Admins and supervisors see all candidates; Trainers see only their own
-        if (!$isAdmin && !$isSupervisor) {
-            $query->where('referrer_id', $user->id);
-        }
+        // LF-100309 / LF-1398 — a lista mostra exatamente o que a ficha deixa
+        // abrir (AcademyCandidatePolicy::view): o DE e o DDJ, por omissão, só
+        // os candidatos da própria estrutura; os outros papéis, todos. A regra
+        // vive na policy e a definição que a comanda em VisibilityScope.
+        app(AcademyCandidatePolicy::class)->restrictListing($user, $query);
 
         // Filter by status - default to 'pending' if no status is provided
         $status = $request->has('status') ? $request->input('status') : 'pending';
@@ -77,8 +103,11 @@ class AcademyCandidatesController extends Controller
                 'status' => $status,
                 'search' => $request->input('search', ''),
             ],
-            'isAdmin' => $isAdmin,
-            'isReadOnly' => $isSupervisor,
+            'isAdmin' => $isManager,
+            // Everyone who reaches this list may create a candidate now, so the
+            // "Criar Candidato" button is never hidden here (write scope on an
+            // existing candidate is enforced on the detail page).
+            'isReadOnly' => ! Gate::allows('create', AcademyCandidate::class),
         ]);
     }
 
@@ -110,16 +139,13 @@ class AcademyCandidatesController extends Controller
     public function show($id)
     {
         $user = Auth::user();
-        $isAdmin = $this->isAdminRole($user);
-        $isSupervisor = !$isAdmin && $this->isSupervisorRole($user);
 
-        $candidate = AcademyCandidate::with(['trainee.user', 'emailHistory.sender', 'referrer'])
+        $candidate = AcademyCandidate::with(['trainee.user', 'emailHistory.sender', 'referrer', 'owner'])
             ->findOrFail($id);
 
-        // Admins and supervisors see all; Trainers only see their own
-        if (!$isAdmin && !$isSupervisor && $candidate->referrer_id !== $user->id) {
-            abort(403, 'Não tem permissão para ver este candidato.');
-        }
+        Gate::authorize('view', $candidate);
+
+        $isManager = $this->isManager($user);
 
         // Load documents separately to avoid schema caching issues
         $documents = Document::where('candidate_id', $id)->get();
@@ -171,9 +197,9 @@ class AcademyCandidatesController extends Controller
                 return ['id' => $user->id, 'name' => $user->name];
             });
 
-        // Get all users for referrer dropdown (admin only). Exclude Trainees (formandos don't refer candidates) and the candidate themselves if already registered.
+        // Get all users for referrer dropdown (managers only). Exclude Trainees (formandos don't refer candidates) and the candidate themselves if already registered.
         $excludeUserId = $candidate->trainee?->user_id ?? null;
-        $allUsers = $isAdmin ? User::orderBy('name')
+        $allUsers = $isManager ? User::orderBy('name')
             ->whereDoesntHave('roles', fn($q) => $q->where('name', 'Trainee'))
             ->when($excludeUserId, fn($q) => $q->where('id', '!=', $excludeUserId))
             ->get(['id', 'name'])
@@ -188,22 +214,31 @@ class AcademyCandidatesController extends Controller
             'juniorDistrictDirectors' => $juniorDistrictDirectors,
             'coordinators' => $coordinators,
             'allUsers' => $allUsers,
-            'isAdmin' => $isAdmin,
-            'isReadOnly' => $isSupervisor,
+            // Managers (CEO/SuperAdmin/AcademyDirector) get the Inscrever/Recusar/
+            // Eliminar block + referrer picker.
+            'isAdmin' => $isManager,
+            // Read-only when the current user cannot manage THIS candidate:
+            // e.g. a director on a candidate outside their scope, or on a
+            // candidate that has already left the `pending` phase.
+            'isReadOnly' => ! Gate::allows('update', $candidate),
+            'recruitmentStage' => $candidate->recruitment_stage,
+            'recruitmentStages' => AcademyCandidate::RECRUITMENT_STAGES,
+            'canAdvanceStage' => Gate::allows('advanceStage', $candidate),
+            // LF-1398: cargos que este utilizador pode escolher ao editar (o
+            // cargo já guardado inclui-se sempre — ver allowedTargetRoles()).
+            'allowedTargetRoles' => $this->allowedTargetRoles($user, $candidate),
         ]);
     }
 
     public function create()
     {
         $user = Auth::user();
-        $isAdmin = $this->isAdminRole($user);
+        Gate::authorize('create', AcademyCandidate::class);
 
-        if ($this->isSupervisorRole($user)) {
-            abort(403, 'Não tem permissão para criar candidatos.');
-        }
+        $isManager = $this->isManager($user);
 
-        // Get all users for referrer dropdown (admin only). Exclude Trainees (formandos don't refer candidates).
-        $allUsers = $isAdmin ? User::orderBy('name')
+        // Get all users for referrer dropdown (managers only). Exclude Trainees (formandos don't refer candidates).
+        $allUsers = $isManager ? User::orderBy('name')
             ->whereDoesntHave('roles', fn($q) => $q->where('name', 'Trainee'))
             ->get(['id', 'name'])
             ->map(function($user) {
@@ -243,18 +278,19 @@ class AcademyCandidatesController extends Controller
             'teamDirectors' => $teamDirectors,
             'juniorDistrictDirectors' => $juniorDistrictDirectors,
             'coordinators' => $coordinators,
-            'isAdmin' => $isAdmin,
+            'isAdmin' => $isManager,
+            // LF-1398: só os cargos abaixo do nível de quem recruta.
+            'allowedTargetRoles' => $this->allowedTargetRoles($user),
         ]);
     }
 
     public function store(Request $request)
     {
         $user = Auth::user();
-        $isAdmin = $this->isAdminRole($user);
+        Gate::authorize('create', AcademyCandidate::class);
 
-        if ($this->isSupervisorRole($user)) {
-            abort(403, 'Não tem permissão para criar candidatos.');
-        }
+        $isManager = $this->isManager($user);
+        $allowedTargetRoles = $this->allowedTargetRoles($user);
 
         $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
@@ -285,7 +321,8 @@ class AcademyCandidatesController extends Controller
             'numero_cc' => ['nullable', 'string', 'regex:/^[0-9]{8}/'],
             'validade_cc' => ['nullable', 'date', 'after:today'],
             'telemovel' => 'nullable|string|max:20',
-            'cargo_pretendido' => 'nullable|in:Consultor,Diretor de Equipa,Diretor Distrito Júnior',
+            // LF-1398: cada papel só recruta para os cargos abaixo do seu nível.
+            'cargo_pretendido' => $this->targetRoleRule($allowedTargetRoles),
             'nome_de' => 'nullable|string|max:255',
             'nome_ddj' => 'nullable|string|max:255',
             'nome_coordenador' => 'nullable|string|max:255',
@@ -308,19 +345,30 @@ class AcademyCandidatesController extends Controller
             'numero_cc.regex' => 'O número do CC deve começar com 8 dígitos.',
             'validade_cc.date' => 'A validade do CC deve ser uma data válida.',
             'validade_cc.after' => 'A validade do CC deve ser uma data futura.',
-            'cargo_pretendido.in' => 'O cargo pretendido deve ser uma das opções válidas.',
+            'cargo_pretendido.in' => $this->targetRoleMessage($allowedTargetRoles),
             'referrer_id.exists' => 'O referenciador selecionado não é válido.',
         ]);
 
-        // If not admin, auto-set referrer_id to current user
-        if (!$isAdmin) {
+        // A director recruits into their own name: force referrer to self.
+        // A manager may pick the referrer (or leave it empty).
+        if (!$isManager) {
             $validated['referrer_id'] = $user->id;
         }
+
+        // Ownership (Package U): the director who creates a candidate owns it. A
+        // manager creating on behalf of a director assigns ownership to the chosen
+        // referrer; with no referrer the candidate lands in the unassigned pool.
+        $validated['owner_id'] = $isManager
+            ? ($validated['referrer_id'] ?? null)
+            : $user->id;
 
         // Set default status if not provided
         if (!isset($validated['status'])) {
             $validated['status'] = 'pending';
         }
+
+        // New candidates enter the recruitment funnel at the first stage.
+        $validated['recruitment_stage'] = 'novo';
 
         $candidate = AcademyCandidate::create($validated);
 
@@ -331,18 +379,15 @@ class AcademyCandidatesController extends Controller
     public function update(Request $request, $id)
     {
         $user = Auth::user();
-        $isAdmin = $this->isAdminRole($user);
-
-        if ($this->isSupervisorRole($user)) {
-            abort(403, 'Não tem permissão para editar candidatos.');
-        }
 
         $candidate = AcademyCandidate::findOrFail($id);
 
-        // Check access: non-admin users can only update candidates they referred
-        if (!$isAdmin && $candidate->referrer_id !== $user->id) {
-            abort(403, 'Não tem permissão para editar este candidato.');
-        }
+        // Policy: managers always; directors only on a candidate in their scope
+        // and still in the pre-formando (pending) phase.
+        Gate::authorize('update', $candidate);
+
+        $isManager = $this->isManager($user);
+        $allowedTargetRoles = $this->allowedTargetRoles($user, $candidate);
 
         $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
@@ -373,7 +418,8 @@ class AcademyCandidatesController extends Controller
             'numero_cc' => ['nullable', 'string', 'regex:/^[0-9]{8}/'],
             'validade_cc' => ['nullable', 'date', 'after:today'],
             'telemovel' => 'nullable|string|max:20',
-            'cargo_pretendido' => 'nullable|in:Consultor,Diretor de Equipa,Diretor Distrito Júnior',
+            // LF-1398: só para baixo; o cargo já guardado continua aceite.
+            'cargo_pretendido' => $this->targetRoleRule($allowedTargetRoles),
             'nome_de' => 'nullable|string|max:255',
             'nome_ddj' => 'nullable|string|max:255',
             'nome_coordenador' => 'nullable|string|max:255',
@@ -396,12 +442,12 @@ class AcademyCandidatesController extends Controller
             'numero_cc.regex' => 'O número do CC deve começar com 8 dígitos.',
             'validade_cc.date' => 'A validade do CC deve ser uma data válida.',
             'validade_cc.after' => 'A validade do CC deve ser uma data futura.',
-            'cargo_pretendido.in' => 'O cargo pretendido deve ser uma das opções válidas.',
+            'cargo_pretendido.in' => $this->targetRoleMessage($allowedTargetRoles),
             'referrer_id.exists' => 'O referenciador selecionado não é válido.',
         ]);
 
-        // Non-admin users cannot change referrer_id
-        if (!$isAdmin) {
+        // Only managers may reassign the referrer.
+        if (!$isManager) {
             unset($validated['referrer_id']);
         }
 
@@ -412,14 +458,12 @@ class AcademyCandidatesController extends Controller
 
     public function register($id)
     {
-        $user = Auth::user();
-
-        // Only admin roles can register candidates as trainees
-        if (!$this->isAdminRole($user)) {
-            abort(403, 'Não tem permissão para inscrever candidatos.');
-        }
-
         $candidate = AcademyCandidate::with('trainee', 'documents')->findOrFail($id);
+
+        // The final conversion candidato → formando is reserved to Academia/CEO
+        // (LF-100083 boundary). Directors do everything up to, but not including,
+        // this step.
+        Gate::authorize('register', $candidate);
 
         // Check if already registered
         if ($candidate->status === 'registered' || $candidate->trainee) {
@@ -483,6 +527,8 @@ class AcademyCandidatesController extends Controller
     {
         $candidate = AcademyCandidate::findOrFail($id);
 
+        Gate::authorize('reject', $candidate);
+
         if ($candidate->status !== 'pending') {
             return redirect()->back()->withErrors(['error' => 'Candidato já foi processado.']);
         }
@@ -502,14 +548,10 @@ class AcademyCandidatesController extends Controller
 
     public function destroy($id)
     {
-        $user = Auth::user();
-
-        // Only admin roles can delete candidates
-        if (!$this->isAdminRole($user)) {
-            abort(403, 'Não tem permissão para eliminar candidatos.');
-        }
-
         $candidate = AcademyCandidate::with('trainee')->findOrFail($id);
+
+        // Deletion stays with Academia/CEO.
+        Gate::authorize('delete', $candidate);
 
         // Prevent deletion if candidate has been registered as trainee
         if ($candidate->trainee) {
@@ -526,6 +568,8 @@ class AcademyCandidatesController extends Controller
     public function sendEmail(Request $request, $id)
     {
         $candidate = AcademyCandidate::findOrFail($id);
+
+        Gate::authorize('sendEmail', $candidate);
 
         $validated = $request->validate([
             'email_type' => 'required|in:1st_email,2nd_email,refusal,welcome,training_start',
@@ -545,11 +589,9 @@ class AcademyCandidatesController extends Controller
 
     public function uploadDocument(Request $request, $id)
     {
-        if ($this->isSupervisorRole(Auth::user())) {
-            abort(403, 'Não tem permissão para carregar documentos.');
-        }
-
         $candidate = AcademyCandidate::findOrFail($id);
+
+        Gate::authorize('uploadDocument', $candidate);
 
         // Check for PHP upload errors before validation
         if ($request->hasFile('file')) {
@@ -610,10 +652,13 @@ class AcademyCandidatesController extends Controller
         // habilitações, comprovativo de IBAN, fotografia — and on the public
         // disk each one was readable at /storage/academy/candidates/{id}/{hash}
         // by anyone who knew the path. Reads go through documents.view and
-        // documents.download, which authorize first.
+        // documents.download, which authorize first (see
+        // DocumentsController::canAccessDocument candidate branch — scoped on
+        // the AcademyCandidatePolicy viewDocuments ability).
         $path = DocumentStorageService::storePersonalFile($file, 'academy/candidates/' . $candidate->id);
 
-        // Delete existing document of the same type if it exists
+        // Delete existing document of the same type if it exists — drop the file
+        // too, not just the row, so a replaced document does not linger on disk.
         Document::where('candidate_id', $candidate->id)
             ->where('document_type', $validated['document_type'])
             ->get()
@@ -645,11 +690,11 @@ class AcademyCandidatesController extends Controller
      */
     public function addNote(Request $request, $id)
     {
-        if ($this->isSupervisorRole(Auth::user())) {
-            abort(403, 'Não tem permissão para adicionar notas.');
-        }
-
         $candidate = AcademyCandidate::findOrFail($id);
+
+        // Interviews are registered as notes on the candidate (v1). Directors get
+        // this on candidates in their scope; managers always.
+        Gate::authorize('addNote', $candidate);
 
         $validated = $request->validate([
             'note' => 'required|string|max:5000',
@@ -684,5 +729,44 @@ class AcademyCandidatesController extends Controller
                 'created_at_formatted' => $note->created_at->format('d-m-Y H:i'),
             ],
         ]);
+    }
+
+    /**
+     * Move a candidate along the pre-formando recruitment funnel
+     * (novo → entrevista → documentacao → pronto). Package U (LF-100082/83).
+     *
+     * The transition is recorded as a candidate note (quem + quando), satisfying
+     * LF-100083's "a transição fica registada". Directors may advance candidates
+     * in their scope while still `pending`; managers always.
+     */
+    public function advanceStage(Request $request, $id)
+    {
+        $candidate = AcademyCandidate::findOrFail($id);
+
+        Gate::authorize('advanceStage', $candidate);
+
+        $validated = $request->validate([
+            'recruitment_stage' => ['required', 'in:' . implode(',', AcademyCandidate::RECRUITMENT_STAGES)],
+        ], [
+            'recruitment_stage.required' => 'A etapa de recrutamento é obrigatória.',
+            'recruitment_stage.in' => 'Etapa de recrutamento inválida.',
+        ]);
+
+        $from = $candidate->recruitment_stage ?? 'novo';
+        $to = $validated['recruitment_stage'];
+
+        if ($from === $to) {
+            return redirect()->back()->with('success', 'A etapa de recrutamento já se encontra atualizada.');
+        }
+
+        $candidate->update(['recruitment_stage' => $to]);
+
+        CandidateNote::create([
+            'candidate_id' => $candidate->id,
+            'user_id' => Auth::id(),
+            'note' => "Etapa de recrutamento alterada de \"{$from}\" para \"{$to}\".",
+        ]);
+
+        return redirect()->back()->with('success', 'Etapa de recrutamento atualizada.');
     }
 }

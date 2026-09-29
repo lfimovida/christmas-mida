@@ -99,10 +99,11 @@ class DocumentsPrivateDiskTest extends TestCase
     }
 
     /** A minimal imóvel, for the documents that are legitimately published. */
-    private function makeHouse(): House
+    private function makeHouse(?int $agentId = null): House
     {
         $house = new House();
         $house->forceFill([
+            'agent_id'      => $agentId,
             'listing_type'  => 'buy',
             'location'      => 'Tomar',
             'city'          => 'Tomar',
@@ -458,9 +459,12 @@ class DocumentsPrivateDiskTest extends TestCase
         Storage::fake('private');
         Storage::fake('public');
 
-        $document = $this->makeOwnedDocument($kind);
+        $user = $this->makeUser($role);
+        // LF-100348: um Agente Imobiliário lê os documentos das SUAS casas;
+        // os de uma casa de outro agente são recusados (HouseOwnershipTest).
+        $document = $this->makeOwnedDocument($kind, $role === 'RealEstateAgent' ? $user->id : null);
 
-        $this->actingAs($this->makeUser($role))
+        $this->actingAs($user)
             ->get(route('documents.view', $document->id))
             ->assertStatus(200);
     }
@@ -498,10 +502,10 @@ class DocumentsPrivateDiskTest extends TestCase
         $this->actingAs($consultant)->get(route('documents.view', $candidateDoc->id))->assertStatus(403);
     }
 
-    private function makeOwnedDocument(string $kind): Document
+    private function makeOwnedDocument(string $kind, ?int $houseAgentId = null): Document
     {
         if ($kind === 'house') {
-            $house = $this->makeHouse();
+            $house = $this->makeHouse($houseAgentId);
             $path  = 'houses/' . $house->id . '/documents/caderneta.pdf';
             $attrs = ['house_id' => $house->id];
         } else {

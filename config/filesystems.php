@@ -1,5 +1,7 @@
 <?php
 
+use App\Support\EnvDefault;
+
 return [
 
     /*
@@ -13,7 +15,7 @@ return [
     |
     */
 
-    'default' => env('FILESYSTEM_DISK', 'local'),
+    'default' => EnvDefault::get('FILESYSTEM_DISK', 'local'),
 
     /*
     |--------------------------------------------------------------------------

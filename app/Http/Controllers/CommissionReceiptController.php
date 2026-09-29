@@ -394,13 +394,17 @@ class CommissionReceiptController extends Controller
      */
     public function markPaid(Request $request, $commissionId)
     {
-        $commission = Commission::findOrFail($commissionId);
-
-        // Only financial role can mark as paid
+        // LF-100159 — o cargo primeiro, o registo depois. Com o findOrFail à
+        // frente, quem não tem permissão recebia 404 num id inexistente e 403
+        // num existente: um oráculo de existência de comissões para qualquer
+        // autenticado. A rota já traz `role:CEO|FinancialDirector`; isto
+        // mantém a mesma ordem na defesa em profundidade.
         $user = Auth::guard('web')->user();
-        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
+        if (!$user || !$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             abort(403, 'Only financial role can mark commissions as paid');
         }
+
+        $commission = Commission::findOrFail($commissionId);
 
         // Check if receipt exists
         if (!$commission->hasReceipt()) {
@@ -464,13 +468,13 @@ class CommissionReceiptController extends Controller
      */
     public function markUnpaid($commissionId)
     {
-        $commission = Commission::findOrFail($commissionId);
-
-        // Only financial role can mark as unpaid
+        // LF-100159 — cargo antes do registo, pela mesma razão que markPaid.
         $user = Auth::user();
-        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
+        if (!$user || !$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             abort(403, 'Only financial role can mark commissions as unpaid');
         }
+
+        $commission = Commission::findOrFail($commissionId);
 
         try {
             DB::beginTransaction();

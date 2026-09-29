@@ -88,8 +88,8 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                 value={data.email}
                 className="mt-1 block w-full"
                 onChange={(e) => setData("email", e.target.value)}
-                errorMessage={errors.email && 'Insira o email'}
-                disabled={true}
+                errorMessage={errors.email}
+                disabled={readOnly}
             />
 
             <DateInput
@@ -926,7 +926,7 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                     router.visit(route('staff'));
                 },
                 onError: (errors) => {
-                    console.error('Error archiving user:', errors);
+                    console.error('Error archiving user:', Object.keys(errors ?? {}).join(', '));
                 }
             });
         }
