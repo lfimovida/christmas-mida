@@ -216,6 +216,32 @@ class TeamWalletCancellationClawbackTest extends TestCase
         $this->assertEqualsWithDelta($expected, $summary->commission_refund_total, 0.01, 'Only the first-year cancellation is devolved');
     }
 
+    public function test_the_twelve_month_boundary_splits_first_year_from_carteira(): void
+    {
+        [$director, $consultant] = $this->makeTeam();
+
+        // 11 whole months at the cancel date → still first year: 1/12 devolved.
+        $elevenMonths = $this->makeCancelledPolicy($consultant, '2025-04-05', '2026-03-20', 1200.0, 11);
+        // 12 whole months at the cancel date, but only 10 receipts paid → carteira
+        // all the same (age decides, not receipts): nothing devolved anywhere.
+        $twelveMonths = $this->makeCancelledPolicy($consultant, '2025-03-05', '2026-03-20', 1200.0, 10);
+
+        $summary = (new TeamDirectorCommission($director, 4, 2026))->calculate();
+
+        $rate = CommissionSetting::getInsuranceRates('first_year', 'TeamDirector', 'home-life', Carbon::parse('2025-04-05'));
+        $expected = round(1200.0 / 12 * 1 * $rate['base_commission'], 2);
+        $this->assertGreaterThan(0.0, $expected);
+
+        $row = $this->cancelledRow($summary->getTeam(), $elevenMonths);
+        $this->assertIsArray($row, 'An 11-month cancellation is a first-year devolution');
+        $this->assertEqualsWithDelta($expected, $row['total_commission'], 0.01);
+
+        $this->assertIsArray($this->cancelledRow($summary->getTeamWallet(), $twelveMonths), 'The 12-month policy is recorded in the team carteira');
+        $this->assertNull($this->cancelledRow($summary->getTeam(), $twelveMonths), 'A 12-month policy is carteira, never a first-year devolution');
+        $this->assertEqualsWithDelta(0.0, $summary->getTeamWallet()->commission_refund, 0.001);
+        $this->assertEqualsWithDelta($expected, $summary->commission_refund_total, 0.01, 'Only the 11-month policy is devolved');
+    }
+
     public function test_saved_commission_carries_no_team_wallet_devolution(): void
     {
         [$director, $consultant] = $this->makeTeam();
