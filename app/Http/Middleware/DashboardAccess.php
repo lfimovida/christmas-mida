@@ -104,13 +104,55 @@ class DashboardAccess
         // O AdministrativeCoordinator entra em 'dashboard.production' por
         // decisão do cliente (3 de 20/09/2026, [[LF-1375]] / PR #341), não por
         // anonimização: vê a produção da empresa com nomes, como a Financeira.
-        'dashboard.wallets' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'],
+        //
+        // LF-100196: os três primeiros veem as carteiras COM nomes e valores —
+        // é a lista NAMED_WALLET_ROLES, a mesma que o /equipa usa para decidir
+        // quem recebe `wallet_value` (uma audiência só, decidida pelo André a
+        // 29/09).
+        'dashboard.wallets' => [...self::NAMED_WALLET_ROLES, 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'],
         //
         // Merge com main (#374–#419): production() passou a anonimizar para os
         // quatro papéis de coordenação, como wallets() — a regra acima («as
         // listas seguem o que cada método sabe anonimizar») dá-lhes a rota.
         'dashboard.production' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator'],
     ];
+
+    /**
+     * LF-100196 (decisão do André, 29/09) — quem vê o valor de carteira de
+     * uma pessoa COM o nome dela: no painel de carteiras (o resto da audiência
+     * da rota vê-o anonimizado) e no /equipa.
+     */
+    public const NAMED_WALLET_ROLES = ['CEO', 'SuperAdmin', 'FinancialDirector'];
+
+    /**
+     * LF-100196 — o DE e o DDJ veem o valor de carteira só de quem está na
+     * própria estrutura (a subárvore por `supervisor_id`, o «propria_estrutura»
+     * do VisibilityScope). Sempre a própria estrutura, mesmo que a definição
+     * alargue a visão da rede: um montante é mais sensível do que um nome.
+     */
+    public const OWN_STRUCTURE_WALLET_ROLES = ['TeamDirector', 'JuniorDistrictDirector'];
+
+    /**
+     * De quem é que este utilizador pode receber o valor de carteira.
+     *
+     * @return true|list<int> true = de toda a gente; senão, os ids (vazio = de ninguém)
+     */
+    public static function walletValuesFor(?\App\Models\User $viewer): bool|array
+    {
+        if ($viewer === null) {
+            return [];
+        }
+
+        if ($viewer->hasAnyRole(self::NAMED_WALLET_ROLES)) {
+            return true;
+        }
+
+        if ($viewer->hasAnyRole(self::OWN_STRUCTURE_WALLET_ROLES)) {
+            return $viewer->getAllSubordinates()->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+        }
+
+        return [];
+    }
 
     /**
      * Rotas do grupo que NÃO levam gate de papel porque o payload já é
