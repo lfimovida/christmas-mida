@@ -268,6 +268,9 @@ class MidaVisualProductionAuditTest extends TestCase
         $this->app->instance('request', Request::create('/first'));
         $this->assertTrue(\App\Support\MidaVisualAssets::assetPresent($asset, false));
         $this->assertTrue(\App\Support\MidaVisualAssets::assetPresent($asset, false));
+        // O veredicto guardado entre pedidos está ligado ao ctime, que o stat()
+        // dá ao segundo: a escrita tem de cair num segundo seguinte.
+        sleep(1);
         file_put_contents($path, 'xbcdef');
         touch($path, $mtime);
         clearstatcache(true, $path);

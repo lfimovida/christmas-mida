@@ -117,12 +117,14 @@ class MidaVisibilityTest extends TestCase
             ->assertOk();
 
         $this->actingAs($this->designer)
-            ->get('/painel')
+            ->get('/pagina-inicial')
             ->assertInertia(fn ($page) => $page->where('midaEnabled', true));
 
+        // Negado por omissão (VisualDesignerAccess): o painel e as definições, 403.
+        $this->actingAs($this->designer)->get('/painel')->assertForbidden();
         $this->actingAs($this->designer)
             ->get(route('admin.general-settings.index'))
-            ->assertRedirect(route('homepage'))->assertSessionHas('error');
+            ->assertForbidden();
     }
 
     public function test_the_marketing_director_reaches_the_api_and_the_widget_by_default(): void

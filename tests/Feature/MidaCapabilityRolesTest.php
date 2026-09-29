@@ -79,10 +79,10 @@ class MidaCapabilityRolesTest extends TestCase
     }
 
     /** The three shared props for one user, as the widget receives them. */
-    private function assertProps(User $user, bool $enabled, bool $avatar, bool $voice, bool $speech = false): void
+    private function assertProps(User $user, bool $enabled, bool $avatar, bool $voice, bool $speech = false, string $url = '/painel'): void
     {
         $this->actingAs($user)
-            ->get('/painel')
+            ->get($url)
             ->assertOk()
             ->assertInertia(fn ($page) => $page
                 ->where('midaEnabled', $enabled)
@@ -156,7 +156,8 @@ class MidaCapabilityRolesTest extends TestCase
         $this->assertTrue(MidaAccess::allowsUser($this->designer));
         $this->assertTrue(MidaAccess::avatarForUser($this->designer));
         $this->assertFalse(MidaAccess::voiceForUser($this->designer));
-        $this->assertProps($this->designer, enabled: true, avatar: true, voice: false);
+        // O painel é-lhe recusado (VisualDesignerAccess): lê-se na página inicial.
+        $this->assertProps($this->designer, enabled: true, avatar: true, voice: false, url: '/pagina-inicial');
     }
 
     public function test_a_role_taken_off_the_visible_list_loses_the_capabilities_too(): void

@@ -103,8 +103,8 @@ class MidaVisualAssetsTest extends TestCase
 
         $this->assertSame($first, (int) DB::table('mida_visual_active')->where('id', 1)->value('release_id'));
         $this->assertSame(2, DB::table('mida_visual_releases')->count());
-        $this->actingAs($designer)->get(route('admin.general-settings.index'))
-            ->assertRedirect(route('homepage'))->assertSessionHas('error');
+        // Negado por omissão (VisualDesignerAccess): fora da lista, 403.
+        $this->actingAs($designer)->get(route('admin.general-settings.index'))->assertForbidden();
 
         $marketing = User::factory()->create();
         $marketing->assignRole(Role::findOrCreate('MarketingDirector', 'web'));
@@ -274,6 +274,40 @@ class MidaVisualAssetsTest extends TestCase
         $this->actingAs($manager)->get($url)->assertForbidden();
         $this->actingAs($manager)->post(route('admin.mida-assets.activate', $id), ['expected_revision' => 0])->assertRedirect();
         $this->actingAs($viewer)->get($url)->assertOk();
+    }
+
+    public function test_repeated_requests_reuse_the_hash_verdict_until_the_file_changes(): void
+    {
+        config()->set('services.mida.enabled', true);
+        Role::findOrCreate('CEO', 'web');
+        $viewer = User::factory()->create();
+        $viewer->assignRole('CEO');
+        $manager = $this->manager();
+        $id = $this->release($manager);
+        $this->actingAs($manager)->post(route('admin.mida-assets.activate', $id), ['expected_revision' => 0])->assertRedirect();
+        $asset = json_decode(DB::table('mida_visual_releases')->find($id)->bust, true);
+        $file = route('mida.visual-assets.file', ['release' => $id, 'slot' => 'bust', 'hash' => $asset['hash']]);
+
+        // Âncora: sem veredicto guardado, o primeiro pedido hasheia bust + full
+        // e devolve os URLs da release ativa.
+        \Illuminate\Support\Facades\Cache::flush();
+        MidaVisualAssets::$hashedFiles = 0;
+        $this->actingAs($viewer)->get(route('mida.visual-assets.current'))->assertOk()
+            ->assertJsonPath('bust', parse_url($file, PHP_URL_PATH));
+        $this->assertSame(2, MidaVisualAssets::$hashedFiles);
+
+        // Pedidos seguintes (widget, página inteira, o próprio ficheiro) não
+        // voltam a hashear enquanto o ficheiro no disco não mudar.
+        $this->actingAs($viewer)->get(route('mida.visual-assets.current'))->assertOk()->assertJsonPath('bust', parse_url($file, PHP_URL_PATH));
+        $this->actingAs($viewer)->get(route('homepage'))->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('midaVisualAssets.bust', parse_url($file, PHP_URL_PATH)));
+        $this->actingAs($viewer)->get($file)->assertOk();
+        $this->assertSame(2, MidaVisualAssets::$hashedFiles);
+
+        // O ficheiro muda: o pedido seguinte hasheia outra vez e recusa-o.
+        Storage::disk('private')->put($asset['path'], 'changed');
+        $this->actingAs($viewer)->get(route('mida.visual-assets.current'))->assertOk()->assertExactJson([]);
+        $this->assertSame(3, MidaVisualAssets::$hashedFiles);
     }
 
     public function test_changed_bytes_fall_back_without_reusing_an_immutable_url(): void

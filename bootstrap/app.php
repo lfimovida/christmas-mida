@@ -86,6 +86,8 @@ return Application::configure(basePath: dirname(__DIR__))
             // «lembrar-me» é desligado aqui, em QUALQUER rota web, antes de o
             // Inertia partilhar dados com ele.
             \App\Http\Middleware\EnsureUserIsActive::class,
+            // LF-1437 — o «3D Designer» é negado por omissão (VisualDesignerAccess).
+            \App\Http\Middleware\RestrictVisualDesigner::class,
             \App\Http\Middleware\HandleInertiaRequests::class,
             \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
             // \App\Http\Middleware\EnsureProposalSessionExists::class,
@@ -102,8 +104,18 @@ return Application::configure(basePath: dirname(__DIR__))
             // /api/commission-policies, /api/commission-summary, mock-mode)
             // também autenticam pela sessão: um Inactive não passa delas.
             \App\Http\Middleware\EnsureUserIsActive::class,
+            // LF-1437 — as rotas auth:web do grupo api (comissões, salários,
+            // notícias) também ficam fora do alcance do «3D Designer».
+            \App\Http\Middleware\RestrictVisualDesigner::class,
             \Illuminate\Routing\Middleware\SubstituteBindings::class, // Model binding
         ]);
+
+        // LF-1437 — a recusa do «3D Designer» corre antes do model binding:
+        // um 403 igual para todas as rotas, sem consultar o recurso pedido.
+        $middleware->prependToPriorityList(
+            before: \Illuminate\Routing\Middleware\SubstituteBindings::class,
+            prepend: \App\Http\Middleware\RestrictVisualDesigner::class,
+        );
 
         $middleware->group('guest', [
             \App\Http\Middleware\RedirectIfAuthenticated::class,

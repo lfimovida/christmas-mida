@@ -40,6 +40,10 @@ class StaffController extends Controller
         'NationalCoordinator' => 3,
         'AdministrativeCoordinator' => 3,
         'Trainer' => 3,
+        // LF-1437 — papel de apoio fora da estrutura comercial (só os modelos 3D
+        // da Mida; negado por omissão em VisualDesignerAccess). Ao nível do
+        // Formador: atribuem-no o CEO e as direções. Nunca chefia equipa.
+        '3D Designer' => 3,
         'NorthCoordinator' => 4,
         'SouthCoordinator' => 4,
         // Gestor(a) de Crédito: below the Super Gestor (CreditManager, rank 2) who
@@ -445,6 +449,7 @@ class StaffController extends Controller
         'Trainee',
         'RealEstateManager',
         'RealEstateAgent',
+        '3D Designer',
     ];
 
     private function getAllowedRolesToRegister()

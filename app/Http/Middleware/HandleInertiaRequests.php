@@ -6,6 +6,7 @@ use App\Support\Features;
 use App\Support\MidaAccess;
 use App\Support\MidaVisualAssets;
 use App\Support\RouteRoleGate;
+use App\Support\VisualDesignerAccess;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -44,6 +45,7 @@ class HandleInertiaRequests extends Middleware
         // capabilities from the environment (MIDA_AVATAR_ROLES / MIDA_VOICE_ROLES).
         // Both are false whenever $midaEnabled is — a capability never opens the door.
         $midaAvatar = $midaEnabled && MidaAccess::avatarForUser($user, $request);
+        $designer = VisualDesignerAccess::restricts($user);
         $midaVoice = $midaEnabled && MidaAccess::voiceForUser($user, $request);
 
         return [
@@ -70,7 +72,10 @@ class HandleInertiaRequests extends Middleware
             // HomepageCardRouteCoherenceTest percorre todas as entradas × todos
             // os papéis e faz o GET da rota: uma entrada nova sem rota no mapa
             // do teste pára-o.
-            'routeAccess' => [
+            //
+            // LF-1437 — o 3D Designer é recusado em todas estas rotas
+            // (RestrictVisualDesigner): nenhum cartão lhe é oferecido.
+            'routeAccess' => array_map(fn ($allowed) => $designer ? false : $allowed, [
                 'reviewProposals' => \App\Support\ReviewProposalsAccess::allows($user),
                 // Ranking / Documentos / Calendário / Leads: open to everyone except the
                 // Coordenador Nacional (same answer as their routes' middleware).
@@ -93,7 +98,7 @@ class HandleInertiaRequests extends Middleware
                 // LF-100197 — Pagamentos Internos / Consultores (o `role:` das rotas).
                 'paymentsInternal' => RouteRoleGate::allows($user, 'payments.internal'),
                 'paymentsConsultant' => RouteRoleGate::allows($user, 'payments.consultant'),
-            ],
+            ]),
             // LF-100308 — desenha o cartão «Registos Internos» e o botão «Criar
             // user». A MESMA função que guarda /equipa/criar, para o botão nunca
             // aparecer a quem a rota recusa. Fora de `auth` porque há páginas

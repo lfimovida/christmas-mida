@@ -2,12 +2,19 @@
 
 namespace App\Support;
 
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
 class MidaVisualAssets
 {
+    /** Validade do veredicto do hash; a chave já muda com qualquer alteração ao ficheiro. */
+    public const VERIFICATION_CACHE_DAYS = 7;
+
+    /** Quantos ficheiros foram hasheados neste processo (observável pelos testes). */
+    public static int $hashedFiles = 0;
+
     public const SCENE_DEFAULTS = [
         'camera_distance' => 3.9,
         'camera_x' => 0,
@@ -74,17 +81,23 @@ class MidaVisualAssets
             return false;
         }
         $fingerprint = array_intersect_key($stat, array_flip(['size', 'mtime', 'ctime', 'ino']));
-        $request = request();
-        $verified = $request->attributes->get('mida.visual.verified_assets', []);
-        $key = $path.'|'.$asset['hash'];
-        // Request-local only: a new request always hashes, including same-size/mtime corruption.
-        if (! $forceVerification && isset($verified[$key]) && $verified[$key]['stat'] === $fingerprint) {
-            return $verified[$key]['valid'];
+        ksort($fingerprint);
+        // O veredicto fica em cache ENTRE pedidos, ligado ao ficheiro tal como
+        // está no disco (tamanho, mtime, ctime, inode): uma escrita muda o ctime
+        // (ao segundo), mesmo que alguém reponha o mtime. Sem isto cada página de quem
+        // tem o avatar fazia SHA-256 a até 128 MB (bust + full + ambiente).
+        // Carregar, ativar e o bootstrap pedem $forceVerification e hasheiam sempre.
+        $key = 'mida.visual.verified.'.hash('sha256', $path.'|'.$asset['hash'].'|'.implode('|', $fingerprint));
+        if (! $forceVerification) {
+            $cached = Cache::get($key);
+            if (is_bool($cached)) {
+                return $cached;
+            }
         }
+        self::$hashedFiles++;
         $actual = hash_file('sha256', $path);
         $valid = $actual !== false && hash_equals($asset['hash'], $actual);
-        $verified[$key] = ['stat' => $fingerprint, 'valid' => $valid];
-        $request->attributes->set('mida.visual.verified_assets', $verified);
+        Cache::put($key, $valid, now()->addDays(self::VERIFICATION_CACHE_DAYS));
 
         return $valid;
     }

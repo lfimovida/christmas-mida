@@ -10,7 +10,7 @@ return new class extends Migration
     public function up(): void
     {
         $role = Role::findOrCreate('3D Designer', 'web');
-        $role->display_name = '3D Designer';
+        $role->display_name = 'Designer 3D';
         $role->save();
         $role->givePermissionTo(Permission::findOrCreate('manage mida visual assets', 'web'));
 

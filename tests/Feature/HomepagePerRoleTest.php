@@ -121,8 +121,8 @@ class HomepagePerRoleTest extends TestCase
 
         $this->assertSame('/admin/mida-assets', route('admin.mida-assets.index', [], false));
         $this->actingAs($designer)->get(route('admin.mida-assets.index'))->assertOk();
-        $this->actingAs($designer)->get(route('admin.general-settings.index'))
-            ->assertRedirect(route('homepage'))->assertSessionHas('error');
+        // Negado por omissão (VisualDesignerAccess): fora da lista, 403.
+        $this->actingAs($designer)->get(route('admin.general-settings.index'))->assertForbidden();
 
         $consultant = $this->userWithRole('Consultant');
         $this->actingAs($consultant)->get(route('homepage'))
