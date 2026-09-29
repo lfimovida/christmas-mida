@@ -280,7 +280,7 @@ class AcademyClassesController extends Controller
                 ]);
 
                 // Update trainee's current class and status
-                $trainee = AcademyTrainee::with('candidate')->find($traineeId);
+                $trainee = AcademyTrainee::with(['candidate', 'user'])->find($traineeId);
                 if ($trainee) {
                     $updates = ['class_id' => $id, 'status' => 'in_training'];
                     if (!$trainee->training_start_date) {
@@ -290,11 +290,44 @@ class AcademyClassesController extends Controller
                     if ($trainee->candidate && $trainee->candidate->status !== 'completed') {
                         $trainee->candidate->update(['status' => 'in_training']);
                     }
+
+                    // LF-9 — avisa o formando, por email, da formação marcada.
+                    $this->notifyTraineeEnrolled($class, $trainee);
                 }
             }
         }
 
         return redirect()->back()->with('success', 'Formandos inscritos com sucesso.');
+    }
+
+    /**
+     * LF-9 — avisa o formando, por email, de que foi inscrito numa turma e que a
+     * formação está marcada / prestes a começar. Vai para o email do próprio
+     * formando (form_email) e é gated pelas Definições de Email. Best effort:
+     * uma falha no email nunca parte a inscrição.
+     */
+    private function notifyTraineeEnrolled(AcademyClass $class, AcademyTrainee $trainee): void
+    {
+        $email = $trainee->user?->email ?? $trainee->candidate?->email;
+        if (!$email) {
+            return;
+        }
+
+        try {
+            \App\Services\EmailNotificationService::send('trainee_enrolled_in_class', [
+                'trainee_name' => $trainee->user?->name ?? $trainee->candidate?->nome_completo ?? 'Formando',
+                'class_name' => $class->nome,
+                'start_date' => $class->start_date?->format('d/m/Y'),
+                'end_date' => $class->end_date?->format('d/m/Y'),
+                'trainer_name' => $class->trainer?->user?->name,
+                'url' => route('academy.trainee.formacao'),
+            ], $class, $email);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('LF-9: falha ao enviar email de inscrição na turma ao formando: '.$e->getMessage(), [
+                'class_id' => $class->id,
+                'trainee_id' => $trainee->id,
+            ]);
+        }
     }
 
     public function unenroll($id, $enrollmentId)
@@ -368,7 +401,7 @@ class AcademyClassesController extends Controller
                 ]);
 
                 // Update trainee's current class and status
-                $trainee = AcademyTrainee::with('candidate')->find($traineeId);
+                $trainee = AcademyTrainee::with(['candidate', 'user'])->find($traineeId);
                 if ($trainee) {
                     $updates = ['class_id' => $class->id, 'status' => 'in_training'];
                     if (!$trainee->training_start_date) {
@@ -378,6 +411,9 @@ class AcademyClassesController extends Controller
                     if ($trainee->candidate && $trainee->candidate->status !== 'completed') {
                         $trainee->candidate->update(['status' => 'in_training']);
                     }
+
+                    // LF-9 — avisa o formando, por email, da formação marcada.
+                    $this->notifyTraineeEnrolled($class, $trainee);
                 }
             }
         }

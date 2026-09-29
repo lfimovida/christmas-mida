@@ -21,19 +21,10 @@ class HousingManagementAccess
             return redirect()->route('login');
         }
 
-        // Define roles that have access to housing management
-        $allowedRoles = [
-            'RealEstateManager',
-            'RealEstateAgent',
-            'CEO',
-            'SuperAdmin',
-            'AdministrativeCoordinator',
-            'MarketingDirector',
-            'OperationsDirector',
-        ];
-
-        // Check if user has any of the allowed roles
-        $hasAccess = $user->hasAnyRole($allowedRoles);
+        // A lista de papéis vive em App\Support\HousingManagementAccess: é a
+        // mesma que decide se os cartões do Imobiliário são desenhados na
+        // página inicial (LF-100326).
+        $hasAccess = \App\Support\HousingManagementAccess::allows($user);
 
         if (!$hasAccess) {
             // Redirect unauthorized users to homepage with error message

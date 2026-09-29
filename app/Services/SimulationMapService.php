@@ -50,6 +50,11 @@ class SimulationMapService
                         ->first(fn ($v) => $v !== null && trim((string) $v) !== ''),
                     'banks' => $rows->map(fn ($m) => [
                         'bank_name' => $m->bank_name,
+                        // LF-100233 — qual BankFine preencheu esta coluna, se
+                        // alguma (nunca uma FK: ver a migração). O
+                        // FineReportWriter usa-o para excluir um banco cuja FINE
+                        // foi entretanto apagada.
+                        'source_bank_fine_id' => $m->source_bank_fine_id,
                         // "Valor do empréstimo" por banco (loan_amount da linha).
                         'loan_amount' => $m->loan_amount,
                         'valor_aquisicao' => $m->valor_aquisicao,
@@ -112,6 +117,7 @@ class SimulationMapService
             'loan_amount',
             'valor_credito',      // espelha loan_amount na coluna legada
             'seguro_vida_fonte',  // proveniência, não um valor
+            'source_bank_fine_id', // proveniência (LF-100233), não um valor
             // LF-1150: dizer "esta coluna tem valor próprio" não é um valor —
             // o valor está em impostos_escritura, que já conta acima.
             'impostos_escritura_proprio',
@@ -148,7 +154,7 @@ class SimulationMapService
      */
     public static function scenarioHasAnyValue(array $scenario): bool
     {
-        $inherited = ['bank_name', 'seguro_vida_fonte', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio'];
+        $inherited = ['bank_name', 'seguro_vida_fonte', 'source_bank_fine_id', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio'];
 
         foreach ($scenario['banks'] ?? [] as $bank) {
             foreach ($bank as $key => $value) {
@@ -277,23 +283,41 @@ class SimulationMapService
         // descendente + primeiro a entrar torna isso determinístico.
         $fines = BankFine::where('proposal_id', $proposal->id)
             ->whereNotNull('bank_name')
+            // Nunca oferecer ao cliente uma FINE expurgada por retirada de
+            // consentimento (LF-100183): o ficheiro já não existe.
+            ->whereNull('purged_at')
             ->orderByDesc('id')
-            ->get(['id', 'bank_name', 'scenario_type']);
+            ->get(['id', 'bank_name', 'scenario_type', 'offer_label']);
 
         // Two indexes, both "first seen wins" over an id-descending list, i.e.
         // most recent wins: the FINEs of THIS scenario, and the ones whose
         // scenario was never identified (the fallback).
+        // LF-100380: an extra offer of a bank (offer_label) is its OWN column —
+        // it is reached by that column's header, never by the bank's name, or
+        // the CGD «aquisição» column would show the «aquisição + obras» FINE.
         $scenarioType = $scenario['type'] ?? null;
+        $fits = fn (BankFine $fine) => $fine->scenario_type === null
+            || ($scenarioType !== null && $fine->scenario_type === $scenarioType);
         $exact = [];
         $untyped = [];
+        $byId = [];
+        // Banks (canonical) that have a live extra offer fitting this tab.
+        $hasExtraOffer = [];
         foreach ($fines as $fine) {
-            $key = BankNameMatcher::canonical($fine->bank_name);
-            if ($key === '') {
+            $byId[$fine->id] = $fine;
+            $isOffer = $fine->offer_label !== null && trim($fine->offer_label) !== '';
+            if ($isOffer && $fits($fine)) {
+                $hasExtraOffer[BankNameMatcher::canonical($fine->bank_name)] = true;
+            }
+            $key = $isOffer
+                ? 'offer:' . BankNameMatcher::normalize($fine->offer_label)
+                : BankNameMatcher::canonical($fine->bank_name);
+            if ($key === '' || $key === 'offer:') {
                 continue;
             }
             if ($fine->scenario_type === null) {
                 $untyped[$key] ??= $fine->id;
-            } elseif ($scenarioType !== null && $fine->scenario_type === $scenarioType) {
+            } elseif ($fits($fine)) {
                 $exact[$key] ??= $fine->id;
             }
         }
@@ -305,13 +329,99 @@ class SimulationMapService
             if ($key === '' || $key === BankNameMatcher::PSEUDO_BANK) {
                 continue;
             }
-            $id = $exact[$key] ?? $untyped[$key] ?? null;
+            $bare = self::isBareBankHeader($column);
+
+            // LF-100380: a column that records WHICH FINE filled it (LF-100233)
+            // shows that FINE when it is an extra offer — this is what keeps two
+            // offers of the same bank apart. Only while that FINE is still of
+            // this column's bank and of this tab's scenario. A recorded FINE that
+            // is gone (deleted, purged) or was moved to another bank leaves a
+            // header that is not just the bank («CGD – Obras», «CGD Habitação»)
+            // without one: it may have been an extra offer, and by name it would
+            // get the other offer's FINE (the Mida draft excludes it too). Every
+            // other column resolves by name, as on main.
+            $source = null;
+            $sourceId = $bank['source_bank_fine_id'] ?? null;
+            if ($sourceId !== null && $sourceId !== '') {
+                $source = $byId[(int) $sourceId] ?? null;
+                // Moved to another bank since: for this column, as good as gone.
+                if ($source !== null && ! self::fineBelongsToColumn($source, $column)) {
+                    $source = null;
+                }
+                if ($source === null && ! $bare) {
+                    continue;
+                }
+                // Only an extra offer is pinned to its column: the bank's main
+                // FINE keeps resolving by name, so «most recent wins» (MED-1)
+                // still holds when the bank reissues it (revisão r5 R1 / r6 F1).
+                if ($source !== null && $fits($source) && $source->offer_label !== null) {
+                    $out[$column] = $source->id;
+                    continue;
+                }
+            }
+
+            // By name: an extra offer's FINE by the whole header. The bank's
+            // main FINE answers a header that is just the bank, and — when the
+            // bank has no extra offer in this tab — any header of that bank, as
+            // before (hand-made «CGD/125.000» columns keep their FINE). With an
+            // extra offer in play, «CGD – Terreno» is not the main column, and
+            // the column of an extra offer recorded under another scenario
+            // never takes the main one.
+            $offerKey = 'offer:' . BankNameMatcher::normalize($column);
+            $isExtraOffer = $source !== null && $source->offer_label !== null;
+            // A column recorded with a live main FINE of its bank IS the main
+            // column, whatever the GC renamed it to («CGD – Aquisição»): it
+            // still resolves by name, so a reissued main FINE wins (revisão
+            // r7 N1 / r8 F1).
+            $isMainColumn = $source !== null && $fits($source);
+            $mainAllowed = ! $isExtraOffer && ($bare || empty($hasExtraOffer[$key]) || $isMainColumn);
+            $id = $exact[$offerKey] ?? $untyped[$offerKey]
+                ?? ($mainAllowed ? ($exact[$key] ?? $untyped[$key] ?? null) : null);
             if ($id !== null) {
                 $out[$column] = $id;
             }
         }
 
         return $out;
+    }
+
+    /**
+     * LF-100380 — whether a FINE still belongs to a map column: the same bank
+     * (canonically, or the header starting with the FINE's bank name — an
+     * extra offer of a bank outside the alias table), or the column of its own
+     * extra offer.
+     */
+    public static function fineBelongsToColumn(BankFine $fine, string $column): bool
+    {
+        if (BankNameMatcher::matches($fine->bank_name, $column)) {
+            return true;
+        }
+        $norm = BankNameMatcher::normalize($column);
+        if ($fine->offer_label !== null && BankNameMatcher::normalize($fine->offer_label) === $norm) {
+            return true;
+        }
+        $bank = BankNameMatcher::normalize($fine->bank_name);
+
+        return $bank !== '' && str_starts_with($norm, $bank . ' ');
+    }
+
+    /**
+     * LF-100380 — the column header names ONLY the bank (the bank's main offer),
+     * not an extra offer: an alias of a known bank («CGD», «Caixa Geral de
+     * Depósitos»), or — for a bank outside the alias table — a header whose whole
+     * name is its identity.
+     */
+    public static function isBareBankHeader(string $column): bool
+    {
+        $norm = BankNameMatcher::normalize($column);
+        if ($norm === '') {
+            return false;
+        }
+        if (isset(BankNameMatcher::lookup()[$norm])) {
+            return true;
+        }
+
+        return BankNameMatcher::canonical($column) === mb_strtoupper($norm);
     }
 
     /**
@@ -374,6 +484,12 @@ class SimulationMapService
                 }
             }
             $scenarios[] = array_merge($scenario, [
+                // LF-100233 — o id da FINE de origem é proveniência interna:
+                // não segue para a página pública do cliente.
+                'banks'       => array_map(
+                    fn (array $bank) => array_diff_key($bank, ['source_bank_fine_id' => true]),
+                    $scenario['banks'] ?? []
+                ),
                 // Só rotulamos o cenário quando há mais do que um publicável
                 // (LF-1090) — um processo de cenário único não tem "cenários".
                 'label'       => $multiple ? ($scenario['type_label'] ?? $scenario['name'] ?? null) : null,
@@ -412,7 +528,7 @@ class SimulationMapService
      */
     public static function bankColumnHasValue(array $bank): bool
     {
-        $inherited = ['bank_name', 'seguro_vida_fonte', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio'];
+        $inherited = ['bank_name', 'seguro_vida_fonte', 'source_bank_fine_id', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio'];
 
         foreach ($bank as $key => $value) {
             if (in_array($key, $inherited, true)) {
@@ -430,20 +546,36 @@ class SimulationMapService
      * The bank columns of ONE scenario the client may legitimately pick,
      * upper-cased. Excludes the pseudo-bank (however it is spelled — matched
      * canonically, so "ATUAL." or "atual" are caught, not just the exact
-     * string) and any value-less column (a bank with no comparison numbers is
-     * shown for context but is not an option — LF-303/HIGH review).
+     * string), any value-less column (a bank with no comparison numbers is
+     * shown for context but is not an option — LF-303/HIGH review), and any
+     * bank with no FINE submitted (LF-100234) — the client's warning note
+     * already names these banks; the client must not be able to confirm one
+     * of them anyway. Relies on `$scenario['finesByBank']`, already populated
+     * by clientScenarios() for every scenario this is called with.
      *
      * @return array<int, string>
      */
     public static function selectableBanksInScenario(array $scenario): array
     {
+        // finesByBank is keyed by the RAW bank_name column of this same
+        // scenario (finesForScenario() never trims it). Compared trimmed and
+        // upper-cased, never canonically: since LF-100380 two columns of the
+        // same bank («CGD» and «CGD – Aquisição + obras») are two offers, each
+        // with its own FINE, and a canonical compare let a column without a
+        // FINE borrow the other one's. BankChoice.jsx (bankHasFine) uses the
+        // same comparison, so the page and this check never disagree.
+        $financed = [];
+        foreach (array_keys($scenario['finesByBank'] ?? []) as $financedBank) {
+            $financed[mb_strtoupper(trim((string) $financedBank))] = true;
+        }
         $names = [];
         foreach ($scenario['banks'] ?? [] as $bank) {
             $raw = trim((string) ($bank['bank_name'] ?? ''));
-            if ($raw === '' || BankNameMatcher::canonical($raw) === BankNameMatcher::PSEUDO_BANK) {
+            $canonical = BankNameMatcher::canonical($raw);
+            if ($raw === '' || $canonical === BankNameMatcher::PSEUDO_BANK) {
                 continue;
             }
-            if (self::bankColumnHasValue($bank)) {
+            if (self::bankColumnHasValue($bank) && isset($financed[mb_strtoupper($raw)])) {
                 $names[mb_strtoupper($raw)] = true;
             }
         }

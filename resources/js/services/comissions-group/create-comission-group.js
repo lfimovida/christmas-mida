@@ -17,7 +17,7 @@ export async function createCommissionGroup(groupData) {
     
     return newGroup;
   } catch (error) {
-    console.error(error);
+    console.error('Erro ao criar o grupo de comissões:', error?.message, error?.response?.status);
     throw error;
   }
 }
