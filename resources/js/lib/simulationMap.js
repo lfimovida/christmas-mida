@@ -769,22 +769,45 @@ export function simBankColumnIndex(scenario, bankName) {
  * processo, a mesma que alimenta "FINEs submetidas"). Espelha em JS a mesma
  * regra do FineReportWriter::writeFor() (PHP) — uma coluna sem
  * sourceBankFineId nunca foi rastreada (preenchida à mão) e não conta.
+ * LF-100411: uma FINE que ainda existe mas já não é desta coluna (a GC mudou
+ * o banco da FINE ou renomeou a coluna) conta como apagada, como no servidor
+ * (simFineBelongsToColumn).
  * Derivado do estado já carregado na página, por isso fica sempre atual: ao
  * recarregar, ou depois de apagar/reenviar uma FINE, o resultado reflete
  * logo o estado novo, sem depender de ter clicado "Gerar rascunho".
  */
 export function simOrphanedBankNames(scenarios = [], fines = []) {
-    const liveIds = new Set((fines || []).map(f => String(f.id)));
+    const liveById = new Map((fines || []).map(f => [String(f.id), f]));
     const names = new Set();
     for (const scenario of (scenarios || [])) {
         const sourceIds = scenario?.expenses?.sourceBankFineId || [];
         (scenario?.banks || []).forEach((name, i) => {
             const sourceId = sourceIds[i];
             if (!sourceId) return; // nunca rastreada — preenchida à mão
-            if (!liveIds.has(String(sourceId))) names.add(name);
+            const source = liveById.get(String(sourceId));
+            // LF-100411: uma FINE viva que a GC passou para outro banco (ou uma
+            // coluna renomeada para outro banco) já não sustenta esta coluna —
+            // como no servidor, conta como sem FINE válida.
+            if (!source || !simFineBelongsToColumn(source, name)) names.add(name);
         });
     }
     return [...names];
+}
+
+/**
+ * LF-100411 — a FINE ainda pertence a esta coluna do mapa? Espelho de
+ * SimulationMapService::fineBelongsToColumn() (PHP), que o FineReportWriter
+ * usa para excluir o banco do rascunho da Mida: o mesmo banco (canónico), a
+ * coluna da sua própria oferta a mais (`offer_label`), ou — banco fora da
+ * tabela de aliases — um cabeçalho que começa pelo nome do banco. Os casos
+ * estão em tests/js/fixtures/fineBelongsToColumn.json, corridos nos dois lados.
+ */
+export function simFineBelongsToColumn(fine, column) {
+    if (simBankMatches(fine?.bank_name, column)) return true;
+    const norm = simBankNormalize(column);
+    if (fine?.offer_label != null && simBankNormalize(fine.offer_label) === norm) return true;
+    const bank = simBankNormalize(fine?.bank_name);
+    return bank !== '' && norm.startsWith(bank + ' ');
 }
 
 /**
