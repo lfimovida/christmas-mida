@@ -21,6 +21,7 @@ use App\Services\ProcessAssignmentService;
 use App\Services\UserPasswordService;
 use App\Models\RoleHistory;
 use App\Models\WalletThresholdHistory;
+use App\Support\VisualDesignerAccess;
 
 class StaffController extends Controller
 {
@@ -242,7 +243,11 @@ class StaffController extends Controller
         $oldRank = self::ROLE_RANKS[$oldRoleName] ?? PHP_INT_MAX;
         $newRank = self::ROLE_RANKS[$newRoleName] ?? PHP_INT_MAX;
 
-        if ($newRank > $oldRank && !in_array($newRoleName, self::SUPERVISOR_CAPABLE_ROLES, true)) {
+        // LF-1437 — o 3D Designer está acima de DE/DDJ na tabela mas nunca chefia
+        // equipa (e é recusado em quase toda a plataforma): passar a ele desfaz
+        // a equipa como uma despromoção.
+        if (($newRank > $oldRank || $newRoleName === VisualDesignerAccess::ROLE)
+            && !in_array($newRoleName, self::SUPERVISOR_CAPABLE_ROLES, true)) {
             $this->detachAsSupervisor($user);
         }
     }
@@ -542,6 +547,7 @@ class StaffController extends Controller
             $administrative_coordinators = collect();
             $marketing_directors = collect();
             $academy_directors = collect();
+            $designers = collect();
             $credit_managers = collect();
             $internal_members = collect();
             $inactive_members = collect();
@@ -562,6 +568,9 @@ class StaffController extends Controller
             $administrative_coordinators = $this->getMembersFromRoles(['AdministrativeCoordinator']);
             $marketing_directors = $this->getMembersFromRoles(['MarketingDirector']);
             $academy_directors = $this->getMembersFromRoles(['AcademyDirector']);
+            // LF-1437 — sem grupo próprio, uma Designer 3D registada sem «interno»
+            // não aparecia em lado nenhum da Equipa (nem para editar/arquivar).
+            $designers = $this->getMembersFromRoles([VisualDesignerAccess::ROLE]);
             $credit_managers = $this->getMembersFromRoles(['CreditManager']);
             $credit_team_managers = $this->getMembersFromRoles(['CreditTeamManager']);
 
@@ -640,6 +649,7 @@ class StaffController extends Controller
         $administrative_coordinators = $calculateWalletValue($administrative_coordinators);
         $marketing_directors = $calculateWalletValue($marketing_directors);
         $academy_directors = $calculateWalletValue($academy_directors);
+        $designers = $calculateWalletValue($designers);
         $credit_managers = $calculateWalletValue($credit_managers);
         $credit_team_managers = $calculateWalletValue($credit_team_managers ?? collect());
         $internal_members = $calculateWalletValue($internal_members);
@@ -653,7 +663,7 @@ class StaffController extends Controller
             $north_coordinators, $south_coordinators, $ceos, $operations_directors,
             $national_coordinators, $financial_directors, $administrative_coordinators,
             $marketing_directors, $academy_directors, $credit_managers, $credit_team_managers,
-            $internal_members, $inactive_members, $trainees, $trainers] as $members) {
+            $internal_members, $inactive_members, $trainees, $trainers, $designers] as $members) {
             $members->each(fn ($member) => $member->makeHidden(['iban']));
         }
 
@@ -677,6 +687,7 @@ class StaffController extends Controller
             'inactive_members' => $inactive_members,
             'trainees' => $trainees,
             'trainers' => $trainers,
+            'designers' => $designers,
         ]);
         //
     }
@@ -994,7 +1005,7 @@ class StaffController extends Controller
                 }
                 $newRank = self::ROLE_RANKS[$role->name] ?? PHP_INT_MAX;
 
-                return $newRank > $oldRank
+                return ($newRank > $oldRank || $role->name === VisualDesignerAccess::ROLE)
                     && !in_array($role->name, self::SUPERVISOR_CAPABLE_ROLES, true);
             })
             ->pluck('id')

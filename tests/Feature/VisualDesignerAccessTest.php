@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\StaffController;
+use App\Http\Middleware\RestrictVisualDesigner;
 use App\Models\GeneralSetting;
 use App\Models\Lead;
 use App\Models\User;
@@ -92,10 +93,15 @@ class VisualDesignerAccessTest extends TestCase
 
                     continue;
                 }
-                $status = $this->actingAs($designer)->call($method, $this->uriFor($route))->getStatusCode();
+                $response = $this->actingAs($designer)->call($method, $this->uriFor($route));
                 $checked++;
-                if ($status !== 403) {
-                    $notRefused[] = "{$method} {$route->uri()} → {$status}";
+                // 403 E a frase deste middleware: um 403 do próprio controlador
+                // esconderia uma rota que o middleware deixou passar.
+                $body = str_contains((string) $response->headers->get('Content-Type'), 'json')
+                    ? (string) $response->json('message')
+                    : (string) $response->getContent();
+                if ($response->getStatusCode() !== 403 || ! str_contains($body, RestrictVisualDesigner::MESSAGE)) {
+                    $notRefused[] = "{$method} {$route->uri()} → {$response->getStatusCode()}";
                 }
             }
         }
@@ -117,6 +123,7 @@ class VisualDesignerAccessTest extends TestCase
             'admin.mida-assets.preview',
             'admin.mida-assets.release-options',
             'admin.mida-assets.store',
+            'cookies',
             'home',
             'homepage',
             'logout',
@@ -136,9 +143,11 @@ class VisualDesignerAccessTest extends TestCase
             'mida.visual-assets.file',
             'password.confirm',
             'password.update',
+            'privacy-policy',
             'profile.destroy',
             'profile.edit',
             'profile.update',
+            'terms-of-use',
             'verification.notice',
             'verification.send',
             'verification.verify',
@@ -154,13 +163,18 @@ class VisualDesignerAccessTest extends TestCase
         $this->actingAs($this->userWithRole('Consultant'))->get(route('leads.index'))->assertOk();
 
         $this->actingAs($designer)->get(route('homepage'))->assertOk()
-            ->assertInertia(fn ($page) => $page->component('Homepage/3DDesigner'));
+            ->assertInertia(fn ($page) => $page->component('Homepage/3DDesigner')
+                ->where('restrictedToVisualAssets', true));
+        $this->actingAs($this->userWithRole('Consultant'))->get(route('homepage'))
+            ->assertInertia(fn ($page) => $page->where('restrictedToVisualAssets', false));
+        $this->actingAs($designer)->get(route('privacy-policy'))->assertOk();
         $this->actingAs($designer)->get(route('profile.edit'))->assertOk();
         $this->actingAs($designer)->get(route('manual.index'))->assertOk();
         $this->actingAs($designer)->get(route('admin.mida-assets.index'))->assertOk();
         $this->actingAs($designer)->getJson(route('mida.conversations'))->assertOk();
 
-        $this->actingAs($designer)->get(route('leads.index'))->assertForbidden();
+        $this->actingAs($designer)->get(route('leads.index'))->assertForbidden()
+            ->assertSee(RestrictVisualDesigner::MESSAGE);
         // Recusado antes do controlador: o lead continua na bolsa, sem dono.
         $this->actingAs($designer)->post('/leads/'.$lead->id.'/apanhar')->assertForbidden();
         $this->assertNull($lead->fresh()->owner_id);
@@ -187,6 +201,12 @@ class VisualDesignerAccessTest extends TestCase
         $this->assertContains('search_user_manual', $designerTools);
         $this->assertSame([], array_values(array_diff($designerTools, VisualDesignerAccess::MIDA_TOOLS)));
         $this->assertSame([], $registry->availableWriteTools($designer));
+
+        // A navegação não a manda para páginas que lhe dão 403.
+        $this->assertTrue($registry->execute('navigate_platform', ['destination' => 'calendar'], $consultant)['ok']);
+        $navigation = $registry->execute('navigate_platform', ['destination' => 'calendar'], $designer);
+        $this->assertFalse($navigation['ok']);
+        $this->assertStringContainsString('não faz parte do seu perfil', $navigation['content']);
 
         // Mesmo que o modelo invente a chamada, a execução recusa.
         $result = $registry->execute('list_leads', [], $designer);
@@ -260,5 +280,39 @@ class VisualDesignerAccessTest extends TestCase
             'phone_number' => '912345678',
             'register_date' => now()->toDateString(),
         ])->assertSessionHasErrors('role');
+    }
+
+    public function test_ceo_finds_the_designer_in_equipa_and_a_leader_moved_to_it_loses_the_team(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $designer = $this->designer();
+        $consultant = $this->userWithRole('Consultant');
+
+        $this->actingAs($ceo)->get(route('staff'))->assertOk()
+            ->assertInertia(fn ($page) => $page->component('Staff/Display')
+                // Âncora: os outros grupos continuam lá.
+                ->where('consultants', fn ($list) => collect($list)->pluck('id')->contains($consultant->id))
+                ->where('designers', fn ($list) => collect($list)->pluck('id')->all() === [$designer->id]));
+
+        // Um Diretor de Equipa passa a Designer 3D: a equipa desfaz-se, como numa
+        // despromoção, apesar de o nível 3 estar acima do 7.
+        $leader = $this->userWithRole('TeamDirector');
+        $member = User::factory()->create(['supervisor_id' => $leader->id]);
+        $member->assignRole('Consultant');
+        \App\Models\Supervision::create(['user_id' => $member->id, 'supervisor_id' => $leader->id, 'start_date' => now()->subYear(), 'end_date' => null]);
+
+        $this->actingAs($ceo)->patch(route('staff.update', $leader->id), [
+            'email' => $leader->email,
+            'role' => (string) Role::where('name', VisualDesignerAccess::ROLE)->value('id'),
+            'birth_date' => '1990-01-01',
+            'iban' => 'PT50000201231234567890154',
+            'taxpayer_number' => '123456789',
+            'phone_number' => '912345678',
+            'register_date' => now()->toDateString(),
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame([VisualDesignerAccess::ROLE], $leader->fresh()->getRoleNames()->all());
+        $this->assertNull($member->fresh()->supervisor_id);
+        $this->assertNotNull(\App\Models\Supervision::where('user_id', $member->id)->where('supervisor_id', $leader->id)->value('end_date'));
     }
 }

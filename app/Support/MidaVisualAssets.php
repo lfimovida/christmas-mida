@@ -97,7 +97,10 @@ class MidaVisualAssets
         self::$hashedFiles++;
         $actual = hash_file('sha256', $path);
         $valid = $actual !== false && hash_equals($asset['hash'], $actual);
-        Cache::put($key, $valid, now()->addDays(self::VERIFICATION_CACHE_DAYS));
+        // Um erro de leitura (hash_file false) não fica guardado: o próximo pedido tenta outra vez.
+        if ($actual !== false) {
+            Cache::put($key, $valid, now()->addDays(self::VERIFICATION_CACHE_DAYS));
+        }
 
         return $valid;
     }

@@ -105,6 +105,9 @@ class HandleInertiaRequests extends Middleware
             // que substituem esse prop.
             'canRegisterStaff' => StaffManagementAccess::canRegister($user),
             'unreadNotificationsCount' => $user ? $user->unreadNotifications->count() : 0,
+            // LF-1437 — o 3D Designer só chega às rotas de VisualDesignerAccess;
+            // o cabeçalho esconde-lhe as notícias e o sino.
+            'restrictedToVisualAssets' => $designer,
             // LF-100276 (adenda) — QUEM está autenticado, como um escalar estável.
             //
             // Existe para quem vive FORA do <App> e tem de saber que a PESSOA

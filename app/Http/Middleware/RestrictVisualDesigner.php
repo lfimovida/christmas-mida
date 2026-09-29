@@ -26,6 +26,8 @@ class RestrictVisualDesigner
             return $next($request);
         }
 
-        abort(403, self::MESSAGE);
+        // X-Refusal-Reason: a frase chega ao ecrã (bootstrap/app.php) e distingue
+        // esta recusa de um 403 do próprio controlador.
+        abort(403, self::MESSAGE, ['X-Refusal-Reason' => '1']);
     }
 }

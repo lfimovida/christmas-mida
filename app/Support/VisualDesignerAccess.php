@@ -41,6 +41,10 @@ final class VisualDesignerAccess
         'manual.show',
         'mida.*',
         'admin.mida-assets.*',
+        // Textos legais (RGPD): o rodapé e o banner de cookies apontam para eles.
+        'privacy-policy',
+        'cookies',
+        'terms-of-use',
     ];
 
     /** Rotas sem nome, por método + URI: o POST de «confirmar password». */
@@ -59,7 +63,10 @@ final class VisualDesignerAccess
 
     public static function restricts(?User $user): bool
     {
-        return $user !== null && $user->hasRole(self::ROLE);
+        // Pelos nomes (como o resto da Mida), não por hasRole(): um só papel por
+        // utilizador, e os utilizadores sintéticos dos testes de avaliação da
+        // Mida respondem a getRoleNames() sem tabela de papéis.
+        return $user !== null && $user->getRoleNames()->contains(self::ROLE);
     }
 
     public static function allowsRoute(Route $route, string $method): bool
