@@ -18,6 +18,7 @@ use App\Models\AcademyTrainer;
 use App\Models\Document;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Arr;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -54,6 +55,7 @@ class AcademyPagesPersonalDataTest extends TestCase
     private AcademyTrainee $duarte;    // formando inscrito (d)
     private AcademyClass $class;
     private AcademySchedule $schedule;
+    private AcademySchedule $individual;
     private AcademyQuiz $quiz;
     private AcademyQuizAttempt $attempt;
     private AcademyQuizDraft $draft;
@@ -81,7 +83,7 @@ class AcademyPagesPersonalDataTest extends TestCase
         ]);
         $this->class->additionalTrainers()->sync([$this->xavier->id]);
 
-        $this->duarte = $this->trainee('Duarte Formando', 'd');
+        $this->duarte = $this->trainee('Duarte Formando', 'Dora Candidatura', 'd');
         AcademyClassEnrollment::create([
             'class_id' => $this->class->id,
             'trainee_id' => $this->duarte->id,
@@ -110,6 +112,18 @@ class AcademyPagesPersonalDataTest extends TestCase
             'end_time' => now()->addDay()->addHours(2),
             'ordem' => 0,
             'responsible_trainer_id' => $this->xavier->id,
+        ]);
+
+        // Agendamento individual (sem turma) com formando: é o único caminho
+        // de `trainee.user` / `trainee.candidate` no calendário.
+        $this->individual = AcademySchedule::create([
+            'schedule_type' => 'other',
+            'formador_id' => $this->rita->id,
+            'trainee_id' => $this->duarte->id,
+            'title' => 'Acompanhamento LF-100412',
+            'start_time' => now()->addDays(2),
+            'end_time' => now()->addDays(2)->addHour(),
+            'status' => 'scheduled',
         ]);
 
         $this->quiz = AcademyQuiz::create([
@@ -198,12 +212,14 @@ class AcademyPagesPersonalDataTest extends TestCase
         ]);
     }
 
-    private function trainee(string $name, string $suffix): AcademyTrainee
+    private function trainee(string $name, string $candidateName, string $suffix): AcademyTrainee
     {
         $user = User::factory()->create(['name' => $name, 'email' => "formando.{$suffix}@invalid.example"]);
         $user->assignRole('Trainee');
         $this->withPersonalData($user, $suffix);
-        $candidate = $this->candidate("{$name} Candidatura", $suffix, 'in_training');
+        // Nome da candidatura sem o nome do utilizador: cada âncora só passa
+        // pela relação que guarda.
+        $candidate = $this->candidate($candidateName, $suffix, 'in_training');
 
         return AcademyTrainee::create([
             'candidate_id' => $candidate->id,
@@ -224,52 +240,127 @@ class AcademyPagesPersonalDataTest extends TestCase
         };
     }
 
-    /** [quem vê, rota, parâmetros (chaves do mundo), nomes que têm de vir] */
+    /**
+     * [quem vê, rota, parâmetros (chaves do mundo), âncoras caminho => nome
+     * ou `id:<pessoa>` para o id do utilizador].
+     *
+     * Cada âncora aponta para o sítio exacto da relação restringida (`*` = cada
+     * elemento da lista): se a relação vier nula (coluna-chave em falta) ou
+     * desaparecer, a âncora falha — mesmo que o nome venha noutra prop.
+     */
     public static function pages(): array
     {
+        $trainers = ['trainers.*.user.name' => ['Rita Formadora', 'Xavier Adicional']];
+        $trainees = ['trainees.*.user.name' => 'Duarte Formando', 'trainees.*.candidate.nome_completo' => 'Dora Candidatura'];
+        $scheduleRows = [
+            'schedules.*.trainer.user.name' => 'Rita Formadora',
+            'schedules.*.sessions.*.responsible_trainer.user.name' => 'Xavier Adicional',
+            'schedules.*.trainee.user.name' => 'Duarte Formando',
+            'schedules.*.trainee.candidate.nome_completo' => 'Dora Candidatura',
+        ];
+
         return [
-            'painel da Academia (só leitura)' => ['OperationsDirector', 'academy.dashboard', [], ['Rita Formadora', 'Duarte Formando', 'Paula Candidata']],
-            'painel do formador (adicional)' => ['xavier', 'academy.trainer.dashboard', [], ['Rita Formadora']],
-            'calendário (só leitura)' => ['OperationsDirector', 'academy.schedule.index', [], ['Rita Formadora', 'Xavier Adicional', 'Duarte Formando']],
-            'calendário: criar' => ['AcademyDirector', 'academy.schedule.create', [], ['Rita Formadora', 'Duarte Formando']],
-            'calendário: agendamento' => ['OperationsDirector', 'academy.schedule.show', ['schedule'], ['Rita Formadora', 'Xavier Adicional', 'Duarte Formando']],
-            'calendário do formador' => ['rita', 'academy.trainer.schedule.index', [], ['Xavier Adicional', 'Duarte Formando']],
-            'calendário do formador: criar' => ['rita', 'academy.trainer.schedule.create', [], ['Duarte Formando']],
-            'calendário do formando' => ['duarte', 'academy.trainee.schedule', [], ['Rita Formadora', 'Xavier Adicional']],
-            'testes (só leitura)' => ['OperationsDirector', 'academy.quizzes.index', [], ['Rita Formadora']],
-            'teste' => ['AcademyDirector', 'academy.quizzes.show', ['quiz'], ['Rita Formadora']],
-            'teste: criar' => ['AcademyDirector', 'academy.quizzes.create', [], ['Rita Formadora', 'Xavier Adicional']],
-            'teste: editar' => ['AcademyDirector', 'academy.quizzes.edit', ['quiz'], ['Rita Formadora', 'Xavier Adicional']],
-            'teste: atribuir' => ['AcademyDirector', 'academy.quizzes.assign-form', ['quiz'], ['Rita Formadora', 'Duarte Formando']],
-            'testes do formando' => ['duarte', 'academy.trainee.quizzes', [], ['Rita Formadora']],
-            'resultado de tentativa' => ['AcademyDirector', 'academy.trainer.quiz-attempts.show', ['attempt'], ['Duarte Formando']],
-            'rascunhos' => ['AcademyDirector', 'academy.drafts.index', [], ['Rita Formadora']],
-            'rascunho: criar' => ['AcademyDirector', 'academy.drafts.create', [], ['Rita Formadora', 'Xavier Adicional']],
-            'rascunho: editar' => ['AcademyDirector', 'academy.drafts.edit', ['draft'], ['Rita Formadora', 'Xavier Adicional']],
-            'turma: criar (seletor de formadores)' => ['AcademyDirector', 'academy.classes.create', [], ['Rita Formadora', 'Xavier Adicional']],
-            'turma: editar (seletor de formadores)' => ['AcademyDirector', 'academy.classes.edit', ['class'], ['Rita Formadora', 'Xavier Adicional']],
-            'turma: criar (formador)' => ['rita', 'academy.trainer.classes.create', [], ['Rita Formadora']],
-            'documentos' => ['AcademyDirector', 'academy.documents.index', [], ['Manual LF-100412.pdf', 'Duarte Formando']],
-            'documento: editar' => ['AcademyDirector', 'academy.documents.edit', ['document'], ['Manual LF-100412.pdf', 'Duarte Formando']],
-            'documentos do formador' => ['rita', 'academy.trainer.documents.index', [], ['Manual LF-100412.pdf', 'Duarte Formando']],
-            'documentos do formando' => ['duarte', 'academy.trainee.documents', [], ['Manual LF-100412.pdf']],
+            'painel da Academia (só leitura)' => ['OperationsDirector', 'academy.dashboard', [], [
+                'recentCandidates.*.nome_completo' => 'Paula Candidata',
+                'activeFormations.*.trainer.user.name' => 'Rita Formadora',
+                'upcomingSchedule.*.trainer.user.name' => 'Rita Formadora',
+                'recentTrainees.*.user.name' => 'Duarte Formando',
+                'recentTrainees.*.candidate.nome_completo' => 'Dora Candidatura',
+            ]],
+            'painel do formador (adicional)' => ['xavier', 'academy.trainer.dashboard', [], [
+                'trainer.user.name' => 'Xavier Adicional',
+                'myClasses.*.trainer.user.name' => 'Rita Formadora',
+            ]],
+            'calendário (só leitura)' => ['OperationsDirector', 'academy.schedule.index', [], $scheduleRows + $trainers + $trainees],
+            'calendário: criar' => ['AcademyDirector', 'academy.schedule.create', [], $trainers + $trainees],
+            'calendário: agendamento' => ['OperationsDirector', 'academy.schedule.show', ['schedule'], $trainers + $trainees + [
+                'schedule.trainer.user.name' => 'Rita Formadora',
+                'schedule.sessions.*.responsible_trainer.user.name' => 'Xavier Adicional',
+                'enrollments.*.trainee.user.name' => 'Duarte Formando',
+                'enrollments.*.trainee.candidate.nome_completo' => 'Dora Candidatura',
+            ]],
+            'calendário: agendamento individual' => ['OperationsDirector', 'academy.schedule.show', ['individual'], [
+                'schedule.trainee.user.name' => 'Duarte Formando',
+                'schedule.trainee.candidate.nome_completo' => 'Dora Candidatura',
+            ]],
+            'calendário do formador' => ['rita', 'academy.trainer.schedule.index', [], $scheduleRows + $trainees + [
+                'trainers.*.user.name' => 'Rita Formadora',
+            ]],
+            'calendário do formador: criar' => ['rita', 'academy.trainer.schedule.create', [], $trainees + [
+                'trainers.*.user.name' => 'Rita Formadora',
+            ]],
+            'calendário do formando' => ['duarte', 'academy.trainee.schedule', [], [
+                'schedules.*.trainer.user.name' => 'Rita Formadora',
+                'schedules.*.sessions.*.responsible_trainer.user.name' => 'Xavier Adicional',
+            ]],
+            'testes (só leitura)' => ['OperationsDirector', 'academy.quizzes.index', [], ['quizzes.*.trainer.user.name' => 'Rita Formadora']],
+            'testes do formador' => ['rita', 'academy.trainer.quizzes.index', [], ['quizzes.*.trainer.user.name' => 'Rita Formadora']],
+            'teste' => ['AcademyDirector', 'academy.quizzes.show', ['quiz'], ['quiz.trainer.user.name' => 'Rita Formadora']],
+            'teste: criar' => ['AcademyDirector', 'academy.quizzes.create', [], $trainers],
+            'teste: editar' => ['AcademyDirector', 'academy.quizzes.edit', ['quiz'], $trainers],
+            'teste: atribuir' => ['AcademyDirector', 'academy.quizzes.assign-form', ['quiz'], $trainees + [
+                'quiz.trainer.user.name' => 'Rita Formadora',
+                'quiz.assignments.*.trainee.user.name' => 'Duarte Formando',
+            ]],
+            'teste: atribuir (formador)' => ['rita', 'academy.trainer.quizzes.assign-form', ['quiz'], $trainees + [
+                'quiz.trainer.user.name' => 'Rita Formadora',
+                'quiz.assignments.*.trainee.user.name' => 'Duarte Formando',
+            ]],
+            'testes do formando' => ['duarte', 'academy.trainee.quizzes', [], ['quizzes.*.quiz.trainer.user.name' => 'Rita Formadora']],
+            'resultado de tentativa' => ['AcademyDirector', 'academy.trainer.quiz-attempts.show', ['attempt'], ['attempt.trainee.user.name' => 'Duarte Formando']],
+            'rascunhos' => ['AcademyDirector', 'academy.drafts.index', [], ['drafts.*.trainer.user.name' => 'Rita Formadora']],
+            'rascunhos do formador' => ['rita', 'academy.trainer.drafts.index', [], ['drafts.*.trainer.user.name' => 'Rita Formadora']],
+            'rascunho: criar' => ['AcademyDirector', 'academy.drafts.create', [], $trainers],
+            'rascunho: editar' => ['AcademyDirector', 'academy.drafts.edit', ['draft'], $trainers],
+            'turma: criar (seletor de formadores)' => ['AcademyDirector', 'academy.classes.create', [], $trainers],
+            'turma: editar (seletor de formadores)' => ['AcademyDirector', 'academy.classes.edit', ['class'], $trainers],
+            'turma: criar (formador)' => ['rita', 'academy.trainer.classes.create', [], [
+                'trainer.user.name' => 'Rita Formadora',
+                'trainers.*.user.name' => 'Rita Formadora',
+            ]],
+            'documentos' => ['AcademyDirector', 'academy.documents.index', [], [
+                'documents.*.creator.name' => 'Xavier Adicional',
+                'documents.*.assigned_users.*.name' => 'Duarte Formando',
+            ]],
+            'documento: editar' => ['AcademyDirector', 'academy.documents.edit', ['document'], [
+                'document.name' => 'Manual LF-100412.pdf',
+                'document.assigned_users.*.name' => 'Duarte Formando',
+                // Edit.jsx marca os atribuídos pelo id.
+                'document.assigned_users.*.id' => 'id:duarte',
+            ]],
+            'documentos do formador' => ['rita', 'academy.trainer.documents.index', [], [
+                'documents.*.creator.name' => 'Xavier Adicional',
+                'documents.*.assigned_users.*.name' => 'Duarte Formando',
+            ]],
+            'documentos do formando' => ['duarte', 'academy.trainee.documents', [], [
+                'documents.*.name' => 'Manual LF-100412.pdf',
+                'documents.*.creator.name' => 'Xavier Adicional',
+            ]],
         ];
     }
 
     /** @dataProvider pages */
-    public function test_page_sends_names_but_no_personal_data(string $who, string $route, array $params, array $names): void
+    public function test_page_sends_names_but_no_personal_data(string $who, string $route, array $params, array $anchors): void
     {
         $ids = array_map(fn ($key) => $this->{$key}->id, $params);
         $this->actingAs($this->viewer($who));
 
         $response = $this->get(route($route, $ids));
         $response->assertOk();
-        $props = $response->viewData('page')['props'];
-        $json = json_encode(array_diff_key($props, ['auth' => true]), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $props = array_diff_key($response->viewData('page')['props'], ['auth' => true]);
+        $json = json_encode($props, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $tree = json_decode($json, true);
 
-        // Âncora positiva: a página continua a trazer os nomes que mostra.
-        foreach ($names as $name) {
-            $this->assertStringContainsString($name, $json, "{$name} devia vir nas props de {$route}");
+        // Âncora positiva: cada relação restringida continua a trazer o nome
+        // que a página mostra, no sítio de onde o JSX o lê.
+        foreach ($anchors as $path => $names) {
+            $found = Arr::flatten((array) data_get($tree, $path));
+            foreach ((array) $names as $name) {
+                if (str_starts_with($name, 'id:')) {
+                    $name = $this->viewer(substr($name, 3))->id;
+                }
+                $this->assertContains($name, $found, "{$name} devia vir em {$path} nas props de {$route}");
+            }
         }
 
         foreach (self::SUFFIXES as $suffix) {

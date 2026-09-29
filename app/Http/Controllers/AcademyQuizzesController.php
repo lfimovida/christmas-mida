@@ -645,7 +645,7 @@ class AcademyQuizzesController extends Controller
             'module',
             'trainer.user:id,name',
             'assignments.academyClass',
-            'assignments.trainee.user:id,name,email',
+            'assignments.trainee.user:id,name',
             'sections.questions.options',
             'questions.options',
         ])
