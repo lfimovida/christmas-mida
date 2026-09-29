@@ -181,7 +181,7 @@ export default function NewTicketModal({ show, onClose }) {
 
                 <p className="text-xs text-gray-600 bg-gray-50 rounded-md p-3">
                     Não escreva nomes, NIF ou outros dados de clientes: o número do processo chega para a
-                    equipa o encontrar. O título do ticket é partilhado com a equipa técnica.
+                    equipa o encontrar.
                 </p>
 
                 <div className="flex justify-end gap-3">
