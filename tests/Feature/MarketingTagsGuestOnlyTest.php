@@ -53,18 +53,46 @@ class MarketingTagsGuestOnlyTest extends TestCase
     {
         $app = file_get_contents(resource_path('js/app.jsx'));
 
+        // O estado de sessão vem do store da página actual (LF-100276): o
+        // `initialPage` é a fotografia do primeiro carregamento, e o store
+        // segue também as visitas sem `navigate` (login que volta ao mesmo URL).
         $this->assertStringContainsString(
-            'initTracking({ authenticated: Boolean(props.initialPage?.props?.auth?.user) })',
+            'const signedIn = () => getLivePageProps().authUserId != null;',
+            $app,
+            'O tracking tem de saber se a página actual é de uma sessão autenticada.',
+        );
+        $this->assertStringContainsString(
+            'initTracking({ authenticated: signedIn() })',
             $app,
             'O initTracking tem de arrancar a saber se a página é de uma sessão autenticada.',
         );
-
-        $this->assertStringContainsString("router.on('navigate'", $app);
         $this->assertStringContainsString(
-            'setTrackingAuthenticated(Boolean(event.detail.page?.props?.auth?.user))',
+            'subscribeLivePageProps(() => setTrackingAuthenticated(signedIn()))',
             $app,
             'Sem isto, uma tag carregada como visitante sobrevive ao login.',
         );
+        $this->assertStringNotContainsString('initialPage?.props', $app);
+    }
+
+    /**
+     * A guarda acima lê `authUserId`; se a chave mudar de nome no servidor, o
+     * `!= null` degrada para "visitante" — o lado inseguro. Prova-se aqui que
+     * uma página autenticada a publica com o id, e a de visitante com null.
+     */
+    public function test_the_shared_props_carry_the_signed_in_user_id_the_tracking_reads(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)
+            ->get(route('cookies'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('authUserId', $user->id));
+
+        auth()->logout();
+
+        $this->get(route('cookies'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('authUserId', null));
     }
 
     public function test_a_signed_in_session_gets_no_tag_ids(): void
