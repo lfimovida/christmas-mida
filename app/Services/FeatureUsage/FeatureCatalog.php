@@ -29,6 +29,7 @@ class FeatureCatalog
         'simulations'       => 'simulations.index',
         'proposal-review'   => 'proposal.review',
         'processes'         => 'processes',
+        'real-estate-processes' => 'real-estate.processes',
         'leads'             => 'dashboard.leads',
         'leads-crm'         => 'leads.index',
         'charges'           => 'dashboard.charges',

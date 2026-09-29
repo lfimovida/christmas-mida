@@ -1,5 +1,6 @@
 import { router } from "@inertiajs/react";
 import { IoClose } from "react-icons/io5";
+import { CREDIT_SCOPE_KEYS } from "@/lib/creditListScope";
 
 /**
  * Shows the narrowing a link arrived with, and lets it be undone.
@@ -12,6 +13,17 @@ import { IoClose } from "react-icons/io5";
  * No period chip: this page has no date filter, because it groups the cards by
  * the deed date and the dashboard counts by the submission date.
  */
+/**
+ * As chaves que o ✕ do chip de equipa tem de apagar: todas as que estreitam,
+ * menos a do chip do consultor, que tem o seu próprio ✕.
+ *
+ * Derivada da lista do `creditListScope`, e não escrita aqui, porque foi
+ * precisamente por serem duas listas que o ✕ ficou inerte no caminho do
+ * marcador: a lista das chaves que estreitam cresceu e a das que se limpam não
+ * (LF-1374). Uma chave nova entra nas duas de uma vez.
+ */
+export const TEAM_KEYS = CREDIT_SCOPE_KEYS.filter((key) => key !== "consultant_id");
+
 export default function ActiveListFilters({ filters = {} }) {
     const { consultant, team } = filters;
 
@@ -24,15 +36,22 @@ export default function ActiveListFilters({ filters = {} }) {
     // A narrowing to several people is named by what they are ("3 diretores de
     // equipa"), with the names themselves on hover.
     //
-    // Both keys go: team_roots only words this chip ("3 diretores de equipa"
-    // rather than "10 pessoas"), so on its own it filters nothing and just rides
-    // along on every later navigation of this page, which rebuilds the query
-    // string from the current URL.
+    // ALL FOUR keys go, and that is the point of the list rather than a single
+    // key. team_roots only words this chip ("3 diretores de equipa" rather than
+    // "10 pessoas"), so on its own it filters nothing and just rides along on
+    // every later navigation of this page, which rebuilds the query string from
+    // the current URL. And the same set of people can arrive EITHER enumerated
+    // (consultant_ids) OR as the marker the server resolves
+    // (scope=network&network_role=…): clearing only the enumerated form left
+    // the marker in the URL, so the ✕ rebuilt the same page — same chip, same
+    // total, nothing undone. That is precisely the trap this file's sibling
+    // comment describes for the consultant chip: an ✕ that changes nothing
+    // tells the reader there is more behind it than there is (LF-1374).
     if (team?.label) {
         chips.push({
-            key: ["consultant_ids", "team_roots"],
+            key: TEAM_KEYS,
             label: team.label,
-            title: team.names?.join(", "),
+            title: team.names?.length ? team.names.join(", ") : undefined,
         });
     }
 

@@ -1,9 +1,49 @@
 import { useState, useCallback, useEffect } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, MdDownload } from 'react-icons/md';
-import { handleToast } from '@/Components/toast';
+import { handleToast, dismissToast } from '@/Components/toast';
 import { router } from '@inertiajs/react';
 import { maybeCompressImage } from '@/lib/compressImage';
+import { unfinishedVisitReason, uploadToastId } from '@/lib/networkError';
+import { runUploadDrop } from '@/lib/ccUploadDrop';
+
+// LF-100070 — o router.post só chama onSuccess OU onError quando o servidor
+// responde com uma página Inertia. Se o pedido fica sem resposta (rede caiu a
+// meio do upload), é interrompido por outra visita, ou recebe HTML (413/500),
+// nenhum dos dois corre e a promessa do upload ficava pendurada para sempre:
+// spinner eterno, nenhuma mensagem. O onFinish corre sempre — é aí que se
+// rejeita o que ficou por resolver, com a razão.
+function trackVisit(reject) {
+    let settled = false;
+    let exception = null;
+    const offException = router.on('exception', (event) => {
+        exception = event.detail.exception;
+    });
+
+    return {
+        settle: () => {
+            settled = true;
+        },
+        settleUnfinished: (visit) => {
+            offException();
+            if (settled) return;
+            settled = true;
+            reject(Object.assign(new Error('upload unfinished'), {
+                uploadUnfinished: unfinishedVisitReason(visit, exception),
+            }));
+        },
+    };
+}
+
+// Cartão verde pintado com os metadados locais (uploads de sessão).
+function previewStateFor(file) {
+    return {
+        name: file.name,
+        size: file.size,
+        preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
+        isPdf: file.type === 'application/pdf',
+    };
+}
 
 export default function CCUploader({
     titularName,
@@ -93,11 +133,13 @@ export default function CCUploader({
                     return;
                 }
                 formData.append('titular_id', titularIdValue);
+                const { settle, settleUnfinished } = trackVisit(reject);
                 router.post(route('proposals.cc-documents.upload', { proposalId }), formData, {
                     forceFormData: true,
                     preserveScroll: true,
                     preserveState: false,
                     onSuccess: (page) => {
+                        settle();
                         handleToast({
                             message: `${docTypeLabel} ${sideLabel} carregado com sucesso!`,
                             type: 'success',
@@ -129,17 +171,21 @@ export default function CCUploader({
                         });
                     },
                     onError: () => {
+                        settle();
                         handleToast({ message: errorMessage, type: 'error' });
                         reject(new Error('upload failed'));
                     },
+                    onFinish: settleUnfinished,
                 });
             } else {
                 formData.append('titular_index', titularIndex);
+                const { settle, settleUnfinished } = trackVisit(reject);
                 router.post(route('proposal.upload-cc'), formData, {
                     forceFormData: true,
                     preserveScroll: true,
                     preserveState: true,
                     onSuccess: () => {
+                        settle();
                         handleToast({
                             message: `${docTypeLabel} ${sideLabel} carregado com sucesso!`,
                             type: 'success',
@@ -150,142 +196,53 @@ export default function CCUploader({
                         resolve();
                     },
                     onError: () => {
+                        settle();
                         handleToast({ message: errorMessage, type: 'error' });
                         reject(new Error('upload failed'));
                     },
+                    onFinish: settleUnfinished,
                 });
             }
         });
     }, [titularType, titularIndex, proposalId, titularId, existingFront, existingBack, onUploadSuccess, documentType]);
 
-    const onDropFront = useCallback(async (acceptedFiles) => {
-        const file = acceptedFiles[0];
-        if (!file) return;
+    // Um aviso com «Tentar novamente» é persistente, e o sonner não vive dentro
+    // da árvore React: sem isto, o aviso levantado na proposta A sobrevivia à
+    // navegação e o botão — que fecha sobre o uploadFile antigo — anexava o
+    // documento à proposta ERRADA.
+    useEffect(() => () => {
+        ['front', 'back', 'single'].forEach((side) => dismissToast(uploadToastId(side)));
+    }, []);
 
-        if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
-            handleToast({ message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
-            return;
-        }
+    // Revisão do merge-train (F1): o retry repete o upload com o tipo de
+    // documento em que falhou. Trocar o tipo (CC → Passaporte) fecha os avisos
+    // pendentes, senão «Tentar novamente» gravava um CC a quem é passaporte.
+    useEffect(() => {
+        ['front', 'back', 'single'].forEach((side) => dismissToast(uploadToastId(side)));
+    }, [documentType]);
 
-        let compressed;
-        try {
-            compressed = await maybeCompressImage(file);
-        } catch (err) {
-            if (err?.imageTooLarge) {
-                handleToast({
-                    message: 'Imagem demasiado grande',
-                    type: 'error',
-                    description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
-                });
-            }
-            return;
-        }
+    // Revisão E1 — uma zona de upload = uma chamada ao fluxo partilhado. O aviso
+    // de falha com «Tentar novamente» vive lá dentro (runUploadDrop), por isso
+    // nenhuma das três se pode voltar a esquecer dele: era o que acontecia à
+    // frente e ao verso, que falhavam sem dizer nada ao cliente.
+    const dropHandlerFor = (side, setUploading, setFile) => (acceptedFiles) => runUploadDrop({
+        acceptedFiles,
+        side,
+        compress: maybeCompressImage,
+        toast: handleToast,
+        dismiss: dismissToast,
+        upload: (file) => uploadFile(file, side),
+        setUploading,
+        onUploaded: (file) => {
+            // Num upload de sessão o servidor não devolve documento; num upload para
+            // uma proposta existente o estado confirmado já foi posto no uploadFile.
+            if (!proposalId) setFile(previewStateFor(file));
+        },
+    });
 
-        setIsUploadingFront(true);
-        try {
-            await uploadFile(compressed, 'front');
-            // For session-based uploads the server doesn't return a flash document, so we
-            // paint the green card from local metadata. For existing-proposal uploads the
-            // server-confirmed state (id, view_url, ...) is already set inside uploadFile.
-            if (!proposalId) {
-                const preview = compressed.type.startsWith('image/') ? URL.createObjectURL(compressed) : null;
-                setFrontFile({
-                    name: compressed.name,
-                    size: compressed.size,
-                    preview: preview,
-                    isPdf: compressed.type === 'application/pdf'
-                });
-            }
-        } catch (error) {
-            console.error('Upload error:', error);
-        } finally {
-            setIsUploadingFront(false);
-        }
-    }, [uploadFile, proposalId]);
-
-    const onDropBack = useCallback(async (acceptedFiles) => {
-        const file = acceptedFiles[0];
-        if (!file) return;
-
-        if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
-            handleToast({ message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
-            return;
-        }
-
-        let compressed;
-        try {
-            compressed = await maybeCompressImage(file);
-        } catch (err) {
-            if (err?.imageTooLarge) {
-                handleToast({
-                    message: 'Imagem demasiado grande',
-                    type: 'error',
-                    description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
-                });
-            }
-            return;
-        }
-
-        setIsUploadingBack(true);
-        try {
-            await uploadFile(compressed, 'back');
-            if (!proposalId) {
-                const preview = compressed.type.startsWith('image/') ? URL.createObjectURL(compressed) : null;
-                setBackFile({
-                    name: compressed.name,
-                    size: compressed.size,
-                    preview: preview,
-                    isPdf: compressed.type === 'application/pdf'
-                });
-            }
-        } catch (error) {
-            console.error('Upload error:', error);
-        } finally {
-            setIsUploadingBack(false);
-        }
-    }, [uploadFile, proposalId]);
-
-    const onDropSingle = useCallback(async (acceptedFiles) => {
-        const file = acceptedFiles[0];
-        if (!file) return;
-
-        if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
-            handleToast({ message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
-            return;
-        }
-
-        let compressed;
-        try {
-            compressed = await maybeCompressImage(file);
-        } catch (err) {
-            if (err?.imageTooLarge) {
-                handleToast({
-                    message: 'Imagem demasiado grande',
-                    type: 'error',
-                    description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
-                });
-            }
-            return;
-        }
-
-        setIsUploadingSingle(true);
-        try {
-            await uploadFile(compressed, 'single');
-            if (!proposalId) {
-                const preview = compressed.type.startsWith('image/') ? URL.createObjectURL(compressed) : null;
-                setSingleFile({
-                    name: compressed.name,
-                    size: compressed.size,
-                    preview: preview,
-                    isPdf: compressed.type === 'application/pdf'
-                });
-            }
-        } catch (error) {
-            console.error('Upload error:', error);
-        } finally {
-            setIsUploadingSingle(false);
-        }
-    }, [uploadFile, proposalId]);
+    const onDropFront = dropHandlerFor('front', setIsUploadingFront, setFrontFile);
+    const onDropBack = dropHandlerFor('back', setIsUploadingBack, setBackFile);
+    const onDropSingle = dropHandlerFor('single', setIsUploadingSingle, setSingleFile);
 
     const { getRootProps: getRootPropsFront, getInputProps: getInputPropsFront, isDragActive: isDragActiveFront } = useDropzone({
         accept: {
@@ -383,7 +340,7 @@ export default function CCUploader({
                         },
                     });
                 } catch (error) {
-                    console.error('Error removing file:', error);
+                    console.error('Error removing file:', error?.message);
                     setIsRemovingFront(false);
                     handleToast({
                         message: 'Erro ao remover documento',
@@ -434,7 +391,7 @@ export default function CCUploader({
                         },
                     });
                 } catch (error) {
-                    console.error('Error removing file:', error);
+                    console.error('Error removing file:', error?.message);
                     setIsRemovingBack(false);
                     handleToast({
                         message: 'Erro ao remover documento',
@@ -482,7 +439,7 @@ export default function CCUploader({
                         },
                     });
                 } catch (error) {
-                    console.error('Error removing file:', error);
+                    console.error('Error removing file:', error?.message);
                     setIsRemovingSingle(false);
                     handleToast({
                         message: 'Erro ao remover documento',

@@ -22,7 +22,6 @@ class PostTrainingFollowupController extends Controller
         'TeamDirector',
         'JuniorDistrictDirector',
         'Coordinator',
-        'NationalCoordinator',
         'NorthCoordinator',
         'SouthCoordinator',
     ];

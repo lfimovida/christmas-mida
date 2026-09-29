@@ -43,7 +43,7 @@ export async function fetchWithCsrfRetry(url, options = {}, retryOptions = {}) {
 
     // Check for 419 CSRF token expired error
     if (response.status === 419) {
-        console.log('CSRF token expired, attempting to refresh...');
+        console.warn('CSRF token expired, attempting to refresh...');
 
         // Notify about retry if callback provided
         if (onRetry) {
@@ -59,7 +59,7 @@ export async function fetchWithCsrfRetry(url, options = {}, retryOptions = {}) {
             fetchOptions.headers = headers;
 
             // Retry the request with the new token
-            console.log('CSRF token refreshed, retrying request...');
+            console.warn('CSRF token refreshed, retrying request...');
             response = await fetch(url, fetchOptions);
 
             // If still 419 after refresh, something is wrong

@@ -6,6 +6,8 @@ use App\Models\Proposal;
 use App\Models\ProposalEmailLog;
 use App\Models\ProposalRgpdConsent;
 use App\Services\EmailNotificationService;
+use App\Services\WhatsAppService;
+use App\Support\FinancingType;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
@@ -80,6 +82,18 @@ class SendCreditProcessReminders extends Command
                 }
 
                 if (!filter_var($consent->client_email, FILTER_VALIDATE_EMAIL)) {
+                    // LF-1133: the 7-day clock keeps running against a client
+                    // nobody can reach — the process has to show it. One
+                    // pending row per address (attempts++), not one per day.
+                    if ($consent->proposal) {
+                        ProposalEmailLog::recordClientFailure(
+                            $consent->proposal,
+                            'rgpd_consent_reminder',
+                            $consent->client_email,
+                            $consent->client_name,
+                            \App\Models\ProposalEmailLog::invalidAddressReason($consent->client_email)
+                        );
+                    }
                     continue;
                 }
 
@@ -124,6 +138,26 @@ class SendCreditProcessReminders extends Command
                     ],
                     $proposal,
                     $consent->client_email
+                );
+
+                // Same nudge on WhatsApp (LF-152). Outside the $ok guard on
+                // purpose: the two channels are independent, and a holder whose
+                // email bounces is exactly the one for whom WhatsApp is worth
+                // having — the same reasoning dispatchForHolder already applies
+                // to the original request.
+                //
+                // No deadline in the message: a template has a FIXED number of
+                // variables and cannot drop one, but `expires` is false for a
+                // titular added mid-process, who has no deadline to be told about.
+                $financingLabel = FinancingType::labelOrGeneric($proposal->proposalDetails?->financing_type);
+                WhatsAppService::sendToHolder(
+                    $consent->accountHolder,
+                    $proposal,
+                    'rgpd_consent_reminder',
+                    [$consent->client_name, WhatsAppService::processLabel($financingLabel, $proposal), $signingUrl],
+                    "Olá {$consent->client_name}, falta assinar o seu consentimento RGPD no processo de "
+                        . WhatsAppService::processLabel($financingLabel, $proposal)
+                        . " no Grupo L&F. Assine aqui: {$signingUrl} Obrigado.",
                 );
 
                 if ($ok) {
@@ -178,7 +212,20 @@ class SendCreditProcessReminders extends Command
                 $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()
                     ?? $details?->accountHolders()->first();
 
-                if (!$firstHolder || !filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                if (!$firstHolder) {
+                    continue;
+                }
+                if (!filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                    // LF-1133: same as the RGPD loop — the 30-day clock (and
+                    // the day-31 cancellation) runs against a client nobody
+                    // can reach; the process has to show it.
+                    ProposalEmailLog::recordClientFailure(
+                        $proposal,
+                        'funding_documents_reminder',
+                        $firstHolder->email,
+                        $firstHolder->name,
+                        \App\Models\ProposalEmailLog::invalidAddressReason($firstHolder->email)
+                    );
                     continue;
                 }
 
@@ -201,6 +248,8 @@ class SendCreditProcessReminders extends Command
                     $proposal,
                     $firstHolder->email
                 );
+
+                self::sendDocumentsReminderWhatsApp($proposal, $firstHolder, $details);
 
                 if ($ok) {
                     $sent++;
@@ -257,6 +306,32 @@ class SendCreditProcessReminders extends Command
      * is_returned + rejection_lines carry the corrections the devolution email
      * already asked for, so every reminder in that window repeats them.
      */
+    /**
+     * The funding_documents_reminder WhatsApp message, shared by this command
+     * and the staff-triggered reminder on the proposal detail page — the same
+     * reason documentsReminderPayload() is shared: the two entry points must
+     * never end up telling the client different things.
+     *
+     * No deadline and no missing-document list in the message. A template has a
+     * FIXED number of variables and cannot drop one, and the deadline does not
+     * always apply (docsWindowExpires()); the list is what the link is for.
+     */
+    public static function sendDocumentsReminderWhatsApp(Proposal $proposal, $firstHolder, $details): void
+    {
+        $financingLabel = FinancingType::labelOrGeneric($details?->financing_type);
+        $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+
+        WhatsAppService::sendToHolder(
+            $firstHolder,
+            $proposal,
+            'funding_documents_reminder',
+            [$firstHolder?->name, WhatsAppService::processLabel($financingLabel, $proposal), $uploadUrl],
+            "Olá {$firstHolder?->name}, continuam em falta documentos no seu processo de "
+                . WhatsAppService::processLabel($financingLabel, $proposal)
+                . " no Grupo L&F. Pode enviá-los aqui: {$uploadUrl} Obrigado.",
+        );
+    }
+
     public static function documentsReminderPayload(
         Proposal $proposal,
         $firstHolder,
