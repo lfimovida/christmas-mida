@@ -464,13 +464,49 @@ class CreditSimulatorSettingsTest extends TestCase
             );
     }
 
+    /**
+     * LF-100420 — com a TAEG desligada (o estado de fábrica), o valor nem
+     * sequer viaja nas props: antes lia-se no código-fonte da página, embora o
+     * componente não o desenhasse. Ligada, volta a viajar — é a âncora que
+     * prova que a chave existe e que o que a retira é o interruptor.
+     */
+    public function test_a_disabled_taeg_is_not_sent_to_the_public_page(): void
+    {
+        $page = $this->publicResults()->viewData('page')['props'];
+
+        $this->assertFalse($page['display']['taegEnabled']);
+        $this->assertNotEmpty($page['scenarios']);
+        foreach ($page['scenarios'] as $scenario) {
+            // Âncora: o resto do cenário continua lá.
+            $this->assertNotEmpty($scenario['banks'][0]['prestacao']);
+            $this->assertArrayNotHasKey('taeg', $scenario);
+            $this->assertArrayNotHasKey('taeg_includes', $scenario);
+            $this->assertArrayNotHasKey('taeg_note', $scenario);
+        }
+        $this->assertStringNotContainsString('"taeg"', json_encode($page['scenarios']));
+
+        $this->actingAs($this->admin())
+            ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload(['taeg_enabled' => true]))
+            ->assertSessionHasNoErrors();
+
+        $enabled = $this->publicResults(['client_email' => 'outra@example.com'])->viewData('page')['props'];
+        $this->assertIsFloat($enabled['scenarios'][0]['taeg']);
+        $this->assertNotEmpty($enabled['scenarios'][0]['taeg_includes']);
+    }
+
     public function test_the_configured_charges_change_the_taeg_on_the_public_page(): void
     {
+        // LF-100420 — a TAEG só viaja nas props com o interruptor ligado.
+        $this->actingAs($this->admin())
+            ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload(['taeg_enabled' => true]))
+            ->assertSessionHasNoErrors();
+
         $withDefaults = $this->publicResults()->viewData('page')['props']['scenarios'][0]['taeg'];
         $this->assertIsFloat($withDefaults);
 
         $this->actingAs($this->admin())
             ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'taeg_enabled' => true,
                 'taeg_charges' => [
                     'seguro_vida' => false,
                     'custos_contratuais' => false,
