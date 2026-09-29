@@ -266,8 +266,22 @@ It goes after the note's text, inside the same 24 h window, and is logged like a
 
 **Who sees.** The rule of the process documents (`canViewProposalDocuments`), on the page and on the
 file route. «Guardar como documento» files a PDF/JPG/PNG (≤ 16 MB) into one of the process's
-categories as a staff upload, pending the credit manager's validation; the Cartão de Cidadão is
+categories as a staff upload — outside the validation cycle and implicitly validated, the same rule
+as a document the client e-mails to the credit manager (client decision of 19/08) — and the
+documents panel shows it as «Recebido por WhatsApp / guardado por …». The Cartão de Cidadão is
 excluded (it is stored per side).
+
+**Deploy checklist (production).** On production `schedule:run` does not fire (proc_open is
+disabled), so the retries only happen if the host has its own cron entry, like `banks:send-*` and
+`academy:auto-send-tests`:
+
+```
+* * * * * cd <app-path> && php artisan whatsapp:retry-media --limit=10 >> /dev/null 2>&1
+```
+
+Without it, a file whose first download fails (network, Meta 5xx/429, an expired token) stays
+«a guardar o ficheiro…» for good and is lost when Meta drops it (~30 days). Dev runs the scheduler
+container, so nothing is needed there.
 
 **RGPD.** The consent withdrawal deletes `whatsapp/{proposal_id}/` and clears `media_path`,
 `media_original_name`, `media_sha256` and `media_id` (the id plus our token would fetch the file from
