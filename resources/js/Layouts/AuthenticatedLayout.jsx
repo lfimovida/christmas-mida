@@ -94,6 +94,11 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                     <Dropdown.Link href={route("profile.edit")}>
                                         Perfil
                                     </Dropdown.Link>
+                                    {user?.is_interno && (
+                                        <Dropdown.Link href={route("payments.my-receipts")}>
+                                            Os meus recibos
+                                        </Dropdown.Link>
+                                    )}
                                     <Dropdown.Link
                                         href={route("logout")}
                                         method="post"
@@ -145,6 +150,11 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                 <Dropdown.Link href={route("profile.edit")}>
                                     Perfil
                                 </Dropdown.Link>
+                                {user?.is_interno && (
+                                    <Dropdown.Link href={route("payments.my-receipts")}>
+                                        Os meus recibos
+                                    </Dropdown.Link>
+                                )}
                                 <Dropdown.Link
                                     href={route("logout")}
                                     method="post"
