@@ -106,6 +106,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'simulação de seguro do relatório' => 'purgeClientReportInsurance',
         'FINEs (submetidas e analisadas)' => 'ProcessManagementController::purgeFines',
         'anexos dos emails dos processos' => 'AttachmentStore::purgeFilesFor',
+        'ficheiros da conversa WhatsApp (LF-100371)' => 'WhatsAppMediaService::purgeFilesFor((int) $proposal->id)',
     ];
 
     /**
@@ -274,6 +275,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'bank_fines.original_name'                   => 'expurgada (purgeFines)',
         'bank_fines.bank_name'                       => 'mantida: que banco apresentou a FINE',
         'bank_fines.scenario_type'                   => 'mantida: que cenário de taxa',
+        'bank_fines.offer_label'                     => 'expurgada (purgeFines): nome da oferta, texto livre da GC',
         'documents.name'                             => 'expurgada (purgeDocuments)',
         'documents.path'                             => 'expurgada (purgeDocuments)',
         'documents.url'                              => 'expurgada (purgeDocuments)',
@@ -357,7 +359,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'proposals.number'                           => 'mantida: o número do processo',
         'proposals.stage'                            => 'mantida: a etapa (fica em Recusado RGPD)',
         'proposals.docs_stage_before_invalidation'   => 'mantida: nome da etapa memorizada ao invalidar um documento validado (LF-1097), sem dados da pessoa',
-        'proposals.selected_bank_name'               => 'mantida: que banco foi escolhido',
+        'proposals.selected_bank_name'               => 'mantida: que banco foi escolhido (o nome de uma oferta a mais fica reduzido ao banco — purgeFines, LF-100380)',
         'proposals.bank_choice_scenario_fingerprint' => 'mantida: impressão do cenário mostrado, sem dados da pessoa',
         'proposals.banks_daily_reminder_time'        => 'mantida: a que horas corre o lembrete aos bancos',
         'real_estate_leads.name'                     => 'expurgada (anonymiseOriginatingLeads)',
@@ -412,6 +414,15 @@ class RgpdRetentionInventoryTest extends TestCase
         'process_email_attachments.status'           => 'mantida: fica «purged»',
         'process_email_attachments.refusal_reason'   => 'mantida: código fixo do motivo da recusa',
         'process_email_summaries.summary'            => 'linha apagada (purgeProcessEmails)',
+        // --- ficheiros da conversa WhatsApp (LF-100371) ---
+        'whatsapp_messages.media_path'               => 'expurgada (anonymiseWhatsAppMessages; o ficheiro sai com WhatsAppMediaService::purgeFilesFor)',
+        'whatsapp_messages.media_original_name'      => 'expurgada (anonymiseWhatsAppMessages): o nome que o cliente deu ao ficheiro',
+        'whatsapp_messages.media_sha256'             => 'expurgada (anonymiseWhatsAppMessages): a impressão digital de um documento pessoal',
+        'whatsapp_messages.media_id'                 => 'expurgada (anonymiseWhatsAppMessages): com ele e o token, a Meta devolvia o ficheiro durante 30 dias',
+        'whatsapp_messages.media_error'              => 'expurgada (anonymiseWhatsAppMessages); de qualquer modo só guarda códigos nossos',
+        'whatsapp_messages.media_type'               => 'mantida: imagem/documento/voz/vídeo — o facto, sem o ficheiro',
+        'whatsapp_messages.media_mime'               => 'mantida: o tipo do ficheiro (image/jpeg, application/pdf)',
+        'whatsapp_messages.media_status'             => 'mantida: passa a «purged» na retirada',
     ];
 
     private const ACADEMIA = 'Academia/pós-formação: formandos e colaboradores, não titulares de um processo (LF-100185 / LF-100129)';

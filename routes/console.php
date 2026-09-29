@@ -8,6 +8,11 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote')->hourly();
 
+// Every environment (dev, PR stagings and production) runs these entries from
+// the app's own Coolify scheduler container (`php artisan schedule:work`, same
+// image as the app, proc_open enabled — checked on production 29/09/2026). No
+// host cron is needed; adding one would run each task twice.
+
 Schedule::command('rgpd:check-expired')
     ->dailyAt('07:00')
     ->timezone('Europe/Lisbon')
@@ -84,10 +89,7 @@ Schedule::command('banks:send-daily-reminders')
 // frequência para apanhar as aulas cuja hora de fim já passou; marca-as como
 // concluídas e atribui os testes do módulo aos formandos. Idempotente (só
 // processa aulas ainda não concluídas e não re-atribui testes já atribuídos).
-// NOTE (prod): on prod, schedule:run does not fire (proc_open disabled) — this
-// entry must be mirrored as a direct artisan cron entry on the host, exactly
-// like banks:send-*. See the PR deploy-checklist. The 10-min overlap expiry
-// stops a hard-killed run from leaving a 24h lock that silently pauses sends.
+// The 10-min overlap expiry stops a hard-killed run from leaving a 24h lock that silently pauses sends.
 Schedule::command('academy:auto-send-tests')
     ->everyFiveMinutes()
     ->timezone('Europe/Lisbon')
@@ -112,17 +114,30 @@ Schedule::command('bancos:indice-numero-processo --quiet-when-ok')
 // dentro do produto. Sem esta limpeza cresceria para sempre, em silêncio. A
 // janela está em services.whatsapp.unmatched_retention_days (90 dias).
 // Ver PurgeWhatsAppUnmatchedMessages e a LF-1132 (vista de administração).
-// NOTE (prod): on prod, schedule:run does not fire (proc_open disabled) — this
-// entry must be mirrored as a direct artisan cron entry on the host, exactly
-// like banks:send-* and academy:auto-send-tests. See the PR deploy-checklist.
-// It matters more here than anywhere else: this is the only table in the app
-// holding the words of people who never consented to anything, and the sweep
-// is the only thing that ever removes them.
 Schedule::command('whatsapp:purge-unmatched')
     ->dailyAt('06:30')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
+
+// Ficheiros WhatsApp por descarregar (LF-100371). O webhook pede a descarga logo
+// a seguir a responder à Meta (e, se esse pedido morrer, é isto que a apanha no
+// minuto seguinte); uma falha de rede, um 5xx, um 429 ou um 401 deixam a
+// mensagem à espera, com a hora da próxima tentativa, e é isto que a cumpre. A
+// Meta guarda o ficheiro cerca de 30 dias, mas o URL de descarga dura minutos —
+// cada tentativa volta a pedi-lo. Sem worker de filas (dev e prod usam `sync`),
+// é este agendamento que dá as repetições.
+// Limite de 10 por minuto: cada tentativa pode demorar até ~135 s (15 s para
+// pedir o URL + 120 s de descarga), por isso corre em segundo plano — uma
+// execução lenta não atrasa os lembretes de minuto a minuto que partilham este
+// schedule:run. O bloqueio de sobreposição expira ao fim de 15 minutos (a
+// reserva de uma tentativa), não das 24 h por omissão: um contentor morto a
+// meio de uma execução não pode parar as repetições um dia inteiro.
+Schedule::command('whatsapp:retry-media --limit=10')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(15)
+    ->runInBackground();
 
 // Lembrete diário ao proprietário dos processos de imobiliário (LF-1166).
 // Corre a cada minuto para respeitar a hora escolhida em cada processo; o

@@ -3428,8 +3428,15 @@ class ProcessManagementController extends Controller
                     'name' => $u->name,
                     'role' => self::roleDisplayLabel($u),
                 ]]);
+            // Documents the credit team filed from the WhatsApp conversation
+            // (LF-100371): the provenance badge says they came from the client
+            // through WhatsApp, not only who filed them.
+            $whatsappDocIds = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
+                ->whereIn('media_document_id', $slotUploads->flatten()->pluck('id'))
+                ->pluck('media_document_id')
+                ->flip();
 
-            $buildChecklistRow = function ($req, $holderId) use ($slotUploads, $identityDocsByHolder, $proposal, $uploaderInfo) {
+            $buildChecklistRow = function ($req, $holderId) use ($slotUploads, $identityDocsByHolder, $proposal, $uploaderInfo, $whatsappDocIds) {
                 $key = $req->id . ':' . ($holderId ?? 'null');
                 $files = [];
 
@@ -3494,6 +3501,7 @@ class ProcessManagementController extends Controller
                         'outside_cycle' => $d->created_by !== null,
                         'uploaded_by'      => $uploaderInfo[$d->created_by]['name'] ?? null,
                         'uploaded_by_role' => $uploaderInfo[$d->created_by]['role'] ?? null,
+                        'via_whatsapp'     => $whatsappDocIds->has($d->id),
                     ];
                 }
 
@@ -4446,7 +4454,7 @@ class ProcessManagementController extends Controller
             // outbound sends (with delivery/read status reconciled from Meta's
             // status webhooks) AND inbound client replies, oldest→newest so the
             // panel reads as a chat thread. Capped at the latest 200 messages.
-            'whatsappLogs' => (function () use ($proposal, $isCoordinator) {
+            'whatsappLogs' => (function () use ($proposal, $isCoordinator, $canViewDocuments) {
                 $messages = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
                     ->orderByDesc('created_at')
                     ->orderByDesc('id')
@@ -4465,6 +4473,20 @@ class ProcessManagementController extends Controller
                     'id',
                     $messages->pluck('account_holder_id')->filter()->unique()
                 )->get()->keyBy('id');
+                // «Guardar como documento» cria um documento do processo: pede
+                // ver os documentos E poder carregá-los.
+                $canSaveWhatsAppMedia = $canViewDocuments
+                    && $this->canEditProposal($proposal, 'upload_document')
+                    && $proposal->stage !== 'Recusado RGPD';
+                // Uma cópia guardada que entretanto foi apagada (categoria
+                // errada, titular removido) deixa de contar como guardada.
+                // The live copy also says WHERE it went (category, and the
+                // holder on a two-holder process), so the bubble can name it.
+                $liveSavedDocs = Document::with('fundingRequiredDocument:id,title')
+                    ->whereIn('id', $messages->pluck('media_document_id')->filter()->unique())
+                    ->get(['id', 'funding_required_document_id', 'account_holder_id'])
+                    ->keyBy('id');
+                $savedDocHolderLabels = $liveSavedDocs->isNotEmpty() ? self::documentHolderLabels($proposal) : [];
                 return $messages->map(fn ($m) => [
                     'id'                => $m->id,
                     'direction'         => $m->direction,
@@ -4500,13 +4522,19 @@ class ProcessManagementController extends Controller
                         ? ($h->first_holder ? '1.º titular' : '2.º titular')
                         : null,
                     'holder_name'       => $isCoordinator ? null : $holders->get($m->account_holder_id)?->name,
+                    // O ficheiro da mensagem (LF-100371), com a mesma regra dos
+                    // documentos do processo: quem não os vê sabe que houve um
+                    // ficheiro, mas não o nome nem o caminho para o abrir.
+                    'media'             => $m->media_type
+                        ? $this->whatsappMediaPayload($m, $proposal, $canViewDocuments, $canSaveWhatsAppMedia, $liveSavedDocs->get($m->media_document_id), $savedDocHolderLabels)
+                        : null,
                 ])->values()->all();
             })(),
             // Reply-box state for the WhatsApp panel: whether free text may be
             // sent right now (Meta's 24h customer-service window anchored on the
             // client's last inbound message) and, when it may not, why — so the
             // UI can hint that only approved templates remain available.
-            'whatsappMeta' => (function () use ($proposal) {
+            'whatsappMeta' => (function () use ($proposal, $canViewDocuments) {
                 $state = \App\Services\WhatsAppService::replyStateFor($proposal);
 
                 // The OTHER live processes reachable on the same number.
@@ -4576,6 +4604,10 @@ class ProcessManagementController extends Controller
                     'reply_state'                 => $state['state'],
                     'window_expires_at_formatted' => $state['window_expires_at']?->format('d-m-Y H:i'),
                     'other_processes_same_phone'  => $others,
+                    // Anexar um PDF ou uma imagem à resposta (LF-100371): quem
+                    // vê os documentos do processo e pode escrever a nota. O
+                    // servidor volta a verificar tudo em addProcessNote.
+                    'can_attach'                  => $canViewDocuments && $this->canEditProposal($proposal, 'add_note'),
                 ];
             })(),
             // LF-1133: emails ao CLIENTE ainda por entregar — falhas que nenhum
@@ -4909,7 +4941,7 @@ class ProcessManagementController extends Controller
                 // auditoria, fora da lista de trabalho.
                 ->whereNull('purged_at')
                 ->orderBy('created_at')
-                ->get(['id', 'bank_contact_id', 'bank_name', 'scenario_type', 'original_name', 'path', 'created_at'])
+                ->get(['id', 'bank_contact_id', 'bank_name', 'scenario_type', 'offer_label', 'original_name', 'path', 'created_at'])
                 ->map(fn ($f) => [
                     'id' => $f->id,
                     'bank_contact_id' => $f->bank_contact_id,
@@ -4918,6 +4950,9 @@ class ProcessManagementController extends Controller
                     // dizer qual, senão duas FINEs do mesmo banco são iguais.
                     'scenario_type' => $f->scenario_type,
                     'scenario_label' => \App\Support\SimulationScenarioType::label($f->scenario_type),
+                    // LF-100380: a oferta, quando o banco tem mais do que uma
+                    // neste cenário — é também o cabeçalho da coluna no mapa.
+                    'offer_label' => $f->offer_label,
                     'original_name' => $f->original_name,
                     // Authenticated stream, not a public /storage URL (LF-100074).
                     'url' => route('process.fines.view', ['id' => $proposal->id, 'fineId' => $f->id]),
@@ -6284,6 +6319,10 @@ class ProcessManagementController extends Controller
             // reply window — both enforced below, not here, because a note must
             // still be SAVED when the channel cannot carry it.
             'delivery_channels.*' => 'in:email,site,whatsapp',
+            // LF-100371: um PDF ou uma imagem que segue ao cliente por WhatsApp,
+            // a seguir ao texto da nota. O limite do validador é o maior da Meta
+            // (documento, 100 MB); o de cada tipo é verificado abaixo.
+            'whatsapp_attachment' => 'nullable|file|max:102400',
         ]);
 
         // Normalise + whitelist the recipient tokens; drop anything unknown.
@@ -6293,6 +6332,24 @@ class ProcessManagementController extends Controller
 
         if (!$this->canEditProposal($proposal, 'add_note')) {
             abort(403, 'You do not have permission to add notes to this process');
+        }
+
+        // O anexo decide-se ANTES de a nota ser gravada: um ficheiro recusado
+        // não pode deixar para trás uma nota que diz ter ido com ele.
+        $whatsappAttachment = $request->file('whatsapp_attachment');
+        $whatsappAttachmentMime = null;
+        if ($whatsappAttachment !== null) {
+            // Os ficheiros da conversa seguem a regra dos documentos do
+            // processo — enviar um também (o Consultor e a rede externa não).
+            if (!$this->canViewProposalDocuments($proposal)) {
+                abort(403, 'Não tem permissão para enviar ficheiros neste processo.');
+            }
+            if (!in_array('whatsapp', $validated['delivery_channels'] ?? [], true) || !in_array('cliente', $targets, true)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'whatsapp_attachment' => 'O anexo só segue por WhatsApp: atribui a nota ao Cliente e escolhe a via WhatsApp.',
+                ]);
+            }
+            $whatsappAttachmentMime = $this->checkWhatsAppAttachment($whatsappAttachment);
         }
 
         $processNote = \App\Models\ProcessNote::create([
@@ -6577,6 +6634,7 @@ class ProcessManagementController extends Controller
         $whatsappRequested = in_array('whatsapp', $channels, true)
             && in_array('cliente', $targets, true);
         $whatsappProblem = null;
+        $whatsappAttachmentProblem = null;
         $whatsappWentOut = false;
 
         if ($whatsappRequested) {
@@ -6637,6 +6695,42 @@ class ProcessManagementController extends Controller
                                 $whatsappProblem = 'a Meta recusou a mensagem (ver o registo na conversa do processo)';
                             } else {
                                 $whatsappWentOut = true;
+                            }
+                        }
+
+                        // O anexo (LF-100371) segue depois do texto, e só se o
+                        // texto seguiu: um ficheiro sem a mensagem que o explica
+                        // chegava ao cliente sem contexto. Mesmo guarda de
+                        // duplicados do texto, pelo conteúdo do ficheiro.
+                        if ($whatsappAttachment !== null && $whatsappWentOut) {
+                            $attachmentSha = hash_file('sha256', $whatsappAttachment->getRealPath());
+                            $attachmentDuplicate = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
+                                ->where('direction', 'outbound')
+                                ->where('type_key', \App\Services\WhatsAppService::MANUAL_REPLY_TYPE)
+                                ->where('media_sha256', $attachmentSha)
+                                ->where('created_at', '>=', now()->subSeconds(self::WHATSAPP_REPLY_DEDUPE_SECONDS))
+                                ->exists();
+
+                            if (!$attachmentDuplicate) {
+                                $sentFile = \App\Services\WhatsAppService::sendMedia(
+                                    (bool) $waHolder?->whatsapp_opt_in,
+                                    $replyPhone,
+                                    $whatsappAttachment,
+                                    $whatsappAttachmentMime,
+                                    $proposal,
+                                    $waHolder?->id,
+                                    Auth::id(),
+                                );
+
+                                // The text DID go: this is the attachment's own
+                                // problem, worded apart (validação do #434) —
+                                // «não seguiu por WhatsApp» followed by «o texto
+                                // seguiu» contradicted itself.
+                                if (!$sentFile) {
+                                    $whatsappAttachmentProblem = 'o canal recusou o envio do ficheiro';
+                                } elseif ($sentFile->status === 'failed') {
+                                    $whatsappAttachmentProblem = 'a Meta recusou o ficheiro (ver o registo na conversa do processo)';
+                                }
                             }
                         }
                     }
@@ -6711,6 +6805,9 @@ class ProcessManagementController extends Controller
         // que falhou foi o WhatsApp mandaria a equipa corrigir o endereço errado.
         if ($whatsappProblem !== null) {
             $warningParts[] = 'A nota foi guardada, mas não seguiu por WhatsApp: ' . $whatsappProblem . '.';
+        }
+        if ($whatsappAttachmentProblem !== null) {
+            $warningParts[] = 'A nota foi guardada e o texto seguiu por WhatsApp, mas o anexo não: ' . $whatsappAttachmentProblem . '.';
         }
 
         $emailWarning = $warningParts ? implode(' ', $warningParts) : null;
@@ -8132,6 +8229,280 @@ class ProcessManagementController extends Controller
      * expurgo apaga os rascunhos, mas um modal deixado aberto voltava a gravar
      * o texto da GC sobre o cliente por cima de um processo já erradicado.
      */
+
+    // ------------------------------------------------------------------
+    // Ficheiros da conversa WhatsApp (LF-100371)
+    // ------------------------------------------------------------------
+
+    /**
+     * Valida o anexo que a gestora quer mandar ao cliente e devolve o tipo
+     * verificado.
+     *
+     * Três verificações, nenhuma confiada ao browser: o tipo detetado pelo
+     * servidor a partir dos bytes (não o Content-Type do pedido) tem de ser PDF,
+     * JPEG ou PNG; a extensão do nome tem de lhe corresponder; e o conteúdo tem
+     * de começar pela assinatura desse tipo e não ser um executável
+     * (WhatsAppMediaService::inspectFile). O tamanho é o limite da Meta para o
+     * tipo: 5 MB numa imagem, 100 MB num documento.
+     */
+    private function checkWhatsAppAttachment(\Illuminate\Http\UploadedFile $file): string
+    {
+        $fail = fn (string $why) => throw \Illuminate\Validation\ValidationException::withMessages([
+            'whatsapp_attachment' => $why,
+        ]);
+
+        // Pelos bytes, explicitamente (finfo), e não pelo que o pedido ou o
+        // nome dizem.
+        $detected = (new \finfo(FILEINFO_MIME_TYPE))->file($file->getRealPath());
+        $mime = \App\Services\WhatsAppMediaService::normaliseMime($detected === false ? null : $detected);
+        $spec = \App\Services\WhatsAppMediaService::SEND_MIMES[$mime] ?? null;
+        if ($spec === null) {
+            $fail('Só se pode anexar um PDF ou uma imagem (JPG ou PNG).');
+        }
+
+        $ext = strtolower($file->getClientOriginalExtension());
+        $allowedExt = $mime === 'application/pdf' ? ['pdf'] : ($mime === 'image/png' ? ['png'] : ['jpg', 'jpeg']);
+        if (!in_array($ext, $allowedExt, true)) {
+            $fail('A extensão do ficheiro não corresponde ao seu conteúdo.');
+        }
+
+        if ((int) $file->getSize() > $spec['max']) {
+            $fail($spec['type'] === 'image'
+                ? 'A imagem excede 5 MB, o máximo que o WhatsApp aceita.'
+                : 'O PDF excede 100 MB, o máximo que o WhatsApp aceita.');
+        }
+
+        $refusal = \App\Services\WhatsAppMediaService::inspectFile($file->getRealPath(), $mime);
+        if ($refusal !== null) {
+            $fail('O ficheiro foi recusado: ' . (\App\Services\WhatsAppMediaService::REFUSAL_REASONS[$refusal] ?? 'não é aceite') . '.');
+        }
+
+        return $mime;
+    }
+
+    /**
+     * O que a conversa recebe sobre o ficheiro de uma mensagem.
+     *
+     * Quem não vê os documentos do processo (canViewProposalDocuments: o
+     * Consultor, a rede externa) fica a saber que houve um ficheiro e de que
+     * tipo — a conversa continua a ler-se —, mas não o nome, o tamanho nem o
+     * endereço para o abrir. O endereço sozinho não bastaria (a rota recusa-o),
+     * mas o nome do ficheiro já é informação do cliente.
+     */
+    private function whatsappMediaPayload(\App\Models\WhatsAppMessage $m, Proposal $proposal, bool $canView, bool $canSave, ?Document $savedCopy = null, array $holderLabels = []): array
+    {
+        $savedCopyExists = $savedCopy !== null;
+        $status = $m->media_status;
+        $base = [
+            'kind'   => $m->media_type,
+            'status' => $status,
+        ];
+
+        if (! $canView) {
+            return $base + ['hidden' => true];
+        }
+
+        $stored = $status === \App\Services\WhatsAppMediaService::STATUS_STORED;
+        $url = $stored
+            ? route('process.whatsapp.media', ['proposalId' => $proposal->id, 'messageId' => $m->id])
+            : null;
+
+        return $base + [
+            'hidden'            => false,
+            'name'              => $stored ? \App\Services\WhatsAppMediaService::displayName($m) : null,
+            'mime'              => $stored ? $m->media_mime : null,
+            'size_label'        => $stored ? \App\Services\WhatsAppMediaService::sizeLabel((int) $m->media_size) : null,
+            'url'               => $url,
+            'download_url'      => $url ? $url . '?download=1' : null,
+            'saved_document_id' => $savedCopyExists ? $m->media_document_id : null,
+            // "Declaração de IRS + Nota de Liquidação", plus " · 2º Titular" on a
+            // two-holder process — where the manager finds the saved copy.
+            'saved_document_label' => $savedCopyExists
+                ? (implode(' · ', array_filter([
+                    $savedCopy->fundingRequiredDocument?->title,
+                    $holderLabels[$savedCopy->account_holder_id] ?? null,
+                ])) ?: null)
+                : null,
+            'can_save'          => $canSave
+                && $m->direction === 'inbound'
+                && ! $savedCopyExists
+                && \App\Services\WhatsAppMediaService::savableAsDocument($m),
+        ];
+    }
+
+    /**
+     * Abre (ou descarrega, com ?download=1) o ficheiro de uma mensagem WhatsApp.
+     *
+     * A mesma regra dos documentos do processo — canViewProposalDocuments —,
+     * verificada aqui e não só no ecrã: esconder o link nunca substitui recusar
+     * a rota. A mensagem tem de ser DESTE processo (um id de outro processo é um
+     * 404, não um ficheiro alheio), e o caminho tem de estar dentro da pasta do
+     * processo (WhatsAppMediaService::safePathFor).
+     *
+     * Servido com o tipo que nós verificámos à entrada, nunca com o que o
+     * cliente declarou, com nosniff e CSP sandbox: um ficheiro do cliente nunca
+     * corre como página da nossa origem. Só imagem, PDF, áudio e vídeo abrem no
+     * browser; o resto é sempre descarregado.
+     */
+    public function whatsappMedia(Request $request, $proposalId, $messageId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        if (! $this->canViewProposalDocuments($proposal)) {
+            abort(403, 'Não tem permissão para ver os ficheiros deste processo.');
+        }
+
+        $message = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->findOrFail($messageId);
+        $path = \App\Services\WhatsAppMediaService::safePathFor($message);
+        $disk = Storage::disk(DocumentStorageService::DISK);
+        if ($message->media_status !== \App\Services\WhatsAppMediaService::STATUS_STORED || $path === null || ! $disk->exists($path)) {
+            abort(404, 'Ficheiro não encontrado.');
+        }
+
+        $mime = in_array($message->media_mime, \App\Services\WhatsAppMediaService::INLINE_MIMES, true)
+            ? $message->media_mime
+            : null;
+        $name = \App\Services\WhatsAppMediaService::displayName($message);
+        $disposition = ($mime !== null && ! $request->boolean('download')) ? 'inline' : 'attachment';
+
+        // `sandbox` breaks the browser's own media document: a voice note or a
+        // video opened in a tab showed a disabled player at «0:00» (validação
+        // do #434). Audio and video are checked by their signature on the way
+        // in and served with that verified type and nosniff, so they get a
+        // policy that lets only the media itself load; everything else keeps
+        // the sandbox, so a client file never runs as a page of our origin.
+        $isPlayable = $mime !== null && (str_starts_with($mime, 'audio/') || str_starts_with($mime, 'video/'));
+        $policy = $isPlayable ? "default-src 'none'; media-src 'self'" : 'sandbox';
+
+        return response()->file($disk->path($path), [
+            'Content-Type'            => $mime ?? 'application/octet-stream',
+            'Content-Disposition'     => \Symfony\Component\HttpFoundation\HeaderUtils::makeDisposition(
+                $disposition,
+                $name,
+                Str::ascii($name) !== '' ? str_replace(['/', '\\', '%'], '_', Str::ascii($name))
+                    : 'ficheiro.' . \App\Services\WhatsAppMediaService::extensionFor((string) $message->media_mime)
+            ),
+            'X-Content-Type-Options'  => 'nosniff',
+            'Content-Security-Policy' => $policy,
+            'Cache-Control'           => 'private, no-cache, no-store, must-revalidate',
+        ]);
+    }
+
+    /**
+     * «Guardar como documento»: o ficheiro que o cliente mandou por WhatsApp
+     * passa a documento do processo, na categoria escolhida.
+     *
+     * É o mesmo caminho do upload da equipa para uma categoria (uploadDocument
+     * com funding_required_document_id): FundingDocumentRequestService guarda-o
+     * cifrado no disco privado, e submitted_at + created_by publicam-no no
+     * painel dos documentos como upload da equipa — fora do ciclo de validação,
+     * implicitamente validado, como um documento que o cliente mandou à GC por
+     * email (decisão do cliente de 19/08; validação do #434). O painel diz que
+     * veio pela conversa WhatsApp (via_whatsapp). O ficheiro
+     * da conversa fica onde está; o documento é uma cópia, com o seu próprio
+     * ciclo (validar, rejeitar, apagar) e o seu próprio expurgo (purgeDocuments).
+     *
+     * O Cartão de Cidadão fica de fora: é guardado por lados (frente/verso) e
+     * substitui o anterior, um caminho próprio (CCDocumentController) que um
+     * ficheiro sem lado não pode seguir.
+     */
+    public function saveWhatsAppMediaAsDocument(Request $request, $proposalId, $messageId)
+    {
+        $this->checkAccess();
+
+        $validated = $request->validate([
+            'funding_required_document_id' => 'required|integer',
+            'holder_id'                    => 'nullable|integer',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        if (! $this->canViewProposalDocuments($proposal) || ! $this->canEditProposal($proposal, 'upload_document')) {
+            abort(403, 'Não tem permissão para guardar documentos neste processo.');
+        }
+
+        $message = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
+            ->where('direction', 'inbound')
+            ->findOrFail($messageId);
+
+        // A categoria tem de ser uma das deste processo (a mesma lista que o
+        // detalhe mostra, com o mesmo recurso ao Crédito Pessoal).
+        $proposal->loadProposalDetails();
+        $financingType = $proposal->proposalDetails?->financing_type ?? '';
+        $requiredDocs = FundingRequiredDocument::forType($financingType)->get();
+        if ($requiredDocs->isEmpty()) {
+            $requiredDocs = FundingRequiredDocument::forType('Crédito Pessoal')->get();
+        }
+        $requiredDoc = $requiredDocs->firstWhere('id', (int) $validated['funding_required_document_id']);
+        if (! $requiredDoc) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'funding_required_document_id' => 'Essa categoria não pertence a este processo.',
+            ]);
+        }
+        if ($requiredDoc->title === 'Cartão de Cidadão') {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'funding_required_document_id' => 'O Cartão de Cidadão guarda-se por lados: descarrega o ficheiro e carrega-o em «Outros Documentos», indicando a frente ou o verso.',
+            ]);
+        }
+
+        $holderId = null;
+        if ($requiredDoc->is_per_holder) {
+            $holderId = (int) ($validated['holder_id'] ?? 0);
+            $belongs = $proposal->proposalDetails?->accountHolders?->contains('id', $holderId) ?? false;
+            if (! $belongs) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'holder_id' => 'Escolhe o titular a quem pertence este documento.',
+                ]);
+            }
+        }
+
+        $document = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $message, $requiredDoc, $holderId) {
+            $fresh = \App\Models\WhatsAppMessage::whereKey($message->id)->lockForUpdate()->first();
+            // Guardado quer dizer que a cópia ainda existe: se a apagaram
+            // (categoria errada), o ficheiro pode voltar a ser guardado.
+            if (! $fresh || ($fresh->media_document_id && Document::whereKey($fresh->media_document_id)->exists())) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'file' => 'Este ficheiro já foi guardado como documento do processo.',
+                ]);
+            }
+            if (! \App\Services\WhatsAppMediaService::savableAsDocument($fresh)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'file' => 'Só um PDF ou uma imagem (JPG/PNG) até 16 MB pode seguir para os documentos do processo.',
+                ]);
+            }
+            $path = \App\Services\WhatsAppMediaService::safePathFor($fresh);
+            $disk = Storage::disk(DocumentStorageService::DISK);
+            if ($path === null || ! $disk->exists($path)) {
+                abort(404, 'Ficheiro não encontrado.');
+            }
+
+            // O ficheiro da conversa vestido de upload, para seguir exatamente
+            // o caminho de um upload da equipa. O nome leva a extensão do tipo
+            // que verificámos, não a que o cliente escreveu.
+            $ext = \App\Services\WhatsAppMediaService::extensionFor((string) $fresh->media_mime);
+            $base = pathinfo(\App\Services\WhatsAppMediaService::displayName($fresh), PATHINFO_FILENAME) ?: 'whatsapp';
+            $asUpload = new \Illuminate\Http\UploadedFile($disk->path($path), $base . '.' . $ext, $fresh->media_mime, null, true);
+
+            $document = FundingDocumentRequestService::storeUploadedDocument($asUpload, $proposal, $requiredDoc, $holderId);
+            $document->update(['submitted_at' => now(), 'created_by' => Auth::id()]);
+            $fresh->update(['media_document_id' => $document->id]);
+
+            return $document;
+        });
+
+        Log::info('WhatsApp media guardado como documento do processo', [
+            'proposal_id' => $proposal->id,
+            'message_id'  => $message->id,
+            'document_id' => $document->id,
+        ]);
+
+        if ($request->header('X-Inertia')) {
+            return redirect()->back()->with('success', 'Ficheiro guardado nos documentos do processo.');
+        }
+
+        return response()->json(['success' => true, 'document_id' => $document->id]);
+    }
+
     /**
      * A recusa por retirada de consentimento, e o cabeçalho que a marca como
      * NOSSA — é o que autoriza o handler de erros a mostrá-la ao utilizador.
@@ -8420,10 +8791,19 @@ class ProcessManagementController extends Controller
             // só cenário (LF-100181); NULL = cenário não identificado.
             'scenario_type' => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Support\SimulationScenarioType::keys())],
             'file' => ['required', 'file', 'mimes:pdf', 'max:20480'],
+            // LF-100380 — the same choice as the analysed submission when this
+            // bank already has a FINE in this scenario.
+            'fine_action'     => ['nullable', 'string', \Illuminate\Validation\Rule::in(['replace', 'new_offer', 'main'])],
+            'replace_fine_id' => ['nullable', 'integer', 'required_if:fine_action,replace'],
+            'offer_label'     => ['nullable', 'string', 'max:' . \App\Models\BankFine::OFFER_LABEL_MAX, 'required_if:fine_action,new_offer'],
         ], [
             'file.mimes' => 'A FINE tem de ser um ficheiro PDF.',
             'file.max' => 'A FINE não pode exceder 20MB.',
             'scenario_type.in' => 'Cenário inválido.',
+            'fine_action.in' => 'Escolha substituir a FINE existente ou criar um novo cenário de comparação.',
+            'replace_fine_id.required_if' => 'Escolha a FINE a substituir.',
+            'offer_label.required_if' => 'Dê um nome ao novo cenário de comparação.',
+            'offer_label.max' => 'O nome do novo cenário de comparação pode ter até ' . \App\Models\BankFine::OFFER_LABEL_MAX . ' caracteres.',
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
@@ -8444,23 +8824,64 @@ class ProcessManagementController extends Controller
         // and rates. On the public disk it was reachable by anyone who knew (or
         // guessed) /storage/fines/{proposal_id}/{hash}.pdf — no auth at all.
         // Reads go through the authenticated stream routes instead.
-        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($file, $proposal, $bank, $data) {
+        $bankName = $bank?->bank_name ?: ($data['bank_name'] ?? null);
+        $scenarioType = $data['scenario_type'] ?? null;
+        $labelBank = trim((string) ($data['bank_name'] ?? '')) !== '' && \App\Support\BankNameMatcher::matches($data['bank_name'], (string) $bankName)
+            ? $data['bank_name'] : (string) $bankName;
+
+        $result = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($file, $proposal, $bank, $bankName, $scenarioType, $labelBank, $data) {
+            // LF-100380: the manual path used to add a second main FINE to a taken
+            // slot, and «most recent wins» hid the first one from the map and the
+            // client. Same choice and same rules as the analysed submission; a
+            // FINE without a bank has no slot to share.
+            $offerLabel = null;
+            $replacedIds = [];
+            if ($bankName !== null && $bankName !== '') {
+                $choice = self::fineSlotChoice(
+                    $this->lockedFineSlot($proposal, $bank, $bankName, $scenarioType),
+                    $data['fine_action'] ?? null,
+                    $data['replace_fine_id'] ?? null,
+                    $data['offer_label'] ?? null,
+                    $labelBank,
+                );
+                if (isset($choice['refusal'])) {
+                    return $choice['refusal'];
+                }
+                $offerLabel = $choice['offer_label'];
+                $replacedIds = $this->discardReplacedFines($choice['replace']);
+            }
+
             $path = $file->store(self::finesDirectory($proposal), self::FINE_DISK);
 
-            \App\Models\BankFine::create([
+            $bankFine = \App\Models\BankFine::create([
                 'proposal_id' => $proposal->id,
                 'bank_contact_id' => $bank?->id,
-                'bank_name' => $bank?->bank_name ?: ($data['bank_name'] ?? null),
-                // O caminho manual nunca de-duplicou (e continua a não de-duplicar);
-                // guardar o cenário é o que torna as duas FINEs do mesmo banco
+                'bank_name' => $bankName,
+                // Guardar o cenário é o que torna as FINEs do mesmo banco
                 // distinguíveis no mapa e na página do cliente (LF-100181).
-                'scenario_type' => $data['scenario_type'] ?? null,
+                'scenario_type' => $scenarioType,
+                'offer_label' => $offerLabel,
                 'path' => $path,
                 'original_name' => $file->getClientOriginalName(),
                 'size' => $file->getSize(),
                 'uploaded_by' => Auth::id(),
             ]);
+
+            // LF-100233 — the map columns that pointed at a replaced FINE now
+            // point at this one, as in the analysed submission.
+            if ($replacedIds) {
+                \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
+                    ->whereIn('source_bank_fine_id', $replacedIds)
+                    ->update(['source_bank_fine_id' => $bankFine->id]);
+            }
+
+            return null;
         });
+
+        // A refusal decided under the lock: nothing was written.
+        if (is_array($result)) {
+            return redirect()->back()->withErrors(['fine_action' => $result['message']]);
+        }
 
         return redirect()->back()->with('success', 'FINE submetida.');
     }
@@ -8516,6 +8937,13 @@ class ProcessManagementController extends Controller
         }
 
         if ($bank) {
+            // LF-100380: o nome de uma oferta a mais («CGD – Aquisição + obras»)
+            // é do banco antigo. Passar a FINE para outro banco com ele fazia a
+            // coluna da CGD mostrar a FINE do BPI; sai, e a FINE fica a oferta
+            // principal do banco novo.
+            if ($fine->offer_label !== null && ! \App\Support\BankNameMatcher::matches($fine->bank_name, $bank->bank_name)) {
+                $fine->offer_label = null;
+            }
             $fine->bank_contact_id = $bank->id;
             $fine->bank_name = $bank->bank_name;
         }
@@ -8523,7 +8951,32 @@ class ProcessManagementController extends Controller
         if ($bank || $scenarioChanged) {
             // A guarda acima é pré-bloqueio como as outras: relê a etapa debaixo
             // do bloqueio da linha do processo antes de gravar.
-            $this->writeUnlessRgpdWithdrawn($proposal, fn () => $fine->save());
+            // LF-100380: in its new slot, an offer's name may not repeat another
+            // live FINE of the same bank there (two identical map columns, one of
+            // them hidden from the client). Same slot rule as the submission —
+            // free-text bank names included — and read under the same lock, so
+            // two concurrent moves cannot both pass.
+            $clash = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $fine) {
+                if ($fine->offer_label !== null) {
+                    $slot = $this->lockedFineSlot(
+                        $proposal,
+                        $fine->bank_contact_id ? \App\Models\BankContact::find($fine->bank_contact_id) : null,
+                        $fine->bank_name,
+                        $fine->scenario_type,
+                        $fine->id,
+                    );
+                    $label = \App\Support\BankNameMatcher::normalize($fine->offer_label);
+                    if ($slot->contains(fn ($f) => \App\Support\BankNameMatcher::normalize($f->offer_label ?? $f->bank_name) === $label)) {
+                        return true;
+                    }
+                }
+                $fine->save();
+
+                return false;
+            });
+            if ($clash) {
+                return redirect()->back()->withErrors(['scenario_type' => 'Já existe uma FINE «' . $fine->offer_label . '» neste cenário. Remova uma delas ou escolha outro cenário.']);
+            }
         }
 
         $scenarioLabel = \App\Support\SimulationScenarioType::label($fine->scenario_type) ?? 'sem cenário';
@@ -8709,6 +9162,26 @@ class ProcessManagementController extends Controller
         return preg_match('/[A-Za-z0-9]/', $base)
             ? $base . '.pdf'
             : 'Simulacao Seguro de Vida.pdf';
+    }
+
+    /**
+     * LF-100380 — the name a FINE is attached under in the client report. Two
+     * offers of the same bank often come as files with the same name, so an
+     * offer is attached under its own name («FINE - CGD - Aquisicao + obras.pdf»).
+     * ASCII, without path or reserved characters, like the other attachments.
+     * A FINE without an offer name keeps its original file name, as before.
+     */
+    private static function fineAttachmentName(\App\Models\BankFine $fine): string
+    {
+        if ($fine->offer_label !== null && trim($fine->offer_label) !== '') {
+            $label = \Illuminate\Support\Str::ascii($fine->offer_label);
+            $label = trim(preg_replace('/\s+/', ' ', preg_replace('/[\\\\\/:*?"<>|\x00-\x1F]+/', ' ', $label)));
+            if (preg_match('/[A-Za-z0-9]/', $label)) {
+                return 'FINE - ' . $label . '.pdf';
+            }
+        }
+
+        return $fine->original_name ?: ('FINE-' . $fine->id . '.pdf');
     }
 
     /**
@@ -9116,7 +9589,7 @@ class ProcessManagementController extends Controller
                 if ($fine->path && Storage::disk($disk)->exists($fine->path)) {
                     $attachments[] = [
                         'path' => Storage::disk($disk)->path($fine->path),
-                        'name' => $fine->original_name ?: ('FINE-' . $fine->id . '.pdf'),
+                        'name' => self::fineAttachmentName($fine),
                         'mime' => 'application/pdf',
                     ];
                     break;
@@ -10111,6 +10584,10 @@ class ProcessManagementController extends Controller
                 // seletor de cenário do diálogo (LF-100181). NULL = não
                 // identificado, e aí a GC escolhe.
                 'detected_scenario_type' => self::detectedScenarioType($extraction->fresh()),
+                // LF-100380 — a finalidade que a FINE indica («Aquisição e
+                // obras»): pré-preenche o nome do novo cenário de comparação
+                // quando o banco já tem FINE neste cenário.
+                'fine_purpose' => self::finePurpose($result['extracted'] ?? []),
                 'confidence' => $result['confidence'],
                 'extracted' => $result['extracted'],
                 'low_confidence_threshold' => (float) config('services.fine.low_confidence_threshold', 0.7),
@@ -10363,6 +10840,12 @@ class ProcessManagementController extends Controller
      * The de-dup key includes the SCENARIO (LF-100181). A bank offering three
      * rate scenarios sends three FINEs, one per scenario; keyed on the bank alone
      * the second submission deleted the first one's row and its file.
+     *
+     * LF-100380: bank + scenario is no longer enough to delete anything. The same
+     * bank can send two offers with the same rate type (CGD «aquisição» and
+     * «aquisição + obras»); when the slot is taken the GC chooses in the dialog
+     * — replace one specific FINE, or add a new named offer — and a request
+     * without that choice gets a 409 listing the FINEs already there.
      */
     public function submitAnalysedFine(Request $request, $id)
     {
@@ -10385,8 +10868,20 @@ class ProcessManagementController extends Controller
             // Um dos cinco cenários de taxa (LF-343), ou ausente/NULL quando a
             // extração não identificou nenhum. A GC confirma-o no diálogo.
             'scenario_type'   => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Support\SimulationScenarioType::keys())],
+            // LF-100380 — o que fazer quando este banco JÁ tem FINE neste
+            // cenário: substituir UMA delas (replace_fine_id) ou juntar uma
+            // oferta nova com o seu nome (offer_label). Ausente = não há
+            // conflito; havendo, a resposta é 409 e nada é apagado.
+            // «main» = a oferta principal do banco, quando o lugar só tem ofertas a mais.
+            'fine_action'     => ['nullable', 'string', \Illuminate\Validation\Rule::in(['replace', 'new_offer', 'main'])],
+            'replace_fine_id' => ['nullable', 'integer', 'required_if:fine_action,replace'],
+            'offer_label'     => ['nullable', 'string', 'max:' . \App\Models\BankFine::OFFER_LABEL_MAX, 'required_if:fine_action,new_offer'],
         ], [
             'scenario_type.in' => 'Cenário inválido.',
+            'fine_action.in' => 'Escolha substituir a FINE existente ou criar um novo cenário de comparação.',
+            'replace_fine_id.required_if' => 'Escolha a FINE a substituir.',
+            'offer_label.required_if' => 'Dê um nome ao novo cenário de comparação.',
+            'offer_label.max' => 'O nome do novo cenário de comparação pode ter até ' . \App\Models\BankFine::OFFER_LABEL_MAX . ' caracteres.',
         ]);
 
         // Scope the extraction to THIS proposal, and require a completed analysis:
@@ -10410,6 +10905,15 @@ class ProcessManagementController extends Controller
         $bank = !empty($validated['bank_contact_id'])
             ? \App\Models\BankContact::find($validated['bank_contact_id'])
             : null;
+        // LF-100380 (revisão r10 F1): como no uploadFine, uma coluna sem
+        // contacto exato («CGD – AQUISIÇÃO», «CGD HABITAÇÃO») é do banco que o
+        // nome designa. Sem isto, a FINE caía noutro «lugar» que as FINEs já
+        // submetidas do mesmo banco e a escolha substituir/novo cenário nunca
+        // era pedida.
+        if (! $bank && ! empty($validated['bank_name']) && ! \App\Support\BankNameMatcher::isCurrentLoan($validated['bank_name'])) {
+            $bank = \App\Models\BankContact::orderBy('id')->get(['id', 'bank_name'])
+                ->first(fn ($bc) => \App\Support\BankNameMatcher::matches($bc->bank_name, $validated['bank_name']));
+        }
         $bankName = $bank?->bank_name ?? ($validated['bank_name'] ?? $extraction->bank_name);
 
         // The scenario the GC confirmed in the dialog; when the request carries
@@ -10429,42 +10933,61 @@ class ProcessManagementController extends Controller
             return response()->json(['success' => true, 'bank_fine' => $this->finePayload($proposal, $already)]);
         }
 
-        // De-dup by bank AND scenario (HIGH-2, narrowed by LF-100181): one
-        // submitted FINE per bank per scenario. Re-submitting the same offer still
-        // replaces it — and dropping its file (private + any legacy public copy)
-        // leaves no orphan and no stale client link — but the SAME bank's other
-        // scenarios are a different offer and are left alone.
+        // LF-100380 — coincidir banco + cenário já não chega para apagar uma
+        // FINE: «aquisição» e «aquisição + obras» da CGD são duas ofertas com o
+        // mesmo tipo de taxa, e a segunda apagava a primeira. Quem decide é a
+        // GC, no diálogo: substituir UMA FINE concreta, ou criar uma oferta a
+        // mais com o seu nome. Sem essa escolha, 409 e nada muda.
+        //
+        // A decisão lê o lugar DEBAIXO do bloqueio do processo
+        // (writeUnlessRgpdWithdrawn), como o de-dup antigo: dois envios ao
+        // mesmo tempo não podem ver ambos o lugar vazio, nem substituir ambos
+        // a mesma FINE.
+        $action = $validated['fine_action'] ?? null;
+        // O nome da oferta parte do cabeçalho da coluna que a GC escolheu
+        // («CGD»), o mesmo que o diálogo mostra — não do nome registado do
+        // contacto («Caixa Geral de Depósitos»).
+        // Só quando esse cabeçalho é mesmo do banco resolvido (revisão r4 F6).
+        $labelBank = trim((string) ($validated['bank_name'] ?? '')) !== ''
+            && \App\Support\BankNameMatcher::matches($validated['bank_name'], $bankName)
+            ? $validated['bank_name'] : $bankName;
+        $existingPayload = fn ($slot) => $slot->map(fn ($f) => [
+            'id' => $f->id,
+            'offer_label' => $f->offer_label,
+            'original_name' => $f->original_name,
+        ])->values();
+
+        // Substituir continua a ser o comportamento de antes, mas só para a
+        // FINE escolhida: a linha e o ficheiro (privado + qualquer cópia pública
+        // antiga) saem, sem órfãos nem links velhos para o cliente.
         // LF-100233 — ids das FINEs que este envio substitui: as colunas do mapa
         // que lhes apontavam passam para a nova (aqui e no frontend, que devolve
         // o estado dele no próximo autosave).
         $replacedIds = [];
-        $bankFine = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $bank, $bankName, $scenarioType, $storedPath, $extraction, &$replacedIds) {
-            \App\Models\BankFine::where('proposal_id', $proposal->id)
-                ->forBankAndScenario($bank, $bankName, $scenarioType)
-                // Uma linha expurgada não é «a FINE anterior»: é o registo de uma
-                // que já foi apagada por RGPD, e fica (LF-100200).
-                ->whereNull('purged_at')
-                ->get()
-                ->each(function ($old) use (&$replacedIds) {
-                    $replacedIds[] = $old->id;
-                    foreach ([self::FINE_DISK, 'public'] as $disk) {
-                        if ($old->path && Storage::disk($disk)->exists($old->path)) {
-                            Storage::disk($disk)->delete($old->path);
-                        }
-                    }
-                    // Same as deleteFine: the extraction that produced the replaced
-                    // FINE must not keep pointing at a file that no longer exists.
-                    if ($old->path) {
-                        FineExtraction::where('stored_path', $old->path)->update(['stored_path' => null]);
-                    }
-                    $old->delete();
-                });
+        $result = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $bank, $bankName, $labelBank, $scenarioType, $storedPath, $extraction, $action, $validated, $existingPayload, &$replacedIds) {
+            // The slot, read under the process lock; the rules that decide what
+            // this FINE does in it are shared with the manual upload.
+            $sameSlot = $this->lockedFineSlot($proposal, $bank, $bankName, $scenarioType);
+            $choice = self::fineSlotChoice($sameSlot, $action, $validated['replace_fine_id'] ?? null, $validated['offer_label'] ?? null, $labelBank);
+            if (isset($choice['refusal'])) {
+                $refusal = $choice['refusal'];
+
+                return response()->json(array_filter([
+                    'success' => false,
+                    'code' => $refusal['code'] ?? null,
+                    'message' => $refusal['message'],
+                    'existing' => isset($refusal['code']) ? $existingPayload($sameSlot) : null,
+                ], fn ($v) => $v !== null), $refusal['status']);
+            }
+            $offerLabel = $choice['offer_label'];
+            $replacedIds = $this->discardReplacedFines($choice['replace']);
 
             $bankFine = \App\Models\BankFine::create([
                 'proposal_id'     => $proposal->id,
                 'bank_contact_id' => $bank?->id,
                 'bank_name'       => $bankName,
                 'scenario_type'   => $scenarioType,
+                'offer_label'     => $offerLabel,
                 'path'            => $storedPath,
                 'original_name'   => $extraction->original_filename,
                 'size'            => Storage::disk(self::FINE_DISK)->size($storedPath),
@@ -10480,11 +11003,138 @@ class ProcessManagementController extends Controller
             return $bankFine;
         });
 
+        // Uma recusa (409/422) decidida debaixo do bloqueio: nada foi escrito.
+        if ($result instanceof \Illuminate\Http\JsonResponse) {
+            return $result;
+        }
+
         return response()->json([
             'success' => true,
-            'bank_fine' => $this->finePayload($proposal, $bankFine),
+            'bank_fine' => $this->finePayload($proposal, $result),
             'replaced_fine_ids' => $replacedIds,
         ]);
+    }
+
+    /**
+     * LF-100380 — the live FINEs sharing a "slot" with a FINE of this bank in
+     * this scenario: the same bank (its contact, or any name that designates
+     * it canonically — free-text columns included), the same rate scenario,
+     * and the same side of the current-loan column («BCP ATUAL» is never an
+     * offer of BCP). Purged rows are records of deleted FINEs, not FINEs.
+     * Locked for update: call it inside writeUnlessRgpdWithdrawn.
+     */
+    private function lockedFineSlot(Proposal $proposal, ?\App\Models\BankContact $bank, ?string $bankName, ?string $scenarioType, ?int $exceptId = null)
+    {
+        return \App\Models\BankFine::where('proposal_id', $proposal->id)
+            ->when($exceptId !== null, fn ($q) => $q->whereKeyNot($exceptId))
+            ->when(
+                $scenarioType !== null,
+                fn ($q) => $q->where('scenario_type', $scenarioType),
+                fn ($q) => $q->whereNull('scenario_type')
+            )
+            ->whereNull('purged_at')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get()
+            ->filter(fn ($f) => (($bank && (int) $f->bank_contact_id === (int) $bank->id)
+                || \App\Support\BankNameMatcher::matches($f->bank_name, (string) $bankName))
+                && \App\Support\BankNameMatcher::isCurrentLoan($f->bank_name) === \App\Support\BankNameMatcher::isCurrentLoan((string) $bankName))
+            ->values();
+    }
+
+    /**
+     * LF-100380 — what a new FINE does in its slot, from the GC's choice:
+     * `replace` one specific FINE (it keeps that FINE's offer name), add a
+     * `new_offer` with its own name, or be the bank's main FINE (`main`, or no
+     * choice) — allowed only while the slot has no main FINE. Returns
+     * ['offer_label' => ?string, 'replace' => Collection] or, when refused,
+     * ['refusal' => ['status' => int, 'message' => string, 'code' => ?string]].
+     */
+    private static function fineSlotChoice($sameSlot, ?string $action, $replaceFineId, ?string $offerLabelInput, string $labelBank): array
+    {
+        if ($action === 'replace') {
+            $toReplace = $sameSlot->where('id', (int) $replaceFineId)->values();
+            if ($toReplace->isEmpty()) {
+                return ['refusal' => [
+                    'status' => 422,
+                    'code' => 'fine_conflict',
+                    'message' => 'A FINE a substituir já não existe, ou não é deste banco neste cenário. Escolha de novo.',
+                ]];
+            }
+
+            return ['offer_label' => $toReplace->first()->offer_label, 'replace' => $toReplace];
+        }
+
+        if ($action === 'new_offer') {
+            $offerLabel = \App\Models\BankFine::offerColumnName($labelBank, $offerLabelInput);
+            if ($offerLabel === null) {
+                return ['refusal' => [
+                    'status' => 422,
+                    'message' => 'O nome do novo cenário de comparação tem de dizer mais do que o banco (ex.: «' . $labelBank . ' – Aquisição + obras»).',
+                ]];
+            }
+            // Two offers with the same name would be two identical map columns.
+            $taken = $sameSlot->contains(fn ($f) => \App\Support\BankNameMatcher::normalize($f->offer_label ?? $f->bank_name)
+                === \App\Support\BankNameMatcher::normalize($offerLabel));
+            if ($taken) {
+                return ['refusal' => [
+                    'status' => 422,
+                    'message' => 'Já existe uma FINE deste banco com o nome «' . $offerLabel . '» neste cenário. Escolha «Substituir» ou dê outro nome.',
+                ]];
+            }
+
+            return ['offer_label' => $offerLabel, 'replace' => collect()];
+        }
+
+        if ($sameSlot->contains(fn ($f) => $f->offer_label === null)) {
+            return ['refusal' => [
+                'status' => 409,
+                'code' => 'fine_conflict',
+                'message' => 'Este banco já tem uma FINE neste cenário. Escolha se a nova FINE a substitui ou se é um novo cenário de comparação.',
+            ]];
+        }
+
+        return ['offer_label' => null, 'replace' => collect()];
+    }
+
+    /**
+     * LF-100380 — delete the FINEs a new one replaces (row, private file and
+     * any legacy public copy) and unlink the extraction that produced each,
+     * as deleteFine does. Returns their ids, so the map columns that pointed
+     * at them can be re-pointed to the new FINE (LF-100233).
+     */
+    private function discardReplacedFines($toReplace): array
+    {
+        $ids = [];
+        foreach ($toReplace as $old) {
+            $ids[] = $old->id;
+            foreach ([self::FINE_DISK, 'public'] as $disk) {
+                if ($old->path && Storage::disk($disk)->exists($old->path)) {
+                    Storage::disk($disk)->delete($old->path);
+                }
+            }
+            if ($old->path) {
+                FineExtraction::where('stored_path', $old->path)->update(['stored_path' => null]);
+            }
+            $old->delete();
+        }
+
+        return $ids;
+    }
+
+    /**
+     * LF-100380 — a finalidade do empréstimo que a extração leu, em texto curto,
+     * ou NULL. Só sugere o nome de uma oferta; nunca vai para o mapa.
+     */
+    private static function finePurpose(array $extracted): ?string
+    {
+        $value = $extracted['finalidade'] ?? null;
+        if (is_array($value)) {
+            $value = $value['value'] ?? null;
+        }
+        $value = is_scalar($value) ? trim(preg_replace('/\s+/u', ' ', (string) $value)) : '';
+
+        return $value === '' ? null : mb_substr($value, 0, 80);
     }
 
     /**
@@ -10518,6 +11168,7 @@ class ProcessManagementController extends Controller
             'bank_name'       => $fine->bank_name,
             'scenario_type'   => $fine->scenario_type,
             'scenario_label'  => \App\Support\SimulationScenarioType::label($fine->scenario_type),
+            'offer_label'     => $fine->offer_label,
             'original_name'   => $fine->original_name,
             'url'             => route('process.fines.view', ['id' => $proposal->id, 'fineId' => $fine->id]),
         ];
@@ -11364,6 +12015,10 @@ class ProcessManagementController extends Controller
             $proposal->delete();
 
             DB::commit();
+
+            // E os ficheiros da conversa (LF-100371), depois do commit: sem as
+            // linhas e sem o processo, nenhuma retirada os voltaria a alcançar.
+            \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
 
             Log::info('Credit process deleted by CEO', [
                 'proposal_id' => $id,

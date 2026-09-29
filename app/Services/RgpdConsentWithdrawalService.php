@@ -474,6 +474,18 @@ class RgpdConsentWithdrawalService
         // one delete covers both tables plus any file whose row is already gone.
         \App\Http\Controllers\ProcessManagementController::purgeFines($proposal);
 
+        // LF-100380: os nomes das ofertas a mais, lidos antes de serem
+        // apagados — para reduzir o banco escolhido pelo cliente, lá em baixo.
+        $offerBanks = \App\Models\BankFine::where('proposal_id', $proposal->id)
+            ->whereNotNull('offer_label')
+            ->get(['bank_name', 'offer_label'])
+            ->mapWithKeys(fn ($f) => [\App\Support\BankNameMatcher::normalize($f->offer_label) => $f->bank_name])
+            ->all();
+        $fineBanks = \App\Models\BankFine::where('proposal_id', $proposal->id)
+            ->pluck('bank_name')
+            ->map(fn ($name) => \App\Support\BankNameMatcher::normalize($name))
+            ->all();
+
         // `whereNull('purged_at')` as in purgeDocuments(): a second withdrawal
         // must not restamp a row that was already expurged.
         \App\Models\BankFine::where('proposal_id', $proposal->id)
@@ -482,6 +494,9 @@ class RgpdConsentWithdrawalService
                 // O nome do ficheiro é escolhido pelo banco ou pela GC e traz,
                 // quase sempre, o nome do cliente.
                 'original_name' => self::PURGED_PLACEHOLDER,
+                // LF-100380: o nome da oferta é texto livre da GC e pode citar
+                // o cliente («CGD – obras da casa da Maria»).
+                'offer_label'   => null,
                 'path'          => null,
                 'size'          => null,
                 'purged_at'     => now(),
@@ -504,6 +519,27 @@ class RgpdConsentWithdrawalService
                 'error_message'     => null,
                 'purged_at'         => now(),
             ]);
+
+        // LF-100380: o banco escolhido pelo cliente é o cabeçalho da coluna, e
+        // o de uma oferta a mais é texto livre da GC («CGD – obras da casa da
+        // Maria»). Fica só o banco — é esse o facto que se guarda: o nome da
+        // FINE dessa oferta, o código de um banco conhecido, ou o marcador.
+        $chosen = trim((string) $proposal->selected_bank_name);
+        if ($chosen !== '' && ! isset(\App\Support\BankNameMatcher::lookup()[\App\Support\BankNameMatcher::normalize($chosen)])) {
+            $norm = \App\Support\BankNameMatcher::normalize($chosen);
+            $offerBank = collect($offerBanks)->first(fn ($bank, $label) => $label === $norm);
+            $code = \App\Support\BankNameMatcher::canonical($chosen);
+            $known = array_key_exists($code, \App\Support\BankNameMatcher::ALIASES);
+            $reduced = $offerBank ?: ($known ? $code : null);
+            // Um banco fora da tabela: fica quando é o nome de um banco de
+            // uma FINE do processo (o cabeçalho era o próprio banco).
+            if ($reduced === null && in_array($norm, $fineBanks, true)) {
+                $reduced = $chosen;
+            }
+            if ($reduced !== $chosen) {
+                Proposal::whereKey($proposal->id)->update(['selected_bank_name' => $reduced ?? self::PURGED_PLACEHOLDER]);
+            }
+        }
     }
 
     /**
@@ -1235,6 +1271,22 @@ class RgpdConsentWithdrawalService
                 'body'       => self::PURGED_PLACEHOLDER,
                 'updated_at' => now(),
             ]);
+
+        // Os ficheiros da conversa (LF-100371): as fotografias, os PDFs e as
+        // mensagens de voz que o cliente mandou, e o que a gestora lhe enviou.
+        // A pasta inteira do processo sai do disco — também um ficheiro que uma
+        // descarga tenha escrito sem chegar a gravar a linha. Das colunas sai o
+        // que identifica o ficheiro ou o volta a ir buscar: o caminho, o nome
+        // que o cliente lhe deu, o sha256 (a impressão digital de um documento
+        // pessoal) e o id na Meta, com o qual o nosso token o voltaria a
+        // descarregar durante 30 dias. Fica o facto: que tipo de ficheiro, de
+        // que tamanho, quando. A cópia guardada como documento do processo é
+        // uma linha de `documents` e sai com purgeDocuments().
+        WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
+        DB::table('whatsapp_messages')
+            ->where('proposal_id', $proposal->id)
+            ->whereNotNull('media_type')
+            ->update(WhatsAppMediaService::PURGED_COLUMNS);
 
         // `error` guarda até 2000 caracteres da resposta da Meta, ou a mensagem
         // de uma exceção: texto que não controlamos e que pode citar o número ou

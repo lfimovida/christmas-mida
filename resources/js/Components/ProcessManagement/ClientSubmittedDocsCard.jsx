@@ -311,8 +311,22 @@ function StatusBadge({ status }) {
  * cycle. Shows the uploader's first name and their role (user request 19/08);
  * legacy rows without an author fall back to the team.
  */
-function ProvenanceBadge({ name, role }) {
+function ProvenanceBadge({ name, role, viaWhatsApp = false }) {
     const first = (name || '').trim().split(/\s+/)[0];
+    // Filed from the WhatsApp conversation (LF-100371): the file came from the
+    // client, so the badge says so first and who filed it second.
+    if (viaWhatsApp) {
+        return (
+            <span
+                className="text-[11px] leading-tight text-gray-400 inline-block"
+                title={`Recebido do cliente por WhatsApp e guardado por ${name || 'alguém da equipa'}${role ? ` (${role})` : ''}`}
+            >
+                Recebido por WhatsApp
+                <br />
+                {first ? `guardado por ${first}` : 'guardado pela equipa'}
+            </span>
+        );
+    }
     const full = name
         ? `Carregado por ${name}${role ? ` (${role})` : ''}`
         : 'Carregado pela equipa';
@@ -901,14 +915,15 @@ export default function ClientSubmittedDocsCard({
                     )}
                     {/* Before the client submits, this panel holds what the team
                         already filed — the identification collected at creation and
-                        any document uploaded through "Outros Documentos". Nothing
-                        here came from the client; saying so avoids it being read as
-                        a checklist the client failed to fill. */}
+                        any document uploaded through "Outros Documentos" or filed from
+                        the WhatsApp conversation (LF-100371). Saying so avoids it being
+                        read as a checklist the client failed to fill. */}
                     {!showDocsChrome && (
                         <p className="text-sm text-gray-500 mt-1 max-w-xl">
                             Identificação recolhida no registo do processo e documentos carregados
-                            pela equipa em «Outros Documentos» — nada aqui veio do cliente. A
-                            checklist de validação aparece quando ele submeter a documentação.
+                            pela equipa — em «Outros Documentos» ou guardados a partir da conversa
+                            WhatsApp. A checklist de validação aparece quando o cliente submeter a
+                            documentação.
                         </p>
                     )}
                 </div>
@@ -1278,7 +1293,7 @@ export default function ClientSubmittedDocsCard({
                                                         The provenance also shows pre-submission, where the
                                                         chrome is off but a staff file needs explaining. */}
                                                     {(f.identity_only || f.outside_cycle)
-                                                        ? <ProvenanceBadge name={f.uploaded_by} role={f.uploaded_by_role} />
+                                                        ? <ProvenanceBadge name={f.uploaded_by} role={f.uploaded_by_role} viaWhatsApp={!!f.via_whatsapp} />
                                                         : <StatusBadge status={f.review_status || 'pending'} />}
                                                 </div>
                                             )}

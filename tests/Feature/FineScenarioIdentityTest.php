@@ -146,6 +146,10 @@ class FineScenarioIdentityTest extends TestCase
      * guarantee (one client link per offer) and it must not regress: the old row
      * goes, its file goes, and the extraction that produced it stops pointing at
      * a path that no longer exists.
+     *
+     * LF-100380: only when the GC CHOSE «Substituir» for that FINE (fine_action
+     * + replace_fine_id); without the choice the server answers 409 — see
+     * FineSameBankOffersTest.
      */
     public function test_resubmitting_the_same_bank_and_scenario_replaces_the_previous_fine(): void
     {
@@ -156,8 +160,8 @@ class FineScenarioIdentityTest extends TestCase
         $first = $this->makeExtraction($proposal, SimulationScenarioType::FIXA, 'fixa-v1.pdf');
         $second = $this->makeExtraction($proposal, SimulationScenarioType::FIXA, 'fixa-v2.pdf');
 
-        $this->submit($proposal, $first, $bank)->assertOk();
-        $this->submit($proposal, $second, $bank)->assertOk();
+        $firstId = $this->submit($proposal, $first, $bank)->assertOk()->json('bank_fine.id');
+        $this->submit($proposal, $second, $bank, ['fine_action' => 'replace', 'replace_fine_id' => $firstId])->assertOk();
 
         $fines = BankFine::where('proposal_id', $proposal->id)->get();
         $this->assertCount(1, $fines);
@@ -194,7 +198,7 @@ class FineScenarioIdentityTest extends TestCase
         $fixaCol = $row(0, $firstId);
         $mistaCol = $row(1, $mistaId);
 
-        $res = $this->submit($proposal, $this->makeExtraction($proposal, SimulationScenarioType::FIXA, 'fixa-v2.pdf'), $bank)->assertOk();
+        $res = $this->submit($proposal, $this->makeExtraction($proposal, SimulationScenarioType::FIXA, 'fixa-v2.pdf'), $bank, ['fine_action' => 'replace', 'replace_fine_id' => $firstId])->assertOk();
         $newId = $res->json('bank_fine.id');
 
         // Âncora: houve mesmo uma substituição, com um id novo.
