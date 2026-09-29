@@ -19,6 +19,12 @@ abstract class BaseCommissionCalculator implements CommissionInterface
     protected CommissionSummary $commissionsSummary;
 
     /**
+     * Users already walked in this team calculation, root included, shared by
+     * reference down the recursion in calculate() (LF-100119).
+     */
+    protected array $visitedUserIds = [];
+
+    /**
      * Compute the retention fund to withhold this month, honouring the
      * accumulated cap. Returns 0 when the user is already at or over the
      * cap; returns the partial amount when withholding the full 5% would
@@ -551,10 +557,29 @@ abstract class BaseCommissionCalculator implements CommissionInterface
         // Calculate wallet value (always visible) + commission if manually unlocked
         $this->calculateWalletValue();
 
+        // Visited-set seeded with the root, same shape as allSubordinatesAt() in
+        // #208: a self-supervision or an A ↔ B cycle in the supervision data used
+        // to recurse forever and hang the monthly close. Anyone met twice is
+        // dirty data — skip them and say who, so someone can fix the links.
+        if (empty($this->visitedUserIds)) {
+            $this->visitedUserIds = [$this->user->id];
+        }
+
         foreach ($this->user->subordinatesAt($this->date) as $subordinate) {
+            if (in_array($subordinate->id, $this->visitedUserIds, true)) {
+                Log::warning("Supervision cycle: user #{$this->user->id} has #{$subordinate->id} in their team at {$this->date->toDateString()}, already walked (#" . implode(', #', $this->visitedUserIds) . ") — skipped (LF-100119).");
+                continue;
+            }
+            $this->visitedUserIds[] = $subordinate->id;
+
             $role = $subordinate->getRoleNames()->first();
             $commissionClasses = GenericCommissionMethods::getCommissionClasses();
             $commissionCalculator = new $commissionClasses[$role]($subordinate, $this->month, $this->year);
+            if ($commissionCalculator instanceof self) {
+                $commissionCalculator->visitedUserIds = &$this->visitedUserIds;
+            } elseif ($commissionCalculator instanceof TeamDirectorCommission) {
+                $commissionCalculator->excludeFromTeam($this->visitedUserIds);
+            }
             $userCommissionSummary = $commissionCalculator->calculate();
 
             [$totalAPIUser, $totalCommissionToReceiveUser, $totalActiveChargedUser] = $this->computeInsuranceAmount($userCommissionSummary, false);

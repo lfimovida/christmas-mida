@@ -1271,6 +1271,22 @@ class RgpdConsentWithdrawalService
                 'updated_at' => now(),
             ]);
 
+        // Os ficheiros da conversa (LF-100371): as fotografias, os PDFs e as
+        // mensagens de voz que o cliente mandou, e o que a gestora lhe enviou.
+        // A pasta inteira do processo sai do disco — também um ficheiro que uma
+        // descarga tenha escrito sem chegar a gravar a linha. Das colunas sai o
+        // que identifica o ficheiro ou o volta a ir buscar: o caminho, o nome
+        // que o cliente lhe deu, o sha256 (a impressão digital de um documento
+        // pessoal) e o id na Meta, com o qual o nosso token o voltaria a
+        // descarregar durante 30 dias. Fica o facto: que tipo de ficheiro, de
+        // que tamanho, quando. A cópia guardada como documento do processo é
+        // uma linha de `documents` e sai com purgeDocuments().
+        WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
+        DB::table('whatsapp_messages')
+            ->where('proposal_id', $proposal->id)
+            ->whereNotNull('media_type')
+            ->update(WhatsAppMediaService::PURGED_COLUMNS);
+
         // `error` guarda até 2000 caracteres da resposta da Meta, ou a mensagem
         // de uma exceção: texto que não controlamos e que pode citar o número ou
         // os parâmetros do template (nome do cliente). Fica só o código do erro

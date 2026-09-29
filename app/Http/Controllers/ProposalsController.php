@@ -2256,10 +2256,19 @@ class ProposalsController extends Controller
             // Delete proposal status history
             ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
 
+            // A conversa WhatsApp, como em ProcessManagementController::delete:
+            // a FK é nullOnDelete, e sem isto as linhas ficavam sem processo,
+            // com o telefone, o texto e — desde o LF-100371 — o caminho de um
+            // ficheiro do cliente que nenhum ecrã nem retirada voltaria a alcançar.
+            \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
+
             // Delete the proposal
             $proposal->delete();
 
             DB::commit();
+
+            // Os ficheiros da conversa (LF-100371), depois do commit.
+            \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
 
             Log::info('Funding proposal deleted by CEO', [
                 'proposal_id' => $id,

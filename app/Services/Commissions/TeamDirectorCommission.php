@@ -34,6 +34,22 @@ class TeamDirectorCommission implements CommissionInterface
         $this->teamSubordinateIds = $teamDirector->subordinatesAt($this->date)->pluck('id')->toArray();
     }
 
+    /**
+     * Drop people the calculator above has already walked (LF-100119). Only a
+     * cycle in the supervision data puts them in this team, and counting them
+     * would bring a director's own production back as his team production.
+     */
+    public function excludeFromTeam(array $userIds): void
+    {
+        $alreadyWalked = array_values(array_intersect($this->teamSubordinateIds, $userIds));
+        if (empty($alreadyWalked)) {
+            return;
+        }
+
+        Log::warning("Supervision cycle: team director #{$this->teamDirector->id} has already walked #" . implode(', #', $alreadyWalked) . " in their team at {$this->date->toDateString()} — skipped (LF-100119).");
+        $this->teamSubordinateIds = array_values(array_diff($this->teamSubordinateIds, $userIds));
+    }
+
     private function getCommissionRatesForPolicy(Policy $policy, ?Carbon $at = null)
     {
         // For active commissions use target-month rates. For cancellation refunds
@@ -847,7 +863,7 @@ class TeamDirectorCommission implements CommissionInterface
 
     public function calculateTeamCommission()
     {
-        foreach ($this->teamDirector->subordinatesAt($this->date) as $consultant) {
+        foreach ($this->teamDirector->subordinatesAt($this->date)->whereIn('id', $this->teamSubordinateIds) as $consultant) {
 
             $consultantWalletUnlockVerifier = new ConsultantWalletUnlock($consultant, $this->month, $this->year);
             $consultantWalletUnlockVerifier->verify();
