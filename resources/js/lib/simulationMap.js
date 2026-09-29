@@ -769,6 +769,9 @@ export function simBankColumnIndex(scenario, bankName) {
  * processo, a mesma que alimenta "FINEs submetidas"). Espelha em JS a mesma
  * regra do FineReportWriter::writeFor() (PHP) — uma coluna sem
  * sourceBankFineId nunca foi rastreada (preenchida à mão) e não conta.
+ * LF-100411: uma FINE que ainda existe mas já não é desta coluna (a GC mudou
+ * o banco da FINE ou renomeou a coluna) conta como apagada, como no servidor
+ * (simFineBelongsToColumn).
  * Derivado do estado já carregado na página, por isso fica sempre atual: ao
  * recarregar, ou depois de apagar/reenviar uma FINE, o resultado reflete
  * logo o estado novo, sem depender de ter clicado "Gerar rascunho".
