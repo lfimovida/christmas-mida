@@ -446,9 +446,11 @@ class DashboardPanelScopeTest extends TestCase
                 'denied' => ['dashboard.analyse', 'dashboard.contracts', 'dashboard.team', 'dashboard.credit'],
                 'allowed' => ['dashboard.ddjs', 'dashboard.wallets', 'dashboard.production'],
             ],
+            // LF-1380 — o dashboard próprio abre Análise, Crédito e Produção;
+            // Contratos e Equipa continuam fora.
             'OperationsDirector' => [
-                'denied' => ['dashboard.analyse', 'dashboard.contracts', 'dashboard.team', 'dashboard.credit', 'dashboard.production'],
-                'allowed' => [],
+                'denied' => ['dashboard.contracts', 'dashboard.team'],
+                'allowed' => ['dashboard.analyse', 'dashboard.credit', 'dashboard.production'],
             ],
             'SuperAdmin' => [
                 'denied' => ['dashboard.team'],
