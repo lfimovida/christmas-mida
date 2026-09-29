@@ -1,0 +1,122 @@
+# App móvel do Grupo L&F: builds assinados para a Google Play (testes
+# internos) e o TestFlight, e promoção manual, com aprovação, para as lojas.
+# Os stages vêm do template MAUI partilhado do Outsmartis.Core
+# (pipelines/mobile/README.md); o que é da L&F está nos parâmetros abaixo.
+#
+# Corre no Azure DevOps (projeto LFSeguros), a partir deste repositório do
+# GitHub através de uma service connection: o GitHub Actions não corre nesta
+# conta. Configuração, chaves e primeiro envio: docs/mobile/README.md.
+#
+# Lançar à mão: Pipelines > LF Mobile - Release > Run pipeline. Depois de um
+# release, promover a partir da página do run: os stages Promote são manuais
+# e esperam a aprovação no environment lfimovida-store.
+
+trigger: none
+pr: none
+
+resources:
+  repositories:
+    - repository: templates
+      type: git
+      name: Outsmartis.Core/Outsmartis.Core
+      ref: refs/heads/claude/mobile-ci   # refs/heads/main quando o template for integrado
+
+parameters:
+  - name: webAppUrl
+    displayName: 'Plataforma que a app abre (https://lfimovida.pt = produção; https://<nome>.outsmartis.dev = teste, aparece como "Grupo L&F (teste)" e nunca se promove)'
+    type: string
+    default: https://lfimovida.pt
+  - name: mode
+    displayName: 'release = compilar e enviar; promote = promover um build anterior'
+    type: string
+    default: release
+    values: [release, promote]
+  - name: platforms
+    displayName: Plataformas
+    type: string
+    default: both
+    values: [both, android, ios]
+  - name: publish
+    displayName: Enviar para testes internos da Play / TestFlight (desligado = só compilar e verificar)
+    type: boolean
+    default: true
+  - name: appVersion
+    displayName: Versão, X.Y.Z ('csproj' mantém ApplicationDisplayVersion)
+    type: string
+    default: csproj
+  - name: promoteBuildNumber
+    displayName: 'Modo promote: número do build (ver o nome do run de release)'
+    type: number
+    default: 0
+  - name: promoteIosVersion
+    displayName: 'Modo promote: versão iOS desse build, p. ex. 1.0.0'
+    type: string
+    default: none
+  - name: androidPromoteFrom
+    displayName: 'Android: da faixa'
+    type: string
+    default: internal
+    values: [internal, alpha, beta, production]
+  - name: androidPromoteTo
+    displayName: 'Android: para a faixa (alpha = fechada, beta = aberta)'
+    type: string
+    default: production
+    values: [alpha, beta, production]
+  - name: androidRollout
+    displayName: 'Android produção: fração do rollout, p. ex. 0.2 (1 = todos)'
+    type: string
+    default: '1'
+  - name: iosPromoteAction
+    displayName: 'iOS: promoção'
+    type: string
+    default: app-store-review
+    values: [app-store-review, testflight-external]
+  - name: iosExternalGroup
+    displayName: 'iOS testflight-external: nome do grupo'
+    type: string
+    default: none
+  - name: playReleaseStatus
+    displayName: "Play: estado do release ('draft' até ao primeiro rollout manual na Play Console)"
+    type: string
+    default: draft
+    values: [draft, completed]
+
+# Chega ao dotnet publish como variável de ambiente; o csproj lê-a
+# (LfWebAppUrl), recusa tudo o que não seja lfimovida.pt ou *.outsmartis.dev
+# e marca os builds de teste com "(teste)" no nome da app.
+variables:
+  LF_WEB_APP_URL: ${{ parameters.webAppUrl }}
+
+extends:
+  template: pipelines/mobile/maui-app.yml@templates
+  parameters:
+    appName: Grupo L&F
+    appSlug: lfimovida
+    projectPath: mobile/LFImovida.Mobile/LFImovida.Mobile.csproj
+    iosBundleId: pt.lfimovida.app
+    androidPackageName: pt.lfimovida.app
+    iosTfm: net10.0-ios
+    androidTfm: net10.0-android
+    # Contas da L&F (não as da Outsmartis): grupo de variáveis e ficheiros
+    # seguros próprios. Os nomes estão em docs/mobile/README.md.
+    variableGroup: lfimovida-mobile
+    appleCertificateSecureFile: lfimovida-apple-distribution.p12
+    playServiceAccountSecureFile: lfimovida-play-sa.json
+    # iosProfileSecureFile, androidKeystoreSecureFile e storeEnvironment ficam
+    # nos nomes por omissão: lfimovida-appstore.mobileprovision,
+    # lfimovida-upload.keystore e lfimovida-store.
+    # SHA-256 da chave de upload: preencher quando o Ivo criar o keystore, e o
+    # pipeline passa a recusar um AAB assinado por outra chave.
+    androidUploadCertSha256: ''
+    playReleaseStatus: ${{ parameters.playReleaseStatus }}
+    mode: ${{ parameters.mode }}
+    platforms: ${{ parameters.platforms }}
+    publish: ${{ parameters.publish }}
+    appVersion: ${{ parameters.appVersion }}
+    promoteBuildNumber: ${{ parameters.promoteBuildNumber }}
+    promoteIosVersion: ${{ parameters.promoteIosVersion }}
+    androidPromoteFrom: ${{ parameters.androidPromoteFrom }}
+    androidPromoteTo: ${{ parameters.androidPromoteTo }}
+    androidRollout: ${{ parameters.androidRollout }}
+    iosPromoteAction: ${{ parameters.iosPromoteAction }}
+    iosExternalGroup: ${{ parameters.iosExternalGroup }}
