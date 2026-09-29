@@ -12,8 +12,8 @@ import assert from "node:assert/strict";
 import { loadPage, renderPage, plain } from "./renderPage.mjs";
 import { PUBLIC_NIF_CAPTION, PUBLIC_NIF_PLACEHOLDER, PUBLIC_NIF_TITLE } from "../../resources/js/Utils/publicNif.js";
 
-const PUBLIC_TYPES = ["health", "health-rvs", "vp", "vh", "personal-accidents"];
-const INTERNAL_TYPES_WITH_NIF = ["health", "health-rvs", "vp", "vh"];
+const PUBLIC_TYPES = ["health", "vp", "vh", "personal-accidents"];
+const INTERNAL_TYPES_WITH_NIF = ["health", "vp", "vh"];
 
 const baseProps = {
     familyRelationships: [],

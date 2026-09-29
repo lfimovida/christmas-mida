@@ -1,12 +1,14 @@
 import { router } from "@inertiajs/react";
 import ResponsibilityContainer from "../ResponsibilityContainer";
 import HousesCard from "../ResponsibilityCards/Houses";
+import RealEstateProcessesCard from "../ResponsibilityCards/RealEstateProcesses";
 import SimulateCard from "../ResponsibilityCards/Simulate";
 
 export default function RealEstateAgentResponsibilities({ isOpen = true, user }) {
     return (
         <ResponsibilityContainer isOpen={isOpen}>
             <HousesCard />
+            <RealEstateProcessesCard />
             <div
                 onClick={() => router.visit(route('real-estate-agent.statistics'))}
                 className="bg-white rounded-3xl p-6 cursor-pointer hover:shadow-lg transition-shadow flex items-center justify-center"

@@ -19,6 +19,17 @@ abstract class BaseNotification extends Notification implements ShouldQueue
      * Gestor(a) de Crédito atribuída ao processo (fallback por campo para os
      * contactos da empresa). Emails de staff, bancos, seguros, etc. (outras
      * keys) mantêm sempre os contactos genéricos.
+     *
+     * ATENÇÃO — esta lista é por KEY, não por DESTINATÁRIO. Também é ela que
+     * decide o remetente dos financiamentos e o Reply-To (LF-308), e o
+     * critério é o tipo de email, não quem o recebe. As 12 keys são hoje
+     * exclusivamente de cliente porque a sua configuração em Definições de
+     * Email as manda só ao cliente. Se um administrador puser uma delas em
+     * `mixed` ou `roles`, as cópias que forem para staff passam a sair
+     * igualmente do endereço dos financiamentos e com o Reply-To da GC. Não é
+     * um bug de segurança — é uma consequência a saber antes de mexer nessa
+     * configuração; separar remetente de audiência exigiria uma segunda
+     * dimensão em EmailNotificationSetting.
      */
     public const CLIENT_CREDIT_KEYS = [
         'rgpd_consent_request',
@@ -29,6 +40,7 @@ abstract class BaseNotification extends Notification implements ShouldQueue
         'funding_documents_reminder',
         'funding_documents_expired',
         'funding_documents_rejected',
+        'funding_document_removed_client',
         'funding_documents_approved',
         'funding_approved_client',
         'funding_cancelled_client',
@@ -53,16 +65,63 @@ abstract class BaseNotification extends Notification implements ShouldQueue
     }
 
     /**
+     * Notificações que PODEM sair de um processo já expurgado: são as da
+     * própria retirada de consentimento — a confirmação ao titular, o aviso à
+     * equipa e o aviso aos restantes titulares. Todas as outras deixam de ter
+     * destinatário e de ter base.
+     */
+    public const RGPD_WITHDRAWAL_KEYS = [
+        'rgpd_consent_rejected',
+        'rgpd_consent_expired',
+        'funding_cancelled_client',
+    ];
+
+    /**
      * Get the notification's delivery channels.
      */
     public function via($notifiable): array
     {
+        // Um processo já retirado quando a notificação é despachada (LF-100200).
+        // ATENÇÃO: isto só apanha o dispatch — o via() é avaliado nesse momento e
+        // os canais ficam gravados DENTRO do job. Quem trava o job que já estava
+        // na fila é o shouldSend() abaixo, avaliado quando o job corre.
+        if ($this->blockedByRgpdWithdrawal()) {
+            return [];
+        }
+
         // Only send database notifications to User models
         // Email addresses (strings) only get email notifications
         if ($notifiable instanceof \App\Models\User) {
             return ['mail', 'database'];
         }
         return ['mail'];
+    }
+
+    /**
+     * Avaliado NO ENVIO, e é por isso que existe além do via(): com
+     * QUEUE_CONNECTION=database, uma notificação despachada ANTES da retirada
+     * fica em `jobs` com os canais já escolhidos, e quando o job corre — depois
+     * do expurgo — o via() já não é consultado. Sem isto, o canal `database`
+     * reescrevia a linha com o nome do cliente que o deleteStaffNotifications()
+     * tinha apagado dentro da transação, e o email seguia para um titular que
+     * pediu para ser esquecido (revisão de 11/09).
+     *
+     * O SerializesModels vai buscar o processo à base de dados no momento em que
+     * o job corre, por isso a etapa lida aqui é a etapa REAL.
+     */
+    public function shouldSend($notifiable, string $channel): bool
+    {
+        return ! $this->blockedByRgpdWithdrawal();
+    }
+
+    /** O processo desta notificação foi expurgado e ela não é da própria retirada. */
+    protected function blockedByRgpdWithdrawal(): bool
+    {
+        $proposal = $this->relatedModel instanceof \App\Models\Proposal ? $this->relatedModel : null;
+
+        return $proposal
+            && $proposal->stage === 'Recusado RGPD'
+            && ! in_array($this->getTypeKey(), self::RGPD_WITHDRAWAL_KEYS, true);
     }
 
     /**
@@ -89,9 +148,36 @@ abstract class BaseNotification extends Notification implements ShouldQueue
             $viewData['footerContact'] = $this->relatedModel->footerContact();
         }
 
-        return (new MailMessage)
+        $mail = (new MailMessage)
             ->subject($this->getSubject())
             ->view($this->getView(), $viewData);
+
+        // LF-308: os emails de CLIENTE do processo de crédito saem do endereço
+        // dos financiamentos (config mail.credit_from, com override por env) em
+        // vez do noreply genérico. A audiência é a mesma das keys acima: as
+        // keys de staff/banco/seguros nunca estão na lista e mantêm o default.
+        // Ver a nota em CLIENT_CREDIT_KEYS: o critério é a KEY, não o
+        // destinatário.
+        if (in_array($this->getTypeKey(), self::CLIENT_CREDIT_KEYS, true)) {
+            $creditFrom = config('mail.credit_from');
+            if (!empty($creditFrom['address'])) {
+                $mail->from($creditFrom['address'], $creditFrom['name'] ?? null);
+            }
+
+            // Reply-To = o contacto que o próprio email mostra no rodapé
+            // (LF-100134: a GC atribuída, ou os contactos da empresa quando não
+            // há GC). Sem isto o "Responder" ia para a caixa partilhada dos
+            // financiamentos enquanto o rodapé mandava o cliente escrever à GC
+            // — responder e "o contacto indicado" davam a sítios diferentes.
+            if ($this->relatedModel instanceof \App\Models\Proposal) {
+                $replyTo = $this->relatedModel->footerContact()['email'] ?? null;
+                if ($replyTo && filter_var($replyTo, FILTER_VALIDATE_EMAIL)) {
+                    $mail->replyTo($replyTo);
+                }
+            }
+        }
+
+        return $mail;
     }
 
     /**

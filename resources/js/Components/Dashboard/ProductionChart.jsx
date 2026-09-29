@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { router } from "@inertiajs/react";
-import { IoPerson, IoPeople } from "react-icons/io5";
+import { IoPeople } from "react-icons/io5";
 import Chart from "../Chart";
 import YearSelector from "./YearSelector";
 import InfoTip from "@/Components/InfoTip";
@@ -15,15 +15,18 @@ export default function ProductionChart({
     // charts sit side by side and any difference in header height leaves them
     // at different baselines.
     subtitle = null,
-    // HOW it is counted: "personal" | "team", the same axis the Equipa tab's
-    // switch and production list use, in the same words and with the same icon.
+    // HOW it is counted, when that is not the obvious reading: the text of the
+    // chip beside the subtitle, or null for none. Today only the Equipa tab
+    // sends one («Inclui a estrutura», see structureChip.js — LF-100336). It
+    // used to be a "personal" | "team" mode mirroring the Individual / Com
+    // equipa switch, which the #367 retired; on a Coordenador's branch tabs it
+    // kept saying «Individual», a mode nobody can choose any more.
     //
     // The subtitle used to carry both: "A equipa" / "Toda a estrutura", plus a
     // third form ("Sandra Vilela e equipa") once someone was picked in the
-    // carousel. Three vocabularies for one axis, and the worst of them put the
-    // word "equipa" on screen in the mode where teams are NOT counted. Null on
-    // the Pessoal tab, where there is no such choice.
-    scope = null,
+    // carousel. Three vocabularies for one axis — hence WHO in the subtitle and
+    // HOW in this chip, never mixed.
+    scopeLabel = null,
     // Which query parameter this chart owns. Two charts on the same page must
     // NOT share one: they sat side by side writing to `production_yearly_year`,
     // so changing the year on one silently re-fetched the other's data while
@@ -34,7 +37,6 @@ export default function ProductionChart({
 }) {
     const currentYear = new Date().getFullYear();
     const [year, setYear] = useState(selectedYear || currentYear);
-    const ScopeIcon = scope === "team" ? IoPeople : IoPerson;
 
     // Reloads use preserveState, so the selector would keep showing a stale year
     // after the URL moved on (back/forward, or a reset elsewhere on the page).
@@ -96,18 +98,18 @@ export default function ProductionChart({
                             </InfoTip>
                         )}
                     </div>
-                    {(subtitle || scope) && (
+                    {(subtitle || scopeLabel) && (
                         <div className="flex items-center gap-1.5 text-xs text-neutral-500 min-w-0">
                             {subtitle && (
                                 <span className="sm:truncate" title={subtitle}>
                                     {subtitle}
                                 </span>
                             )}
-                            {scope && (
+                            {scopeLabel && (
                                 <span className="inline-flex items-center gap-1 shrink-0 font-medium text-primary">
                                     {subtitle && <span className="text-neutral-400">·</span>}
-                                    <ScopeIcon size={10} className="text-accent" />
-                                    {scope === "team" ? "Com equipa" : "Individual"}
+                                    <IoPeople size={10} className="text-accent" />
+                                    {scopeLabel}
                                 </span>
                             )}
                         </div>

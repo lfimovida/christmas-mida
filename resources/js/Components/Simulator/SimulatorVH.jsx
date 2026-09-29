@@ -11,24 +11,29 @@ import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
 import SimulatorResultError from "./SimulatorResultError";
-import { resultsSlotState } from "@/lib/simulatorResultsSlot";
+import { resultsSlotState, contactPromptToken } from "@/lib/simulatorResultsSlot";
 import PaymentSplittingSelector from "./PaymentSplittingSelector";
 import Loader from "../Loader";
 import { handleToast } from "@/Components/toast";
-import ContactPreferenceModal from "./ContactPreferenceModal";
+import ContactPreferenceModal, { useContactPreference } from "./ContactPreferenceModal";
 import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import { lifePeriodLabel, lifeFractionedPremium, lifeAdjustFractionation } from "@/lib/lifePremium";
 import { useReactToPrint } from "react-to-print";
 import PrintableVHResult from "./PrintableVHResult";
 
-export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217" }) {
+export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217", consultor = null }) {
     const [numPessoas, setNumPessoas] = useState(1);
     const [capitalAtualizado, setCapitalAtualizado] = useState(true);
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
     const [loading, setLoading] = useState(false);
     const [simulationFailed, setSimulationFailed] = useState(false);
+    // LF-1153 — the server's pt-PT reason stays on the page (results-slot
+    // panel), not only in the toast. LF-1154 — the insurer's capital differs
+    // from the requested one: shown above the result.
+    const [simulationErrorMessage, setSimulationErrorMessage] = useState(null);
+    const [capitalAdjustment, setCapitalAdjustment] = useState(null);
     const [paymentSplitting, setPaymentSplitting] = useState("");
 
     // LF-100176 — results slot (same rule as the health simulator, LF-100172).
@@ -37,6 +42,11 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
     // so the footer never jumps and nothing scrolls past the results.
     const resultsRef = useRef(null);
     const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    // LF-100310 — o pedido de contacto (modal temporizado + botão dos
+    // resultados) só existe no simulador público, com uma simulação gravada
+    // E com o slot a mostrá-la: re-submeter (loading) ou falhar (erro) limpa o
+    // temporizador — ver contactPromptToken.
+    const contact = useContactPreference(contactPromptToken({ isPublic, slot: resultsSlot, resultData }));
     // Post-Chrome fix (05/09): skeleton and error panel take the result block's
     // own wrapper (`mt-4 md:mt-8`, `lg:px-40`) and heading spacing, so the
     // heading stays at the same pixel across the swap (measured 123 → 160 px
@@ -46,6 +56,9 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
         wrapperClassName: "pt-8 md:pt-16 lg:pt-32 mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue",
         headingClassName: "mt-4 md:mt-8 pl-2 md:pl-4",
     };
+    // Skeleton and error panel get the SAME props (same footprint); the
+    // skeleton ignores `message`, the error panel shows it (LF-1153).
+    const slotProps = { ...resultsSlotProps, message: simulationErrorMessage || undefined };
     useEffect(() => {
         if (resultsSlot === "loading" && resultsRef.current) {
             resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -542,6 +555,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     return;
                                 }
 
+                                setSimulationErrorMessage(null);
+                                setCapitalAdjustment(null);
                                 setSimulationFailed(false);
                                 setLoading(true);
 
@@ -555,7 +570,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 try {
                                     const routeName = isPublic ? "simulate-vh-public" : "simulate-vh";
                                     const response = await fetchWithCsrfRetry(
-                                        route(routeName),
+                                        route(routeName, consultor ? { consultor: consultor.slug } : {}), // LF-100313
                                         {
                                             method: "POST",
                                             headers: {
@@ -587,12 +602,14 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     if (!response.ok || !result.success) {
                                         setLoading(false);
                                         setSimulationFailed(true);
-                                        const errorMessage = result.error || `Error: ${response.statusText}`;
+                                        // LF-1153 — `error` is always a pt-PT sentence now.
+                                        const errorMessage = result.error || 'Não foi possível obter a simulação.';
                                         handleToast({
                                             type: 'error',
-                                            message: 'Erro na simulação',
+                                            message: response.status === 422 || response.status === 400 ? 'Verifique os dados' : 'Erro na simulação',
                                             description: errorMessage
                                         });
+                                        setSimulationErrorMessage(errorMessage);
                                         setIsResult(false);
                                         return;
                                     }
@@ -628,6 +645,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         }
                                     }
                                     
+                                    setCapitalAdjustment(result.capital_adjustment || null);
                                     setResultData(resultDataWithId);
                                     setIsResult(true);
 
@@ -643,12 +661,13 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 } catch (error) {
                                     setLoading(false);
                                     setSimulationFailed(true);
-                                    console.error("Simulation error:", error);
+                                    console.error("Simulation error:", error?.message);
                                     handleToast({
                                         type: 'error',
                                         message: 'Erro ao enviar simulação',
-                                        description: error.message
+                                        description: 'Não foi possível contactar a seguradora. Tente novamente.'
                                     });
+                                    setSimulationErrorMessage('Não foi possível contactar a seguradora. Verifique a sua ligação e tente novamente.');
                                 }
 
                                 setLoading(false);
@@ -660,8 +679,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                     </div>
                 </div>
                 <div ref={resultsRef}>
-                {resultsSlot === "loading" && <SimulatorResultSkeleton {...resultsSlotProps} />}
-                {resultsSlot === "error" && <SimulatorResultError {...resultsSlotProps} />}
+                {resultsSlot === "loading" && <SimulatorResultSkeleton {...slotProps} />}
+                {resultsSlot === "error" && <SimulatorResultError {...slotProps} />}
                 {resultsSlot === "results" && (
                     <PrintableVHResult
                         ref={printRef}
@@ -670,22 +689,22 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                         paymentSplittings={paymentSplittings}
                         numPessoas={numPessoas}
                         paymentCode={paymentSplitting || formData.parcel || ""}
+                        capitalAdjustment={capitalAdjustment}
                         onPrint={handlePrint}
+                        contact={contact}
                         onNewSimulation={() => {
                             setIsResult(false);
                             setResultData(null);
                             // Restore original URL for Google Analytics tracking (public simulator only)
                             if (isPublic) {
-                                window.history.pushState({}, '', '/simular/vida-habitacao');
+                                window.history.pushState({}, '', '/publico/simular/vida-habitacao');
                             }
                         }}
                     />
                 )}
                 </div>
             </GuestLayout>
-            {isResult && resultData && resultData.simulation_token && isPublic && (
-                <ContactPreferenceModal simulationToken={resultData.simulation_token} />
-            )}
+            {contact.enabled && <ContactPreferenceModal {...contact.modalProps} />}
         </>
     );
 }

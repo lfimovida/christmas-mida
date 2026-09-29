@@ -7,12 +7,12 @@ import EmitProposalsCard from "../ResponsibilityCards/EmitProposals";
 import DocumentsCard from "../ResponsibilityCards/Documents";
 import CalendarCard from "../ResponsibilityCards/Calendar";
 import RecruitmentCard from "../ResponsibilityCards/Recruitment";
-import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
 import ProductionCard from "../ResponsibilityCards/Production";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
+import RealEstateProcessesCard from "../ResponsibilityCards/RealEstateProcesses";
 import CreditCard from "../ResponsibilityCards/Credit";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
 import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowup";
@@ -34,11 +34,14 @@ export default function TeamDirectorResponsibilities({ user }) {
             <EmitProposalsCard invertColors />
             <ReviewProposalsCard invertColors />
             <ProcessManagementCard invertColors />
+            <RealEstateProcessesCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
             {<ProductionCard invertColors />}
-            {<RecruitmentCard invertColors />}
-            <AcademyCandidatesCard onClick={route("academy.candidates.index")} invertColors />
+            {/* LF-1398: «Recrutamento» abre a lista de candidatos (+ adicionar);
+                o cartão «Candidatos à Academia» (PR #144) apontava para a mesma
+                página e saiu para não haver dois cartões iguais. */}
+            {<RecruitmentCard user={user} invertColors />}
             {<OrganizationalChartCard invertColors />}
             <PerformanceEvaluationCard invertColors />
             {<NationalRankingCard invertColors />}

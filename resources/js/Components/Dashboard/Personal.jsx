@@ -1,4 +1,4 @@
-import { router } from "@inertiajs/react";
+import { router, usePage } from "@inertiajs/react";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import ProductionChart from "@/Components/Dashboard/ProductionChart";
 // Kept: the "Produção Pessoal Mensal" charts are hidden further down, ready to
@@ -177,7 +177,11 @@ export default function PersonalDashboard({ resultados }) {
     // it defaults to the whole team, so a personal count of 5 opened a list of 6.
     // The status id pre-selects the list's own status filter, so "Canceladas"
     // lands on cancelled policies rather than on everything.
-    const policiesLink = (policyStatusId = null) => route('proposal.review', {
+    // No link where «Rever Propostas» refuses the viewer (the Coordenador
+    // Nacional — NationalCoordinatorBlockedRoutes): the counter stays, unlinked.
+    const canReview = usePage().props?.routeAccess?.reviewProposals !== false;
+
+    const policiesLink = (policyStatusId = null) => canReview && route('proposal.review', {
         view: 'policies',
         user_id: resultados?.viewer_id,
         ...(policyStatusId ? { policy_status_id: policyStatusId } : {}),
@@ -189,7 +193,7 @@ export default function PersonalDashboard({ resultados }) {
     // expands — see ProposalStatus::PENDING_FILTER_VALUE. Like every other
     // counter here it carries the period, which periodParams() renders as the
     // month or as the unbounded range the picker labels "Desde sempre".
-    const proposalsLink = (statusId = null) => route('proposal.review', {
+    const proposalsLink = (statusId = null) => canReview && route('proposal.review', {
         user_id: resultados?.viewer_id,
         ...(statusId ? { status_id: statusId } : {}),
         ...periodParams('insurance_proposals'),
@@ -208,6 +212,13 @@ export default function PersonalDashboard({ resultados }) {
     // Every destination is a state the process area already has, and each end
     // state has its own counter. "Pendentes" is the exception: it spans every
     // open stage and no single page shows that, so it opens the process index.
+    //
+    // The exception is about the DESTINATION, never about the audience. It sent
+    // route("processes") bare, so this tab's counter — the viewer's OWN
+    // processes — opened a board scoped by role: invisible to a consultant,
+    // whose board is already only theirs, and wrong for anyone with a team. A
+    // Diretora de Equipa read 2 and opened 4. It goes through creditLink() like
+    // the rest now (LF-1374).
     const creditLink = (routeName, params) => route(routeName, {
         ...params,
         consultant_id: resultados?.viewer_id,
@@ -631,7 +642,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             status="Pendentes"
                             hint={HINTS.pendingProcesses}
                             numberOfPolicies={resultados?.proposals_funding?.pendentes ?? 0}
-                            plusHyperLinkRoute={route("processes")}
+                            plusHyperLinkRoute={creditLink("processes", {})}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                     </div>

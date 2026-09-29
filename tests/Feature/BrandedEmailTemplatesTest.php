@@ -221,4 +221,57 @@ class BrandedEmailTemplatesTest extends TestCase
             $this->assertStringContainsString('517750201', $html, "$view is missing the footer legal identity");
         }
     }
+
+    public static function realEstateTemplateProvider(): array
+    {
+        $data = ['data' => [
+            'client_name' => 'Maria', 'consultant_name' => 'Ana', 'consultant_phone' => '912000000',
+            'stage' => 'Consentimento RGPD', 'property_label' => 'Vila Real', 'process_number' => 'LFI.09.001',
+            'pending_items' => ['Assinar o consentimento RGPD.'], 'signing_url' => 'https://app.example.com/s',
+            'contract_url' => null, 'upload_url' => 'https://app.example.com/u',
+        ]];
+
+        return [
+            'owner-reminder' => ['emails.notifications.real-estate-owner-reminder', $data],
+            'rgpd-consent-request' => ['emails.notifications.real-estate-rgpd-consent-request', $data],
+            'rgpd-consent-confirmed' => ['emails.notifications.real-estate-rgpd-consent-confirmed', $data],
+            'rgpd-signed' => ['emails.notifications.real-estate-rgpd-signed', $data],
+            'listing-contract-request' => ['emails.notifications.real-estate-listing-contract-request', $data],
+            'property-documents-request' => ['emails.notifications.real-estate-property-documents-request', $data],
+            'property-document-rejected' => ['emails.notifications.real-estate-property-document-rejected', $data],
+            'property-documents-submitted' => ['emails.notifications.real-estate-property-documents-submitted', $data],
+        ];
+    }
+
+    /**
+     * Real-estate emails carry the mediation identity and the real-estate
+     * team's contacts — not the credit intermediary's BdP bar, financiamento@
+     * and the Portimão address they used to inherit (Ricardo, 23/09/2026).
+     */
+    #[DataProvider('realEstateTemplateProvider')]
+    public function test_real_estate_emails_carry_the_real_estate_footer(string $view, array $data): void
+    {
+        $html = View::make($view, $data)->render();
+
+        $this->assertStringContainsString('img/email/email-header.png', $html);
+        $this->assertStringContainsString('imobiliaria@lfimovida.pt', $html);
+        $this->assertStringContainsString('912 653 866', $html);
+        $this->assertStringContainsString('wa.me/351912653866', $html);
+        $this->assertStringContainsString('Mediação Imobiliária', $html);
+        $this->assertStringContainsString('515326720', $html);
+
+        $this->assertStringNotContainsString('Registo BdP', $html);
+        $this->assertStringNotContainsString('financiamento@lfimovida.pt', $html);
+        $this->assertStringNotContainsString('Portimão', $html);
+    }
+
+    public function test_the_ami_licence_appears_only_once_it_is_known(): void
+    {
+        [$view, $data] = self::realEstateTemplateProvider()['owner-reminder'];
+
+        $this->assertStringNotContainsString('AMI', View::make($view, $data)->render());
+
+        config(['real_estate_mediator.ami_license' => '12345']);
+        $this->assertStringContainsString('Licença AMI n.º 12345', View::make($view, $data)->render());
+    }
 }
