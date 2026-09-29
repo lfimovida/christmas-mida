@@ -220,6 +220,45 @@ class RealEstateCreditLinkTest extends TestCase
     }
 
     /**
+     * LF-100416 — com o processo de crédito aberto em «Propostas Recebidas»,
+     * o cartão «Análise de Crédito» mandava mudar para «Processo em Análise de
+     * Crédito» enquanto o cartão de etapa (pendingReason) dizia, e bem,
+     * «CPCV»: o automatismo nunca salta o CPCV. Os dois cartões dizem agora o
+     * mesmo passo; no CPCV o passo é a etapa do crédito; depois dela, nada.
+     */
+    public function test_the_credit_card_names_the_same_next_step_as_the_stage_card(): void
+    {
+        $this->acceptedOffer();
+        $this->process->forceFill(['stage' => 'Propostas Recebidas'])->save();
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.open-credit-analysis', ['id' => $this->process->id]))
+            ->assertSessionHasNoErrors();
+        $this->assertSame('Propostas Recebidas', $this->process->fresh()->stage, 'aberto antes do CPCV, espera');
+
+        $hint = $this->creditPayload()['open_hint'];
+        $stageCard = \App\Services\RealEstateStageAutoAdvance::pendingReason($this->process->fresh());
+
+        // Âncora: o cartão de etapa diz «CPCV» — é a referência.
+        $this->assertStringStartsWith('Passar a «CPCV» é contigo', $stageCard);
+        $this->assertStringContainsString('Passar a «CPCV» é contigo', $hint);
+        $this->assertStringNotContainsString('muda a etapa deste processo para «Processo em Análise de Crédito»', $hint);
+
+        // No CPCV (automatismo desligado, senão já teria avançado sozinho) o
+        // passo é a etapa do crédito.
+        $this->process->forceFill(['stage' => 'CPCV', 'auto_advance_enabled' => false])->save();
+        $this->assertSame(
+            'O processo de crédito já está aberto — muda a etapa deste processo para «Processo em Análise de Crédito».',
+            $this->creditPayload()['open_hint']
+        );
+
+        // Já na etapa do crédito ou depois dela: não há passo a pedir.
+        $this->process->forceFill(['stage' => RealEstateProcess::CREDIT_STAGE])->save();
+        $this->assertNull($this->creditPayload()['open_hint']);
+        $this->process->forceFill(['stage' => 'Escriturado'])->save();
+        $this->assertNull($this->creditPayload()['open_hint']);
+    }
+
+    /**
      * Um Agente Imobiliário não entra em /processos hoje, e por isso não leva
      * um botão que lhe daria 404.
      */
