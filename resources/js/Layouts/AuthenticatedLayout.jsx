@@ -46,12 +46,13 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                 notificação de /notificacoes (o destino do sininho) nascia por
                 baixo do aviso, sem receber o clique. Abaixo dessa altura fica
                 com os 300 px que já tem nos ecrãs pequenos; o herói é só fundo
-                decorativo. */}
+                decorativo. LF-100418: no telemóvel, com o aviso aberto, desce
+                a 180 px (regra `lf-hero-above-cookies` em app.css). */}
             <header
                 style={{
                     backgroundPosition: "bottom"
                 }}
-                className="bg-hero w-full min-h-[300px] pb-6 pt-4 px-4 sm:pb-8 sm:pt-6 sm:px-6 [@media(min-width:1024px)_and_(min-height:801px)]:min-h-[450px] lg:pt-12 lg:px-12 bg-neutral-900"
+                className="lf-hero-above-cookies bg-hero w-full min-h-[300px] pb-6 pt-4 px-4 sm:pb-8 sm:pt-6 sm:px-6 [@media(min-width:1024px)_and_(min-height:801px)]:min-h-[450px] lg:pt-12 lg:px-12 bg-neutral-900"
             >
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-0">
                     {/* Logo and Hamburger - Always aligned in same row */}
