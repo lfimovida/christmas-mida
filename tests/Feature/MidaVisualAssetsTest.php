@@ -103,7 +103,8 @@ class MidaVisualAssetsTest extends TestCase
 
         $this->assertSame($first, (int) DB::table('mida_visual_active')->where('id', 1)->value('release_id'));
         $this->assertSame(2, DB::table('mida_visual_releases')->count());
-        $this->actingAs($designer)->get(route('admin.general-settings.index'))->assertForbidden();
+        $this->actingAs($designer)->get(route('admin.general-settings.index'))
+            ->assertRedirect(route('homepage'))->assertSessionHas('error');
 
         $marketing = User::factory()->create();
         $marketing->assignRole(Role::findOrCreate('MarketingDirector', 'web'));

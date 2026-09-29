@@ -11,26 +11,29 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('mida_visual_releases', function (Blueprint $table) {
+            $table->engine = 'InnoDB';
             $table->id();
             $table->text('note');
             $table->json('bust');
             $table->json('full');
-            $table->foreignId('created_by')->nullable()->constrained('users')->nullOnDelete();
+            $table->unsignedBigInteger('created_by')->nullable()->index();
             $table->timestamp('created_at')->useCurrent();
         });
 
         Schema::create('mida_visual_active', function (Blueprint $table) {
+            $table->engine = 'InnoDB';
             $table->id();
-            $table->foreignId('release_id')->nullable()->constrained('mida_visual_releases')->restrictOnDelete();
+            $table->unsignedBigInteger('release_id')->nullable()->index();
             $table->unsignedBigInteger('revision')->default(0);
             $table->timestamp('updated_at')->nullable();
         });
 
         Schema::create('mida_visual_activation_events', function (Blueprint $table) {
+            $table->engine = 'InnoDB';
             $table->id();
-            $table->foreignId('from_release_id')->nullable()->constrained('mida_visual_releases')->restrictOnDelete();
-            $table->foreignId('to_release_id')->constrained('mida_visual_releases')->restrictOnDelete();
-            $table->foreignId('actor_id')->nullable()->constrained('users')->nullOnDelete();
+            $table->unsignedBigInteger('from_release_id')->nullable()->index();
+            $table->unsignedBigInteger('to_release_id')->index();
+            $table->unsignedBigInteger('actor_id')->nullable()->index();
             $table->text('reason')->nullable();
             $table->timestamp('created_at')->useCurrent();
         });

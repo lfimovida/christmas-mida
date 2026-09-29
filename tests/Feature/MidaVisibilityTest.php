@@ -29,8 +29,11 @@ class MidaVisibilityTest extends TestCase
     use RefreshDatabase;
 
     private User $ceo;
+
     private User $marketing;
+
     private User $designer;
+
     private User $consultant;
 
     protected function setUp(): void
@@ -113,7 +116,7 @@ class MidaVisibilityTest extends TestCase
 
         $this->actingAs($this->designer)
             ->get(route('admin.general-settings.index'))
-            ->assertForbidden();
+            ->assertRedirect(route('homepage'))->assertSessionHas('error');
     }
 
     public function test_the_marketing_director_reaches_the_api_and_the_widget_by_default(): void

@@ -121,7 +121,8 @@ class HomepagePerRoleTest extends TestCase
 
         $this->assertSame('/admin/mida-assets', route('admin.mida-assets.index', [], false));
         $this->actingAs($designer)->get(route('admin.mida-assets.index'))->assertOk();
-        $this->actingAs($designer)->get(route('admin.general-settings.index'))->assertForbidden();
+        $this->actingAs($designer)->get(route('admin.general-settings.index'))
+            ->assertRedirect(route('homepage'))->assertSessionHas('error');
 
         $consultant = $this->userWithRole('Consultant');
         $this->actingAs($consultant)->get(route('homepage'))

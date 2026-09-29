@@ -19,6 +19,7 @@ class MidaVisualReleaseBootstrapTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->withoutVite();
         config()->set('services.mida.visual_assets_enabled', true);
         Storage::fake('private');
     }
