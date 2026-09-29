@@ -12011,6 +12011,9 @@ class ProcessManagementController extends Controller
             // exists to erase the process's data; the table was simply missed.
             \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
 
+            // The process emails (LF-100372): same reason, no foreign key.
+            \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
+
             // Delete the proposal
             $proposal->delete();
 
@@ -12019,6 +12022,7 @@ class ProcessManagementController extends Controller
             // E os ficheiros da conversa (LF-100371), depois do commit: sem as
             // linhas e sem o processo, nenhuma retirada os voltaria a alcançar.
             \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
+            \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
 
             Log::info('Credit process deleted by CEO', [
                 'proposal_id' => $id,

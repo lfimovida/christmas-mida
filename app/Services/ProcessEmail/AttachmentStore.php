@@ -123,6 +123,24 @@ class AttachmentStore
         $written = [];
         $disk = Storage::disk(DocumentStorageService::DISK);
 
+        try {
+            self::storeEach($email, $attachments, $disk, $written);
+        } catch (\Throwable $e) {
+            // The caller rolls the email back and never sees the paths of a
+            // failed call: the files written so far go here, or they would
+            // stay on disk with no row (client data no purge reaches).
+            foreach ($written as $path) {
+                $disk->delete($path);
+            }
+            throw $e;
+        }
+
+        return $written;
+    }
+
+    /** @param array<int, string> $written */
+    private static function storeEach(ProcessEmail $email, array $attachments, $disk, array &$written): void
+    {
         foreach (array_slice($attachments, 0, 30) as $attachment) {
             $name = self::safeDisplayName($attachment['filename'] ?? null);
             [$mime, $refusal] = self::inspect($attachment['content'], $name);
@@ -156,8 +174,6 @@ class AttachmentStore
 
             ProcessEmailAttachment::create($row);
         }
-
-        return $written;
     }
 
     /** O conteúdo decifrado de um anexo guardado. */
@@ -228,6 +244,20 @@ class AttachmentStore
      * `throw => false`, por isso o resultado é verificado e fica em log de erro
      * (a armadilha do purgeFines, LF-100200).
      */
+    /**
+     * Deleting a process erases its email rows too: there is no foreign key
+     * (MyISAM), so without this the emails, attachment rows and AI summaries
+     * would outlive the process, unreachable by any screen or withdrawal.
+     * Called inside the delete transaction; the files go with purgeFilesFor()
+     * after the commit.
+     */
+    public static function deleteRowsFor(int $proposalId): void
+    {
+        ProcessEmailAttachment::where('proposal_id', $proposalId)->delete();
+        ProcessEmail::where('proposal_id', $proposalId)->delete();
+        \App\Models\ProcessEmailSummary::where('proposal_id', $proposalId)->delete();
+    }
+
     public static function purgeFilesFor(int $proposalId): void
     {
         $dir = self::DIRECTORY . '/' . $proposalId;
