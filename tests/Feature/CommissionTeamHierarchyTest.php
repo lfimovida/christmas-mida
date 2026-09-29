@@ -425,6 +425,29 @@ class CommissionTeamHierarchyTest extends TestCase
         );
     }
 
+    public function test_a_director_whose_fk_points_at_himself_is_not_in_his_own_fk_team(): void
+    {
+        // Sem linhas de Supervision, a equipa vem da FK; um supervisor_id que
+        // aponta para o próprio não o pode pôr na própria equipa.
+        Log::spy();
+
+        $director = $this->makeUser('JuniorDistrictDirector', []);
+        $director->update(['supervisor_id' => $director->id]);
+        $consultant = $this->makeUser('Consultant', ['supervisor_id' => $director->id]);
+
+        $own = $this->makeCancelledPolicy($director);
+        $policy = $this->makeCancelledPolicy($consultant);
+
+        $this->assertSame([$consultant->id], $director->subordinatesAt($this->aprilEnd())->pluck('id')->all());
+
+        $summary = (new JuniorDistrictDirectorCommission($director, self::MONTH, self::YEAR))->calculate();
+        $this->assertSame([$policy->number], $this->teamCancelledNumbers($summary), "The director's own policy must not come back as team production");
+
+        Log::shouldHaveReceived('warning')->withArgs(
+            fn ($message) => str_contains($message, "#{$director->id} is recorded as their own supervisor")
+        );
+    }
+
     public function test_a_cycle_closed_through_a_team_director_does_not_bring_the_director_into_his_own_team(): void
     {
         Log::spy();
