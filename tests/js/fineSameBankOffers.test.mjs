@@ -158,6 +158,18 @@ test('o diálogo pergunta substituir / novo cenário e não submete sem escolha'
     assert.match(detail, /purpose: data\?\.fine_purpose \|\| ''/);
 });
 
+test('«Carregar FINE» sem análise também pergunta substituir / novo cenário', () => {
+    // One module-level component for both dialogs (never declared inside another).
+    assert.match(detail, /^function FineConflictChoice\(/m);
+    assert.equal(detail.split('<FineConflictChoice').length - 1, 2);
+    const card = detail.slice(detail.indexOf('function BanksProcessCard('));
+    assert.match(card, /fineSlotConflicts\(fines, \{ bankContactId: pendingFineBankId, bankName: pendingFineBankName, scenarioType: pendingFineScenario \|\| null \}\)/);
+    assert.match(card, /disabled=\{uploading \|\| pendingFineChoiceMissing\}/);
+    assert.match(card, /payload\.fine_action = pendingFineChoice\.fineChoice;/);
+    // Changing the bank or the scenario restarts the choice.
+    assert.equal(card.split('setPendingFineChoice(NO_FINE_CHOICE); }}').length - 1, 2);
+});
+
 test('o nome do novo cenário pode ser apagado: a sugestão só entra ao escolher a opção', () => {
     const fn = detail.slice(detail.indexOf('const changeFineChoice = (patch) => {'), detail.indexOf('// LF-100211 (U1)'));
     // The default is keyed on the CHOICE being made, not on the field being empty.

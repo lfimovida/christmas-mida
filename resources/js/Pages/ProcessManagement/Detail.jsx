@@ -2842,6 +2842,103 @@ function SimMapSaveStatus({ status, lastSavedAt, onRetry, onReload, onForceSave 
 }
 
 // Simulation Map Card Component
+// LF-100380 — the bank already has a FINE in this scenario: nothing is ever
+// deleted just because bank + scenario match, the GC chooses. Shared by the
+// analysis review dialog and the manual «Carregar FINE» dialog. Module-level
+// on purpose: a component declared inside another remounts on every render
+// and the name field would lose focus.
+function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replaceFineId = '', offerLabel = '', canBeMain = false, onChange, radioName = 'fine-choice', inputId = 'fine-offer-label' }) {
+    const offerName = fineOfferColumnName(bankName, offerLabel);
+    return (
+        <fieldset className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3" data-testid="fine-conflict-choice">
+            <legend className="px-1 text-[11px] sm:text-xs font-semibold text-amber-800">
+                Este banco já tem {conflicts.length === 1 ? 'uma FINE' : `${conflicts.length} FINEs`} neste cenário
+            </legend>
+            <p className="text-[10px] sm:text-[11px] text-amber-800 mb-2">
+                {conflicts.map(f => `«${fineConflictLabel(f, bankName)}»`).join(', ')}.
+                {' '}Esta FINE é a mesma oferta (corrigida) ou outra oferta do mesmo banco, por exemplo aquisição + obras?
+            </p>
+            {canBeMain && (
+                <label className="flex items-start gap-2 text-xs sm:text-sm text-gray-800 mb-2 cursor-pointer">
+                    <input
+                        type="radio"
+                        name={radioName}
+                        value="main"
+                        checked={choice === 'main'}
+                        onChange={() => onChange({ fineChoice: 'main' })}
+                        className="mt-0.5 accent-primary"
+                    />
+                    <span>
+                        <strong>Submeter como a FINE principal do banco</strong>
+                        <span className="block text-[10px] sm:text-[11px] text-gray-600">Este banco não tem FINE principal neste cenário: esta fica na coluna «{bankName}», e as outras mantêm-se.</span>
+                    </span>
+                </label>
+            )}
+            <label className="flex items-start gap-2 text-xs sm:text-sm text-gray-800 mb-2 cursor-pointer">
+                <input
+                    type="radio"
+                    name={radioName}
+                    value="replace"
+                    checked={choice === 'replace'}
+                    onChange={() => onChange({ fineChoice: 'replace' })}
+                    className="mt-0.5 accent-primary"
+                />
+                <span>
+                    <strong>Substituir a FINE existente</strong>
+                    <span className="block text-[10px] sm:text-[11px] text-gray-600">A FINE anterior é apagada e esta fica no lugar dela, na mesma coluna do mapa.</span>
+                </span>
+            </label>
+            {choice === 'replace' && conflicts.length > 1 && (
+                <select
+                    aria-label="FINE a substituir"
+                    value={replaceFineId || ''}
+                    onChange={(e) => onChange({ replaceFineId: e.target.value })}
+                    className="w-full rounded-lg px-3 py-2 mb-2 text-sm bg-white text-gray-800 border border-amber-200 focus:ring-2 focus:ring-primary"
+                >
+                    <option value="">Escolher a FINE a substituir…</option>
+                    {conflicts.map(f => (
+                        <option key={f.id} value={String(f.id)}>{fineConflictLabel(f, bankName)}</option>
+                    ))}
+                </select>
+            )}
+            <label className="flex items-start gap-2 text-xs sm:text-sm text-gray-800 cursor-pointer">
+                <input
+                    type="radio"
+                    name={radioName}
+                    value="new_offer"
+                    checked={choice === 'new_offer'}
+                    onChange={() => onChange({ fineChoice: 'new_offer' })}
+                    className="mt-0.5 accent-primary"
+                />
+                <span>
+                    <strong>Criar um novo cenário de comparação</strong>
+                    <span className="block text-[10px] sm:text-[11px] text-gray-600">As duas FINEs ficam; esta aparece numa coluna própria do mapa, ao lado da outra.</span>
+                </span>
+            </label>
+            {choice === 'new_offer' && (
+                <div className="mt-2 pl-6">
+                    <label className="block text-[10px] sm:text-[11px] font-semibold text-gray-700 mb-1" htmlFor={inputId}>
+                        Nome do novo cenário (cabeçalho da coluna)
+                    </label>
+                    <input
+                        id={inputId}
+                        type="text"
+                        maxLength={60}
+                        value={offerLabel || ''}
+                        onChange={(e) => onChange({ offerLabel: e.target.value })}
+                        className="w-full rounded-lg px-3 py-2 text-sm bg-white text-gray-800 border border-amber-200 focus:ring-2 focus:ring-primary"
+                    />
+                    <p className="text-[10px] sm:text-[11px] text-gray-600 mt-1">
+                        {offerName
+                            ? <>A coluna vai chamar-se <strong>«{offerName}»</strong>.</>
+                            : <>Escreva o que distingue esta oferta (ex.: «{bankName} – Aquisição + obras»).</>}
+                    </p>
+                </div>
+            )}
+        </fieldset>
+    );
+}
+
 function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null, onFineErrorChange = null, lifeQuoteCoverages = "", bankFines = [], dpaCompositions = {} }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
@@ -4607,101 +4704,18 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     : <>A extração não identificou o cenário desta FINE — escolha-o para o cliente a ver na coluna certa.</>}
                             </p>
                         </div>
-                        {/* LF-100380 — o banco já tem FINE neste cenário. Nunca se
-                            apaga nada por coincidir banco + cenário: a GC escolhe. */}
-                        {(() => {
-                            const conflicts = fineReviewConflicts(fineReview);
-                            if (!conflicts.length) return null;
-                            const offerName = fineOfferColumnName(fineReview.bankName, fineReview.offerLabel);
-                            return (
-                                <fieldset className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3" data-testid="fine-conflict-choice">
-                                    <legend className="px-1 text-[11px] sm:text-xs font-semibold text-amber-800">
-                                        Este banco já tem {conflicts.length === 1 ? 'uma FINE' : `${conflicts.length} FINEs`} neste cenário
-                                    </legend>
-                                    <p className="text-[10px] sm:text-[11px] text-amber-800 mb-2">
-                                        {conflicts.map(f => `«${fineConflictLabel(f, fineReview.bankName)}»`).join(', ')}.
-                                        {' '}Esta FINE é a mesma oferta (corrigida) ou outra oferta do mesmo banco, por exemplo aquisição + obras?
-                                    </p>
-                                    {!fineSlotHasMain(fineReview) && (
-                                        <label className="flex items-start gap-2 text-xs sm:text-sm text-gray-800 mb-2 cursor-pointer">
-                                            <input
-                                                type="radio"
-                                                name="fine-choice"
-                                                value="main"
-                                                checked={fineReview.fineChoice === 'main'}
-                                                onChange={() => changeFineChoice({ fineChoice: 'main' })}
-                                                className="mt-0.5 accent-primary"
-                                            />
-                                            <span>
-                                                <strong>Submeter como a FINE principal do banco</strong>
-                                                <span className="block text-[10px] sm:text-[11px] text-gray-600">Este banco não tem FINE principal neste cenário: esta fica na coluna «{fineReview.bankName}», e as outras mantêm-se.</span>
-                                            </span>
-                                        </label>
-                                    )}
-                                    <label className="flex items-start gap-2 text-xs sm:text-sm text-gray-800 mb-2 cursor-pointer">
-                                        <input
-                                            type="radio"
-                                            name="fine-choice"
-                                            value="replace"
-                                            checked={fineReview.fineChoice === 'replace'}
-                                            onChange={() => changeFineChoice({ fineChoice: 'replace' })}
-                                            className="mt-0.5 accent-primary"
-                                        />
-                                        <span>
-                                            <strong>Substituir a FINE existente</strong>
-                                            <span className="block text-[10px] sm:text-[11px] text-gray-600">A FINE anterior é apagada e esta fica no lugar dela, na mesma coluna do mapa.</span>
-                                        </span>
-                                    </label>
-                                    {fineReview.fineChoice === 'replace' && conflicts.length > 1 && (
-                                        <select
-                                            aria-label="FINE a substituir"
-                                            value={fineReview.replaceFineId || ''}
-                                            onChange={(e) => changeFineChoice({ replaceFineId: e.target.value })}
-                                            className="w-full rounded-lg px-3 py-2 mb-2 text-sm bg-white text-gray-800 border border-amber-200 focus:ring-2 focus:ring-primary"
-                                        >
-                                            <option value="">Escolher a FINE a substituir…</option>
-                                            {conflicts.map(f => (
-                                                <option key={f.id} value={String(f.id)}>{fineConflictLabel(f, fineReview.bankName)}</option>
-                                            ))}
-                                        </select>
-                                    )}
-                                    <label className="flex items-start gap-2 text-xs sm:text-sm text-gray-800 cursor-pointer">
-                                        <input
-                                            type="radio"
-                                            name="fine-choice"
-                                            value="new_offer"
-                                            checked={fineReview.fineChoice === 'new_offer'}
-                                            onChange={() => changeFineChoice({ fineChoice: 'new_offer' })}
-                                            className="mt-0.5 accent-primary"
-                                        />
-                                        <span>
-                                            <strong>Criar um novo cenário de comparação</strong>
-                                            <span className="block text-[10px] sm:text-[11px] text-gray-600">As duas FINEs ficam; esta aparece numa coluna própria do mapa, ao lado da outra.</span>
-                                        </span>
-                                    </label>
-                                    {fineReview.fineChoice === 'new_offer' && (
-                                        <div className="mt-2 pl-6">
-                                            <label className="block text-[10px] sm:text-[11px] font-semibold text-gray-700 mb-1" htmlFor="fine-offer-label">
-                                                Nome do novo cenário (cabeçalho da coluna)
-                                            </label>
-                                            <input
-                                                id="fine-offer-label"
-                                                type="text"
-                                                maxLength={60}
-                                                value={fineReview.offerLabel || ''}
-                                                onChange={(e) => changeFineChoice({ offerLabel: e.target.value })}
-                                                className="w-full rounded-lg px-3 py-2 text-sm bg-white text-gray-800 border border-amber-200 focus:ring-2 focus:ring-primary"
-                                            />
-                                            <p className="text-[10px] sm:text-[11px] text-gray-600 mt-1">
-                                                {offerName
-                                                    ? <>A coluna vai chamar-se <strong>«{offerName}»</strong>.</>
-                                                    : <>Escreva o que distingue esta oferta (ex.: «{fineReview.bankName} – Aquisição + obras»).</>}
-                                            </p>
-                                        </div>
-                                    )}
-                                </fieldset>
-                            );
-                        })()}
+                        {/* LF-100380 — o banco já tem FINE neste cenário: a GC escolhe. */}
+                        {fineReviewConflicts(fineReview).length > 0 && (
+                            <FineConflictChoice
+                                conflicts={fineReviewConflicts(fineReview)}
+                                bankName={fineReview.bankName}
+                                choice={fineReview.fineChoice}
+                                replaceFineId={fineReview.replaceFineId}
+                                offerLabel={fineReview.offerLabel}
+                                canBeMain={!fineSlotHasMain(fineReview)}
+                                onChange={changeFineChoice}
+                            />
+                        )}
                         <p className="text-[11px] sm:text-xs text-gray-500 mb-2">
                             {fineReview.groups.length > 0 ? (
                                 <>Valores extraídos automaticamente, um bloco por cenário descrito na FINE.
@@ -5732,6 +5746,10 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     const [pendingFineBankId, setPendingFineBankId] = useState('');
     // LF-100181 — o cenário da FINE carregada à mão (o caminho sem extração).
     const [pendingFineScenario, setPendingFineScenario] = useState('');
+    // LF-100380 — the replace / new-scenario choice when that bank already has a
+    // FINE in that scenario (same rules as the analysis review dialog).
+    const NO_FINE_CHOICE = { fineChoice: '', replaceFineId: '', offerLabel: '' };
+    const [pendingFineChoice, setPendingFineChoice] = useState(NO_FINE_CHOICE);
     const fileRef = useRef(null);
     // LF-1146 — a simulação de seguro emitida pela Real Vida que a GC pode
     // carregar. Vive NO PROCESSO (disco privado, rota autenticada), não no
@@ -5754,31 +5772,65 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
         setPendingFine(file);
         setPendingFineBankId(ordered[0]?.id ? String(ordered[0].id) : '');
         setPendingFineScenario('');
+        setPendingFineChoice(NO_FINE_CHOICE);
     };
+
+    // LF-100380 — the FINEs already in the slot this upload would take.
+    const pendingFineBankName = ordered.find((b) => String(b.id) === String(pendingFineBankId))?.bank_name || '';
+    const pendingFineConflicts = pendingFineBankId
+        ? fineSlotConflicts(fines, { bankContactId: pendingFineBankId, bankName: pendingFineBankName, scenarioType: pendingFineScenario || null })
+        : [];
+    const pendingFineCanBeMain = !pendingFineConflicts.some((f) => !f.offer_label);
+    const pendingFineChoiceMissing = (() => {
+        if (!pendingFineConflicts.length) return false;
+        const { fineChoice, replaceFineId, offerLabel } = pendingFineChoice;
+        if (fineChoice === 'replace') return !(replaceFineId || pendingFineConflicts.length === 1);
+        if (fineChoice === 'new_offer') return !fineOfferColumnName(pendingFineBankName, offerLabel);
+        if (fineChoice === 'main') return !pendingFineCanBeMain;
+        return true;
+    })();
+    const changePendingFineChoice = (patch) => setPendingFineChoice((prev) => {
+        const next = { ...prev, ...patch };
+        // As in the review dialog: suggest a name only when the option is picked.
+        if (patch.fineChoice === 'new_offer' && !next.offerLabel) {
+            next.offerLabel = fineDefaultOfferLabel(pendingFineBankName, '', pendingFineConflicts);
+        }
+        return next;
+    });
 
     const addFine = () => {
         const file = pendingFine;
-        if (!file) return;
+        if (!file || pendingFineChoiceMissing) return;
         setUploading(true);
         const payload = { file };
         if (pendingFineBankId) payload.bank_contact_id = pendingFineBankId;
         if (pendingFineScenario) payload.scenario_type = pendingFineScenario;
+        if (pendingFineConflicts.length && pendingFineChoice.fineChoice) {
+            payload.fine_action = pendingFineChoice.fineChoice;
+            if (pendingFineChoice.fineChoice === 'replace') {
+                payload.replace_fine_id = pendingFineChoice.replaceFineId || String(pendingFineConflicts[0].id);
+            }
+            if (pendingFineChoice.fineChoice === 'new_offer') payload.offer_label = pendingFineChoice.offerLabel;
+        }
         router.post(route('process.fines.upload', { id: proposalId }), payload, {
             forceFormData: true,
             preserveScroll: true,
-            onSuccess: () => handleToast({ message: 'FINE submetida.', type: 'success' }),
-            onError: (e) => handleToast({ message: 'Falha no upload', description: Object.values(e)[0] || 'PDF, máx. 20MB.', type: 'error' }),
-            onFinish: () => {
-                setUploading(false);
+            onSuccess: () => {
+                handleToast({ message: 'FINE submetida.', type: 'success' });
                 setPendingFine(null);
+                setPendingFineChoice(NO_FINE_CHOICE);
                 if (fileRef.current) fileRef.current.value = '';
             },
+            // A refusal (e.g. the slot changed meanwhile) keeps the dialog open.
+            onError: (e) => handleToast({ message: 'Falha no upload', description: Object.values(e)[0] || 'PDF, máx. 20MB.', type: 'error' }),
+            onFinish: () => setUploading(false),
         });
     };
 
     const cancelFine = () => {
         setPendingFine(null);
         setPendingFineScenario('');
+        setPendingFineChoice(NO_FINE_CHOICE);
         if (fileRef.current) fileRef.current.value = '';
     };
 
@@ -6230,7 +6282,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                         </p>
                         <select
                             value={pendingFineBankId}
-                            onChange={(e) => setPendingFineBankId(e.target.value)}
+                            onChange={(e) => { setPendingFineBankId(e.target.value); setPendingFineChoice(NO_FINE_CHOICE); }}
                             disabled={uploading}
                             className="w-full rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-accent mb-5"
                         >
@@ -6241,7 +6293,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                         </select>
                         <select
                             value={pendingFineScenario}
-                            onChange={(e) => setPendingFineScenario(e.target.value)}
+                            onChange={(e) => { setPendingFineScenario(e.target.value); setPendingFineChoice(NO_FINE_CHOICE); }}
                             disabled={uploading}
                             className="w-full rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-accent mb-5"
                         >
@@ -6249,12 +6301,26 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                 <option key={o.value || 'none'} value={o.value}>{o.label}</option>
                             ))}
                         </select>
+                        {pendingFineConflicts.length > 0 && (
+                            <FineConflictChoice
+                                conflicts={pendingFineConflicts}
+                                bankName={pendingFineBankName}
+                                choice={pendingFineChoice.fineChoice}
+                                replaceFineId={pendingFineChoice.replaceFineId}
+                                offerLabel={pendingFineChoice.offerLabel}
+                                canBeMain={pendingFineCanBeMain}
+                                onChange={changePendingFineChoice}
+                                radioName="fine-upload-choice"
+                                inputId="fine-upload-offer-label"
+                            />
+                        )}
                         <div className="flex justify-end gap-2">
                             <button type="button" onClick={cancelFine} disabled={uploading}
                                 className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-60">
                                 Cancelar
                             </button>
-                            <button type="button" onClick={addFine} disabled={uploading}
+                            <button type="button" onClick={addFine} disabled={uploading || pendingFineChoiceMissing}
+                                title={pendingFineChoiceMissing ? 'Escolha substituir a FINE existente ou criar um novo cenário de comparação' : undefined}
                                 className="px-6 py-2 rounded-lg bg-accent text-white font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
                                 {uploading ? (<><FaSpinner className="animate-spin" /> A enviar…</>) : 'Submeter FINE'}
                             </button>

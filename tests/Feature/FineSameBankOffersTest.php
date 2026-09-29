@@ -593,6 +593,55 @@ class FineSameBankOffersTest extends TestCase
         $this->assertNull($moved->offer_label);
     }
 
+    // ---- the manual upload (no analysis) — validation 29/09, finding 3 ------
+
+    private function uploadManually(Proposal $p, string $file, array $extra = [])
+    {
+        return $this->actingAs($this->gc)->post(route('process.fines.upload', $p->id), $extra + [
+            'file' => \Illuminate\Http\UploadedFile::fake()->create($file, 10, 'application/pdf'),
+            'bank_contact_id' => $this->cgd()->id,
+            'scenario_type' => 'mista',
+        ]);
+    }
+
+    public function test_a_manual_upload_into_a_taken_slot_without_a_choice_writes_nothing(): void
+    {
+        $p = $this->makeProposal();
+        $first = $this->withFirstFine($p);
+
+        $this->uploadManually($p, 'cgd-obras.pdf')->assertSessionHasErrors('fine_action');
+
+        $this->assertSame([$first->id], BankFine::where('proposal_id', $p->id)->pluck('id')->all());
+    }
+
+    public function test_a_manual_upload_can_be_a_new_comparison_scenario(): void
+    {
+        $p = $this->makeProposal();
+        $first = $this->withFirstFine($p);
+
+        $this->uploadManually($p, 'cgd-obras.pdf', ['fine_action' => 'new_offer', 'offer_label' => 'Obras'])->assertSessionHasNoErrors();
+
+        $fines = BankFine::where('proposal_id', $p->id)->orderBy('id')->get();
+        $this->assertCount(2, $fines);
+        $this->assertNull($fines[0]->offer_label);
+        $this->assertSame('Caixa Geral de Depósitos – Obras', $fines[1]->offer_label);
+        $this->assertTrue(Storage::disk('private')->exists($first->path));
+    }
+
+    public function test_a_manual_upload_replaces_only_the_chosen_fine_and_repoints_its_column(): void
+    {
+        $p = $this->makeProposal();
+        $first = $this->withFirstFine($p);
+        $column = FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 0, 'scenario_type' => 'mista', 'bank_name' => 'CGD', 'source_bank_fine_id' => $first->id]);
+
+        $this->uploadManually($p, 'cgd-v2.pdf', ['fine_action' => 'replace', 'replace_fine_id' => $first->id])->assertSessionHasNoErrors();
+
+        $new = BankFine::where('proposal_id', $p->id)->sole();
+        $this->assertNotSame($first->id, $new->id);
+        $this->assertFalse(Storage::disk('private')->exists($first->path));
+        $this->assertSame($new->id, (int) $column->fresh()->source_bank_fine_id);
+    }
+
     /** Validation 29/09 (finding 2): moving an offer never duplicates its name in the new scenario. */
     public function test_moving_an_offer_to_a_scenario_where_its_name_exists_is_refused(): void
     {
