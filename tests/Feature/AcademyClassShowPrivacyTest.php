@@ -72,6 +72,18 @@ class AcademyClassShowPrivacyTest extends TestCase
         ]);
     }
 
+    /** Grava no utilizador IBAN, NIF e telefone únicos (com o sufixo). */
+    private function withPersonalData(User $user, string $suffix): User
+    {
+        $user->forceFill([
+            'iban' => self::SECRETS['iban'].$suffix,
+            'taxpayer_number' => self::SECRETS['taxpayer_number'].$suffix,
+            'phone_number' => self::SECRETS['phone_number'].$suffix,
+        ])->save();
+
+        return $user;
+    }
+
     /** Formando com candidatura e utilizador cheios de dados pessoais. */
     private function trainee(string $name, string $suffix): AcademyTrainee
     {
@@ -79,11 +91,7 @@ class AcademyClassShowPrivacyTest extends TestCase
             'name' => $name,
             'email' => "formando.{$suffix}@invalid.example",
         ]);
-        $user->forceFill([
-            'iban' => self::SECRETS['iban'].$suffix,
-            'taxpayer_number' => self::SECRETS['taxpayer_number'].$suffix,
-            'phone_number' => self::SECRETS['phone_number'].$suffix,
-        ])->save();
+        $this->withPersonalData($user, $suffix);
 
         $candidate = AcademyCandidate::create([
             'nome_completo' => "{$name} Candidatura",
@@ -108,12 +116,18 @@ class AcademyClassShowPrivacyTest extends TestCase
     }
 
     /**
-     * Turma com um formando inscrito e outro disponível; devolve
-     * [turma, inscrito, disponível].
+     * Turma com formador principal e adicional (ambos com dados pessoais), um
+     * formando inscrito e outro disponível; devolve [turma, inscrito, disponível].
      */
-    private function classWithTrainees(?int $formadorId): array
+    private function classWithTrainees(AcademyTrainer $main): array
     {
-        $class = $this->makeClass($formadorId);
+        $this->withPersonalData($main->user, 't');
+        $extra = $this->trainerRecord();
+        $extra->user->forceFill(['name' => 'Xavier Adicional'])->save();
+        $this->withPersonalData($extra->user, 'a');
+
+        $class = $this->makeClass($main->id);
+        $class->additionalTrainers()->sync([$extra->id]);
         $enrolled = $this->trainee('Beatriz Inscrita', 'i');
         $available = $this->trainee('Duarte Disponivel', 'd');
 
@@ -129,7 +143,7 @@ class AcademyClassShowPrivacyTest extends TestCase
         return [$class, $enrolled, $available];
     }
 
-    private function assertPropsCarryOnlyTheNeededFields(array $props, AcademyTrainee $enrolled, AcademyTrainee $available): void
+    private function assertPropsCarryOnlyTheNeededFields(array $props, AcademyTrainer $main, AcademyTrainee $enrolled, AcademyTrainee $available): void
     {
         // Âncora positiva: o seletor recebe o formando disponível com o que mostra.
         $picker = collect($props['availableTrainees'])->firstWhere('id', $available->id);
@@ -148,9 +162,15 @@ class AcademyClassShowPrivacyTest extends TestCase
         $this->assertSame('Beatriz Inscrita Candidatura', $row['trainee']['candidate']['nome_completo']);
         $this->assertSame('candidatura.i@invalid.example', $row['trainee']['candidate']['email']);
 
-        // Nenhum dado pessoal de nenhum dos dois, em nenhuma chave.
-        $json = json_encode($props, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        foreach (['i', 'd'] as $suffix) {
+        // Âncora positiva: os nomes dos formadores continuam a chegar (Show.jsx).
+        $this->assertSame($main->user->name, $props['class']['trainer']['user']['name']);
+        $this->assertSame(['Xavier Adicional'], array_column(array_column($props['class']['additional_trainers'], 'user'), 'name'));
+
+        // Nenhum dado pessoal de formandos nem de formadores, em nenhuma chave.
+        // `auth.user` é o registo de quem está a ver (partilhado por todas as
+        // páginas, HandleInertiaRequests) e fica fora: não é dado de terceiros.
+        $json = json_encode(array_diff_key($props, ['auth' => true]), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        foreach (['i', 'd', 't', 'a'] as $suffix) {
             foreach (self::SECRETS as $field => $value) {
                 $this->assertStringNotContainsString($value.$suffix, $json, "{$field} ({$suffix}) saiu nas props");
             }
@@ -173,27 +193,28 @@ class AcademyClassShowPrivacyTest extends TestCase
     /** @dataProvider directorRoles */
     public function test_class_page_sends_only_name_and_email_of_trainees(string $role): void
     {
-        [$class, $enrolled, $available] = $this->classWithTrainees(null);
+        $main = $this->trainerRecord();
+        [$class, $enrolled, $available] = $this->classWithTrainees($main);
         $this->actingAs($this->userWithRole($role));
 
         $props = $this->get(route('academy.classes.show', $class->id))
             ->assertOk()
             ->viewData('page')['props'];
 
-        $this->assertPropsCarryOnlyTheNeededFields($props, $enrolled, $available);
+        $this->assertPropsCarryOnlyTheNeededFields($props, $main, $enrolled, $available);
     }
 
     public function test_trainer_page_sends_only_name_and_email_of_trainees(): void
     {
-        $trainer = $this->trainerRecord();
-        [$class, $enrolled, $available] = $this->classWithTrainees($trainer->id);
+        $trainer = $main = $this->trainerRecord();
+        [$class, $enrolled, $available] = $this->classWithTrainees($trainer);
         $this->actingAs($trainer->user);
 
         $props = $this->get(route('academy.trainer.classes.show', $class->id))
             ->assertOk()
             ->viewData('page')['props'];
 
-        $this->assertPropsCarryOnlyTheNeededFields($props, $enrolled, $available);
+        $this->assertPropsCarryOnlyTheNeededFields($props, $main, $enrolled, $available);
     }
 
     public function test_trainer_opens_own_additional_and_global_classes_but_not_another_trainers(): void
