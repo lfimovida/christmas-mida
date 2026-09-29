@@ -337,7 +337,7 @@ function DaySummary({ day, summary, aiEnabled, aiNotice, proposalId, onDone }) {
     );
 }
 
-export default function ProcessEmailCard({ proposalId }) {
+export default function ProcessEmailCard({ proposalId, revision = null, onDocumentsChanged }) {
     const [data, setData] = useState(null);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(null);
@@ -365,6 +365,16 @@ export default function ProcessEmailCard({ proposalId }) {
     useEffect(() => {
         load();
     }, [load]);
+
+    // The page changed on the server (a document deleted elsewhere, a new email
+    // read from the mailbox): refresh the thread too, so «Guardar como
+    // documento» / «Guardado nos documentos» never needs an F5.
+    const seenRevision = useRef(revision);
+    useEffect(() => {
+        if (revision === seenRevision.current) return;
+        seenRevision.current = revision;
+        load();
+    }, [revision, load]);
 
     // Arriving from «Email dos processos» with #email-<id>: show that email
     // (even if older than the last 15), scroll to it and highlight it briefly.
@@ -516,6 +526,7 @@ export default function ProcessEmailCard({ proposalId }) {
                     onSaved={() => {
                         setSaving(null);
                         load();
+                        onDocumentsChanged?.();
                     }}
                 />
             )}

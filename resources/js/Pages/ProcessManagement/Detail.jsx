@@ -8721,7 +8721,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             regra dos Bancos Mutuantes (permissão do servidor). */}
                         {!proposal?.is_mock && effectivePermissions.canUseProcessEmail && (
                             <section className="mb-6 sm:mb-8">
-                                <ProcessEmailCard proposalId={proposal?.id} />
+                                <ProcessEmailCard
+                                    proposalId={proposal?.id}
+                                    revision={stateRevision}
+                                    onDocumentsChanged={() => router.reload({ only: LIVE_SYNC_PROPS, preserveScroll: true, preserveState: true })}
+                                />
                             </section>
                         )}
 

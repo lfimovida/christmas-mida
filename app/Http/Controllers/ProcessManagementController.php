@@ -3169,6 +3169,10 @@ class ProcessManagementController extends Controller
             $agg(\App\Models\BankSendDraft::where('proposal_id', $proposal->id)),
             $agg(\App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)),
             $agg(\App\Models\ProposalEmailLog::where('proposal_id', $proposal->id), 'sent_at'),
+            // LF-100372: an email read from a mailbox (or saved as a document)
+            // reaches an open «Email do processo» card without an F5.
+            $agg(\App\Models\ProcessEmail::where('proposal_id', $proposal->id)),
+            $agg(\App\Models\ProcessEmailAttachment::where('proposal_id', $proposal->id)),
             // As FINEs e o relatório ao cliente também viajam para o ecrã e
             // também podem mexer sem ser por esta sessão.
             $agg(\App\Models\BankFine::where('proposal_id', $proposal->id), 'created_at'),
