@@ -2851,27 +2851,6 @@ class DashboardController extends Controller
         return Inertia::render('Dashboard/Index', $props);
     }
 
-    /**
-     * Anonymize user data - keep only first name, hide all other personal details
-     */
-    private function anonymizeUserData($user)
-    {
-        if (!$user) {
-            return null;
-        }
-
-        // Extract first name only
-        $nameParts = explode(' ', $user->name ?? '');
-        $firstName = $nameParts[0] ?? 'N/A';
-
-        return [
-            'id' => $user->id,
-            'name' => $firstName,
-            'email' => null, // Hide email
-            'avatar' => null, // Hide avatar/photo
-        ];
-    }
-
     public function production()
     {
         $user_role = Auth::user()->getRoleNames()->first();
@@ -2884,7 +2863,10 @@ class DashboardController extends Controller
         $isCoordinator = in_array($user_role, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'], true);
 
         // Get user_id from request (for linking from wallets page)
-        $selectedUserId = request()->get('user_id');
+        // LF-100403 — a coordenação vê a produção anonimizada: filtrar pelo id
+        // real que o /equipa lhe mostra dava a produção daquela pessoa. Para
+        // esses papéis o parâmetro é ignorado (fica a produção da empresa).
+        $selectedUserId = $isCoordinator ? null : request()->get('user_id');
 
         // Get production data for all users (similar to team but for financial director)
         $activeStatus = PolicyStatus::where('slug', 'active')->first();
@@ -2993,19 +2975,15 @@ class DashboardController extends Controller
             $monthlyProductionFunding[] = round($dailyProductionFunding[$i] ?? 0, 2);
         }
 
-        // Anonymize user data for Coordinator
+        // Só a audiência nomeada chega aqui com $user (ver $selectedUserId).
         $selectedUserData = null;
         if ($user) {
-            if ($isCoordinator) {
-                $selectedUserData = $this->anonymizeUserData($user);
-            } else {
-                $selectedUserData = [
-                    'id' => $user->id,
-                    'name' => $user->name,
-                    'email' => $user->email,
-                    'avatar' => $user->photo
-                ];
-            }
+            $selectedUserData = [
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+                'avatar' => $user->photo
+            ];
         }
 
         $resultados = [
@@ -3044,8 +3022,22 @@ class DashboardController extends Controller
         // o resto da audiência da rota (a coordenação) vê anonimizado.
         $isCoordinator = ! Auth::user()->hasAnyRole(DashboardAccess::NAMED_WALLET_ROLES);
 
+        // LF-100403 — nas linhas anonimizadas o id real do utilizador dava para
+        // reidentificar a pessoa (o /equipa mostra id e nome). Troca-se por um
+        // identificador opaco, aleatório e válido só neste pedido; é o mesmo
+        // nas três listas, que o ecrã junta por ele.
+        $opaqueIds = [];
+        $rowId = function ($userId) use ($isCoordinator, &$opaqueIds) {
+            if (! $isCoordinator) {
+                return $userId;
+            }
+
+            return $opaqueIds[$userId] ??= 'anon-'.bin2hex(random_bytes(8));
+        };
+
         // Get user_id from request (for linking from policies page)
-        $selectedUserId = request()->get('user_id');
+        // LF-100403 — anonimizado, um id real no URL não seleciona ninguém.
+        $selectedUserId = $isCoordinator ? null : request()->get('user_id');
 
         // Get active status for policies
         $activeStatus = PolicyStatus::where('slug', 'active')->first();
@@ -3073,7 +3065,7 @@ class DashboardController extends Controller
             ->with('user.roles')
             ->get()
             ->groupBy('user_id')
-            ->map(function($policies, $userId) use ($isCoordinator) {
+            ->map(function($policies, $userId) use ($isCoordinator, $rowId) {
                 $user = $policies->first()->user;
                 $walletValue = $policies->sum(fn($policy) => $policy->getValorCarteira());
                 $policyCount = $policies->count();
@@ -3099,7 +3091,7 @@ class DashboardController extends Controller
                     $nameParts = explode(' ', $user->name ?? '');
                     $firstName = $nameParts[0] ?? 'N/A';
                     return [
-                        'id' => $userId,
+                        'id' => $rowId($userId),
                         'name' => $firstName,
                         'email' => null, // Hide email
                         'wallet_value' => round($walletValue, 2),
@@ -3107,8 +3099,10 @@ class DashboardController extends Controller
                         'avatar' => null, // Hide avatar
                         'wallet_unlocked' => $walletUnlocked,
                         'wallet_supported' => $walletSupported,
-                        'register_date' => $registerDate,
-                        'unlock_start_date' => $unlockStartDate,
+                        // LF-100403 — datas exactas da pessoa: cruzáveis com a
+                        // ficha de colaborador, ficam de fora.
+                        'register_date' => null,
+                        'unlock_start_date' => null,
                         'current_api' => round($currentAPI, 2),
                         'required_api' => $requiredAPI,
                         'api_percentage' => $requiredAPI > 0 ? round(($currentAPI / $requiredAPI) * 100, 1) : 0
@@ -3152,7 +3146,7 @@ class DashboardController extends Controller
             ->with(['user', 'commission'])
             ->get()
             ->groupBy('user_id')
-            ->map(function($policies, $userId) use ($isCoordinator) {
+            ->map(function($policies, $userId) use ($isCoordinator, $rowId) {
                 $user = $policies->first()->user;
                 $totalExpected = $policies->sum('total_commission');
 
@@ -3169,7 +3163,7 @@ class DashboardController extends Controller
                     $nameParts = explode(' ', $user->name ?? '');
                     $firstName = $nameParts[0] ?? 'N/A';
                     return [
-                        'id' => $userId,
+                        'id' => $rowId($userId),
                         'name' => $firstName,
                         'email' => null, // Hide email
                         'total_expected' => round($totalExpected, 2),
@@ -3208,21 +3202,17 @@ class DashboardController extends Controller
             $walletPaymentsArray[] = round($walletPaymentsByMonth[$i] ?? 0, 2);
         }
 
-        // Get selected user data (anonymized if Coordinator)
+        // Get selected user data (só a audiência nomeada chega aqui com um id)
         $selectedUserData = null;
         if ($selectedUserId) {
             $selectedUser = User::find($selectedUserId);
             if ($selectedUser) {
-                if ($isCoordinator) {
-                    $selectedUserData = $this->anonymizeUserData($selectedUser);
-                } else {
-                    $selectedUserData = [
-                        'id' => $selectedUser->id,
-                        'name' => $selectedUser->name,
-                        'email' => $selectedUser->email,
-                        'avatar' => $selectedUser->photo
-                    ];
-                }
+                $selectedUserData = [
+                    'id' => $selectedUser->id,
+                    'name' => $selectedUser->name,
+                    'email' => $selectedUser->email,
+                    'avatar' => $selectedUser->photo
+                ];
             }
         }
 
@@ -3235,18 +3225,21 @@ class DashboardController extends Controller
             ->with('insuranceType:id,slug,name')
             ->get()
             ->groupBy('user_id')
-            ->map(function ($policies) {
-                return [
+            // LF-100403 — chave opaca quando anonimizado, e sem a lista das
+            // apólices: número, datas e ramo de cada uma encontram-se na
+            // listagem de apólices, que mostra o titular da carteira.
+            ->mapWithKeys(function ($policies, $userId) use ($isCoordinator, $rowId) {
+                return [$rowId($userId) => [
                     'count' => $policies->count(),
                     'total_wallet_value' => round($policies->sum(fn($p) => $p->getValorCarteira()), 2),
-                    'policies' => $policies->map(fn($p) => [
+                    'policies' => $isCoordinator ? [] : $policies->map(fn($p) => [
                         'number' => $p->number,
                         'cancel_date' => $p->cancel_date,
                         'start_date' => $p->start_date,
                         'wallet_value' => round($p->getValorCarteira(), 2),
                         'insurance_type' => $p->insuranceType?->slug ?? $p->insurance_type,
                     ])->values(),
-                ];
+                ]];
             });
 
         $resultados = [

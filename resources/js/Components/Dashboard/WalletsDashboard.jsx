@@ -88,12 +88,19 @@ export default function WalletsDashboard({ resultados }) {
                             <p className="text-accent font-black text-2xl sm:text-3xl md:text-4xl break-words">
                                 {(selectedUser.wallet_value ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                             </p>
+                            {/* LF-100403 — anonimizado, o id é opaco: não há lista a filtrar. */}
+                            {isAnonymized ? (
+                                <p className="text-sm text-primary font-semibold mt-2">
+                                    {selectedUser.policy_count} {selectedUser.policy_count === 1 ? 'apólice' : 'apólices'}
+                                </p>
+                            ) : (
                             <Link
                                 href={route('proposal.review', { user_id: selectedUser.id, start_date: '2000-01-01', end_date: new Date().toISOString().split('T')[0], view: 'policies' })}
                                 className="text-sm text-primary hover:text-accent font-semibold mt-2 cursor-pointer hover:underline inline-block"
                             >
                                 {selectedUser.policy_count} {selectedUser.policy_count === 1 ? 'apólice' : 'apólices'}
                             </Link>
+                            )}
                         </div>
                         
                         <div className="bg-accent-light rounded-2xl p-4 sm:p-6">
@@ -184,6 +191,8 @@ export default function WalletsDashboard({ resultados }) {
                                     {cancelledWalletByUser[selectedUser.id].count} apólices · {(cancelledWalletByUser[selectedUser.id].total_wallet_value ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€ retirados da carteira
                                 </span>
                             </div>
+                            {/* LF-100403 — anonimizado, o servidor não manda as apólices. */}
+                            {cancelledWalletByUser[selectedUser.id].policies.length > 0 && (
                             <div className="overflow-x-auto">
                                 <table className="w-full text-sm">
                                     <thead>
@@ -210,6 +219,7 @@ export default function WalletsDashboard({ resultados }) {
                                     </tbody>
                                 </table>
                             </div>
+                            )}
                         </div>
                     )}
                 </div>
