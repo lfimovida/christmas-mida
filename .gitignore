@@ -11,6 +11,7 @@
 .env.*.bak
 .env.local
 .env.mida-test
+.env.testing
 .phpactor.json
 .phpunit.result.cache
 Homestead.json
@@ -27,5 +28,14 @@ yarn-error.log
 # Vite build output — built inside the Docker image since PR #171
 /public/build
 
+# Scratch output from AI/editor debugging sessions — never ship this (it has held real client names)
+/.cursor
 # Ephemeral worktrees created by parallel agents
 .claude/worktrees/
+
+# Playwright E2E (LF-100370)
+/.env.e2e
+/e2e/.auth/
+/playwright-report/
+/test-results/
+/blob-report/

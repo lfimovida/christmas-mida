@@ -84,6 +84,19 @@ class MidaToolCatalogTest extends TestCase
         $this->assertSame(array_values(array_unique($names)), $names);
     }
 
+    public function test_official_source_searches_are_available_to_every_profile_without_changing_existing_search_tools(): void
+    {
+        foreach (['CEO', 'Consultant', 'Trainee', 'Trainer', 'MarketingDirector'] as $role) {
+            $names = $this->toolNames($role);
+            $this->assertContains('search_dre', $names, $role);
+            $this->assertContains('search_asf', $names, $role);
+            $this->assertContains('search_bdp', $names, $role);
+            $this->assertContains('search_impic', $names, $role);
+            $this->assertContains('search_product_docs', $names, $role);
+            $this->assertContains('search_user_manual', $names, $role);
+        }
+    }
+
     public function test_a_ceo_sees_the_new_read_tools(): void
     {
         $names = $this->toolNames('CEO');

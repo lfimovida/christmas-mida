@@ -113,7 +113,8 @@ class SimMapFinePrefillTest extends TestCase
         // separador não era reconhecido. fineBankOptions: tests/js/fineBankOptions.test.mjs.
         $analyze = $this->slice('const analyzeFineFile = async', 4000);
 
-        $this->assertStringContainsString('const mapBanks = fineBankOptions(scenariosRef.current, activeIdx);', $analyze);
+        // LF-100380: com as FINEs, para uma coluna só de oferta aparecer pelo banco.
+        $this->assertStringContainsString('const mapBanks = fineBankOptions(scenariosRef.current, activeIdx, bankFines);', $analyze);
         $this->assertStringContainsString("for (const b of mapBanks.slice(0, 50)) {", $analyze);
         $this->assertStringContainsString('const columnOptions = mapBanks', $analyze);
         $this->assertStringNotContainsString('for (const b of banks)', $analyze);

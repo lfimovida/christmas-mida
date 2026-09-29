@@ -190,8 +190,10 @@ class CheckExpiredDocsRequests extends Command
                     'requested_at'      => $proposal->docs_request_sent_at?->format('d-m-Y'),
                 ];
 
-                // Notify client (process cancelled)
-                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                // Notify client (process cancelled). LF-1133: the address goes
+                // as it is — an invalid one is recorded by the service as a
+                // visible failure on the process, like a relay rejection.
+                if ($firstHolder) {
                     EmailNotificationService::send(
                         'funding_documents_expired',
                         $sharedPayload + [

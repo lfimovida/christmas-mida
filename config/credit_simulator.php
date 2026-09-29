@@ -52,9 +52,39 @@ return [
         'dpa' => (float) env('CREDIT_SIM_DPA', 700.0),
     ],
 
+    // LF-100232 — what each bank bundles into the Mapa de Simulações "DPA" row
+    // (the post-escritura costs). Shown under the bank's DPA cell. Not sent to
+    // the FINE extractor: listing every bank in the prompt made a real
+    // unlisted-bank FINE unstable (15/09/2026); it returns generic parts instead.
+    // Editable in /admin/definicoes-simulador-credito; banks not listed keep
+    // the generic DPA row. "Ortogra" is spelled as L&F wrote it (unconfirmed).
+    'dpa_composicao' => [
+        ['bank' => 'CGD', 'parts' => ['DPA']],
+        ['bank' => 'BPI', 'parts' => ['Registos prediais', 'Documentos particulares']],
+        ['bank' => 'SANTANDER', 'parts' => ['Certificado de cópia', 'Depósito Online', 'Registo Online', 'Registo de hipoteca', 'Molduramento de hipoteca']],
+        ['bank' => 'UCI', 'parts' => ['Serviço de solicitadoria', 'Casa Pronta']],
+        ['bank' => 'NOVOBANCO', 'parts' => ['Formalização de escritura', 'Ortogra', 'DPA']],
+    ],
+
     // Janela (minutos) em que uma nova submissão pública com o MESMO email e
     // telefone reaproveita o lead existente em vez de criar outra linha.
     'lead_dedupe_minutes' => (int) env('CREDIT_SIM_LEAD_DEDUPE_MINUTES', 30),
+
+    // ------------------------------------------------------------------ LF-14
+    // Regras que as Gestoras aplicam na prática, para o simulador dar prazos e
+    // esforços realistas (feedback 13/14).
+    //
+    // Idade a que o crédito TEM de estar pago: o prazo máximo de uma simulação
+    // é `max_age_at_payoff − idade do proponente mais velho` (ex.: com 50 anos,
+    // o máximo são 25). Continua limitado pelo teto do segurador
+    // (RealVidaHabitacaoSimulator::MAX_TERM_YEARS).
+    'max_age_at_payoff' => (int) env('CREDIT_SIM_MAX_AGE_PAYOFF', 75),
+
+    // Taxa de esforço máxima (prestação ÷ rendimento mensal dos tomadores). É a
+    // norma dos bancos (45%). DECISÃO LF: acima disto o simulador interno
+    // ASSINALA a vermelho mas NÃO bloqueia — é uma ferramenta de estimativa e a
+    // Gestora precisa de ver o quão acima ficou.
+    'max_effort_rate_pct' => (float) env('CREDIT_SIM_MAX_EFFORT_PCT', 45),
 
     // ------------------------------------------------------------------ LF-1131
     // GANCHO DE RETENÇÃO — deliberadamente DESLIGADO.
@@ -63,8 +93,9 @@ return [
     // existe prazo decidido para guardar leads do simulador, e por isso este
     // código NÃO apaga nada sozinho. O que existe é a costura:
     //   - esta chave (null = sem política de retenção definida);
-    //   - o scope CreditSimulationLead::retentionDue(), que devolve VAZIO
-    //     enquanto a chave for null.
+    //   - o scope Lead::creditSimulatorRetentionDue() (LF-1137: as leads do
+    //     simulador vivem no Centro de Leads), que devolve VAZIO enquanto a
+    //     chave for null.
     // Quando a LF-100135 fixar o prazo, basta pôr aqui o número de meses e
     // ligar-lhe um comando/agendamento — nada mais deste ficheiro muda.
     'lead_retention_months' => env('CREDIT_SIM_LEAD_RETENTION_MONTHS') !== null

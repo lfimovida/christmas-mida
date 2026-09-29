@@ -373,8 +373,19 @@ class CCDocumentController extends Controller
             $ext = strtolower(pathinfo($data['original_name'] ?? 'documento', PATHINFO_EXTENSION)) ?: 'dat';
             $path = "proposals/{$proposal->id}/important/" . now()->format('YmdHis') . '_' . \Illuminate\Support\Str::random(8) . '.' . $ext;
 
-            Storage::disk('private')->put($path, \Illuminate\Support\Facades\Crypt::encrypt($contents));
-            @chmod(Storage::disk('private')->path($path), 0600);
+            // Mesma razão do upload público (LF-100146): o disco 'private' tem
+            // 'throw' => false, por isso uma escrita falhada devolve false em vez
+            // de lançar e o catch abaixo nunca dispararia — ficava um "Documento
+            // Importante" listado no processo sem bytes nenhuns por trás.
+            if (Storage::disk('private')->put($path, \Illuminate\Support\Facades\Crypt::encrypt($contents)) === false) {
+                throw new \RuntimeException("Failed to write important document to the private disk at {$path}");
+            }
+            if (!@chmod(Storage::disk('private')->path($path), 0600)) {
+                Log::warning('Stored important document but could not restrict its permissions to 0600', [
+                    'proposal_id' => $proposal->id,
+                    'path'        => $path,
+                ]);
+            }
 
             Document::create([
                 'name' => $data['original_name'] ?? 'Documento Importante',
@@ -468,22 +479,29 @@ class CCDocumentController extends Controller
 
             $file = $request->file('file');
 
-            if ($existingDocument) {
-                // Replace existing document
-                $document = DocumentStorageService::replaceIdentityDocument($existingDocument, $file);
-                $message = 'Documento de identidade substituído com sucesso';
-            } else {
+            // LF-100200: o mesmo bloqueio e a mesma releitura da etapa que o
+            // uploadDocument — um CC carregado num processo já expurgado por
+            // retirada de consentimento não teria expurgo nenhum à frente.
+            [$document, $message] = \Illuminate\Support\Facades\DB::transaction(function () use ($proposal, $existingDocument, $file, $titular, $validated) {
+                if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
+                    abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.', ['X-Refusal-Reason' => '1']);
+                }
+
+                if ($existingDocument) {
+                    // Replace existing document
+                    return [DocumentStorageService::replaceIdentityDocument($existingDocument, $file), 'Documento de identidade substituído com sucesso'];
+                }
+
                 // Create new document
-                $document = DocumentStorageService::storeIdentityDocument(
+                return [DocumentStorageService::storeIdentityDocument(
                     $file,
                     $proposal,
                     $titular,
                     $validated['titular_type'],
                     $validated['document_type'],
                     $validated['side']
-                );
-                $message = 'Documento de identidade carregado com sucesso';
-            }
+                ), 'Documento de identidade carregado com sucesso'];
+            });
 
             // Return Inertia-compatible response with document data
             if ($request->header('X-Inertia')) {

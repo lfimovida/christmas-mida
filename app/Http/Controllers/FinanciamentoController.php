@@ -2,18 +2,14 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\AccountHolder;
-use App\Models\FundingProposal;
 use App\Models\GeneralSetting;
+use App\Models\Lead;
 use App\Models\MarketingConsent;
-use App\Models\Proposal;
-use App\Models\ProposalRgpdConsent;
-use App\Models\ProposalStatus;
-use App\Models\ProposalStatusHistory;
+use App\Models\User;
+use App\Notifications\NewFinancingRequestLeadNotification;
 use App\Services\EmailNotificationService;
-use App\Services\ProcessAssignmentService;
+use App\Services\LeadCaptureService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -57,152 +53,86 @@ class FinanciamentoController extends Controller
             'marketing_consent' => 'sometimes|boolean',
         ]);
 
-        // Kept out of $validated so it does not leak into the notification
-        // template's payload.
-        unset($validated['marketing_consent']);
         $marketingConsent = $request->boolean('marketing_consent');
 
+        // LF-100248 — a request left on the public site is commercial interest,
+        // not a process. It enters the Lead Centre pool (general pool rule,
+        // LF-100251) and becomes a credit process only when someone qualifies
+        // and converts it («Converter em proposta»), which is also when the
+        // RGPD request goes out. No Proposal, no RGPD, no GC assignment here.
+        $capital = number_format((float) $validated['requested_capital'], 2, ',', ' ');
+        $lead = LeadCaptureService::capture([
+            // LF-100249 — a public-website capture is a Lead Centre lead.
+            'source' => 'centro_lf',
+            'capture_channel' => Lead::CHANNEL_SITE_FINANCING,
+            'interest' => 'financiamento',
+            'name' => $validated['client_name'],
+            'email' => $validated['client_email'],
+            'phone' => $validated['client_phone'],
+            'requested_capital' => $validated['requested_capital'],
+            'financing_type' => $validated['financing_type'],
+            'notes' => LeadCaptureService::FINANCING_NOTE_PREFIX . " {$validated['financing_type']} · {$capital} €",
+        ]);
+
+        // capture() swallows its own failures; the visitor must not be told the
+        // request went through when nothing was stored.
+        if (! $lead) {
+            Log::error('Financiamento form submission: lead capture failed', [
+                'email' => $validated['client_email'],
+            ]);
+
+            return back()->withErrors(['error' => 'Ocorreu um erro ao enviar o pedido. Por favor, tente novamente mais tarde.']);
+        }
+
+        // After the lead exists: losing the consent row must not cost us the lead.
         try {
-            DB::beginTransaction();
-
-            // Get proposal status - required field
-            $proposalStatus = ProposalStatus::where('business_sector_id', 2)
-                ->where('slug', 'funding-pending-validation')
-                ->first();
-
-            if (!$proposalStatus) {
-                throw new \Exception('Proposal status "funding-pending-validation" not found for business sector 2 (Funding)');
-            }
-
-            // Create proposal
-            $proposal = new Proposal();
-            $proposal->business_sector_id = 2; // Funding
-            $proposal->creator_id = null; // Public form, no creator
-            // Every website lead starts with the Super Gestor(a) de Crédito
-            // (client rule, 2026-07-29); she reassigns by hand when a specific
-            // process needs a different GC. Null when she cannot be resolved —
-            // handled after the commit, where the triage alert goes out instead.
-            $proposal->credit_manager_id = ProcessAssignmentService::creditManagerForWebsiteSubmission();
-            $proposal->proposal_status_id = $proposalStatus->id;
-            $proposal->stage = 'Novo';
-            $proposal->priority = 'media'; // Default priority for public submissions
-            $proposal->pending_side = 'Cliente';
-
-            $proposal->save();
-
-            // Initial status-history entry (parity with the staff create flow).
-            // No user_id: the public form has no associated collaborator — the
-            // description carries the origin instead.
-            $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
-                'proposal_status_id' => $proposal->proposal_status_id,
-                'user_id' => null,
-                'description' => 'Pedido submetido pelo cliente através do formulário público',
-            ]));
-
-            // Create funding proposal
-            $fundingProposal = new FundingProposal();
-            $fundingProposal->requested_capital = $validated['requested_capital'];
-            $fundingProposal->loan_capital = $validated['requested_capital']; // Set initially to requested capital
-            $fundingProposal->financing_type = $validated['financing_type'];
-            $proposal->proposalDetails()->save($fundingProposal);
-
-            // Create first account holder
-            $accountHolder = new AccountHolder();
-            $accountHolder->name = $validated['client_name'];
-            $accountHolder->email = $validated['client_email'];
-            $accountHolder->phone_number = $validated['client_phone'];
-            $accountHolder->first_holder = true;
-            $fundingProposal->accountHolders()->save($accountHolder);
-
-            DB::commit();
-
-            // After the commit, like the notification below: losing the consent
-            // row must not cost us the lead.
             MarketingConsent::record(
                 MarketingConsent::SOURCE_FINANCING,
                 $validated['client_email'],
                 $marketingConsent,
-                $proposal,
+                $lead,
                 $validated['client_name'],
             );
-
-            // Send email notification
-            try {
-                EmailNotificationService::send('new_funding_proposal', [
-                    'client_name' => $validated['client_name'],
-                    'client_email' => $validated['client_email'],
-                    'client_phone' => $validated['client_phone'],
-                    'requested_capital' => $validated['requested_capital'],
-                    'proposal_id' => $proposal->id,
-                    'proposal_number' => $proposal->number,
-                ], $proposal);
-            } catch (\Exception $e) {
-                Log::warning('Failed to send new funding proposal notification: ' . $e->getMessage());
-            }
-
-            // Assigned on arrival → audit it. Unassigned means the Super
-            // Gestor(a) could not be resolved, which is exactly the case that
-            // must not stay silent: a website lead has no consultant and no DDJ
-            // to pick it up, so without this it sits invisible until somebody
-            // opens the triage queue by hand. Same guard as the staff flows.
-            try {
-                if ($proposal->credit_manager_id) {
-                    ProcessAssignmentService::recordWebsiteGcAssignment($proposal);
-                } else {
-                    EmailNotificationService::send('gc_process_unassigned', [
-                        'proposal_id' => $proposal->id,
-                        'proposal_number' => $proposal->number,
-                        'client_name' => $validated['client_name'],
-                        'submitted_by_name' => null,
-                        'detail_url' => url("/processos/detalhe/{$proposal->id}"),
-                    ], $proposal->fresh());
-                }
-            } catch (\Throwable $e) {
-                Log::warning('Failed to record/announce GC assignment on public funding submission: ' . $e->getMessage(), [
-                    'proposal_id' => $proposal->id,
-                ]);
-            }
-
-            // Dispatch RGPD consent to every holder + advance stage, keeping the
-            // public form in lockstep with the staff create flow. Best-effort:
-            // a failure here must never block the submission.
-            // Best-effort quanto a bloquear a submissão, mas NUNCA silencioso: um
-            // false (nada enviado) é registado pelo próprio dispatchForProposal,
-            // com o motivo — e é o gestor(a) que tem de o corrigir.
-            try {
-                ProposalRgpdConsent::dispatchForProposal($proposal, 'public funding submission');
-            } catch (\Throwable $e) {
-                Log::error('Failed to dispatch RGPD consent requests on public funding submission: ' . $e->getMessage(), [
-                    'proposal_id' => $proposal->id,
-                ]);
-            }
-
-            // CRM capture: mirror this public funding request into the leads
-            // pipeline (de-duped by phone/email) and link it to the proposal we
-            // just created, so the commercial team sees it on the board.
-            \App\Services\LeadCaptureService::capture([
-                'source' => 'microsite',
-                'interest' => 'financiamento',
-                'name' => $validated['client_name'],
-                'email' => $validated['client_email'],
-                'phone' => $validated['client_phone'],
-                'proposal_id' => $proposal->id,
+        } catch (\Throwable $e) {
+            Log::warning('Failed to record marketing consent on public funding submission: ' . $e->getMessage(), [
+                'lead_id' => $lead->id,
             ]);
-
-            return back()->with('success', 'O seu pedido de financiamento foi enviado com sucesso! Entraremos em contacto em breve.');
-        } catch (\Exception $e) {
-            DB::rollBack();
-
-            // Log the actual error for debugging
-            Log::error('Financiamento form submission error', [
-                'message' => $e->getMessage(),
-                'trace' => $e->getTraceAsString(),
-                'data' => $validated ?? []
-            ]);
-
-            // Return user-friendly error message
-            return back()->withErrors(['error' => 'Ocorreu um erro ao enviar o pedido. Por favor, tente novamente mais tarde.']);
         }
+
+        // A returning visitor whose open lead is already being worked: capture()
+        // updated its capital/type in place, so the alert must not say the lead
+        // is waiting to be assigned, and the assignee has to hear about it.
+        $assignee = ! $lead->wasRecentlyCreated && $lead->assigned_consultant_id
+            ? User::find($lead->assigned_consultant_id)
+            : null;
+
+        $alert = [
+            'lead_id' => $lead->id,
+            'lead_name' => $validated['client_name'],
+            'lead_email' => $validated['client_email'],
+            'lead_phone' => $validated['client_phone'],
+            'requested_capital' => $validated['requested_capital'],
+            'financing_type' => $validated['financing_type'],
+            'marketing_consent' => $marketingConsent,
+            'detail_url' => route('leads.show', $lead->id),
+            'assigned_name' => $assignee?->name,
+        ];
+
+        // The assignee is excluded from the role recipients so a manager who
+        // holds the lead is not told twice.
+        EmailNotificationService::send('new_financing_request_lead', $alert, $lead, null, $assignee?->id);
+
+        if ($assignee) {
+            try {
+                $assignee->notify(new NewFinancingRequestLeadNotification($alert, $lead));
+            } catch (\Throwable $e) {
+                Log::warning('Failed to notify the assignee of a repeat financing request: ' . $e->getMessage(), [
+                    'lead_id' => $lead->id,
+                ]);
+            }
+        }
+
+        return back()->with('success', 'O seu pedido de financiamento foi enviado com sucesso! Entraremos em contacto em breve.');
     }
 }
 

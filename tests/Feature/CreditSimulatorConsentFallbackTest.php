@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Models\CreditSimulationLead;
+use App\Models\Lead;
 use App\Services\Insurance\RealVidaHabitacaoSimulator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -204,6 +204,20 @@ class CreditSimulatorConsentFallbackTest extends TestCase
         });
     }
 
+    /**
+     * LF-100171 — o fluxo público em dois passos: a simulação (só inputs, sem
+     * lead) e o passo opcional de contacto, que é o que grava a lead. O payload
+     * leva as duas metades; cada rota valida a sua e ignora a outra. Devolve a
+     * resposta do passo de contacto, que é onde a lead (e o consentimento)
+     * nascem.
+     */
+    private function submitPublic(array $payload)
+    {
+        $this->post(route('credit-simulator.public.store'), $payload);
+
+        return $this->post(route('credit-simulator.public.contact'), $payload + ['request_call' => true]);
+    }
+
     // ================================================== a janela perigosa
 
     /**
@@ -218,7 +232,7 @@ class CreditSimulatorConsentFallbackTest extends TestCase
         $this->registerTable();
         $this->mockInsurer();
 
-        $this->post(route('credit-simulator.public.store'), $this->payload([
+        $this->submitPublic($this->payload([
             'marketing_consent' => true,
         ]))->assertRedirect(route('credit-simulator.public.results'));
 
@@ -237,7 +251,7 @@ class CreditSimulatorConsentFallbackTest extends TestCase
         $this->assertNull($row->confirmed_at, 'o duplo opt-in confirma-se pelo email, não à nascença');
 
         // E o resto do registo continua correto.
-        $lead = CreditSimulationLead::firstOrFail();
+        $lead = Lead::firstOrFail();
         $this->assertSame('maria@example.com', $row->email);
         $this->assertSame('simulator', $row->source);
         $this->assertSame($lead->id, (int) $row->consentable_id);
@@ -256,7 +270,7 @@ class CreditSimulatorConsentFallbackTest extends TestCase
 
         Log::spy();
 
-        $this->post(route('credit-simulator.public.store'), $this->payload([
+        $this->submitPublic($this->payload([
             'marketing_consent' => true,
         ]));
 
@@ -282,7 +296,7 @@ class CreditSimulatorConsentFallbackTest extends TestCase
         $this->registerTable();
         $this->mockInsurer();
 
-        $this->post(route('credit-simulator.public.store'), $this->payload([
+        $this->submitPublic($this->payload([
             'marketing_consent' => false,
         ]))->assertRedirect(route('credit-simulator.public.results'));
 
@@ -308,7 +322,7 @@ class CreditSimulatorConsentFallbackTest extends TestCase
 
         Log::spy();
 
-        $this->post(route('credit-simulator.public.store'), $this->payload([
+        $this->submitPublic($this->payload([
             'marketing_consent' => true,
         ]))->assertRedirect(route('credit-simulator.public.results'));
 

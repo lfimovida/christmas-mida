@@ -8,7 +8,11 @@ import TextAreaInput from "@/Components/TextAreaInput";
 import SelectInput from "@/Components/SelectInput";
 //import { route } from "ziggy-js";
 
-export default function Leads({ auth, leads, houses, filters: initialFilters }) {
+// LF-100326 — `canManageLeads` é false para o Gestor(a) de Imobiliário: ele vê
+// as leads de todos os agentes, mas criar/editar/apagar é só do agente dono
+// (as rotas de escrita são role:RealEstateAgent). Sem a prop, o agente mantém
+// os botões.
+export default function Leads({ auth, leads, houses, filters: initialFilters, canManageLeads = true }) {
     const [showCreateModal, setShowCreateModal] = useState(false);
     const [editingLead, setEditingLead] = useState(null);
     const [filters, setFilters] = useState(initialFilters || { status: '', house_id: '' });
@@ -141,9 +145,11 @@ export default function Leads({ auth, leads, houses, filters: initialFilters }) 
                         >
                             ← Voltar à Página Inicial
                         </Link>
-                        <PrimaryButton onClick={() => setShowCreateModal(true)}>
-                            Criar Novo Lead
-                        </PrimaryButton>
+                        {canManageLeads && (
+                            <PrimaryButton onClick={() => setShowCreateModal(true)}>
+                                Criar Novo Lead
+                            </PrimaryButton>
+                        )}
                     </div>
 
                     {/* Filters */}
@@ -232,18 +238,24 @@ export default function Leads({ auth, leads, houses, filters: initialFilters }) 
                                                     </div>
                                                 </td>
                                                 <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                                                    <button
-                                                        onClick={() => handleEdit(lead)}
-                                                        className="text-primary hover:text-accent mr-3"
-                                                    >
-                                                        Editar
-                                                    </button>
-                                                    <button
-                                                        onClick={() => handleDelete(lead.id)}
-                                                        className="text-red-600 hover:text-red-900"
-                                                    >
-                                                        Eliminar
-                                                    </button>
+                                                    {canManageLeads ? (
+                                                        <>
+                                                            <button
+                                                                onClick={() => handleEdit(lead)}
+                                                                className="text-primary hover:text-accent mr-3"
+                                                            >
+                                                                Editar
+                                                            </button>
+                                                            <button
+                                                                onClick={() => handleDelete(lead.id)}
+                                                                className="text-red-600 hover:text-red-900"
+                                                            >
+                                                                Eliminar
+                                                            </button>
+                                                        </>
+                                                    ) : (
+                                                        <span className="text-gray-400">Só leitura</span>
+                                                    )}
                                                 </td>
                                             </tr>
                                         ))

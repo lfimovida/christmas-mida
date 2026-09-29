@@ -280,7 +280,18 @@ export default function ReviewInsuranceProposal({
         setIsDeleting(true);
         router.delete(route('proposal.delete-insurance', { id: proposal.id }), {
             preserveScroll: true,
-            onSuccess: () => {
+            onSuccess: (page) => {
+                // Um id que já não existe responde com redirect para a lista e a
+                // razão no flash. Sem isto, o Inertia trata o redirect como
+                // sucesso e anunciávamos «eliminada» uma proposta que nunca foi
+                // apagada.
+                const failure = page?.props?.flash?.error;
+                if (failure) {
+                    handleToast({ message: failure, type: 'error' });
+                    setIsDeleting(false);
+                    return;
+                }
+
                 handleToast({
                     message: 'Proposta eliminada com sucesso',
                     type: 'success',
@@ -834,8 +845,12 @@ export default function ReviewInsuranceProposal({
                             </div>
                         )}
 
-                        {/* Assignment Section - Only show for users with reassign permission */}
-                        {canReassign && assignableUsers && assignableUsers.length > 0 && !isMock && !isCancelled && (
+                        {/* Assignment Section - Only show for users with reassign
+                            permission. !isCoordinator is belt and braces: the
+                            server no longer sends canReassign for a coordinator
+                            (LF-1374, read-only), and the card must not come back
+                            if some other role ever inherits that flag. */}
+                        {canReassign && !isCoordinator && assignableUsers && assignableUsers.length > 0 && !isMock && !isCancelled && (
                             <AssignmentCard
                                 itemId={proposal?.id}
                                 currentAssignedId={proposal?.assigned_id || null}

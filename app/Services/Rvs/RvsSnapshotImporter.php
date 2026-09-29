@@ -160,6 +160,10 @@ class RvsSnapshotImporter
                 'situacao'           => $this->text($get($row, 'Situacao')),
                 'cobranca_type'      => $this->text($get($row, 'Cobranca')),
                 'posicao_sdd'        => $this->text($get($row, 'Posicao SDD')),
+                // A referência Multibanco que o cliente usa para regularizar.
+                // Vem em todos os cinco relatórios; era descartada (LF-100229).
+                'entity_mb'          => $this->mbEntity($get($row, 'Entidade MB')),
+                'reference_mb'       => $this->text($get($row, 'Referencia MB')),
             ];
         }
 
@@ -234,6 +238,21 @@ class RvsSnapshotImporter
 
         // Avoid the "8/8/67112" double prefix RVS sometimes produces.
         return str_starts_with($apolice, "{$modalidade}/") ? $apolice : "{$modalidade}/{$apolice}";
+    }
+
+    /**
+     * A entidade Multibanco, ou null quando não há nenhuma.
+     *
+     * A Real Vida escreve "0" nos recibos que não se pagam por Multibanco (os
+     * de débito direto — 2046 dos 2048 recibos em cobrança da semana 39). "0"
+     * não é uma entidade: guardá-lo punha um zero no lugar dos cinco dígitos
+     * que o cliente teria de marcar.
+     */
+    private function mbEntity($value): ?string
+    {
+        $text = $this->text($value);
+
+        return ($text === null || $text === '0') ? null : $text;
     }
 
     private function text($value): ?string
