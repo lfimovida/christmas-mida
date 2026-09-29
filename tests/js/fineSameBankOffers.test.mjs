@@ -158,6 +158,13 @@ test('o diálogo pergunta substituir / novo cenário e não submete sem escolha'
     assert.match(detail, /purpose: data\?\.fine_purpose \|\| ''/);
 });
 
+test('o nome do novo cenário pode ser apagado: a sugestão só entra ao escolher a opção', () => {
+    const fn = detail.slice(detail.indexOf('const changeFineChoice = (patch) => {'), detail.indexOf('// LF-100211 (U1)'));
+    // The default is keyed on the CHOICE being made, not on the field being empty.
+    assert.match(fn, /if \(patch\.fineChoice === 'new_offer' && !next\.offerLabel\) \{/);
+    assert.doesNotMatch(fn, /if \(next\.fineChoice === 'new_offer' && !next\.offerLabel\)/);
+});
+
 test('submete ANTES de mexer no mapa: um 409 não deixa valores na coluna errada', () => {
     const fn = detail.slice(detail.indexOf('const applyFineReview = async () => {'));
     const submitAt = fn.indexOf("route('process.fines.submit-analysed'");

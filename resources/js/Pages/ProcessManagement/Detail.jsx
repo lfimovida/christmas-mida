@@ -3227,7 +3227,9 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             if (next.fineChoice === 'replace' && !next.replaceFineId && conflicts.length === 1) {
                 next.replaceFineId = String(conflicts[0].id);
             }
-            if (next.fineChoice === 'new_offer' && !next.offerLabel) {
+            // Suggest a name only when the GC picks «new scenario», never while
+            // typing: an emptied field must stay empty so a new name can be written.
+            if (patch.fineChoice === 'new_offer' && !next.offerLabel) {
                 next.offerLabel = fineDefaultOfferLabel(next.bankName, next.purpose, conflicts);
             }
             // Escrever o nome não mexe nos checks — salvo quando o nome passa a
