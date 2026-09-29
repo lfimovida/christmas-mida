@@ -176,6 +176,9 @@ export default function WhatsAppMedia({ media, messageId, proposalId, categoryOp
 
     const isImage = (media.mime || '').startsWith('image/');
     const isAudio = media.kind === 'audio';
+    // A video plays in the bubble too, like the voice note: without a player
+    // the only way to watch it was downloading it (validação do #434).
+    const isVideo = media.kind === 'video';
 
     return (
         <div className="mt-1 space-y-1">
@@ -193,6 +196,16 @@ export default function WhatsAppMedia({ media, messageId, proposalId, categoryOp
                 <audio controls preload="none" src={media.url} className="w-full max-w-xs">
                     O teu browser não reproduz este áudio — usa «Descarregar».
                 </audio>
+            )}
+            {isVideo && (
+                <video
+                    controls
+                    preload="metadata"
+                    src={media.url}
+                    className="max-h-64 max-w-full rounded-lg border border-gray-200 bg-black"
+                >
+                    O teu browser não reproduz este vídeo — usa «Descarregar».
+                </video>
             )}
             <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-gray-700">
                 {/* Clip and name travel together, and a long name wraps between

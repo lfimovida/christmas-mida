@@ -8349,6 +8349,15 @@ class ProcessManagementController extends Controller
         $name = \App\Services\WhatsAppMediaService::displayName($message);
         $disposition = ($mime !== null && ! $request->boolean('download')) ? 'inline' : 'attachment';
 
+        // `sandbox` breaks the browser's own media document: a voice note or a
+        // video opened in a tab showed a disabled player at «0:00» (validação
+        // do #434). Audio and video are checked by their signature on the way
+        // in and served with that verified type and nosniff, so they get a
+        // policy that lets only the media itself load; everything else keeps
+        // the sandbox, so a client file never runs as a page of our origin.
+        $isPlayable = $mime !== null && (str_starts_with($mime, 'audio/') || str_starts_with($mime, 'video/'));
+        $policy = $isPlayable ? "default-src 'none'; media-src 'self'" : 'sandbox';
+
         return response()->file($disk->path($path), [
             'Content-Type'            => $mime ?? 'application/octet-stream',
             'Content-Disposition'     => \Symfony\Component\HttpFoundation\HeaderUtils::makeDisposition(
@@ -8358,7 +8367,7 @@ class ProcessManagementController extends Controller
                     : 'ficheiro.' . \App\Services\WhatsAppMediaService::extensionFor((string) $message->media_mime)
             ),
             'X-Content-Type-Options'  => 'nosniff',
-            'Content-Security-Policy' => 'sandbox',
+            'Content-Security-Policy' => $policy,
             'Cache-Control'           => 'private, no-cache, no-store, must-revalidate',
         ]);
     }

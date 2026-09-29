@@ -83,6 +83,30 @@ class WhatsAppMediaAccessTest extends TestCase
         $this->actingAs($consultant)->get($this->mediaUrl($proposal, $m))->assertForbidden();
     }
 
+    public function test_a_voice_note_or_a_video_opened_in_a_tab_can_play_while_documents_stay_sandboxed(): void
+    {
+        // `sandbox` left the browser's media document with a disabled player
+        // at «0:00» (validação do #434): audio and video get a policy that lets
+        // only the media load; PDFs and images keep the sandbox.
+        $cm = $this->makeWaUser('CreditManager');
+        [$proposal, $holder] = $this->makeWaProcess($cm);
+        $cases = [
+            ['audio/ogg', 'audio', self::OGG_BYTES, "default-src 'none'; media-src 'self'"],
+            ['video/mp4', 'video', "\x00\x00\x00\x20ftypisom-video-do-cliente", "default-src 'none'; media-src 'self'"],
+            ['application/pdf', 'document', self::PDF_BYTES, 'sandbox'],
+            ['image/jpeg', 'image', self::JPEG_BYTES, 'sandbox'],
+        ];
+
+        foreach ($cases as [$mime, $type, $bytes, $policy]) {
+            $m = $this->storedMedia($proposal, $holder, $bytes, $mime, $type);
+            $response = $this->actingAs($cm)->get($this->mediaUrl($proposal, $m));
+            $response->assertOk();
+            $this->assertSame($mime, $response->headers->get('Content-Type'), $mime);
+            $this->assertSame('nosniff', $response->headers->get('X-Content-Type-Options'), $mime);
+            $this->assertSame($policy, $response->headers->get('Content-Security-Policy'), $mime);
+        }
+    }
+
     public function test_a_gestora_de_credito_only_opens_files_of_her_own_processes(): void
     {
         $gc = $this->makeWaUser('CreditTeamManager');

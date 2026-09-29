@@ -54,6 +54,13 @@ test('uma imagem guardada mostra a miniatura; um áudio, o leitor', () => {
     assert.ok(!audio.includes('Guardar como documento'), audio);
 });
 
+test('um vídeo guardado tem leitor na conversa, sem «Guardar como documento»', () => {
+    // Validação do #434: sem leitor, um vídeo só se via descarregando-o.
+    const html = renderPage(WhatsAppMedia, { media: { ...stored, kind: 'video', mime: 'video/mp4', name: 'video.mp4', can_save: false }, messageId: 9, proposalId: 7 });
+    assert.ok(/<video[^>]+controls[^>]*src="\/processos\/7\/whatsapp\/mensagens\/9\/ficheiro"|<video[^>]+src="\/processos\/7\/whatsapp\/mensagens\/9\/ficheiro"[^>]*controls/.test(html), html);
+    assert.ok(!html.includes('Guardar como documento'), html);
+});
+
 test('já guardado: diz onde está e não oferece guardar outra vez', () => {
     const html = renderPage(WhatsAppMedia, { media: { ...stored, saved_document_id: 5, can_save: false }, messageId: 9, proposalId: 7, categoryOptions: categories });
     assert.ok(html.includes('Guardado nos documentos do processo'), html);
