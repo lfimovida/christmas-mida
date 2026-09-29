@@ -243,11 +243,14 @@ class FinancialDirectorDashboardTest extends TestCase
     {
         $this->experimental(true);
 
-        // RoleMiddleware não devolve 403 num pedido de página: manda para a
-        // homepage com a mensagem de erro. O que importa é que não renderiza.
+        // O Consultor não chega ao Fecho do mês. Após o merge de `main`, o 403
+        // que o RoleMiddleware lança passa a renderizar a página de erro
+        // genérica (bootstrap/app.php) em vez de redirecionar para a homepage —
+        // mudança global do main. O que importa continua a ser que NÃO renderiza
+        // o painel.
         $this->actingAs($this->userWithRole('Consultant'))
             ->get(route('dashboard.close'))
-            ->assertRedirect(route('homepage'));
+            ->assertForbidden();
     }
 
     public function test_the_financial_director_now_has_a_collections_tab(): void
