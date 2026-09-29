@@ -447,4 +447,40 @@ class CommissionReproducibilityTest extends TestCase
         $gen2 = Commission::where('user_id', $director->id)->where('month', 3)->where('year', 2026)->firstOrFail();
         $this->assertEqualsWithDelta(400.00, (float) $gen2->gross_commission, 0.001, 'the excluded €50 refund is added back');
     }
+
+    public function test_equal_old_amounts_keep_the_exclusion_on_its_own_row_when_only_it_changes(): void
+    {
+        CommissionStatus::forceCreate(['slug' => 'pending-receipt', 'name' => 'Pendente']);
+
+        $agent = User::factory()->create();
+        $agent->assignRole('Consultant');
+        $policy = $this->makePolicy($agent->id, '2025-06-01', '07/555006');
+
+        $summary = function (array $amounts) use ($policy): CommissionSummary {
+            $s = new CommissionSummary(3, 2026);
+            $s->total_api = 1000;
+            $s->gross_commission = array_sum($amounts);
+            $s->net_amount = array_sum($amounts);
+            foreach ($amounts as $a) {
+                $s->getPersonal()->addActivePolicy(['policy' => $policy, 'total_api' => 100, 'total_commission' => $a]);
+            }
+            return $s;
+        };
+
+        // The real shape (07/189367): the same policy twice at €72,15. The DF
+        // excludes the SECOND row; the next generation revalues only that one.
+        // Matching by the old amount would pick the first row (also €72,15) and
+        // pay the excluded one — the reason the value preference was reverted.
+        CommissionToDBConverter::saveToDatabase($summary([72.15, 72.15]), $agent->id);
+        $gen1 = Commission::where('user_id', $agent->id)->where('month', 3)->where('year', 2026)->firstOrFail();
+        CommissionPolicy::where('commission_id', $gen1->id)->orderBy('id')->skip(1)->firstOrFail()
+            ->update(['excluded_at' => now(), 'excluded_by' => $agent->id, 'exclusion_reason' => 'teste']);
+
+        CommissionToDBConverter::saveToDatabase($summary([72.15, 54.11]), $agent->id);
+        $gen2 = Commission::where('user_id', $agent->id)->where('month', 3)->where('year', 2026)->firstOrFail();
+        $this->assertEqualsWithDelta(72.15, (float) $gen2->gross_commission, 0.001);
+        $rows = CommissionPolicy::where('commission_id', $gen2->id)->orderBy('id')->get()
+            ->map(fn ($r) => [(float) $r->total_commission, $r->excluded_at !== null])->all();
+        $this->assertSame([[72.15, false], [54.11, true]], $rows);
+    }
 }
