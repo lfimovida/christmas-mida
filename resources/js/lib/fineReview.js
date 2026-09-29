@@ -296,3 +296,33 @@ export function fineIsBareBankHeader(name) {
     if (fineIsBareBankName(norm)) return true;
     return simBankCanonical(name) === norm.toUpperCase();
 }
+
+/**
+ * LF-100380 — a short caption that tells apart the map columns of one bank
+ * when that bank has more than one in the tab (two offers of the CGD). Long
+ * bank names truncate the header input, so «CCAM DOURO E SABOR C R L» and
+ * «CCAM DOURO E SABOR C R L – Aquisição + obras» looked identical. Returns the
+ * offer part of the header (after « – »), «principal» for the column that is
+ * only the bank, the whole header otherwise — or null when the bank has a
+ * single column (nothing to tell apart). The current-loan column is never an
+ * offer.
+ */
+export function fineColumnOfferCaption(banks = [], index = 0) {
+    const name = String((banks || [])[index] ?? '').trim();
+    const code = simBankCanonical(name);
+    if (!name || code === '' || simBankIsCurrentLoan(name)) return null;
+    // Same bank: the same canonical code, or — for a bank outside the alias
+    // table, whose code is its whole name — one header starting with the other
+    // (the server's fineBelongsToColumn rule).
+    const norm = simBankNormalize(name);
+    const sameBank = (b) => {
+        if (simBankCanonical(b) === code) return true;
+        const other = simBankNormalize(b);
+        return other !== '' && (norm.startsWith(other + ' ') || other.startsWith(norm + ' '));
+    };
+    const siblings = (banks || []).filter((b) => sameBank(b) && !simBankIsCurrentLoan(b));
+    if (siblings.length < 2) return null;
+    const offer = name.match(/\s[–-]\s(.+)$/);
+    if (offer) return offer[1].trim();
+    return fineIsBareBankHeader(name) ? 'principal' : name;
+}

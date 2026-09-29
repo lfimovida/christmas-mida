@@ -17,7 +17,7 @@ import { loadModule, loadPage, renderPage } from './renderPage.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const {
-    fineOfferColumnName, fineSlotConflicts, fineDefaultOfferLabel, fineTargetColumnIndex, fineBankOptions, fineColumnHasFine,
+    fineOfferColumnName, fineSlotConflicts, fineDefaultOfferLabel, fineTargetColumnIndex, fineBankOptions, fineColumnHasFine, fineColumnOfferCaption,
 } = await loadModule('lib/fineReview.js');
 const { simDraftFineNotice } = await loadModule('lib/simulationMap.js');
 const detail = readFileSync(join(root, 'resources/js/Pages/ProcessManagement/Detail.jsx'), 'utf8');
@@ -224,4 +224,19 @@ test('página do cliente: cada coluna da CGD com a SUA FINE', async () => {
     assert.ok(one.includes('aria-label="Selecionar CGD"'), 'âncora: a CGD principal continua selecionável');
     assert.ok(!one.includes('aria-label="Selecionar CGD – Aquisição + obras"'));
     assert.equal(one.split('/__route__/public.bank-choice.fine').length - 1, 1);
+});
+
+test('cabeçalhos do mapa: duas colunas do mesmo banco dizem qual é a oferta', () => {
+    // Validation 29/09 (finding 5): long bank names truncate both headers identically.
+    const banks = ['CCAM DOURO E SABOR C R L', 'CCAM DOURO E SABOR C R L – Aquisição + obras', 'CGD', 'BCP ATUAL', 'BCP'];
+    assert.equal(fineColumnOfferCaption(banks, 1), 'Aquisição + obras');
+    assert.equal(fineColumnOfferCaption(banks, 0), 'principal');
+    // A bank with a single column needs no caption; the current loan is never an offer.
+    assert.equal(fineColumnOfferCaption(banks, 2), null);
+    assert.equal(fineColumnOfferCaption(banks, 3), null);
+    assert.equal(fineColumnOfferCaption(banks, 4), null);
+    assert.equal(fineColumnOfferCaption(['CGD – Aquisição', 'CGD – Obras'], 0), 'Aquisição');
+    // The header shows the full name on hover and the caption under it.
+    assert.match(detail, /title=\{bank \|\| undefined\}/);
+    assert.match(detail, /fineColumnOfferCaption\(banks, index\)/);
 });

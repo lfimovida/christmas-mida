@@ -69,7 +69,7 @@ import {
     simDpaCompositionFor,
     simDpaPartsToText,
 } from '@/lib/simulationMap';
-import { fineBankOptions, fineGroupTargets, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine } from '@/lib/fineReview';
+import { fineBankOptions, fineGroupTargets, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption } from '@/lib/fineReview';
 import { filterPartnerOptions, partnerOptionLabel } from '@/lib/businessPartnerSearch';
 import { flushSimMapSave } from '@/lib/simMapFlush';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
@@ -4321,6 +4321,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                             <input
                                                 type="text"
                                                 value={bank}
+                                                title={bank || undefined}
                                                 onChange={(e) => handleBankNameChange(index, e.target.value)}
                                                 className="rounded-lg px-2 py-1 text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 bg-gray-100 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full text-center"
                                                 placeholder="Banco"
@@ -4335,10 +4336,19 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                                 </button>
                                             )}
                                         </div>
+                                        {/* LF-100380: two columns of one bank — say which offer this is. */}
+                                        {fineColumnOfferCaption(banks, index) && (
+                                            <span className="text-[10px] font-semibold text-primary text-center truncate" title={bank} data-testid="bank-offer-caption">
+                                                {fineColumnOfferCaption(banks, index)}
+                                            </span>
+                                        )}
                                     </div>
                                 ) : (
-                                    <span className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 text-center">
+                                    <span className="flex flex-col items-center text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 text-center" title={bank || undefined}>
                                         {bank}
+                                        {fineColumnOfferCaption(banks, index) && (
+                                            <span className="text-[10px] font-semibold text-primary truncate" data-testid="bank-offer-caption">{fineColumnOfferCaption(banks, index)}</span>
+                                        )}
                                     </span>
                                 )}
                             </div>
