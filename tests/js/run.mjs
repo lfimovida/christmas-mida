@@ -65,6 +65,9 @@ const HELPERS = new Set([
     // sininhoAvisoCookies.
     'fixtures/notificationsPage.jsx',
     'fixtures/inertiaBrowserStub.jsx',
+    // LF-100387 — a página das notificações do imobiliário (o sininho que abre
+    // o processo); quem a corre é o realEstateNotificationsClick.
+    'fixtures/realEstateNotificationsPage.jsx',
 ]);
 
 const SUFFIX = '.test.mjs';
