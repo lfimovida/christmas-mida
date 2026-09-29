@@ -28,11 +28,13 @@ export interface Access {
 /** Links da página inicial que o smoke não abre, com a razão. */
 /**
  * A forma de cada recusa (revisão B do #425, F4): 403, 404, ou o destino do
- * redireccionamento. Medida na staging a 28/09/2026 — a mesma para todos os
+ * redireccionamento; `/pagina-inicial+erro` é o do RoleMiddleware — página
+ * inicial E o erro de permissão (LF-100414; ver expectRefused). Medida na
+ * staging a 28/09/2026 — a mesma para todos os
  * papéis recusados. Uma recusa com outra forma (em especial /iniciar-sessao,
  * que é sessão perdida e não guarda) faz falhar o teste.
  */
-export type RefusalShape = '403' | '404' | '/pagina-inicial' | '/painel';
+export type RefusalShape = '403' | '404' | '/pagina-inicial' | '/painel' | '/pagina-inicial+erro';
 export const REFUSAL_SHAPE: Record<string, RefusalShape> = {
   // `role:` / RoleMiddleware e as guardas de gestão → página inicial
   '/painel/consulta-contratos': '/pagina-inicial',
@@ -60,10 +62,14 @@ export const REFUSAL_SHAPE: Record<string, RefusalShape> = {
   '/painel/leads': '/pagina-inicial',
   '/painel/analisar': '/pagina-inicial',
   '/painel/contratos': '/pagina-inicial',
+  // LF-100414 — desde o LF-100159 (f5d2f7770) o grupo destas rotas tem
+  // `role:`: o RoleMiddleware redirecciona para a página inicial COM o erro
+  // «Não tem permissão…». Exige-se o destino E o erro: um redirect para a
+  // página inicial sem erro (ou para outro sítio) não é esta recusa.
+  '/admin/definicoes-comissoes': '/pagina-inicial+erro',
+  '/admin/definicoes-gerais': '/pagina-inicial+erro',
+  '/admin/conteudo-homepage': '/pagina-inicial+erro',
   // abort(403)
-  '/admin/definicoes-comissoes': '403',
-  '/admin/definicoes-gerais': '403',
-  '/admin/conteudo-homepage': '403',
   '/comissoes/financeira': '403',
   '/imobiliario/processos': '403',
   '/equipa/criar': '403',

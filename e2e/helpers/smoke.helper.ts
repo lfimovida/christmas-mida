@@ -40,6 +40,28 @@ export async function expectRefused(page: Page, path: string, shape: string | un
   expect(finalPath, `${path}: foi parar ao login — sessão perdida, não é recusa`).not.toBe('/iniciar-sessao');
   if (shape === '403' || shape === '404') {
     expect(status, `${path} devia responder ${shape}`).toBe(Number(shape));
+  } else if (shape?.endsWith('+erro')) {
+    // RoleMiddleware (LF-100414): redirecciona para a página inicial COM o
+    // erro de permissão. Exigem-se as duas coisas.
+    const destination = shape.slice(0, -'+erro'.length);
+    expect(status, `resposta a ${path}`).toBe(200);
+    expect(finalPath, `${path} devia redireccionar para ${destination}`).toBe(destination);
+    const refused = await page.request.get(path, { maxRedirects: 0 });
+    expect(refused.status(), `${path} devia responder com um redireccionamento`).toBe(302);
+    const location = new URL(refused.headers()['location'] ?? '', page.url()).pathname;
+    expect(location, `${path} devia redireccionar para ${destination}`).toBe(destination);
+    // O erro lê-se na forma JSON da MESMA guarda (403 + a mensagem), e não no
+    // flash: o flash vive na sessão, e os testes do mesmo papel correm em
+    // paralelo com a mesma sessão (storageState) — um pedido de outro teste
+    // consome-o entre o 302 e a página inicial (2 vermelhos em 69 na staging,
+    // mesmo com 5 tentativas seguidas). Uma sessão só deste teste exigia um
+    // login (POST) fora de regression/write/, que a auditoria proíbe. O 403
+    // sozinho não chegava (o abort(403) do controlador também o dá); é o 302
+    // para o destino acima que o distingue do RoleMiddleware.
+    const asJson = await page.request.get(path, { maxRedirects: 0, headers: { Accept: 'application/json' } });
+    expect(asJson.status(), `${path} (JSON) devia ser recusado com 403`).toBe(403);
+    const body = (await asJson.json().catch(() => ({}))) as { message?: string };
+    expect(body.message ?? '', `${path}: a recusa tem de trazer o erro de permissão`).toMatch(/^Não tem permissão/);
   } else {
     expect(status, `resposta a ${path}`).toBe(200);
     expect(finalPath, `${path} devia redireccionar para ${shape}`).toBe(shape);
