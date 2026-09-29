@@ -11,6 +11,7 @@ use App\Models\AcademySchedule;
 use App\Models\AcademyTrainee;
 use App\Models\AcademyTrainer;
 use App\Models\AcademyVideoProgress;
+use App\Models\BankFine;
 use App\Models\CancellationDebtBalance;
 use App\Models\Commission;
 use App\Models\CommissionPolicy;
@@ -27,6 +28,10 @@ use App\Models\Proposal;
 use App\Models\User;
 use App\Services\Reminders\AtRiskPolicyService;
 use App\Services\Reminders\ClientContactVisibility;
+use App\Services\Fine\FineReportWriter;
+use App\Services\SimulationMapService;
+use App\Support\BankNameMatcher;
+use App\Support\ProcessManagementAccess;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -134,7 +139,7 @@ class MidaToolRegistry
 
     /** Roles allowed to view credit processes (mirrors ProcessManagementController::checkAccess). */
     private const PROCESS_VIEW_ROLES = [
-        'CreditManager', 'CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector',
+        'CreditManager', 'CreditTeamManager', 'CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector',
         'Coordinator', 'NationalCoordinator', 'AdministrativeCoordinator',
         'OperationsDirector', 'FinancialDirector',
     ];
@@ -368,6 +373,9 @@ class MidaToolRegistry
         $defs = [];
 
         foreach ($this->catalog() as $name => $tool) {
+            if ($name === 'get_process_documents_status' && !ProcessManagementAccess::offersDocumentReview($user)) {
+                continue;
+            }
             if ($tool['roles'] === '*' || in_array($role, $tool['roles'], true)) {
                 $defs[] = ['type' => 'function', 'function' => $tool['def']];
             }
@@ -1235,34 +1243,101 @@ class MidaToolRegistry
         ]);
     }
 
-    /** Documental checklist of a credit process: what is still missing. */
+    /** Read-only platform checklist, verdicts and FINE availability; never file contents. */
     private function getProcessDocumentsStatus(array $args, User $user): array
     {
-        $proposal = $this->visibleProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
-        if (! $proposal) {
+        if (!ProcessManagementAccess::offersDocumentReview($user)) {
+            return $this->fail('A plataforma não disponibiliza a revisão documental ao seu perfil.');
+        }
+        $proposal = ProcessManagementAccess::proposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
+        if (!$proposal || !ProcessManagementAccess::canViewDocuments($user, $proposal)) {
             return $this->fail('Processo não encontrado ou sem acesso.');
+        }
+        if ($proposal->rgpdWithdrawn()) {
+            return $this->fail('A revisão documental não está disponível após retirada do consentimento RGPD.');
         }
 
         $proposal->loadProposalDetails();
-        $summary = $proposal->fundingDocumentSlotSummary(true);
-        $missing = collect($proposal->fundingMissingDocumentSlots(true))
-            ->map(fn (array $slot) => $slot['label'] ?? $slot['title'])
-            ->take(20)->values();
-
-        $pendingReview = Document::where('proposal_id', $proposal->id)
-            ->whereNotNull('funding_required_document_id')
-            ->where('review_status', 'pending')->count();
+        // Detail.jsx only renders the checklist inside this documentary window.
+        $documentsAvailable = $proposal->showsOtherDocuments() || $proposal->docs_submitted_at
+            || (!$proposal->docs_approved_at && $proposal->docs_last_rejection_at)
+            || ($proposal->proposalDetails?->accountHolders ?? collect())->contains(fn ($holder) => !empty($holder->identity_document_type));
+        $review = $documentsAvailable ? $proposal->fundingDocumentReview() : ['checklist' => [], 'other_documents_count' => 0];
+        $checklist = collect($review['checklist']);
+        $required = $checklist->where('is_required', true);
+        $missing = $required->where('category_status', 'nao_submetido')->map(fn ($row) => $row['title']
+            . ($row['holder_name'] ? ' — ' . $row['holder_name'] : ''))->values();
+        $files = $checklist->flatMap(fn ($row) => array_map(fn ($file) => $file + [
+            'holder_name' => $row['holder_name'], 'required_document_id' => $row['required_document_id'],
+        ], $row['files']))->unique('id');
+        $pending = $files->where('status', 'pending')->values();
+        $rejected = $files->where('status', 'rejected')->values();
+        $approved = $files->where('status', 'approved')->values();
+        $othersAvailable = $proposal->showsOtherDocuments();
 
         return $this->ok([
             'process' => $proposal->number ?? $proposal->id,
             'stage' => $proposal->stage,
-            'slots_filled' => (int) ($summary['filled'] ?? 0),
-            'slots_total' => (int) ($summary['total'] ?? 0),
+            'documents_available' => (bool) $documentsAvailable,
+            'slots_filled' => $documentsAvailable ? $required->count() - $missing->count() : null,
+            'slots_total' => $documentsAvailable ? $required->count() : null,
             'missing_documents' => $missing,
-            'documents_pending_review' => $pendingReview,
+            'checklist' => $checklist->values(),
+            'pending_documents' => $pending,
+            'rejected_documents' => $rejected,
+            'approved_documents' => $approved,
+            'documents_pending_review' => $pending->count(),
+            'other_documents_available' => $othersAvailable,
+            'other_documents_count' => $othersAvailable ? $review['other_documents_count'] : null,
+            'fines' => $this->processFineAvailability($proposal),
             'docs_request_sent_at' => optional($proposal->docs_request_sent_at)->toDateString(),
             'docs_submitted_at' => optional($proposal->docs_submitted_at)->toDateString(),
+            'note' => 'Consulta de estados e metadados da plataforma, sem análise do conteúdo dos ficheiros. '
+                .'Aprovado significa aprovado na plataforma; internal_upload é aprovação implícita de um ficheiro carregado pela equipa, fora do ciclo de validação. '
+                .'Listas vazias significam zero itens nessa categoria; nao_submetido significa requisito sem ficheiro publicado disponível. '
+                .'Uma FINE válida refere-se à associação atual ao banco/cenário, não à validação do seu conteúdo. '
+                .'Secções indisponíveis nesta etapa não foram consultadas.',
         ]);
+    }
+
+    private function processFineAvailability(Proposal $proposal): array
+    {
+        $summary = ['applicable' => $proposal->showsSimulationMap(), 'total' => 0,
+            'by_bank_scenario' => [], 'scenarios' => [], 'missing' => []];
+        if (!$summary['applicable']) {
+            return $summary;
+        }
+        // Bulk preload: the existing resolver can reuse these across every scenario.
+        $fines = BankFine::where('proposal_id', $proposal->id)->whereNull('purged_at')
+            ->orderByDesc('id')->get(['id', 'bank_name', 'scenario_type', 'offer_label']);
+        $liveById = $fines->keyBy('id');
+        $summary['total'] = $fines->count();
+        $summary['by_bank_scenario'] = $fines->groupBy(fn ($fine) => json_encode([
+            BankNameMatcher::canonical($fine->bank_name ?? ''), $fine->scenario_type,
+        ]))->map(fn ($group) => ['bank' => $group->first()->bank_name,
+            'scenario_type' => $group->first()->scenario_type, 'count' => $group->count()])->values()->all();
+        $writer = app(FineReportWriter::class);
+        foreach (SimulationMapService::scenariosFor($proposal) as $scenario) {
+            $resolved = SimulationMapService::finesForScenario($proposal, $scenario, $fines);
+            $banks = [];
+            foreach ($scenario['banks'] as $bank) {
+                $name = (string) ($bank['bank_name'] ?? '');
+                if ($name === '' || BankNameMatcher::isCurrentLoan($name)
+                    || !$writer->hasOffer($bank)) {
+                    continue;
+                }
+                $valid = isset($resolved[$name]) && SimulationMapService::hasLiveSourceFine($bank, $liveById);
+                $banks[] = ['bank' => $name, 'has_valid_fine' => $valid];
+                if (!$valid) {
+                    $summary['missing'][] = ['bank' => $name, 'scenario_index' => $scenario['index'],
+                        'scenario_type' => $scenario['type']];
+                }
+            }
+            $summary['scenarios'][] = ['index' => $scenario['index'], 'name' => $scenario['name'],
+                'type' => $scenario['type'], 'banks' => $banks];
+        }
+
+        return $summary;
     }
 
     /** Summary of the FINE (Ficha de Informação Normalizada) read from a process. */
@@ -2471,26 +2546,7 @@ class MidaToolRegistry
      */
     private function visibleProposalsQuery(User $user)
     {
-        $role = $user->getRoleNames()->first();
-        $base = Proposal::where('business_sector_id', 2);
-
-        if (in_array($role, ['CreditManager', 'CEO', 'OperationsDirector', 'FinancialDirector'], true)) {
-            return $base;
-        }
-
-        if (in_array($role, ['Consultant', 'AdministrativeCoordinator'], true)) {
-            return $base->where(fn ($q) => $q
-                ->where('creator_id', $user->id)
-                ->orWhere('assigned_id', $user->id));
-        }
-
-        // Team roles: own + team's processes.
-        $teamIds = $user->getTeamMembers()->pluck('id')->toArray();
-        $teamIds[] = $user->id;
-
-        return $base->where(fn ($q) => $q
-            ->whereIn('creator_id', $teamIds)
-            ->orWhereIn('assigned_id', $teamIds));
+        return ProcessManagementAccess::proposalsQuery($user);
     }
 
     /**
@@ -3166,10 +3222,10 @@ class MidaToolRegistry
                 ],
             ],
             'get_process_documents_status' => [
-                'roles' => self::PROCESS_VIEW_ROLES,
+                'roles' => array_values(array_diff(ProcessManagementAccess::ROLES, ['Trainee'])),
                 'def' => [
                     'name' => 'get_process_documents_status',
-                    'description' => 'Estado documental de um processo de crédito: quantos campos do checklist estão preenchidos, que documentos faltam, quantos aguardam validação e as datas de pedido/submissão.',
+                    'description' => 'Consultar APENAS quando o utilizador pedir a revisão documental de um processo de crédito. Devolve checklist e estados em falta, pendente, rejeitado e aprovado na plataforma, FINEs por banco/cenário e casos sem FINE válida, e contagem de Outros Documentos. Read-only: não aprova, rejeita nem analisa o conteúdo dos ficheiros; presença não significa aprovação. Listas vazias significam zero itens; secções indisponíveis não foram consultadas.',
                     'parameters' => [
                         'type' => 'object',
                         'required' => ['process_id'],
