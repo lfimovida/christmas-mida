@@ -271,17 +271,11 @@ as a document the client e-mails to the credit manager (client decision of 19/08
 documents panel shows it as «Recebido por WhatsApp / guardado por …». The Cartão de Cidadão is
 excluded (it is stored per side).
 
-**Deploy checklist (production).** On production `schedule:run` does not fire (proc_open is
-disabled), so the retries only happen if the host has its own cron entry, like `banks:send-*` and
-`academy:auto-send-tests`:
-
-```
-* * * * * cd <app-path> && php artisan whatsapp:retry-media --limit=10 >> /dev/null 2>&1
-```
-
-Without it, a file whose first download fails (network, Meta 5xx/429, an expired token) stays
-«a guardar o ficheiro…» for good and is lost when Meta drops it (~30 days). Dev runs the scheduler
-container, so nothing is needed there.
+**Deploy (production).** Nothing extra: production, like dev, runs the app's Coolify scheduler
+container (`schedule:work`, proc_open enabled — checked 29/09/2026), which picks up
+`whatsapp:retry-media` from `routes/console.php` with the deploy. Do not add a host cron entry: it
+would run the retries twice. If the scheduler container were ever down, a file whose first download
+fails would stay «a guardar o ficheiro…» and be lost when Meta drops it (~30 days).
 
 **RGPD.** The consent withdrawal deletes `whatsapp/{proposal_id}/` and clears `media_path`,
 `media_original_name`, `media_sha256` and `media_id` (the id plus our token would fetch the file from
