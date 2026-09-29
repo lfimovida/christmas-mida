@@ -41,6 +41,7 @@ export default function SendWithoutFineDialog({ warnings = [], onCancel, onConfi
                     <button
                         type="button"
                         onClick={onCancel}
+                        autoFocus
                         className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50"
                     >
                         Cancelar

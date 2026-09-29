@@ -72,6 +72,16 @@ test('o «Enviar» passa pela confirmação; o «Guardar Rascunho» e o PDF não
     assert.match(gate[1], /if \(warnings\.length\) \{\s*setSendFineWarnings\(warnings\);\s*return;\s*\}\s*saveReport\('send'\);/);
     // Os avisos vêm de TODOS os cenários (os que seguem no PDF), não só do ativo.
     assert.match(detail, /\(\) => simSendFineWarnings\(scenarios, bankFines, scenarioLabels\)/);
+    // A fiação até ao clique (sem ela o diálogo nunca aparecia e o resto
+    // continuava verde): o getter é guardado e passado ao cartão do relatório,
+    // e «Enviar mesmo assim» envia de facto.
+    assert.match(detail, /sendFineWarningsRef\.current = sendFineWarningsFn \|\| null;/);
+    assert.match(detail, /getSendFineWarnings=\{\(\) => \(sendFineWarningsRef\.current \? sendFineWarningsRef\.current\(\) : \[\]\)\}/);
+    assert.match(detail, /const confirmSendWithoutFine = \(\) => \{\s*setSendFineWarnings\(null\);\s*saveReport\('send'\);\s*\};/);
+    assert.match(detail, /<SendWithoutFineDialog\s+warnings=\{sendFineWarnings\}\s+onCancel=\{\(\) => setSendFineWarnings\(null\)\}\s+onConfirm=\{confirmSendWithoutFine\}/);
+    const dialogSrc = readFileSync(join(root, 'resources/js/Components/ProcessManagement/SendWithoutFineDialog.jsx'), 'utf8');
+    assert.match(dialogSrc, /onClick=\{onConfirm\}[^>]*>\s*Enviar mesmo assim/);
+    assert.match(dialogSrc, /onClick=\{onCancel\}[^>]*>\s*Cancelar/);
     // O PDF do mapa não recebe nada disto (o #427 punha lá o aviso).
     const pdf = readFileSync(join(root, 'resources/js/Components/ProcessManagement/SimulationMapPdfGenerator.jsx'), 'utf8');
     assert.doesNotMatch(pdf, /Sem FINE válida|orphanedBankNames/);
