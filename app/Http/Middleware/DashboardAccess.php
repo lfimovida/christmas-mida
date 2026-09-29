@@ -68,7 +68,9 @@ class DashboardAccess
         // DDJ's, Crédito e Produção (Leads e Cobranças estão em SELF_SCOPED).
         // O que ele lê em cada um — a rede inteira ou só a estrutura dele — é a
         // definição «âmbito de visibilidade por cargo» (VisibilityScope) que
-        // decide, no controlador (structureScopeIds / readsWholeNetwork). Fica
+        // decide, no controlador (structureScopeIds / readsWholeNetwork); as
+        // Cobranças ficam sempre na estrutura (scopeFor, como as Apólices em
+        // Risco). Fica
         // FORA de Contratos (o cartão abre /painel/consulta-contratos, que é só
         // CEO|AdministrativeCoordinator), de Equipa, Carteiras, Pagamentos,
         // Despesas e Total.

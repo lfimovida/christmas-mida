@@ -10,6 +10,8 @@ use App\Models\InsuranceType;
 use App\Models\Lead;
 use App\Models\Policy;
 use App\Models\PolicyStatus;
+use App\Models\PolicyStatusHistory;
+use App\Models\Proposal;
 use App\Models\RvsSnapshotReceipt;
 use App\Models\User;
 use App\Support\VisibilityScope;
@@ -83,9 +85,22 @@ class OperationsDirectorDashboardTest extends TestCase
         $this->policy($this->ownC, 10, now()->toDateString());
         $this->policy($this->foreignC, 10, now()->toDateString());
         $this->policy($this->foreignC, 10, now()->toDateString());
-        // Produção (financiamentos) e Crédito: escrituras deste mês.
-        $this->deed($this->ownC, 150000);
-        $this->deed($this->foreignC, 987654);
+        // Produção (financiamentos) e Crédito: escrituras deste mês, cada uma
+        // ligada a um processo Escriturado (é o que o top do Crédito lê).
+        $this->deed($this->ownC, 150000, $this->creditProcess($this->ownC, 'Escriturado'));
+        $this->deed($this->foreignC, 987654, $this->creditProcess($this->foreignC, 'Escriturado'));
+        // Crédito: processos pendentes (1 da estrutura, 2 alheios).
+        $this->creditProcess($this->ownC, 'Documentos em validação');
+        $this->creditProcess($this->foreignC, 'Documentos em validação');
+        $this->creditProcess($this->foreignC, 'Documentos em validação');
+        // Análise: reativações deste mês (1 de uma apólice da estrutura, 2 de
+        // apólices alheias). As apólices levam um cancelamento do ano passado
+        // só para ficarem fora da Produção, dos contadores de C's e dos
+        // cancelamentos deste ano — o que se mede aqui é a reativação.
+        $lastYear = now()->subYear()->toDateString();
+        $this->reactivation($this->policy($this->ownC, 7, $lastYear));
+        $this->reactivation($this->policy($this->foreignC, 7, $lastYear));
+        $this->reactivation($this->policy($this->foreignC, 7, $lastYear));
         // Cobranças: recibos em atraso.
         $this->receipt($this->ownC, 'POL-ESTRUTURA', 40);
         $this->receipt($this->foreignC, 'POL-ALHEIA', 500);
@@ -129,7 +144,7 @@ class OperationsDirectorDashboardTest extends TestCase
         ]);
     }
 
-    private function deed(User $owner, float $amount): Funding
+    private function deed(User $owner, float $amount, ?Proposal $process = null): Funding
     {
         static $n = 0;
 
@@ -138,7 +153,25 @@ class OperationsDirectorDashboardTest extends TestCase
             'deed_date' => now()->toDateString(),
             'deed_amount' => $amount,
             'user_id' => $owner->id,
-            'proposal_id' => null,
+            'proposal_id' => $process?->id,
+        ]);
+    }
+
+    /** Um processo de crédito submetido por $creator, sem Responsável. */
+    private function creditProcess(User $creator, string $stage): Proposal
+    {
+        return Proposal::factory()->credit()->stage($stage)->create([
+            'creator_id' => $creator->id,
+            'assigned_id' => null,
+        ]);
+    }
+
+    private function reactivation(Policy $policy): PolicyStatusHistory
+    {
+        return PolicyStatusHistory::create([
+            'policy_id' => $policy->id,
+            'status' => 'reactivated',
+            'effective_date' => now()->toDateString(),
         ]);
     }
 
@@ -253,10 +286,15 @@ class OperationsDirectorDashboardTest extends TestCase
         $this->assertSame(1137654.0, $this->monthValue($production['resultados']['production']['funding']['yearly']));
         $this->assertNull($production['resultados']['scope']);
 
+        // Cobranças: a estrutura com QUALQUER valor da definição (revisão
+        // LF-1380, F3) — o âmbito das Apólices em Risco, como em main.
         $charges = $this->props($this->od, 'dashboard.charges');
-        $this->assertSame(2, $charges['resultados']['cards']['overdue']['policies']);
-        $this->assertSame(540.0, (float) $charges['resultados']['cards']['overdue']['amount']);
-        $this->assertSame('de toda a carteira da L&F', $charges['resultados']['scope_label']);
+        $this->assertSame(1, $charges['resultados']['cards']['overdue']['policies']);
+        $this->assertSame(40.0, (float) $charges['resultados']['cards']['overdue']['amount']);
+        $this->assertSame(
+            'das apólices da tua carteira e das da tua equipa (4 pessoas ao todo)',
+            $charges['resultados']['scope_label']
+        );
 
         $leads = $this->props($this->od, 'dashboard.leads');
         $this->assertSame(2, $leads['resultados']['kpis']['total']);
@@ -321,6 +359,121 @@ class OperationsDirectorDashboardTest extends TestCase
         $this->assertSame(1, $credit['resultados']['fundings']['total']);
         $this->assertSame(150000.0, (float) $credit['resultados']['fundings']['total_amount']);
         $this->assertSame(150000.0, $this->monthValue($credit['resultados']['monthly_fundings']['data']));
+    }
+
+    /**
+     * Revisão do LF-1380 (F1) — os três filtros que nenhuma asserção via: o top
+     * do Crédito (nomes e emails de pessoas), os contadores de processos do
+     * Crédito e as reativações da Análise. Âncora positiva com a rede inteira
+     * (o alheio ESTÁ lá), depois a estrutura (o alheio sai).
+     */
+    public function test_credito_e_reativacoes_seguem_o_ambito_nos_dois_valores(): void
+    {
+        // rede_inteira: estrutura + alheio.
+        $credit = $this->props($this->od, 'dashboard.credit');
+        $topIds = collect($credit['resultados']['top_users'])->pluck('id')->sort()->values()->all();
+        $this->assertSame([$this->ownC->id, $this->foreignC->id], $topIds);
+        $this->assertSame(2, $credit['resultados']['proposals']['deeded']);
+        $this->assertSame(3, $credit['resultados']['proposals']['pending_validation']);
+
+        $analyse = $this->props($this->od, 'dashboard.analyse');
+        $this->assertSame(3.0, $this->monthValue($analyse['resultados']['dash']['recuperados']));
+        $this->assertSame(3, array_sum($analyse['resultados']['weeks']['recuperados']));
+
+        // propria_estrutura: só a estrutura.
+        $this->setOdScope(VisibilityScope::OWN_STRUCTURE);
+
+        $credit = $this->props($this->od, 'dashboard.credit');
+        $top = collect($credit['resultados']['top_users']);
+        $this->assertSame([$this->ownC->id], $top->pluck('id')->all());
+        $this->assertSame(150000.0, (float) $top->first()['value']);
+        $this->assertNotContains($this->foreignC->email, $top->pluck('email')->all());
+        $this->assertSame(1, $credit['resultados']['proposals']['deeded']);
+        $this->assertSame(1, $credit['resultados']['proposals']['pending_validation']);
+
+        $analyse = $this->props($this->od, 'dashboard.analyse');
+        $this->assertSame(1.0, $this->monthValue($analyse['resultados']['dash']['recuperados']));
+        $this->assertSame(1, array_sum($analyse['resultados']['weeks']['recuperados']));
+    }
+
+    /**
+     * Revisão do LF-1380 (F3) — as Cobranças do Diretor de Operações são as da
+     * estrutura com os DOIS valores da definição: o mesmo âmbito das Apólices
+     * em Risco, para onde os cartões levam.
+     */
+    public function test_as_cobrancas_ficam_na_estrutura_com_os_dois_valores(): void
+    {
+        foreach ([VisibilityScope::WHOLE_NETWORK, VisibilityScope::OWN_STRUCTURE] as $value) {
+            $this->setOdScope($value);
+            $charges = $this->props($this->od, 'dashboard.charges');
+            $this->assertSame(1, $charges['resultados']['cards']['overdue']['policies'], $value);
+            $this->assertSame(40.0, (float) $charges['resultados']['cards']['overdue']['amount'], $value);
+        }
+
+        // Âncora: o CEO continua a ler a empresa (os dois recibos).
+        $ceo = $this->user('Chefe', 'CEO');
+        $this->assertSame(2, $this->props($ceo, 'dashboard.charges')['resultados']['cards']['overdue']['policies']);
+    }
+
+    // ------------------------------------------------------------------
+    // Organograma: reestruturar só dentro da estrutura (revisão F2)
+    // ------------------------------------------------------------------
+
+    public function test_com_propria_estrutura_so_reestrutura_dentro_da_estrutura(): void
+    {
+        $this->setOdScope(VisibilityScope::OWN_STRUCTURE);
+
+        // Âncora positiva: mover o consultor da estrutura para baixo do DDJ da
+        // estrutura passa.
+        $this->actingAs($this->od)
+            ->patch(route('organograma.update-supervisor', $this->ownC), ['supervisor_id' => $this->ownDdj->id])
+            ->assertRedirect();
+        $this->assertSame($this->ownDdj->id, $this->ownC->fresh()->supervisor_id);
+
+        // Puxar um DE de fora para baixo de si: 403, nada muda.
+        $this->actingAs($this->od)
+            ->patch(route('organograma.update-supervisor', $this->foreignDe), ['supervisor_id' => $this->od->id])
+            ->assertForbidden();
+        $this->assertNull($this->foreignDe->fresh()->supervisor_id);
+
+        // Pôr alguém da estrutura debaixo de um superior de fora: 403.
+        $this->actingAs($this->od)
+            ->patch(route('organograma.update-supervisor', $this->ownC), ['supervisor_id' => $this->foreignDe->id])
+            ->assertForbidden();
+        $this->assertSame($this->ownDdj->id, $this->ownC->fresh()->supervisor_id);
+    }
+
+    public function test_com_rede_inteira_reestrutura_a_rede_como_antes(): void
+    {
+        $this->actingAs($this->od)
+            ->patch(route('organograma.update-supervisor', $this->foreignDe), ['supervisor_id' => $this->od->id])
+            ->assertRedirect();
+        $this->assertSame($this->od->id, $this->foreignDe->fresh()->supervisor_id);
+    }
+
+    /**
+     * Revisão do LF-1380 (F4) — um ciclo em supervisor_id que passa pelo
+     * Diretor de Operações (ele tem como superior alguém da própria estrutura)
+     * não pode pendurar os separadores que leem a estrutura. As Cobranças ficam
+     * de fora: vão por AtRiskPolicyService::scopeFor(), o mesmo caminho de main.
+     */
+    public function test_um_ciclo_na_estrutura_nao_pendura_os_separadores(): void
+    {
+        $this->setOdScope(VisibilityScope::OWN_STRUCTURE);
+        $this->od->forceFill(['supervisor_id' => $this->ownC->id])->save();
+
+        $cs = $this->props($this->od, 'dashboard.cs');
+        $this->assertSame([$this->ownC->id], $this->memberIds($cs));
+
+        $production = $this->props($this->od, 'dashboard.production');
+        $this->assertSame(1234.0, $this->monthValue($production['resultados']['production']['insurance']['yearly']));
+        $this->assertStringContainsString('4 pessoas', $production['resultados']['scope']['who']);
+
+        $leads = $this->props($this->od, 'dashboard.leads');
+        $this->assertSame(1, $leads['resultados']['kpis']['total']);
+
+        $this->assertSame(1, $this->props($this->od, 'dashboard.credit')['resultados']['fundings']['total']);
+        $this->assertSame(1.0, $this->monthValue($this->props($this->od, 'dashboard.analyse')['resultados']['dash']['cancelados']));
     }
 
     public function test_a_definicao_do_diretor_de_operacoes_nao_mexe_nos_outros_papeis(): void

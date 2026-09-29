@@ -7,8 +7,13 @@ use Illuminate\Database\Migrations\Migration;
 /**
  * LF-1380 — o Diretor de Operações entra na definição «âmbito de visibilidade
  * por cargo», com `rede_inteira` por omissão: é o que ele via antes de ser
- * governado (organograma e candidatos), por isso esta migração não muda o que
- * nenhum ecrã mostra. A L&F pode restringi-lo em Definições Gerais.
+ * governado no organograma e nos candidatos, que por isso ficam como estavam.
+ * As Cobranças dele também não mudam: ficam no âmbito das Apólices em Risco
+ * (a estrutura, AtRiskPolicyService::scopeFor) com QUALQUER valor desta
+ * definição. O que o valor decide de novo é o dashboard próprio do papel
+ * (LF-1380): com `rede_inteira` os separadores C's / DE's / DDJ's, Leads,
+ * Crédito, Produção e Análise leem a rede. A L&F pode restringi-lo em
+ * Definições Gerais.
  *
  * Mesmo desenho da migração do LF-100323 (Consultor/Formando): acrescenta só a
  * chave que ainda não está gravada. Idempotente; um valor já escolhido pelo

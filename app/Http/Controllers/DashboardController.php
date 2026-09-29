@@ -1332,7 +1332,12 @@ class DashboardController extends Controller
      */
     private function subtreeMembers(User $user, string $role)
     {
-        $ids = $user->getAllSubordinates()->pluck('id')->unique();
+        // LF-1380 (revisão) — subtreeByRoot() em vez de getAllSubordinates():
+        // com o Diretor de Operações em `propria_estrutura` este caminho passa a
+        // servir mais um papel, e um ciclo em supervisor_id não pode pendurar o
+        // separador. Mesmo conjunto numa hierarquia sem ciclos (até 10 níveis);
+        // o próprio sai, como antes.
+        $ids = array_values(array_diff($this->subtreeByRoot([$user->id])[$user->id] ?? [], [$user->id]));
 
         return User::whereIn('id', $ids)
             ->whereHas('roles', fn ($q) => $q->where('name', $role))
@@ -1437,8 +1442,9 @@ class DashboardController extends Controller
      *
      * A definição governa, para estes papéis, os separadores C's / DE's /
      * DDJ's (tabMembers(), via readsWholeNetwork()) E os números de empresa do
-     * mesmo dashboard — Leads, Cobranças, Crédito, Produção e Análise — que
-     * leem structureScopeIds(). Com `rede_inteira` tudo é a rede; com
+     * mesmo dashboard — Leads, Crédito, Produção e Análise — que leem
+     * structureScopeIds(). As Cobranças NÃO: ficam no âmbito das Apólices em
+     * Risco (scopeFor, a estrutura) com qualquer valor — ver charges(). Com `rede_inteira` tudo é a rede; com
      * `propria_estrutura` tudo é a subárvore do utilizador (supervisor_id).
      */
     private const SCOPE_GOVERNED_NETWORK_ROLES = ['OperationsDirector'];
@@ -1450,11 +1456,11 @@ class DashboardController extends Controller
      * null para todos os papéis fora de SCOPE_GOVERNED_NETWORK_ROLES — cada
      * separador continua a aplicar a regra que já tinha para eles — e para um
      * Diretor de Operações em `rede_inteira`. Um Diretor de Operações em
-     * `propria_estrutura` recebe ele próprio mais toda a gente abaixo dele: a
-     * MESMA conta (getAllSubordinates() + o próprio) que leadsScopeIds() usa
-     * para um diretor, que AtRiskPolicyService::scopeFor() usa nas Cobranças
-     * e que subtreeMembers() usa nos separadores de estrutura, para que os
-     * separadores do mesmo dashboard falem do mesmo conjunto de pessoas.
+     * `propria_estrutura` recebe ele próprio mais toda a gente abaixo dele
+     * (supervisor_id), percorrida com subtreeByRoot(), que resiste a ciclos —
+     * o mesmo conjunto que getAllSubordinates() dá numa hierarquia sem ciclos
+     * e com menos de 10 níveis, que é a conta de subtreeMembers() nos
+     * separadores de estrutura e de scopeFor() nas Cobranças.
      *
      * @return int[]|null
      */
@@ -1466,13 +1472,10 @@ class DashboardController extends Controller
             return null;
         }
 
-        return $user->getAllSubordinates()
-            ->pluck('id')
-            ->push($user->id)
-            ->map(fn ($id) => (int) $id)
-            ->unique()
-            ->values()
-            ->all();
+        // subtreeByRoot() e não getAllSubordinates(): supervisor_id pode ter
+        // ciclos, e a recursão sem «já vistos» pendurava cinco separadores
+        // (revisão do LF-1380). A raiz vem incluída.
+        return array_values(array_map('intval', $this->subtreeByRoot([$user->id])[$user->id] ?? [$user->id]));
     }
 
     /**
@@ -2795,14 +2798,14 @@ class DashboardController extends Controller
             return redirect()->route('dashboard');
         }
 
-        // LF-1380 — o Diretor de Operações lê a empresa inteira só quando a
-        // definição de âmbito lho dá (readsWholeNetwork, por omissão sim); em
-        // `propria_estrutura` cai no ramo de baixo, o mesmo das Apólices em
-        // Risco: ele próprio + getTeamMembers() (a subárvore inteira).
-        $networkByScope = in_array($user_role, self::SCOPE_GOVERNED_NETWORK_ROLES, true)
-            && self::readsWholeNetwork($user);
-
-        if (in_array($user_role, self::CHARGES_COMPANY_WIDE_ROLES, true) || $networkByScope) {
+        // LF-1380 (revisão) — o Diretor de Operações fica no ramo de baixo com
+        // QUALQUER das duas definições de âmbito, como em main: ele próprio +
+        // getTeamMembers() (a subárvore inteira). É o âmbito das Apólices em
+        // Risco (AtRiskPolicyService::scopeFor), para onde os cartões levam;
+        // dar-lhe a empresa com `rede_inteira` fazia o contador contar mais do
+        // que a lista que abre. Alargar as Cobranças e a lista ao mesmo tempo é
+        // decisão da L&F (registada no PR), não deste separador.
+        if (in_array($user_role, self::CHARGES_COMPANY_WIDE_ROLES, true)) {
             $ownerIds = null;
         } else {
             [$scope] = AtRiskPolicyService::scopeFor($user);

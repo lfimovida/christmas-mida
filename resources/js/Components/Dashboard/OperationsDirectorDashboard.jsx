@@ -34,11 +34,13 @@ export const OPERATIONS_DIRECTOR_TABS = [
  * consultor, LF-1390); C's / DE's / DDJ's são a hierarquia de produção; e os
  * separadores de empresa — Leads, Cobranças, Crédito, Produção, Análise.
  *
- * O ÂMBITO de tudo isto é a definição «âmbito de visibilidade por cargo»
- * (Definições Gerais, VisibilityScope), por omissão `rede_inteira`: com ela
- * cada separador é a rede inteira da L&F; com `propria_estrutura` cada um é a
- * estrutura do Diretor de Operações (ele e quem está abaixo dele por
- * supervisor_id). O servidor decide e cada separador di-lo: os de estrutura
+ * O ÂMBITO é a definição «âmbito de visibilidade por cargo» (Definições
+ * Gerais, VisibilityScope), por omissão `rede_inteira`: com ela os
+ * separadores de estrutura, Leads, Crédito, Produção e Análise são a rede
+ * inteira da L&F; com `propria_estrutura` são a estrutura do Diretor de
+ * Operações (ele e quem está abaixo dele por supervisor_id). As Cobranças são
+ * SEMPRE a estrutura, o mesmo âmbito das Apólices em Risco para onde os
+ * cartões levam (AtRiskPolicyService::scopeFor). O servidor decide e cada separador di-lo: os de estrutura
  * pelo cabeçalho do carrossel («Rede L&F» / «Equipa»), Leads e Cobranças pelo
  * `scope_label`, Crédito, Produção e Análise pelo `scope` dos ⓘ.
  *

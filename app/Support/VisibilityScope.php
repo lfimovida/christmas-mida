@@ -60,7 +60,7 @@ final class VisibilityScope
         'Consultant' => 'Consultor',
         'Trainee' => 'Formando',
         // LF-1380 — o dashboard do Diretor de Operações (separadores C's / DE's /
-        // DDJ's e os números da empresa: Leads, Cobranças, Crédito, Produção,
+        // DDJ's e os números da empresa: Leads, Crédito, Produção,
         // Análise) e, pela regra geral, o organograma e os candidatos.
         'OperationsDirector' => 'Diretor de Operações',
     ];
