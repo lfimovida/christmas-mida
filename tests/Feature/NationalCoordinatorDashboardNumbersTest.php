@@ -921,12 +921,13 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
     {
         $this->seedNetwork();
 
+        // LF-100403: o id real no URL já não escolhe ninguém para a coordenação
+        // (dava a produção daquela pessoa); fica a produção da empresa.
         $this->tab($this->nc1, 'dashboard.production', ['user_id' => $this->c2->id])
             ->assertInertia(fn (Assert $page) => $page
                 ->where('resultados.is_anonymized', true)
-                ->where('resultados.selected_user.name', 'Consultora')
-                ->where('resultados.selected_user.email', null)
-                ->where('resultados.selected_user.avatar', null)
+                ->where('resultados.selected_user', null)
+                ->where('resultados.selected_user_id', null)
             );
 
         // The discriminator: the CEO reads the same page and gets the person.
