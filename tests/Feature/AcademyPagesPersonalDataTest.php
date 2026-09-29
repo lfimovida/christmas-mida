@@ -165,7 +165,7 @@ class AcademyPagesPersonalDataTest extends TestCase
         $user->assignRole('Trainer');
         $this->withPersonalData($user, $suffix);
 
-        return AcademyTrainer::create(['user_id' => $user->id, 'is_active' => true]);
+        return AcademyTrainer::firstOrCreate(['user_id' => $user->id], ['is_active' => true]);
     }
 
     private function candidate(string $name, string $suffix, string $status): AcademyCandidate
