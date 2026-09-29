@@ -76,7 +76,7 @@ function SaveAsDocument({ proposalId, messageId, categoryOptions, holderOptions 
                 preserveScroll: true,
                 onSuccess: () => {
                     setOpen(false);
-                    handleToast({ message: 'Guardado nos documentos do processo', description: 'Fica por validar, como um documento enviado pelo cliente.', type: 'success' });
+                    handleToast({ message: 'Guardado nos documentos do processo', description: 'Fica como um documento carregado pela equipa, já validado.', type: 'success' });
                 },
                 onError: (errors) => handleToast({
                     message: 'Não foi possível guardar o documento',
@@ -130,7 +130,7 @@ function SaveAsDocument({ proposalId, messageId, categoryOptions, holderOptions 
                 </label>
             )}
             <p className="text-[11px] text-gray-500">
-                Entra nos documentos do processo por validar. O Cartão de Cidadão não está na lista:
+                Entra nos documentos do processo como carregado pela equipa, já validado. O Cartão de Cidadão não está na lista:
                 descarrega o ficheiro e carrega-o em «Outros Documentos», indicando a frente ou o verso.
             </p>
             <div className="flex justify-end gap-2">

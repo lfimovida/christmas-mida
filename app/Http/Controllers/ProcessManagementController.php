@@ -3428,8 +3428,15 @@ class ProcessManagementController extends Controller
                     'name' => $u->name,
                     'role' => self::roleDisplayLabel($u),
                 ]]);
+            // Documents the credit team filed from the WhatsApp conversation
+            // (LF-100371): the provenance badge says they came from the client
+            // through WhatsApp, not only who filed them.
+            $whatsappDocIds = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
+                ->whereIn('media_document_id', $slotUploads->flatten()->pluck('id'))
+                ->pluck('media_document_id')
+                ->flip();
 
-            $buildChecklistRow = function ($req, $holderId) use ($slotUploads, $identityDocsByHolder, $proposal, $uploaderInfo) {
+            $buildChecklistRow = function ($req, $holderId) use ($slotUploads, $identityDocsByHolder, $proposal, $uploaderInfo, $whatsappDocIds) {
                 $key = $req->id . ':' . ($holderId ?? 'null');
                 $files = [];
 
@@ -3494,6 +3501,7 @@ class ProcessManagementController extends Controller
                         'outside_cycle' => $d->created_by !== null,
                         'uploaded_by'      => $uploaderInfo[$d->created_by]['name'] ?? null,
                         'uploaded_by_role' => $uploaderInfo[$d->created_by]['role'] ?? null,
+                        'via_whatsapp'     => $whatsappDocIds->has($d->id),
                     ];
                 }
 
@@ -8349,13 +8357,15 @@ class ProcessManagementController extends Controller
 
     /**
      * «Guardar como documento»: o ficheiro que o cliente mandou por WhatsApp
-     * passa a documento do processo, na categoria escolhida, POR VALIDAR pela
-     * Gestora de Crédito.
+     * passa a documento do processo, na categoria escolhida.
      *
      * É o mesmo caminho do upload da equipa para uma categoria (uploadDocument
      * com funding_required_document_id): FundingDocumentRequestService guarda-o
      * cifrado no disco privado, e submitted_at + created_by publicam-no no
-     * painel «Documentos Submetidos pelo Cliente» como «Por validar». O ficheiro
+     * painel dos documentos como upload da equipa — fora do ciclo de validação,
+     * implicitamente validado, como um documento que o cliente mandou à GC por
+     * email (decisão do cliente de 19/08; validação do #434). O painel diz que
+     * veio pela conversa WhatsApp (via_whatsapp). O ficheiro
      * da conversa fica onde está; o documento é uma cópia, com o seu próprio
      * ciclo (validar, rejeitar, apagar) e o seu próprio expurgo (purgeDocuments).
      *
@@ -8453,7 +8463,7 @@ class ProcessManagementController extends Controller
         ]);
 
         if ($request->header('X-Inertia')) {
-            return redirect()->back()->with('success', 'Ficheiro guardado nos documentos do processo, por validar.');
+            return redirect()->back()->with('success', 'Ficheiro guardado nos documentos do processo.');
         }
 
         return response()->json(['success' => true, 'document_id' => $document->id]);

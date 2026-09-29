@@ -153,7 +153,7 @@ class WhatsAppMediaAccessTest extends TestCase
             ->post(route('process.whatsapp.media.save-document', ['proposalId' => $proposal->id, 'messageId' => $m->id]), $data);
     }
 
-    public function test_save_as_document_files_it_under_the_category_pending_validation(): void
+    public function test_save_as_document_files_it_under_the_category_as_a_team_upload_marked_as_whatsapp(): void
     {
         $cm = $this->makeWaUser('CreditManager');
         [$proposal, $holder] = $this->makeWaProcess($cm);
@@ -167,12 +167,33 @@ class WhatsAppMediaAccessTest extends TestCase
         $this->assertSame($slot->id, (int) $doc->funding_required_document_id);
         $this->assertSame($holder->id, (int) $doc->account_holder_id);
         $this->assertSame($cm->id, (int) $doc->created_by);
-        $this->assertNotNull($doc->submitted_at, 'publicado no painel dos documentos submetidos');
-        $this->assertSame('pending', $doc->fresh()->review_status, 'por validar pela Gestora de Crédito');
+        $this->assertNotNull($doc->submitted_at, 'publicado no painel dos documentos');
         $this->assertTrue((bool) $doc->encrypted);
         $this->assertStringEndsWith('.pdf', $doc->path);
         $this->assertSame(self::PDF_BYTES, Crypt::decrypt(Storage::disk('private')->get($doc->path)));
         $this->assertSame($doc->id, (int) $m->fresh()->media_document_id);
+
+        // What the documents panel shows (validação do #434): a team upload —
+        // outside the validation cycle, the category counted as approved, like
+        // a document the client e-mailed to the credit manager (decisão de
+        // 19/08) — and marked as received through WhatsApp.
+        $props = $this->actingAs($cm)
+            ->get(route('process.detail', $proposal->id))
+            ->assertOk()
+            ->viewData('page')['props'];
+        $row = collect(\Illuminate\Support\Arr::dot($props))
+            ->filter(fn ($v, $k) => str_ends_with($k, '.id') && $v === $doc->id && str_contains($k, '.files.'))
+            ->keys()
+            ->map(fn ($k) => \Illuminate\Support\Str::beforeLast($k, '.files.'))
+            ->first();
+        $this->assertNotNull($row, 'o documento aparece numa linha da checklist do painel');
+        $category = \Illuminate\Support\Arr::get($props, $row);
+        $file = collect($category['files'])->firstWhere('id', $doc->id);
+        $this->assertTrue($file['outside_cycle'], 'upload da equipa: fora do ciclo de validação');
+        $this->assertTrue($file['via_whatsapp'], 'o painel diz que veio pela conversa WhatsApp');
+        $this->assertSame($cm->name, $file['uploaded_by']);
+        $this->assertSame('approved', $category['category_status'], 'implicitamente validado, como o upload por email');
+        $this->assertSame(0, $proposal->fresh()->fundingValidationSummary()['total'], 'não entra na contagem «por validar»');
 
         // O mesmo ficheiro não entra duas vezes.
         $this->save($cm, $proposal, $m, ['funding_required_document_id' => $slot->id, 'holder_id' => $holder->id])
