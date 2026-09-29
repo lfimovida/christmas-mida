@@ -112,6 +112,30 @@ Schedule::command('whatsapp:purge-unmatched')
     ->onOneServer()
     ->withoutOverlapping();
 
+// Ficheiros WhatsApp por descarregar (LF-100371). O webhook pede a descarga logo
+// a seguir a responder à Meta (e, se esse pedido morrer, é isto que a apanha no
+// minuto seguinte); uma falha de rede, um 5xx, um 429 ou um 401 deixam a
+// mensagem à espera, com a hora da próxima tentativa, e é isto que a cumpre. A
+// Meta guarda o ficheiro cerca de 30 dias, mas o URL de descarga dura minutos —
+// cada tentativa volta a pedi-lo. Sem worker de filas (dev e prod usam `sync`),
+// é este agendamento que dá as repetições.
+// Limite de 10 por minuto: cada tentativa pode demorar até ~135 s (15 s para
+// pedir o URL + 120 s de descarga), por isso corre em segundo plano — uma
+// execução lenta não atrasa os lembretes de minuto a minuto que partilham este
+// schedule:run. O bloqueio de sobreposição expira ao fim de 15 minutos (a
+// reserva de uma tentativa), não das 24 h por omissão: um contentor morto a
+// meio de uma execução não pode parar as repetições um dia inteiro.
+// NOTE (prod): on prod, schedule:run does not fire (proc_open disabled) — this
+// entry must be mirrored as a direct artisan cron entry on the host, exactly
+// like banks:send-* and academy:auto-send-tests. See the deploy checklist in
+// docs/features/whatsapp-meta-access.md. Without it a file whose first
+// download fails stays «a guardar…» until Meta drops it (~30 days).
+Schedule::command('whatsapp:retry-media --limit=10')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(15)
+    ->runInBackground();
+
 // Lembrete diário ao proprietário dos processos de imobiliário (LF-1166).
 // Corre a cada minuto para respeitar a hora escolhida em cada processo; o
 // dedupe é last_reminder_sent_on + a dedupe_key única do registo (1 por dia).

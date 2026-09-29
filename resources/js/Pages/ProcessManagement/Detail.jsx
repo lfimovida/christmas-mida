@@ -17,6 +17,8 @@ import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/Proces
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
 import MessageTextarea, { MessagePreview } from "@/Components/ProcessManagement/MessageTextarea";
+import FileInput from "@/Components/FileInput";
+import WhatsAppMedia, { whatsappAttachmentProblem, whatsappSaveCategoryOptions, WHATSAPP_ATTACHMENT_ACCEPT } from "@/Components/ProcessManagement/WhatsAppMedia";
 import AssignmentCard from "@/Components/AssignmentCard";
 import { FINANCING_TYPES, financingTypeLabel } from "@/lib/financingTypes";
 import { holdersIntegrityBanner, holderDocsStatusLine, DOCS_LINE_PENDING } from "@/lib/processHolderIntegrity";
@@ -2389,6 +2391,11 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     const [assignOpen, setAssignOpen] = useState(true);
     const [channels, setChannels] = useState({ email: false, site: false, whatsapp: false });
     const [channelsOpen, setChannelsOpen] = useState(true);
+    // Um PDF ou uma imagem que segue ao cliente por WhatsApp, depois do texto
+    // (LF-100371). Só com a via WhatsApp escolhida e para quem vê os documentos
+    // do processo (whatsappMeta.can_attach); o servidor verifica tudo outra vez.
+    const [attachment, setAttachment] = useState(null);
+    const attachmentInputRef = useRef(null);
 
     // O "outro" interlocutor interno depende de quem escreve a nota: se o autor
     // é o Consultor, o destinatário interno é a Gestora de Crédito; se é a
@@ -2427,6 +2434,18 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
         }
     }, [whatsappDisabled]);
 
+    // O anexo só existe com a via WhatsApp: desmarcá-la leva o ficheiro, para
+    // não ficar escondido à espera de ir numa nota que já não o manda.
+    const canAttach = !!whatsappMeta?.can_attach && channels.whatsapp && !whatsappDisabled;
+    const clearAttachment = () => {
+        setAttachment(null);
+        if (attachmentInputRef.current) attachmentInputRef.current.value = '';
+    };
+    useEffect(() => {
+        if (!canAttach && attachment) clearAttachment();
+    }, [canAttach]);
+    const attachmentProblem = whatsappAttachmentProblem(attachment);
+
     // Porque é que o WhatsApp está cinzento. A falta de "Cliente" é nossa e
     // explica-se aqui; tudo o resto é o estado que o servidor calcula e que o
     // painel da conversa já explica por palavras — reaproveitadas, para as duas
@@ -2454,6 +2473,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
         setNewNote("");
         setAssign({ consultor: false, cliente: false, parceiro: false });
         setChannels({ email: false, site: false, whatsapp: false });
+        clearAttachment();
     };
 
     const assignedTo = () => {
@@ -2466,17 +2486,25 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     const selectedChannels = () => Object.entries(channels).filter(([, v]) => v).map(([k]) => k);
 
     const handleAddNote = async () => {
-        if (!proposalId || !newNote.trim()) return;
+        if (!proposalId || !newNote.trim() || attachmentProblem) return;
 
         setIsSaving(true);
         try {
+            const sendAttachment = canAttach && attachment;
             await router.post(route('process.add-note', { id: proposalId }), {
                 note: newNote,
                 assigned_to: assignedTo(),
                 delivery_channels: selectedChannels(),
+                ...(sendAttachment ? { whatsapp_attachment: attachment } : {}),
             }, {
+                // Com um ficheiro o pedido vai em multipart; sem ele, fica como
+                // sempre foi.
+                forceFormData: !!sendAttachment,
                 preserveScroll: true,
-                preserveState: false, // Reload the page data
+                // Reload the page data on success; on a validation error (e.g.
+                // a refused attachment) keep what she wrote and chose — only the
+                // error changes (validação do #434).
+                preserveState: 'errors',
                 onSuccess: (page) => {
                     resetForm();
                     // A nota grava sempre, mas a cópia por email pode não ter
@@ -2488,7 +2516,16 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                     // o cliente, cobre também o consultor e o parceiro.
                     const warning = page?.props?.flash?.warning;
                     if (warning) {
-                        handleToast({ message: 'Nota adicionada, mas o email não saiu', description: warning, type: 'warning' });
+                        // A warning that is only about WhatsApp (the channel,
+                        // or an attachment that did not go) must not be titled
+                        // as an e-mail failure. E-mail warnings always say the
+                        // e-mail «NÃO» went, or that it went to some.
+                        const aboutEmail = /\bemails?\b[^.]*\bN[ÃA]O\b|o email seguiu/i.test(warning);
+                        handleToast({
+                            message: aboutEmail ? 'Nota adicionada, mas o email não saiu' : 'Nota adicionada, com um aviso',
+                            description: warning,
+                            type: 'warning',
+                        });
                     } else {
                         handleToast({ message: 'Nota adicionada', type: 'success' });
                     }
@@ -2641,6 +2678,31 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                                 <input type="checkbox" disabled={disabled} checked={disabled ? false : channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> {lbl}
                                             </label>
                                         ))}
+                                        {canAttach && (
+                                            <div className="ml-7 space-y-1">
+                                                <p className="text-xs font-bold text-gray-600">
+                                                    Anexo para o cliente (opcional) — PDF até 100 MB ou imagem JPG/PNG até 5 MB
+                                                </p>
+                                                {/* The platform's pt-PT file field (LF-100384): the
+                                                    browser's own control reads «Choose File». */}
+                                                <FileInput
+                                                    ref={attachmentInputRef}
+                                                    file={attachment}
+                                                    accept={WHATSAPP_ATTACHMENT_ACCEPT}
+                                                    onChange={(e) => setAttachment(e.target.files?.[0] || null)}
+                                                    buttonClassName="bg-white text-primary hover:bg-gray-100 border border-gray-200"
+                                                />
+                                                {attachment && !attachmentProblem && (
+                                                    <p className="text-[11px] text-gray-500">
+                                                        Segue por WhatsApp a seguir ao texto da nota.{" "}
+                                                        <button type="button" onClick={clearAttachment} className="font-bold underline underline-offset-2">Remover</button>
+                                                    </p>
+                                                )}
+                                                {attachmentProblem && (
+                                                    <p className="text-[11px] font-semibold text-red-600">{attachmentProblem}</p>
+                                                )}
+                                            </div>
+                                        )}
                                         {/* "Todos" = todas as vias DISPONÍVEIS. Enumera-se a partir do
                                             estado em vez de as listar à mão: com os canais escritos um a
                                             um, o terceiro ficava de fora sem ninguém dar por isso. */}
@@ -2662,7 +2724,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                             {/* Ações */}
                             <div className="flex justify-end gap-3">
                                 <button type="button" onClick={resetForm} disabled={isSaving} className="bg-accent/80 text-white px-8 py-2.5 rounded-full text-sm font-bold hover:bg-accent disabled:opacity-50">Anular</button>
-                                <button type="button" onClick={handleAddNote} disabled={!newNote.trim() || isSaving} className="bg-accent text-white px-8 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-50 inline-flex items-center gap-2">
+                                <button type="button" onClick={handleAddNote} disabled={!newNote.trim() || isSaving || !!attachmentProblem} className="bg-accent text-white px-8 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-50 inline-flex items-center gap-2">
                                     {isSaving ? (<><FaSpinner className="animate-spin" /> A guardar...</>) : "Adicionar Nota"}
                                 </button>
                             </div>
@@ -5416,7 +5478,7 @@ function whatsappReplyHint(meta) {
 // next to Email and Site, instead of in a second composer hidden inside this
 // panel. What stays here is the explanation of WHY the channel is unavailable,
 // which is the question this panel can answer and the notes card cannot.
-function WhatsAppLogCard({ logs = [], meta = null }) {
+function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCategoryOptions = [], holderOptions = [] }) {
     const [expanded, setExpanded] = useState(false);
     // Thread is oldest→newest; when collapsed show the most recent 10.
     const visibleLogs = expanded ? logs : logs.slice(-10);
@@ -5488,9 +5550,17 @@ function WhatsAppLogCard({ logs = [], meta = null }) {
                                         </p>
                                         {log.body ? (
                                             <p className="text-sm text-gray-800 whitespace-pre-wrap break-words">{log.body}</p>
-                                        ) : (
+                                        ) : log.media ? null : (
                                             <p className="text-sm text-gray-500 italic">{isInbound ? 'Mensagem sem texto' : `Modelo: ${log.type_name || log.type_key}`}</p>
                                         )}
+                                        {/* O ficheiro da mensagem (LF-100371). */}
+                                        <WhatsAppMedia
+                                            media={log.media}
+                                            messageId={log.id}
+                                            proposalId={proposalId}
+                                            categoryOptions={saveCategoryOptions}
+                                            holderOptions={holderOptions}
+                                        />
                                         <p className="text-[11px] text-gray-500 mt-1 flex items-center gap-2 justify-end">
                                             <span>{log.sent_at_formatted}</span>
                                             {!isInbound && (
@@ -5512,6 +5582,7 @@ function WhatsAppLogCard({ logs = [], meta = null }) {
                 <p className="mt-4 border-t border-gray-100 pt-4 text-xs text-gray-500">
                     Podes escrever ao cliente em <strong>Notas sobre o processo</strong>, atribuindo
                     a nota ao Cliente e escolhendo a via <strong>WhatsApp</strong>
+                    {meta?.can_attach ? ' (com um PDF ou uma imagem em anexo, se quiseres)' : ''}
                     {meta?.window_expires_at_formatted
                         ? ` — a janela de 24 horas está aberta até ${meta.window_expires_at_formatted}.`
                         : '.'}
@@ -8636,6 +8707,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 <WhatsAppLogCard
                                     logs={proposal?.whatsappLogs || []}
                                     meta={proposal?.whatsappMeta || null}
+                                    proposalId={proposal?.id}
+                                    saveCategoryOptions={whatsappSaveCategoryOptions(docCategoryOptions, identityCategoryId)}
+                                    holderOptions={docHolderOptions}
                                 />
                             </section>
                         )}

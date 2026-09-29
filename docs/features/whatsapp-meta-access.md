@@ -230,6 +230,67 @@ does not have the webhook at all, and "Verify and save" can never pass (producti
 
 ---
 
+## Files in the conversation (LF-100371)
+
+**Received.** An image, document, voice note or video from a titular the webhook recognises is stored
+as the conversation row with `media_status = pending`, and `DownloadWhatsAppMedia` runs after the
+webhook has answered Meta (the queue is `sync` on dev and prod, so it is `dispatchAfterResponse`).
+The download is Meta's two-step path: `GET /{media-id}` with the token returns a URL that lives a few
+minutes, and that URL is fetched **with the same token** — the code only sends it to `*.fbsbx.com`,
+`*.facebook.com`, `*.whatsapp.net` and `*.fbcdn.net`. The bytes land on the private disk at
+`whatsapp/{proposal_id}/{uuid}.{ext}`; the client's filename is only a display column.
+
+Checks, in order: type and declared size against Meta's limits (image 5 MB, document 100 MB, audio and
+video 16 MB), extension against type, size again while streaming, Meta's `sha256`, then the file's own
+signature (`%PDF-`, JPEG/PNG magic, `OggS`, `ftyp`…), executables and scripts (`MZ`, ELF, Mach-O, `#!`,
+markup in a `.txt`) and Office macros (`vbaProject.bin`, `_VBA_PROJECT`). A filename with no extension
+is judged by type and signature alone. A refusal is final; a network error, 5xx, 429 or checksum mismatch is
+retried by `whatsapp:retry-media` (every minute, 10 rows per run, backoff 1 → 5 → 30 → 120 minutes,
+5 attempts; a row whose last attempt died mid-way is closed as failed). A 401/403 (token expired or
+rotated) does not use up attempts: it is retried hourly for 7 days, as long as Meta keeps the file. A
+download that never succeeds leaves the old placeholder text. Unmatched senders are held as before and
+never downloaded. With the switch off or no credentials, new files keep the old placeholder and rows
+already waiting stay «a guardar…» until the channel is back. HEIC photos are not in Meta's list and are
+refused.
+
+The app runs under mod_php, where PHP flushes a response but does not close the connection: the
+webhook's 200 carries `Content-Length` and `Connection: close` so Meta's request ends before the
+after-response download starts. The scheduler container runs as **root** while Apache serves as
+www-data and the private disk is 0600/0700, so a file (or folder) written by a retry is handed to the
+owner of the private disk right away (`WhatsAppMediaService::giveToDiskOwner`); otherwise the app could
+not read it and the RGPD purge could not delete it until the next deploy's `chown -R`.
+
+**Sent.** A note to the Cliente with the WhatsApp channel can carry one PDF (≤ 100 MB) or JPG/PNG
+(≤ 5 MB): `POST /{phone-number-id}/media` (multipart) returns an id, then a `document`/`image` message.
+It goes after the note's text, inside the same 24 h window, and is logged like a text reply.
+
+**Who sees.** The rule of the process documents (`canViewProposalDocuments`), on the page and on the
+file route. «Guardar como documento» files a PDF/JPG/PNG (≤ 16 MB) into one of the process's
+categories as a staff upload — outside the validation cycle and implicitly validated, the same rule
+as a document the client e-mails to the credit manager (client decision of 19/08) — and the
+documents panel shows it as «Recebido por WhatsApp / guardado por …». The Cartão de Cidadão is
+excluded (it is stored per side).
+
+**Deploy checklist (production).** On production `schedule:run` does not fire (proc_open is
+disabled), so the retries only happen if the host has its own cron entry, like `banks:send-*` and
+`academy:auto-send-tests`:
+
+```
+* * * * * cd <app-path> && php artisan whatsapp:retry-media --limit=10 >> /dev/null 2>&1
+```
+
+Without it, a file whose first download fails (network, Meta 5xx/429, an expired token) stays
+«a guardar o ficheiro…» for good and is lost when Meta drops it (~30 days). Dev runs the scheduler
+container, so nothing is needed there.
+
+**RGPD.** The consent withdrawal deletes `whatsapp/{proposal_id}/` and clears `media_path`,
+`media_original_name`, `media_sha256` and `media_id` (the id plus our token would fetch the file from
+Meta for 30 days). Removing an added titular deletes his files one by one (the folder also holds the
+other titular's), and deleting a process (from the process page or from «Revisão de propostas»)
+deletes its folder and its conversation rows.
+
+---
+
 ## Traps, with their exact symptoms
 
 | Symptom | Cause | Fix |

@@ -697,6 +697,20 @@ Route::middleware('auth')->group(function () {
             ->middleware('authz:canEditProposal')
             ->name('process.delete-document');
 
+        // Ficheiros da conversa WhatsApp (LF-100371): abrir/descarregar e
+        // «Guardar como documento». A autorização é a dos documentos do processo
+        // (canViewProposalDocuments), verificada no controlador.
+        Route::get('/{proposalId}/whatsapp/mensagens/{messageId}/ficheiro', [\App\Http\Controllers\ProcessManagementController::class, 'whatsappMedia'])
+            ->whereNumber('proposalId')
+            ->whereNumber('messageId')
+            ->name('process.whatsapp.media');
+        Route::post('/{proposalId}/whatsapp/mensagens/{messageId}/guardar-documento', [\App\Http\Controllers\ProcessManagementController::class, 'saveWhatsAppMediaAsDocument'])
+            ->whereNumber('proposalId')
+            ->whereNumber('messageId')
+            ->middleware('authz:canViewProposalDocuments,canEditProposal')
+            ->middleware('throttle:30,1')
+            ->name('process.whatsapp.media.save-document');
+
         // Throttled since LF-152: a note addressed to the client can now carry a
         // free-text WhatsApp, which is the one action on this page that puts a
         // message on a client's personal handset. Nothing else bounds free text

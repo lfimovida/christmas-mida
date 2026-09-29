@@ -427,6 +427,11 @@ class SecondHolderService
     {
         $placeholder = RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
 
+        // Os ficheiros dele na conversa (LF-100371) — o CC fotografado, os
+        // recibos. Um a um e não a pasta: a do processo guarda também os do
+        // titular que fica.
+        WhatsAppMediaService::purgeFilesOfHolder((int) $holder->id);
+
         DB::table('whatsapp_messages')
             ->where('account_holder_id', $holder->id)
             ->update([
