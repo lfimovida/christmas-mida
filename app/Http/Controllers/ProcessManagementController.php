@@ -8794,6 +8794,26 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * LF-100380 — the name a FINE is attached under in the client report. Two
+     * offers of the same bank often come as files with the same name, so an
+     * offer is attached under its own name («FINE - CGD - Aquisicao + obras.pdf»).
+     * ASCII, without path or reserved characters, like the other attachments.
+     * A FINE without an offer name keeps its original file name, as before.
+     */
+    private static function fineAttachmentName(\App\Models\BankFine $fine): string
+    {
+        if ($fine->offer_label !== null && trim($fine->offer_label) !== '') {
+            $label = \Illuminate\Support\Str::ascii($fine->offer_label);
+            $label = trim(preg_replace('/\s+/', ' ', preg_replace('/[\\\\\/:*?"<>|\x00-\x1F]+/', ' ', $label)));
+            if (preg_match('/[A-Za-z0-9]/', $label)) {
+                return 'FINE - ' . $label . '.pdf';
+            }
+        }
+
+        return $fine->original_name ?: ('FINE-' . $fine->id . '.pdf');
+    }
+
+    /**
      * A simulação de seguro que a GC carregou para ESTE processo, ou null.
      * Devolve null (em vez de um ponteiro morto) quando a linha aponta para um
      * ficheiro que já não existe no disco.
@@ -9198,7 +9218,7 @@ class ProcessManagementController extends Controller
                 if ($fine->path && Storage::disk($disk)->exists($fine->path)) {
                     $attachments[] = [
                         'path' => Storage::disk($disk)->path($fine->path),
-                        'name' => $fine->original_name ?: ('FINE-' . $fine->id . '.pdf'),
+                        'name' => self::fineAttachmentName($fine),
                         'mime' => 'application/pdf',
                     ];
                     break;
