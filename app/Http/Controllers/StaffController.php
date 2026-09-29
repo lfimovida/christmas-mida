@@ -596,9 +596,20 @@ class StaffController extends Controller
         // Get active status for policies
         $activeStatus = \App\Models\PolicyStatus::where('slug', 'active')->first();
 
+        // LF-100196 (decisão do André, 29/09) — o valor de carteira só vai a
+        // quem o pode ver: CEO/SuperAdmin/Direção Financeira de toda a gente,
+        // DE/DDJ só da própria estrutura, os outros papéis de /equipa de
+        // ninguém. Quem não o pode ver nem o recebe calculado — esconder no
+        // ecrã não chegava, a resposta levava-o a todos.
+        $walletValuesFor = \App\Http\Middleware\DashboardAccess::walletValuesFor($user);
+
         // Calculate wallet value for each user
-        $calculateWalletValue = function($users) use ($activeStatus) {
-            return $users->map(function($user) use ($activeStatus) {
+        $calculateWalletValue = function($users) use ($activeStatus, $walletValuesFor) {
+            return $users->map(function($user) use ($activeStatus, $walletValuesFor) {
+                if ($walletValuesFor !== true && ! in_array((int) $user->id, $walletValuesFor, true)) {
+                    return $user;
+                }
+
                 $walletValue = \App\Models\Policy::where('user_id', $user->id)
                     ->where('policy_status_id', $activeStatus->id ?? 0)
                     ->whereNull('cancel_date')
