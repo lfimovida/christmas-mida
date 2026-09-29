@@ -57,18 +57,28 @@ public static partial class WebViewPlatform
 	}
 
 	/// <summary>
-	/// A navigation the web view cannot display (a PDF, a file) ends here.
-	/// Only our own https URLs and in-page blobs are fetched, by the page.
+	/// A navigation the web view cannot display (a PDF, a file) ends here,
+	/// from any frame (Android does not say which). Only our own https URLs
+	/// and blobs our own origin created are fetched, by the page, and the
+	/// same URL at most once every few seconds.
 	/// </summary>
 	private sealed class LfDownloadListener(AppConfig config) : Java.Lang.Object, IDownloadListener
 	{
+		private string? _last;
+		private DateTime _lastAt;
+
 		public void OnDownloadStart(string? url, string? userAgent, string? contentDisposition, string? mimetype, long contentLength)
 		{
 			if (url is null)
 				return;
-			if (url.StartsWith("blob:", StringComparison.Ordinal)
-				|| NavigationPolicy.Decide(config, url) == NavigationDecision.Load)
-				RaiseFileRequested(url);
+			var own = url.StartsWith("blob:", StringComparison.Ordinal)
+				? NavigationPolicy.Decide(config, url[5..]) == NavigationDecision.Load
+				: NavigationPolicy.Decide(config, url) == NavigationDecision.Load;
+			if (!own || (url == _last && DateTime.UtcNow - _lastAt < TimeSpan.FromSeconds(5)))
+				return;
+			_last = url;
+			_lastAt = DateTime.UtcNow;
+			RaiseFileRequested(url);
 		}
 	}
 
@@ -117,9 +127,17 @@ public static partial class WebViewPlatform
 				}
 
 				var photo = await MediaPicker.Default.CapturePhotoAsync();
-				callback.OnReceiveValue(photo is null
-					? null
-					: new Android.Net.Uri[] { Android.Net.Uri.FromFile(new Java.IO.File(photo.FullPath))! });
+				if (photo is null)
+				{
+					callback.OnReceiveValue(null);
+					return;
+				}
+				// Into our own folder, which the next app start empties
+				// (MediaPicker's own folder is never cleaned).
+				Directory.CreateDirectory(Services.DownloadBridge.CapturesDirectory);
+				var path = Path.Combine(Services.DownloadBridge.CapturesDirectory, Path.GetFileName(photo.FullPath));
+				File.Move(photo.FullPath, path, overwrite: true);
+				callback.OnReceiveValue(new Android.Net.Uri[] { Android.Net.Uri.FromFile(new Java.IO.File(path))! });
 			}
 			catch (Exception)
 			{

@@ -44,7 +44,7 @@
 
 	<!-- Same rule as AppConfig.Create, checked before anything is built. -->
 	<Target Name="LfValidateWebAppUrl" BeforeTargets="BeforeBuild">
-		<Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(LfStartUrl)', '^https://(lfimovida\.pt|[a-z0-9-]+\.outsmartis\.dev)/?$'))"
+		<Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(LfStartUrl)', '^https://(lfimovida\.pt|[a-z0-9-]+\.outsmartis\.dev)/?\z'))"
 		       Text="LfWebAppUrl '$(LfWebAppUrl)' não é permitido: use https://lfimovida.pt ou https://&lt;nome&gt;.outsmartis.dev." />
 		<!-- In the build log of every run: which platform this package opens. -->
 		<Message Importance="high" Text="LfWebAppUrl = $(LfStartUrl) ($(ApplicationTitle))" />

@@ -16,7 +16,7 @@ public sealed partial class AppConfig
 
     // Same rule as the LfValidateWebAppUrl target in the csproj: production,
     // or one of our dev/staging hosts. Always https, always the site root.
-    [GeneratedRegex(@"^https://(lfimovida\.pt|[a-z0-9-]+\.outsmartis\.dev)/?$")]
+    [GeneratedRegex(@"^https://(lfimovida\.pt|[a-z0-9-]+\.outsmartis\.dev)/?\z")]
     private static partial Regex AllowedUrl();
 
     private readonly HashSet<string> _hosts;

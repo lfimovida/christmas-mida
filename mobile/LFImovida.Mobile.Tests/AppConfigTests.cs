@@ -26,6 +26,7 @@ public class AppConfigTests
     [InlineData("https://lfimovida.pt/login")]
     [InlineData("https://lfimovida.pt:8443")]
     [InlineData("file:///data/data/pt.lfimovida.app/")]
+    [InlineData("https://lfimovida.pt\n")]
     [InlineData("")]
     public void Rejects_anything_else(string url)
     {
@@ -64,6 +65,7 @@ public class AppConfigTests
     [InlineData("http://lfimovida.pt", false)]
     [InlineData("https://lfimovida.pt.evil.com", false)]
     [InlineData("https://a.b.outsmartis.dev", false)]
+    [InlineData("https://lfimovida.pt\n", false)]
     public void Csproj_rule_matches_AppConfig(string url, bool allowed)
     {
         var csproj = XDocument.Load(Path.Combine(RepoMobileDir(), "LFImovida.Mobile", "LFImovida.Mobile.csproj"));

@@ -55,12 +55,23 @@ public static class NavigationPolicy
 
     /// <summary>
     /// Sub-frames (PDF previews, embeds, tag scripts' hidden frames) load
-    /// https and in-page documents only. They never open anything outside the
-    /// app and never reach <see cref="Decide"/>: a hidden third-party frame
-    /// must not be able to launch the browser or signal the download bridge.
+    /// https and in-page documents only, and never reach <see cref="Decide"/>
+    /// themselves. A frame that moves the whole page (target=_top, _blank) is
+    /// held to our own site on iOS; Android reports that as a page
+    /// navigation, so there it can still open another site outside the app.
+    /// The download signal carries a per-session token either way.
     /// </summary>
     public static bool AllowsSubframe(string? url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && SubframeSchemes.Contains(uri.Scheme);
+
+    /// <summary>The t= token of a download signal, or null.</summary>
+    public static string? DownloadToken(Uri uri)
+    {
+        foreach (var pair in uri.Query.TrimStart('?').Split('&'))
+            if (pair.StartsWith("t=", StringComparison.Ordinal))
+                return pair[2..];
+        return null;
+    }
 
     /// <summary>The id in lfapp://download/&lt;id&gt; (digits only), or null.</summary>
     public static string? DownloadId(Uri uri)

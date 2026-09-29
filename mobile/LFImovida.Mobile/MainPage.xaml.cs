@@ -54,7 +54,8 @@ public partial class MainPage : ContentPage
 
 			case NavigationDecision.Download:
 				e.Cancel = true;
-				if (NavigationPolicy.DownloadId(new Uri(e.Url)) is { } id)
+				var signal = new Uri(e.Url);
+				if (_downloads.IsOwnSignal(signal) && NavigationPolicy.DownloadId(signal) is { } id)
 					_ = ReceiveAsync(id);
 				return;
 

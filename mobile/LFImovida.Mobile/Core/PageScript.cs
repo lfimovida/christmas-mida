@@ -11,10 +11,28 @@ public static class PageScript
     /// comment and no backslash: /* */ comments, explicit semicolons, [*] not
     /// an escaped star. PageScriptTests holds it to that.
     /// </summary>
-    public static readonly string Source = Regex.Replace("""
+    private const string TokenPlaceholder = "__LF_TOKEN__";
+
+    /// <summary>
+    /// The script for one app session. The token goes back with every
+    /// lfapp://download signal: a frame of another site cannot read it, so it
+    /// cannot fake the signal even where the platform presents its navigation
+    /// as the page's own (Android, target=_top).
+    /// </summary>
+    public static string For(string token)
+    {
+        if (token.Length != 32 || !token.All(char.IsAsciiHexDigitLower))
+            throw new ArgumentException("Token must be 32 lower-case hex digits.", nameof(token));
+        return Source.Replace(TokenPlaceholder, token);
+    }
+
+    public static string NewToken() =>
+        Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+
+    internal static readonly string Source = Regex.Replace("""
         (function () {
           if (window.__lfApp) { return; }
-          var store = {}, seq = 0, blobs = new Map(), MAX = 52428800;
+          var store = {}, seq = 0, blobs = new Map(), MAX = 52428800, TOKEN = '__LF_TOKEN__';
 
           /* Keep a reference to each blob: apps revoke the URL right after the click. */
           var createUrl = URL.createObjectURL;
@@ -33,7 +51,7 @@ public static class PageScript
             reader.onload = function () {
               var s = String(reader.result), id = String(++seq);
               store[id] = { data: s.slice(s.indexOf(',') + 1), type: blob.type || '', name: name || '' };
-              window.location.href = 'lfapp://download/' + id;
+              window.location.href = 'lfapp://download/' + id + '?t=' + TOKEN;
             };
             reader.readAsDataURL(blob);
           }
@@ -66,13 +84,13 @@ public static class PageScript
             try { return new URL(href, window.location.href); } catch (e) { return null; }
           }
 
-          /* What the app takes over: blob:/data: links, and same-origin links that
+          /* What the app takes over: blob: links, and same-origin links that
              download or open a new window. Other sites keep their normal path
              (the app opens them in the browser). */
           function kind(a) {
             var u = a && a.href ? parse(a.href) : null;
             if (!u) { return null; }
-            if (u.protocol === 'blob:' || u.protocol === 'data:') { return 'file'; }
+            if (u.protocol === 'blob:') { return 'file'; }
             if (u.origin !== window.location.origin) { return null; }
             if (a.hasAttribute('download')) { return 'file'; }
             if ((a.getAttribute('target') || '').toLowerCase() === '_blank') { return 'window'; }
@@ -106,7 +124,7 @@ public static class PageScript
           var open = window.open;
           window.open = function (url) {
             var u = url ? parse(String(url)) : null;
-            if (u && (u.protocol === 'blob:' || u.protocol === 'data:')) { fetchUrl(u.href, '', false); return null; }
+            if (u && u.protocol === 'blob:') { fetchUrl(u.href, '', false); return null; }
             if (u && u.origin === window.location.origin) { fetchUrl(u.href, '', true); return null; }
             return open.apply(window, arguments);
           };

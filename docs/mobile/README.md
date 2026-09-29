@@ -259,8 +259,13 @@ mobile/LFImovida.Mobile.Tests`).
   `sms:` e WhatsApp abrem fora (browser, e-mail, telefone). `file:`,
   `content:`, `intent:`, `javascript:` e `http://` para o nosso domínio são
   bloqueados. Iframes (pré-visualização de PDFs, etiquetas de marketing)
-  carregam `https` e documentos da própria página, e nunca abrem nada fora
-  da app.
+  carregam `https` e documentos da própria página. Um iframe que mude a
+  página inteira (`target=_top`/`_blank`) só a leva para a própria
+  plataforma no iOS; no Android isso aparece como uma navegação da página e
+  um iframe de outro site ainda pode abrir um link fora da app (browser,
+  SMS). Um formulário que envie (POST) para outro site, no Android, só é
+  travado depois de os dados saírem: a plataforma deve manter os
+  formulários no próprio domínio (CSP `form-action 'self'`).
 - **Sem acesso a ficheiros locais nem conteúdo misto** (Android:
   `AllowFileAccess`/`AllowContentAccess` desligados, `MixedContentMode =
   NeverAllow`, Safe Browsing; iOS: App Transport Security sem exceções).
@@ -273,15 +278,23 @@ mobile/LFImovida.Mobile.Tests`).
   que um web view ignora. Um script injetado na página apanha esses
   downloads (e links `download`, `target="_blank"` e `window.open` para a
   própria plataforma), lê o ficheiro dentro da página (a sessão vai com o
-  pedido, a app nunca vê a cookie) e entrega-o à app, que o abre no
-  visualizador do sistema ou na folha de partilha. Os ficheiros ficam na
-  cache da app e são apagados no arranque seguinte.
+  pedido, a app nunca vê a cookie) e entrega-o à app com um código secreto
+  da sessão (um iframe de outro site não o consegue imitar). A app abre-o no
+  visualizador do sistema ou na folha de partilha, só com tipos conhecidos
+  (PDF, imagens, CSV, Office, ZIP; o resto vai como ficheiro genérico). Os
+  ficheiros descarregados e as fotografias tiradas para uploads ficam na
+  cache da app até ao arranque seguinte, que os apaga. Para os PDFs não
+  ficarem também na cache HTTP do web view, a plataforma deve responder
+  com `Cache-Control: no-store` nos documentos.
 - **Voltar**: botão de voltar no Android, deslizar da margem no iOS.
-- **Microfone** (voz da Mida): só para a própria plataforma, pedido no
-  momento de uso.
+- **Microfone** (voz da Mida): no Android, só para a própria plataforma e
+  pedido no momento de uso; no iOS é o próprio WebKit que pergunta ao
+  utilizador em cada pedido.
 - **Deep links**: um link `https://lfimovida.pt/...` (e-mails, mensagens)
   abre a app nessa página, depois de os ficheiros da secção 5 estarem
-  corretos.
+  corretos. Tal como um link aberto no browser, qualquer app pode abrir um
+  endereço da plataforma na sessão do utilizador: nenhuma ação com efeitos
+  deve depender só de um GET.
 
 ## Desenvolvimento local
 

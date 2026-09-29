@@ -22,23 +22,41 @@ public sealed class DownloadBridge
 
     public static string DownloadsDirectory => Path.Combine(FileSystem.CacheDirectory, "downloads");
 
+    /// <summary>Camera photos taken for uploads (Android moves them here).</summary>
+    public static string CapturesDirectory => Path.Combine(FileSystem.CacheDirectory, "captures");
+
     /// <summary>
-    /// Files may be ID cards and FINEs: never keep them past the session
-    /// that opened them.
+    /// Files may be ID cards and FINEs: whatever an earlier session downloaded
+    /// or photographed is deleted when the app starts (not sooner: the page or
+    /// the viewer may still be reading it).
     /// </summary>
     public static void ClearDownloads()
     {
-        try
+        foreach (var dir in new[] { DownloadsDirectory, CapturesDirectory })
         {
-            if (Directory.Exists(DownloadsDirectory))
-                Directory.Delete(DownloadsDirectory, recursive: true);
+            try
+            {
+                if (Directory.Exists(dir))
+                    Directory.Delete(dir, recursive: true);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
     }
 
     /// <summary>Installs the page script; safe to run on every page load.</summary>
-    public Task InjectAsync(WebView webView) => webView.EvaluateJavaScriptAsync(Core.PageScript.Source);
+    public Task InjectAsync(WebView webView) => webView.EvaluateJavaScriptAsync(_script);
+
+    private readonly string _token = PageScript.NewToken();
+    private readonly string _script;
+
+    public DownloadBridge() => _script = PageScript.For(_token);
+
+    /// <summary>Whether a download signal came from our page script.</summary>
+    public bool IsOwnSignal(Uri signal) =>
+        System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+            Encoding.ASCII.GetBytes(NavigationPolicy.DownloadToken(signal) ?? ""),
+            Encoding.ASCII.GetBytes(_token));
 
     /// <summary>Asks the page to fetch a same-origin URL and hand it over.</summary>
     public Task RequestAsync(WebView webView, string url)
@@ -60,7 +78,7 @@ public sealed class DownloadBridge
                 || length <= 0 || length > MaxBytes / 3 * 4 + 4)
                 return;
 
-            var type = Uri.UnescapeDataString(parts[0]);
+            var type = DownloadNames.ContentType(Uri.UnescapeDataString(parts[0]));
             var name = DownloadNames.Sanitize(Uri.UnescapeDataString(parts[2]), type);
 
             var base64 = new StringBuilder(length);
@@ -86,7 +104,7 @@ public sealed class DownloadBridge
             Directory.CreateDirectory(dir);
             var path = Path.Combine(dir, name);
             await File.WriteAllBytesAsync(path, bytes);
-            await OpenAsync(name, path, string.IsNullOrEmpty(type) ? "application/octet-stream" : type);
+            await OpenAsync(name, path, type);
         }
         finally
         {

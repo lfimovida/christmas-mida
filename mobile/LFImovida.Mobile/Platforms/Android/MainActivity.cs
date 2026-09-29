@@ -7,8 +7,9 @@ using LFImovida.Mobile.Services;
 namespace LFImovida.Mobile;
 
 // SingleTask: a link opened from another app reuses the running web view
-// instead of stacking a second one on the caller's task.
-[Activity(Theme = "@style/Maui.SplashTheme", MainLauncher = true, LaunchMode = LaunchMode.SingleTask,
+// instead of stacking a second one on the caller's task. Empty task affinity:
+// no other app can place its activity in our task (task hijacking, Android < 11).
+[Activity(Theme = "@style/Maui.SplashTheme", MainLauncher = true, LaunchMode = LaunchMode.SingleTask, TaskAffinity = "",
 	ConfigurationChanges = ConfigChanges.ScreenSize | ConfigChanges.Orientation | ConfigChanges.UiMode
 		| ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.Density)]
 // App Links: verified against https://lfimovida.pt/.well-known/assetlinks.json.
