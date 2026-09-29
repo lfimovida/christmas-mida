@@ -593,6 +593,38 @@ class FineSameBankOffersTest extends TestCase
         $this->assertNull($moved->offer_label);
     }
 
+    /** Validation 29/09 (finding 2): moving an offer never duplicates its name in the new scenario. */
+    public function test_moving_an_offer_to_a_scenario_where_its_name_exists_is_refused(): void
+    {
+        $p = $this->makeProposal();
+        $this->withFirstFine($p);
+        $offerId = (int) $this->submit($p, $this->extraction($p, 'cgd-obras.pdf'), ['fine_action' => 'new_offer', 'offer_label' => 'Obras'])->json('bank_fine.id');
+        $label = BankFine::findOrFail($offerId)->offer_label;
+        // The same offer name already lives in «fixa», under the bank's contact.
+        BankFine::create(['proposal_id' => $p->id, 'bank_contact_id' => $this->cgd()->id, 'bank_name' => $this->cgd()->bank_name, 'scenario_type' => 'fixa', 'offer_label' => $label, 'path' => "fines/{$p->id}/fixa.pdf", 'original_name' => 'fixa.pdf', 'size' => 1]);
+
+        $this->actingAs($this->gc)->patch(route('process.fines.assign-bank', ['id' => $p->id, 'fineId' => $offerId]), ['scenario_type' => 'fixa'])
+            ->assertSessionHasErrors('scenario_type');
+
+        $this->assertSame('mista', BankFine::findOrFail($offerId)->scenario_type);
+    }
+
+    /** Validation 29/09 (finding 2): the same rule when the bank was saved under a free-text column name. */
+    public function test_moving_an_offer_sees_the_same_bank_saved_under_a_free_text_name(): void
+    {
+        $p = $this->makeProposal();
+        $this->withFirstFine($p);
+        $offerId = (int) $this->submit($p, $this->extraction($p, 'cgd-obras.pdf'), ['fine_action' => 'new_offer', 'offer_label' => 'Obras'])->json('bank_fine.id');
+        $label = BankFine::findOrFail($offerId)->offer_label;
+        // «CGD» typed in a map column, no contact: still the CGD slot.
+        BankFine::create(['proposal_id' => $p->id, 'bank_contact_id' => null, 'bank_name' => 'CGD', 'scenario_type' => 'fixa', 'offer_label' => $label, 'path' => "fines/{$p->id}/fixa.pdf", 'original_name' => 'fixa.pdf', 'size' => 1]);
+
+        $this->actingAs($this->gc)->patch(route('process.fines.assign-bank', ['id' => $p->id, 'fineId' => $offerId]), ['scenario_type' => 'fixa'])
+            ->assertSessionHasErrors('scenario_type');
+
+        $this->assertSame(1, BankFine::where('proposal_id', $p->id)->where('scenario_type', 'fixa')->where('offer_label', $label)->count());
+    }
+
     // ---- o rascunho da Mida --------------------------------------------------
 
     private function fakeProvider(string $reply, \stdClass $captured): MidaProvider
