@@ -29,19 +29,19 @@ const empty = (banks, ids) => ({ type: null, banks, expenses: { sourceBankFineId
 
 test('por cenário: a CGD sem FINE na «fixa» e com FINE na «variável» só aparece na «fixa»', () => {
     const scenarios = [scen('fixa', ['CGD', 'BPI'], ['10', '20']), scen('variavel', ['CGD', 'NOVOBANCO'], ['11', ''])];
-    const fines = [{ id: 11 }, { id: 20 }];
+    const fines = [{ id: 11, bank_name: 'CGD' }, { id: 20, bank_name: 'BPI' }];
     const labels = simScenarioLabels(scenarios);
     const w = simSendFineWarnings(scenarios, fines, labels);
     // Âncora: a CGD da «fixa» (FINE 10 apagada) é listada, com o rótulo do separador.
     assert.deepEqual(w, [{ label: labels[0], banks: ['CGD'] }]);
     assert.notEqual(labels[0], labels[1]);
     // Coluna preenchida à mão (sem id) nunca conta; FINE viva também não.
-    assert.deepEqual(simSendFineWarnings(scenarios, [{ id: 10 }, { id: 11 }, { id: 20 }], labels), []);
+    assert.deepEqual(simSendFineWarnings(scenarios, [{ id: 10, bank_name: 'CGD' }, { id: 11, bank_name: 'CGD' }, { id: 20, bank_name: 'BPI' }], labels), []);
 });
 
 test('um só cenário preenchido: sem rótulo (a regra do PDF); cenários vazios não seguem no PDF e não contam', () => {
     const scenarios = [scen('fixa', ['BPI', 'UCI'], ['20', '30']), empty(['CGD'], ['99'])];
-    const w = simSendFineWarnings(scenarios, [{ id: 30 }], ['Taxa Fixa', 'Outro']);
+    const w = simSendFineWarnings(scenarios, [{ id: 30, bank_name: 'UCI' }], ['Taxa Fixa', 'Outro']);
     assert.deepEqual(w, [{ label: null, banks: ['BPI'] }]);
 });
 
