@@ -131,7 +131,7 @@ const assertCovered = (tab, html, floor) => {
 
 const personal = {
     api: { current: '1234.56', max: 20000, wallet_unlocked: false },
-    funding: { current: 50000, max: 375000 },
+    funding: { current: 50000, max: 375000, from: '2025-09-30' },
     viewer_id: 7,
     policies: { aprovadas: 2, canceladas: 1, active_status_id: 1, cancelled_status_id: 2 },
     proposals_insurance: { negadas: 1, pendentes: 2, refused_status_id: 7 },
@@ -163,7 +163,23 @@ const unlocked = render('people', {
     funding: { current: 400000, max: 375000 },
 });
 assertCovered('Pessoal · desbloqueada', unlocked, ['Carteira pessoal', 'Meta de financiamentos']);
-assert.ok(unlocked.includes('Meta anual da L&amp;F de financiamentos atingida'), 'reached-target caption says "anual"');
+assert.ok(unlocked.includes('Meta da L&amp;F de financiamentos dos últimos 12 meses atingida'), 'reached-target caption names the 12-month window');
+
+// LF-1390 (André, 21/09/2026): the target is measured over 12 rolling months,
+// not the calendar year. The ⓘ names the first day of the window the server
+// sends, and neither the caption nor the ⓘ may still say "ano civil"/"anual".
+{
+    const tipOf = (html) => inventory(html).tips.find(([label]) => label === 'O que conta em "Meta de financiamentos"')[1];
+    const tip = tipOf(render('people', personal));
+    assert.ok(tip.includes('12 meses móveis, desde 30 de setembro de 2025'), `funding ⓘ names the window start: "${tip}"`);
+    assert.ok(!/ano civil|anual/i.test(tip), `funding ⓘ still speaks of the calendar year: "${tip}"`);
+    const pending = render('people', personal);
+    assert.ok(pending.includes('meta da L&amp;F de financiamentos dos últimos 12 meses'), 'pending caption names the 12-month window');
+    assert.ok(!/meta anual/i.test(pending) && !/meta anual/i.test(unlocked), 'no caption says "meta anual"');
+    // Without the date (older payload) the ⓘ still reads, just without it.
+    const bare = tipOf(render('people', { ...personal, funding: { current: 50000, max: 375000 } }));
+    assert.ok(bare.includes('(12 meses móveis)') && !bare.includes('desde'), `funding ⓘ without a date: "${bare}"`);
+}
 
 // --- Leads -----------------------------------------------------------------
 
