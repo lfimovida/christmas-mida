@@ -158,8 +158,13 @@ class MimeParser
             if (str_starts_with($type, 'text/') && ! $filename) {
                 return;
             }
-            // Imagem embutida pequena com Content-ID: decoração da assinatura.
-            if (str_starts_with($type, 'image/') && isset($headers['content-id']) && strlen($decoded) <= self::INLINE_DECORATION_MAX_BYTES) {
+            // Imagem embutida pequena com Content-ID, sem nome ou com o nome
+            // genérico do Outlook («image001.png»): decoração da assinatura.
+            // Uma fotografia pequena com nome próprio (o iPhone manda assim um
+            // anexo) continua a ser anexo.
+            if (str_starts_with($type, 'image/') && isset($headers['content-id'])
+                && strlen($decoded) <= self::INLINE_DECORATION_MAX_BYTES
+                && (! $filename || preg_match('/^image\d{3}\.(png|jpe?g|gif)$/i', $filename))) {
                 return;
             }
         }

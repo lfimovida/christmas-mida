@@ -150,7 +150,11 @@ class ProcessEmailHttpTest extends TestCase
         $this->storeEmail($gc, $mine, ['sent_at' => now()->subDays(20)]);
 
         $this->actingAs($gc)->get(route('process-email.inbox'))
-            ->assertInertia(fn (Assert $page) => $page->where('processEmailUnread', 1)->has('days', 1));
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('processEmailUnread', 1)
+                ->has('days', 1)
+                ->has('days.0.processes', 1)
+                ->where('days.0.processes.0.proposal_id', $mine->id));
     }
 
     public function test_opening_the_thread_marks_only_her_received_emails_as_read(): void
@@ -203,6 +207,31 @@ class ProcessEmailHttpTest extends TestCase
 
         // Cópia na pasta dos enviados dela.
         $this->assertSame('Sent', $this->imap->appended[0]['folder']);
+    }
+
+    public function test_the_copy_goes_to_sent_even_if_recording_fails(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $this->connectMailbox($gc);
+        $this->app->instance(\App\Services\ProcessEmail\ProcessEmailRecorder::class, new class($this->app->make(\App\Services\ProcessEmail\ProcessEmailMatcher::class)) extends \App\Services\ProcessEmail\ProcessEmailRecorder {
+            public function record(...$args): ?ProcessEmail
+            {
+                throw new \RuntimeException('base de dados em baixo');
+            }
+        });
+
+        $this->withoutExceptionHandling();
+        try {
+            $this->actingAs($gc)->postJson(route('process.email.send', ['id' => $proposal->id]), ['to' => ['g@bpi.test'], 'subject' => 's', 'body' => 'b']);
+            $this->fail('devia ter falhado');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('base de dados em baixo', $e->getMessage());
+        }
+
+        // O email saiu; a cópia nos enviados é o que o traz de volta ao processo.
+        $this->assertCount(1, $this->smtp->sent());
+        $this->assertSame(['Sent'], array_column($this->imap->appended, 'folder'));
     }
 
     public function test_the_reply_to_our_platform_message_comes_back_to_the_same_process(): void
@@ -353,6 +382,16 @@ class ProcessEmailHttpTest extends TestCase
             'funding_required_document_id' => $category->id,
         ])->assertStatus(422);
         $this->assertSame(1, Document::count());
+
+        // O anexo de OUTRO processo dela, pela porta deste: 404, e nada é
+        // copiado (a cópia fugia ao expurgo do processo de origem).
+        [$other] = $this->creditProcess($gc, '5002', 'Rui Costa', '123456789');
+        $foreign = $this->storedPdf($gc, $other);
+        $this->actingAs($gc)->postJson(route('process.email.save-document', ['id' => $proposal->id, 'attachmentId' => $foreign->id]), [
+            'funding_required_document_id' => $category->id,
+        ])->assertNotFound();
+        $this->assertSame(1, Document::count());
+        $this->assertNull($foreign->fresh()->document_id);
     }
 
     public function test_save_as_document_is_refused_after_consent_withdrawal(): void

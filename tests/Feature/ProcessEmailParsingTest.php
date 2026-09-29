@@ -164,6 +164,11 @@ class ProcessEmailParsingTest extends TestCase
 
         $this->assertSame('Segue o recibo', $email->text);
         $this->assertCount(1, $email->attachments);
+        // Uma fotografia pequena com nome próprio (anexo do iPhone) continua a ser anexo.
+        $small = "From: a@b.test\r\nSubject: x\r\nContent-Type: multipart/mixed; boundary=M\r\n\r\n--M\r\nContent-Type: text/plain\r\n\r\nCC\r\n"
+            . "--M\r\nContent-Type: image/jpeg; name=\"CC frente.jpg\"\r\nContent-Disposition: inline; filename=\"CC frente.jpg\"\r\nContent-ID: <x@apple>\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+            . chunk_split(base64_encode("\xFF\xD8\xFF" . str_repeat('c', 5000))) . "--M--\r\n";
+        $this->assertSame(['CC frente.jpg'], array_column(MimeParser::parse($small)->attachments, 'filename'));
         $this->assertSame('image/jpeg', $email->attachments[0]['mime']);
         $this->assertSame('imagem-1.jpg', $email->attachments[0]['filename']);
         $this->assertSame($photo, $email->attachments[0]['content']);

@@ -392,6 +392,8 @@ export default function ProcessEmailCard({ proposalId }) {
                                         A tua caixa <strong>{data.mailbox.email}</strong>
                                         {data.mailbox.status === "auth_failed" ? (
                                             <span className="font-bold text-red-700"> deixou de aceitar a palavra-passe — </span>
+                                        ) : data.mailbox.last_error ? (
+                                            <span className="font-bold text-amber-700"> · a última leitura falhou ({data.mailbox.last_error}){data.mailbox.last_success_at ? `; a anterior foi ${data.mailbox.last_success_at}` : ""} · </span>
                                         ) : data.mailbox.last_success_at ? (
                                             <> · última leitura {data.mailbox.last_success_at} · </>
                                         ) : (
