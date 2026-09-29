@@ -173,7 +173,10 @@ class CcDocumentAccessMatrixTest extends TestCase
 
     private function user(string $role, bool $interno = true): User
     {
-        $user = User::factory()->create(['is_interno' => $interno]);
+        // can_access_insurance explícito (LF-100415): a coluna tem default
+        // TRUE na base, mas o modelo que o factory devolve não o relê — e o
+        // actingAs() usa esse modelo, com o atributo a null (= sem seguros).
+        $user = User::factory()->create(['is_interno' => $interno, 'can_access_insurance' => true]);
         $user->assignRole($role);
 
         return $user;
@@ -311,11 +314,14 @@ class CcDocumentAccessMatrixTest extends TestCase
             'CreditManager'             => ['CreditManager'],
             'AdministrativeCoordinator' => ['AdministrativeCoordinator'],
             // LF-100191, decisão do André de 05/09/2026: a direção financeira
-            // e a equipa de crédito veem os Cartões de Cidadão de forma
-            // transversal — também numa proposta de SEGUROS sem qualquer
-            // ligação a elas, que é a proposta em que esta matriz corre.
+            // vê os Cartões de Cidadão de forma transversal — também numa
+            // proposta de SEGUROS sem qualquer ligação a ela, que é a proposta
+            // em que esta matriz corre.
             'FinancialDirector'         => ['FinancialDirector'],
-            'CreditTeamManager'         => ['CreditTeamManager'],
+            // A CreditTeamManager SAIU daqui na LF-100415 (decisão do André de
+            // 29/09/2026): uma regra para as duas portas, e para a GC essa
+            // regra é só os processos atribuídos a ela. Ver
+            // tests/Feature/IdentityDocumentOneRuleTest.
         ];
     }
 
@@ -651,23 +657,24 @@ class CcDocumentAccessMatrixTest extends TestCase
     }
 
     /**
-     * Uma GC INTERNA que não está atribuída ao processo continua a alcançar o
-     * CC de qualquer processo de crédito, pelo fallback genérico is_interno do
-     * checkCreditDocumentsAccess(). É deliberado e está confirmado no
-     * LF-100191 — fica pinado aqui para que deixar de ser verdade seja uma
-     * decisão e não um efeito colateral. (O que ficou em aberto no LF-100191 é
-     * só o registo de auditoria destes acessos fora da atribuição.)
+     * Uma GC INTERNA que não está atribuída ao processo alcançava o CC de
+     * qualquer processo de crédito, pelo fallback genérico is_interno. Esse
+     * fallback acabou na LF-100415 (decisão do André de 29/09/2026: a GC só
+     * nos processos atribuídos a ela, nas duas portas). A âncora é
+     * test_the_ctm_still_reads_the_cc_of_her_own_credit_process.
      */
-    public function test_an_internal_ctm_outside_her_assignment_still_reads_a_credit_cc(): void
+    public function test_an_internal_ctm_outside_her_assignment_is_refused_in_credit(): void
     {
         $owner = $this->user('CreditTeamManager');
         [$proposal, $holder] = $this->makeFundingProposalFor($owner);
         $document = $this->makeCreditCcDocument($proposal, $holder);
 
+        $this->viewCc($owner, $document)->assertSuccessful();
+
         $other = $this->user('CreditTeamManager', interno: true);
 
-        $this->viewCc($other, $document)->assertSuccessful();
-        $this->downloadCc($other, $document)->assertSuccessful();
+        $this->viewCc($other, $document)->assertForbidden();
+        $this->downloadCc($other, $document)->assertForbidden();
     }
 
     /**
@@ -767,54 +774,51 @@ class CcDocumentAccessMatrixTest extends TestCase
             'CEO'               => ['CEO'],
             'CreditManager'     => ['CreditManager'],
             'FinancialDirector' => ['FinancialDirector'],
+            // LF-100415 (decisão do André, 29/09/2026).
+            'AdministrativeCoordinator' => ['AdministrativeCoordinator'],
         ];
     }
 
     /**
-     * O AdministrativeCoordinator está na allow-list de topo do
-     * checkProposalAccess() (vê qualquer CC de seguros) mas, num processo de
-     * CRÉDITO e com a caixa is_interno por ticar — o estado de produção —
-     * leva 403 do checkCreditDocumentsAccess().
-     *
-     * Fica pinado como está: é uma pergunta para a L&F (o mesmo argumento do
-     * FinancialDirector aplica-se-lhe), não algo que uma revisão deva alargar
-     * por conta própria. Se o André disser que sim, este teste muda de lado.
+     * O AdministrativeCoordinator num processo de CRÉDITO com a caixa
+     * is_interno por ticar — o estado de produção — levava 403 do antigo
+     * checkCreditDocumentsAccess(). O André respondeu à pergunta que este
+     * teste pinava (LF-100415, 29/09/2026): sim, e o is_interno deixa de
+     * decidir o acesso ao CC. A âncora de recusa no mesmo documento é o
+     * consultor externo, que continua fora do crédito.
      */
-    public function test_an_external_administrative_coordinator_is_refused_in_credit(): void
+    public function test_an_external_administrative_coordinator_reads_a_credit_cc(): void
     {
         $ctm = $this->user('CreditTeamManager');
         [$proposal, $holder] = $this->makeFundingProposalFor($ctm);
         $document = $this->makeCreditCcDocument($proposal, $holder);
 
+        $consultant = $this->user('Consultant', interno: false);
+        $this->viewCc($consultant, $document)->assertForbidden();
+
         $ac = $this->user('AdministrativeCoordinator', interno: false);
 
-        $this->viewCc($ac, $document)->assertForbidden();
-        $this->downloadCc($ac, $document)->assertForbidden();
+        $this->viewCc($ac, $document)->assertSuccessful();
+        $this->downloadCc($ac, $document)->assertSuccessful();
     }
 
     /**
-     * O alargamento de 05/09 tirou o ramo `business_sector_id === 2` da
-     * CreditTeamManager. O que isso mudou, exatamente, é isto: nos SEGUROS não
-     * há segundo guard nenhum, por isso a CTM passa a alcançar qualquer CC de
-     * seguros SEM passar pelo portão is_interno — ou seja, uma GC marcada como
-     * EXTERNA lê o CC de qualquer proposta de seguros.
-     *
-     * O próprio #288 escreve, para o crédito, que «pô-la à frente do is_interno
-     * daria a uma GC marcada como externa o CC de qualquer processo, e isso
-     * ninguém pediu». Do lado dos seguros é precisamente o que acontece, porque
-     * ali esse portão não existe. Pinado para que seja uma decisão da L&F e não
-     * um efeito colateral do alargamento.
+     * O alargamento de 05/09 tinha dado à CreditTeamManager qualquer CC de
+     * seguros, mesmo marcada como EXTERNA — nos seguros não havia portão
+     * is_interno. A LF-100415 (decisão do André de 29/09/2026) fechou-o: nos
+     * seguros a GC só abre as propostas dela, e só com «Acesso a Seguros».
+     * A direção financeira, transversal, é a âncora na mesma proposta.
      */
-    public function test_an_external_ctm_reaches_every_insurance_cc_because_that_side_has_no_is_interno_gate(): void
+    public function test_an_external_ctm_no_longer_reaches_an_insurance_cc_that_is_not_hers(): void
     {
         $document = $this->makeCcDocument();
 
         $externalCtm = $this->user('CreditTeamManager', interno: false);
         $externalFd  = $this->user('FinancialDirector', interno: false);
 
-        $this->viewCc($externalCtm, $document)->assertSuccessful();
-        $this->downloadCc($externalCtm, $document)->assertSuccessful();
         $this->viewCc($externalFd, $document)->assertSuccessful();
+        $this->viewCc($externalCtm, $document)->assertForbidden();
+        $this->downloadCc($externalCtm, $document)->assertForbidden();
     }
 
     /**
@@ -872,35 +876,39 @@ class CcDocumentAccessMatrixTest extends TestCase
     // ═══════════════════════════════════════════════════════════════════
 
     /**
-     * O OperationsDirector é, na decisão do André, um dos que «continuam
-     * recusados» — e a matriz prova o 404 na rota de CC. Na rota genérica ele
-     * está no atalho $isAdmin do canAccessDocument() (DocumentsController:86)
-     * e lê o MESMO Cartão de Cidadão.
+     * O OperationsDirector é um dos que «continuam recusados» na rota de CC, e
+     * até à LF-100415 lia o MESMO Cartão de Cidadão pela rota genérica (o
+     * atalho $isAdmin do canAccessDocument()). Agora as duas portas recusam.
+     * Âncora: o dono do processo interno lê pela rota genérica.
      */
-    public function test_a_role_denied_on_the_cc_route_still_reads_the_same_file_on_the_generic_route(): void
+    public function test_a_role_denied_on_the_cc_route_is_denied_on_the_generic_route_too(): void
     {
         $document = $this->makeCcDocument();
+        $this->owner->forceFill(['is_interno' => true])->save();
+
+        $this->actingAs($this->owner->fresh())
+            ->get(route('documents.view', $document->id))
+            ->assertSuccessful();
+
         $od = $this->user('OperationsDirector');
 
         $this->viewCc($od, $document)->assertNotFound();
 
         $this->actingAs($od)
             ->get(route('documents.view', $document->id))
-            ->assertSuccessful();
+            ->assertForbidden();
     }
 
     /**
-     * E ao contrário: a CreditTeamManager, que o #288 acaba de autorizar de
-     * forma transversal, leva 403 no mesmo ficheiro pela rota genérica —
-     * userCanSeeProposal() mantém-na restrita aos processos dela. A decisão do
-     * André só produziu efeito em metade das portas.
+     * E ao contrário: a CreditTeamManager, fora da atribuição, era aceite na
+     * rota de CC e recusada na genérica. Com a LF-100415 as duas recusam.
      */
-    public function test_the_role_the_pr_just_allowed_is_still_refused_on_the_generic_route(): void
+    public function test_a_ctm_outside_her_assignment_is_refused_on_both_routes(): void
     {
         $document = $this->makeCcDocument();
         $ctm = $this->user('CreditTeamManager');
 
-        $this->viewCc($ctm, $document)->assertSuccessful();
+        $this->viewCc($ctm, $document)->assertForbidden();
 
         $this->actingAs($ctm)
             ->get(route('documents.view', $document->id))
