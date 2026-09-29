@@ -243,4 +243,105 @@ class AcademyQuizAutoGradeTest extends TestCase
         $start()->assertRedirect();
         $this->assertSame(2, AcademyQuizAttempt::where('quiz_id', $quiz->id)->count());
     }
+
+    public function test_a_quiz_waiting_for_the_trainer_cannot_be_restarted_either(): void
+    {
+        $quiz = $this->quiz();
+        [$q1, $right1] = $this->mcq($quiz, 5, 0);
+        $open = AcademyQuizQuestion::create(['quiz_id' => $quiz->id, 'pergunta' => 'Explica.', 'tipo' => 'text', 'ordem' => 1, 'pontuacao' => 5]);
+        AcademyQuizAssignment::create(['quiz_id' => $quiz->id, 'trainee_id' => $this->trainee->id, 'available_from' => now()->subDay()]);
+        $start = fn () => $this->actingAs($this->trainee->user)->post(route('academy.trainee.quizzes.start', $quiz->id));
+
+        $start()->assertRedirect();
+        $first = AcademyQuizAttempt::where('quiz_id', $quiz->id)->sole();
+        $this->submit($first, [
+            ['question_id' => $q1->id, 'selected_option_id' => $right1->id],
+            ['question_id' => $open->id, 'text_answer' => 'Porque sim.'],
+        ]);
+        $this->assertSame('completed', $first->fresh()->status);
+
+        $this->travel(5)->minutes();
+        $start()->assertRedirect(route('academy.trainee.quizzes'))->assertSessionHas('error');
+        $this->assertSame(1, AcademyQuizAttempt::where('quiz_id', $quiz->id)->count());
+    }
+
+    public function test_a_new_class_assignment_after_the_delivery_reopens_the_quiz(): void
+    {
+        $quiz = $this->quiz();
+        [$q1, , $wrong1] = $this->mcq($quiz, 10, 0);
+        AcademyQuizAssignment::create(['quiz_id' => $quiz->id, 'class_id' => $this->enrollment->class_id, 'available_from' => now()->subDay()]);
+        $start = fn () => $this->actingAs($this->trainee->user)->post(route('academy.trainee.quizzes.start', $quiz->id));
+
+        $start()->assertRedirect();
+        $this->submit(AcademyQuizAttempt::where('quiz_id', $quiz->id)->sole(), [['question_id' => $q1->id, 'selected_option_id' => $wrong1->id]]);
+        $this->travel(5)->minutes();
+        $start()->assertSessionHas('error');
+        $this->assertSame(1, AcademyQuizAttempt::where('quiz_id', $quiz->id)->count());
+
+        // A turma recebe o teste outra vez (assign() cria sempre uma linha nova para turmas).
+        $this->travel(5)->minutes();
+        AcademyQuizAssignment::create(['quiz_id' => $quiz->id, 'class_id' => $this->enrollment->class_id, 'available_from' => now()]);
+        $start()->assertSessionMissing('error');
+        $this->assertSame(2, AcademyQuizAttempt::where('quiz_id', $quiz->id)->count());
+    }
+
+    public function test_the_guard_is_per_trainee_a_classmate_neither_blocks_nor_reopens(): void
+    {
+        $quiz = $this->quiz();
+        [$q1, , $wrong1] = $this->mcq($quiz, 10, 0);
+        AcademyQuizAssignment::create(['quiz_id' => $quiz->id, 'class_id' => $this->enrollment->class_id, 'available_from' => now()->subDay()]);
+
+        $mateUser = User::factory()->create();
+        $mateUser->assignRole('Trainee');
+        $mateCandidate = AcademyCandidate::create([
+            'nome_completo' => $mateUser->name, 'email' => $mateUser->email, 'contacto' => '910000001', 'status' => 'registered',
+        ]);
+        $mate = AcademyTrainee::create(['candidate_id' => $mateCandidate->id, 'user_id' => $mateUser->id, 'class_id' => $this->enrollment->class_id, 'registration_date' => now()->toDateString(), 'status' => 'in_training']);
+        AcademyClassEnrollment::create([
+            'class_id' => $this->enrollment->class_id, 'trainee_id' => $mate->id, 'enrollment_date' => now()->toDateString(),
+            'status' => 'enrolled', 'attendance_count' => 0, 'absences_count' => 0,
+        ]);
+
+        // A colega entrega primeiro: eu continuo a poder começar.
+        $this->actingAs($mateUser)->post(route('academy.trainee.quizzes.start', $quiz->id))->assertRedirect();
+        $mateAttempt = AcademyQuizAttempt::where('trainee_id', $mate->id)->sole();
+        $this->actingAs($mateUser)->post(route('academy.trainee.quiz-attempts.submit', $mateAttempt->id), [
+            'answers' => [['question_id' => $q1->id, 'selected_option_id' => $wrong1->id]],
+        ]);
+        $this->assertSame('graded', $mateAttempt->fresh()->status);
+
+        $this->travel(5)->minutes();
+        $this->actingAs($this->trainee->user)->post(route('academy.trainee.quizzes.start', $quiz->id))->assertSessionMissing('error');
+        $mine = AcademyQuizAttempt::where('trainee_id', $this->trainee->id)->sole();
+        $this->submit($mine, [['question_id' => $q1->id, 'selected_option_id' => $wrong1->id]]);
+
+        // O teste é reatribuído só à colega: a mim não reabre.
+        $this->travel(5)->minutes();
+        AcademyQuizAssignment::create(['quiz_id' => $quiz->id, 'trainee_id' => $mate->id, 'available_from' => now()]);
+        $this->actingAs($this->trainee->user)->post(route('academy.trainee.quizzes.start', $quiz->id))->assertSessionHas('error');
+        $this->assertSame(1, AcademyQuizAttempt::where('trainee_id', $this->trainee->id)->count());
+    }
+
+    public function test_reassigning_through_the_page_with_the_same_dates_reopens_the_quiz(): void
+    {
+        $director = User::factory()->create();
+        $director->assignRole('AcademyDirector');
+        $quiz = $this->quiz();
+        [$q1, , $wrong1] = $this->mcq($quiz, 10, 0);
+        $window = ['trainee_ids' => [$this->trainee->id], 'available_from' => now()->toDateString(), 'available_until' => now()->addWeek()->toDateString()];
+
+        $this->actingAs($director)->post(route('academy.quizzes.assign', $quiz->id), $window)->assertSessionHas('success');
+        $this->actingAs($this->trainee->user)->post(route('academy.trainee.quizzes.start', $quiz->id))->assertSessionMissing('error');
+        $this->submit(AcademyQuizAttempt::where('quiz_id', $quiz->id)->sole(), [['question_id' => $q1->id, 'selected_option_id' => $wrong1->id]]);
+
+        // Âncora: sem reatribuição, recusado.
+        $this->travel(10)->minutes();
+        $this->actingAs($this->trainee->user)->post(route('academy.trainee.quizzes.start', $quiz->id))->assertSessionHas('error');
+
+        // O Diretor carrega outra vez em «Atribuir» com as mesmas datas.
+        $this->travel(1)->minutes();
+        $this->actingAs($director)->post(route('academy.quizzes.assign', $quiz->id), $window)->assertSessionHas('success');
+        $this->actingAs($this->trainee->user)->post(route('academy.trainee.quizzes.start', $quiz->id))->assertSessionMissing('error');
+        $this->assertSame(2, AcademyQuizAttempt::where('quiz_id', $quiz->id)->count());
+    }
 }
