@@ -6,6 +6,7 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import DangerButton from '@/Components/DangerButton';
 import Modal from '@/Components/Modal';
 import { handleToast } from '@/Components/toast';
+import { filterTraineesForPicker, traineeEmail, traineeLabel } from '@/lib/academyTraineePicker';
 
 export default function Show({ auth, class: classItem, availableTrainees = [], isTrainer = false, isAcademyDirector = false, canEdit = false }) {
     const [showEnrollForm, setShowEnrollForm] = useState(false);
@@ -17,13 +18,9 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
 
     // LF-8 — seleção de formandos: pesquisa + checkboxes (clicar alterna cada um,
     // sem Ctrl e sem perder a seleção), em vez da caixa de lista com Ctrl.
+    // LF-100252 — pesquisa sem acentos e por palavras (nome do meio incluído).
     const [traineeSearch, setTraineeSearch] = useState('');
-    const traineeLabel = (t) => t.user?.name || t.candidate?.nome_completo || 'N/A';
-    const traineeEmail = (t) => t.user?.email || t.candidate?.email || '';
-    const filteredTrainees = availableTrainees.filter((t) => {
-        const q = traineeSearch.trim().toLowerCase();
-        return q === '' || `${traineeLabel(t)} ${traineeEmail(t)}`.toLowerCase().includes(q);
-    });
+    const filteredTrainees = filterTraineesForPicker(availableTrainees, traineeSearch);
     const toggleTrainee = (id) => {
         setData('trainee_ids', data.trainee_ids.includes(id)
             ? data.trainee_ids.filter((x) => x !== id)
