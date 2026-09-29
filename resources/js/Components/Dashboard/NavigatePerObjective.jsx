@@ -36,7 +36,7 @@ const ACCESS_KEY = {
     documents: "documents",
     ranking: "ranking",
     leads: "dashboardLeads",
-    // LF-100197 — só CEO, SuperAdmin e Direção Financeira abrem a página.
+    // LF-100197 — só a audiência do `role:` de payments.internal abre a página.
     "internal-payments": "paymentsInternal",
 };
 

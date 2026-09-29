@@ -195,7 +195,25 @@ class AcademyModuleVideoScopeTest extends TestCase
         $this->actingAs($this->userWith('CEO'));
         $this->assertSame(403, $this->directStatus());
 
+        // O Formando continua no seu percurso: não depende da lista da rota.
+        $this->actingAs($this->traineeWithCargo('Diretor de Equipa'));
+        $this->assertSame(200, $this->directStatus());
+
         Exceptions::assertReported(fn (\LogicException $e) => str_contains($e->getMessage(), 'academy.modules.videos.stream deixou de declarar'));
+    }
+
+    /** Com dois `role:` a rota exige os dois: a guarda usa a interseção, nunca a união. */
+    public function test_com_dois_role_a_guarda_segue_a_intersecao(): void
+    {
+        $route = Route::getRoutes()->getByName('academy.modules.videos.stream');
+        $route->action['middleware'] = array_merge((array) $route->action['middleware'], ['role:CEO|Trainer|Trainee']);
+
+        $this->assertEqualsCanonicalizing(['CEO', 'Trainer'], AcademyModulesController::unrestrictedVideoRoles());
+
+        $this->actingAs($this->userWith('CEO'));
+        $this->assertSame(200, $this->directStatus());
+        $this->actingAs($this->userWith('OperationsDirector'));
+        $this->assertSame(403, $this->directStatus());
     }
 
     public function test_a_guarda_continua_a_deixar_passar_quem_pode(): void

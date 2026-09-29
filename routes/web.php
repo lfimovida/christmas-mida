@@ -1047,9 +1047,10 @@ Route::middleware('auth')->group(function () {
     // Direção Financeira e Coordenação Administrativa. Antes só havia `auth`:
     // qualquer papel via a lista de internos e de consultores. O cartão da
     // página inicial e o atalho seguem este `role:` (routeAccess, via
-    // RouteRoleGate). O SuperAdmin abre as páginas mas os dados de salários e
-    // comissões por trás (/api/salaries, commissions.financial) continuam só
-    // do CEO e da Direção Financeira — escolha deliberada, fixada em teste.
+    // RouteRoleGate). O SuperAdmin e a Coordenação Administrativa abrem as
+    // páginas (a lista de pessoas), mas os dados de salários e comissões por
+    // trás (/api/salaries, commissions.financial) continuam só do CEO e da
+    // Direção Financeira — escolha deliberada, fixada em teste.
     Route::group(['prefix' => 'pagamentos', 'middleware' => ['role:CEO|SuperAdmin|FinancialDirector|AdministrativeCoordinator']], function () {
         Route::get('/interno', [PaymentsController::class, 'internal'])->name('payments.internal');
         Route::get('/consultor', [PaymentsController::class, 'consultant'])->name('payments.consultant');

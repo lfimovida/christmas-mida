@@ -85,17 +85,22 @@ class PaymentsPagesAccessTest extends TestCase
     }
 
     /**
-     * Escolha deliberada: o SuperAdmin abre as páginas, mas os dados de
-     * salários por trás continuam só do CEO e da Direção Financeira.
+     * Escolha deliberada: o SuperAdmin e a Coordenação Administrativa abrem as
+     * páginas (a lista de pessoas), mas os dados de salários e comissões por
+     * trás continuam só do CEO e da Direção Financeira.
      */
-    public function test_o_superadmin_abre_as_paginas_mas_nao_os_salarios(): void
+    public function test_superadmin_e_coord_administrativa_abrem_as_paginas_mas_nao_os_dados(): void
     {
-        $ceo = $this->userWith('CEO');
-        $this->actingAs($ceo)->getJson('/api/salaries')->assertOk();
+        $this->actingAs($this->userWith('CEO'))->getJson('/api/salaries')->assertOk();
+        $this->actingAs($this->userWith('FinancialDirector'))->get(route('commissions.financial'))->assertOk();
 
-        $superAdmin = $this->userWith('SuperAdmin');
-        $this->actingAs($superAdmin)->get(route('payments.internal'))->assertOk();
-        $this->actingAs($superAdmin)->getJson('/api/salaries')->assertForbidden();
+        foreach (['SuperAdmin', 'AdministrativeCoordinator'] as $role) {
+            $user = $this->userWith($role);
+            $this->actingAs($user)->get(route('payments.internal'))->assertOk();
+            $this->actingAs($user)->get(route('payments.consultant'))->assertOk();
+            $this->actingAs($user)->getJson('/api/salaries')->assertForbidden();
+            $this->assertNotSame(200, $this->actingAs($user)->get(route('commissions.financial'))->getStatusCode(), $role);
+        }
     }
 
     public function test_a_audiencia_abre_as_duas_paginas(): void
