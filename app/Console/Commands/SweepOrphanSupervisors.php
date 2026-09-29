@@ -49,9 +49,8 @@ class SweepOrphanSupervisors extends Command
 
         // --- Mechanism 2: users.supervisor_id fallback ----------------------
         // Counted only for a subordinate that has NO active Supervision rows —
-        // the one-supervisor-per-person rule of PR #302 (LF-100118). Before #302,
-        // subordinatesAt() decides the fallback per SUPERVISOR, so this report
-        // can undercount FK links the close still follows.
+        // the one-supervisor-per-person rule subordinatesAt() follows since
+        // PR #302 (LF-100118).
         $subordinatesWithActiveRows = $activeSupervisions->pluck('user_id')->unique()->all();
         $fkLinks = User::query()
             ->whereNotNull('supervisor_id')
