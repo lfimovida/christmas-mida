@@ -643,6 +643,7 @@ Estrutura da resposta (UMA FINE):
     "mutuante_nome": { "value": ..., "confidence": ... },
     "moeda": { "value": ..., "confidence": ... },
     "valor_imovel": { "value": ..., "confidence": ... },
+    "finalidade": { "value": ..., "confidence": ... },
     "cenarios": [
       {
         "tipo_cenario": { "value": "variavel_6m", "confidence": 0.9 },
@@ -663,6 +664,9 @@ Campos ao nível do documento (iguais para todos os cenários):
 - mutuante_nome: nome do banco/mutuante (Secção 1)
 - moeda: moeda do empréstimo (ex.: EUR)
 - valor_imovel: valor (ou valor presumido) do imóvel (Secção 3), valor numérico
+- finalidade: a finalidade do empréstimo tal como o documento a indica, em
+  poucas palavras (ex.: "Aquisição de habitação própria permanente", "Aquisição
+  e obras", "Construção"); null se o documento não a indicar
 
 Campos de CADA cenário (usa exatamente estas chaves):
 - tipo_cenario: um de "variavel_6m", "variavel_12m", "mista", "fixa", "outros"

@@ -43,6 +43,10 @@ class FineFieldMapper
         'mutuante_nome' => 'string',   // 1. Mutuante — Nome
         'moeda' => 'string',           // 3. Moeda do empréstimo
         'valor_imovel' => 'money',     // 3. Valor do imóvel para efeitos da ficha
+        // LF-100380 — finalidade do empréstimo («aquisição», «aquisição e
+        // obras»). Não preenche o mapa: só sugere o nome da oferta quando o
+        // mesmo banco já tem FINE nesse cenário.
+        'finalidade' => 'string',
     ];
 
     /**

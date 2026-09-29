@@ -208,9 +208,11 @@ class FineSingleUploadFlowTest extends TestCase
     {
         $src = $this->detailSource();
 
-        $this->assertStringContainsString('let col = simBankColumnIndex(clone, bankName);', $src);
+        // LF-100380: a coluna do banco é a da OFERTA escolhida no diálogo (a
+        // principal, a da FINE substituída, ou a nova com o seu nome).
+        $this->assertStringContainsString('let col = fineTargetColumnIndex(clone, bankName, columnTarget);', $src);
         // Revisão L-17: a coluna criada leva os valores do processo; continua a ser UMA.
-        $this->assertStringContainsString('if (col < 0) col = simAppendBankColumn(clone, bankName, fineColumnSeeds);', $src);
+        $this->assertStringContainsString('if (col < 0) col = simAppendBankColumn(clone, columnName, fineColumnSeeds);', $src);
         $this->assertSame(
             1,
             substr_count($src, 'clone[f.bucket][f.col][col] = f.proposed;'),
@@ -273,7 +275,7 @@ class FineSingleUploadFlowTest extends TestCase
     {
         $src = $this->detailSource();
 
-        $this->assertStringContainsString('simAppendBankColumn(clone, bankName, fineColumnSeeds)', $src);
+        $this->assertStringContainsString('simAppendBankColumn(clone, columnName, fineColumnSeeds)', $src);
         $this->assertStringContainsString('valorAquisicao: defaultAcquisition ? simFmtMoney(simParseNum(defaultAcquisition)) :', $src);
         $this->assertStringContainsString('valorEmprestimo: defaultLoanCapital ? simFmtMoney(simParseNum(defaultLoanCapital)) :', $src);
     }
@@ -341,7 +343,7 @@ class FineSingleUploadFlowTest extends TestCase
 
         $this->assertStringContainsString('Banco desta FINE', $src);
         $this->assertStringContainsString('changeFineReviewBank', $src);
-        $this->assertStringContainsString('disabled={fineSubmitting || !fineReview.bankName}', $src);
+        $this->assertStringContainsString('disabled={fineSubmitting || !fineReview.bankName || fineChoiceMissing(fineReview)}', $src);
     }
 
     // ---- revisão 28/08: F3 (coluna ATUAL renomeada) e F4 (mutuante ruído) --

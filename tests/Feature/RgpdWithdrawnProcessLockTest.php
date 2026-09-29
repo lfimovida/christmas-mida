@@ -825,6 +825,9 @@ class RgpdWithdrawnProcessLockTest extends TestCase
                 'extraction_id' => $extraction->id,
                 'bank_name'     => 'BPI',
                 'scenario_type' => 'variavel_6m',
+                // LF-100380: substituir é uma escolha explícita da GC.
+                'fine_action'     => 'replace',
+                'replace_fine_id' => $old->id,
             ])
             ->assertOk();
 
