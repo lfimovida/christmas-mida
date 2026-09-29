@@ -71,6 +71,13 @@ services:
       MAIL_FROM_NAME: ${MAIL_FROM_NAME}
       MAIL_OVERRIDE_RECIPIENT: ${MAIL_OVERRIDE_RECIPIENT}
       MAIL_OVERRIDE_SUBJECT_PREFIX: ${MAIL_OVERRIDE_SUBJECT_PREFIX}
+      # LF-308 — remetente das 12 notificações de CLIENTE do crédito. Tem de
+      # estar aqui: este bloco enumera as variáveis explicitamente, e sem estas
+      # duas o override documentado é letra morta — um staging mandaria emails
+      # de cliente com o From do endereço REAL de produção (MAIL_OVERRIDE_RECIPIENT
+      # reescreve o destinatário, nunca o remetente).
+      MAIL_CREDIT_FROM_ADDRESS: ${MAIL_CREDIT_FROM_ADDRESS}
+      MAIL_CREDIT_FROM_NAME: ${MAIL_CREDIT_FROM_NAME}
       # PDF compression — image ships ghostscript at /usr/bin/gs (also linked at /bin/gs)
       PDF_COMPRESSION_ENABLED: ${PDF_COMPRESSION_ENABLED}
       GS_BINARY: ${GS_BINARY}
@@ -179,6 +186,10 @@ services:
       MAIL_FROM_NAME: ${MAIL_FROM_NAME}
       MAIL_OVERRIDE_RECIPIENT: ${MAIL_OVERRIDE_RECIPIENT}
       MAIL_OVERRIDE_SUBJECT_PREFIX: ${MAIL_OVERRIDE_SUBJECT_PREFIX}
+      # LF-308 — ver a nota no serviço `app`. O scheduler manda lembretes de
+      # cliente (RGPD e documentos), por isso precisa exatamente do mesmo par.
+      MAIL_CREDIT_FROM_ADDRESS: ${MAIL_CREDIT_FROM_ADDRESS}
+      MAIL_CREDIT_FROM_NAME: ${MAIL_CREDIT_FROM_NAME}
       PDF_COMPRESSION_ENABLED: ${PDF_COMPRESSION_ENABLED}
       GS_BINARY: ${GS_BINARY}
       SENTRY_LARAVEL_DSN: ${SENTRY_LARAVEL_DSN}

@@ -14,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -50,6 +51,9 @@ class EmailSettingsController extends Controller
                     'description' => $type->description,
                     'category' => $type->category,
                     'is_active' => $type->is_active,
+                    // LF-100152: o ecrã bloqueia o destinatário «form_email»
+                    // nos tipos que servem o cliente.
+                    'is_client_facing' => $type->isClientFacing(),
                     // Whether a WhatsApp template is actually mapped for this
                     // type (LF-152). Without it the page offered "Canal de
                     // Envio" on all 61 enabled types while only two can ever
@@ -91,6 +95,9 @@ class EmailSettingsController extends Controller
             // LF-148: recipient of the "process waiting for a GC" notice. Not a
             // column — an accessor on Proposal that climbs the supervisor chain.
             'structure_ddj_id' => 'DDJ da Estrutura',
+            // LF-100383: accessor on RealEstateProcess — the consultant the card
+            // shows (assigned, else creator), else the CEO.
+            'responsible_consultant_id' => 'Consultor Responsável (atribuído → criador → CEO)',
             'form_email' => 'Email do Formulário (dinâmico)', // Only shown for recruitment_candidate_confirmation in frontend
         ];
 
@@ -242,6 +249,10 @@ class EmailSettingsController extends Controller
         ]);
 
         $notificationType = EmailNotificationType::findOrFail($id);
+
+        if ($error = $this->clientRecipientError($notificationType, $validated)) {
+            throw ValidationException::withMessages(['user_related_field' => $error]);
+        }
 
         $setting = $notificationType->setting;
         if (!$setting) {
@@ -502,27 +513,75 @@ class EmailSettingsController extends Controller
             'settings.*.include_assigned' => 'nullable|boolean',
         ]);
 
-        foreach ($validated['settings'] as $settingData) {
-            $notificationType = EmailNotificationType::findOrFail($settingData['id']);
-            $setting = $notificationType->setting;
-
-            if (!$setting) {
-                $setting = new EmailNotificationSetting();
-                $setting->email_notification_type_id = $notificationType->id;
+        // Tudo ou nada: verifica-se cada tipo ANTES de gravar o primeiro, para
+        // que um erro num tipo que serve o cliente não deixe metade do ecrã
+        // gravada e a outra metade não.
+        $types = EmailNotificationType::whereIn('id', array_column($validated['settings'], 'id'))
+            ->get()
+            ->keyBy('id');
+        $errors = [];
+        foreach ($validated['settings'] as $index => $settingData) {
+            $type = $types->get($settingData['id']);
+            if ($type && ($error = $this->clientRecipientError($type, $settingData))) {
+                $errors["settings.{$index}.user_related_field"] = $error;
             }
-
-            $setting->is_enabled = $settingData['is_enabled'];
-            $setting->channel = $settingData['channel'] ?? 'email';
-            $setting->recipient_type = $settingData['recipient_type'];
-            $setting->recipient_roles = $settingData['recipient_roles'] ?? null;
-            $setting->recipient_emails = $settingData['recipient_emails'] ?? null;
-            $setting->user_related_field = $settingData['user_related_field'] ?? null;
-            $setting->include_supervisor = $settingData['include_supervisor'] ?? false;
-            $setting->include_assigned = $settingData['include_assigned'] ?? false;
-            $setting->save();
+        }
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
         }
 
+        // A validação acima já é «tudo ou nada»; a gravação também tem de ser,
+        // senão uma avaria a meio do ciclo (BD, evento de modelo) deixa as
+        // primeiras linhas gravadas e as restantes não — e o ecrã, que mostra
+        // «Erro ao guardar», fica a mentir sobre metade delas.
+        DB::transaction(function () use ($validated) {
+            foreach ($validated['settings'] as $settingData) {
+                $notificationType = EmailNotificationType::findOrFail($settingData['id']);
+                $setting = $notificationType->setting;
+
+                if (!$setting) {
+                    $setting = new EmailNotificationSetting();
+                    $setting->email_notification_type_id = $notificationType->id;
+                }
+
+                $setting->is_enabled = $settingData['is_enabled'];
+                $setting->channel = $settingData['channel'] ?? 'email';
+                $setting->recipient_type = $settingData['recipient_type'];
+                $setting->recipient_roles = $settingData['recipient_roles'] ?? null;
+                $setting->recipient_emails = $settingData['recipient_emails'] ?? null;
+                $setting->user_related_field = $settingData['user_related_field'] ?? null;
+                $setting->include_supervisor = $settingData['include_supervisor'] ?? false;
+                $setting->include_assigned = $settingData['include_assigned'] ?? false;
+                $setting->save();
+            }
+        });
+
         return redirect()->back()->with('success', 'Configurações atualizadas com sucesso.');
+    }
+
+    /**
+     * LF-100152 — um tipo que serve o cliente não pode ficar sem ele.
+     *
+     * getRecipients() só usa o endereço que o processo entrega quando a
+     * configuração é user_related/mixed com «form_email». Antes, mudar o tipo
+     * de destinatário do rgpd_consent_request para «Por Funções» gravava sem
+     * aviso e o pedido RGPD passava a sair só para staff — com sent_at
+     * preenchido e o processo promovido, como se o cliente tivesse sido
+     * contactado. Devolve a mensagem a mostrar ao admin, ou null se está tudo
+     * bem. Tipos só de staff passam sempre.
+     */
+    private function clientRecipientError(EmailNotificationType $type, array $data): ?string
+    {
+        if (!$type->isClientFacing()) {
+            return null;
+        }
+
+        if (EmailNotificationSetting::reachesFormEmail($data['recipient_type'] ?? null, $data['user_related_field'] ?? null)) {
+            return null;
+        }
+
+        return "«{$type->name}» é enviada ao cliente: o destinatário «Email do Formulário (dinâmico)» não pode ser retirado. "
+            . 'Para juntar cópias internas use o tipo «Misto» mantendo esse campo.';
     }
 }
 

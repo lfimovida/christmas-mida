@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
 import {
-    groupByMonth, monthLabel, formatPrice, formatArea, formatRoomCount, matchesProcessQuery, stageOptionState, processCountLabel, hasReachedStage, formatPercent,
+    groupByMonth, monthLabel, formatPrice, formatArea, formatRoomCount, formatEuros, matchesProcessQuery, stageOptionState, processCountLabel, hasReachedStage, formatPercent,
 } from '../../resources/js/lib/realEstateProcess.js';
 
 test('groupByMonth agrupa por mês, mais recente primeiro, e nunca perde processos sem data', () => {
@@ -62,6 +62,50 @@ test('zero é ausência, não um facto sobre o imóvel', () => {
     assert.strictEqual(formatPrice(undefined), '—');
     assert.strictEqual(formatArea(''), '—');
     assert.strictEqual(formatRoomCount(null), '—');
+});
+
+test('formatEuros agrupa SEMPRE os milhares, como o servidor (LF-100244)', () => {
+    const NB = '\u00a0'; // espaço inquebrável, onde o PHP usa um espaço normal
+
+    // O caso que estava errado: o Intl em pt-PT tem minimumGroupingDigits = 2 e
+    // devolvia '8000,00 €' — que aparecia por baixo de '232 000,00 €', na mesma
+    // lista, e ao lado do mesmo valor formatado pelo servidor como '8 000,00 €'.
+    assert.strictEqual(formatEuros(8000), `8${NB}000,00${NB}€`);
+    assert.strictEqual(formatEuros(1500), `1${NB}500,00${NB}€`);
+
+    // E o outro sentido: um formatador que nunca agrupasse também falha aqui.
+    assert.strictEqual(formatEuros(232000), `232${NB}000,00${NB}€`);
+    assert.strictEqual(formatEuros(1234567.891), `1${NB}234${NB}567,89${NB}€`);
+
+    // Cêntimos, negativos e os vazios.
+    assert.strictEqual(formatEuros(0.5), `0,50${NB}€`);
+    assert.strictEqual(formatEuros(-8000), `−8${NB}000,00${NB}€`);
+    assert.strictEqual(formatEuros(null), '—');
+    assert.strictEqual(formatEuros(''), '—');
+    assert.strictEqual(formatEuros('não é número'), '—');
+    // A página pública do comprador precisa de null para esconder a linha.
+    assert.strictEqual(formatEuros(null, null), null);
+});
+
+test('formatEuros diz o mesmo que o number_format do servidor', () => {
+    // Saídas medidas do PHP `number_format($v, 2, ',', ' ') . ' €'` — a diferença
+    // é só o tipo de espaço (o servidor usa o normal), que se vê igual no ecrã.
+    const doServidor = {
+        8000: '8 000,00 €',
+        13000: '13 000,00 €',
+        232000: '232 000,00 €',
+        238500: '238 500,00 €',
+        245000: '245 000,00 €',
+        0.5: '0,50 €',
+    };
+
+    for (const [valor, esperado] of Object.entries(doServidor)) {
+        assert.strictEqual(
+            formatEuros(Number(valor)).replace(/\u00a0/g, ' '),
+            esperado,
+            `o cliente e o servidor discordam sobre ${valor}`,
+        );
+    }
 });
 
 test('matchesProcessQuery pesquisa nome, número, email e morada (ignorando espaços no número)', () => {

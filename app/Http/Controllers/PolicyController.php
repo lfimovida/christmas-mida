@@ -57,15 +57,9 @@ class PolicyController extends Controller
             $policy = Policy::with('proposal')->findOrFail($id);
             $policyNumber = $policy->number; // Store before deletion
 
-            // #region agent log
-            file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'E','location'=>'PolicyController.php:55','message'=>'Before payments access','data'=>['policy_id'=>$policy->id,'has_method'=>method_exists($policy, 'payments')],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-            // #endregion
             // Delete related policy payments (cascade)
             try {
                 $paymentsRelation = $policy->payments();
-                // #region agent log
-                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'E','location'=>'PolicyController.php:58','message'=>'payments relation result','data'=>['is_null'=>is_null($paymentsRelation),'type'=>gettype($paymentsRelation)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                // #endregion
                 if ($paymentsRelation !== null) {
                     $paymentsRelation->delete();
                 } else {
@@ -73,9 +67,6 @@ class PolicyController extends Controller
                     \App\Models\PolicyPayment::where('policy_id', $policy->id)->delete();
                 }
             } catch (\Exception $e) {
-                // #region agent log
-                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'E','location'=>'PolicyController.php:64','message'=>'payments error','data'=>['error'=>$e->getMessage(),'trace'=>$e->getTraceAsString()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                // #endregion
                 // If relationship doesn't exist, try direct query
                 \App\Models\PolicyPayment::where('policy_id', $policy->id)->delete();
             }
@@ -103,6 +94,29 @@ class PolicyController extends Controller
                 'message' => 'Policy deleted successfully',
             ]);
 
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException|\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            // LF-100206: um id que não existe (ou que não é de seguros) é 404 para quem
+            // pede JSON — o catch genérico abaixo transformava-o em HTTP 500.
+            DB::rollBack();
+
+            // Revisão E2: o ecrã de revisão apaga por Inertia, e um 404 é renderizado
+            // como PÁGINA (Errors/Private404), o que trocava o ecrã todo e não corria
+            // nem o onSuccess nem o onError. Para o Inertia vai-se para a lista com
+            // a mensagem em pt-PT (o porquê de não ser back() está logo abaixo).
+            if (request()->header('X-Inertia')) {
+                // Revisão: back() NÃO serve aqui. O único chamador é a própria página
+                // do registo, por isso voltar atrás é voltar ao detalhe do que acabou
+                // de se tentar apagar — que faz findOrFail e devolve o Private404,
+                // renderizado fora do middleware do Inertia e sem props (ver o
+                // comentário no bootstrap/app.php): o aviso era consumido sem nunca
+                // aparecer e o utilizador ficava num 404 mudo. Vai para a lista, como
+                // o caminho de sucesso já fazia, e leva a mensagem no flash.
+                return redirect()->route('proposal.review')
+                    ->with('error', 'Esta apólice já não existe.')
+                    ->withErrors(['message' => 'Esta apólice já não existe.', 'error' => 'Esta apólice já não existe.']);
+            }
+
+            throw $e;
         } catch (\Exception $e) {
             DB::rollBack();
             Log::error('Error deleting policy: ' . $e->getMessage(), [

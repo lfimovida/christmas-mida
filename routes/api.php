@@ -17,7 +17,11 @@ Route::middleware('api')->group(function () {
         
         // Mock mode routes
         Route::prefix('mock-mode')->group(function () {
-            Route::post('/enable', [\App\Http\Controllers\MockModeController::class, 'enable'])->name('mock-mode.enable');
+            // LF-100159 — ligar o modo simulado é uma decisão de cargo, mas a
+            // verificação vive em MockModeService::enableMockMode()
+            // (isFormandoUser), não no controlador nem na rota. Declarada aqui
+            // para aparecer no `route:list`; desligar é sobre a própria sessão.
+            Route::post('/enable', [\App\Http\Controllers\MockModeController::class, 'enable'])->middleware('authz:enableMockMode')->name('mock-mode.enable');
             Route::post('/disable', [\App\Http\Controllers\MockModeController::class, 'disable'])->name('mock-mode.disable');
             Route::get('/status', [\App\Http\Controllers\MockModeController::class, 'status'])->name('mock-mode.status');
         });

@@ -461,6 +461,20 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'form_email',
                 ],
             ],
+            [
+                'key' => 'funding_document_removed_client',
+                'name' => 'Documento Validado Removido (Notificação ao Cliente)',
+                'description' => 'Email ao cliente quando a equipa de crédito elimina um documento que já tinha sido validado. Avisa o cliente, pelo nome do documento, que precisa de o reenviar (LF-100101).',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
 
             // Financing
             [
@@ -756,6 +770,24 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => [],
                     'recipient_emails' => [],
                     'user_related_field' => 'user_id',
+                ],
+            ],
+            [
+                // LF-242: quando o consultor insere (faz upload de) o recibo da sua
+                // comissão, a Direção Financeira (Liliana) tem de ser avisada por email.
+                // FinancialDirector é a função que consegue abrir o CTA (comissoes/
+                // financeira) sem 403 e é como o código trata a Liliana no financeiro.
+                'key' => 'commission_receipt_uploaded',
+                'name' => 'Recibo de Comissão Inserido',
+                'description' => 'Quando um consultor insere (faz upload de) o recibo de uma comissão. Avisa a Direção Financeira para dar seguimento ao pagamento.',
+                'category' => 'commissions',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['FinancialDirector'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
                 ],
             ],
 
@@ -1087,6 +1119,21 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-100383 — the round closed with «Concluir e aprovar».
+                'key' => 'real_estate_property_documents_approved',
+                'name' => 'Imobiliário — Documentos do Imóvel Aprovados',
+                'description' => 'Email ao proprietário quando o consultor conclui e aprova os documentos do imóvel.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
                 'key' => 'real_estate_rgpd_consent_confirmed',
                 'name' => 'Imobiliário — Confirmação de Consentimento RGPD ao Proprietário',
                 'description' => 'Recibo enviado ao proprietário depois de assinar o consentimento RGPD (prova, Art. 7.º).',
@@ -1111,7 +1158,8 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_type' => 'user_related',
                     'recipient_roles' => null,
                     'recipient_emails' => [],
-                    'user_related_field' => 'assigned_user_id',
+                    // LF-100383 — assigned, else creator, else the CEO.
+                    'user_related_field' => 'responsible_consultant_id',
                 ],
             ],
             [
@@ -1126,6 +1174,49 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => null,
                     'recipient_emails' => [],
                     'user_related_field' => 'assigned_user_id',
+                ],
+            ],
+            // LF-100244 (F5) — propostas de compra, escolha do proprietário e CPCV.
+            [
+                'key' => 'real_estate_offer_received',
+                'name' => 'Imobiliário — Proposta de Compra Recebida (Notificação ao Consultor)',
+                'description' => 'Avisa o consultor responsável quando entra uma proposta de compra pelo link público. A proposta fica RECEBIDA, à espera de ser registada por ele.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'assigned_user_id',
+                ],
+            ],
+            [
+                'key' => 'real_estate_offer_choice_request',
+                'name' => 'Imobiliário — Escolha de Proposta pelo Proprietário',
+                'description' => 'Email ao proprietário do imóvel com o link público onde vê as propostas registadas, escolhe uma e descarrega o registo de propostas.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'real_estate_cpcv_signature_request',
+                'name' => 'Imobiliário — Pedido do CPCV Assinado',
+                'description' => 'Email com o link público para enviar o CPCV assinado. O documento que chega por aqui fica RECEBIDO até o consultor o validar.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
                 ],
             ],
             [

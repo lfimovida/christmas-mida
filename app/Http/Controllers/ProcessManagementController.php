@@ -45,7 +45,7 @@ class ProcessManagementController extends Controller
      * the 7-day RGPD window lapses unsigned. Listing it here ahead of that PR
      * is a no-op until proposals start being stamped with that stage.
      */
-    private const COMPLETED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+    private const COMPLETED_STAGES = \App\Models\Proposal::COMPLETED_STAGES;
 
     /**
      * Roles whose credit scope is the whole company, in getFilteredProposalsQuery().
@@ -136,6 +136,42 @@ class ProcessManagementController extends Controller
                     . 'Avança o processo até "Documentos Aprovados" e tenta novamente.',
             ]);
         }
+    }
+
+    /**
+     * Does the current user actually get to OPEN this credit process?
+     *
+     * LF-100244. The Imobiliário module renders an "Aceder aqui" link into the
+     * credit analysis, and a link that 404s is the F3 defect family («Ver» with
+     * no destination). Role access is not enough: a Consultant may open
+     * /processos and still 404 on a process that is not his, because the
+     * per-process gate is the visibility query.
+     *
+     * So the question is answered HERE, with the same query the detail page
+     * uses, instead of being re-derived on the other side — one source, no
+     * second list to drift.
+     *
+     * **The role test has to be the one checkAccess() makes** — both ask
+     * ProcessManagementAccess (LF-100338), which reads `getRoleNames()->first()`,
+     * not `hasAnyRole()`. Users in this code
+     * base hold more than one role by design (see canEditProposal), so a
+     * MarketingDirector + CEO passes `hasAnyRole` and is still turned away by
+     * checkAccess: the link rendered and then 404ed. Asking a different question
+     * from the door is how the «Ver» with no destination comes back.
+     */
+    public static function userSeesProposal(?int $proposalId): bool
+    {
+        $user = Auth::user();
+
+        if (! $proposalId || ! $user) {
+            return false;
+        }
+
+        if (! ProcessManagementAccess::allows($user)) {
+            return false;
+        }
+
+        return (new self)->getFilteredProposalsQuery()->whereKey($proposalId)->exists();
     }
 
     /**
@@ -707,15 +743,63 @@ class ProcessManagementController extends Controller
         });
         }
 
-        // The type changed: discard the documents uploaded for the PREVIOUS type.
-        // Their slots (funding_required_document_id) belong to the old type and
-        // would otherwise surface under "Outros documentos". Genuine ad-hoc
-        // attachments (no slot, funding_required_document_id NULL) are kept.
+        // The type changed. LF-298: a document the client already submitted that
+        // is ALSO required by the new type must be kept — only documents whose
+        // slot is exclusive to the old type are removed. The required-document
+        // rows are per-type (same title exists once per financing_type), so a
+        // kept document is RE-LINKED to the new type's matching slot; otherwise
+        // its FK would still point at the old type and it would fall out of the
+        // validation cycle into "Outros documentos". Genuine ad-hoc attachments
+        // (no slot, funding_required_document_id NULL) are always kept.
         if (($validated['old_financing_type'] ?? null) !== $newType) {
-            $staleDocs = \App\Models\Document::where('proposal_id', $proposal->id)
+            // Titles required by the NEW type → the new required-document ROW
+            // (its id AND is_per_holder). Keyed by title, which is the natural
+            // cross-type identity of a slot.
+            $newRows = \App\Models\FundingRequiredDocument::forType((string) $newType)->get();
+            // A type with no list of its own («Crédito ao Consumo», legacy free-text
+            // types) is served the «Crédito Pessoal» list everywhere else — the
+            // client page, the validation summary, the request email. Without the
+            // same fallback here every submitted document looked exclusive to the
+            // old type and was deleted, while the new checklist asked for the very
+            // same documents again.
+            if ($newRows->isEmpty()) {
+                $newRows = \App\Models\FundingRequiredDocument::forType('Crédito Pessoal')->get();
+            }
+            $newRowByTitle = $newRows->keyBy('title');
+
+            $slotDocs = \App\Models\Document::where('proposal_id', $proposal->id)
                 ->whereNotNull('funding_required_document_id')
                 ->get();
-            foreach ($staleDocs as $doc) {
+
+            // Old slot id → title, to decide what each existing document was for.
+            $oldTitleById = \App\Models\FundingRequiredDocument::whereIn(
+                'id',
+                $slotDocs->pluck('funding_required_document_id')->unique()->all()
+            )->get()->keyBy('id')->map(fn ($r) => $r->title);
+
+            foreach ($slotDocs as $doc) {
+                $title = $oldTitleById[$doc->funding_required_document_id] ?? null;
+                $newRow = $title !== null ? $newRowByTitle->get($title) : null;
+
+                // Still required by the new type → keep it, re-linked to the new
+                // slot. The client does not have to submit it again.
+                if ($newRow) {
+                    $doc->funding_required_document_id = $newRow->id;
+                    // If the slot is per-holder in one type but not the other, the
+                    // account_holder_id has to follow — a document keyed to a
+                    // holder but pointing at a shared (":null") slot would render
+                    // outside the checklist and silently leave the cycle.
+                    if (!$newRow->is_per_holder) {
+                        $doc->account_holder_id = null;
+                    }
+                    $doc->save();
+                    continue;
+                }
+
+                // Exclusive to the old type → discard file + row. #191 moved
+                // client docs to the private disk behind DocumentStorageService —
+                // deleteFile() knows both disks, so it replaces the old
+                // Storage::disk('public'/'private') pair.
                 DocumentStorageService::deleteFile($doc->path);
                 $doc->delete();
             }
@@ -795,20 +879,33 @@ class ProcessManagementController extends Controller
             $ok = \App\Services\FundingDocumentRequestService::reject(
                 $proposal,
                 Auth::user(),
-                $this->buildRejectionNote($summary['rejected_items'])
+                $this->buildRejectionNote($summary['rejected_items']),
+                $clientNotified
             );
 
-            return $ok
+            if (!$ok) {
+                return back()->withErrors(['docs_validate' => 'Não foi possível devolver a documentação.']);
+            }
+
+            // The documentation went back either way — but doing so restarted
+            // the 30-day window and re-armed the automatic cancellation, and the
+            // note is the only thing telling the client what to correct. If the
+            // email did not go out, say so instead of claiming otherwise.
+            return $clientNotified
                 ? back()->with('success', 'Documentação devolvida ao cliente. Cliente foi notificado.')
-                : back()->withErrors(['docs_validate' => 'Não foi possível devolver a documentação.']);
+                : back()->with('warning', 'Documentação devolvida ao cliente, mas NÃO foi possível enviar o email — verifica o email do 1.º titular. O prazo de 30 dias recomeçou: contacta o cliente e usa "Reenviar email de devolução".');
         }
 
         if ($summary['ready'] === 'approve') {
-            $ok = \App\Services\FundingDocumentRequestService::approve($proposal, Auth::user());
+            $ok = \App\Services\FundingDocumentRequestService::approve($proposal, Auth::user(), $clientNotified);
 
-            return $ok
+            if (!$ok) {
+                return back()->withErrors(['docs_validate' => 'Não foi possível aprovar a documentação.']);
+            }
+
+            return $clientNotified
                 ? back()->with('success', 'Documentação aprovada. Cliente foi notificado.')
-                : back()->withErrors(['docs_validate' => 'Não foi possível aprovar a documentação.']);
+                : back()->with('warning', 'Documentação aprovada, mas NÃO foi possível enviar o email ao cliente — verifica o email do 1.º titular.');
         }
 
         if (!$proposal->docs_submitted_at) {
@@ -4927,6 +5024,11 @@ class ProcessManagementController extends Controller
             'docsComplete' => $docsSlotSummary['total'] > 0 && $docsSlotSummary['filled'] === $docsSlotSummary['total'],
             'docsTotalCount' => $docsSlotSummary['total'],
             'docsValidation' => $docsValidation,
+            // LF-299: documentação submetida tem de ser atualizada de 3 em 3
+            // meses. Quando a submissão/aprovação atual já passou os 3 meses, a
+            // GC vê um aviso no cartão para pedir a atualização.
+            'docsRefreshDue' => $proposal->fundingDocsNeedRefresh(),
+            'docsRefreshDueAt' => $proposal->fundingDocsRefreshDueAt()?->format('d-m-Y'),
             'isCoordinator' => $isCoordinator, // Pass flag to frontend
             'assignableUsers' => $assignableUsers,
             'gcOptions' => $gcOptions,
@@ -6032,12 +6134,36 @@ class ProcessManagementController extends Controller
             abort(403, 'You do not have permission to delete documents');
         }
 
+        // LF-100101: deleting a document the credit team had ALREADY validated
+        // silently reopened its slot to "Não submetido" — the client only found
+        // out from the next generic reminder, or never. Capture whether it was
+        // validated (and its client-facing name) BEFORE the row is gone, so we
+        // can notify him to reenviar. Rejecting is the preferred path (it carries
+        // a reason and its own email); this covers the exceptional deletion.
+        $wasValidated = $document->review_status === 'approved';
+        $removedLabel = $this->documentClientLabel($document, $proposal);
+
         // Delete the file from storage. Everything lives on the private disk
         // since LF-100089; rows predating documents:move-to-private may still
-        // have their only copy on the public one.
+        // have their only copy on the public one — deleteFile() covers both.
         DocumentStorageService::deleteFile($document->path);
 
         $document->delete();
+
+        // Notify the client that a validated document was removed and must be
+        // reenviado. Gated through EmailNotificationService (admin-toggleable);
+        // best-effort, so a mail failure never blocks the deletion.
+        if ($wasValidated) {
+            try {
+                \App\Services\FundingDocumentRequestService::notifyValidatedDocumentRemoved($proposal, $removedLabel);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to notify client of validated document removal', [
+                    'proposal_id' => $proposal->id,
+                    'document_id' => $documentId,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
@@ -6049,6 +6175,41 @@ class ProcessManagementController extends Controller
             'success' => true,
             'message' => 'Document deleted successfully',
         ]);
+    }
+
+    /**
+     * Client-facing name of a document, for the "documento removido" notice: the
+     * required-document title when it fills a slot (e.g. "Recibos de vencimento"),
+     * otherwise the file's own label/name. Mirrors how the validation panel and
+     * the rejection email name a document.
+     */
+    private function documentClientLabel(Document $document, Proposal $proposal): string
+    {
+        // fieldLabel() is the required-document title for a slot doc;
+        // identityLabel() names an identity document; otherwise the file's name.
+        $label = trim((string) ($document->fieldLabel() ?: $document->identityLabel() ?: $document->name));
+        if ($label === '') {
+            $label = 'Documento';
+        }
+
+        // With two titulares the same category exists twice ("Recibos de
+        // vencimento" for each). The notice goes to the 1st holder's inbox, so
+        // without the name he cannot tell WHICH holder's document to reenviar —
+        // prefix it, exactly as the rejection email does.
+        if ($document->account_holder_id) {
+            $proposal->loadProposalDetails();
+            $holders = $proposal->proposalDetails?->accountHolders()
+                ->orderByDesc('first_holder')->orderBy('id')->get(['id', 'name', 'first_holder']);
+            if ($holders && $holders->count() > 1) {
+                $holder = $holders->firstWhere('id', $document->account_holder_id);
+                $name = trim((string) ($holder?->name ?? ''));
+                if ($name !== '') {
+                    $label = $name . ' — ' . $label;
+                }
+            }
+        }
+
+        return $label;
     }
 
     /**
@@ -6319,6 +6480,9 @@ class ProcessManagementController extends Controller
                             authorLabel: $authorLabel,
                             authorPreposition: $authorPreposition,
                             footerContact: $isClient ? $clientFooterContact : null,
+                            // LF-308: só a perna do cliente sai do endereço dos
+                            // financiamentos; internos/parceiro mantêm o default.
+                            forClient: $isClient,
                         ));
                         $emailWentOut = true;
 
@@ -9249,9 +9413,12 @@ class ProcessManagementController extends Controller
         }
 
         return response()->json([
-            'success'      => true,
-            'ai_draft'     => $report->ai_draft,
-            'generated_at' => $report->ai_draft_generated_at?->toIso8601String(),
+            'success'        => true,
+            'ai_draft'       => $report->ai_draft,
+            'generated_at'   => $report->ai_draft_generated_at?->toIso8601String(),
+            // LF-100233 — bancos cuja FINE de origem foi apagada, excluídos
+            // deste rascunho; a GC deve rever o mapa antes de enviar.
+            'excluded_banks' => $result['excluded_banks'] ?? [],
         ]);
     }
 
@@ -9745,6 +9912,16 @@ class ProcessManagementController extends Controller
                         'loan_amount' => $bankData['loan_amount'] ?? ($expenses['valorEmprestimo'] ?? $scenario['loan_amount'] ?? null),
                         'valor_aquisicao' => $expenses['valorAquisicao'] ?? null,
                         'bank_name' => $bankData['name'],
+                        // LF-100233 — qual BankFine preencheu esta coluna
+                        // (aplicada pela GC), se alguma. Nunca validado contra
+                        // bank_fines aqui: uma FINE apagada depois disto tem de
+                        // deixar o id "pendurado" para o FineReportWriter o
+                        // detetar — não é reposto a null neste pedido.
+                        // Só um inteiro positivo: is_numeric aceitava "-5" e "1e30",
+                        // que numa coluna UNSIGNED davam um 500 no autosave.
+                        'source_bank_fine_id' => ctype_digit((string) ($expenses['sourceBankFineId'] ?? '')) && (int) $expenses['sourceBankFineId'] > 0
+                            ? (int) $expenses['sourceBankFineId']
+                            : null,
                         // "Valor do crédito" is stored in the legacy "mensalidade" column.
                         'mensalidade' => $expenses['valorCredito'] ?? $expenses['mensalidade'] ?? null,
                         // "Mensalidade" (valor da prestação) — the monthly instalment.
@@ -10254,14 +10431,19 @@ class ProcessManagementController extends Controller
         // replaces it — and dropping its file (private + any legacy public copy)
         // leaves no orphan and no stale client link — but the SAME bank's other
         // scenarios are a different offer and are left alone.
-        $bankFine = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $bank, $bankName, $scenarioType, $storedPath, $extraction) {
+        // LF-100233 — ids das FINEs que este envio substitui: as colunas do mapa
+        // que lhes apontavam passam para a nova (aqui e no frontend, que devolve
+        // o estado dele no próximo autosave).
+        $replacedIds = [];
+        $bankFine = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $bank, $bankName, $scenarioType, $storedPath, $extraction, &$replacedIds) {
             \App\Models\BankFine::where('proposal_id', $proposal->id)
                 ->forBankAndScenario($bank, $bankName, $scenarioType)
                 // Uma linha expurgada não é «a FINE anterior»: é o registo de uma
                 // que já foi apagada por RGPD, e fica (LF-100200).
                 ->whereNull('purged_at')
                 ->get()
-                ->each(function ($old) {
+                ->each(function ($old) use (&$replacedIds) {
+                    $replacedIds[] = $old->id;
                     foreach ([self::FINE_DISK, 'public'] as $disk) {
                         if ($old->path && Storage::disk($disk)->exists($old->path)) {
                             Storage::disk($disk)->delete($old->path);
@@ -10286,10 +10468,20 @@ class ProcessManagementController extends Controller
                 'uploaded_by'     => Auth::id(),
             ]);
 
+            if ($replacedIds) {
+                \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
+                    ->whereIn('source_bank_fine_id', $replacedIds)
+                    ->update(['source_bank_fine_id' => $bankFine->id]);
+            }
+
             return $bankFine;
         });
 
-        return response()->json(['success' => true, 'bank_fine' => $this->finePayload($proposal, $bankFine)]);
+        return response()->json([
+            'success' => true,
+            'bank_fine' => $this->finePayload($proposal, $bankFine),
+            'replaced_fine_ids' => $replacedIds,
+        ]);
     }
 
     /**

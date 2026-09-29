@@ -4,6 +4,7 @@ namespace App\Services\FeatureUsage;
 
 use App\Http\Middleware\DashboardAccess;
 use App\Models\User;
+use App\Support\RouteRoleGate;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -77,9 +78,10 @@ class ShortcutService
 
     /**
      * Uma chave só fica no quadro se a rota que ela abre aceitar este
-     * utilizador. Só as rotas do grupo /painel/* têm audiência declarada
-     * (DashboardAccess::ROUTE_ROLES); as restantes gerem o seu próprio acesso e
-     * passam.
+     * utilizador: as rotas do grupo /painel/* pela audiência declarada
+     * (DashboardAccess::ROUTE_ROLES), as outras pelo `role:` da própria
+     * declaração, quando o têm (LF-100197: /pagamentos/interno). As restantes
+     * gerem o seu próprio acesso e passam.
      */
     private function canOpen(User $user, ?string $routeName): bool
     {
@@ -88,7 +90,23 @@ class ShortcutService
         }
 
         $roles = DashboardAccess::ROUTE_ROLES[$routeName] ?? null;
+        if ($roles !== null) {
+            return $user->hasAnyRole($roles);
+        }
 
-        return $roles === null || $user->hasAnyRole($roles);
+        try {
+            $lists = RouteRoleGate::roleLists($routeName);
+        } catch (\LogicException) {
+            // Sem `role:` (ou rota desconhecida): a guarda é outra.
+            return true;
+        }
+
+        foreach ($lists as $listed) {
+            if (! $user->hasAnyRole($listed)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

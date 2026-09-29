@@ -280,7 +280,18 @@ export default function ReviewInsuranceProposal({
         setIsDeleting(true);
         router.delete(route('proposal.delete-insurance', { id: proposal.id }), {
             preserveScroll: true,
-            onSuccess: () => {
+            onSuccess: (page) => {
+                // Um id que já não existe responde com redirect para a lista e a
+                // razão no flash. Sem isto, o Inertia trata o redirect como
+                // sucesso e anunciávamos «eliminada» uma proposta que nunca foi
+                // apagada.
+                const failure = page?.props?.flash?.error;
+                if (failure) {
+                    handleToast({ message: failure, type: 'error' });
+                    setIsDeleting(false);
+                    return;
+                }
+
                 handleToast({
                     message: 'Proposta eliminada com sucesso',
                     type: 'success',

@@ -90,6 +90,9 @@ class HandleInertiaRequests extends Middleware
                 'financialEscriturados' => RouteRoleGate::allows($user, 'financial.escriturados'),
                 'generateCommissions' => RouteRoleGate::allows($user, 'commissions.generate'),
                 'rvsSync' => RouteRoleGate::allows($user, 'rvs.sync'),
+                // LF-100197 — Pagamentos Internos / Consultores (o `role:` das rotas).
+                'paymentsInternal' => RouteRoleGate::allows($user, 'payments.internal'),
+                'paymentsConsultant' => RouteRoleGate::allows($user, 'payments.consultant'),
             ],
             // LF-100308 — desenha o cartão «Registos Internos» e o botão «Criar
             // user». A MESMA função que guarda /equipa/criar, para o botão nunca
@@ -136,6 +139,10 @@ class HandleInertiaRequests extends Middleware
                 // mesmo tempo houve uma consequência que quem gravou tem de
                 // ver (ex.: alterar a tabela de IMT remove a confirmação da
                 // L&F). Nem 'success' nem 'error' dizem isso.
+                // LF-100146 usa o mesmo canal: ex. uma devolução registada
+                // enquanto o email ao cliente falhou a validação — sem isto
+                // teria de mentir (success) ou acusar uma falha que não
+                // aconteceu (error).
                 'warning' => $request->session()->get('warning'),
                 // Which banks a partial send reached and which it did not, so
                 // the box can untick the ones that already have the documents
