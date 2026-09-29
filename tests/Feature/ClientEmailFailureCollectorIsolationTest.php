@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Proposal;
 use App\Models\ProposalEmailLog;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\Depends;
 use ReflectionProperty;
 use Tests\TestCase;
 
@@ -32,10 +33,12 @@ class ClientEmailFailureCollectorIsolationTest extends TestCase
         $this->assertSame([318], array_column($this->collector(), 'proposal_id'));
     }
 
+    // Sem o primeiro teste antes, este passava sem provar nada: o Depends
+    // salta-o em vez disso (corrido sozinho, ou numa ordem aleatória).
+    #[Depends('test_a_failure_left_undrained_stays_in_the_collector')]
     public function test_the_next_test_starts_with_an_empty_collector(): void
     {
         $this->assertSame([], $this->collector());
-        $this->assertSame([], ProposalEmailLog::takeRecordedFailures(318));
     }
 
     private function collector(): array

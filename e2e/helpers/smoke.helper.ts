@@ -50,14 +50,15 @@ export async function expectRefused(page: Page, path: string, shape: string | un
     expect(refused.status(), `${path} devia responder com um redireccionamento`).toBe(302);
     const location = new URL(refused.headers()['location'] ?? '', page.url()).pathname;
     expect(location, `${path} devia redireccionar para ${destination}`).toBe(destination);
-    // O erro lê-se na forma JSON da MESMA guarda (403 + a mensagem), e não no
-    // flash: o flash vive na sessão, e os testes do mesmo papel correm em
-    // paralelo com a mesma sessão (storageState) — um pedido de outro teste
-    // consome-o entre o 302 e a página inicial (2 vermelhos em 69 na staging,
-    // mesmo com 5 tentativas seguidas). Uma sessão só deste teste exigia um
-    // login (POST) fora de regression/write/, que a auditoria proíbe. O 403
-    // sozinho não chegava (o abort(403) do controlador também o dá); é o 302
-    // para o destino acima que o distingue do RoleMiddleware.
+    // O flash com o erro não se lê aqui: os testes do mesmo papel partilham a
+    // sessão (storageState) e um pedido paralelo consome-o entre o 302 e a
+    // página inicial (2 vermelhos em 69 na staging, mesmo com 5 tentativas).
+    // Uma sessão só deste teste exigia um login (POST) fora de
+    // regression/write/, que a auditoria proíbe. O flash afirma-se no PHP
+    // (SettingsPagesRoleRefusalTest). Aqui fica a assinatura do
+    // RoleMiddleware: 302 para o destino no HTML E 403 no JSON — as outras
+    // guardas que mandam para a página inicial respondem 302 também ao JSON.
+    // (A mensagem do 403 é a genérica de qualquer 403; o que conta é o par.)
     const asJson = await page.request.get(path, { maxRedirects: 0, headers: { Accept: 'application/json' } });
     expect(asJson.status(), `${path} (JSON) devia ser recusado com 403`).toBe(403);
     const body = (await asJson.json().catch(() => ({}))) as { message?: string };
