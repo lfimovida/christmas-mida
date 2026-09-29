@@ -10,7 +10,8 @@ import { apiUrl } from "@/Utils/apiUrl";
  * coisas sobre o botão fechado do widget:
  *
  *   (a) um contador pequeno, com o número de itens por ver;
- *   (b) uma bolha dispensável, com uma linha por item e o link respetivo.
+ *   (b) uma bolha dispensável, com uma linha por item e o link respetivo,
+ *       que só abre quando se clica no contador (LF-100418).
  *
  * Componente autónomo: não é importado em lado nenhum — quem monta o widget é
  * que decide onde o encaixa. Recebe `enabled` (o mesmo midaEnabled das page
@@ -59,7 +60,12 @@ function writeDismissed(userId, keys) {
 export default function MidaProactive({ enabled = false, userId = null, onOpen = null, className = "" }) {
     const [items, setItems] = useState([]);
     const [dismissed, setDismissed] = useState(() => readDismissed(userId).keys ?? []);
-    const [bubbleOpen, setBubbleOpen] = useState(true);
+    // LF-100418 — a bolha nasce FECHADA. Aberta à partida, no primeiro
+    // carregamento do painel tapava o cartão «Total a Receber» (1440×900): é um
+    // cartão de 288 px no canto onde a página também tem conteúdo. O contador
+    // continua à vista sobre o botão da Mida e é ele que abre (e fecha) a
+    // bolha; aberta a pedido, tapar é escolha de quem clicou.
+    const [bubbleOpen, setBubbleOpen] = useState(false);
 
     // LF-100276 (adenda) — o resumo é da PESSOA, e por isso o `userId` está nas
     // dependências. Sem ele, trocar de CEO para MarketingDirector no mesmo
@@ -72,7 +78,7 @@ export default function MidaProactive({ enabled = false, userId = null, onOpen =
         // ecrã enquanto o resumo da nova não chega.
         setItems([]);
         setDismissed(readDismissed(userId).keys ?? []);
-        setBubbleOpen(true);
+        setBubbleOpen(false);
 
         if (!enabled) return undefined;
 
@@ -124,13 +130,17 @@ export default function MidaProactive({ enabled = false, userId = null, onOpen =
 
     return (
         <div className={className}>
-            {/* (a) contador */}
-            <span
+            {/* (a) contador — é também o botão que mostra/esconde a bolha */}
+            <button
+                type="button"
+                onClick={() => setBubbleOpen((aberta) => !aberta)}
+                aria-expanded={bubbleOpen}
+                aria-label={`${bubbleOpen ? "Esconder" : "Ver"} ${visible.length} ${visible.length === 1 ? "assunto" : "assuntos"} para hoje`}
                 className="absolute -top-1 -right-1 z-10 min-w-[1.25rem] h-5 px-1 flex items-center justify-center rounded-full bg-red-600 text-white text-[11px] font-semibold shadow"
                 title={`${visible.length} ${visible.length === 1 ? "assunto" : "assuntos"} para hoje`}
             >
                 {visible.length}
-            </span>
+            </button>
 
             {/* (b) bolha */}
             {bubbleOpen && (
