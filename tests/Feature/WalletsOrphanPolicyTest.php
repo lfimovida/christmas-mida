@@ -129,6 +129,12 @@ class WalletsOrphanPolicyTest extends TestCase
                 $this->assertFalse($orphan['wallet_unlocked'], "{$role} {$value}");
             }
 
+            // A lista irmã (pagamentos de carteira esperados) segue a mesma regra:
+            // a comissão de 77,7 do id pendurado aparece, como «N/A».
+            $expected = collect($r['by_user']['expected_payments'])
+                ->first(fn ($p) => (float) $p['total_expected'] === 77.7);
+            $this->assertSame('N/A', $expected['name'] ?? null, "{$role} pagamentos esperados");
+
             // Os totais batem: o global é a soma das linhas.
             $this->assertEqualsWithDelta(1234.56 + 987654.32 + 4321.09, $r['global']['wallet_value'], 0.001, $role);
             $this->assertEqualsWithDelta($r['global']['wallet_value'], array_sum(array_column($rows, 'wallet_value')), 0.001, $role);

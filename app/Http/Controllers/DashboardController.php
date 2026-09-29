@@ -3167,7 +3167,7 @@ class DashboardController extends Controller
                 // Anonymize data for Coordinator
                 if ($isCoordinator) {
                     $nameParts = explode(' ', $user->name ?? '');
-                    $firstName = $nameParts[0] ?? 'N/A';
+                    $firstName = $nameParts[0] !== '' ? $nameParts[0] : 'N/A';
                     return [
                         'id' => $rowId($userId),
                         'name' => $firstName,
