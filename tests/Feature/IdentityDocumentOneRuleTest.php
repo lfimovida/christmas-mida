@@ -194,8 +194,9 @@ class IdentityDocumentOneRuleTest extends TestCase
      * Monta o cenário e devolve [utilizador, documento].
      *
      * Ligações: 'none' (processo de um consultor qualquer), 'creator' (criado
-     * pelo próprio), 'gc' (crédito: credit_manager_id = o próprio), 'team'
-     * (criado por um subordinado direto do próprio).
+     * pelo próprio), 'assigned' (de outro, com o próprio como responsável),
+     * 'gc' (crédito: credit_manager_id = o próprio), 'team' (criado por um
+     * subordinado direto do próprio).
      */
     private function scenario(string $role, bool $interno, string $link, string $sector, bool $insurance = true): array
     {
@@ -211,6 +212,12 @@ class IdentityDocumentOneRuleTest extends TestCase
         $proposal = $sector === 'credito'
             ? $this->creditProposal($creator, $link === 'gc' ? $user : null)
             : $this->insuranceProposal($creator);
+
+        // 'assigned': criado por outro, com o próprio como responsável
+        // (proposals.assigned_id) — a terceira perna do scope da LF-148.
+        if ($link === 'assigned') {
+            $proposal->forceFill(['assigned_id' => $user->id])->save();
+        }
 
         return [$user, $this->cc($proposal)];
     }
@@ -274,6 +281,7 @@ class IdentityDocumentOneRuleTest extends TestCase
             // GC — crédito: só atribuída (credit_manager_id) ou criadora.
             'GC atribuída, crédito'                => ['CreditTeamManager', 'gc', 'credito', true, true],
             'GC criadora, crédito'                 => ['CreditTeamManager', 'creator', 'credito', true, true],
+            'GC responsável, crédito'              => ['CreditTeamManager', 'assigned', 'credito', true, true],
             'GC sem seguros atribuída, crédito'    => ['CreditTeamManager', 'gc', 'credito', false, true],
             // MUDOU (porta A): o fallback is_interno dava-lhe qualquer processo.
             'GC sem ligação, crédito'              => ['CreditTeamManager', 'none', 'credito', true, false],
@@ -282,6 +290,8 @@ class IdentityDocumentOneRuleTest extends TestCase
 
             // GC — seguros: só as suas e só com «Acesso a Seguros».
             'GC com seguros, criadora, seguros'    => ['CreditTeamManager', 'creator', 'seguros', true, true],
+            'GC com seguros, responsável, seguros' => ['CreditTeamManager', 'assigned', 'seguros', true, true],
+            'GC sem seguros, responsável, seguros' => ['CreditTeamManager', 'assigned', 'seguros', false, false],
             // MUDOU (porta A): entrava em qualquer proposta de seguros.
             'GC com seguros, sem ligação, seguros' => ['CreditTeamManager', 'none', 'seguros', true, false],
             // NOVO (as duas portas): a caixa desligada fecha até as suas.
@@ -298,6 +308,8 @@ class IdentityDocumentOneRuleTest extends TestCase
             // B, externos — todos os consultores de prod): abrem as suas.
             'Consultor dono, seguros'              => ['Consultant', 'creator', 'seguros', true, true],
             'Consultor alheio, seguros'            => ['Consultant', 'none', 'seguros', true, false],
+            'Consultor responsável, seguros'       => ['Consultant', 'assigned', 'seguros', true, true],
+            'TeamDirector responsável, seguros'    => ['TeamDirector', 'assigned', 'seguros', true, true],
             'TeamDirector equipa, seguros'         => ['TeamDirector', 'team', 'seguros', true, true],
             'TeamDirector dono, seguros'           => ['TeamDirector', 'creator', 'seguros', true, true],
             'TeamDirector fora, seguros'           => ['TeamDirector', 'none', 'seguros', true, false],
@@ -310,6 +322,7 @@ class IdentityDocumentOneRuleTest extends TestCase
 
             // Rede comercial — crédito: nunca. MUDOU (internos): antes abriam.
             'Consultor dono, crédito'              => ['Consultant', 'creator', 'credito', true, false],
+            'Consultor responsável, crédito'       => ['Consultant', 'assigned', 'credito', true, false],
             'TeamDirector equipa, crédito'         => ['TeamDirector', 'team', 'credito', true, false],
             'TeamDirector dono, crédito'           => ['TeamDirector', 'creator', 'credito', true, false],
             'Coordinator equipa, crédito'          => ['Coordinator', 'team', 'credito', true, false],
@@ -498,13 +511,24 @@ class IdentityDocumentOneRuleTest extends TestCase
     {
         $ceo = $this->user('CEO', true);
         $cc = $this->cc($this->insuranceProposal($this->user('Consultant', false)));
+        $slotCc = $this->slotCc($this->creditProposal($this->user('Consultant', false)));
         $library = $this->libraryDoc();
+        // Um documento de processo que NÃO é de identidade, com os dois tipos a
+        // NULL: é a linha que os whereNotNull do manage() impedem de sumir.
+        $payslip = $this->payslip(Proposal::find($slotCc->proposal_id));
 
         $this->actingAs($ceo)->get(route('documents.manage'))
             ->assertOk()
             ->assertInertia(fn ($page) => $page
-                ->where('documents', fn ($docs) => collect($docs)->pluck('id')->contains($library->id)
-                    && !collect($docs)->pluck('id')->contains($cc->id)));
+                ->where('documents', function ($docs) use ($library, $payslip, $cc, $slotCc) {
+                    $ids = collect($docs)->pluck('id');
+                    $this->assertTrue($ids->contains($library->id), 'peça da biblioteca');
+                    $this->assertTrue($ids->contains($payslip->id), 'documento de processo sem tipo');
+                    $this->assertFalse($ids->contains($cc->id), 'CC do cliente');
+                    $this->assertFalse($ids->contains($slotCc->id), 'CC carregado no pedido');
+
+                    return true;
+                }));
     }
 
     // ——— A terceira porta: o ZIP do processo de crédito ———
@@ -534,5 +558,136 @@ class IdentityDocumentOneRuleTest extends TestCase
 
         // E quem a regra deixa entrar leva o CC pelo mesmo caminho.
         $this->actingAs($this->user('CEO', false))->get($url([$cc->id]))->assertOk();
+    }
+    // ——— O CC que o cliente carrega no pedido «Cartão de Cidadão» ———
+
+    /**
+     * O CC enviado pelo cliente (link público de documentos, ou guardado do
+     * WhatsApp) no pedido «Cartão de Cidadão» de um processo de crédito:
+     * document_type 'funding_required', funding_required_document_id desse
+     * pedido. O painel mostra-o na secção do CC e ccRequirementMet() conta-o.
+     */
+    private function slotCc(Proposal $proposal): Document
+    {
+        $slot = \App\Models\FundingRequiredDocument::firstOrCreate(
+            ['financing_type' => 'Crédito Pessoal', 'title' => 'Cartão de Cidadão'],
+            ['order' => 1, 'is_required' => true, 'is_per_holder' => true],
+        );
+        $holder = AccountHolder::where('funding_proposal_id', FundingProposal::where('proposal_id', $proposal->id)->value('id'))->first();
+
+        $path = 'proposals/' . $proposal->id . '/slot_cc_' . uniqid() . '.pdf';
+        Storage::disk('private')->put($path, 'cc-do-cliente');
+
+        $doc = new Document();
+        $doc->forceFill([
+            'name'                         => 'CC frente.pdf',
+            'path'                         => $path,
+            'size'                         => 13,
+            'proposal_id'                  => $proposal->id,
+            'account_holder_id'            => $holder?->id,
+            'document_type'                => 'funding_required',
+            'funding_required_document_id' => $slot->id,
+            'document_side'                => 'front',
+            'is_sensitive'                 => true,
+            'submitted_at'                 => now(),
+            'review_status'                => 'pending',
+        ])->save();
+
+        return $doc->fresh();
+    }
+
+    private function payslip(Proposal $proposal): Document
+    {
+        $path = 'proposals/' . $proposal->id . '/recibo_' . uniqid() . '.pdf';
+        Storage::disk('private')->put($path, '%PDF-1.4 recibo');
+        $doc = new Document();
+        $doc->forceFill(['name' => 'Recibo.pdf', 'path' => $path, 'size' => 15, 'proposal_id' => $proposal->id])->save();
+
+        return $doc->fresh();
+    }
+
+    /**
+     * Revisão A (30/09): o CC carregado no pedido não era «documento de
+     * identidade» para a regra — pela porta B o Diretor de Operações lia-o, um
+     * TeamDirector interno lia o da sua equipa no crédito, a gestão
+     * admin/documentos editava-o, e o ZIP e o apagar do processo caíam no
+     * is_interno. Agora é a mesma regra em todas.
+     */
+    public function test_a_cc_uploaded_into_the_cc_slot_follows_the_same_rule(): void
+    {
+        $proposal = $this->creditProposal($this->user('Consultant', false));
+        $slotCc = $this->slotCc($proposal);
+        $payslip = $this->payslip($proposal);
+
+        // Âncora: a equipa de crédito abre-o pela porta B.
+        $cm = $this->user('CreditManager', false);
+        $response = $this->actingAs($cm)->get(route('documents.view', $slotCc->id));
+        $response->assertOk();
+        $this->assertSame('cc-do-cliente', file_get_contents($response->baseResponse->getFile()->getPathname()));
+
+        $od = $this->user('OperationsDirector', true);
+        $this->actingAs($od)->get(route('documents.view', $slotCc->id))->assertForbidden();
+        $this->actingAs($od)->get(route('documents.edit', $slotCc->id))->assertNotFound();
+        $zip = fn (array $ids) => "/processos/{$proposal->id}/docs/download-selected?ids=" . implode(',', $ids);
+        $this->actingAs($od)->get($zip([$payslip->id]))->assertOk();
+        $this->actingAs($od)->get($zip([$slotCc->id]))->assertNotFound();
+
+        // A rede comercial, mesmo interna e com o processo na equipa, fica fora
+        // do crédito — a ler e a apagar pelo painel.
+        [$td] = $this->scenario('TeamDirector', true, 'none', 'seguros');
+        $proposal->forceFill(['creator_id' => $this->user('Consultant', false, true, $td)->id])->save();
+        $this->actingAs($td)->get(route('documents.view', $payslip->id))->assertOk();
+        $this->actingAs($td)->get(route('documents.view', $slotCc->id))->assertForbidden();
+        $this->actingAs($td)->delete(route('process.delete-document', ['documentId' => $slotCc->id]))->assertForbidden();
+        $this->assertDatabaseHas('documents', ['id' => $slotCc->id]);
+    }
+
+    // ——— Carregar pela porta A ———
+
+    /**
+     * Carregar um CC numa proposta existente (proposals.cc-documents.upload)
+     * segue a mesma regra, também sem is_interno.
+     *
+     * @dataProvider uploadScenarios
+     */
+    public function test_upload_on_the_cc_door_follows_the_same_rule(string $role, string $link, string $sector, bool $insurance, bool $uploads): void
+    {
+        foreach ([false, true] as $interno) {
+            [$user, $doc] = $this->scenario($role, $interno, $link, $sector, $insurance);
+            $proposal = Proposal::find($doc->proposal_id);
+
+            $titular = $sector === 'credito'
+                ? ['titular_type' => 'account_holder', 'titular_id' => AccountHolder::where('funding_proposal_id', FundingProposal::where('proposal_id', $proposal->id)->value('id'))->value('id')]
+                : ['titular_type' => 'policyholder', 'titular_id' => Policyholder::where('insurance_proposal_id', InsuranceProposal::where('proposal_id', $proposal->id)->value('id'))->value('id')];
+
+            $before = Document::where('proposal_id', $proposal->id)->count();
+            $status = $this->actingAs($user)->post(route('proposals.cc-documents.upload', ['proposalId' => $proposal->id]), $titular + [
+                'file'          => \Illuminate\Http\UploadedFile::fake()->create('cc.pdf', 10, 'application/pdf'),
+                'document_type' => 'cc',
+                'side'          => 'back',
+            ])->getStatusCode();
+
+            if ($uploads) {
+                $this->assertSame(200, $status, "interno={$interno}");
+                $this->assertSame($before + 1, Document::where('proposal_id', $proposal->id)->count());
+            } else {
+                $this->assertContains($status, [403, 404], "interno={$interno}");
+                $this->assertSame($before, Document::where('proposal_id', $proposal->id)->count());
+            }
+        }
+    }
+
+    public static function uploadScenarios(): array
+    {
+        return [
+            'AdministrativeCoordinator crédito' => ['AdministrativeCoordinator', 'none', 'credito', true, true],
+            'GC atribuída, crédito'             => ['CreditTeamManager', 'gc', 'credito', true, true],
+            'GC sem ligação, crédito'           => ['CreditTeamManager', 'none', 'credito', true, false],
+            'GC sem seguros, criadora, seguros' => ['CreditTeamManager', 'creator', 'seguros', false, false],
+            'Consultor dono, seguros'           => ['Consultant', 'creator', 'seguros', true, true],
+            'Consultor dono, crédito'           => ['Consultant', 'creator', 'credito', true, false],
+            'TeamDirector equipa, crédito'      => ['TeamDirector', 'team', 'credito', true, false],
+            'OperationsDirector seguros'        => ['OperationsDirector', 'none', 'seguros', true, false],
+        ];
     }
 }

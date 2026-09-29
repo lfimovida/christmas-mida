@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Enums\IdentityDocumentTypeEnum;
 use App\Models\Document;
+use App\Models\FundingRequiredDocument;
 use App\Models\Proposal;
 use App\Models\User;
 
@@ -16,8 +17,10 @@ use App\Models\User;
  * e o carregar/apagar de /propostas/…/cc-documents) e por DocumentsController
  * (/documentos/{id}/ver|descarregar). Até aqui cada porta tinha a sua lista e
  * divergiam nos dois sentidos — a GC era mais larga na primeira, o Diretor de
- * Operações só entrava pela segunda. A regra é esta, e é a mais estrita das
- * duas cargo a cargo:
+ * Operações só entrava pela segunda. A regra é esta: a mais estrita das duas
+ * cargo a cargo, EXCETO onde a decisão 3 tirou o is_interno (ver abaixo) — aí
+ * a AdministrativeCoordinator no crédito e a rede comercial externa nos seus
+ * seguros ficam com mais do que uma das portas lhes dava:
  *
  *  - SuperAdmin, CEO, CreditManager, FinancialDirector,
  *    AdministrativeCoordinator: todas, nos dois setores.
@@ -45,7 +48,8 @@ use App\Models\User;
  * na biblioteca, o is_interno do userCanSeeProposal) não os abrem nem fecham.
  *
  * O cargo é o PRIMEIRO (getRoleNames()->first()), como no resto do
- * CCDocumentController: a plataforma só permite um cargo por utilizador.
+ * CCDocumentController: regra de produto (André, 24/09) — um cargo por
+ * utilizador; o suporte a dois é o LF-313.
  */
 final class IdentityDocumentAccess
 {
@@ -57,15 +61,33 @@ final class IdentityDocumentAccess
     /** Veem os da equipa (getTeamMembers) e os seus. */
     public const TEAM_ROLES = ['TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator'];
 
+    /** O título do pedido «Cartão de Cidadão» (FundingRequiredDocumentsSeeder). */
+    public const CC_SLOT_TITLE = 'Cartão de Cidadão';
+
     /**
-     * Um documento de identidade — o mesmo predicado de tipo que o
-     * CCDocumentController usa para decidir o que serve.
+     * Um documento de identidade: o que o CCDocumentController serve
+     * (document_type 'cc' ou um identity_document_type) E o Cartão de Cidadão
+     * que o cliente carrega no pedido «Cartão de Cidadão» de um processo de
+     * crédito (document_type 'funding_required', funding_required_document_id
+     * desse pedido — há um por tipo de financiamento). O segundo é o mesmo
+     * ficheiro para quem o vê: o painel do processo mostra-o na secção do CC
+     * («enviado pelo cliente») e Proposal::ccRequirementMet() conta-o como CC.
      */
     public static function isIdentityDocument(Document $document): bool
     {
         return $document->document_type === 'cc'
             || ($document->identity_document_type
-                && in_array($document->identity_document_type, IdentityDocumentTypeEnum::values(), true));
+                && in_array($document->identity_document_type, IdentityDocumentTypeEnum::values(), true))
+            || ($document->funding_required_document_id
+                && FundingRequiredDocument::whereKey($document->funding_required_document_id)
+                    ->where('title', self::CC_SLOT_TITLE)
+                    ->exists());
+    }
+
+    /** Os ids dos pedidos «Cartão de Cidadão», como subconsulta. */
+    public static function ccSlotIdsQuery()
+    {
+        return FundingRequiredDocument::query()->where('title', self::CC_SLOT_TITLE)->select('id');
     }
 
     public static function allows(User $user, ?Proposal $proposal): bool

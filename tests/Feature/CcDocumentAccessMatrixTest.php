@@ -40,8 +40,7 @@ use Tests\TestCase;
  * do Cartão de Cidadão — ao utilizador SEM cargo nenhum
  * (getRoleNames()->first() === null não é apanhado por nenhum in_array()/===
  * da função) e ao mesmo cenário num processo de CRÉDITO com utilizadores
- * INTERNOS, onde o segundo guard (checkCreditDocumentsAccess) deixa passar e o
- * default-deny volta a ser a única decisão.
+ * INTERNOS, onde o default-deny é a única decisão.
  *
  * DECISÃO DO ANDRÉ, 05/09/2026 (LF-100191): a pergunta que o LF-100123 deixou
  * em aberto — se o default-deny cortou alguém legítimo — tem resposta.
@@ -52,6 +51,13 @@ use Tests\TestCase;
  * MarketingDirector, AcademyDirector, Trainer, NorthCoordinator,
  * SouthCoordinator, RealEstateAgent, Trainee e o utilizador sem cargo —
  * continuam recusados, e é isso que a metade de baixo desta matriz garante.
+ *
+ * LF-100415 (decisões do André de 29/09/2026) mudou três coisas aqui: a regra
+ * passou para App\Support\IdentityDocumentAccess e é a mesma nas duas portas;
+ * a CreditTeamManager deixou de ser transversal (só os processos atribuídos a
+ * ela, e nos seguros só com «Acesso a Seguros»); e o is_interno deixou de
+ * decidir — o checkCreditDocumentsAccess() já não existe. A matriz por cargo ×
+ * setor × is_interno está em tests/Feature/IdentityDocumentOneRuleTest.
  */
 class CcDocumentAccessMatrixTest extends TestCase
 {
@@ -500,11 +506,11 @@ class CcDocumentAccessMatrixTest extends TestCase
 
     // ——— LF-100123: a mesma matriz num processo de CRÉDITO ———
     //
-    // No crédito o segundo guard (checkCreditDocumentsAccess) recusa quem não é
-    // is_interno — o que faz um teste só de seguros parecer suficiente e não é:
-    // um cargo INTERNO fora das listas passa esse segundo guard e fica outra vez
-    // dependente apenas do default-deny do checkProposalAccess(). Estes casos
-    // correm com is_interno = true de propósito.
+    // Estes casos correm com is_interno = true de propósito: até à LF-100415 o
+    // crédito tinha um segundo guard (checkCreditDocumentsAccess) que recusava
+    // quem não era interno, e um cargo INTERNO fora das listas só era parado
+    // pelo default-deny. O guard saiu (o is_interno já não decide o CC); o
+    // default-deny continua a ser o que estes casos provam.
 
     /** Um CC arquivado num processo de crédito, ligado ao titular da conta. */
     private function makeCreditCcDocument(Proposal $proposal, \App\Models\AccountHolder $holder): Document
@@ -561,8 +567,8 @@ class CcDocumentAccessMatrixTest extends TestCase
     }
 
     /**
-     * Cargos internos que não estão em ramo nenhum do checkProposalAccess() e
-     * que o checkCreditDocumentsAccess() deixaria passar por serem is_interno.
+     * Cargos internos que não estão em ramo nenhum da regra (antes da LF-100415
+     * o checkCreditDocumentsAccess() deixava-os passar por serem is_interno).
      *
      * O FinancialDirector saiu desta lista em 05/09/2026 (decisão do André,
      * LF-100191): passou a estar na allow-list, e o caso dele no crédito está
@@ -608,13 +614,11 @@ class CcDocumentAccessMatrixTest extends TestCase
      * A direção financeira lê o CC de um processo de crédito com que não tem
      * ligação nenhuma — e COM is_interno = false, que é o ponto do teste.
      *
-     * O checkProposalAccess() deixa-a passar pela allow-list, mas quem decide
-     * a seguir é o checkCreditDocumentsAccess(): sem o ramo explícito do
-     * FinancialDirector ela cairia no `if (!$user->is_interno) abort(403)`, e
-     * is_interno entrou na base com ->default(false) e nunca foi preenchido
-     * para trás. Ou seja: o acesso que o André confirmou dependeria de uma
-     * caixa que ninguém manteve. Mesma razão pela qual o
-     * DocumentsController::userCanSeeProposal() a põe à frente daquele portão.
+     * Até à LF-100415 isto dependia de um ramo explícito à frente do portão
+     * is_interno do crédito (a coluna entrou com ->default(false) e nunca foi
+     * preenchida para trás). Desde a decisão 3 do André (29/09/2026) o
+     * is_interno não decide o CC de ninguém; o teste fica como guarda de que
+     * não volta a decidir o da direção financeira.
      */
     public function test_the_financial_director_reads_a_credit_cc_document(): void
     {
@@ -678,11 +682,9 @@ class CcDocumentAccessMatrixTest extends TestCase
     }
 
     /**
-     * E a linha que a decisão do André NÃO atravessa: uma GC marcada como
-     * EXTERNA, fora da sua atribuição, continua a levar 403 no crédito. Ao
-     * contrário do FinancialDirector, a CreditTeamManager não foi posta à
-     * frente do portão is_interno — ninguém pediu para dar o CC de qualquer
-     * processo de crédito a uma GC externa.
+     * Uma GC fora da sua atribuição leva 403 no crédito — marcada como
+     * externa ou interna (ver o teste anterior): desde a LF-100415 a GC só
+     * abre os processos atribuídos a ela, e o is_interno não conta.
      */
     public function test_an_external_ctm_outside_her_assignment_is_still_refused_in_credit(): void
     {
@@ -710,10 +712,9 @@ class CcDocumentAccessMatrixTest extends TestCase
     // ═══════════════════════════════════════════════════════════════════
 
     /**
-     * Nos SEGUROS o checkCreditDocumentsAccess() é no-op, por isso a lista de
-     * topo decide sozinha e o is_interno não entra na conta. Aqui a
-     * distribuição de produção não muda nada — e é preciso dizê-lo com um
-     * teste, porque é o que torna o caso do CRÉDITO (a seguir) diferente.
+     * Os cargos autorizados leem o CC de seguros com a distribuição de
+     * produção (is_interno = false). Desde a LF-100415 o is_interno não entra
+     * na conta em setor nenhum.
      *
      * @dataProvider allowedRoles
      */
@@ -727,13 +728,11 @@ class CcDocumentAccessMatrixTest extends TestCase
     }
 
     /**
-     * No CRÉDITO o segundo guard corre, e aí o is_interno decide. Os cargos
-     * transversais — os que a lista de topo do checkProposalAccess() deixa
-     * passar em qualquer setor e que não têm scope de atribuição — têm de
-     * chegar ao CC de um processo de crédito TAMBÉM com a caixa por ticar,
-     * senão o acesso depende de uma coluna que ninguém manteve. É exatamente
-     * o argumento com que o #288 pôs lá o FinancialDirector; o SuperAdmin
-     * ficou de fora e caía no abort(403).
+     * Os cargos transversais — sem scope de atribuição — chegam ao CC de um
+     * processo de crédito com a caixa is_interno por ticar. No #288 o
+     * SuperAdmin ficou de fora e caía no abort(403) do antigo guard do
+     * crédito; desde a LF-100415 esse guard não existe e o is_interno não
+     * decide o CC de ninguém.
      *
      * @dataProvider crossSectorRoles
      */
@@ -754,18 +753,14 @@ class CcDocumentAccessMatrixTest extends TestCase
     }
 
     /**
-     * Os cargos da allow-list de topo que não têm scope próprio em lado nenhum:
-     * são transversais aos dois setores por decisão escrita (CEO/CreditManager
-     * de sempre, FinancialDirector desde 05/09/2026), e o SuperAdmin porque vê
-     * tudo em toda a aplicação.
+     * Os cargos que não têm scope próprio em lado nenhum: transversais aos
+     * dois setores por decisão escrita (CEO/CreditManager de sempre,
+     * FinancialDirector desde 05/09/2026, AdministrativeCoordinator desde a
+     * LF-100415, 29/09/2026), e o SuperAdmin porque vê tudo em toda a
+     * aplicação.
      *
-     * A CreditTeamManager NÃO está aqui de propósito: no crédito ela tem scope
-     * de atribuição e, fora dele, o #288 mantém-na dependente do is_interno —
-     * ver test_an_external_ctm_outside_her_assignment_is_still_refused_in_credit().
-     *
-     * O AdministrativeCoordinator também não: está na lista de topo mas no
-     * crédito continua a depender do is_interno — decisão pendente da L&F,
-     * pinada em test_an_external_administrative_coordinator_is_refused_in_credit().
+     * A CreditTeamManager NÃO está aqui de propósito: tem scope de atribuição
+     * nos dois setores — ver test_an_external_ctm_outside_her_assignment_is_still_refused_in_credit().
      */
     public static function crossSectorRoles(): array
     {
@@ -879,14 +874,13 @@ class CcDocumentAccessMatrixTest extends TestCase
      * O OperationsDirector é um dos que «continuam recusados» na rota de CC, e
      * até à LF-100415 lia o MESMO Cartão de Cidadão pela rota genérica (o
      * atalho $isAdmin do canAccessDocument()). Agora as duas portas recusam.
-     * Âncora: o dono do processo interno lê pela rota genérica.
+     * Âncora: o consultor dono da proposta lê pela rota genérica.
      */
     public function test_a_role_denied_on_the_cc_route_is_denied_on_the_generic_route_too(): void
     {
         $document = $this->makeCcDocument();
-        $this->owner->forceFill(['is_interno' => true])->save();
 
-        $this->actingAs($this->owner->fresh())
+        $this->actingAs($this->owner)
             ->get(route('documents.view', $document->id))
             ->assertSuccessful();
 

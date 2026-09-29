@@ -401,15 +401,18 @@ class DocumentsController extends Controller
         // LF-100415: os documentos de identidade dos clientes não são peças da
         // biblioteca e não se gerem aqui — ver findManageableDocument().
         // O mesmo predicado de isClientIdentityDocument(), em SQL. Os
-        // whereNotNull não são decoração: sem eles uma coluna NULL faz o
-        // predicado dar NULL, o NOT de NULL é NULL e a linha — uma peça normal
-        // da biblioteca, sem document_type — desaparecia da lista.
+        // whereNotNull não são decoração: sem eles uma coluna NULL faz o seu
+        // ramo dar NULL em vez de FALSE, o NOT de (NULL e verdadeiro) é NULL e
+        // a linha desaparece — p. ex. um recibo de vencimento de um processo
+        // (proposal_id preenchido, document_type e identity_document_type NULL).
         $query = Document::with(['creator', 'assignedUsers'])
             ->whereNot(fn ($q) => $q
                 ->where(fn ($t) => $t
                     ->where(fn ($c) => $c->whereNotNull('document_type')->where('document_type', 'cc'))
                     ->orWhere(fn ($c) => $c->whereNotNull('identity_document_type')
-                        ->whereIn('identity_document_type', \App\Enums\IdentityDocumentTypeEnum::values())))
+                        ->whereIn('identity_document_type', \App\Enums\IdentityDocumentTypeEnum::values()))
+                    ->orWhere(fn ($c) => $c->whereNotNull('funding_required_document_id')
+                        ->whereIn('funding_required_document_id', IdentityDocumentAccess::ccSlotIdsQuery())))
                 ->where(fn ($l) => $l->whereNotNull('proposal_id')
                     ->orWhereNotNull('account_holder_id')
                     ->orWhereNotNull('policyholder_id')
