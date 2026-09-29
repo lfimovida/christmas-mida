@@ -451,22 +451,24 @@ class MailboxPoller
     }
 
     /**
-     * O aviso de que a caixa deixou de ligar, uma vez por falha. Passa por
-     * Definições de Email (mailbox_connection_failed) como qualquer email.
+     * O aviso de que a caixa deixou de ligar, uma vez por falha. O EMAIL passa
+     * por Definições de Email (mailbox_connection_failed) como qualquer email;
+     * a notificação na plataforma (sininho) sai sempre — nunca uma falha
+     * silenciosa. A caixa inteligente mostra também a faixa «Volte a ligar».
      */
     private function alertOwner(UserMailbox $mailbox): void
     {
         $mailbox->forceFill(['alerted_at' => now()])->save();
 
         try {
-            if (! EmailNotificationService::isEnabled('mailbox_connection_failed')) {
-                return;
-            }
-            $mailbox->user?->notify(new MailboxConnectionFailedNotification([
+            $notification = new MailboxConnectionFailedNotification([
                 'mailbox_email' => $mailbox->email,
                 'failed_at'     => now()->format('d-m-Y H:i'),
                 'url'           => route('process-email.inbox', [], false),
-            ]));
+                'reason'        => $mailbox->last_error_code,
+            ]);
+            $notification->withMail = EmailNotificationService::isEnabled('mailbox_connection_failed');
+            $mailbox->user?->notify($notification);
         } catch (\Throwable $e) {
             Log::warning('Aviso de caixa de email sem ligação não enviado', ['mailbox_id' => $mailbox->id, 'exception' => get_class($e)]);
         }

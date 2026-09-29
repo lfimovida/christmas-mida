@@ -129,8 +129,9 @@ services:
       # `scheduler` (onde o cron corre de facto) — uma variável que a Coolify
       # guarda mas que o compose não passa nunca chega ao contentor.
       DOCS_CANCEL_NOT_BEFORE: ${DOCS_CANCEL_NOT_BEFORE}
-      # LF-100372 — email dos processos. Todas opcionais (os defaults servem a
-      # produção: mail.lfimovida.pt 993/465, TLS verificado, resumos por IA
+      # LF-100372 — email dos processos. DESLIGADO por omissão: liga-se com
+      # PROCESS_EMAIL_ENABLED=true. As outras são opcionais (os defaults servem
+      # a produção: mail.lfimovida.pt 993/465, TLS verificado, resumos por IA
       # DESLIGADOS). Declaradas no `app` (ligar a caixa, responder) e no
       # `scheduler` (quem lê as caixas).
       PROCESS_EMAIL_ENABLED: ${PROCESS_EMAIL_ENABLED}
@@ -218,8 +219,9 @@ services:
       # `docs:check-expired` às 07:05, por isso o corte de vigência tem
       # obrigatoriamente de existir aqui.
       DOCS_CANCEL_NOT_BEFORE: ${DOCS_CANCEL_NOT_BEFORE}
-      # LF-100372 — email dos processos. Todas opcionais (os defaults servem a
-      # produção: mail.lfimovida.pt 993/465, TLS verificado, resumos por IA
+      # LF-100372 — email dos processos. DESLIGADO por omissão: liga-se com
+      # PROCESS_EMAIL_ENABLED=true. As outras são opcionais (os defaults servem
+      # a produção: mail.lfimovida.pt 993/465, TLS verificado, resumos por IA
       # DESLIGADOS). Declaradas no `app` (ligar a caixa, responder) e no
       # `scheduler` (quem lê as caixas).
       PROCESS_EMAIL_ENABLED: ${PROCESS_EMAIL_ENABLED}

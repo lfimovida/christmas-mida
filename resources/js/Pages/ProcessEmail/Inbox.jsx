@@ -3,6 +3,7 @@ import { Head, Link, router, useForm } from "@inertiajs/react";
 import axios from "axios";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { handleToast, toastFlash } from "@/Components/toast";
+import ReconnectBanner from "@/Components/ProcessEmail/ReconnectBanner";
 
 // LF-100372 + LF-100393 — a caixa inteligente da gestora: ligar a SUA caixa
 // @lfimovida.pt e ver, por dia e por processo, os emails dos processos dela,
@@ -10,7 +11,7 @@ import { handleToast, toastFlash } from "@/Components/toast";
 // chegam aqui; o resto da caixa nunca sai do servidor de email.
 
 function MailboxPanel({ mailbox }) {
-    const [editing, setEditing] = useState(!mailbox.connected);
+    const [editing, setEditing] = useState(!mailbox.connected || !!mailbox.needs_reconnect);
     const [syncing, setSyncing] = useState(false);
     const form = useForm({ password: "" });
 
@@ -203,6 +204,7 @@ export default function Inbox({ auth, mailbox, days, onlyUnread, aiEnabled, aiNo
                             Os emails dos teus processos dos últimos {inboxDays} dias, por dia e por processo. Para responder, abre o processo.
                         </p>
 
+                        <ReconnectBanner mailbox={mailbox} />
                         <MailboxPanel mailbox={mailbox} />
 
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">

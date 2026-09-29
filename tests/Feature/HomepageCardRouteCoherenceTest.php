@@ -110,6 +110,9 @@ class HomepageCardRouteCoherenceTest extends TestCase
         parent::setUp();
 
         $this->seed(RolesSeeder::class);
+        // LF-100372 — o email dos processos vem desligado por omissão; aqui
+        // liga-se, para o envelope ser percorrido como os outros cartões.
+        config(['process_email.enabled' => true]);
         BusinessSector::firstOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'insurances']);
         BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'fundings']);
     }

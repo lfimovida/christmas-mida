@@ -572,7 +572,8 @@ class ProcessEmailPollerTest extends TestCase
         // Uma palavra-passe que já não se decifra pára logo (só ela a resolve).
         $this->assertSame(UserMailbox::STATUS_AUTH_FAILED, $mailbox->fresh()->status);
         $this->assertSame(MailboxException::CREDENTIAL, $mailbox->fresh()->last_error_code);
-        Notification::assertNothingSent();
+        // Com o email desligado em Definições de Email, sai só o sininho.
+        Notification::assertSentTo($gc, MailboxConnectionFailedNotification::class, fn ($n) => $n->via($gc) === ['database']);
     }
 
     public function test_connection_failures_back_off_without_alerting(): void

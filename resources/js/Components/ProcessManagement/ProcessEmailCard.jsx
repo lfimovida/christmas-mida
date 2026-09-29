@@ -386,6 +386,13 @@ export default function ProcessEmailCard({ proposalId }) {
                         <p className="text-sm text-red-700">{loadError}</p>
                     ) : (
                         <>
+                            {data.mailbox.needs_reconnect && (
+                                <div role="alert" className="mb-3 rounded-lg border-2 border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
+                                    <p className="font-extrabold">Volte a ligar a sua caixa de email</p>
+                                    {data.mailbox.reconnect_reason && <p>{data.mailbox.reconnect_reason}</p>}
+                                    <a href={route("process-email.inbox")} className="font-bold underline">Ligar de novo</a>
+                                </div>
+                            )}
                             <p className="text-xs text-gray-500 mb-3">
                                 {data.mailbox.connected ? (
                                     <>

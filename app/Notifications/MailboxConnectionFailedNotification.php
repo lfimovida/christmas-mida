@@ -12,6 +12,20 @@ namespace App\Notifications;
  */
 class MailboxConnectionFailedNotification extends BaseNotification
 {
+    /**
+     * O email passa pelo interruptor de Definições de Email; o sininho NÃO:
+     * uma caixa que deixou de ler não pode falhar em silêncio (decisão do
+     * André, 29/09). Com o tipo desligado, sai só a notificação na plataforma.
+     */
+    public bool $withMail = true;
+
+    public function via($notifiable): array
+    {
+        $channels = parent::via($notifiable);
+
+        return $this->withMail ? $channels : array_values(array_diff($channels, ['mail']));
+    }
+
     protected function getSubject(): string
     {
         return 'A tua caixa de email deixou de estar ligada à plataforma';

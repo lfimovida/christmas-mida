@@ -23,9 +23,11 @@ use App\Support\EnvDefault;
 */
 
 return [
-    // Interruptor geral. Desligado, ninguém liga caixas, o poller não corre e
-    // o separador não aparece.
-    'enabled' => (bool) EnvDefault::get('PROCESS_EMAIL_ENABLED', true),
+    // Interruptor geral, DESLIGADO por omissão: liga-se explicitamente no dia
+    // (PROCESS_EMAIL_ENABLED=true). Variável ausente ou vazia (a Coolify passa
+    // "" quando não está definida) = desligado. Desligado, ninguém liga caixas,
+    // o poller não corre e o envelope e o separador não aparecem.
+    'enabled' => (bool) EnvDefault::get('PROCESS_EMAIL_ENABLED', false),
 
     'imap' => [
         'host' => EnvDefault::get('PROCESS_EMAIL_IMAP_HOST', 'mail.lfimovida.pt'),

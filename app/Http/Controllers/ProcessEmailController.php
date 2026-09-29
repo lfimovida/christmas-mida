@@ -581,6 +581,15 @@ class ProcessEmailController extends Controller
             'connected'       => (bool) $mailbox,
             'email'           => $mailbox?->email ?? mb_strtolower((string) $user->email),
             'status'          => $mailbox?->status,
+            // A leitura parou (palavra-passe recusada, ou guardada com uma
+            // APP_KEY que já não é a atual): a página mostra a faixa «Volte a
+            // ligar a sua caixa de email».
+            'needs_reconnect' => $mailbox?->status === UserMailbox::STATUS_AUTH_FAILED,
+            'reconnect_reason' => $mailbox?->status === UserMailbox::STATUS_AUTH_FAILED
+                ? ($mailbox->last_error_code === MailboxException::CREDENTIAL
+                    ? 'A palavra-passe guardada deixou de poder ser lida pela plataforma (mudança de chave de cifra).'
+                    : 'O servidor de email recusou a palavra-passe guardada (foi mudada ou expirou).')
+                : null,
             'last_success_at' => $mailbox?->last_success_at?->format('d-m-Y H:i'),
             'last_error'      => $mailbox && $mailbox->last_error_code ? self::errorLabel($mailbox->last_error_code) : null,
             'imap_host'       => config('process_email.imap.host'),
