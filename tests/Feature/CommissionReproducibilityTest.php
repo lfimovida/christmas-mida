@@ -100,7 +100,8 @@ class CommissionReproducibilityTest extends TestCase
         // Test policy: three monthly receipts collected across Jan–Mar 2025.
         $policy = $this->makePolicy($agent->id, '2025-01-01', 'POL-1');
         $this->addPaidReceipt($policy, '2025-01-10', '2025-01-01', '2025-01-31', 'R1');
-        $this->addPaidReceipt($policy, '2025-02-10', '2025-02-01', '2025-02-28', 'R2');
+        // R2 is collected ON the last day of February: the cut-off is inclusive.
+        $this->addPaidReceipt($policy, '2025-02-28', '2025-02-01', '2025-02-28', 'R2');
         $this->addPaidReceipt($policy, '2025-03-10', '2025-03-01', '2025-03-31', 'R3');
 
         // At the close of January only the first receipt existed → 1 month paid.
@@ -108,6 +109,18 @@ class CommissionReproducibilityTest extends TestCase
             1,
             BaseCommissionCalculator::monthsPaidFromReceipts($policy->fresh(), Carbon::parse('2025-01-31')),
             'A January close must count only receipts collected up to 31 Jan.'
+        );
+
+        // A receipt collected on the close date itself counts (<=, not <), both
+        // with a date-only anchor and with the endOfMonth() the calculators pass.
+        $this->assertSame(
+            2,
+            BaseCommissionCalculator::monthsPaidFromReceipts($policy->fresh(), Carbon::parse('2025-02-28')),
+            'A receipt collected on the last day of the month belongs to that close.'
+        );
+        $this->assertSame(
+            2,
+            BaseCommissionCalculator::monthsPaidFromReceipts($policy->fresh(), Carbon::parse('2025-02-01')->endOfMonth()),
         );
 
         // At the close of March all three exist → 3. Same fixtures, different
