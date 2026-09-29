@@ -322,6 +322,9 @@ class MidaDocumentReviewTest extends TestCase
         $this->review($p, $gc);
         $lookup = app(MidaToolRegistry::class)->execute('get_process', ['id' => $p->id], $gc);
         $this->assertTrue($lookup['ok'], 'A gestora tem de conseguir resolver o processo antes da revisão.');
+        $registry = app(MidaToolRegistry::class);
+        $list = json_decode($registry->execute('list_processes', [], $gc)['content'], true);
+        $this->assertSame([$p->id], array_column($list['processes'], 'id'));
         $p->update(['credit_manager_id' => null, 'creator_id' => $gc->id]);
         $this->review($p, $gc);
         $p->update(['creator_id' => $this->manager->id, 'assigned_id' => $gc->id]);
@@ -329,6 +332,34 @@ class MidaDocumentReviewTest extends TestCase
         $p->update(['assigned_id' => null]);
         $this->manager->update(['supervisor_id' => $gc->id]);
         $this->assertFalse($this->toolResult($p->id, $gc)[0]);
+        $this->assertFalse($registry->execute('get_process', ['id' => $p->id], $gc)['ok']);
+        $list = json_decode($registry->execute('list_processes', [], $gc)['content'], true);
+        $this->assertSame([], $list['processes']);
+    }
+
+    public function test_document_review_does_not_expand_existing_lookup_pipeline_or_note_scope(): void
+    {
+        // A secondary regional role must not widen the existing TeamDirector tools.
+        $director = $this->user('TeamDirector', ['is_interno' => true]);
+        $director->assignRole('NorthCoordinator');
+        $child = $this->user('TeamDirector', ['supervisor_id' => $director->id]);
+        $this->manager->update(['supervisor_id' => $child->id]);
+        $outsideOldScope = $this->process();
+        $insideOldScope = $this->process();
+        $insideOldScope->update(['creator_id' => $child->id]);
+        $registry = app(MidaToolRegistry::class);
+
+        // Documentary review follows the platform; unrelated tools retain their old scope.
+        $this->review($outsideOldScope, $director);
+        $list = json_decode($registry->execute('list_processes', [], $director)['content'], true);
+        $this->assertSame([$insideOldScope->id], array_column($list['processes'], 'id'));
+        $this->assertFalse($registry->execute('get_process', ['id' => $outsideOldScope->id], $director)['ok']);
+        $pipeline = json_decode($registry->execute('get_process_pipeline_counts', [], $director)['content'], true);
+        $this->assertSame(1, $pipeline['total']);
+        $this->assertFalse($registry->execute('add_process_note', [
+            'process_id' => $outsideOldScope->id, 'note' => 'Não deve gravar', 'dry_run' => false,
+        ], $director)['ok']);
+        $this->assertSame(0, DB::table('process_notes')->where('proposal_id', $outsideOldScope->id)->count());
     }
 
     public function test_internal_structure_and_self_only_roles_match_platform_scope(): void

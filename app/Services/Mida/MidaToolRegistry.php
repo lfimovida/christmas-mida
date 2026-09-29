@@ -139,10 +139,13 @@ class MidaToolRegistry
 
     /** Roles allowed to view credit processes (mirrors ProcessManagementController::checkAccess). */
     private const PROCESS_VIEW_ROLES = [
-        'CreditManager', 'CreditTeamManager', 'CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector',
+        'CreditManager', 'CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector',
         'Coordinator', 'NationalCoordinator', 'AdministrativeCoordinator',
         'OperationsDirector', 'FinancialDirector',
     ];
+
+    /** LF-100316: the case manager needs lookup for documentary review, not pipeline or notes. */
+    private const PROCESS_LOOKUP_ROLES = [...self::PROCESS_VIEW_ROLES, 'CreditTeamManager'];
 
     /** Roles that can move a process stage / priority / assignment. */
     private const PROCESS_EDIT_ROLES = [
@@ -556,7 +559,7 @@ class MidaToolRegistry
 
     private function listProcesses(array $args, User $user): array
     {
-        $query = $this->visibleProposalsQuery($user);
+        $query = $this->processLookupQuery($user);
 
         if (! empty($args['stage'])) {
             $query->where('stage', $args['stage']);
@@ -595,7 +598,7 @@ class MidaToolRegistry
     private function getProcess(array $args, User $user): array
     {
         $id = (int) ($args['id'] ?? 0);
-        $proposal = $this->visibleProposalsQuery($user)->find($id);
+        $proposal = $this->processLookupQuery($user)->find($id);
         if (! $proposal) {
             return $this->fail("Processo {$id} não encontrado ou sem acesso.");
         }
@@ -2540,13 +2543,37 @@ class MidaToolRegistry
 
     // --------------------------------------------------------------- HELPERS --
 
-    /**
-     * Funding-process visibility, mirroring
-     * ProcessManagementController::getFilteredProposalsQuery().
-     */
+    /** Only the added case-manager lookup uses the platform's assignment scope. */
+    private function processLookupQuery(User $user)
+    {
+        return $user->getRoleNames()->first() === 'CreditTeamManager'
+            ? ProcessManagementAccess::proposalsQuery($user)
+            : $this->visibleProposalsQuery($user);
+    }
+
+    /** Existing MIDA scope, preserved for tools outside documentary review. */
     private function visibleProposalsQuery(User $user)
     {
-        return ProcessManagementAccess::proposalsQuery($user);
+        $role = $user->getRoleNames()->first();
+        $base = Proposal::where('business_sector_id', 2);
+
+        if (in_array($role, ['CreditManager', 'CEO', 'OperationsDirector', 'FinancialDirector'], true)) {
+            return $base;
+        }
+
+        if (in_array($role, ['Consultant', 'AdministrativeCoordinator'], true)) {
+            return $base->where(fn ($q) => $q
+                ->where('creator_id', $user->id)
+                ->orWhere('assigned_id', $user->id));
+        }
+
+        // Team roles: own + team's processes.
+        $teamIds = $user->getTeamMembers()->pluck('id')->toArray();
+        $teamIds[] = $user->id;
+
+        return $base->where(fn ($q) => $q
+            ->whereIn('creator_id', $teamIds)
+            ->orWhereIn('assigned_id', $teamIds));
     }
 
     /**
@@ -2976,7 +3003,7 @@ class MidaToolRegistry
                 ],
             ],
             'list_processes' => [
-                'roles' => self::PROCESS_VIEW_ROLES,
+                'roles' => self::PROCESS_LOOKUP_ROLES,
                 'def' => [
                     'name' => 'list_processes',
                     'description' => 'Lista processos de crédito (gestão de crédito) visíveis para o utilizador, com filtros opcionais. Devolve apenas os processos a que o utilizador tem acesso.',
@@ -2992,7 +3019,7 @@ class MidaToolRegistry
                 ],
             ],
             'get_process' => [
-                'roles' => self::PROCESS_VIEW_ROLES,
+                'roles' => self::PROCESS_LOOKUP_ROLES,
                 'def' => [
                     'name' => 'get_process',
                     'description' => 'Obtém o detalhe de um processo de crédito (etapa, prioridade, responsável, notas recentes) pelo seu ID.',
