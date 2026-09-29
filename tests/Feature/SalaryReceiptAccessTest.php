@@ -6,6 +6,8 @@ use App\Models\Document;
 use App\Models\SalaryPayment;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -102,6 +104,35 @@ class SalaryReceiptAccessTest extends TestCase
 
         // Um colega recebe 404 — nem confirma que o pagamento existe.
         $this->actingAs($theirs)
+            ->get("/api/my-salaries/{$minePayment->id}/receipt/download")
+            ->assertNotFound();
+    }
+
+    /**
+     * O pagamento aponta para um Document que já não existe (numa tabela MyISAM,
+     * como no dump de produção, a FK «set null» não actua). hasReceipt() continua
+     * a dizer que sim; sem a guarda, getFileStream(null) lança um TypeError que o
+     * catch (\Exception) não apanha e a resposta é um 500 genérico.
+     */
+    public function test_a_receipt_whose_document_row_is_gone_answers_404(): void
+    {
+        $financial = $this->makeUser('FinancialDirector');
+        $mine = $this->makeUser('Consultant');
+        $minePayment = $this->makePaymentWithReceipt($mine, $financial, 1500.00);
+
+        // Âncora positiva: com o documento presente, o dono descarrega-o.
+        $this->actingAs($mine)
+            ->get("/api/my-salaries/{$minePayment->id}/receipt/download")
+            ->assertOk()
+            ->assertSee("recibo-{$mine->id}", false);
+
+        Schema::disableForeignKeyConstraints();
+        DB::table('documents')->where('id', $minePayment->document_id)->delete();
+        Schema::enableForeignKeyConstraints();
+
+        $this->assertTrue($minePayment->fresh()->hasReceipt(), 'O document_id tem de continuar preenchido para o teste ter sentido.');
+
+        $this->actingAs($mine)
             ->get("/api/my-salaries/{$minePayment->id}/receipt/download")
             ->assertNotFound();
     }
