@@ -847,6 +847,14 @@ class CcDocumentAccessMatrixTest extends TestCase
         $this->viewCc($this->user('MarketingDirector'), $orphan->fresh())->assertNotFound();
         $this->downloadCc($this->user('MarketingDirector'), $orphan->fresh())->assertNotFound();
         $this->deleteDoc($this->user('MarketingDirector'), $orphan->fresh())->assertNotFound();
+
+        // Um cargo da allow-list também não pode passar: sem proposta não há
+        // nada a autorizar, e sem a guarda o apagar saía 500 com a mensagem.
+        $ceo = $this->user('CEO');
+        $this->viewCc($ceo, $orphan->fresh())->assertNotFound();
+        $this->downloadCc($ceo, $orphan->fresh())->assertNotFound();
+        $this->deleteDoc($ceo, $orphan->fresh())->assertNotFound();
+        $this->assertDatabaseHas('documents', ['id' => $orphan->id]);
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -901,8 +909,9 @@ class CcDocumentAccessMatrixTest extends TestCase
 
     /**
      * LF-100200 (varredura do #309, 28/09): o mesmo carregamento num processo
-     * retirado — já expurgado — é recusado e não deixa nada no disco. O teste
-     * de cima é o controlo: a mesma CTM, o mesmo pedido, processo vivo.
+     * retirado — já expurgado — é recusado e não deixa nada no disco. O
+     * controlo é test_the_ctm_still_uploads_on_her_own_credit_process: a mesma
+     * CTM, o mesmo pedido, processo vivo.
      */
     public function test_no_cc_is_stored_on_a_process_withdrawn_from_rgpd(): void
     {
