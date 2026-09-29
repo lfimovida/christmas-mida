@@ -14,6 +14,8 @@ use App\Models\CommissionPolicy;
 use App\Models\CommissionStatus;
 use App\Models\ImportConflict;
 use App\Services\Commissions\CommissionGenerator;
+use App\Support\CommissionMonthLock;
+use App\Exceptions\CommissionMonthPaidException;
 use App\Services\WalletUnlock\WalletUnlockVerifier;
 use App\Services\MockModeService;
 use Illuminate\Http\Request;
@@ -50,6 +52,7 @@ class CommissionController extends Controller
         $this->assertCanGenerateCommissions();
         return Inertia::render('Commissions/Generate', [
             'publishedMonths' => GeneralSetting::getPublishedCommissionMonths(),
+            'paidMonths' => CommissionMonthLock::lockedMonths(),
         ]);
     }
 
@@ -91,6 +94,15 @@ class CommissionController extends Controller
 
         $month = $request->input('month');
         $year  = $request->input('year');
+
+        // LF-100421 — um mês pago nunca é regenerado, publicado ou não. Vem
+        // antes da guarda de «publicado» (que tem saída: Despublicar) e antes
+        // das importações, que também escrevem no mês.
+        try {
+            CommissionMonthLock::assertUnlocked((int) $year, (int) $month, ['entry' => 'web:commissions.generate-post', 'user_id' => Auth::id()]);
+        } catch (CommissionMonthPaidException $e) {
+            return response()->json(['success' => false, 'error' => $e->getMessage(), 'message' => $e->getMessage()], 422);
+        }
 
         // Refuse to overwrite a published month. The unpublish toggle is the
         // explicit escape hatch ("Comissões geradas" → Despublicar). Mirrors
@@ -336,6 +348,10 @@ class CommissionController extends Controller
                 $this->commission_generator->generateCommission($user, $month, $year);
                 $generatedCount++;
                 Log::info("Successfully generated commission for user: {$user->name}");
+            } catch (CommissionMonthPaidException $e) {
+                // Um recibo chegou a meio da geração: o mês fechou, pára aqui.
+                $errors[] = $e->getMessage();
+                break;
             } catch (\Exception $e) {
                 $errorMsg = "Erro ao gerar comissões para {$user->name}: " . $e->getMessage();
                 $errors[] = $errorMsg;
@@ -484,6 +500,14 @@ class CommissionController extends Controller
             'year' => 'required|integer',
             'user_id' => 'required|integer|exists:users,id',
         ]);
+
+        // LF-100421 — um mês pago nunca é regenerado. Mês inteiro, não só este
+        // utilizador: é a mesma regra da geração em massa.
+        try {
+            CommissionMonthLock::assertUnlocked((int) $request->input('year'), (int) $request->input('month'), ['entry' => 'api:generate-commission', 'user_id' => Auth::id(), 'target_user' => $request->input('user_id')]);
+        } catch (CommissionMonthPaidException $e) {
+            return response()->json(['success' => false, 'error' => $e->getMessage(), 'message' => $e->getMessage()], 422);
+        }
 
         // Refuse to overwrite a published month. Matches the bulk endpoint.
         if (GeneralSetting::isCommissionMonthPublished((int) $request->input('year'), (int) $request->input('month'))) {
