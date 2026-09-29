@@ -131,7 +131,7 @@ const assertCovered = (tab, html, floor) => {
 
 const personal = {
     api: { current: '1234.56', max: 20000, wallet_unlocked: false },
-    funding: { current: 50000, max: 375000, from: '2025-09-30' },
+    funding: { current: 50000, max: 375000, from: '2024-03-05' },
     viewer_id: 7,
     policies: { aprovadas: 2, canceladas: 1, active_status_id: 1, cancelled_status_id: 2 },
     proposals_insurance: { negadas: 1, pendentes: 2, refused_status_id: 7 },
@@ -171,11 +171,22 @@ assert.ok(unlocked.includes('Meta da L&amp;F de financiamentos dos últimos 12 m
 {
     const tipOf = (html) => inventory(html).tips.find(([label]) => label === 'O que conta em "Meta de financiamentos"')[1];
     const tip = tipOf(render('people', personal));
-    assert.ok(tip.includes('12 meses móveis, desde 30 de setembro de 2025'), `funding ⓘ names the window start: "${tip}"`);
+    assert.ok(tip.includes('12 meses móveis, desde 5 de março de 2024'), `funding ⓘ names the window start: "${tip}"`);
     assert.ok(!/ano civil|anual/i.test(tip), `funding ⓘ still speaks of the calendar year: "${tip}"`);
     const pending = render('people', personal);
     assert.ok(pending.includes('meta da L&amp;F de financiamentos dos últimos 12 meses'), 'pending caption names the 12-month window');
     assert.ok(!/meta anual/i.test(pending) && !/meta anual/i.test(unlocked), 'no caption says "meta anual"');
+    // `from` is a bare date: read as UTC midnight (new Date('2024-03-05')) it
+    // shows the day before anywhere west of Greenwich. Node re-reads TZ on
+    // assignment, so render once in a negative-offset zone.
+    const tz = process.env.TZ;
+    process.env.TZ = 'America/Sao_Paulo';
+    try {
+        const west = tipOf(render('people', personal));
+        assert.ok(west.includes('desde 5 de março de 2024'), `funding ⓘ shifts the date west of UTC: "${west}"`);
+    } finally {
+        if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
+    }
     // Without the date (older payload) the ⓘ still reads, just without it.
     const bare = tipOf(render('people', { ...personal, funding: { current: 50000, max: 375000 } }));
     assert.ok(bare.includes('(12 meses móveis)') && !bare.includes('desde'), `funding ⓘ without a date: "${bare}"`);

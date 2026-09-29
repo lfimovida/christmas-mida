@@ -225,7 +225,7 @@ class DashboardController extends Controller
         // annual_amount, resolved by getFundingAnnualTarget). Deeds only exist
         // once the Direção Financeira registers them, so "por registar"
         // processes do not count. This bar is the Pessoal tab of every role
-        // that has one (config lf.role_reference => 'people', plus the CEO).
+        // that is not redirected above (role_reference 'people', '' or absent).
         $fundingTargetFrom = self::fundingTargetWindowStart();
         $currentValueFunding = $user->fundings()
             ->where('deed_date', '>=', $fundingTargetFrom->toDateString())
