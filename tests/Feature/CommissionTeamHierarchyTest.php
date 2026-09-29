@@ -378,6 +378,53 @@ class CommissionTeamHierarchyTest extends TestCase
         Log::shouldHaveReceived('warning')->withArgs(fn ($message) => str_contains($message, "#{$director->id}"));
     }
 
+    public function test_a_self_supervision_row_does_not_take_a_consultant_out_of_the_fk_team(): void
+    {
+        // Revisão do #302: a linha P→P contava como «linha ativa» do P e a
+        // exclusão do fallback tirava-o da equipa do superior pela FK — a
+        // produção dele desaparecia sem aviso.
+        Log::spy();
+
+        $director = $this->makeUser('JuniorDistrictDirector', []);
+        $consultant = $this->makeUser('Consultant', ['supervisor_id' => $director->id]);
+        $this->supervise($consultant, $consultant);
+
+        $policy = $this->makeCancelledPolicy($consultant);
+
+        $this->assertSame([$consultant->id], $director->subordinatesAt($this->aprilEnd())->pluck('id')->all());
+
+        $summary = (new JuniorDistrictDirectorCommission($director, self::MONTH, self::YEAR))->calculate();
+        $this->assertSame([$policy->number], $this->teamCancelledNumbers($summary));
+
+        Log::shouldHaveReceived('warning')->withArgs(
+            fn ($message) => str_contains($message, "#{$consultant->id} is recorded as their own supervisor")
+        );
+    }
+
+    public function test_a_later_self_supervision_row_does_not_override_the_real_supervisor_row(): void
+    {
+        Log::spy();
+
+        $director = $this->makeUser('JuniorDistrictDirector', []);
+        $consultant = $this->makeUser('Consultant');
+        $this->supervise($director, $consultant);
+        Supervision::create([
+            'user_id' => $consultant->id, 'supervisor_id' => $consultant->id,
+            'start_date' => '2026-02-10', 'end_date' => null,
+        ]);
+
+        $policy = $this->makeCancelledPolicy($consultant);
+
+        $this->assertSame([$consultant->id], $director->subordinatesAt($this->aprilEnd())->pluck('id')->all());
+
+        $summary = (new JuniorDistrictDirectorCommission($director, self::MONTH, self::YEAR))->calculate();
+        $this->assertSame([$policy->number], $this->teamCancelledNumbers($summary));
+
+        Log::shouldHaveReceived('warning')->withArgs(
+            fn ($message) => str_contains($message, "#{$consultant->id} is recorded as their own supervisor")
+        );
+    }
+
     public function test_a_cycle_closed_through_a_team_director_does_not_bring_the_director_into_his_own_team(): void
     {
         Log::spy();

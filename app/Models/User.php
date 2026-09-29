@@ -477,11 +477,16 @@ class User extends Authenticatable
      */
     public function subordinatesAt(Carbon $date)
     {
-        $activeSupervisions = fn () => Supervision::where('start_date', '<=', $date)
+        $activeRows = fn () => Supervision::where('start_date', '<=', $date)
             ->where(function ($q) use ($date) {
                 $q->whereNull('end_date')
                   ->orWhere('end_date', '>=', $date);
             });
+        // A row naming the person as their own supervisor is not evidence of
+        // anyone's team: counting it would take them out of their real
+        // supervisor's team (FK or older row) and drop their production.
+        $activeSupervisions = fn () => $activeRows()
+            ->whereColumn('supervisions.user_id', '<>', 'supervisions.supervisor_id');
 
         $supervisionIds = $activeSupervisions()
             ->where('supervisor_id', $this->id)
@@ -504,8 +509,15 @@ class User extends Authenticatable
             $subordinates = User::whereIn('id', $currentSupervisor->filter(fn ($id) => (int) $id === $this->id)->keys())->get();
         }
 
+        $selfSupervised = $activeRows()
+            ->whereColumn('supervisions.user_id', 'supervisions.supervisor_id')
+            ->whereIn('user_id', $subordinates->pluck('id')->push($this->id))
+            ->pluck('user_id');
         if ($subordinates->contains('id', $this->id)) {
-            Log::warning("subordinatesAt: user #{$this->id} is recorded as their own supervisor at {$date->toDateString()} — ignored (LF-100119).");
+            $selfSupervised->push($this->id);
+        }
+        foreach ($selfSupervised->unique() as $userId) {
+            Log::warning("subordinatesAt: user #{$userId} is recorded as their own supervisor at {$date->toDateString()} — ignored (LF-100119).");
         }
 
         return $subordinates->reject(fn ($user) => $user->id === $this->id)->values();
