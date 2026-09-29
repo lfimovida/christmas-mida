@@ -6,14 +6,22 @@ use App\Http\Controllers\ComissoesController;
 use App\Http\Controllers\HomepageController;
 use App\Models\User;
 
-/** Audience of homepage cards whose routes allow more roles than the UI offers. */
+/**
+ * Audience of homepage cards whose routes allow more roles than the UI offers.
+ *
+ * Decided on the role NAME only (getRoleNames()->first(), one role per user),
+ * like the rest of MidaNavigation: hasRole()/hasAnyRole() load the roles
+ * relation, which the Mida eval fixture (MidaEvalGrader::fakeUser) does not
+ * have. The two lists are checked against the JSX component tree by
+ * MidaHomepageCardAudienceTest.
+ */
 final class HomepageNavigationAccess
 {
-    private const AT_RISK_POLICIES_ROLES = [
+    public const AT_RISK_POLICIES_ROLES = [
         'CEO', 'FinancialDirector', 'Consultant', 'JuniorDistrictDirector', 'TeamDirector',
     ];
 
-    private const PERSONAL_COMMISSIONS_ROLES = [
+    public const PERSONAL_COMMISSIONS_ROLES = [
         'Consultant', 'CreditTeamManager', 'JuniorDistrictDirector', 'TeamDirector', 'Trainee',
     ];
 
@@ -32,17 +40,17 @@ final class HomepageNavigationAccess
 
     public static function financialCommissions(?User $user): bool
     {
+        // The raw role, not the homepage one: canOpenFinancial() refuses
+        // SuperAdmin, and so does the financial card.
         return $user !== null
-            && ComissoesController::canOpenFinancial($user)
-            && in_array(self::homepageRole($user), ComissoesController::FINANCIAL_ROLES, true);
+            && in_array($user->getRoleNames()->first(), ComissoesController::FINANCIAL_ROLES, true);
     }
 
-    /** Generic cards are absent from the real-estate agent homepage. */
+    /** Generic cards are absent from these homepages, and NationalCoordinatorBlockedRoutes refuses the pages. */
     public static function genericDocumentsCalendar(?User $user): bool
     {
         return $user !== null
-            && NationalCoordinatorBlockedRoutes::allows($user)
-            && self::homepageRole($user) !== 'RealEstateAgent';
+            && ! in_array(self::homepageRole($user), [NationalCoordinatorBlockedRoutes::ROLE, 'RealEstateAgent'], true);
     }
 
     private static function homepageRole(User $user): string

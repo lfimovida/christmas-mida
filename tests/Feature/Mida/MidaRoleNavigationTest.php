@@ -4,33 +4,19 @@ namespace Tests\Feature\Mida;
 
 use App\Models\User;
 use App\Services\Mida\MidaNavigation;
-use Illuminate\Support\Collection;
+use Tests\Fixtures\MidaEvalGrader;
 use Tests\TestCase;
 
 class MidaRoleNavigationTest extends TestCase
 {
+    /**
+     * The shared eval fixture on purpose: it answers getRoleNames() only, so a
+     * guard that reaches for hasRole()/hasAnyRole() (the roles table) shows up
+     * here instead of only in MidaChatLoopTest (review of #458).
+     */
     private function user(string $role, bool $insurance = true): User
     {
-        $user = new class extends User
-        {
-            public string $testRole;
-
-            public function getRoleNames(): Collection
-            {
-                return collect([$this->testRole]);
-            }
-
-            public function hasRole($roles, ?string $guard = null): bool
-            {
-                return in_array($this->testRole, (array) $roles, true);
-            }
-
-            public function hasAnyRole(...$roles): bool
-            {
-                return in_array($this->testRole, is_array($roles[0] ?? null) ? $roles[0] : $roles, true);
-            }
-        };
-        $user->testRole = $role;
+        $user = MidaEvalGrader::fakeUser($role);
         $user->forceFill(['email_verified_at' => now(), 'can_access_insurance' => $insurance]);
 
         return $user;
