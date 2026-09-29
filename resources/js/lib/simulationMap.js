@@ -830,8 +830,11 @@ export function simRemapSourceFineIds(scenarios = [], replacedIds = [], newId = 
  */
 export function simDraftFineNotice(orphanNames = [], draftExcludedBanks = null) {
     const excluded = Array.isArray(draftExcludedBanks) ? [...draftExcludedBanks] : [];
-    const covered = new Set(excluded.map((n) => simBankCanonical(n)));
-    const stale = (orphanNames || []).filter((n) => !covered.has(simBankCanonical(n)));
+    // Pelo nome da COLUNA, não pelo banco: desde a LF-100380 a CGD pode ter
+    // duas colunas (duas ofertas), e a exclusão de uma não diz nada da outra.
+    const colKey = (n) => String(n ?? "").trim().toUpperCase();
+    const covered = new Set(excluded.map(colKey));
+    const stale = (orphanNames || []).filter((n) => !covered.has(colKey(n)));
     return { excluded, stale };
 }
 

@@ -174,6 +174,22 @@ class RealEstateOfferPublicLinkTest extends TestCase
         Notification::assertSentTo($this->consultant, RealEstateOfferReceivedNotification::class);
     }
 
+    /** LF-100387 — the bell entry names the process and points at it, so a click can open it. */
+    public function test_the_bell_entry_names_the_process_and_points_at_it(): void
+    {
+        $this->post(route('public.real-estate-offer.store', ['token' => $this->link->token]), [
+            'buyer_name' => 'Ana', 'buyer_email' => 'ana@example.test', 'amount' => 228000, 'wants_our_credit' => true,
+        ])->assertRedirect();
+
+        $entry = $this->consultant->notifications()->latest()->first();
+        $this->assertNotNull($entry, 'the consultant got no bell entry');
+        $this->assertSame('real_estate_offer_received', $entry->data['type']);
+        $this->assertSame('Imobiliário: proposta de compra recebida — Processo ' . $this->process->number, $entry->data['title']);
+        $this->assertSame($this->process->id, (int) $entry->data['related_model_id']);
+        $this->assertSame('Ana', $entry->data['data']['buyer_name']);
+        $this->assertSame('228 000,00 €', $entry->data['data']['amount_formatted']);
+    }
+
     /** O email tem de existir como tipo em Admin → Definições de Email. */
     public function test_the_offer_email_goes_through_the_settings_page(): void
     {

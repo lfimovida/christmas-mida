@@ -269,6 +269,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'bank_fines.original_name'                   => 'expurgada (purgeFines)',
         'bank_fines.bank_name'                       => 'mantida: que banco apresentou a FINE',
         'bank_fines.scenario_type'                   => 'mantida: que cenário de taxa',
+        'bank_fines.offer_label'                     => 'expurgada (purgeFines): nome da oferta, texto livre da GC',
         'documents.name'                             => 'expurgada (purgeDocuments)',
         'documents.path'                             => 'expurgada (purgeDocuments)',
         'documents.url'                              => 'expurgada (purgeDocuments)',
@@ -352,7 +353,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'proposals.number'                           => 'mantida: o número do processo',
         'proposals.stage'                            => 'mantida: a etapa (fica em Recusado RGPD)',
         'proposals.docs_stage_before_invalidation'   => 'mantida: nome da etapa memorizada ao invalidar um documento validado (LF-1097), sem dados da pessoa',
-        'proposals.selected_bank_name'               => 'mantida: que banco foi escolhido',
+        'proposals.selected_bank_name'               => 'mantida: que banco foi escolhido (o nome de uma oferta a mais fica reduzido ao banco — purgeFines, LF-100380)',
         'proposals.bank_choice_scenario_fingerprint' => 'mantida: impressão do cenário mostrado, sem dados da pessoa',
         'proposals.banks_daily_reminder_time'        => 'mantida: a que horas corre o lembrete aos bancos',
         'real_estate_leads.name'                     => 'expurgada (anonymiseOriginatingLeads)',
@@ -500,7 +501,7 @@ class RgpdRetentionInventoryTest extends TestCase
         // credit client, but a consent withdrawal on that credit process does
         // not reach their offer here: retention of real-estate data is LF-100135.
         'real_estate_cpcv_signature_requests'   => self::IMOBILIARIO . ' — pedido do CPCV assinado (nome/email de quem assina, prova do envio)',
-        'real_estate_cpcvs'                     => self::IMOBILIARIO . ' — cláusulas do CPCV e o negócio em que assentam',
+        'real_estate_cpcvs'                     => self::IMOBILIARIO . ' — cláusulas do CPCV, o negócio em que assentam e os elementos das partes (morada, documento de identificação, estado civil)',
         'real_estate_offer_choice_requests'     => self::IMOBILIARIO . ' — escolha do proprietário (propostas enviadas, prova da escolha)',
         'real_estate_offer_links'               => self::IMOBILIARIO . ' — link público de propostas (token)',
         'real_estate_offers'                    => self::IMOBILIARIO . ' — propostas de compra (dados do comprador); a retirada de consentimento no crédito não as alcança',

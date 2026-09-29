@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 import { FaChevronDown, FaExclamationTriangle, FaExternalLinkAlt, FaFilePdf, FaUserTie } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
-import { formatEuros } from "@/lib/realEstateProcess";
+import { useAskDialog } from "@/Components/AskDialog";
+import FileInput from "@/Components/FileInput";
+import { formatEuros, hasReachedStage } from "@/lib/realEstateProcess";
 
 /**
  * «Processo em Análise de Crédito» — LF-100244 (ecrãs 55 e 56 do XD).
@@ -26,9 +28,16 @@ import { formatEuros } from "@/lib/realEstateProcess";
 const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
 const eur = (v) => formatEuros(v);
 
-export default function CreditAnalysisCard({ process, canManage }) {
+export default function CreditAnalysisCard({ process, constants = {}, canManage }) {
+    const [ask, askDialog] = useAskDialog();
     const credit = process.credit || {};
-    const [collapsed, setCollapsed] = useState(false);
+    // Collapsed until the process reaches «Processo em Análise de Crédito»,
+    // like the F2–F4 cards; a chosen route or an opened credit process opens it
+    // earlier so no work is hidden.
+    const reached = hasReachedStage(process.stage, "Processo em Análise de Crédito", constants.stages || [])
+        || !!credit.mode || !!credit.proposal;
+    const [collapsed, setCollapsed] = useState(!reached);
+    useEffect(() => { if (reached) setCollapsed(false); }, [reached]);
     const [busy, setBusy] = useState(false);
     const [capital, setCapital] = useState("");
 
@@ -42,8 +51,8 @@ export default function CreditAnalysisCard({ process, canManage }) {
         });
     };
 
-    const openAnalysis = () => {
-        if (!window.confirm("Abrir o processo de crédito e entregá-lo à Gestora de Crédito?\n\nÉ criado um processo novo no módulo de Financiamentos, em nome do comprador.")) return;
+    const openAnalysis = async () => {
+        if (!(await ask({ title: "Abrir o processo de crédito e entregá-lo à Gestora de Crédito?", message: "É criado um processo novo no módulo de Financiamentos, em nome do comprador.", confirmLabel: "Abrir processo de crédito" }))) return;
         setBusy(true);
         router.post(route("real-estate.process.open-credit-analysis", { id: process.id }), capital ? { requested_capital: capital } : {}, {
             preserveScroll: true,
@@ -53,15 +62,24 @@ export default function CreditAnalysisCard({ process, canManage }) {
         });
     };
 
+    // The file's name shows only while it is being sent: after a failed upload
+    // the input is empty again, so nothing looks attached that was not saved.
+    const [sendingFile, setSendingFile] = useState(null);
+    const fileRef = useRef(null);
     const uploadApproval = (file) => {
         if (!file) return;
+        setSendingFile(file);
         setBusy(true);
         router.post(route("real-estate.process.upload-credit-approval", { id: process.id }), { file }, {
             forceFormData: true,
             preserveScroll: true,
             onSuccess: (page) => toastFlash(page, "Documento registado."),
             onError: (e) => toastErrors(e, "Não foi possível carregar o documento."),
-            onFinish: () => setBusy(false),
+            onFinish: () => {
+                setBusy(false);
+                setSendingFile(null);
+                if (fileRef.current) fileRef.current.value = "";
+            },
         });
     };
 
@@ -69,6 +87,7 @@ export default function CreditAnalysisCard({ process, canManage }) {
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            {askDialog}
             <div className="flex items-center justify-between gap-3 mb-4">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">Análise de Crédito</h3>
                 <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
@@ -234,12 +253,12 @@ export default function CreditAnalysisCard({ process, canManage }) {
                             {canManage && (
                                 <div className="mt-4">
                                     <label className="block text-xs font-bold text-gray-700 mb-1">Carregar o documento</label>
-                                    <input
-                                        type="file"
+                                    <FileInput
+                                        ref={fileRef}
+                                        file={sendingFile}
                                         accept={(credit.accepted_formats || "pdf,jpg,jpeg,png").split(",").map((f) => `.${f.trim()}`).join(",")}
                                         onChange={(e) => uploadApproval(e.target.files?.[0])}
                                         disabled={busy}
-                                        className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-full file:border-0 file:bg-accent file:px-5 file:py-2 file:text-sm file:font-bold file:text-white hover:file:bg-accent-hover"
                                     />
                                     <p className="text-xs text-gray-500 mt-1">PDF ou fotografia. Fica no disco privado.</p>
                                 </div>

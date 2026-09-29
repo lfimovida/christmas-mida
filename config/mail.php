@@ -153,6 +153,35 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Credit-process Client Sender (LF-308)
+    |--------------------------------------------------------------------------
+    |
+    | Remetente (From) dos emails de CLIENTE do processo de crédito: em vez do
+    | noreply genérico (mail.from), o cliente vê o endereço dos financiamentos.
+    | Aplica-se às 12 notificações de cliente (BaseNotification::
+    | CLIENT_CREDIT_KEYS) e às pernas de cliente de ClientReportMail /
+    | ProcessNoteAlertMail. Emails de staff, bancos e seguros mantêm o default.
+    |
+    | Override por ambiente com MAIL_CREDIT_FROM_ADDRESS / MAIL_CREDIT_FROM_NAME
+    | (as duas estão enumeradas no docker-compose.yml, nos serviços `app` e
+    | `scheduler` — sem isso o override é letra morta e um staging manda emails
+    | do endereço real de produção).
+    |
+    | EnvDefault::get (LF-100120) e não o segundo argumento de env(): o Coolify
+    | passa uma variável não definida ao compose como STRING VAZIA, não como
+    | ausente, e nesse caso env() devolve "" em vez do default — o remetente
+    | caía silenciosamente no noreply genérico. O EnvDefault trata o vazio como
+    | não definido.
+    |
+    */
+
+    'credit_from' => [
+        'address' => EnvDefault::get('MAIL_CREDIT_FROM_ADDRESS', 'financiamento@lfimovida.pt'),
+        'name' => EnvDefault::get('MAIL_CREDIT_FROM_NAME', 'L&F Financiamentos'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Desvio de correio (test/staging)
     |--------------------------------------------------------------------------
     |

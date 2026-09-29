@@ -1,0 +1,132 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
+
+/**
+ * The platform's replacement for window.confirm / window.prompt, drawn like
+ * the inline modals of the credit process detail (black/50 backdrop, white
+ * rounded-xl card, «Cancelar» outline + one action button). Radix gives the
+ * focus trap, Escape and the dialog role; the look is ours.
+ *
+ * Usage:
+ *   const [ask, askDialog] = useAskDialog();
+ *   if (!(await ask({ title: "Remover?", confirmLabel: "Remover", tone: "danger" }))) return;
+ *   const reason = await ask({ title: "Recusar?", input: { label: "Porquê?", required: true } });
+ *   ...
+ *   return <>{askDialog}...</>;
+ *
+ * Without `input` it resolves true/false; with `input` it resolves the text
+ * typed (trimmed, possibly "") or null when cancelled — the same contract as
+ * window.confirm / window.prompt, so callers keep their early returns.
+ */
+export function useAskDialog() {
+    const [request, setRequest] = useState(null);
+
+    const ask = useCallback((options) => new Promise((resolve) => setRequest({ ...options, resolve })), []);
+
+    const close = (value) => {
+        request?.resolve(value);
+        setRequest(null);
+    };
+
+    const element = request ? (
+        <AskDialog
+            {...request}
+            onCancel={() => close(request.input ? null : false)}
+            onConfirm={(value) => close(request.input ? value : true)}
+        />
+    ) : null;
+
+    return [ask, element];
+}
+
+const focusRing = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2";
+
+export const dialogButtonClass = {
+    cancel: `px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50 disabled:opacity-50 ${focusRing}`,
+    default: `px-4 py-2 rounded-md border border-transparent bg-accent text-black text-sm font-semibold hover:bg-accent/90 disabled:opacity-50 ${focusRing}`,
+    danger: `px-4 py-2 rounded-md border border-transparent bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-50 ${focusRing}`,
+};
+
+/**
+ * The modal shell shared by the confirmation above and by dialogs that need
+ * their own fields (e.g. registering an offer). Closing by the backdrop or
+ * Escape counts as «Cancelar».
+ */
+export function DialogShell({ title, description, onCancel, children, footer, wide = false }) {
+    return (
+        <DialogPrimitive.Root open onOpenChange={(open) => { if (!open) onCancel(); }}>
+            <DialogPrimitive.Portal>
+                <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50" />
+                <DialogPrimitive.Content
+                    // Without a description the title says it all: no aria-describedby.
+                    {...(description ? {} : { "aria-describedby": undefined })}
+                    className={`fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-[calc(100%-2rem)] ${wide ? "max-w-2xl" : "max-w-lg"} max-h-[calc(100dvh-2rem)] overflow-y-auto bg-white rounded-xl p-6 sm:p-8 shadow-xl focus:outline-none`}
+                >
+                    <DialogPrimitive.Title className="text-lg font-bold text-gray-900 mb-2">{title}</DialogPrimitive.Title>
+                    {description && (
+                        <DialogPrimitive.Description asChild>
+                            <div className="text-sm text-gray-600 mb-4 whitespace-pre-line">{description}</div>
+                        </DialogPrimitive.Description>
+                    )}
+                    {children}
+                    <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 mt-4">{footer}</div>
+                </DialogPrimitive.Content>
+            </DialogPrimitive.Portal>
+        </DialogPrimitive.Root>
+    );
+}
+
+function AskDialog({ title, message, warning, confirmLabel = "Confirmar", cancelLabel = "Cancelar", tone = "default", input, onCancel, onConfirm }) {
+    const [value, setValue] = useState(input?.initial ?? "");
+    const fieldRef = useRef(null);
+
+    useEffect(() => {
+        if (input) fieldRef.current?.focus();
+    }, [input]);
+
+    const trimmed = value.trim();
+    const minLength = input?.required ? (input.minLength ?? 1) : 0;
+    const ready = !input || trimmed.length >= minLength;
+
+    const submit = (e) => {
+        e?.preventDefault();
+        if (ready) onConfirm(trimmed);
+    };
+
+    return (
+        <DialogShell
+            title={title}
+            description={message}
+            onCancel={onCancel}
+            footer={(
+                <>
+                    <button type="button" onClick={onCancel} className={dialogButtonClass.cancel}>{cancelLabel}</button>
+                    <button type="button" onClick={submit} disabled={!ready} className={dialogButtonClass[tone] || dialogButtonClass.default}>{confirmLabel}</button>
+                </>
+            )}
+        >
+            {warning && (
+                <p className="text-sm font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-4 whitespace-pre-line">{warning}</p>
+            )}
+            {input && (
+                <form onSubmit={submit}>
+                    <label className="block text-sm font-semibold text-gray-800 mb-1" htmlFor="ask-dialog-field">
+                        {input.label}
+                        {!input.required && <span className="font-normal text-gray-500"> (opcional)</span>}
+                    </label>
+                    <textarea
+                        id="ask-dialog-field"
+                        ref={fieldRef}
+                        rows={input.rows ?? 3}
+                        maxLength={input.maxLength ?? 2000}
+                        value={value}
+                        onChange={(e) => setValue(e.target.value)}
+                        placeholder={input.placeholder || ""}
+                        className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-accent focus:ring-2 focus:ring-accent"
+                    />
+                    {input.hint && <p className="text-xs text-gray-500 mt-1">{input.hint}</p>}
+                </form>
+            )}
+        </DialogShell>
+    );
+}

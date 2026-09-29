@@ -2,8 +2,10 @@
 
 namespace App\Models;
 
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Str;
 
 /**
  * CPCV — Contrato-Promessa de Compra e Venda (LF-100244, ecrã 54 do XD).
@@ -12,11 +14,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * 24/09, which superseded Margarida's 09/09 «no template»). The part the
  * system knows — the parties, the property and the price — comes from
  * `generatedSections()`, derived live and never stored, so it cannot go stale.
- * What the system does not know (the deposit, the deed deadline, identity
- * documents) is left as `[a preencher]` for the consultant to settle in the
- * clauses. The clauses themselves are still written by the consultant, with
+ * What the system does not know (identity documents, addresses, the land
+ * registry, place and date) the consultant completes on the card
+ * (`particulars`, LF-100386); until then it prints as `[a preencher]`. The
+ * deposit and the deed deadline point to the clause that settles them. The clauses themselves are still written by the consultant, with
  * the Mida's help. No legal clause text is invented here: the draft must be
- * validated by Francisco before anyone signs it.
+ * validated by Francisco Barbosa (CEO) before anyone signs it.
  *
  * ## Snapshot e comparação
  *
@@ -34,6 +37,7 @@ class RealEstateCpcv extends Model
         'real_estate_process_id' => 'integer',
         'real_estate_offer_id' => 'integer',
         'clauses' => 'array',
+        'particulars' => 'array',
         'source_snapshot' => 'array',
         'clauses_updated_at' => 'datetime',
         'signed_registered_at' => 'datetime',
@@ -59,27 +63,89 @@ class RealEstateCpcv extends Model
     public const MISSING_IN_CLAUSES = '[a definir nas cláusulas]';
 
     /**
+     * LF-100386 — what the process cannot know, completed on the CPCV card and
+     * stored in `particulars`. The buyer's NIF is not here: it belongs to the
+     * deal offer and is saved there.
+     */
+    public const PARTICULARS = [
+        'seller_marital_status' => 'Estado civil e regime de bens',
+        'seller_id_document' => 'Documento de identificação',
+        'seller_address' => 'Morada',
+        'buyer_marital_status' => 'Estado civil e regime de bens',
+        'buyer_id_document' => 'Documento de identificação',
+        'buyer_address' => 'Morada',
+        'land_registry' => 'Descrição predial',
+        'tax_registration' => 'Inscrição matricial',
+        'use_licence' => 'Licença de utilização',
+        'signing_place' => 'Local',
+        'signing_date' => 'Data',
+    ];
+
+    /**
+     * The buyer's own elements belong to the offer they were written for
+     * (`particulars.buyer_offer_id`): when the deal moves to another buyer
+     * they must not print next to the new name.
+     */
+    public const BUYER_PARTICULARS = ['buyer_marital_status', 'buyer_id_document', 'buyer_address'];
+
+    public const PARTICULAR_MAX = 500;
+
+    /** Example shown inside each empty field, so the consultant knows what the contract expects. */
+    public const PARTICULAR_PLACEHOLDERS = [
+        'seller_marital_status' => 'Ex.: casado com Maria Silva, comunhão de adquiridos',
+        'seller_id_document' => 'Ex.: CC n.º 12345678 9ZZ0, válido até 01-01-2030',
+        'seller_address' => 'Ex.: Rua Direita, 10, 5000-000 Vila Real',
+        'buyer_marital_status' => 'Ex.: solteiro, maior',
+        'buyer_id_document' => 'Ex.: CC n.º 12345678 9ZZ0, válido até 01-01-2030',
+        'buyer_address' => 'Ex.: Rua Direita, 10, 5000-000 Vila Real',
+        'land_registry' => 'Ex.: n.º 1234/Mateus, CRP de Vila Real',
+        'tax_registration' => 'Ex.: artigo urbano 567 de Mateus',
+        'use_licence' => 'Ex.: n.º 123/2005, de 12-03-2005, CM Vila Real',
+        'signing_place' => 'Ex.: Vila Real',
+        'signing_date' => '',
+    ];
+
+    private const MONTHS = [1 => 'janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+
+    /**
      * The part of the CPCV generated from the process data.
      *
      * Derived on every call from the process and the deal offer — the same
      * `dealOffer()` the card and the credit analysis use — so the printed
-     * contract always names the deal the screen names.
+     * contract always names the deal the screen names. What the consultant
+     * completed on the card (`$cpcv->particulars`) fills the lines the process
+     * cannot know; the deposit and the deed deadline point to the clause whose
+     * title names them.
      *
-     * @return array<int, array{key: string, title: string, lines: array<int, array{label: string, value: string, missing: bool}>}>
+     * A line with `field` is completed on the CPCV card; `input` is its raw
+     * value for the form.
+     *
+     * @return array<int, array{key: string, title: string, lines: array<int, array{label: string, value: string, missing: bool, field: ?string, input: ?string}>}>
      */
-    public static function generatedSections(RealEstateProcess $process, ?RealEstateOffer $offer): array
+    public static function generatedSections(RealEstateProcess $process, ?RealEstateOffer $offer, ?self $cpcv = null): array
     {
         $house = $process->resolvedHouse();
-        $line = function (string $label, $value, string $missing = self::MISSING): array {
+        $particulars = $cpcv ? $cpcv->particularValuesFor($offer) : [];
+        $line = function (string $label, $value, string $missing = self::MISSING, ?string $field = null, ?string $input = null): array {
             $value = is_string($value) ? trim($value) : $value;
             $absent = $value === null || $value === '';
 
-            return ['label' => $label, 'value' => $absent ? $missing : (string) $value, 'missing' => $absent];
+            return [
+                'label' => $label,
+                'value' => $absent ? $missing : (string) $value,
+                'missing' => $absent,
+                'field' => $field,
+                'input' => $field ? ($input ?? ($absent ? '' : (string) $value)) : null,
+            ];
         };
+        $own = fn (string $key) => $line(self::PARTICULARS[$key], $particulars[$key] ?? null, self::MISSING, $key);
 
         $area = $house && (float) $house->area > 0
             ? rtrim(rtrim(number_format((float) $house->area, 2, ',', ' '), '0'), ',') . ' m²'
             : null;
+
+        $clauses = $cpcv ? $cpcv->clauseList() : [];
+        $date = $particulars['signing_date'] ?? null;
 
         return [
             [
@@ -88,7 +154,9 @@ class RealEstateCpcv extends Model
                 'lines' => [
                     $line('Nome', $process->owner_name),
                     $line('NIF', $process->owner_nif),
-                    $line('Morada e documento de identificação', null),
+                    $own('seller_marital_status'),
+                    $own('seller_id_document'),
+                    $own('seller_address'),
                 ],
             ],
             [
@@ -96,8 +164,11 @@ class RealEstateCpcv extends Model
                 'title' => 'Segundo outorgante — promitente-comprador',
                 'lines' => [
                     $line('Nome', $offer?->buyer_name),
-                    $line('NIF', $offer?->buyer_nif),
-                    $line('Morada e documento de identificação', null),
+                    // Saved on the deal offer, so it can only be completed once there is one.
+                    $line('NIF', $offer?->buyer_nif, self::MISSING, $offer ? 'buyer_nif' : null),
+                    $own('buyer_marital_status'),
+                    $own('buyer_id_document'),
+                    $own('buyer_address'),
                 ],
             ],
             [
@@ -108,7 +179,9 @@ class RealEstateCpcv extends Model
                     $line('Zona e localidade', trim(implode(', ', array_filter([$house?->district, $house?->city])))),
                     $line('Tipologia', $house?->property_type),
                     $line('Área', $area),
-                    $line('Descrição predial e inscrição matricial', null),
+                    $own('land_registry'),
+                    $own('tax_registration'),
+                    $own('use_licence'),
                 ],
             ],
             [
@@ -116,11 +189,98 @@ class RealEstateCpcv extends Model
                 'title' => 'Preço',
                 'lines' => [
                     $line('Preço acordado', $offer ? number_format((float) $offer->amount, 2, ',', ' ') . ' €' : null),
-                    $line('Sinal e forma de pagamento', null, self::MISSING_IN_CLAUSES),
-                    $line('Prazo para a escritura', null, self::MISSING_IN_CLAUSES),
+                    $line('Sinal e forma de pagamento', self::clausePointer($clauses, 'sinal'), self::MISSING_IN_CLAUSES),
+                    $line('Prazo para a escritura', self::clausePointer($clauses, 'escritura'), self::MISSING_IN_CLAUSES),
+                ],
+            ],
+            [
+                'key' => 'signing',
+                'title' => 'Local e data',
+                'lines' => [
+                    $own('signing_place'),
+                    $line(self::PARTICULARS['signing_date'], self::longDate($date), self::MISSING, 'signing_date', $date ?? ''),
                 ],
             ],
         ];
+    }
+
+    /**
+     * «ver Cláusula 2.ª» for the clause whose title names the subject, by the
+     * same numbering the printed contract uses. Matched on the title, not on a
+     * stored position, so reordering the clauses keeps it right.
+     */
+    private static function clausePointer(array $clauses, string $word): ?string
+    {
+        $numbers = [];
+        foreach (array_values($clauses) as $i => $clause) {
+            if (str_contains(Str::lower(Str::ascii((string) ($clause['title'] ?? ''))), $word)) {
+                $numbers[] = ($i + 1) . '.ª';
+            }
+        }
+
+        if ($numbers === []) {
+            return null;
+        }
+
+        return count($numbers) === 1
+            ? 'ver Cláusula ' . $numbers[0]
+            : 'ver Cláusulas ' . implode(', ', array_slice($numbers, 0, -1)) . ' e ' . end($numbers);
+    }
+
+    private static function longDate(?string $date): ?string
+    {
+        if (! $date || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+            return null;
+        }
+        $d = Carbon::createFromFormat('!Y-m-d', $date);
+
+        return $d->day . ' de ' . self::MONTHS[$d->month] . ' de ' . $d->year;
+    }
+
+    /** @return array<string, string> the completed particulars, blanks dropped. */
+    public function particularValues(): array
+    {
+        return array_filter(
+            array_intersect_key((array) ($this->particulars ?: []), self::PARTICULARS),
+            fn ($v) => is_string($v) && trim($v) !== ''
+        );
+    }
+
+    /**
+     * The particulars that still apply to this deal: the buyer's own elements
+     * are dropped when they were written for another offer.
+     *
+     * @return array<string, string>
+     */
+    public function particularValuesFor(?RealEstateOffer $offer): array
+    {
+        $values = $this->particularValues();
+
+        return $this->buyerElementsBelongElsewhere($offer)
+            ? array_diff_key($values, array_flip(self::BUYER_PARTICULARS))
+            : $values;
+    }
+
+    /**
+     * The buyer's name the dropped elements were written for, so the card can
+     * say whose they were; null when nothing was dropped.
+     */
+    public function previousBuyerName(?RealEstateOffer $offer): ?string
+    {
+        if (! $this->buyerElementsBelongElsewhere($offer)) {
+            return null;
+        }
+
+        return RealEstateOffer::whereKey($this->particulars['buyer_offer_id'])->value('buyer_name') ?: 'outro comprador';
+    }
+
+    private function buyerElementsBelongElsewhere(?RealEstateOffer $offer): bool
+    {
+        $writtenFor = $this->particulars['buyer_offer_id'] ?? null;
+
+        return $writtenFor !== null
+            && (int) $writtenFor !== $offer?->id
+            && array_intersect_key($this->particularValues(), array_flip(self::BUYER_PARTICULARS)) !== [];
     }
 
     public function process(): BelongsTo

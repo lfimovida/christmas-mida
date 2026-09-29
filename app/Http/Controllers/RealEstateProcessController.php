@@ -930,10 +930,25 @@ class RealEstateProcessController extends Controller
                         'document' => $row['document'] ? array_replace($row['document'], [
                             'url' => route('documents.view', ['id' => $row['document']['id']]),
                         ]) : null,
-                        'received' => $row['received'] ? array_replace($row['received'], [
-                            'url' => route('documents.view', ['id' => $row['received']['id']]),
-                        ]) : null,
+                        'files' => array_map(fn (array $f) => array_replace($f, [
+                            'url' => route('documents.view', ['id' => $f['id']]),
+                        ]), $row['files']),
                     ]))->values(),
+                // LF-100383 — where the round stands (closing button) and what
+                // was last sent back to the owner.
+                'property_documents_round' => array_replace($process->propertyDocumentsValidationSummary(), [
+                    'approved_at_formatted' => $process->property_docs_approved_at?->format('d-m-Y H:i'),
+                    // Only while the devolution is unanswered — once the owner
+                    // submits again it is history (same rule as his page).
+                    'return_open' => $returnOpen = $process->propertyDocumentsReturnOpen(),
+                    'returned_at_formatted' => $returnOpen ? $process->property_docs_returned_at?->format('d-m-Y H:i') : null,
+                    'return_note' => $returnOpen ? $process->property_docs_return_note : null,
+                    // «Invalidar» only until «Marketing do Imóvel» (see invalidatePropertyDocument).
+                    'can_invalidate' => in_array($process->stage, [RealEstatePropertyDocsRequest::STAGE, 'Marketing do Imóvel'], true),
+                    'can_return' => $process->stage === RealEstatePropertyDocsRequest::STAGE,
+                    'can_conclude' => $process->canConcludePropertyDocuments(),
+                    'request_sent' => RealEstatePropertyDocsRequest::activeFor($process)?->sent_at !== null,
+                ]),
                 // The link that asks the owner for the documents (23/09/2026).
                 'property_documents_request' => ($docsRequest = RealEstatePropertyDocsRequest::activeFor($process)) ? [
                     'sent_at_formatted' => $docsRequest->sent_at?->format('d-m-Y H:i'),
@@ -965,6 +980,9 @@ class RealEstateProcessController extends Controller
                     'enabled' => (bool) $process->auto_advance_enabled,
                     'stop_stage' => RealEstateStageAutoAdvance::STOP_STAGE,
                     'pending_reason' => RealEstateStageAutoAdvance::pendingReason($process),
+                    // LF-100385 — the «CPCV» confirmation says the process goes
+                    // straight on to «Processo em Análise de Crédito».
+                    'credit_handed_off' => $process->creditHandedOffInternally(),
                 ],
                 'notes' => $process->notes->map(fn ($n) => [
                     'id' => $n->id,
@@ -1692,8 +1710,11 @@ class RealEstateProcessController extends Controller
     public const HOUSE_IMAGE_MIMES = 'jpg,jpeg,png,webp';
 
     /**
-     * Carrega (ou substitui) o ficheiro de uma linha da checklist de documentos
-     * do imóvel.
+     * Acrescenta um ficheiro a uma linha da checklist de documentos do imóvel.
+     *
+     * LF-100383 — several files per row, as in credit: nothing is replaced. The
+     * team's upload counts straight away (approved) and stays out of the
+     * validation round; it never closes the round on its own.
      *
      * Disco PRIVADO, sempre: isto é documentação do proprietário — caderneta
      * predial, certidão permanente, certificado energético — com nome, NIF e
@@ -1733,12 +1754,12 @@ class RealEstateProcessController extends Controller
         $path = DocumentStorageService::storePersonalFile($file, 'real-estate-processes/' . $process->id . '/documentos-imovel');
 
         try {
-            $old = DB::transaction(function () use ($file, $path, $process, $validated) {
+            DB::transaction(function () use ($file, $path, $process, $validated) {
                 // Só real_estate_process_id, NUNCA house_id: com house_id o
                 // documento entrava no ramo dos documentos do imóvel público
                 // (DocumentsController, Admin\HouseController) e ficava legível
                 // por qualquer agente imobiliário (revisão H1 da LF-1166).
-                $document = Document::create([
+                Document::create([
                     'name' => $file->getClientOriginalName(),
                     'path' => $path,
                     'size' => $file->getSize(),
@@ -1749,45 +1770,28 @@ class RealEstateProcessController extends Controller
                     'real_estate_process_id' => $process->id,
                     'property_required_document_id' => (int) $validated['property_required_document_id'],
                     'created_by' => Auth::id(),
-                    // The consultant's own upload counts straight away; only
-                    // what the owner sends by link waits for validation.
+                    // The team's own upload counts straight away; only what the
+                    // owner sends by link waits for validation.
                     'review_status' => 'approved',
                     'reviewed_at' => now(),
                     'reviewed_by' => Auth::id(),
                     'submitted_at' => now(),
                 ]);
-
-                // Um ficheiro por linha: o anterior sai depois de o novo entrar.
-                return $process->propertyDocuments()
-                    ->where('property_required_document_id', (int) $validated['property_required_document_id'])
-                    ->whereKeyNot($document->id)
-                    ->get();
             });
         } catch (\Throwable $e) {
             DocumentStorageService::deleteFile($path);
             throw $e;
         }
 
-        foreach ($old as $previous) {
-            if (! DocumentStorageService::deleteDocument($previous)) {
-                Log::warning('Documento do imóvel anterior não apagado', [
-                    'process_id' => $process->id,
-                    'document_id' => $previous->id,
-                    'path' => $previous->path,
-                ]);
-            }
-        }
-
-        // A checklist completa é o acontecimento que leva o processo ao
-        // marketing — sem clique nenhum.
-        $moved = RealEstateStageAutoAdvance::evaluate($process->fresh());
-
-        return redirect()->back()->with('success', $moved
-            ? 'Documento carregado. A checklist ficou completa e o processo avançou para «' . end($moved) . '».'
-            : 'Documento carregado.');
+        return redirect()->back()->with('success', 'Documento carregado.');
     }
 
-    /** Apaga o ficheiro de uma linha da checklist. */
+    /**
+     * Apaga um ficheiro. If that leaves a required row with no approved file,
+     * an approved round is reopened (`property_docs_approved_at` cleared) —
+     * but the stage never moves back: the process may already have photos and
+     * text done, and undoing that over a swapped file would be worse.
+     */
     public function deletePropertyDocument(Request $request, $id, $documentId)
     {
         $this->checkAccess();
@@ -1806,10 +1810,11 @@ class RealEstateProcessController extends Controller
             ]);
         }
 
-        // NÃO se recua a etapa: o processo pode já estar no marketing com
-        // fotografias e texto feitos, e desfazer isso por causa de um ficheiro
-        // trocado seria pior que o problema. Pergunta em aberto para a L&F
-        // (ver PR): um documento rejeitado faz o processo recuar?
+        $process = $process->fresh();
+        if ($process->property_docs_approved_at !== null && $process->propertyDocumentsMissingCount() > 0) {
+            $process->forceFill(['property_docs_approved_at' => null, 'property_docs_approved_by' => null])->save();
+        }
+
         return redirect()->back()->with('success', 'Documento removido da checklist.');
     }
 
@@ -1841,8 +1846,31 @@ class RealEstateProcessController extends Controller
         );
     }
 
-    /** The consultant accepts a document the owner sent by link. */
-    public function approvePropertyDocument(Request $request, $id, $documentId)
+    /**
+     * The owner files picked in the card, still waiting for a decision: only
+     * SUBMITTED owner files (a draft is still his; a team file is not in the
+     * round).
+     */
+    private function pendingOwnerFiles(RealEstateProcess $process, array $ids)
+    {
+        $files = $process->propertyDocuments()
+            ->whereKey($ids)
+            ->whereNull('created_by')
+            ->whereNotNull('submitted_at')
+            ->where('review_status', 'pending')
+            ->get();
+
+        if ($files->count() !== count(array_unique($ids))) {
+            throw ValidationException::withMessages([
+                'property_documents' => 'Um dos documentos escolhidos já não está por validar. Atualiza a página.',
+            ]);
+        }
+
+        return $files;
+    }
+
+    /** «Aprovar seleção» — the consultant accepts owner files. Nothing is emailed. */
+    public function approvePropertyDocuments(Request $request, $id)
     {
         $this->checkAccess();
         $process = $this->findVisible($id);
@@ -1850,40 +1878,177 @@ class RealEstateProcessController extends Controller
             abort(403);
         }
 
-        // Only what the owner SUBMITTED can be reviewed: a draft is still his.
-        $document = $process->propertyDocuments()->whereKey($documentId)->whereNotNull('submitted_at')->firstOrFail();
-        if ($document->review_status === 'approved') {
-            return redirect()->back();
-        }
+        $validated = $request->validate([
+            'document_ids' => 'required|array|min:1',
+            'document_ids.*' => 'integer',
+        ], [
+            'document_ids.required' => 'Escolhe pelo menos um documento.',
+        ]);
 
-        $older = DB::transaction(function () use ($process, $document) {
-            $document->update([
-                'review_status' => 'approved',
-                'reviewed_at' => now(),
-                'reviewed_by' => Auth::id(),
-                'review_note' => null,
-            ]);
+        $files = $this->pendingOwnerFiles($process, $validated['document_ids']);
 
-            // One file per row: whatever else sits on this row goes.
-            return $process->propertyDocuments()
-                ->where('property_required_document_id', $document->property_required_document_id)
-                ->whereKeyNot($document->id)
-                ->get();
-        });
+        Document::whereKey($files->modelKeys())->update([
+            'review_status' => 'approved',
+            'reviewed_at' => now(),
+            'reviewed_by' => Auth::id(),
+            'review_note' => null,
+        ]);
 
-        foreach ($older as $previous) {
-            DocumentStorageService::deleteDocument($previous);
-        }
-
-        $moved = RealEstateStageAutoAdvance::evaluate($process->fresh());
-
-        return redirect()->back()->with('success', $moved
-            ? 'Documento aceite. A checklist ficou completa e o processo avançou para «' . end($moved) . '».'
-            : 'Documento aceite.');
+        return redirect()->back()->with('success', $files->count() === 1 ? 'Documento aprovado.' : $files->count() . ' documentos aprovados.');
     }
 
-    /** The consultant turns a document down; the owner is told why. */
-    public function rejectPropertyDocument(Request $request, $id, $documentId)
+    /**
+     * «Rejeitar seleção» — one note per document. Nothing is emailed yet: the
+     * owner hears about every rejection at once, on «Devolver ao proprietário».
+     */
+    public function rejectPropertyDocuments(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'property_documents')) {
+            abort(403);
+        }
+
+        $validated = $request->validate([
+            'document_ids' => 'required|array|min:1',
+            'document_ids.*' => 'integer',
+            'notes' => 'required|array',
+            'notes.*' => 'required|string|min:3|max:500',
+        ], [
+            'document_ids.required' => 'Escolhe pelo menos um documento.',
+            'notes.*.required' => 'Diz ao proprietário porque é que cada documento foi rejeitado.',
+            'notes.*.min' => 'Diz ao proprietário porque é que cada documento foi rejeitado.',
+        ]);
+
+        $files = $this->pendingOwnerFiles($process, $validated['document_ids']);
+        foreach ($files as $file) {
+            if (blank($validated['notes'][$file->id] ?? null)) {
+                throw ValidationException::withMessages([
+                    'notes' => 'Diz ao proprietário porque é que cada documento foi rejeitado.',
+                ]);
+            }
+        }
+
+        DB::transaction(function () use ($files, $validated) {
+            foreach ($files as $file) {
+                $file->update([
+                    'review_status' => 'rejected',
+                    'reviewed_at' => now(),
+                    'reviewed_by' => Auth::id(),
+                    'review_note' => trim($validated['notes'][$file->id]),
+                ]);
+            }
+        });
+
+        return redirect()->back()->with('success', ($files->count() === 1 ? 'Documento rejeitado.' : $files->count() . ' documentos rejeitados.')
+            . ' O proprietário só é avisado quando carregares em «Devolver ao proprietário».');
+    }
+
+    /**
+     * Closes the round, like credit's finalizeDocsValidation:
+     *
+     *  - `approve` — «Concluir e aprovar»: stamps the approval; this is what
+     *    moves the process to «Marketing do Imóvel» (auto-advance);
+     *  - `return`  — «Devolver ao proprietário»: one email with every
+     *    rejection and its note; the link stays open for the owner.
+     */
+    public function finalizePropertyDocuments(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'property_documents')) {
+            abort(403);
+        }
+
+        $summary = $process->propertyDocumentsValidationSummary();
+
+        if ($summary['ready'] === 'approve') {
+            // The owner always goes through the link (Ricardo, 28/09/2026):
+            // staff may upload ahead, but the round only closes from the
+            // documents stage on, once the link was sent. Concluding earlier
+            // emailed him «aprovados» before the RGPD and later skipped the
+            // stage, so the link he got was already closed.
+            if (! $process->canConcludePropertyDocuments()) {
+                throw ValidationException::withMessages([
+                    'property_documents' => 'Só se concluem os documentos na etapa «' . RealEstatePropertyDocsRequest::STAGE . '», depois de o proprietário receber o link.',
+                ]);
+            }
+
+            $process->forceFill([
+                'property_docs_approved_at' => now(),
+                'property_docs_approved_by' => Auth::id(),
+            ])->save();
+
+            $moved = RealEstateStageAutoAdvance::evaluate($process->fresh());
+
+            // The owner hears the round is over (as credit's «documentos
+            // aprovados»); a failed email never undoes the approval.
+            $told = false;
+            if (filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)) {
+                try {
+                    $told = \App\Services\EmailNotificationService::send(
+                        'real_estate_property_documents_approved',
+                        [
+                            'client_name' => $process->owner_name,
+                            'client_email' => $process->owner_email,
+                            'process_number' => $process->number,
+                            'property_label' => $process->resolvedHouse()?->location,
+                            'consultant_name' => $process->responsibleConsultant()?->name,
+                        ],
+                        $process,
+                        (string) $process->owner_email
+                    );
+                } catch (\Throwable $e) {
+                    Log::warning('real_estate_property_documents_approved não enviado', ['process_id' => $process->id, 'error' => $e->getMessage()]);
+                }
+            }
+
+            return redirect()->back()->with('success', ($moved
+                ? 'Documentos concluídos e aprovados. O processo avançou para «' . end($moved) . '».'
+                : 'Documentos concluídos e aprovados.')
+                . ($told ? ' O proprietário foi avisado por email.' : ' O email ao proprietário não saiu — avisa-o por outra via.'));
+        }
+
+        if ($summary['ready'] === 'return') {
+            if ($process->stage !== RealEstatePropertyDocsRequest::STAGE) {
+                throw ValidationException::withMessages([
+                    'property_documents' => 'Só se devolvem documentos ao proprietário na etapa «' . RealEstatePropertyDocsRequest::STAGE . '», onde o link dele aceita envios.',
+                ]);
+            }
+
+            $sent = $this->returnPropertyDocuments($process);
+
+            return redirect()->back()->with('success', $sent
+                ? 'Documentos devolvidos ao proprietário. Recebeu um email com o que tem de corrigir.'
+                : 'Documentos devolvidos. O email ao proprietário não saiu — avisa-o por outra via.');
+        }
+
+        throw ValidationException::withMessages([
+            'property_documents' => match (true) {
+                $summary['approved'] => 'Os documentos já estão concluídos e aprovados.',
+                $summary['pending'] > 0 => $summary['pending'] === 1
+                    ? 'Ainda há 1 documento por validar.'
+                    : "Ainda há {$summary['pending']} documentos por validar.",
+                $summary['missing_required'] > 0 => $summary['missing_required'] === 1
+                    ? 'Falta 1 documento obrigatório.'
+                    : "Faltam {$summary['missing_required']} documentos obrigatórios.",
+                default => 'Não há documentos para concluir.',
+            },
+        ]);
+    }
+
+    /**
+     * «Invalidar» an owner file that had been approved: it becomes rejected
+     * with the note and the round reopens — exactly like «Rejeitar seleção»,
+     * so there is one path to the owner: he is told on «Devolver ao
+     * proprietário», together with any other rejection (Ricardo, 28/09/2026;
+     * credit emails at once, deliberately not copied). In «Marketing do Imóvel» the process returns to
+     * «Requisição de Documentos do Imóvel» — the property is not on the site
+     * yet — and moves forward again on the next «Concluir e aprovar». From
+     * «Anúncio do Imóvel» on it is refused: undoing the documents there would
+     * take the listing down behind everyone's back.
+     */
+    public function invalidatePropertyDocument(Request $request, $id, $documentId)
     {
         $this->checkAccess();
         $process = $this->findVisible($id);
@@ -1894,25 +2059,81 @@ class RealEstateProcessController extends Controller
         $validated = $request->validate([
             'note' => 'required|string|min:3|max:500',
         ], [
-            'note.required' => 'Diz ao proprietário porque é que o documento foi rejeitado.',
-            'note.min' => 'Diz ao proprietário porque é que o documento foi rejeitado.',
+            'note.required' => 'Diz ao proprietário porque é que o documento deixou de servir.',
+            'note.min' => 'Diz ao proprietário porque é que o documento deixou de servir.',
         ]);
+
+        if (! in_array($process->stage, [RealEstatePropertyDocsRequest::STAGE, 'Marketing do Imóvel'], true)) {
+            throw ValidationException::withMessages([
+                'property_documents' => 'Só se invalida um documento até «Marketing do Imóvel». Com o imóvel já anunciado, fala com a gestão antes de mexer nos documentos.',
+            ]);
+        }
 
         $document = $process->propertyDocuments()
             ->whereKey($documentId)
-            ->where('review_status', 'pending')
-            ->whereNotNull('submitted_at')
+            ->whereNull('created_by')
+            ->where('review_status', 'approved')
             ->firstOrFail();
 
-        $document->update([
-            'review_status' => 'rejected',
-            'reviewed_at' => now(),
-            'reviewed_by' => Auth::id(),
-            'review_note' => $validated['note'],
-        ]);
+        DB::transaction(function () use ($process, $document, $validated) {
+            $document->update([
+                'review_status' => 'rejected',
+                'reviewed_at' => now(),
+                'reviewed_by' => Auth::id(),
+                'review_note' => trim($validated['note']),
+            ]);
+
+            $process->property_docs_approved_at = null;
+            $process->property_docs_approved_by = null;
+
+            if ($process->stage !== RealEstatePropertyDocsRequest::STAGE) {
+                $from = $process->stage;
+                $process->stage = RealEstatePropertyDocsRequest::STAGE;
+                $process->save();
+
+                RealEstateProcessStageHistory::create([
+                    'real_estate_process_id' => $process->id,
+                    'user_id' => Auth::id(),
+                    'from_stage' => $from,
+                    'to_stage' => RealEstatePropertyDocsRequest::STAGE,
+                    'trigger_type' => RealEstateStageAutoAdvance::TRIGGER_MANUAL,
+                    'description' => 'Documento do imóvel invalidado: ' . trim($validated['note']),
+                ]);
+            } else {
+                $process->save();
+            }
+        });
+
+        return redirect()->back()->with('success', 'Documento invalidado. O proprietário só é avisado quando carregares em «Devolver ao proprietário».');
+    }
+
+    /**
+     * Sends the documents back: stamps the round as returned with the grouped
+     * note (one line per document, credit's buildRejectionNote) and emails
+     * the owner once, with the link. Returns whether the email went out.
+     */
+    private function returnPropertyDocuments(RealEstateProcess $process): bool
+    {
+        $items = $process->propertyDocumentChecklist()
+            ->where('applies_now', true)
+            ->flatMap(fn (array $row) => collect($row['files'])
+                ->filter(fn (array $f) => ! $f['staff_upload'] && $f['status'] === 'rejected'
+                    && $row['rejected_open_count'] > 0)
+                ->map(fn (array $f) => ['title' => $row['title'], 'note' => $f['note'] ?: 'rejeitado pelo consultor.']))
+            ->unique(fn (array $i) => $i['title'] . '|' . $i['note'])
+            ->values();
+
+        $note = Str::limit($items->map(fn (array $i) => '• ' . $i['title'] . ': ' . $i['note'])->implode("\n"), 1000, '…');
+
+        $process->forceFill([
+            'property_docs_returned_at' => now(),
+            'property_docs_return_note' => $note,
+            'property_docs_returned_by' => Auth::id(),
+        ])->save();
 
         $docsRequest = RealEstatePropertyDocsRequest::activeFor($process);
-        $sent = $docsRequest && filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)
+
+        return $docsRequest && filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)
             && \App\Services\EmailNotificationService::send(
                 'real_estate_property_document_rejected',
                 [
@@ -1920,17 +2141,15 @@ class RealEstateProcessController extends Controller
                     'client_email' => $process->owner_email,
                     'process_number' => $process->number,
                     'property_label' => $process->resolvedHouse()?->location,
-                    'document_title' => $document->propertyRequiredDocument?->title,
-                    'note' => $validated['note'],
+                    'items' => $items->all(),
+                    // Kept for the one-document wording of the same email.
+                    'document_title' => $items->count() === 1 ? $items[0]['title'] : null,
+                    'note' => $items->count() === 1 ? $items[0]['note'] : null,
                     'upload_url' => $docsRequest->publicUrl(),
                 ],
                 $process,
                 (string) $process->owner_email
             );
-
-        return redirect()->back()->with('success', $sent
-            ? 'Documento rejeitado. O proprietário recebeu um email com o motivo.'
-            : 'Documento rejeitado. O email ao proprietário não saiu — avisa-o por outra via.');
     }
 
     // ------------------------------------------- marketing do imóvel (LF-100242)
@@ -2839,12 +3058,12 @@ class RealEstateProcessController extends Controller
 
         return Inertia::render('RealEstateProcesses/CpcvPrint', [
             'process' => ['id' => $process->id, 'number' => $process->number],
-            'sections' => RealEstateCpcv::generatedSections($process, $deal),
+            'sections' => RealEstateCpcv::generatedSections($process, $deal, $cpcv),
             'clauses' => $cpcv?->clauseList() ?: [],
             'deal_is_live' => $deal ? $deal->isLive() : null,
             'deal_status_label' => $deal?->statusLabel(),
             'changes_since_snapshot' => $cpcv ? $cpcv->changesSinceSnapshot($process, $deal) : [],
-            'detail_url' => route('real-estate.process.detail', ['id' => $process->id]),
+            'viewer_is_validator' => Auth::user()->hasRole('CEO'),
         ]);
     }
 
@@ -2913,6 +3132,12 @@ class RealEstateProcessController extends Controller
             'awaiting_registration' => $process->offers->filter(fn (RealEstateOffer $o) => $o->awaitsRegistration())->count(),
             'live_count' => $process->offers->filter(fn (RealEstateOffer $o) => $o->isLive())->count(),
             'register_url' => route('real-estate.process.offer-register', ['id' => $process->id]),
+            // Same sentence the refused actions return: the card hides the
+            // create/send buttons instead of offering a click that fails.
+            'locked_reason' => $process->offersBlockReason(),
+            // LF-100385 — «CPCV» stays manual; the card suggests it after an
+            // accepted offer, while the property is still advertised.
+            'still_advertised' => $process->advertises(),
             'link' => $link ? [
                 'id' => $link->id,
                 'url' => $link->publicUrl(),
@@ -2945,10 +3170,8 @@ class RealEstateProcessController extends Controller
     /** Guarda de etapa: as propostas só se trabalham depois de o imóvel ser anunciado. */
     private function assertOffersUnlocked(RealEstateProcess $process): void
     {
-        if ($reason = $process->gateBlockReason()) {
-            throw ValidationException::withMessages([
-                'offers' => $reason . ' As propostas de compra abrem depois disso.',
-            ]);
+        if ($reason = $process->offersBlockReason()) {
+            throw ValidationException::withMessages(['offers' => $reason]);
         }
     }
 
@@ -3029,16 +3252,29 @@ class RealEstateProcessController extends Controller
             ]);
         }
 
+        // LF-100384 — the NIF typed here goes into the CPCV, so it follows the
+        // app's NIF rule (NifInput): 9 digits, or 5–20 letters/digits when the
+        // consultant marks it as foreign.
+        $foreign = $request->boolean('buyer_nif_foreign');
         $validated = $request->validate([
             'consultant_notes' => 'nullable|string|max:2000',
-            'buyer_nif' => 'nullable|string|max:20',
+            'buyer_nif_foreign' => 'nullable|boolean',
+            'buyer_nif' => $foreign
+                ? ['nullable', 'string', 'regex:/^[A-Za-z0-9]{5,20}$/']
+                : ['nullable', 'string', 'regex:/^\d{9}$/'],
+        ], [
+            'buyer_nif.regex' => $foreign
+                ? 'O NIF estrangeiro deve ter entre 5 e 20 letras ou números.'
+                : 'O NIF deve ter exatamente 9 dígitos.',
         ]);
 
         $offer->update([
             'registered_at' => now(),
             'registered_by' => Auth::id(),
-            'consultant_notes' => $validated['consultant_notes'] ?? $offer->consultant_notes,
-            'buyer_nif' => $validated['buyer_nif'] ?? $offer->buyer_nif,
+            // The registration dialog shows the current values: a field that
+            // is sent replaces them (empty clears), one left out keeps them.
+            'consultant_notes' => $request->has('consultant_notes') ? ($validated['consultant_notes'] ?? null) : $offer->consultant_notes,
+            'buyer_nif' => $request->has('buyer_nif') ? ($validated['buyer_nif'] ?? null) : $offer->buyer_nif,
         ]);
 
         return redirect()->back()->with('success', 'Proposta registada. Já pode ir ao proprietário.');
@@ -3235,10 +3471,15 @@ class RealEstateProcessController extends Controller
 
         $choice = RealEstateOfferChoiceRequest::dispatchForProcess($process, $offers, Auth::id());
 
+        // LF-100385 — offers reaching the owner move «Anúncio do Imóvel» to
+        // «Propostas Recebidas». Only once the email left (sent_at).
+        $moved = $choice->sent_at ? RealEstateStageAutoAdvance::evaluate($process->fresh()) : [];
+
         return redirect()->back()->with(
             $choice->sent_at ? 'success' : 'error',
             $choice->sent_at
                 ? 'Propostas enviadas ao proprietário (' . $offers->count() . ').'
+                    . ($moved ? ' O processo avançou para «' . end($moved) . '».' : '')
                 : 'O pedido foi criado mas o email não saiu. Confirma o email do proprietário e tenta de novo.'
         );
     }
@@ -3361,7 +3602,12 @@ class RealEstateProcessController extends Controller
             ] : null,
             // The part generated from the process data (24/09 meeting), derived
             // live — see RealEstateCpcv::generatedSections().
-            'generated' => RealEstateCpcv::generatedSections($process, $deal),
+            'generated' => RealEstateCpcv::generatedSections($process, $deal, $cpcv),
+            'previous_buyer' => $cpcv?->previousBuyerName($deal),
+            // Francisco Barbosa validates the draft; he is not told to wait for himself.
+            'viewer_is_validator' => Auth::user()->hasRole('CEO'),
+            'particular_placeholders' => RealEstateCpcv::PARTICULAR_PLACEHOLDERS,
+            'particular_max' => RealEstateCpcv::PARTICULAR_MAX,
             'print_url' => route('real-estate.process.print-cpcv', ['id' => $process->id]),
             'brief_min' => RealEstateCpcvClauseWriter::BRIEF_MIN,
             'brief_max' => RealEstateCpcvClauseWriter::BRIEF_MAX,
@@ -3429,6 +3675,65 @@ class RealEstateProcessController extends Controller
         ]);
 
         return redirect()->back()->with('success', 'Cláusulas do CPCV guardadas.');
+    }
+
+    /**
+     * LF-100386 — the CPCV elements the process cannot know (addresses,
+     * identity documents, marital status, land registry, use licence, place
+     * and date). The whole set comes from the card at once; a blank clears it.
+     * The buyer's NIF belongs to the deal offer and is written there, so the
+     * offers list and the register export show it too.
+     */
+    public function saveCpcvParticulars(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'cpcv')) {
+            abort(403, 'Não tens permissão para editar o CPCV deste processo.');
+        }
+        $this->assertCpcvUnlocked($process);
+
+        $rules = ['buyer_nif' => 'nullable|string|max:20', 'signing_date' => 'nullable|date_format:Y-m-d'];
+        foreach (array_keys(RealEstateCpcv::PARTICULARS) as $key) {
+            $rules[$key] ??= 'nullable|string|max:' . RealEstateCpcv::PARTICULAR_MAX;
+        }
+        $validated = $request->validate($rules, [
+            'buyer_nif.max' => 'O NIF do comprador não pode ter mais de 20 caracteres.',
+            'signing_date.date_format' => 'A data do contrato não é válida.',
+            '*.max' => 'Cada elemento pode ter até ' . RealEstateCpcv::PARTICULAR_MAX . ' caracteres.',
+        ]);
+
+        $deal = $process->dealOffer();
+        $buyerNif = trim((string) ($validated['buyer_nif'] ?? ''));
+        if ($buyerNif !== '' && ! $deal) {
+            throw ValidationException::withMessages([
+                'buyer_nif' => 'Ainda não há proposta aceite nem escolhida: o NIF do comprador fica na proposta.',
+            ]);
+        }
+
+        $particulars = [];
+        foreach (array_keys(RealEstateCpcv::PARTICULARS) as $key) {
+            $value = trim((string) ($validated[$key] ?? ''));
+            if ($value !== '') {
+                $particulars[$key] = $value;
+            }
+        }
+        // The buyer's elements are this buyer's: remembered with the offer so
+        // they stop printing if the deal moves to someone else.
+        if ($deal && array_intersect_key($particulars, array_flip(RealEstateCpcv::BUYER_PARTICULARS))) {
+            $particulars['buyer_offer_id'] = $deal->id;
+        }
+
+        DB::transaction(function () use ($process, $deal, $particulars, $request, $buyerNif) {
+            $this->cpcvFor($process)->update(['particulars' => $particulars ?: null]);
+
+            // Only when the card sent the field: without a deal it is not shown.
+            if ($deal && $request->has('buyer_nif')) {
+                $deal->update(['buyer_nif' => $buyerNif !== '' ? $buyerNif : null]);
+            }
+        });
+
+        return redirect()->back()->with('success', 'Elementos do CPCV guardados.');
     }
 
     /**
@@ -3790,9 +4095,14 @@ class RealEstateProcessController extends Controller
             ]);
         }
 
+        // LF-100385 — from «CPCV», the credit handed off moves the process to
+        // «Processo em Análise de Crédito»; opened earlier, it waits for «CPCV».
+        $moved = RealEstateStageAutoAdvance::evaluate($process->fresh());
+
         return redirect()->back()->with(
             'success',
             'Processo de crédito ' . ($proposal->number ?: ('#' . $proposal->id)) . ' aberto e entregue à Gestora de Crédito.'
+                . ($moved ? ' O processo avançou para «' . end($moved) . '».' : '')
         );
     }
 

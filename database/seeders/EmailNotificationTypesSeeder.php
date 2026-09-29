@@ -772,6 +772,24 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'user_id',
                 ],
             ],
+            [
+                // LF-242: quando o consultor insere (faz upload de) o recibo da sua
+                // comissão, a Direção Financeira (Liliana) tem de ser avisada por email.
+                // FinancialDirector é a função que consegue abrir o CTA (comissoes/
+                // financeira) sem 403 e é como o código trata a Liliana no financeiro.
+                'key' => 'commission_receipt_uploaded',
+                'name' => 'Recibo de Comissão Inserido',
+                'description' => 'Quando um consultor insere (faz upload de) o recibo de uma comissão. Avisa a Direção Financeira para dar seguimento ao pagamento.',
+                'category' => 'commissions',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['FinancialDirector'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
 
             // Reminders (aniversários de clientes + apólices em risco)
             [
@@ -1101,6 +1119,21 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-100383 — the round closed with «Concluir e aprovar».
+                'key' => 'real_estate_property_documents_approved',
+                'name' => 'Imobiliário — Documentos do Imóvel Aprovados',
+                'description' => 'Email ao proprietário quando o consultor conclui e aprova os documentos do imóvel.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
                 'key' => 'real_estate_rgpd_consent_confirmed',
                 'name' => 'Imobiliário — Confirmação de Consentimento RGPD ao Proprietário',
                 'description' => 'Recibo enviado ao proprietário depois de assinar o consentimento RGPD (prova, Art. 7.º).',
@@ -1125,7 +1158,8 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_type' => 'user_related',
                     'recipient_roles' => null,
                     'recipient_emails' => [],
-                    'user_related_field' => 'assigned_user_id',
+                    // LF-100383 — assigned, else creator, else the CEO.
+                    'user_related_field' => 'responsible_consultant_id',
                 ],
             ],
             [

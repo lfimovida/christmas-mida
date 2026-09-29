@@ -197,13 +197,16 @@ class FineReportWriter
         $excludedBanks = [];
         // Uma FINE expurgada (RGPD) já não sustenta nada: conta como apagada,
         // como no finesForScenario e na lista «FINEs submetidas».
-        $liveFineIds = BankFine::where('proposal_id', $proposal->id)->whereNull('purged_at')->pluck('id')->all();
-        $banks = array_values(array_filter($banks, function (array $bank) use ($liveFineIds, &$excludedBanks) {
+        // LF-100380: e uma FINE que a GC passou para outro banco já não é a
+        // desta coluna (como no finesForScenario).
+        $liveFines = BankFine::where('proposal_id', $proposal->id)->whereNull('purged_at')->get(['id', 'bank_name', 'offer_label'])->keyBy('id');
+        $banks = array_values(array_filter($banks, function (array $bank) use ($liveFines, &$excludedBanks) {
             $sourceId = $bank['source_bank_fine_id'] ?? null;
             if ($sourceId === null || $sourceId === '') {
                 return true; // nunca teve FINE rastreada (mapa preenchido à mão) — não é um órfão
             }
-            if (in_array((int) $sourceId, $liveFineIds, true)) {
+            $source = $liveFines->get((int) $sourceId);
+            if ($source && SimulationMapService::fineBelongsToColumn($source, (string) ($bank['bank_name'] ?? ''))) {
                 return true;
             }
             $excludedBanks[] = (string) ($bank['bank_name'] ?? '');
@@ -719,6 +722,20 @@ PROMPT;
         }
 
         $lines[] = 'BANCOS PROPOSTOS:';
+        // LF-100380: duas propostas do mesmo banco («CGD» e «CGD – Aquisição +
+        // obras») são duas colunas. O texto tem de dizer de qual fala, pelo
+        // nome exato da coluna — senão o valor de uma parece ser da outra.
+        $byBank = [];
+        foreach ($banks as $bank) {
+            $byBank[BankNameMatcher::canonical((string) ($bank['bank_name'] ?? ''))][] = $this->sanitize($bank['bank_name'] ?? '', 60);
+        }
+        foreach ($byBank as $code => $names) {
+            if ($code !== '' && count($names) > 1) {
+                // Sem algarismos próprios: um número na linha passava a ser um
+                // número «do mapa» para o assertNumericProvenance (revisão r3 N3).
+                $lines[] = 'Atenção: há mais do que uma proposta do mesmo banco (' . implode(' e ', array_map(fn ($n) => "«{$n}»", $names)) . '). Refere cada uma SEMPRE pelo nome exato da coluna.';
+            }
+        }
         foreach ($banks as $bank) {
             $lines[] = '- Banco: ' . $this->sanitize($bank['bank_name'] ?? 's/ nome', 60);
             foreach ($this->rowLines($this->rowsFor($bank, includeAcquisition: ! $isTransfer)) as $line) {
@@ -845,10 +862,19 @@ PROMPT;
                 }
 
                 foreach ($resolved as $index) {
-                    $value = $this->mapNumber($banks[$index]['valor_aquisicao'] ?? null);
                     $matches = false;
-                    foreach ($amount as $candidate) {
-                        $matches = $matches || ($value !== null && abs($value - $candidate) < 0.005);
+                    // LF-100380: «CGD» sozinho, com duas propostas da CGD no
+                    // mapa, pode ser qualquer uma delas — o valor tem de ser o
+                    // de uma das colunas desse banco (nunca um valor inventado).
+                    // …e, quando a mesma menção designou várias colunas do mesmo
+                    // banco (todas renomeadas, «CGD» sozinho), qualquer uma delas.
+                    $code = BankNameMatcher::canonical((string) ($banks[$index]['bank_name'] ?? ''));
+                    $group = array_filter($resolved, fn ($i) => BankNameMatcher::canonical((string) ($banks[$i]['bank_name'] ?? '')) === $code);
+                    foreach (array_unique(array_merge($this->sameBankColumns($banks, $index), count($group) > 1 ? $group : [])) as $sibling) {
+                        $value = $this->mapNumber($banks[$sibling]['valor_aquisicao'] ?? null);
+                        foreach ($amount as $candidate) {
+                            $matches = $matches || ($value !== null && abs($value - $candidate) < 0.005);
+                        }
                     }
                     if (! $matches) {
                         throw new RuntimeException('A Mida escreveu um Valor de Aquisição que não é o do Banco '
@@ -999,6 +1025,42 @@ PROMPT;
         return preg_match($before, $sentence, $found) ? $this->numberCandidates($found[1]) : [];
     }
 
+    /**
+     * LF-100380 — as colunas que uma menção da coluna $index pode designar: ela
+     * própria e, quando é a coluna PRINCIPAL de um banco com mais propostas no
+     * mapa (a menção foi só «CGD»), também as outras colunas desse banco. Uma
+     * coluna de proposta a mais («CGD – Obras») só responde por si.
+     */
+    private function sameBankColumns(array $banks, int $index): array
+    {
+        $name = (string) ($banks[$index]['bank_name'] ?? '');
+        $code = BankNameMatcher::canonical($name);
+        if ($code === '' || ! isset(BankNameMatcher::lookup()[BankNameMatcher::normalize($name)])) {
+            return [$index];
+        }
+        $out = [];
+        foreach ($banks as $i => $bank) {
+            if (BankNameMatcher::canonical((string) ($bank['bank_name'] ?? '')) === $code) {
+                $out[] = $i;
+            }
+        }
+
+        return $out;
+    }
+
+    /** LF-100380 — o banco tem uma coluna cujo cabeçalho é SÓ o banco («CGD»)? */
+    private function bankHasBareColumn(array $banks, string $code): bool
+    {
+        foreach ($banks as $bank) {
+            $name = (string) ($bank['bank_name'] ?? '');
+            if (BankNameMatcher::canonical($name) === $code && isset(BankNameMatcher::lookup()[BankNameMatcher::normalize($name)])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** Revisão C-2 — o nome da coluna e os aliases do BankNameMatcher, normalizados. */
     private function bankForms(array $bank): array
     {
@@ -1011,19 +1073,57 @@ PROMPT;
         return array_values(array_filter(array_unique($forms)));
     }
 
-    /** Revisão C-2 — índices dos bancos nomeados no texto, pelo nome da coluna ou por um alias. */
+    /**
+     * Revisão C-2 — índices dos bancos nomeados no texto, pelo nome da coluna ou por um alias.
+     *
+     * LF-100380: duas ofertas do mesmo banco são duas colunas («CGD» e «CGD –
+     * Aquisição + obras») e o «cgd» da primeira está DENTRO do nome da segunda.
+     * Uma menção só conta para um banco quando não faz parte de uma menção mais
+     * longa de outra coluna — senão «CGD – Aquisição + obras» nomeava as duas e
+     * o valor de aquisição de uma era exigido à outra.
+     */
     private function banksNamedIn(string $text, array $banks): array
     {
         $flat = ' ' . BankNameMatcher::normalize($text) . ' ';
-        $found = [];
+        // Uma coluna de oferta a mais («CGD – Aquisição + obras») ao lado de
+        // outra do mesmo banco só responde pelo seu nome completo: «CGD» ou
+        // «Caixa Geral» sozinhos são a coluna principal do banco.
+        $canonicals = array_map(fn (array $bank) => BankNameMatcher::canonical((string) ($bank['bank_name'] ?? '')), $banks);
+        $shared = array_count_values(array_filter($canonicals, fn ($c) => $c !== ''));
+        // [índice do banco, início, fim] de cada menção encontrada.
+        $spans = [];
         foreach ($banks as $index => $bank) {
-            foreach ($this->bankForms($bank) as $form) {
-                if (str_contains($flat, ' ' . $form . ' ')) {
-                    $found[] = $index;
-                    break;
+            $own = BankNameMatcher::normalize((string) ($bank['bank_name'] ?? ''));
+            // Só quando o banco TEM uma coluna que é só o banco («CGD»): com as
+            // duas renomeadas («CGD – Aquisição» / «CGD – Aquisição + obras»),
+            // «CGD» sozinho pode ser qualquer uma (revisão r10 F3).
+            $isExtraOffer = ($shared[$canonicals[$index]] ?? 0) > 1 && $own !== '' && ! isset(BankNameMatcher::lookup()[$own])
+                && $this->bankHasBareColumn($banks, $canonicals[$index]);
+            foreach ($isExtraOffer ? [$own] : $this->bankForms($bank) as $form) {
+                $needle = ' ' . $form . ' ';
+                for ($at = strpos($flat, $needle); $at !== false; $at = strpos($flat, $needle, $at + 1)) {
+                    $spans[] = [$index, $at, $at + strlen($needle)];
                 }
             }
         }
+
+        $found = [];
+        foreach ($spans as [$index, $start, $end]) {
+            if (in_array($index, $found, true)) {
+                continue;
+            }
+            $inside = false;
+            foreach ($spans as [$other, $otherStart, $otherEnd]) {
+                if ($other !== $index && $otherStart <= $start && $otherEnd >= $end && ($otherEnd - $otherStart) > ($end - $start)) {
+                    $inside = true;
+                    break;
+                }
+            }
+            if (! $inside) {
+                $found[] = $index;
+            }
+        }
+        sort($found);
 
         return $found;
     }

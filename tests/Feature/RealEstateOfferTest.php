@@ -129,6 +129,92 @@ class RealEstateOfferTest extends TestCase
         $this->assertCount(1, $this->process->liveOffers());
     }
 
+    public function test_registering_saves_the_buyer_nif_given_in_the_registration(): void
+    {
+        $offer = $this->receivedOffer();
+
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.register-offer', ['id' => $this->process->id, 'offerId' => $offer->id]), [
+                'buyer_nif' => '123456789',
+                'buyer_nif_foreign' => false,
+            ])
+            ->assertSessionHasNoErrors();
+
+        $offer = $offer->fresh();
+        $this->assertSame('registada', $offer->status());
+        $this->assertSame('123456789', $offer->buyer_nif);
+    }
+
+    public function test_a_buyer_nif_that_is_not_nine_digits_is_refused_and_the_offer_stays_received(): void
+    {
+        $offer = $this->receivedOffer();
+
+        foreach (['12345678', '1234567890', '12345678A'] as $nif) {
+            $this->actingAs($this->consultant)
+                ->post(route('real-estate.process.register-offer', ['id' => $this->process->id, 'offerId' => $offer->id]), [
+                    'buyer_nif' => $nif,
+                ])
+                ->assertSessionHasErrors(['buyer_nif' => 'O NIF deve ter exatamente 9 dígitos.']);
+        }
+
+        $offer = $offer->fresh();
+        $this->assertSame('recebida', $offer->status());
+        $this->assertNull($offer->buyer_nif);
+    }
+
+    public function test_a_foreign_buyer_nif_takes_letters_and_digits_from_5_to_20(): void
+    {
+        $offer = $this->receivedOffer();
+
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.register-offer', ['id' => $this->process->id, 'offerId' => $offer->id]), [
+                'buyer_nif' => 'AB12',
+                'buyer_nif_foreign' => true,
+            ])
+            ->assertSessionHasErrors(['buyer_nif' => 'O NIF estrangeiro deve ter entre 5 e 20 letras ou números.']);
+        $this->assertSame('recebida', $offer->fresh()->status());
+
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.register-offer', ['id' => $this->process->id, 'offerId' => $offer->id]), [
+                'buyer_nif' => 'ES12345678Z',
+                'buyer_nif_foreign' => true,
+            ])
+            ->assertSessionHasNoErrors();
+        $this->assertSame('ES12345678Z', $offer->fresh()->buyer_nif);
+    }
+
+    public function test_registering_without_sending_a_nif_keeps_the_one_the_buyer_gave(): void
+    {
+        $offer = $this->receivedOffer(['buyer_nif' => '987654321', 'consultant_notes' => 'Ligar à tarde.']);
+
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.register-offer', ['id' => $this->process->id, 'offerId' => $offer->id]))
+            ->assertSessionHasNoErrors();
+
+        $offer = $offer->fresh();
+        $this->assertSame('987654321', $offer->buyer_nif);
+        $this->assertSame('Ligar à tarde.', $offer->consultant_notes);
+    }
+
+    public function test_clearing_the_nif_and_notes_shown_in_the_registration_clears_them(): void
+    {
+        // The dialog opens with the stored values; emptying a field is a
+        // decision, not «leave it as it was».
+        $offer = $this->receivedOffer(['buyer_nif' => '987654321', 'consultant_notes' => 'Nota errada.']);
+
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.register-offer', ['id' => $this->process->id, 'offerId' => $offer->id]), [
+                'buyer_nif' => '',
+                'consultant_notes' => '',
+            ])
+            ->assertSessionHasNoErrors();
+
+        $offer = $offer->fresh();
+        $this->assertSame('registada', $offer->status());
+        $this->assertNull($offer->buyer_nif);
+        $this->assertNull($offer->consultant_notes);
+    }
+
     public function test_registering_twice_is_refused(): void
     {
         $offer = $this->makeRegisteredOffer($this->process);
@@ -368,6 +454,52 @@ class RealEstateOfferTest extends TestCase
                 'buyer_name' => 'João', 'amount' => 1000,
             ])
             ->assertSessionHasErrors('offers');
+
+        // In «Novo» the true sentence is the stage one: the RGPD alone does
+        // not open offers, so «abrem depois disso» would mislead.
+        $this->assertStringContainsString('«Anúncio do Imóvel»', session('errors')->first('offers'));
+    }
+
+    /**
+     * Gate cleared is not enough: offers open with the listing. Before
+     * «Anúncio do Imóvel» every offer write is refused, and the card gets the
+     * sentence instead of buttons (Ricardo, 28/09/2026 — dev rehearsal).
+     */
+    public function test_offers_stay_closed_until_the_property_is_advertised(): void
+    {
+        $received = $this->receivedOffer();
+        $registered = $this->makeRegisteredOffer($this->process);
+
+        foreach (['Angariação do Imóvel', 'Requisição de Documentos do Imóvel', 'Marketing do Imóvel'] as $stage) {
+            $this->process->forceFill(['stage' => $stage])->save();
+            $as = $this->actingAs($this->consultant);
+
+            $as->post(route('real-estate.process.store-offer', ['id' => $this->process->id]), ['buyer_name' => 'João', 'amount' => 1000])
+                ->assertSessionHasErrors('offers');
+            $as->post(route('real-estate.process.create-offer-link', ['id' => $this->process->id]))
+                ->assertSessionHasErrors('offers');
+            $as->post(route('real-estate.process.register-offer', ['id' => $this->process->id, 'offerId' => $received->id]))
+                ->assertSessionHasErrors('offers');
+            $as->post(route('real-estate.process.accept-offer', ['id' => $this->process->id, 'offerId' => $registered->id]))
+                ->assertSessionHasErrors('offers');
+            $as->post(route('real-estate.process.send-offer-choice', ['id' => $this->process->id]), ['offer_ids' => [$registered->id]])
+                ->assertSessionHasErrors('offers');
+
+            $this->assertStringContainsString('«Anúncio do Imóvel»', (string) $this->offersPayload()['locked_reason'], $stage);
+        }
+
+        $this->assertSame(2, $this->process->offers()->count());
+        $this->assertSame(0, $this->process->offerLinks()->count());
+        $this->assertNull($received->fresh()->registered_at);
+        $this->assertNull($registered->fresh()->accepted_at);
+
+        // Positive control: the same process once advertised takes offers.
+        $this->process->forceFill(['stage' => 'Anúncio do Imóvel'])->save();
+        $this->assertNull($this->offersPayload()['locked_reason']);
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.store-offer', ['id' => $this->process->id]), ['buyer_name' => 'João', 'amount' => 1000])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(3, $this->process->offers()->count());
     }
 
     // ------------------------------------------------------------- helpers
