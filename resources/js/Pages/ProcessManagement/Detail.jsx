@@ -17,6 +17,7 @@ import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/Proces
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
 import MessageTextarea, { MessagePreview } from "@/Components/ProcessManagement/MessageTextarea";
+import FileInput from "@/Components/FileInput";
 import WhatsAppMedia, { whatsappAttachmentProblem, whatsappSaveCategoryOptions, WHATSAPP_ATTACHMENT_ACCEPT } from "@/Components/ProcessManagement/WhatsAppMedia";
 import AssignmentCard from "@/Components/AssignmentCard";
 import { FINANCING_TYPES, financingTypeLabel } from "@/lib/financingTypes";
@@ -2500,7 +2501,10 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                 // sempre foi.
                 forceFormData: !!sendAttachment,
                 preserveScroll: true,
-                preserveState: false, // Reload the page data
+                // Reload the page data on success; on a validation error (e.g.
+                // a refused attachment) keep what she wrote and chose — only the
+                // error changes (validação do #434).
+                preserveState: 'errors',
                 onSuccess: (page) => {
                     resetForm();
                     // A nota grava sempre, mas a cópia por email pode não ter
@@ -2512,7 +2516,16 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                     // o cliente, cobre também o consultor e o parceiro.
                     const warning = page?.props?.flash?.warning;
                     if (warning) {
-                        handleToast({ message: 'Nota adicionada, mas o email não saiu', description: warning, type: 'warning' });
+                        // A warning that is only about WhatsApp (the channel,
+                        // or an attachment that did not go) must not be titled
+                        // as an e-mail failure. E-mail warnings always say the
+                        // e-mail «NÃO» went, or that it went to some.
+                        const aboutEmail = /\bemails?\b[^.]*\bN[ÃA]O\b|o email seguiu/i.test(warning);
+                        handleToast({
+                            message: aboutEmail ? 'Nota adicionada, mas o email não saiu' : 'Nota adicionada, com um aviso',
+                            description: warning,
+                            type: 'warning',
+                        });
                     } else {
                         handleToast({ message: 'Nota adicionada', type: 'success' });
                     }
@@ -2667,16 +2680,18 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                         ))}
                                         {canAttach && (
                                             <div className="ml-7 space-y-1">
-                                                <label className="block text-xs font-bold text-gray-600">
+                                                <p className="text-xs font-bold text-gray-600">
                                                     Anexo para o cliente (opcional) — PDF até 100 MB ou imagem JPG/PNG até 5 MB
-                                                    <input
-                                                        ref={attachmentInputRef}
-                                                        type="file"
-                                                        accept={WHATSAPP_ATTACHMENT_ACCEPT}
-                                                        onChange={(e) => setAttachment(e.target.files?.[0] || null)}
-                                                        className="mt-1 block w-full max-w-full text-xs text-gray-600 file:mr-2 file:rounded-full file:border-0 file:bg-white file:px-3 file:py-1 file:text-xs file:font-bold file:text-primary"
-                                                    />
-                                                </label>
+                                                </p>
+                                                {/* The platform's pt-PT file field (LF-100384): the
+                                                    browser's own control reads «Choose File». */}
+                                                <FileInput
+                                                    ref={attachmentInputRef}
+                                                    file={attachment}
+                                                    accept={WHATSAPP_ATTACHMENT_ACCEPT}
+                                                    onChange={(e) => setAttachment(e.target.files?.[0] || null)}
+                                                    buttonClassName="bg-white text-primary hover:bg-gray-100 border border-gray-200"
+                                                />
                                                 {attachment && !attachmentProblem && (
                                                     <p className="text-[11px] text-gray-500">
                                                         Segue por WhatsApp a seguir ao texto da nota.{" "}

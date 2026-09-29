@@ -160,8 +160,11 @@ class WhatsAppMediaSendTest extends TestCase
             'graph.facebook.com/v21.0/111222333/messages' => Http::response(['messages' => [['id' => 'wamid.TXT']]], 200),
         ]);
 
+        // The text went and only the file did not: the warning says exactly
+        // that, and never «não seguiu por WhatsApp» (validação do #434).
         $this->note($cm, $proposal, $this->pdf())
-            ->assertSessionHas('warning', fn ($w) => str_contains($w, 'o texto seguiu, mas a Meta recusou o anexo'));
+            ->assertSessionHas('warning', fn ($w) => str_contains($w, 'o texto seguiu por WhatsApp, mas o anexo não: a Meta recusou o ficheiro')
+                && ! str_contains($w, 'não seguiu por WhatsApp'));
 
         $file = WhatsAppMessage::whereNotNull('media_type')->firstOrFail();
         $this->assertSame('failed', $file->status);

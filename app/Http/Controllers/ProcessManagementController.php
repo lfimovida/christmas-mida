@@ -6626,6 +6626,7 @@ class ProcessManagementController extends Controller
         $whatsappRequested = in_array('whatsapp', $channels, true)
             && in_array('cliente', $targets, true);
         $whatsappProblem = null;
+        $whatsappAttachmentProblem = null;
         $whatsappWentOut = false;
 
         if ($whatsappRequested) {
@@ -6713,10 +6714,14 @@ class ProcessManagementController extends Controller
                                     Auth::id(),
                                 );
 
+                                // The text DID go: this is the attachment's own
+                                // problem, worded apart (validação do #434) —
+                                // «não seguiu por WhatsApp» followed by «o texto
+                                // seguiu» contradicted itself.
                                 if (!$sentFile) {
-                                    $whatsappProblem = 'o texto seguiu, mas o anexo não — o canal recusou o envio do ficheiro';
+                                    $whatsappAttachmentProblem = 'o canal recusou o envio do ficheiro';
                                 } elseif ($sentFile->status === 'failed') {
-                                    $whatsappProblem = 'o texto seguiu, mas a Meta recusou o anexo (ver o registo na conversa do processo)';
+                                    $whatsappAttachmentProblem = 'a Meta recusou o ficheiro (ver o registo na conversa do processo)';
                                 }
                             }
                         }
@@ -6792,6 +6797,9 @@ class ProcessManagementController extends Controller
         // que falhou foi o WhatsApp mandaria a equipa corrigir o endereço errado.
         if ($whatsappProblem !== null) {
             $warningParts[] = 'A nota foi guardada, mas não seguiu por WhatsApp: ' . $whatsappProblem . '.';
+        }
+        if ($whatsappAttachmentProblem !== null) {
+            $warningParts[] = 'A nota foi guardada e o texto seguiu por WhatsApp, mas o anexo não: ' . $whatsappAttachmentProblem . '.';
         }
 
         $emailWarning = $warningParts ? implode(' ', $warningParts) : null;

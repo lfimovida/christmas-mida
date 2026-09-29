@@ -7,6 +7,7 @@
 //
 // Correr: `node tests/js/whatsappMedia.test.mjs`.
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
 import { loadModule, renderPage } from './renderPage.mjs';
 
 let passed = 0;
@@ -73,6 +74,13 @@ test('o aviso do anexo segue os limites da Meta, de cada lado do limite', () => 
     assert.match(p({ type: 'application/pdf', size: 100 * MB + 1 }), /PDF excede 100 MB/);
     assert.match(p({ type: 'application/x-msdownload', size: 10 }), /PDF ou uma imagem/);
     assert.strictEqual(p(null), null);
+});
+
+test('o anexo da nota usa o campo pt-PT da plataforma, não o do browser', () => {
+    // Validação do #434: o input nativo mostrava «Choose File / No file chosen».
+    const src = readFileSync(new URL('../../resources/js/Pages/ProcessManagement/Detail.jsx', import.meta.url), 'utf8');
+    assert.match(src, /<FileInput[^>]*accept=\{WHATSAPP_ATTACHMENT_ACCEPT\}/s, 'o anexo passa pelo FileInput');
+    assert.doesNotMatch(src, /<input[^>]*type="file"[^>]*accept=\{WHATSAPP_ATTACHMENT_ACCEPT\}/s, 'nenhum input nativo para o anexo');
 });
 
 console.log(`\n${passed} ok`);
