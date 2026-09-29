@@ -89,6 +89,9 @@ class HandleInertiaRequests extends Middleware
                 'financialEscriturados' => RouteRoleGate::allows($user, 'financial.escriturados'),
                 'generateCommissions' => RouteRoleGate::allows($user, 'commissions.generate'),
                 'rvsSync' => RouteRoleGate::allows($user, 'rvs.sync'),
+                // LF-100197 — Pagamentos Internos / Consultores (o `role:` das rotas).
+                'paymentsInternal' => RouteRoleGate::allows($user, 'payments.internal'),
+                'paymentsConsultant' => RouteRoleGate::allows($user, 'payments.consultant'),
                 // LF-100372 — o envelope do topo (caixa inteligente): a mesma
                 // guarda da rota process-email.inbox.
                 'processEmail' => \App\Support\ProcessEmailAccess::canUseMailbox($user),
