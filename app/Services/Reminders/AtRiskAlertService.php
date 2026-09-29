@@ -175,10 +175,11 @@ class AtRiskAlertService
         // avisos passaram para depois da resposta (LF-100329) ninguém escrevia
         // rvs_syncs.at_risk_notified e a coluna ficava a 0 com consultores
         // avisados. Conta os utilizadores avisados (dono da carteira), como o
-        // resumo acima; melhor esforço, porque os avisos já saíram. Soma, não
-        // substitui: uma segunda passagem para a mesma sincronização (um
-        // «terminating» repetido) já não encontra ninguém por avisar e, com um
-        // update, apagava a contagem real com um 0.
+        // resumo acima; melhor esforço, porque os avisos já saíram. Uma segunda
+        // passagem para a mesma sincronização (um «terminating» repetido) não
+        // encontra ninguém por avisar: com 0 não se escreve nada (sem a guarda
+        // um update apagava a contagem real — viu-se no teste), e se encontrar
+        // alguém soma-se, em vez de substituir a contagem da primeira.
         if ($syncId !== null && $notifiedUsers > 0) {
             try {
                 RvsSync::whereKey($syncId)->increment('at_risk_notified', $notifiedUsers);

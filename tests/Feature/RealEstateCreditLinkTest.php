@@ -242,6 +242,13 @@ class RealEstateCreditLinkTest extends TestCase
         $this->assertStringStartsWith('Passar a «CPCV» é contigo', $stageCard);
         $this->assertStringContainsString('Passar a «CPCV» é contigo', $hint);
         $this->assertStringNotContainsString('muda a etapa deste processo para «Processo em Análise de Crédito»', $hint);
+        $this->assertStringContainsString('a seguir o processo avança sozinho', $hint);
+
+        // Com o automatismo desligado não se promete o avanço sozinho.
+        $this->process->forceFill(['auto_advance_enabled' => false])->save();
+        $manual = $this->creditPayload()['open_hint'];
+        $this->assertStringContainsString('Passar a «CPCV» é contigo', $manual);
+        $this->assertStringNotContainsString('sozinho', $manual);
 
         // No CPCV (automatismo desligado, senão já teria avançado sozinho) o
         // passo é a etapa do crédito.

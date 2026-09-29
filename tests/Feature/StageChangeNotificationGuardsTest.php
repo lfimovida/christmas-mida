@@ -139,6 +139,9 @@ class StageChangeNotificationGuardsTest extends TestCase
             'mails'         => count($this->sent),
             'email_log'     => ProposalEmailLog::where('proposal_id', $proposal->id)->count(),
             'bell'          => DB::table('notifications')->count(),
+            // Nenhuma das rotas PATCH de etapa escreve ProposalStatusHistory
+            // (nem antes deste PR): o rasto de uma mudança de financiamento são
+            // o registo de emails e o sino. Fica só como armadilha.
             'stage_history' => ProposalStatusHistory::where('proposal_id', $proposal->id)->count(),
         ];
     }
@@ -174,7 +177,6 @@ class StageChangeNotificationGuardsTest extends TestCase
         $response->assertSessionMissing('warning');
         $this->assertSame('Crédito Aprovado', $proposal->fresh()->stage);
         $this->assertSame($afterRealChange, $this->footprint($proposal), 'gravar a mesma etapa não notifica nem regista nada');
-        $this->assertSame(0, ProposalStatusHistory::where('proposal_id', $proposal->id)->count());
     }
 
     public function test_saving_the_same_stage_from_the_kanban_sends_nothing_and_says_so(): void
@@ -193,7 +195,8 @@ class StageChangeNotificationGuardsTest extends TestCase
 
         $this->fromKanbanApi($proposal, 'Crédito Aprovado')
             ->assertOk()
-            ->assertJson(['success' => true, 'unchanged' => true, 'warning' => null]);
+            ->assertJson(['success' => true, 'unchanged' => true, 'warning' => null,
+                'message' => 'O processo já estava em «Crédito Aprovado»: a etapa não mudou.']);
 
         $this->assertSame($mailsBefore, count($this->sent), '0 emails');
         $this->assertSame($before, $this->footprint($proposal));
@@ -276,6 +279,35 @@ class StageChangeNotificationGuardsTest extends TestCase
         $this->assertIsString($json['warning']);
         $this->assertStringContainsString('"Financiamento Cancelado/Descontinuado (Cliente)"', $json['warning']);
         $this->assertStringContainsString('desligado em Admin → Definições de Email', $json['warning']);
+    }
+
+    /**
+     * O kanban usa router.patch (X-Inertia), não o JSON: é esse o ramo que
+     * tem de levar o aviso, e o «a etapa não mudou» numa não-mudança.
+     */
+    public function test_the_kanban_inertia_branch_carries_the_warning_and_the_unchanged_notice(): void
+    {
+        $proposal = $this->makeProposal('Banco Selecionado');
+
+        $kanban = fn (string $stage, ?Proposal $p = null) => $this->actingAs($this->creditManager)
+            ->from('/processos/etapa/x')
+            ->withHeaders(['X-Inertia' => 'true'])
+            ->patch(route('process.update-stage', ['id' => ($p ?? $proposal)->id]), ['stage' => $stage]);
+
+        $response = $kanban('Crédito Aprovado');
+        // Âncora positiva: a etapa mudou e o cliente foi avisado — sem aviso.
+        $response->assertRedirect()->assertSessionMissing('warning');
+        $this->assertSame('Crédito Aprovado', $proposal->fresh()->stage);
+        $this->assertNotEmpty(array_filter($this->sent, fn ($m) => in_array('cliente@teste.pt', $m['to'], true)));
+
+        $again = $kanban('Crédito Aprovado');
+        $again->assertSessionMissing('warning');
+        $again->assertSessionHas('success', 'O processo já estava em «Crédito Aprovado»: a etapa não mudou.');
+
+        $this->disable('funding_approved_client');
+        $off = $kanban('Crédito Aprovado', $this->makeProposal('Banco Selecionado'));
+        $off->assertSessionHas('warning');
+        $this->assertStringContainsString('"Crédito Aprovado (Cliente)"', session('warning'));
     }
 
     // ——— Achado 1: «..» ———

@@ -5605,18 +5605,27 @@ class ProcessManagementController extends Controller
             \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
         );
 
+        // Não se diz «ninguém foi notificado»: o reenvio do RGPD pode ter saído.
+        $unchanged = 'O processo já estava em «' . $proposal->stage . '»: a etapa não mudou.';
+
         if ($jsonForApi && ! $request->header('X-Inertia')) {
             return response()->json([
                 'success'   => true,
                 'unchanged' => true,
                 'warning'   => $warning,
-                'message'   => 'A etapa não mudou — ninguém foi notificado.',
+                'message'   => $unchanged,
                 'number'    => $proposal->number,
             ]);
         }
 
-        return $warning
-            ? redirect()->back()->with('warning', $warning)
+        if ($warning) {
+            return redirect()->back()->with('warning', $warning);
+        }
+
+        // O kanban (flashToastPayload) mostra este texto em vez de «Processo
+        // movido para …»; o detalhe mantém o seu «Processo guardado».
+        return $jsonForApi
+            ? redirect()->back()->with('success', $unchanged)
             : redirect()->back();
     }
 

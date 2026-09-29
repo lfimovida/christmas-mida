@@ -522,7 +522,8 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
         if (warning) {
             handleToast({ message: `Processo movido para "${stage}", mas o email ao cliente não saiu`, description: warning, type: 'warning' });
         } else {
-            handleToast({ message: `Processo movido para "${stage}"`, type: 'success' });
+            // LF-100416: numa etapa que não mudou o servidor di-lo no flash 'success'.
+            handleToast({ message: page?.props?.flash?.success || `Processo movido para "${stage}"`, type: 'success' });
         }
     };
 
