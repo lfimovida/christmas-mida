@@ -18,7 +18,7 @@ class EnvironmentBoundary extends Component {
     }
 
     componentDidCatch(error) {
-        console.error("Mida: escritório 3D indisponível; a mostrar o avatar sem escritório.", error);
+        console.error("Mida: escritório 3D indisponível; a mostrar o avatar sem escritório.", error?.message);
         this.props.onError();
     }
 
