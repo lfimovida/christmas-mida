@@ -53,6 +53,7 @@ class RgpdProcessEmailPurgeTest extends TestCase
             $email->refresh();
             $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $email->subject);
             $this->assertNull($email->body_text);
+            $this->assertNull($email->from_name);
             $this->assertNull($email->to);
             $this->assertNull($email->message_id);
             $this->assertNotNull($email->purged_at);

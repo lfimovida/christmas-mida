@@ -158,7 +158,7 @@ class ProcessEmailController extends Controller
     }
 
     public const AI_NOTICE = 'O resumo é pedido ao serviço de IA da plataforma (Azure OpenAI). Vai a hora, o sentido, o assunto e o texto de cada email do dia, '
-        . 'sem as mensagens citadas; endereços de email, NIF, IBAN e telefones são substituídos antes do envio. '
+        . 'sem as mensagens citadas; os nomes e NIF dos titulares, endereços de email, NIF, IBAN e telefones são substituídos antes do envio. '
         . 'O resumo fica no processo e é apagado se o titular retirar o consentimento.';
 
     public function markAllRead(Request $request)
@@ -255,6 +255,11 @@ class ProcessEmailController extends Controller
             throw ValidationException::withMessages(['sync' => 'Liga primeiro a tua caixa de email.']);
         }
 
+        // Em espera depois de uma falha: não se força (três palavras-passe
+        // recusadas seguidas são como o servidor bloqueia uma conta).
+        if ($mailbox->last_error_code && $mailbox->next_poll_at && $mailbox->next_poll_at->isFuture()) {
+            throw ValidationException::withMessages(['sync' => 'A última leitura falhou (' . self::errorLabel($mailbox->last_error_code) . '). A próxima tentativa é às ' . $mailbox->next_poll_at->format('H:i') . '.']);
+        }
         // Uma leitura já em curso (a do cron) segura a caixa: não se força.
         if ($mailbox->next_poll_at && $mailbox->next_poll_at->gt(now()->addMinutes((int) config('process_email.poll_minutes') + 1))) {
             return redirect()->back()->with('success', 'A caixa já está a ser lida. Atualiza a página dentro de instantes.');
@@ -455,13 +460,20 @@ class ProcessEmailController extends Controller
         $ascii = Str::ascii($name);
         $disposition = $request->boolean('download') ? 'attachment' : 'inline';
 
-        return response($content, 200, [
-            'Content-Type'            => array_key_exists((string) $attachment->mime, AttachmentStore::ALLOWED) ? $attachment->mime : 'application/octet-stream',
-            'Content-Disposition'     => HeaderUtils::makeDisposition($disposition, $name, $ascii !== '' ? str_replace(['/', '\\', '%'], '_', $ascii) : 'anexo'),
-            'X-Content-Type-Options'  => 'nosniff',
-            'Content-Security-Policy' => 'sandbox',
-            'Cache-Control'           => 'private, no-cache, no-store, must-revalidate',
-        ]);
+        $headers = [
+            'Content-Type'           => array_key_exists((string) $attachment->mime, AttachmentStore::ALLOWED) ? $attachment->mime : 'application/octet-stream',
+            'Content-Disposition'    => HeaderUtils::makeDisposition($disposition, $name, $ascii !== '' ? str_replace(['/', '\\', '%'], '_', $ascii) : 'anexo'),
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control'          => 'private, no-cache, no-store, must-revalidate',
+        ];
+        // Nas imagens, sandbox. Num PDF não: o leitor de PDF do Chrome não abre
+        // num documento em sandbox, e os bytes já foram verificados (%PDF-),
+        // como os documentos do processo, que também não o levam.
+        if (str_starts_with((string) $attachment->mime, 'image/')) {
+            $headers['Content-Security-Policy'] = 'sandbox';
+        }
+
+        return response($content, 200, $headers);
     }
 
     /**
@@ -544,6 +556,22 @@ class ProcessEmailController extends Controller
     // ------------------------------------------------------------------
     // Auxiliares
     // ------------------------------------------------------------------
+
+    /**
+     * Os emails recebidos por ler na caixa inteligente dela: os mesmos que a
+     * página mostra (os seus processos, os últimos INBOX_DAYS dias), para o
+     * número no envelope nunca apontar para uma lista vazia.
+     */
+    public static function unreadCount(User $user): int
+    {
+        return ProcessEmail::where('user_id', $user->id)
+            ->where('direction', ProcessEmail::DIRECTION_IN)
+            ->whereNull('read_at')
+            ->whereNull('purged_at')
+            ->where('sent_at', '>=', now()->subDays(self::INBOX_DAYS)->startOfDay())
+            ->whereIn('proposal_id', ProcessEmailAccess::scopeProposals(Proposal::query(), $user)->select('id'))
+            ->count();
+    }
 
     public static function mailboxPayload(User $user): array
     {

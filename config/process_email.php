@@ -56,8 +56,10 @@ return [
     // De quantos em quantos minutos cada caixa é lida.
     'poll_minutes' => (int) EnvDefault::get('PROCESS_EMAIL_POLL_MINUTES', 5),
 
-    // Uma mensagem acima disto guarda-se só com o cabeçalho e um aviso.
-    'max_message_bytes' => (int) EnvDefault::get('PROCESS_EMAIL_MAX_MESSAGE_BYTES', 25 * 1024 * 1024),
+    // Uma mensagem acima disto guarda-se só com o cabeçalho e um aviso. 20 MB
+    // em bruto (base64) são ~15 MB de anexo — o limite de 16 MB dos
+    // documentos já recusava o que viesse acima; e o PHP tem 512 MB.
+    'max_message_bytes' => (int) EnvDefault::get('PROCESS_EMAIL_MAX_MESSAGE_BYTES', 20 * 1024 * 1024),
 
     // Tempo máximo de uma operação de rede com o servidor de email (segundos).
     'timeout' => (int) EnvDefault::get('PROCESS_EMAIL_TIMEOUT', 30),

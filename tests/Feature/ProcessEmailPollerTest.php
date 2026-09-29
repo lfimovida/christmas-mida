@@ -155,28 +155,188 @@ class ProcessEmailPollerTest extends TestCase
         $this->assertSame('reply', $email->matched_by);
     }
 
-    public function test_a_bank_reply_marks_the_bank_as_responded_but_a_webmail_sender_does_not(): void
+    public function test_a_bank_reply_marks_the_bank_as_responded_but_not_spoofs_bounces_or_old_mail(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         [$proposal] = $this->creditProcess($gc, '5001');
         $mailbox = $this->connectMailbox($gc);
-        foreach (['BPI' => 'simulacoes@bpi.test', 'CGD' => 'credito@cgd.test'] as $bank => $address) {
+        $ids = [];
+        foreach (['BPI' => 'simulacoes@bpi.test', 'CGD' => 'credito@cgd.test', 'NB' => 'credito@nb.test', 'SANT' => 'credito@sant.test'] as $bank => $address) {
+            $ids[$bank] = 'lf.' . $proposal->id . '.' . str_pad(strtolower($bank), 24, 'x') . '@lfimovida.pt';
             ProposalEmailLog::create([
                 'proposal_id' => $proposal->id, 'email_type_key' => 'documents_sent_to_bank',
                 'recipient_email' => $address, 'recipient_name' => $bank, 'subject' => '[LF-5001]',
-                'context' => ['bank_name' => $bank], 'sent_at' => now()->subDays(2),
+                'message_id' => $ids[$bank], 'context' => ['bank_name' => $bank], 'sent_at' => now()->subDays(2),
             ]);
         }
 
-        $this->imap->deliver($gc->email, $this->rawEmail(['from' => 'Gestor <gestor@bpi.test>', 'subject' => 'Re: [LF-5001] FINE']));
-        $this->imap->deliver($gc->email, $this->rawEmail(['from' => 'Alguem <cgd.falso@gmail.com>', 'subject' => 'Re: [LF-5001] sou a CGD']));
+        // Âncora: o gestor do BPI responde ao nosso email.
+        $this->imap->deliver($gc->email, $this->rawEmail(['from' => 'Gestor <gestor@bpi.test>', 'subject' => 'Re: FINE', 'in_reply_to' => $ids['BPI']]));
+        // Webmail a fingir ser a CGD, com o token no assunto.
+        $this->imap->deliver($gc->email, $this->rawEmail(['from' => 'Alguem <cgd.falso@gmail.com>', 'subject' => 'Re: [LF-5001] sou a CGD', 'in_reply_to' => $ids['CGD']]));
+        // O domínio certo mas só pelo token (sem o nosso Message-ID): texto que qualquer um escreve.
+        $this->imap->deliver($gc->email, $this->rawEmail(['from' => 'x <x@cgd.test>', 'subject' => 'Re: [LF-5001] ok']));
+        // Aviso de não entrega do Exchange do Novo Banco, a responder ao nosso email.
+        $this->imap->deliver($gc->email, "Auto-Submitted: auto-replied\r\n" . $this->rawEmail(['from' => 'MicrosoftExchange <postmaster@nb.test>', 'subject' => 'Undeliverable: [LF-5001] Documentação', 'in_reply_to' => $ids['NB']]));
+        // Uma resposta do Santander de ANTES do último pedido a esse banco.
+        $this->imap->deliver($gc->email, $this->rawEmail(['from' => 'g <g@sant.test>', 'subject' => 'Re: antigo', 'in_reply_to' => $ids['SANT'], 'date' => now()->subDays(3)->format(DATE_RFC2822)]));
 
         $this->poller()->pollMailbox($mailbox->id);
 
+        $this->assertSame(5, ProcessEmail::count());
         $this->assertSame(['BPI'], ProposalBankResponse::whereNotNull('responded_at')->pluck('bank_name')->all());
         $this->assertSame('BPI', ProcessEmail::where('from_email', 'gestor@bpi.test')->value('bank_name'));
         $this->assertNull(ProcessEmail::where('from_email', 'cgd.falso@gmail.com')->value('bank_name'));
         $this->assertNull(ProposalBankResponse::where('bank_name', 'BPI')->value('responded_by'));
+    }
+
+    public function test_direction_comes_from_the_folder_not_from_a_forged_from(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $this->creditProcess($gc, '5001');
+        $mailbox = $this->connectMailbox($gc);
+
+        // From forjado com o endereço dela, e um com a palavra codificada que
+        // esconde o endereço dela no nome.
+        $this->imap->deliver($gc->email, $this->rawEmail(['from' => 'gc.teste@lfimovida.pt', 'subject' => '[LF-5001] a']));
+        $hidden = '=?UTF-8?B?' . base64_encode('x, gc.teste@lfimovida.pt,') . '?= <atacante@evil.test>';
+        $this->imap->deliver($gc->email, $this->rawEmail(['from' => $hidden, 'subject' => '[LF-5001] b']));
+
+        $this->poller()->pollMailbox($mailbox->id);
+
+        $this->assertSame(['in', 'in'], ProcessEmail::orderBy('id')->pluck('direction')->all());
+        $this->assertSame(0, ProcessEmail::whereNotNull('read_at')->count());
+        $this->assertSame('atacante@evil.test', ProcessEmail::where('subject', '[LF-5001] b')->value('from_email'));
+    }
+
+    public function test_a_transient_failure_retries_instead_of_losing_the_email(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $this->creditProcess($gc, '5001');
+        $mailbox = $this->connectMailbox($gc);
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] resposta do banco']));
+
+        $recorder = new class($this->app->make(\App\Services\ProcessEmail\ProcessEmailMatcher::class)) extends \App\Services\ProcessEmail\ProcessEmailRecorder {
+            public int $calls = 0;
+
+            public function record(...$args): ?ProcessEmail
+            {
+                if ($this->calls++ === 0) {
+                    throw new \RuntimeException('SQLSTATE[HY000]: 1205 Lock wait timeout exceeded');
+                }
+
+                return parent::record(...$args);
+            }
+        };
+        $this->app->instance(\App\Services\ProcessEmail\ProcessEmailRecorder::class, $recorder);
+
+        $this->poller()->pollMailbox($mailbox->id);
+        $this->assertSame(0, ProcessEmail::count());
+
+        $this->due($mailbox);
+        $this->poller()->pollMailbox($mailbox->id);
+        $this->assertSame(1, ProcessEmail::count());
+        $this->assertArrayNotHasKey('pending', $mailbox->fresh()->folders['INBOX']);
+    }
+
+    public function test_a_message_the_server_keeps_refusing_is_stored_headers_only_and_does_not_block_the_next(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $this->creditProcess($gc, '5001');
+        $mailbox = $this->connectMailbox($gc);
+        $bad = $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] envenenado']));
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] seguinte']));
+        $this->imap->refuseRawUids = [$bad];
+
+        foreach (range(1, MailboxPoller::MAX_BODY_ATTEMPTS + 1) as $run) {
+            $this->due($mailbox);
+            $this->poller()->pollMailbox($mailbox->id);
+        }
+
+        $this->assertSame(['[LF-5001] envenenado', '[LF-5001] seguinte'], ProcessEmail::orderBy('id')->pluck('subject')->all());
+        $this->assertTrue((bool) ProcessEmail::where('subject', '[LF-5001] envenenado')->value('truncated'));
+        $this->assertSame(MailboxPoller::MAX_BODY_ATTEMPTS, count(array_filter($this->imap->rawFetches, fn ($f) => $f['uid'] === $bad)));
+    }
+
+    public function test_an_empty_first_window_does_not_lead_to_reading_the_whole_history(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $this->creditProcess($gc, '5001');
+        $mailbox = $this->connectMailbox($gc);
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] de 2024', 'date' => 'Mon, 1 Jan 2024 10:00:00 +0000']));
+
+        $this->poller()->pollMailbox($mailbox->id);
+        $this->due($mailbox);
+        $new = $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] de hoje']));
+        $this->poller()->pollMailbox($mailbox->id);
+
+        $this->assertSame(['[LF-5001] de hoje'], ProcessEmail::pluck('subject')->all());
+        $this->assertSame($new, $mailbox->fresh()->folders['INBOX']['last_uid']);
+    }
+
+    public function test_more_than_the_per_run_limit_resumes_on_the_next_run(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $this->creditProcess($gc, '5001');
+        $mailbox = $this->connectMailbox($gc);
+        foreach (range(1, MailboxPoller::MAX_BODIES_PER_RUN + 3) as $i) {
+            $this->imap->deliver($gc->email, $this->rawEmail(['subject' => "[LF-5001] n{$i}"]));
+        }
+
+        $this->poller()->pollMailbox($mailbox->id);
+        $this->assertSame(MailboxPoller::MAX_BODIES_PER_RUN, ProcessEmail::count());
+        $this->due($mailbox);
+        $this->poller()->pollMailbox($mailbox->id);
+        $this->assertSame(MailboxPoller::MAX_BODIES_PER_RUN + 3, ProcessEmail::count());
+    }
+
+    public function test_a_uidvalidity_change_neither_duplicates_nor_re_downloads(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $this->creditProcess($gc, '5001');
+        $mailbox = $this->connectMailbox($gc);
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] um']));
+        $this->poller()->pollMailbox($mailbox->id);
+
+        $this->imap->resetUidValidity($gc->email, 'INBOX', 9999);
+        $this->imap->rawFetches = [];
+        $this->due($mailbox);
+        $this->poller()->pollMailbox($mailbox->id);
+
+        $this->assertSame(1, ProcessEmail::count());
+        $this->assertSame([], $this->imap->rawFetches);
+        $this->assertSame(9999, $mailbox->fresh()->folders['INBOX']['uidvalidity']);
+    }
+
+    public function test_the_recorder_itself_refuses_a_process_withdrawn_after_matching(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $parsed = \App\Services\ProcessEmail\MimeParser::parse($this->rawEmail(['subject' => '[LF-5001] x', 'attachments' => [['a.pdf', 'application/pdf', $this->pdfBytes()]]]));
+        $recorder = $this->app->make(\App\Services\ProcessEmail\ProcessEmailRecorder::class);
+
+        // Âncora: com o processo vivo, grava.
+        $this->assertNotNull($recorder->record($gc, $proposal, $parsed, 'in', 'token'));
+
+        // A retirada chega entre o casamento e a gravação.
+        $proposal->update(['stage' => 'Recusado RGPD']);
+        $other = \App\Services\ProcessEmail\MimeParser::parse($this->rawEmail(['subject' => '[LF-5001] y', 'attachments' => [['b.pdf', 'application/pdf', $this->pdfBytes('b')]]]));
+        $this->assertNull($recorder->record($gc, $proposal->fresh(), $other, 'in', 'token'));
+        $this->assertSame(1, ProcessEmail::count());
+        $this->assertCount(1, Storage::disk('private')->allFiles(AttachmentStore::DIRECTORY . '/' . $proposal->id));
+    }
+
+    public function test_a_date_before_1970_does_not_lose_the_email(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $this->creditProcess($gc, '5001');
+        $mailbox = $this->connectMailbox($gc);
+        DB::table('user_mailboxes')->where('id', $mailbox->id)->update(['folders' => json_encode(['INBOX' => ['uidvalidity' => 1000, 'last_uid' => 0]])]);
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] data estranha', 'date' => 'Mon, 1 Jan 0000 00:00:00 +0000']));
+
+        $this->poller()->pollMailbox($mailbox->id);
+
+        $this->assertSame(now()->toDateString(), ProcessEmail::sole()->sent_at->toDateString());
     }
 
     public function test_the_same_message_in_inbox_and_sent_is_stored_once_as_hers(): void
@@ -291,7 +451,7 @@ class ProcessEmailPollerTest extends TestCase
         $this->assertNull($mailbox->fresh()->last_error_code);
     }
 
-    public function test_a_mailbox_whose_owner_left_credit_management_is_not_read(): void
+    public function test_a_mailbox_whose_owner_left_credit_management_is_disconnected_unread(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         $this->creditProcess($gc, '5001');
@@ -303,5 +463,7 @@ class ProcessEmailPollerTest extends TestCase
 
         $this->assertSame(0, $this->imap->opens);
         $this->assertSame(0, ProcessEmail::count());
+        // A credencial de quem já não a usa não fica guardada.
+        $this->assertSame(0, DB::table('user_mailboxes')->count());
     }
 }

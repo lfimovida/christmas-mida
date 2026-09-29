@@ -23,6 +23,9 @@ class FakeMailboxConnector implements MailboxConnector
     /** Se não for null, open() lança esta falha. */
     public ?string $failWith = null;
 
+    /** UIDs cujo corpo o servidor recusa (UID FETCH responde NO). */
+    public array $refuseRawUids = [];
+
     public int $opens = 0;
 
     /** @var array<int, array{email: string, folder: string, uids: array<int, int>}> */
@@ -106,8 +109,16 @@ class FakeMailboxSession implements MailboxSession
 
     public function searchUids(int $afterUid, ?\DateTimeInterface $since = null): array
     {
-        $uids = array_keys($this->server->accounts[$this->email]['folders'][$this->selected]['messages']);
-        $uids = array_values(array_filter($uids, fn ($u) => $u > $afterUid));
+        $messages = $this->server->accounts[$this->email]['folders'][$this->selected]['messages'];
+        $uids = array_values(array_filter(array_keys($messages), fn ($u) => $u > $afterUid));
+        // SINCE, como o servidor: pela data do email.
+        if ($since !== null) {
+            $uids = array_values(array_filter($uids, function ($u) use ($messages, $since) {
+                $date = MimeParser::parseHeaderBlock(preg_split("/\r?\n\r?\n/", $messages[$u], 2)[0])['date'] ?? null;
+
+                return $date === null || strtotime($date) >= strtotime($since->format('Y-m-d'));
+            }));
+        }
         sort($uids);
 
         return $uids;
@@ -139,6 +150,9 @@ class FakeMailboxSession implements MailboxSession
     public function fetchRaw(int $uid): string
     {
         $this->server->rawFetches[] = ['email' => $this->email, 'uid' => $uid];
+        if (in_array($uid, $this->server->refuseRawUids, true)) {
+            throw new MailboxException(MailboxException::PROTOCOL, 'Comando IMAP UID recusado: NO');
+        }
 
         return $this->server->accounts[$this->email]['folders'][$this->selected]['messages'][$uid];
     }

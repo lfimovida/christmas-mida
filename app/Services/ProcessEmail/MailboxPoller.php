@@ -58,6 +58,15 @@ class MailboxPoller
     /** Emails de processo descarregados por leitura; o resto fica para a próxima. */
     public const MAX_BODIES_PER_RUN = 50;
 
+    /**
+     * Tentativas de descarregar UM email (entre leituras). A marca é gravada
+     * ANTES de pedir o corpo, por isso conta também uma tentativa que morreu
+     * sem exceção (memória esgotada, processo morto): à MAX_BODY_ATTEMPTS.ª o
+     * email é guardado só com os cabeçalhos e a leitura segue — um email
+     * envenenado nunca prende a caixa.
+     */
+    public const MAX_BODY_ATTEMPTS = 3;
+
     public function __construct(
         private readonly MailboxConnector $connector,
         private readonly ProcessEmailMatcher $matcher,
@@ -106,17 +115,21 @@ class MailboxPoller
         }
 
         $mailbox = UserMailbox::find($mailboxId);
-        $owner = $mailbox?->user;
-        if (! $mailbox || ! $owner) {
+        if (! $mailbox) {
             return null;
         }
 
-        // Mudou de cargo (ou saiu da gestão de crédito): a caixa fica ligada,
-        // mas não se lê — nenhum processo a aceitaria.
-        if (! ProcessEmailAccess::canUseMailbox($owner)) {
-            $mailbox->update(['next_poll_at' => now()->addMinutes(max(1, (int) config('process_email.poll_minutes')))]);
+        // A dona saiu (utilizador apagado) ou deixou a gestão de crédito:
+        // nenhum processo aceitaria os emails dela, e guardar a palavra-passe
+        // de quem já não a usa aqui é guardar uma credencial sem motivo. A
+        // caixa é desligada (a linha, e a palavra-passe, apagadas); os emails
+        // já ligados a processos ficam.
+        $owner = $mailbox->user;
+        if (! $owner || ! ProcessEmailAccess::canUseMailbox($owner)) {
+            Log::info('Caixa de email desligada: a dona já não usa o email dos processos', ['mailbox_id' => $mailbox->id]);
+            $mailbox->delete();
 
-            return ['ok' => true, 'stored' => 0];
+            return null;
         }
 
         try {
@@ -182,18 +195,39 @@ class MailboxPoller
         $bodies = 0;
         $stored = 0;
 
-        foreach ($session->folders() as $folder) {
-            $info = $session->examine($folder);
-            $previous = $state[$folder] ?? null;
-            $sameValidity = is_array($previous) && (int) ($previous['uidvalidity'] ?? 0) === (int) $info['uidvalidity'];
-            $lastUid = $sameValidity ? (int) ($previous['last_uid'] ?? 0) : 0;
+        // Os enviados primeiro: um email que ela mandou com cópia para si
+        // própria fica guardado como DELA antes de a cópia da caixa de entrada
+        // aparecer (a deduplicação é por Message-ID).
+        $folders = $session->folders();
+        uksort($folders, fn ($a, $b) => ($a === 'sent' ? 0 : 1) <=> ($b === 'sent' ? 0 : 1));
 
-            $uids = $sameValidity
+        foreach ($folders as $role => $folder) {
+            $info = $session->examine($folder);
+            $previous = is_array($state[$folder] ?? null) ? $state[$folder] : null;
+            $sameValidity = $previous !== null && (int) ($previous['uidvalidity'] ?? 0) === (int) $info['uidvalidity'];
+            $lastUid = $sameValidity ? (int) ($previous['last_uid'] ?? 0) : 0;
+            $pending = $sameValidity && is_array($previous['pending'] ?? null) ? $previous['pending'] : null;
+            // A direção vem da PASTA, não do From (que qualquer pessoa escreve).
+            $direction = $role === 'sent' ? ProcessEmail::DIRECTION_OUT : ProcessEmail::DIRECTION_IN;
+
+            $found = $sameValidity
                 ? $session->searchUids($lastUid)
-                : $session->searchUids(0, $this->initialSince($mailbox));
-            $uids = array_slice($uids, 0, self::MAX_HEADERS_PER_FOLDER);
+                : $session->searchUids(0, $this->initialSince($mailbox, $previous !== null));
+            $uids = array_slice($found, 0, self::MAX_HEADERS_PER_FOLDER);
+            $completed = count($found) === count($uids);
 
             $headers = $uids === [] ? [] : $session->fetchHeaders($uids);
+            // Há uma tentativa de corpo em curso (marca gravada, ainda sem êxito).
+            $markerActive = false;
+
+            $save = function (?array $marker = null) use (&$state, $folder, $info, &$lastUid, $mailbox) {
+                $state[$folder] = array_filter([
+                    'uidvalidity' => (int) $info['uidvalidity'],
+                    'last_uid'    => $lastUid,
+                    'pending'     => $marker,
+                ], fn ($v) => $v !== null);
+                $mailbox->forceFill(['folders' => $state])->save();
+            };
 
             foreach ($uids as $uid) {
                 $entry = $headers[$uid] ?? null;
@@ -203,61 +237,101 @@ class MailboxPoller
                 }
 
                 $headerMap = MimeParser::parseHeaderBlock($entry['headers']);
+
+                // Já guardado (a mesma mensagem noutra pasta, ou relida depois
+                // de uma mudança de UIDVALIDITY): nem se pede o corpo.
+                $hash = ProcessEmail::hashMessageId(MimeParser::messageIds($headerMap['message-id'] ?? '')[0] ?? null);
+                if ($hash !== null && ProcessEmail::where('user_id', $owner->id)->where('message_id_hash', $hash)->exists()) {
+                    $lastUid = max($lastUid, $uid);
+                    continue;
+                }
+
                 $match = $this->matcher->match($owner, $headerMap);
                 if ($match !== null) {
                     if ($bodies >= self::MAX_BODIES_PER_RUN) {
+                        $completed = false;
                         break;
                     }
                     $bodies++;
-                    if ($this->storeMatched($mailbox, $owner, $session, $folder, (int) $info['uidvalidity'], $uid, $entry, $headerMap, $match)) {
-                        $stored++;
+
+                    $attempts = ($pending && (int) $pending['uid'] === $uid) ? (int) $pending['attempts'] : 0;
+                    $save(['uid' => $uid, 'attempts' => $attempts + 1]);
+                    $markerActive = true;
+
+                    try {
+                        $headersOnly = $attempts >= self::MAX_BODY_ATTEMPTS
+                            || (int) $entry['size'] > (int) config('process_email.max_message_bytes');
+                        if ($this->storeMatched($mailbox, $owner, $session, $folder, (int) $info['uidvalidity'], $uid, $entry, $headerMap, $match, $direction, $headersOnly)) {
+                            $stored++;
+                        }
+                    } catch (MailboxException $e) {
+                        if ($e->kind === MailboxException::CONNECTION) {
+                            // A ligação caiu: a leitura inteira repete-se mais
+                            // tarde (a tentativa já ficou contada).
+                            throw $e;
+                        }
+                        Log::error('Email de processo não descarregado; nova tentativa na próxima leitura', [
+                            'mailbox_id' => $mailbox->id, 'uid' => $uid, 'attempt' => $attempts + 1, 'error' => $e->getMessage(),
+                        ]);
+                        $completed = false;
+                        break;
+                    } catch (\Throwable $e) {
+                        // Uma falha passageira (bloqueio da base de dados, disco)
+                        // não pode perder o email: a pasta pára aqui e a próxima
+                        // leitura tenta outra vez — até MAX_BODY_ATTEMPTS.
+                        Log::error('Email de processo não gravado; nova tentativa na próxima leitura', [
+                            'mailbox_id'  => $mailbox->id,
+                            'uid'         => $uid,
+                            'attempt'     => $attempts + 1,
+                            'proposal_id' => $match['proposal']->id ?? null,
+                            'error'       => $e->getMessage(),
+                        ]);
+                        $completed = false;
+                        break;
                     }
+
+                    $pending = null;
+                    $markerActive = false;
+                    $lastUid = max($lastUid, $uid);
+                    $save();
+                    continue;
                 }
+
                 $lastUid = max($lastUid, $uid);
             }
 
-            $state[$folder] = ['uidvalidity' => (int) $info['uidvalidity'], 'last_uid' => $lastUid];
-            $mailbox->forceFill(['folders' => $state])->save();
+            // Primeira leitura (ou UIDVALIDITY nova) lida até ao fim: o que
+            // está abaixo do UIDNEXT e fora da janela já não é para ler — sem
+            // isto, uma janela vazia deixava last_uid a 0 e a leitura seguinte
+            // percorria a pasta desde sempre.
+            if (! $sameValidity && $completed && ! empty($info['uidnext'])) {
+                $lastUid = max($lastUid, (int) $info['uidnext'] - 1);
+            }
+
+            // Uma tentativa falhada fica contada para a próxima leitura.
+            $save($markerActive ? ($state[$folder]['pending'] ?? null) : null);
         }
 
         return $stored;
     }
 
-    private function storeMatched(UserMailbox $mailbox, $owner, MailboxSession $session, string $folder, int $uidvalidity, int $uid, array $entry, array $headerMap, array $match): bool
+    private function storeMatched(UserMailbox $mailbox, $owner, MailboxSession $session, string $folder, int $uidvalidity, int $uid, array $entry, array $headerMap, array $match, string $direction, bool $headersOnly): bool
     {
-        try {
-            $tooBig = (int) $entry['size'] > (int) config('process_email.max_message_bytes');
-            $parsed = $tooBig
-                ? $this->headersOnly($headerMap)
-                : MimeParser::parse($session->fetchRaw($uid));
-
-            $direction = $parsed->fromEmail !== null && mb_strtolower($parsed->fromEmail) === mb_strtolower($mailbox->email)
-                ? ProcessEmail::DIRECTION_OUT
-                : ProcessEmail::DIRECTION_IN;
-
-            return $this->recorder->record($owner, $match['proposal'], $parsed, $direction, $match['matched_by'], [
-                'folder'      => $folder,
-                'uid'         => $uid,
-                'uidvalidity' => $uidvalidity,
-                'mailbox_id'  => $mailbox->id,
-                'truncated'   => $tooBig,
-            ], $match['log']) !== null;
-        } catch (MailboxException $e) {
-            // A ligação caiu a meio: a leitura inteira é repetida mais tarde.
-            throw $e;
-        } catch (\Throwable $e) {
-            // Uma mensagem que não se deixa gravar não pode prender a caixa
-            // para sempre (repetia-se a cada leitura): fica em log de erro e a
-            // leitura segue.
-            Log::error('Email de processo não gravado', [
-                'mailbox_id'  => $mailbox->id,
-                'uid'         => $uid,
-                'proposal_id' => $match['proposal']->id ?? null,
-                'error'       => $e->getMessage(),
-            ]);
-
-            return false;
+        if ($headersOnly) {
+            Log::warning('Email de processo guardado só com os cabeçalhos', ['mailbox_id' => $mailbox->id, 'uid' => $uid, 'size' => $entry['size']]);
         }
+
+        $parsed = $headersOnly
+            ? $this->headersOnly($headerMap)
+            : MimeParser::parse($session->fetchRaw($uid));
+
+        return $this->recorder->record($owner, $match['proposal'], $parsed, $direction, $match['matched_by'], [
+            'folder'      => $folder,
+            'uid'         => $uid,
+            'uidvalidity' => $uidvalidity,
+            'mailbox_id'  => $mailbox->id,
+            'truncated'   => $headersOnly,
+        ], $match['log']) !== null;
     }
 
     /** Um email grande de mais: guarda-se o que os cabeçalhos dizem, sem corpo. */
@@ -284,8 +358,18 @@ class MailboxPoller
         );
     }
 
-    private function initialSince(UserMailbox $mailbox): Carbon
+    /**
+     * Desde quando se procura numa leitura que não pode ser incremental: na
+     * primeira, os últimos initial_sync_days dias antes de ligar a caixa;
+     * depois de uma mudança de UIDVALIDITY, dois dias antes da última leitura
+     * que correu bem (os UIDs mudaram, os emails não).
+     */
+    private function initialSince(UserMailbox $mailbox, bool $validityChanged): Carbon
     {
+        if ($validityChanged && $mailbox->last_success_at) {
+            return $mailbox->last_success_at->copy()->subDays(2);
+        }
+
         return ($mailbox->connected_at ?? now())->copy()->subDays(max(1, (int) config('process_email.initial_sync_days')));
     }
 

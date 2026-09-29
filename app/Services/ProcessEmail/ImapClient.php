@@ -119,7 +119,7 @@ class ImapClient implements MailboxSession
         }
 
         if (! str_starts_with($status, 'OK')) {
-            throw new MailboxException(MailboxException::AUTH, 'O servidor recusou o utilizador ou a palavra-passe.');
+            throw new MailboxException(self::loginFailureKind($status), 'O servidor recusou o início de sessão: ' . mb_substr($status, 0, 120));
         }
 
         // As capacidades mudam depois de autenticar.
@@ -127,6 +127,26 @@ class ImapClient implements MailboxSession
     }
 
     private ?array $capabilityCache = null;
+
+    /**
+     * Um NO ao login é uma palavra-passe recusada SÓ quando o servidor o diz
+     * ([AUTHENTICATIONFAILED]/[AUTHORIZATIONFAILED]/[EXPIRED], RFC 5530) ou não
+     * diz nada. [UNAVAILABLE] («Temporary authentication failure» do Dovecot
+     * com o backend de autenticação em baixo), [SERVERBUG], [INUSE], [LIMIT]
+     * são falhas do servidor: contá-las como palavra-passe errada desligava
+     * TODAS as caixas ao fim de três tentativas e mandava a cada gestora um
+     * aviso falso.
+     */
+    public static function loginFailureKind(string $status): string
+    {
+        if (preg_match('/^(NO|BAD)\s+\[([A-Z-]+)/i', $status, $m)) {
+            return in_array(strtoupper($m[2]), ['AUTHENTICATIONFAILED', 'AUTHORIZATIONFAILED', 'EXPIRED'], true)
+                ? MailboxException::AUTH
+                : MailboxException::CONNECTION;
+        }
+
+        return MailboxException::AUTH;
+    }
 
     /** @return array<int, string> em maiúsculas */
     private function capabilities(): array

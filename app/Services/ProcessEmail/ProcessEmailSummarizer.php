@@ -8,6 +8,7 @@ use App\Models\Proposal;
 use App\Models\User;
 use App\Services\Mida\Contracts\MidaProvider;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -22,8 +23,9 @@ use Illuminate\Validation\ValidationException;
  * dia, no máximo 20: a hora; se foi a gestora que escreveu ou se chegou, e de
  * que banco quando o remetente é um banco do processo; o assunto sem o token;
  * o texto, sem as linhas citadas de emails anteriores e cortado a 2 000
- * caracteres; quantos anexos. Antes de sair, os endereços de email, os NIF
- * (9 algarismos), os IBAN e os números de telefone são substituídos por
+ * caracteres; quantos anexos. Antes de sair, os nomes e NIF dos titulares do
+ * processo, os endereços de email, os NIF (9 algarismos, com ou sem PT e
+ * separadores), os IBAN e os números de telefone são substituídos por
  * marcadores. Não vão nomes de ficheiros, destinatários, nem o número do
  * processo.
  *
@@ -83,7 +85,7 @@ class ProcessEmailSummarizer
 
         $response = $this->provider->chat([
             ['role' => 'system', 'content' => self::SYSTEM_PROMPT],
-            ['role' => 'user', 'content' => self::promptFor($emails)],
+            ['role' => 'user', 'content' => self::promptFor($emails, self::holderTerms($proposal))],
         ]);
 
         $summary = trim((string) ($response['content'] ?? ''));
@@ -91,19 +93,48 @@ class ProcessEmailSummarizer
             throw ValidationException::withMessages(['summary' => 'O serviço de IA não devolveu um resumo. Tenta de novo.']);
         }
 
-        return ProcessEmailSummary::updateOrCreate(
-            ['proposal_id' => $proposal->id, 'day' => Carbon::parse($day)->toDateString()],
-            [
-                'summary'       => mb_substr($summary, 0, 3000),
-                'email_count'   => $emails->count(),
-                'last_email_id' => (int) $emails->max('id'),
-                'generated_by'  => $by->id,
-            ]
-        );
+        // O modelo demora segundos; o titular pode ter retirado o consentimento
+        // entretanto. Grava-se com a linha do processo bloqueada e a etapa
+        // relida (o padrão do writeUnlessRgpdWithdrawn): ou o resumo existe
+        // antes da retirada e o expurgo apaga-o, ou a retirada acabou primeiro
+        // e o resumo não chega a existir.
+        return DB::transaction(function () use ($proposal, $day, $summary, $emails, $by) {
+            if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
+                throw ValidationException::withMessages(['summary' => 'O titular retirou o consentimento RGPD: o resumo não foi guardado.']);
+            }
+
+            return ProcessEmailSummary::updateOrCreate(
+                ['proposal_id' => $proposal->id, 'day' => Carbon::parse($day)->toDateString()],
+                [
+                    'summary'       => mb_substr($summary, 0, 3000),
+                    'email_count'   => $emails->count(),
+                    'last_email_id' => (int) $emails->max('id'),
+                    'generated_by'  => $by->id,
+                ]
+            );
+        });
     }
 
     /** O texto que vai para o modelo — público para o teste dizer o que sai. */
-    public static function promptFor($emails): string
+    /**
+     * Os nomes e NIF dos titulares deste processo, para saírem do texto antes
+     * de ir para o modelo (o resumo não precisa de saber quem é o cliente).
+     *
+     * @return array<int, string>
+     */
+    public static function holderTerms(Proposal $proposal): array
+    {
+        $proposal->loadProposalDetails();
+
+        return collect($proposal->proposalDetails?->accountHolders ?? [])
+            ->flatMap(fn ($h) => [trim((string) $h->name), preg_replace('/\D/', '', (string) $h->nif)])
+            ->filter(fn ($t) => mb_strlen((string) $t) >= 3)
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    public static function promptFor($emails, array $holderTerms = []): string
     {
         $blocks = [];
         foreach ($emails as $email) {
@@ -114,8 +145,8 @@ class ProcessEmailSummarizer
 
             $lines = [
                 '[' . ($email->sent_at?->format('H:i') ?? '--:--') . '] ' . $who,
-                'Assunto: ' . self::redact($subject),
-                'Texto: ' . self::redact(mb_substr(self::withoutQuotes((string) $email->body_text), 0, self::MAX_CHARS_PER_EMAIL)),
+                'Assunto: ' . self::redact($subject, $holderTerms),
+                'Texto: ' . self::redact(mb_substr(self::withoutQuotes((string) $email->body_text), 0, self::MAX_CHARS_PER_EMAIL), $holderTerms),
             ];
             if ((int) $email->attachments_count > 0) {
                 $lines[] = 'Anexos: ' . (int) $email->attachments_count;
@@ -151,15 +182,27 @@ class ProcessEmailSummarizer
     }
 
     /** Endereços, IBAN, NIF e telefones fora, antes de o texto sair. */
-    public static function redact(string $text): string
+    public static function redact(string $text, array $holderTerms = []): string
     {
+        // Os titulares do processo, pelo nome completo e pelo NIF (também com
+        // espaços ou pontos entre os algarismos).
+        foreach ($holderTerms as $term) {
+            if (ctype_digit($term)) {
+                $pattern = '/(?:PT)?' . implode('[ .]?', str_split($term)) . '/i';
+                $text = preg_replace($pattern, '[NIF]', $text) ?? $text;
+            } else {
+                $text = preg_replace('/' . preg_quote($term, '/') . '/iu', '[titular]', $text) ?? $text;
+            }
+        }
+
         $text = preg_replace('/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/i', '[email]', $text) ?? '';
         $text = preg_replace('/\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){3,7}(?:[ ]?[A-Z0-9]{1,4})?\b/i', '[IBAN]', $text) ?? '';
         // Telefone: com o indicativo, ou com os grupos separados («912 345 678»).
         // Nove algarismos seguidos ficam para a regra seguinte (NIF) — as duas
         // tapam o número, que é o que conta.
-        $text = preg_replace('/\+351[ ]?\d{3}[ .]?\d{3}[ .]?\d{3}\b|\b[29]\d{2}[ .]\d{3}[ .]\d{3}\b/', '[telefone]', $text) ?? '';
-        $text = preg_replace('/\b\d{9}\b/', '[NIF]', $text) ?? '';
+        $text = preg_replace('/(?:\+|00)351[ ]?\d{3}[ .]?\d{3}[ .]?\d{3}\b|\b[29]\d{2}[ .]\d{3}[ .]\d{3}\b/', '[telefone]', $text) ?? '';
+        // NIF: nove algarismos, com ou sem o prefixo PT do IVA ou separadores.
+        $text = preg_replace('/\b(?:PT[ ]?)?\d{3}[ .]?\d{3}[ .]?\d{3}\b/i', '[NIF]', $text) ?? '';
 
         return $text;
     }

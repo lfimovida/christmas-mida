@@ -96,11 +96,7 @@ class HandleInertiaRequests extends Middleware
             // Emails de processo por ler na caixa da própria gestora (o número
             // no envelope). Só se conta para quem tem o envelope.
             'processEmailUnread' => $user && \App\Support\ProcessEmailAccess::canUseMailbox($user)
-                ? \App\Models\ProcessEmail::where('user_id', $user->id)
-                    ->where('direction', \App\Models\ProcessEmail::DIRECTION_IN)
-                    ->whereNull('read_at')
-                    ->whereNull('purged_at')
-                    ->count()
+                ? \App\Http\Controllers\ProcessEmailController::unreadCount($user)
                 : 0,
             // LF-100308 — desenha o cartão «Registos Internos» e o botão «Criar
             // user». A MESMA função que guarda /equipa/criar, para o botão nunca

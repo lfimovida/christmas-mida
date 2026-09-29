@@ -301,8 +301,16 @@ class ProcessEmailHttpTest extends TestCase
             ->assertOk()
             ->assertHeader('Content-Type', 'application/pdf')
             ->assertHeader('X-Content-Type-Options', 'nosniff')
-            ->assertHeader('Content-Security-Policy', 'sandbox');
+            // Num PDF sem sandbox: o leitor de PDF do Chrome não abre em sandbox.
+            ->assertHeaderMissing('Content-Security-Policy');
         $this->assertSame($this->pdfBytes(), $this->actingAs($gc)->get(route('process.email.attachment', ['id' => $a->id, 'attachmentId' => $attachment->id]))->getContent());
+
+        // Uma imagem abre em sandbox.
+        $email = $this->storeEmail($gc, $a, []);
+        \App\Services\ProcessEmail\AttachmentStore::storeFor($email, [['filename' => 'foto.png', 'mime' => 'image/png', 'content' => "\x89PNG\r\n\x1A\n" . str_repeat("\0", 16)]]);
+        $png = ProcessEmailAttachment::where('process_email_id', $email->id)->sole();
+        $this->actingAs($gc)->get(route('process.email.attachment', ['id' => $a->id, 'attachmentId' => $png->id]))
+            ->assertOk()->assertHeader('Content-Type', 'image/png')->assertHeader('Content-Security-Policy', 'sandbox');
 
         // O id do anexo pela porta de outro processo: 404.
         $this->actingAs($gc)->get(route('process.email.attachment', ['id' => $b->id, 'attachmentId' => $attachment->id]))->assertNotFound();
@@ -387,6 +395,48 @@ class ProcessEmailHttpTest extends TestCase
             $this->assertStringNotContainsString($leak, $sent);
         }
         $this->assertSame(1, ProcessEmailSummary::where('proposal_id', $proposal->id)->count());
+    }
+
+    public function test_a_summary_finished_after_a_withdrawal_is_not_kept(): void
+    {
+        config(['process_email.ai_summaries' => true, 'services.mida.azure.endpoint' => 'https://ia.test', 'services.mida.azure.api_key' => 'k']);
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal, , $consent] = $this->creditProcess($gc, '5001');
+        $this->storeEmail($gc, $proposal, []);
+        // O titular retira o consentimento enquanto o modelo escreve.
+        $provider = new class($consent) implements MidaProvider {
+            public function __construct(private $consent) {}
+
+            public function chat(array $messages, array $tools = []): array
+            {
+                \App\Services\RgpdConsentWithdrawalService::withdraw($this->consent, '245678913', \Illuminate\Http\Request::create('/', 'POST'));
+
+                return ['content' => 'A Joana Martins ganha 3000 euros.'];
+            }
+
+            public function name(): string
+            {
+                return 'fake';
+            }
+        };
+        $this->app->instance(MidaProvider::class, $provider);
+
+        $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => now()->toDateString()])
+            ->assertStatus(422);
+
+        $this->assertSame('Recusado RGPD', $proposal->fresh()->stage);
+        $this->assertSame(0, ProcessEmailSummary::count());
+    }
+
+    public function test_sync_now_during_a_backoff_says_when_the_next_attempt_is(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $mailbox = $this->connectMailbox($gc);
+        $mailbox->forceFill(['last_error_code' => 'connection', 'next_poll_at' => now()->addMinutes(30), 'consecutive_failures' => 3])->save();
+
+        $this->actingAs($gc)->post(route('process-email.sync'))
+            ->assertSessionHasErrors(['sync' => 'A última leitura falhou (sem ligação ao servidor de email). A próxima tentativa é às ' . now()->addMinutes(30)->format('H:i') . '.']);
+        $this->assertSame(0, $this->imap->opens);
     }
 
     public function test_with_ai_off_nothing_is_sent(): void
