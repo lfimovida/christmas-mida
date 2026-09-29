@@ -136,3 +136,36 @@ Schedule::command('reminders:real-estate-owner')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
+
+// Fontes oficiais da Mida (LF-100285 / LF-100417). Sem estas entradas nada
+// corria as sincronizações: em dev só houve uma corrida manual (23/09), e a
+// produção, que só tem o agendador, nunca teria legislação. Fora de horas e só
+// com a Mida ligada (os próprios comandos também se recusam sem ela). Ambas são
+// idempotentes: um documento com o mesmo checksum e embeddings completos fica
+// «inalterado» e não volta a gerar embeddings.
+//  - DRE: o feed RSS é diário e publica de madrugada. O --limit é o teto de atos
+//    RELEVANTES (a política LF filtra o feed antes de descarregar qualquer PDF);
+//    20 só trava um dia anómalo.
+//  - IMPIC: circulares e orientações são raras; semanal chega, e cada corrida
+//    descarrega no máximo os 5 PDFs mais recentes das duas listagens.
+// Cada documento pode levar até ~1 min (download + pdftotext + embeddings), por
+// isso correm em segundo plano, como o whatsapp:retry-media: não atrasam os
+// lembretes de minuto a minuto que partilham este schedule:run. O bloqueio de
+// sobreposição expira ao fim de 60 min, não das 24 h por omissão.
+// ASF e Banco de Portugal ficam de fora: estão bloqueados por proteções
+// anti-automação (ver config/services.php) e falhariam todos os dias.
+Schedule::command('mida:sync-dre --limit=20')
+    ->dailyAt('05:30')
+    ->timezone('Europe/Lisbon')
+    ->when(fn () => (bool) config('services.mida.enabled'))
+    ->onOneServer()
+    ->withoutOverlapping(60)
+    ->runInBackground();
+
+Schedule::command('mida:sync-impic --limit=5')
+    ->weeklyOn(1, '05:45')
+    ->timezone('Europe/Lisbon')
+    ->when(fn () => (bool) config('services.mida.enabled'))
+    ->onOneServer()
+    ->withoutOverlapping(60)
+    ->runInBackground();
