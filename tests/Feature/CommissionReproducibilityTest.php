@@ -434,38 +434,4 @@ class CommissionReproducibilityTest extends TestCase
         $gen2 = Commission::where('user_id', $director->id)->where('month', 3)->where('year', 2026)->firstOrFail();
         $this->assertEqualsWithDelta(400.00, (float) $gen2->gross_commission, 0.001, 'the excluded €50 refund is added back');
     }
-
-    public function test_the_exclusion_follows_the_amount_when_duplicate_rows_change_order(): void
-    {
-        CommissionStatus::forceCreate(['slug' => 'pending-receipt', 'name' => 'Pendente']);
-
-        $agent = User::factory()->create();
-        $agent->assignRole('Consultant');
-        $policy = $this->makePolicy($agent->id, '2025-06-01', '07/555005');
-
-        $summary = function (array $amounts) use ($policy): CommissionSummary {
-            $s = new CommissionSummary(3, 2026);
-            $s->total_api = 1000;
-            $s->gross_commission = array_sum($amounts);
-            $s->net_amount = array_sum($amounts);
-            foreach ($amounts as $a) {
-                $s->getPersonal()->addActivePolicy(['policy' => $policy, 'total_api' => 100, 'total_commission' => $a]);
-            }
-            return $s;
-        };
-
-        CommissionToDBConverter::saveToDatabase($summary([5.00, 30.00]), $agent->id);
-        $gen1 = Commission::where('user_id', $agent->id)->where('month', 3)->where('year', 2026)->firstOrFail();
-        CommissionPolicy::where('commission_id', $gen1->id)->where('total_commission', 30.00)->firstOrFail()
-            ->update(['excluded_at' => now(), 'excluded_by' => $agent->id, 'exclusion_reason' => 'teste']);
-
-        // The recompute now yields [30, 12]: the excluded €30 row moved to
-        // position 0. The €30 stays excluded; the €12 is paid.
-        CommissionToDBConverter::saveToDatabase($summary([30.00, 12.00]), $agent->id);
-        $gen2 = Commission::where('user_id', $agent->id)->where('month', 3)->where('year', 2026)->firstOrFail();
-        $this->assertEqualsWithDelta(12.00, (float) $gen2->gross_commission, 0.001);
-        $excluded = CommissionPolicy::where('commission_id', $gen2->id)->whereNotNull('excluded_at')->get();
-        $this->assertCount(1, $excluded);
-        $this->assertEqualsWithDelta(30.00, (float) $excluded[0]->total_commission, 0.001);
-    }
 }

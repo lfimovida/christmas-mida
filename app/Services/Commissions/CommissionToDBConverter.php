@@ -67,7 +67,6 @@ class CommissionToDBConverter
                     'type' => $cp->type,
                     'status' => $cp->status,
                     'position' => $positionOf[$cp->id] ?? 0,
-                    'amount' => (float) $cp->total_commission,
                     'excluded_at' => $cp->excluded_at,
                     'excluded_by' => $cp->excluded_by,
                     'exclusion_reason' => $cp->exclusion_reason,
@@ -339,12 +338,10 @@ class CommissionToDBConverter
                         ->where('status', $exc['status'])
                         ->orderBy('id')
                         ->get();
-                    $free = $candidates->filter(fn ($c) => $c->excluded_at === null);
-                    $index = self::pickExclusionRow(
-                        $free->map(fn ($c) => (float) $c->total_commission)->all(),
-                        $exc
-                    );
-                    $row = $index === null ? null : $candidates->get($index);
+                    $row = $candidates->get((int) ($exc['position'] ?? 0));
+                    if (!$row || $row->excluded_at !== null) {
+                        $row = $candidates->first(fn ($c) => $c->excluded_at === null);
+                    }
                     if ($row) {
                         $row->excluded_at = $exc['excluded_at'];
                         $row->excluded_by = $exc['excluded_by'];
@@ -382,11 +379,11 @@ class CommissionToDBConverter
                 continue;
             }
             $key = ($exc['type'] ?? '') . "\0" . ($exc['policy_number'] ?? '');
-            $byKey[$key][] = $exc;
+            $byKey[$key][] = (int) ($exc['position'] ?? 0);
         }
 
         $total = 0.0;
-        foreach ($byKey as $key => $exclusions) {
+        foreach ($byKey as $key => $positions) {
             [$type, $policyNumber] = explode("\0", $key, 2);
 
             $fresh = self::freshRowsFor($summary, $type, $status)
@@ -395,47 +392,20 @@ class CommissionToDBConverter
                 ->reject(fn ($row) => in_array($status, ['C', 'R'], true) && ($row['total_commission'] ?? 0) == 0)
                 ->values();
 
-            $free = $fresh->map(fn ($row) => (float) ($row['total_commission'] ?? 0))->all();
-            foreach ($exclusions as $exc) {
-                $index = self::pickExclusionRow($free, $exc);
+            $used = [];
+            foreach ($positions as $position) {
+                $index = ($fresh->has($position) && !isset($used[$position]))
+                    ? $position
+                    : $fresh->keys()->first(fn ($i) => !isset($used[$i]));
                 if ($index === null) {
                     continue;
                 }
-                $total += $free[$index];
-                unset($free[$index]);
+                $used[$index] = true;
+                $total += (float) ($fresh[$index]['total_commission'] ?? 0);
             }
         }
 
         return round($total, 2);
-    }
-
-    /**
-     * Que linha livre recebe uma exclusão preservada, pela mesma regra na soma
-     * e na reposição: (1) a primeira com o MESMO valor que a linha excluída
-     * tinha — sobrevive a uma troca de ordem das linhas duplicadas; (2) a da
-     * mesma posição; (3) a primeira livre. $free: [índice => valor] das linhas
-     * ainda não usadas, pela ordem em que são gravadas.
-     *
-     * @param  array<int, float>  $free
-     */
-    private static function pickExclusionRow(array $free, array $exc): ?int
-    {
-        if ($free === []) {
-            return null;
-        }
-        if (isset($exc['amount'])) {
-            foreach ($free as $i => $value) {
-                if (abs($value - (float) $exc['amount']) < 0.005) {
-                    return $i;
-                }
-            }
-        }
-        $position = (int) ($exc['position'] ?? 0);
-        if (array_key_exists($position, $free)) {
-            return $position;
-        }
-
-        return array_key_first($free);
     }
 
     /**
