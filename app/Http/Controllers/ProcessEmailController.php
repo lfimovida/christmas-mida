@@ -415,6 +415,12 @@ class ProcessEmailController extends Controller
             $replyTo,
         );
 
+        if ($email === null) {
+            // It left but was not recorded: say it was sent, so she does not
+            // send it again; the copy in Sent brings it to the thread.
+            return response()->json(['success' => true, 'id' => null, 'message' => 'Email enviado. Ainda não aparece no processo: entra na próxima leitura da tua caixa — não o voltes a enviar.']);
+        }
+
         return response()->json(['success' => true, 'id' => $email->id, 'message' => 'Email enviado.']);
     }
 

@@ -47,9 +47,12 @@ class ProcessEmailSender
      * @param  array<int, string>  $to
      * @param  array<int, string>  $cc
      *
+     * @return ProcessEmail|null null when the email left but could not be
+     *                           recorded (it comes back from Sent on the next read)
+     *
      * @throws ValidationException
      */
-    public function send(User $user, Proposal $proposal, array $to, array $cc, string $subject, string $body, ?ProcessEmail $replyTo = null): ProcessEmail
+    public function send(User $user, Proposal $proposal, array $to, array $cc, string $subject, string $body, ?ProcessEmail $replyTo = null): ?ProcessEmail
     {
         $fail = fn (string $field, string $message) => throw ValidationException::withMessages([$field => $message]);
 
@@ -116,6 +119,7 @@ class ProcessEmailSender
         // mesmo que o registo falhe: o email já saiu, e a cópia é o que a
         // próxima leitura traz de volta ao processo.
         $raw = $sent?->getSymfonySentMessage()?->toString();
+        $recorded = true;
         try {
             $email = $this->recorder->record($user, $proposal, new ParsedEmail(
             messageId: $messageId,
@@ -130,10 +134,21 @@ class ProcessEmailSender
             text: $body,
             attachments: [],
         ), ProcessEmail::DIRECTION_OUT, ProcessEmail::MATCHED_BY_PLATFORM, ['folder' => ProcessEmail::FOLDER_PLATFORM]);
+        } catch (\Throwable $e) {
+            // The email already left: reporting a failure here makes her send
+            // it again and the bank gets it twice. The copy in Sent brings it
+            // back to the process on the next read. Class and code only in
+            // the log (a QueryException message carries the email's values).
+            Log::error('Email do processo enviado mas não registado', ['proposal_id' => $proposal->id, 'user_id' => $user->id, 'exception' => get_class($e), 'code' => (string) $e->getCode()]);
+            $recorded = false;
         } finally {
             if ($raw) {
                 $this->copyToSent($mailbox->email, $password, $raw);
             }
+        }
+
+        if (! $recorded) {
+            return null;
         }
 
         if (! $email) {

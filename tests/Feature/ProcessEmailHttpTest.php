@@ -239,13 +239,13 @@ class ProcessEmailHttpTest extends TestCase
             }
         });
 
-        $this->withoutExceptionHandling();
-        try {
-            $this->actingAs($gc)->postJson(route('process.email.send', ['id' => $proposal->id]), ['to' => ['g@bpi.test'], 'subject' => 's', 'body' => 'b']);
-            $this->fail('devia ter falhado');
-        } catch (\RuntimeException $e) {
-            $this->assertSame('base de dados em baixo', $e->getMessage());
-        }
+        // The email left: she is told so (never «não foi possível enviar»,
+        // which makes her send it again and the bank get it twice).
+        $this->actingAs($gc)->postJson(route('process.email.send', ['id' => $proposal->id]), ['to' => ['g@bpi.test'], 'subject' => 's', 'body' => 'b'])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('id', null)
+            ->assertJsonPath('message', 'Email enviado. Ainda não aparece no processo: entra na próxima leitura da tua caixa — não o voltes a enviar.');
 
         // O email saiu; a cópia nos enviados é o que o traz de volta ao processo.
         $this->assertCount(1, $this->smtp->sent());

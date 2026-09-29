@@ -171,14 +171,14 @@ function Composer({ data, replyTo, onCancel, onSent, proposalId }) {
         setSending(true);
         setError(null);
         try {
-            await axios.post(route("process.email.send", { id: proposalId }), {
+            const res = await axios.post(route("process.email.send", { id: proposalId }), {
                 to: toList,
                 cc: ccList,
                 subject: replyTo ? null : subject,
                 body,
                 reply_to_id: replyTo ? replyTo.id : null,
             });
-            handleToast({ message: "Email enviado.", type: "success" });
+            handleToast({ message: res.data?.message || "Email enviado.", type: "success" });
             onSent();
         } catch (e) {
             setError(errorMessage(e, "Não foi possível enviar o email."));
