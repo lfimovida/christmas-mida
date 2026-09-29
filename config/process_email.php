@@ -44,7 +44,7 @@ return [
     // Verificação do certificado TLS do servidor de email. SEMPRE ligada em
     // produção; só a staging com o servidor de teste (certificado auto-
     // assinado) a desliga.
-    'tls_verify' => (bool) EnvDefault::get('PROCESS_EMAIL_TLS_VERIFY', true),
+    'tls_verify' => filter_var(EnvDefault::get('PROCESS_EMAIL_TLS_VERIFY', true), FILTER_VALIDATE_BOOLEAN),
 
     // Domínios cujas caixas se podem ligar. O endereço tem ainda de ser o
     // email da própria utilizadora na plataforma.
@@ -70,5 +70,5 @@ return [
     // Resumos por IA (LF-100393). Desligados por omissão: sem esta variável
     // NENHUM dado de cliente sai para o serviço de IA. Usam o Azure OpenAI da
     // Mida (services.mida.azure) e exigem que ele esteja configurado.
-    'ai_summaries' => (bool) EnvDefault::get('PROCESS_EMAIL_AI_SUMMARIES', false),
+    'ai_summaries' => filter_var(EnvDefault::get('PROCESS_EMAIL_AI_SUMMARIES', false), FILTER_VALIDATE_BOOLEAN),
 ];

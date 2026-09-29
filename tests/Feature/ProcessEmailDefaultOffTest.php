@@ -17,26 +17,31 @@ class ProcessEmailDefaultOffTest extends TestCase
 
     private function enabledWith(?string $value): bool
     {
+        return $this->configWith('PROCESS_EMAIL_ENABLED', 'enabled', $value);
+    }
+
+    private function configWith(string $var, string $key, ?string $value): bool
+    {
         // As três formas em que uma variável chega ao PHP (ver
         // lf-env-defaults-coolify: $_SERVER ganha ao putenv).
         foreach ([&$_ENV, &$_SERVER] as &$bag) {
             if ($value === null) {
-                unset($bag['PROCESS_EMAIL_ENABLED']);
+                unset($bag[$var]);
             } else {
-                $bag['PROCESS_EMAIL_ENABLED'] = $value;
+                $bag[$var] = $value;
             }
         }
-        putenv($value === null ? 'PROCESS_EMAIL_ENABLED' : 'PROCESS_EMAIL_ENABLED=' . $value);
+        putenv($value === null ? $var : $var . '=' . $value);
         $reflection = new \ReflectionClass(Env::class);
         $reflection->setStaticPropertyValue('repository', null);
 
         try {
-            return (require config_path('process_email.php'))['enabled'];
+            return (require config_path('process_email.php'))[$key];
         } finally {
             foreach ([&$_ENV, &$_SERVER] as &$bag) {
-                unset($bag['PROCESS_EMAIL_ENABLED']);
+                unset($bag[$var]);
             }
-            putenv('PROCESS_EMAIL_ENABLED');
+            putenv($var);
             $reflection->setStaticPropertyValue('repository', null);
         }
     }
@@ -48,6 +53,23 @@ class ProcessEmailDefaultOffTest extends TestCase
         $this->assertFalse($this->enabledWith(null));
         $this->assertFalse($this->enabledWith(''));
         $this->assertFalse($this->enabledWith('false'));
+    }
+
+    public function test_the_ai_and_tls_switches_read_off_and_no_as_off(): void
+    {
+        // «off»/«no» are non-empty strings: cast with (bool) they switched the
+        // AI summaries ON (client text going to the model) — and TLS checks on.
+        foreach (['off', 'no', 'false', '0', '', null] as $value) {
+            $this->assertFalse($this->configWith('PROCESS_EMAIL_AI_SUMMARIES', 'ai_summaries', $value), 'AI with ' . var_export($value, true));
+        }
+        $this->assertTrue($this->configWith('PROCESS_EMAIL_AI_SUMMARIES', 'ai_summaries', 'true'));
+
+        foreach (['off', 'no', 'false', '0'] as $value) {
+            $this->assertFalse($this->configWith('PROCESS_EMAIL_TLS_VERIFY', 'tls_verify', $value), 'TLS with ' . $value);
+        }
+        // Unset or empty keeps verification on.
+        $this->assertTrue($this->configWith('PROCESS_EMAIL_TLS_VERIFY', 'tls_verify', null));
+        $this->assertTrue($this->configWith('PROCESS_EMAIL_TLS_VERIFY', 'tls_verify', ''));
     }
 
     public function test_switched_off_the_envelope_and_the_routes_are_gone(): void
