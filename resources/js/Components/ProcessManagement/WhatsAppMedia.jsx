@@ -195,10 +195,15 @@ export default function WhatsAppMedia({ media, messageId, proposalId, categoryOp
                 </audio>
             )}
             <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-gray-700">
-                <FaPaperclip className="text-gray-400" />
-                <a href={media.url} target="_blank" rel="noopener noreferrer" className="font-semibold underline underline-offset-2 break-all">
-                    {media.name || kindLabel}
-                </a>
+                {/* Clip and name travel together, and a long name wraps between
+                    words — on a phone the clip sat alone on a line and the name
+                    broke mid-word (validação do #434). */}
+                <span className="inline-flex min-w-0 max-w-full items-start gap-1">
+                    <FaPaperclip className="mt-0.5 shrink-0 text-gray-400" />
+                    <a href={media.url} target="_blank" rel="noopener noreferrer" className="min-w-0 font-semibold underline underline-offset-2 [overflow-wrap:anywhere]">
+                        {media.name || kindLabel}
+                    </a>
+                </span>
                 {media.size_label && <span className="text-gray-500">{media.size_label}</span>}
                 {media.download_url && (
                     <a href={media.download_url} className="text-gray-500 underline underline-offset-2">Descarregar</a>
