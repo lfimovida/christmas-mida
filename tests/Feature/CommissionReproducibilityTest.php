@@ -295,4 +295,39 @@ class CommissionReproducibilityTest extends TestCase
         $this->assertEqualsWithDelta((float) $gen2->gross_commission, (float) $gen3->gross_commission, 0.001);
         $this->assertEqualsWithDelta((float) $gen2->net_amount, (float) $gen3->net_amount, 0.001);
     }
+
+    public function test_both_duplicate_rows_excluded_stay_excluded_across_regenerations(): void
+    {
+        CommissionStatus::forceCreate(['slug' => 'pending-receipt', 'name' => 'Pendente']);
+
+        $director = User::factory()->create();
+        $director->assignRole('TeamDirector');
+        $policy = $this->makePolicy($director->id, '2025-06-01', '07/189368');
+
+        $fresh = function () use ($policy): CommissionSummary {
+            $s = new CommissionSummary(3, 2026);
+            $s->total_api = 1000;
+            $s->gross_commission = 306.97;
+            $s->commission_refund_total = 144.30;
+            $s->net_amount = 306.97;
+            foreach ([0, 1] as $_) {
+                $s->getTeam()->addCancelledPolicy(['policy' => $policy, 'total_api' => 500, 'total_commission' => 72.15, 'months_paid' => 6]);
+            }
+            return $s;
+        };
+
+        CommissionToDBConverter::saveToDatabase($fresh(), $director->id);
+        $gen1 = Commission::where('user_id', $director->id)->where('month', 3)->where('year', 2026)->firstOrFail();
+        CommissionPolicy::where('commission_id', $gen1->id)->where('status', 'C')->get()
+            ->each(fn ($r) => $r->update(['excluded_at' => now(), 'excluded_by' => $director->id, 'exclusion_reason' => 'teste']));
+
+        foreach ([1, 2] as $round) {
+            CommissionToDBConverter::saveToDatabase($fresh(), $director->id);
+            $gen = Commission::where('user_id', $director->id)->where('month', 3)->where('year', 2026)->firstOrFail();
+            // Âncora: as duas devoluções repostas → 306,97 + 144,30.
+            $this->assertEqualsWithDelta(451.27, (float) $gen->gross_commission, 0.001, "regeneração {$round}");
+            $this->assertSame(2, CommissionPolicy::where('commission_id', $gen->id)->whereNotNull('excluded_at')->count(),
+                "regeneração {$round}: as duas exclusões têm de sobreviver");
+        }
+    }
 }

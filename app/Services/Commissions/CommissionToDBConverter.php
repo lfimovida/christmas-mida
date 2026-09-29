@@ -295,8 +295,7 @@ class CommissionToDBConverter
                 self::saveFundings($commission, $commissionSummary, $type, $userId);
             }
 
-            // Save per-member team override rows (Gestor(a) de Crédito: um por processo;
-            // coordenadores: um por pessoa da rede, LF-351; vazio para os restantes papéis)
+            // Save per-member team override rows (CreditTeamManager only; empty for all other roles)
             if (!$commissionSummary->getTeamOverride()->isEmpty()) {
                 self::saveTeamOverrides($commission, $commissionSummary);
             }
@@ -306,10 +305,15 @@ class CommissionToDBConverter
             if (!empty($preservedExclusions ?? [])) {
                 $reapplied = 0;
                 foreach ($preservedExclusions as $exc) {
+                    // whereNull('excluded_at'): com a mesma apólice duas vezes no
+                    // balde e as duas excluídas, cada exclusão tem de marcar a SUA
+                    // linha — sem isto as duas marcavam a primeira e uma perdia-se.
                     $row = CommissionPolicy::where('commission_id', $commission->id)
                         ->where('policy_number', $exc['policy_number'])
                         ->where('type', $exc['type'])
                         ->where('status', $exc['status'])
+                        ->whereNull('excluded_at')
+                        ->orderBy('id')
                         ->first();
                     if ($row) {
                         $row->excluded_at = $exc['excluded_at'];
@@ -568,7 +572,6 @@ class CommissionToDBConverter
         foreach ($summary->getTeamOverride()->getMembers() as $row) {
             CommissionTeamOverride::create([
                 'commission_id'   => $commission->id,
-                'kind'            => $row['kind'] ?? null,
                 'member_user_id'  => $row['member_user_id'],
                 'member_name'     => $row['member_name'],
                 'member_role'     => $row['member_role'],
