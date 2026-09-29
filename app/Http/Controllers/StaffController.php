@@ -55,6 +55,23 @@ class StaffController extends Controller
     ];
 
     /**
+     * Roles that are allowed to hold a team (be a hierarchical superior).
+     * Mirrors getAllowedSupervisors(). Any role NOT in this set cannot be the
+     * superior of a team — used by LF-336 to auto-unlink a demoted leader.
+     */
+    private const SUPERVISOR_CAPABLE_ROLES = [
+        'SuperAdmin',
+        'CEO',
+        'OperationsDirector',
+        'NationalCoordinator',
+        'Coordinator',
+        'CreditManager',
+        'CreditTeamManager',
+        'JuniorDistrictDirector',
+        'TeamDirector',
+    ];
+
+    /**
      * Role names the authenticated user is allowed to assign to others.
      * CEO and SuperAdmin bypass the hierarchy check and can assign any role.
      */
@@ -154,6 +171,10 @@ class StaffController extends Controller
 
         $user->syncRoles([$newRoleName]);
 
+        // LF-336: a DE/DDJ/Coordenador demoted to a role that cannot hold a team
+        // must automatically stop being the team's hierarchical superior.
+        $this->detachTeamIfDemoted($user, $oldRoleName, $newRoleName);
+
         if ($oldRoleName === 'Trainee' && in_array($newRoleName, AcademyTrainee::POST_TRAINEE_ROLES, true)) {
             AcademyTrainee::where('user_id', $user->id)
                 ->first()
@@ -190,6 +211,72 @@ class StaffController extends Controller
             ], $user);
         } catch (\Exception $e) {
             Log::warning('Failed to send user role changed notification: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * LF-336: detach a user from their team only when the role change is an ACTUAL
+     * demotion into a role that cannot hold a team.
+     *
+     * Gate on the rank NUMBER (higher = lower authority) using the ROLE_RANKS table:
+     * a PROMOTION into a role that merely happens to be absent from
+     * SUPERVISOR_CAPABLE_ROLES (e.g. TeamDirector -> FinancialDirector, which
+     * outranks a Coordinator) must NEVER wipe the team. Unknown roles rank
+     * PHP_INT_MAX, so an unmapped target never detaches unless the source is also
+     * unmapped.
+     *
+     * Reached only from applyRoleChange(), i.e. from the paths where someone
+     * deliberately changes a role: the staff form (update) and archive(). It is
+     * deliberately NOT wired into syncUserRoleFromHistory() — see the note there.
+     */
+    private function detachTeamIfDemoted(User $user, ?string $oldRoleName, string $newRoleName): void
+    {
+        if ($oldRoleName === null || $oldRoleName === $newRoleName) {
+            return;
+        }
+
+        $oldRank = self::ROLE_RANKS[$oldRoleName] ?? PHP_INT_MAX;
+        $newRank = self::ROLE_RANKS[$newRoleName] ?? PHP_INT_MAX;
+
+        if ($newRank > $oldRank && !in_array($newRoleName, self::SUPERVISOR_CAPABLE_ROLES, true)) {
+            $this->detachAsSupervisor($user);
+        }
+    }
+
+    /**
+     * LF-336: remove a user as the hierarchical superior of their whole team.
+     *
+     * Called when a supervisory role is demoted to a role that cannot hold a team.
+     * Two things happen, so nobody has to fix links by hand afterwards:
+     *   1. Every direct subordinate (users.supervisor_id === $user->id) is unlinked.
+     *   2. Every open internal supervision record (registos internos) where this
+     *      user is the supervisor is closed with today's date.
+     *
+     * Uses the query builder for the mass unlink so it stays a single statement and
+     * bypasses the model's save guards. No-op when the user leads no one.
+     */
+    private function detachAsSupervisor(User $user): void
+    {
+        $subordinateIds = User::where('supervisor_id', $user->id)->pluck('id');
+
+        if ($subordinateIds->isNotEmpty()) {
+            User::whereIn('id', $subordinateIds)->update(['supervisor_id' => null]);
+        }
+
+        $closedSupervisions = Supervision::where('supervisor_id', $user->id)
+            ->whereNull('end_date')
+            ->update(['end_date' => Carbon::now()]);
+
+        if ($subordinateIds->isNotEmpty() || $closedSupervisions > 0) {
+            // Log the actual subordinate IDs (not just the count) so the unlink is
+            // reversible — there is otherwise no record of who was detached from whom.
+            Log::info(sprintf(
+                'LF-336: demoted user ID %d unlinked from team — %d subordinate(s) cleared [%s], %d open supervision record(s) closed.',
+                $user->id,
+                $subordinateIds->count(),
+                $subordinateIds->implode(', '),
+                $closedSupervisions
+            ));
         }
     }
 
@@ -860,7 +947,43 @@ class StaffController extends Controller
             'canViewProfessional' => $canViewProfessional,
             'canEditRole' => $canEditRole,
             'readOnly' => $readOnly,
+            // LF-336: the confirmation popup only asks about this user's OWN supervisor,
+            // so nothing on screen warns that saving is about to detach their whole team
+            // — irreversibly, and traced only in the log. Both values are computed here
+            // from the same constants the hook uses, so the rank table is never mirrored
+            // in JavaScript.
+            'teamSize' => User::where('supervisor_id', $user->id)->count(),
+            'demotingRoleIds' => $this->demotingRoleIdsFor($user),
         ]);
+    }
+
+    /**
+     * LF-336: role ids that, FOR THIS USER'S CURRENT ROLE, would make
+     * detachTeamIfDemoted() dissolve their team. Used to warn in the UI before saving.
+     * Mirrors that method's condition exactly — change one, change the other.
+     */
+    private function demotingRoleIdsFor(User $user): array
+    {
+        $oldRoleName = $user->getRoleNames()->first();
+        if ($oldRoleName === null) {
+            return [];
+        }
+
+        $oldRank = self::ROLE_RANKS[$oldRoleName] ?? PHP_INT_MAX;
+
+        return Role::all()
+            ->filter(function ($role) use ($oldRoleName, $oldRank) {
+                if ($role->name === $oldRoleName) {
+                    return false;
+                }
+                $newRank = self::ROLE_RANKS[$role->name] ?? PHP_INT_MAX;
+
+                return $newRank > $oldRank
+                    && !in_array($role->name, self::SUPERVISOR_CAPABLE_ROLES, true);
+            })
+            ->pluck('id')
+            ->values()
+            ->all();
     }
 
     /**
@@ -1167,57 +1290,11 @@ class StaffController extends Controller
         // Update supervision if supervisor changed
         $this->recordSupervisionChange($user, $request->supervisor);
 
-        // Update role if changed
-        $oldRole = $user->getRoleNames()->first();
-        if ($oldRole !== $role_name) {
-            $user->syncRoles([$role_name]);
-
-            // When a Trainee is promoted directly from /equipa (skipping the
-            // normal "Concluir" flow in the Academy), close their academy record
-            // so stale "in_training" / "registered" entries do not linger.
-            if ($oldRole === 'Trainee' && in_array($role_name, AcademyTrainee::POST_TRAINEE_ROLES, true)) {
-                AcademyTrainee::where('user_id', $user->id)
-                    ->first()
-                    ?->markCompletedDueToRoleChange();
-            }
-
-            // When someone is promoted TO Trainee (e.g. CEO corrects a mistake
-            // or onboards a user that skipped the candidate flow) make sure the
-            // academy record exists so they appear in /academia/formandos.
-            if ($role_name === 'Trainee') {
-                AcademyTrainee::ensureRecordFor($user);
-            }
-
-            // Close current role history entry and create new one
-            $currentRoleHistory = RoleHistory::where('user_id', $user->id)
-                ->whereNull('end_date')
-                ->first();
-
-            if ($currentRoleHistory) {
-                $currentRoleHistory->update(['end_date' => Carbon::now()->format('Y-m-d')]);
-            }
-
-            RoleHistory::create([
-                'user_id' => $user->id,
-                'role_name' => $role_name,
-                'start_date' => Carbon::now()->format('Y-m-d'),
-                'end_date' => null,
-                'changed_by_user_id' => Auth::id(),
-            ]);
-
-            // Send user role changed notification
-            try {
-                \App\Services\EmailNotificationService::send('user_role_changed', [
-                    'user_id' => $user->id,
-                    'user_name' => $user->name,
-                    'user_email' => $user->email,
-                    'old_role' => $oldRole,
-                    'new_role' => $role_name,
-                ], $user);
-            } catch (\Exception $e) {
-                \Illuminate\Support\Facades\Log::warning('Failed to send user role changed notification: ' . $e->getMessage());
-            }
-        }
+        // Update role if changed. Route through applyRoleChange so the LF-336
+        // demotion hook (detach team) runs here too — an inline syncRoles() here
+        // would silently bypass it. applyRoleChange no-ops when the role is unchanged
+        // and handles the Trainee transitions, role history and notification.
+        $this->applyRoleChange($user, $role_name);
 
         return redirect()->back()->with('success', 'Utilizador atualizado com sucesso!');
     }
@@ -1243,25 +1320,11 @@ class StaffController extends Controller
             return redirect()->back()->withErrors(['error' => 'O papel "Inactive" não foi encontrado.']);
         }
 
-        // Close current role history and create Inactive entry
-        $currentRoleHistory = RoleHistory::where('user_id', $userToArchive->id)
-            ->whereNull('end_date')
-            ->first();
-
-        if ($currentRoleHistory) {
-            $currentRoleHistory->update(['end_date' => Carbon::now()->format('Y-m-d')]);
-        }
-
-        RoleHistory::create([
-            'user_id' => $userToArchive->id,
-            'role_name' => 'Inactive',
-            'start_date' => Carbon::now()->format('Y-m-d'),
-            'end_date' => null,
-            'changed_by_user_id' => Auth::id(),
-        ]);
-
-        // Change user role to Inactive
-        $userToArchive->syncRoles(['Inactive']);
+        // Route through applyRoleChange so archiving a TeamDirector/Coordenador also
+        // detaches their team (LF-336) — the most common real "no longer a leader"
+        // event. It handles the role history close/create and the notification; an
+        // inline syncRoles(['Inactive']) here used to skip the demotion hook entirely.
+        $this->applyRoleChange($userToArchive, 'Inactive');
 
         return redirect()->route('staff')->with('success', 'Utilizador arquivado com sucesso!');
     }
@@ -1417,6 +1480,16 @@ class StaffController extends Controller
         if ($currentRoleHistory) {
             $currentRole = $user->getRoleNames()->first();
             if ($currentRole !== $currentRoleHistory->role_name) {
+                // LF-336: deliberately NOT routed through applyRoleChange (it would
+                // duplicate the history this path writes itself) and deliberately WITHOUT
+                // the team-detach hook. These are the role-history bookkeeping screens:
+                // recording that someone "was a Consultant from 2023" is an archival edit,
+                // not a decision to dissolve their team. With the hook here, that typo
+                // nulled every subordinate's supervisor_id and closed their supervision
+                // records — and correcting the row afterwards did NOT bring the team back,
+                // because moving back up ranks as a promotion and re-links nobody.
+                // The detach belongs to the paths that declare the intent: update() and
+                // archive().
                 $user->syncRoles([$currentRoleHistory->role_name]);
             }
         }
