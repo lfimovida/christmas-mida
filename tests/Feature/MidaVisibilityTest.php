@@ -95,6 +95,12 @@ class MidaVisibilityTest extends TestCase
         $migration->up();
         $this->assertSame(MidaAccess::DEFAULT_ROLES, MidaAccess::visibleRoles());
 
+        // O mesmo default gravado noutra ordem (Definições Gerais guarda a
+        // ordem das caixas) também é estendido.
+        $this->seedSettings(['MarketingDirector', 'CEO', 'SuperAdmin']);
+        $migration->up();
+        $this->assertSame(['CEO', 'SuperAdmin', 'MarketingDirector', '3D Designer'], MidaAccess::visibleRoles());
+
         $this->seedSettings([]);
         $migration->up();
         $this->assertSame([], MidaAccess::visibleRoles());

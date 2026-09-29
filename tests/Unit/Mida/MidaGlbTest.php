@@ -208,6 +208,65 @@ class MidaGlbTest extends TestCase
         }
     }
 
+    public function test_oversized_json_chunk_is_rejected_before_decoding(): void
+    {
+        // Âncora: o mesmo GLB com um extras abaixo do teto passa.
+        $small = $this->mutate(fn (&$json) => $json['extras']['pad'] = str_repeat('a', 1024));
+        $big = $this->mutate(fn (&$json) => $json['extras']['pad'] = str_repeat('a', MidaGlb::MAX_JSON_BYTES));
+        try {
+            MidaGlb::validate($small, 'bust');
+            $this->addToAssertionCount(1);
+            $this->expectException(InvalidArgumentException::class);
+            $this->expectExceptionMessage('demasiado grande');
+            MidaGlb::validate($big, 'bust');
+        } finally {
+            unlink($small);
+            unlink($big);
+        }
+    }
+
+    public function test_mistyped_json_values_are_validation_errors_not_server_errors(): void
+    {
+        // Como o Laravel em runtime: avisos do PHP (Array to string conversion)
+        // passam a exceção — um 500 para quem carrega o ficheiro.
+        set_error_handler(fn ($no, $message) => throw new \ErrorException($message, 0, $no));
+        try {
+            // Âncora: um targetNames com um valor aninhado a mais continua a ter
+            // o morph da boca, logo o GLB é aceite (e não rebenta).
+            $path = $this->mutate(function (&$json) {
+                foreach ($json['meshes'] as &$mesh) {
+                    if (is_array($mesh['extras']['targetNames'] ?? null)) {
+                        $mesh['extras']['targetNames'][] = ['x'];
+                    }
+                }
+            });
+            try {
+                MidaGlb::validate($path, 'bust');
+                $this->addToAssertionCount(1);
+            } finally {
+                unlink($path);
+            }
+
+            foreach ([
+                ['animações essenciais', 'bust', fn (&$json) => $json['animations'][0]['name'] = ['idle']],
+                ['cena utilizável', 'environment', fn (&$json) => $json['scene'] = []],
+                ['cena utilizável', 'environment', fn (&$json) => $json['scene'] = 1.5],
+            ] as [$message, $kind, $mutation]) {
+                $path = $this->mutate($mutation);
+                try {
+                    $kind === 'environment' ? MidaGlb::validateEnvironment($path) : MidaGlb::validate($path, $kind);
+                    $this->fail("O GLB inválido foi aceite: {$message}.");
+                } catch (InvalidArgumentException $exception) {
+                    self::assertStringContainsString($message, $exception->getMessage());
+                } finally {
+                    unlink($path);
+                }
+            }
+        } finally {
+            restore_error_handler();
+        }
+    }
+
     private function mutate(callable $change): string
     {
         $bytes = file_get_contents(__DIR__.'/../../../public/mida/avatar/mida.glb');

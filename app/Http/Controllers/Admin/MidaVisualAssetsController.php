@@ -7,6 +7,7 @@ use App\Support\MidaAccess;
 use App\Support\MidaGlb;
 use App\Support\MidaVisualAssets;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -24,8 +25,9 @@ class MidaVisualAssetsController extends Controller
 
     private function viewer(Request $request): void
     {
-        abort_unless(config('services.mida.visual_assets_enabled')
-            && MidaAccess::forUser($request->user(), $request)
+        // Desligada, a funcionalidade não existe (404), como em manage().
+        abort_unless(config('services.mida.visual_assets_enabled'), 404);
+        abort_unless(MidaAccess::forUser($request->user(), $request)
             && MidaAccess::avatarForUser($request->user(), $request), 403);
     }
 
@@ -43,9 +45,10 @@ class MidaVisualAssetsController extends Controller
                 'note' => $release->note,
                 'created_at' => $release->created_at,
                 'creator_name' => $release->creator_name ?? 'Sem utilizador registado',
-                'bust' => MidaVisualAssets::asset($release, 'bust'),
-                'full' => MidaVisualAssets::asset($release, 'full'),
-                'environment' => MidaVisualAssets::environment($release),
+                // O caminho interno no storage privado não vai para o browser.
+                'bust' => Arr::except(MidaVisualAssets::asset($release, 'bust'), 'path'),
+                'full' => Arr::except(MidaVisualAssets::asset($release, 'full'), 'path'),
+                'environment' => ($environment = MidaVisualAssets::environment($release)) ? Arr::except($environment, 'path') : null,
                 'scene' => MidaVisualAssets::sceneConfig($release),
             ]);
         $events = DB::table('mida_visual_activation_events as events')

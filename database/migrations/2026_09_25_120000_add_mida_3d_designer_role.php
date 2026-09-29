@@ -16,8 +16,14 @@ return new class extends Migration
 
         // Existing deployments have a persisted visibility list. Extend only
         // the previous default; preserve explicit choices (including []).
+        // A ordem gravada depende de como a lista foi guardada em Definições
+        // Gerais; compara-se o conjunto, não a ordem.
         $setting = GeneralSetting::where('key', 'mida_visible_roles')->first();
-        if ($setting && GeneralSetting::getValue('mida_visible_roles') === ['CEO', 'SuperAdmin', 'MarketingDirector']) {
+        $current = $setting ? GeneralSetting::getValue('mida_visible_roles') : null;
+        if (is_array($current)) {
+            sort($current);
+        }
+        if ($setting && $current === ['CEO', 'MarketingDirector', 'SuperAdmin']) {
             $setting->value = json_encode(['CEO', 'SuperAdmin', 'MarketingDirector', '3D Designer']);
             $setting->save();
         }

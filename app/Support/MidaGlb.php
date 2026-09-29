@@ -6,6 +6,9 @@ use InvalidArgumentException;
 
 class MidaGlb
 {
+    /** Teto do chunk JSON (os GLB atuais da Mida têm 146 KB e 279 KB). */
+    public const MAX_JSON_BYTES = 4 * 1024 * 1024;
+
     public static function validate(string $path, string $slot): void
     {
         $json = self::validateStructure($path);
@@ -13,7 +16,7 @@ class MidaGlb
             throw new InvalidArgumentException('O GLB não contém animações válidas da MIDA.');
         }
 
-        $clips = array_column($json['animations'], 'name');
+        $clips = array_filter(array_column($json['animations'], 'name'), 'is_string');
         $required = $slot === 'bust' ? ['idle', 'speaking'] : ['stand', 'talk'];
         if (array_diff($required, $clips)) {
             throw new InvalidArgumentException('O GLB não contém as animações essenciais da MIDA: '.implode(', ', $required).'.');
@@ -24,7 +27,7 @@ class MidaGlb
             if (! is_array($mesh) || ! is_array($mesh['extras']['targetNames'] ?? null)) {
                 continue;
             }
-            $morphs = array_merge($morphs, $mesh['extras']['targetNames'] ?? []);
+            $morphs = array_merge($morphs, array_filter($mesh['extras']['targetNames'], 'is_string'));
         }
         if (! array_intersect(['viseme_aa', 'aa_02', 'aa_ah_ax_01', 'jawOpen'], $morphs)) {
             throw new InvalidArgumentException('O GLB não contém um morph target para a boca da MIDA.');
@@ -34,7 +37,8 @@ class MidaGlb
     public static function validateEnvironment(string $path): void
     {
         $json = self::validateStructure($path);
-        $roots = $json['scenes'][$json['scene'] ?? 0]['nodes'] ?? null;
+        $scene = $json['scene'] ?? 0;
+        $roots = is_int($scene) ? ($json['scenes'][$scene]['nodes'] ?? null) : null;
         if (! is_array($roots) || ! $roots) {
             throw new InvalidArgumentException('O GLB do ambiente não contém uma cena utilizável.');
         }
@@ -87,7 +91,13 @@ class MidaGlb
             if ($version !== 2 || $length !== $size || $jsonLength < 2 || $jsonLength > $size - 28 || $jsonLength % 4 !== 0 || substr($header, 16, 4) !== 'JSON') {
                 throw new InvalidArgumentException('O GLB tem versão ou estrutura inválida.');
             }
-            $json = json_decode(fread($stream, $jsonLength), true);
+            // O JSON de um modelo real tem centenas de KB; sem teto, um chunk de
+            // vários MB feito de arrays vazios esgota a memória no json_decode
+            // (erro fatal, o worker morre) antes de qualquer validação.
+            if ($jsonLength > self::MAX_JSON_BYTES) {
+                throw new InvalidArgumentException('O JSON interno do GLB é demasiado grande.');
+            }
+            $json = json_decode(fread($stream, $jsonLength), true, 64);
             if (! is_array($json) || ! is_array($json['asset'] ?? null) || ($json['asset']['version'] ?? null) !== '2.0') {
                 throw new InvalidArgumentException('O JSON interno do GLB é inválido.');
             }

@@ -147,7 +147,10 @@ class MidaVisualAssetsTest extends TestCase
         $this->assertTrue(Storage::disk('private')->exists($asset['path']));
         $this->actingAs($manager)->get(route('admin.mida-assets.index'))
             ->assertInertia(fn (Assert $page) => $page->component('Admin/MidaVisualAssets')
-                ->has('releases', 1)->where('releases.0.id', $second));
+                ->has('releases', 1)->where('releases.0.id', $second)
+                // A lista mostra o hash do ficheiro mas nunca o caminho interno.
+                ->where('releases.0.bust.hash', $asset['hash'])
+                ->missing('releases.0.bust.path')->missing('releases.0.full.path'));
         $this->actingAs($manager)->get(route('admin.mida-assets.preview', $first))->assertNotFound();
         $this->actingAs($manager)->get($previewFile)->assertNotFound();
         $this->actingAs($manager)->get(route('admin.mida-assets.preview', $second))->assertOk();
@@ -241,7 +244,16 @@ class MidaVisualAssetsTest extends TestCase
 
     public function test_feature_flag_keeps_production_visuals_unchanged(): void
     {
+        // Âncora: com a flag ligada, quem vê a Mida com avatar recebe a release ativa.
+        config()->set('services.mida.enabled', true);
+        Role::findOrCreate('CEO', 'web');
+        $viewer = User::factory()->create();
+        $viewer->assignRole('CEO');
+        $this->actingAs($viewer)->get(route('mida.visual-assets.current'))->assertOk();
+
         config()->set('services.mida.visual_assets_enabled', false);
+        // Desligada, a rota do visualizador também não existe (404, não 403).
+        $this->actingAs($viewer)->get(route('mida.visual-assets.current'))->assertNotFound();
         $manager = $this->manager();
         $this->actingAs($manager)->get(route('admin.mida-assets.index'))->assertNotFound();
         $this->actingAs($manager)->get(route('admin.mida-assets.preview', 1))->assertNotFound();
