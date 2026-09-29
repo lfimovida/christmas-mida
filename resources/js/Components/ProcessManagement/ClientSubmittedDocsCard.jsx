@@ -1100,19 +1100,24 @@ export default function ClientSubmittedDocsCard({
                             <strong>Documentação submetida há mais de 3 meses.</strong>{' '}
                             Os documentos do cliente têm de ser atualizados de 3 em 3 meses
                             {docsRefreshDueAt ? <> (por atualizar desde <strong>{docsRefreshDueAt}</strong>)</> : null} —
-                            pede-lhe uma nova submissão (recibos, extratos e mapa de responsabilidades
+                            peça-lhe uma nova submissão (recibos, extratos e mapa de responsabilidades
                             recentes) antes de avançar.
                         </p>
                         {canInvalidate && (
                             <>
                                 <p className="text-sm text-amber-900 leading-snug mt-2">
-                                    Usa <strong>Invalidar</strong> em cada documento desatualizado: o cliente
+                                    Use <strong>Invalidar</strong> em cada documento desatualizado: o cliente
                                     recebe o email de devolução com o motivo e a página dele volta a aceitar envios.
                                     Cada invalidação reenvia esse email com a lista completa do que já foi pedido.
                                 </p>
                                 <button
                                     type="button"
-                                    onClick={() => docsListRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })}
+                                    onClick={() => {
+                                        // Leva o scroll E o foco à lista: quem usa teclado ou
+                                        // leitor de ecrã continua a partir dali.
+                                        docsListRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+                                        docsListRef.current?.focus?.({ preventScroll: true });
+                                    }}
                                     className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-amber-500 bg-white px-3 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100"
                                 >
                                     Ver documentos a invalidar
@@ -1174,7 +1179,7 @@ export default function ClientSubmittedDocsCard({
             {/* Cabeçalho de colunas. Selecionar só faz sentido enquanto há algo
                 para validar — devolvida ao cliente, a lista é de leitura. */}
             {showDocsChrome && (
-                <div ref={docsListRef} className={`flex items-center gap-3 px-4 py-3 border-b border-gray-200 ${showBulkBar ? '' : 'rounded-t-xl bg-white'}`}>
+                <div ref={docsListRef} tabIndex={-1} className={`focus:outline-none flex items-center gap-3 px-4 py-3 border-b border-gray-200 ${showBulkBar ? '' : 'rounded-t-xl bg-white'}`}>
                     {selectable && (
                         <input
                             type="checkbox"

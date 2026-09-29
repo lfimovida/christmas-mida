@@ -317,6 +317,25 @@ for (const [largura, altura] of [[390, 844], [414, 896]]) {
     });
 }
 
+// Revisão do #467 — o mesmo tamanho para «Rejeitar» e «Aceitar» até à ponta
+// estreita (320 px), onde os dois rótulos partem em duas linhas.
+for (const [largura, altura] of [[320, 568], [360, 740]]) {
+    await test(`${largura}×${altura}: «Rejeitar» e «Aceitar» na mesma linha e com o mesmo tamanho`, async () => {
+        const page = await abrir(largura, altura);
+        const b = await page.evaluate((AVISO) => {
+            const botoes = [...document.querySelector(AVISO).querySelectorAll('button')];
+            const r = (texto) => botoes.find((x) => x.textContent.trim() === texto).getBoundingClientRect();
+            return { rejeitar: r('Rejeitar não essenciais'), aceitar: r('Aceitar todos') };
+        }, AVISO);
+        // Âncora: os dois botões estão desenhados.
+        assert.ok(b.rejeitar.width > 50 && b.aceitar.width > 50, 'os dois botões estão à vista');
+        assert.strictEqual(Math.round(b.rejeitar.top), Math.round(b.aceitar.top), '«Rejeitar» e «Aceitar» na mesma linha');
+        assert.strictEqual(b.rejeitar.height, b.aceitar.height, 'mesma altura');
+        assert.strictEqual(b.rejeitar.width, b.aceitar.width, 'mesma largura');
+        await page.close();
+    });
+}
+
 await test('390×844: feita a escolha, o herói volta aos 300 px', async () => {
     const page = await abrir(390, 844);
     // Âncora: com o aviso aberto o herói está encolhido.

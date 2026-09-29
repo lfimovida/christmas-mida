@@ -62,9 +62,13 @@ test('prazo vencido: o aviso dá o botão e o Invalidar vem com o motivo do praz
     });
     assert.ok(alvo, 'âncora: o cabeçalho da lista existe');
     let scrolls = 0;
+    let focos = 0;
     alvo.scrollIntoView = () => { scrolls++; };
+    alvo.focus = () => { focos++; };
+    assert.strictEqual(alvo.props.tabIndex, -1, 'o cabeçalho da lista aceita foco programático');
     button(tree, 'Ver documentos a invalidar').props.onClick();
     assert.strictEqual(scrolls, 1, 'o botão do aviso leva ao cabeçalho da lista');
+    assert.strictEqual(focos, 1, 'e leva também o foco (teclado / leitor de ecrã)');
 
     const inv = button(tree, 'Invalidar');
     assert.ok(inv, 'âncora: o documento validado tem o Invalidar');

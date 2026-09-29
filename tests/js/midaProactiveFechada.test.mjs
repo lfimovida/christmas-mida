@@ -80,6 +80,8 @@ await test('o resumo chega, o contador aparece e a bolha fica fechada', async ()
     assert.ok(c, 'o contador é um botão');
     assert.strictEqual(textOf(c), '2', 'o contador conta os 2 itens do resumo');
     assert.strictEqual(c.props['aria-expanded'], false, 'o contador diz que a bolha está fechada');
+    assert.match(c.props.className, /focus-visible:ring-2/, 'o contador tem foco visível');
+    assert.match(c.props.className, /\bh-6\b/, 'o contador mede 24 px (alvo mínimo de toque)');
 
     assert.ok(!textOf(tree).includes('Para hoje'), 'a bolha não pode abrir sozinha');
     assert.ok(!textOf(tree).includes('Um aniversário hoje'), 'nenhum item do resumo à vista sem clique');
