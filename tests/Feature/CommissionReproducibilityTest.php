@@ -1,0 +1,298 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\BusinessSector;
+use App\Models\Commission;
+use App\Models\CommissionPolicy;
+use App\Models\CommissionStatus;
+use App\Models\InsuranceType;
+use App\Models\Policy;
+use App\Models\PolicyPayment;
+use App\Models\PolicyStatus;
+use App\Models\User;
+use App\Services\Commissions\BaseCommissionCalculator;
+use App\Services\Commissions\CommissionSummary;
+use App\Services\Commissions\CommissionToDBConverter;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use ReflectionMethod;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * Package EE — deterministic commission reproducibility.
+ *
+ * LF-100099: monthsPaidFromReceipts must honour an as-of cutoff so a closed
+ *            month reproduces the value it had AT CLOSE, not what it is worth
+ *            today (07/189367 read 1 at close, 3 once later receipts arrived).
+ * LF-100100: restoring an excluded line must use the RECOMPUTED amount, not the
+ *            stale stored total_commission (the transient March +€18,04).
+ */
+class CommissionReproducibilityTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected InsuranceType $insuranceType;
+    protected PolicyStatus $policyStatus;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        foreach (['CEO', 'TeamDirector', 'Consultant'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+
+        // The receipt-coverage boundary is memoised per process.
+        BaseCommissionCalculator::forgetReceiptCoverage();
+
+        $sector = BusinessSector::create(['name' => 'Seguros', 'slug' => 'seguros']);
+        $this->insuranceType = InsuranceType::forceCreate([
+            'business_sector_id' => $sector->id,
+            'name' => 'Vida', 'slug' => 'vida', 'rv_code' => 'VH',
+        ]);
+        $this->policyStatus = PolicyStatus::forceCreate(['name' => 'Ativa']);
+    }
+
+    private function makePolicy(?int $userId, string $start, string $number = 'POL-1'): Policy
+    {
+        return Policy::create([
+            'number' => $number,
+            'start_date' => $start,
+            'base_api' => 100,
+            'complementary_api' => 0,
+            'taxpayer_number' => '123456789',
+            'insurance_type_id' => $this->insuranceType->id,
+            'policy_status_id' => $this->policyStatus->id,
+            'user_id' => $userId,
+        ]);
+    }
+
+    private function addPaidReceipt(Policy $policy, string $paymentDate, string $from, string $to, string $receipt): void
+    {
+        PolicyPayment::create([
+            'policy_id' => $policy->id,
+            'receipt_number' => $receipt,
+            'premium_total' => 100,
+            'premium_commercial' => 100,
+            'payment_status' => 'paid',
+            'payment_date' => $paymentDate,
+            'period_from' => $from,
+            'period_to' => $to,
+        ]);
+    }
+
+    // ---------------------------------------------------------------
+    // LF-100099 — as-of cutoff on monthsPaidFromReceipts
+    // ---------------------------------------------------------------
+
+    public function test_months_paid_reproduces_close_value_and_does_not_drift(): void
+    {
+        $agent = User::factory()->create();
+        $agent->assignRole('Consultant');
+
+        // Coverage anchor: an earlier paid receipt on an unrelated policy so the
+        // test policy's whole life sits inside RVS import coverage.
+        $anchor = $this->makePolicy($agent->id, '2024-01-01', 'ANCHOR');
+        $this->addPaidReceipt($anchor, '2024-01-05', '2024-01-01', '2024-01-31', 'ANCHOR-1');
+
+        // Test policy: three monthly receipts collected across Jan–Mar 2025.
+        $policy = $this->makePolicy($agent->id, '2025-01-01', 'POL-1');
+        $this->addPaidReceipt($policy, '2025-01-10', '2025-01-01', '2025-01-31', 'R1');
+        $this->addPaidReceipt($policy, '2025-02-10', '2025-02-01', '2025-02-28', 'R2');
+        $this->addPaidReceipt($policy, '2025-03-10', '2025-03-01', '2025-03-31', 'R3');
+
+        // At the close of January only the first receipt existed → 1 month paid.
+        $this->assertSame(
+            1,
+            BaseCommissionCalculator::monthsPaidFromReceipts($policy->fresh(), Carbon::parse('2025-01-31')),
+            'A January close must count only receipts collected up to 31 Jan.'
+        );
+
+        // At the close of March all three exist → 3. Same fixtures, different
+        // anchor, different (correct) answer — this is reproducibility, not drift.
+        $this->assertSame(
+            3,
+            BaseCommissionCalculator::monthsPaidFromReceipts($policy->fresh(), Carbon::parse('2025-03-31')),
+        );
+
+        // The clawback path goes through monthsCompletedForCancellation(), whose
+        // fallback date is the close of the commission month: it must pass that
+        // date on as the cut-off, or the fix above is dead code on the path that
+        // actually moves money (the "H1" of PR #208).
+        $this->assertSame(
+            1,
+            BaseCommissionCalculator::monthsCompletedForCancellation($policy->fresh(), Carbon::parse('2025-01-31')),
+            'The clawback path must honour the as-of cut-off too.'
+        );
+
+        // Unbounded (no as-of) counts everything — the pre-fix behaviour that
+        // made a regenerated January silently read 3 instead of its close value 1.
+        $this->assertSame(
+            3,
+            BaseCommissionCalculator::monthsPaidFromReceipts($policy->fresh(), null),
+        );
+    }
+
+    // ---------------------------------------------------------------
+    // LF-100100 — excluded-line restore uses recomputed, not stored
+    // ---------------------------------------------------------------
+
+    public function test_excluded_line_adjustment_uses_recomputed_amount_not_stored(): void
+    {
+        $summary = new CommissionSummary(3, 2025);
+        // The fresh generation values THIS policy at €54,11.
+        $summary->getPersonal()->addActivePolicy([
+            'policy' => (object) ['number' => 'MARCH-1'],
+            'total_commission' => 54.11,
+        ]);
+
+        $preservedExclusions = [
+            ['policy_number' => 'MARCH-1', 'type' => 'P', 'status' => 'A'],
+        ];
+
+        $sum = new ReflectionMethod(CommissionToDBConverter::class, 'sumRecomputedExclusions');
+        $sum->setAccessible(true);
+
+        $recomputed = $sum->invoke(null, $summary, $preservedExclusions, 'A');
+
+        // The stale stored value was €72,15; the fix must use €54,11 so the
+        // adjustment is already correct on the FIRST generation (no +€18,04).
+        $this->assertSame(54.11, $recomputed);
+        $this->assertNotSame(72.15, $recomputed);
+
+        // A different status the exclusion does not belong to contributes nothing.
+        $this->assertSame(0.0, $sum->invoke(null, $summary, $preservedExclusions, 'C'));
+    }
+
+    public function test_recomputed_exclusion_returns_zero_when_policy_absent_from_generation(): void
+    {
+        // Excluding a policy that no longer appears this cycle must move totals
+        // by nothing — the old code would have used the stale stored amount.
+        $summary = new CommissionSummary(3, 2025);
+        $preservedExclusions = [
+            ['policy_number' => 'GONE', 'type' => 'P', 'status' => 'A'],
+        ];
+
+        $sum = new ReflectionMethod(CommissionToDBConverter::class, 'sumRecomputedExclusions');
+        $sum->setAccessible(true);
+
+        $this->assertSame(0.0, $sum->invoke(null, $summary, $preservedExclusions, 'A'));
+    }
+
+    // ---------------------------------------------------------------
+    // LF-100100 / adversarial B1 — real regenerate-TWICE, end to end.
+    // A month whose summary holds the SAME policy twice in Team/Cancelled, with
+    // exactly one row excluded, must (a) adjust by ONE row not two, and (b)
+    // produce byte-identical `commissions` rows on every regeneration.
+    // ---------------------------------------------------------------
+
+    public function test_regenerating_month_with_duplicate_excluded_policy_is_stable_and_correct(): void
+    {
+        CommissionStatus::forceCreate(['slug' => 'pending-receipt', 'name' => 'Pendente']);
+
+        $director = User::factory()->create();
+        $director->assignRole('TeamDirector'); // so Team ('T') rows are persisted
+
+        $policy = $this->makePolicy($director->id, '2025-06-01', '07/189367');
+
+        // The fresh generation always yields the SAME summary: 07/189367 appears
+        // TWICE in Team/Cancelled at €72,15 each; base gross €306,97, refund €144,30.
+        $freshSummary = function () use ($policy): CommissionSummary {
+            $s = new CommissionSummary(3, 2026);
+            $s->total_api = 1000;
+            $s->gross_commission = 306.97;
+            $s->commission_refund_total = 144.30;
+            $s->net_amount = 306.97;
+            foreach ([0, 1] as $_) {
+                $s->getTeam()->addCancelledPolicy([
+                    'policy' => $policy,
+                    'total_api' => 500,
+                    'total_commission' => 72.15,
+                    'months_paid' => 6,
+                ]);
+            }
+            return $s;
+        };
+
+        // Gen 1 — no exclusions yet. Stored gross is the base €306,97.
+        CommissionToDBConverter::saveToDatabase($freshSummary(), $director->id);
+        $gen1 = Commission::where('user_id', $director->id)->where('month', 3)->where('year', 2026)->firstOrFail();
+        $this->assertEqualsWithDelta(306.97, (float) $gen1->gross_commission, 0.001);
+
+        // The FD excludes ONE of the two identical cancelled rows.
+        $rows = CommissionPolicy::where('commission_id', $gen1->id)
+            ->where('type', 'T')->where('status', 'C')->where('policy_number', '07/189367')->get();
+        $this->assertCount(2, $rows, 'Both duplicate cancelled rows must have persisted.');
+        $rows->first()->update(['excluded_at' => now(), 'excluded_by' => $director->id, 'exclusion_reason' => 'teste']);
+
+        // Gen 2 — the excluded row is restored using its RECOMPUTED €72,15 (one
+        // row), not €144,30 (both). Correct gross €379,12, refund €72,15.
+        CommissionToDBConverter::saveToDatabase($freshSummary(), $director->id);
+        $gen2 = Commission::where('user_id', $director->id)->where('month', 3)->where('year', 2026)->firstOrFail();
+        $this->assertEqualsWithDelta(379.12, (float) $gen2->gross_commission, 0.001, 'B1: must add back ONE €72,15 row, not two.');
+        $this->assertEqualsWithDelta(72.15, (float) $gen2->commission_refund_total, 0.001, 'refund must not collapse to 0.');
+        $this->assertNotEqualsWithDelta(451.27, (float) $gen2->gross_commission, 0.001, 'the double-counted value must never appear.');
+        $this->assertSame(1, CommissionPolicy::where('commission_id', $gen2->id)->whereNotNull('excluded_at')->count());
+
+        // Gen 3 — regenerating again is idempotent: byte-identical to gen 2.
+        CommissionToDBConverter::saveToDatabase($freshSummary(), $director->id);
+        $gen3 = Commission::where('user_id', $director->id)->where('month', 3)->where('year', 2026)->firstOrFail();
+
+        foreach (['gross_commission', 'commission_refund_total', 'net_amount', 'retention_fund', 'total_api'] as $col) {
+            $this->assertEqualsWithDelta((float) $gen2->$col, (float) $gen3->$col, 0.001, "Column {$col} must be identical across regenerations.");
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // LF-100100 end to end — the March +€18,04 artifact.
+    // The excluded row was stored at €72,15 by the previous generation; the
+    // new generation values the same policy at €54,11. The restore must use
+    // €54,11 on the FIRST regeneration, not the stale €72,15.
+    // ---------------------------------------------------------------
+
+    public function test_first_regeneration_after_a_value_change_uses_the_fresh_amount(): void
+    {
+        CommissionStatus::forceCreate(['slug' => 'pending-receipt', 'name' => 'Pendente']);
+
+        $director = User::factory()->create();
+        $director->assignRole('TeamDirector');
+        $policy = $this->makePolicy($director->id, '2025-06-01', '07/555001');
+
+        $summaryWith = function (float $refund) use ($policy): CommissionSummary {
+            $s = new CommissionSummary(3, 2026);
+            $s->total_api = 1000;
+            $s->gross_commission = round(400 - $refund, 2);
+            $s->commission_refund_total = $refund;
+            $s->net_amount = round(400 - $refund, 2);
+            $s->getTeam()->addCancelledPolicy([
+                'policy' => $policy,
+                'total_api' => 500,
+                'total_commission' => $refund,
+                'months_paid' => 3,
+            ]);
+            return $s;
+        };
+
+        CommissionToDBConverter::saveToDatabase($summaryWith(72.15), $director->id);
+        $gen1 = Commission::where('user_id', $director->id)->where('month', 3)->where('year', 2026)->firstOrFail();
+        $this->assertEqualsWithDelta(327.85, (float) $gen1->gross_commission, 0.001);
+        CommissionPolicy::where('commission_id', $gen1->id)->where('status', 'C')->firstOrFail()
+            ->update(['excluded_at' => now(), 'excluded_by' => $director->id, 'exclusion_reason' => 'teste']);
+
+        // The recompute now says €54,11. Gross before exclusion = 400 − 54,11 =
+        // 345,89; the excluded refund is added back → 400,00 exactly. With the
+        // stale €72,15 it would be 418,04 (the +€18,04).
+        CommissionToDBConverter::saveToDatabase($summaryWith(54.11), $director->id);
+        $gen2 = Commission::where('user_id', $director->id)->where('month', 3)->where('year', 2026)->firstOrFail();
+        $this->assertEqualsWithDelta(400.00, (float) $gen2->gross_commission, 0.001);
+        $this->assertEqualsWithDelta(0.00, (float) $gen2->commission_refund_total, 0.001);
+
+        // A second regeneration gives the same result.
+        CommissionToDBConverter::saveToDatabase($summaryWith(54.11), $director->id);
+        $gen3 = Commission::where('user_id', $director->id)->where('month', 3)->where('year', 2026)->firstOrFail();
+        $this->assertEqualsWithDelta((float) $gen2->gross_commission, (float) $gen3->gross_commission, 0.001);
+        $this->assertEqualsWithDelta((float) $gen2->net_amount, (float) $gen3->net_amount, 0.001);
+    }
+}

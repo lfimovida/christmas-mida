@@ -56,9 +56,16 @@ class CommissionToDBConverter
                     'exclusion_reason' => $cp->exclusion_reason,
                 ])->toArray();
                 // Sum excluded amounts by status so we can adjust the commission totals.
-                $excludedActiveSum = (float) $preservedExclusionRows->where('status', 'A')->sum('total_commission');
-                $excludedCancelledSum = (float) $preservedExclusionRows->where('status', 'C')->sum('total_commission');
-                $excludedReversalSum = (float) $preservedExclusionRows->where('status', 'R')->sum('total_commission');
+                // LF-100100: o valor a descontar/repor de uma linha excluída é o que
+                // ESTA geração calculou para essa apólice, não o total_commission
+                // guardado pela geração anterior. Com o valor guardado, a primeira
+                // geração depois de uma mudança (taxa, recibo novo, corte as-of)
+                // deixava dinheiro fantasma — os +18,04 € de março: repunha os
+                // 72,15 € antigos quando o cálculo acabava de dar 54,11 € — que só
+                // desaparecia à segunda geração.
+                $excludedActiveSum = self::sumRecomputedExclusions($commissionSummary, $preservedExclusions, 'A');
+                $excludedCancelledSum = self::sumRecomputedExclusions($commissionSummary, $preservedExclusions, 'C');
+                $excludedReversalSum = self::sumRecomputedExclusions($commissionSummary, $preservedExclusions, 'R');
 
                 // Delete associated ledger entries (both debt_created AND commission_deduction)
                 // tied to the old commissions being regenerated. Without this, the entries
@@ -288,7 +295,8 @@ class CommissionToDBConverter
                 self::saveFundings($commission, $commissionSummary, $type, $userId);
             }
 
-            // Save per-member team override rows (CreditTeamManager only; empty for all other roles)
+            // Save per-member team override rows (Gestor(a) de Crédito: um por processo;
+            // coordenadores: um por pessoa da rede, LF-351; vazio para os restantes papéis)
             if (!$commissionSummary->getTeamOverride()->isEmpty()) {
                 self::saveTeamOverrides($commission, $commissionSummary);
             }
@@ -314,6 +322,70 @@ class CommissionToDBConverter
                 Log::info("Re-applied {$reapplied}/" . count($preservedExclusions) . " exclusions for commission {$commission->id}");
             }
         });
+    }
+
+    /**
+     * Total que ESTA geração produziu para as exclusões preservadas de um estado
+     * ('A' ativa, 'C' anulada, 'R' reposição), lido do resumo acabado de calcular.
+     *
+     * Uma exclusão preservada corresponde a UMA linha de commission_policies. O
+     * resumo pode ter a mesma apólice mais do que uma vez no mesmo balde (o
+     * user 7 tinha a 07/189367 duas vezes em Equipa/Anuladas, 72,15 € cada, e só
+     * uma estava excluída): somar todas as correspondências dava 144,30 € em vez
+     * de 72,15 € (bruto 451,27 em vez de 379,12). Por isso agrupa as exclusões
+     * por (tipo, apólice), conta-as e consome exatamente esse número de linhas.
+     * Uma apólice que deixou de aparecer contribui 0.
+     *
+     * @param  array<int, array{policy_number:string,type:string,status:string}>  $preservedExclusions
+     */
+    private static function sumRecomputedExclusions(CommissionSummary $summary, array $preservedExclusions, string $status): float
+    {
+        $excludedCounts = [];
+        foreach ($preservedExclusions as $exc) {
+            if (($exc['status'] ?? null) !== $status) {
+                continue;
+            }
+            $key = ($exc['type'] ?? '') . "\0" . ($exc['policy_number'] ?? '');
+            $excludedCounts[$key] = ($excludedCounts[$key] ?? 0) + 1;
+        }
+
+        $total = 0.0;
+        foreach ($excludedCounts as $key => $excludedCount) {
+            [$type, $policyNumber] = explode("\0", $key, 2);
+
+            $total += self::freshRowsFor($summary, $type, $status)
+                ->filter(fn ($row) => (string) ($row['policy']->number ?? '') === $policyNumber)
+                ->values()
+                ->take($excludedCount)
+                ->sum(fn ($row) => (float) ($row['total_commission'] ?? 0));
+        }
+
+        return round($total, 2);
+    }
+
+    /**
+     * As linhas acabadas de calcular de um balde do resumo ($type ∈ P/T/WP/WT,
+     * $status ∈ A/C/R). Coleção vazia para um balde desconhecido.
+     */
+    private static function freshRowsFor(CommissionSummary $summary, string $type, string $status): \Illuminate\Support\Collection
+    {
+        $detail = match ($type) {
+            'P' => $summary->getPersonal(),
+            'T' => $summary->getTeam(),
+            'WP' => $summary->getPersonalWallet(),
+            'WT' => $summary->getTeamWallet(),
+            default => null,
+        };
+        if ($detail === null) {
+            return collect();
+        }
+
+        return match ($status) {
+            'A' => $detail->getActivePolicies(),
+            'C' => $detail->getCancelledPolicies(),
+            'R' => $detail->getReversalPolicies(),
+            default => collect(),
+        };
     }
 
     private static function createCommissionInsuranceTotal(Commission $commission, $data, string $type)
@@ -496,6 +568,7 @@ class CommissionToDBConverter
         foreach ($summary->getTeamOverride()->getMembers() as $row) {
             CommissionTeamOverride::create([
                 'commission_id'   => $commission->id,
+                'kind'            => $row['kind'] ?? null,
                 'member_user_id'  => $row['member_user_id'],
                 'member_name'     => $row['member_name'],
                 'member_role'     => $row['member_role'],
