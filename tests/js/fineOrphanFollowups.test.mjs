@@ -26,7 +26,7 @@ const scenario = (banks, ids) => ({ banks, expenses: { sourceBankFineId: ids } }
 test('órfãos por cenário: a CGD órfã na «fixa» não é órfã na «variável»', () => {
     const fixa = scenario(['CGD', 'BPI'], ['10', '']);
     const variavel = scenario(['CGD'], ['11']);
-    const fines = [{ id: 11 }];
+    const fines = [{ id: 11, bank_name: 'CGD' }];
     // Âncora: na «fixa» a CGD (FINE 10 apagada) é órfã.
     assert.deepEqual(simOrphanedBankNames([fixa], fines), ['CGD']);
     assert.deepEqual(simOrphanedBankNames([variavel], fines), []);

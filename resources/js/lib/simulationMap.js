@@ -774,17 +774,37 @@ export function simBankColumnIndex(scenario, bankName) {
  * logo o estado novo, sem depender de ter clicado "Gerar rascunho".
  */
 export function simOrphanedBankNames(scenarios = [], fines = []) {
-    const liveIds = new Set((fines || []).map(f => String(f.id)));
+    const liveById = new Map((fines || []).map(f => [String(f.id), f]));
     const names = new Set();
     for (const scenario of (scenarios || [])) {
         const sourceIds = scenario?.expenses?.sourceBankFineId || [];
         (scenario?.banks || []).forEach((name, i) => {
             const sourceId = sourceIds[i];
             if (!sourceId) return; // nunca rastreada — preenchida à mão
-            if (!liveIds.has(String(sourceId))) names.add(name);
+            const source = liveById.get(String(sourceId));
+            // LF-100411: uma FINE viva que a GC passou para outro banco (ou uma
+            // coluna renomeada para outro banco) já não sustenta esta coluna —
+            // como no servidor, conta como sem FINE válida.
+            if (!source || !simFineBelongsToColumn(source, name)) names.add(name);
         });
     }
     return [...names];
+}
+
+/**
+ * LF-100411 — a FINE ainda pertence a esta coluna do mapa? Espelho de
+ * SimulationMapService::fineBelongsToColumn() (PHP), que o FineReportWriter
+ * usa para excluir o banco do rascunho da Mida: o mesmo banco (canónico), a
+ * coluna da sua própria oferta a mais (`offer_label`), ou — banco fora da
+ * tabela de aliases — um cabeçalho que começa pelo nome do banco. Os casos
+ * estão em tests/js/fixtures/fineBelongsToColumn.json, corridos nos dois lados.
+ */
+export function simFineBelongsToColumn(fine, column) {
+    if (simBankMatches(fine?.bank_name, column)) return true;
+    const norm = simBankNormalize(column);
+    if (fine?.offer_label != null && simBankNormalize(fine.offer_label) === norm) return true;
+    const bank = simBankNormalize(fine?.bank_name);
+    return bank !== '' && norm.startsWith(bank + ' ');
 }
 
 /**

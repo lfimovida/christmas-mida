@@ -1,0 +1,12 @@
+[
+  { "case": "mesmo banco, mesmo nome", "fine": { "bank_name": "CGD", "offer_label": null }, "column": "CGD", "belongs": true },
+  { "case": "mesmo banco por alias", "fine": { "bank_name": "Caixa Geral de Depósitos", "offer_label": null }, "column": "CGD", "belongs": true },
+  { "case": "FINE reatribuída a outro banco", "fine": { "bank_name": "BPI", "offer_label": null }, "column": "CGD", "belongs": false },
+  { "case": "coluna renomeada para outro banco", "fine": { "bank_name": "Caixa Geral de Depósitos", "offer_label": null }, "column": "Santander", "belongs": false },
+  { "case": "oferta a mais da CGD na sua coluna", "fine": { "bank_name": "Caixa Geral de Depósitos", "offer_label": "CGD – Obras" }, "column": "CGD – Obras", "belongs": true },
+  { "case": "offer_label igual ao cabeçalho basta, mesmo com o banco mudado (regra do servidor)", "fine": { "bank_name": "BPI", "offer_label": "CGD – Obras" }, "column": "CGD – Obras", "belongs": true },
+  { "case": "oferta por offer_label com cabeçalho livre", "fine": { "bank_name": "BPI", "offer_label": "Oferta Especial" }, "column": "Oferta Especial", "belongs": true },
+  { "case": "banco fora da tabela, cabeçalho começa pelo banco", "fine": { "bank_name": "Banco Xpto", "offer_label": null }, "column": "Xpto Obras", "belongs": true },
+  { "case": "banco fora da tabela, outro cabeçalho", "fine": { "bank_name": "Banco Xpto", "offer_label": null }, "column": "Ypto", "belongs": false },
+  { "case": "FINE sem banco", "fine": { "bank_name": null, "offer_label": null }, "column": "CGD", "belongs": false }
+]
