@@ -15,8 +15,8 @@ use Illuminate\Support\Facades\Log;
  * "Agendada" — e tudo o que depende do estado "Em Curso" (in_progress), como o
  * acesso e a entrega dos testes na área do formador, ficava bloqueado.
  *
- * Este comando fecha essa costura: corre uma vez por dia e passa a "Em Curso"
- * todas as turmas agendadas cuja data de início já chegou. É idempotente (só
+ * Este comando fecha essa costura: corre de hora a hora e passa a "Em Curso"
+ * todas as turmas agendadas cuja data de início (dia de Lisboa) já chegou. É idempotente (só
  * toca em turmas ainda "scheduled") e não mexe em turmas canceladas/concluídas.
  *
  * A transição "Em Curso" → "Concluída" continua a ser feita à mão (fecho de
@@ -32,9 +32,14 @@ class AdvanceAcademyClassStates extends Command
     {
         $dryRun = (bool) $this->option('dry-run');
 
+        // O «hoje» é o de Lisboa (AcademyClass::CALENDAR_TIMEZONE), não o do
+        // contentor: com APP_TIMEZONE=UTC, a corrida das 00:10 de Lisboa no
+        // verão ainda via o dia anterior e a turma só arrancava um dia depois.
+        $today = now(AcademyClass::CALENDAR_TIMEZONE)->toDateString();
+
         $due = AcademyClass::where('status', 'scheduled')
             ->whereNotNull('start_date')
-            ->whereDate('start_date', '<=', now()->toDateString())
+            ->whereDate('start_date', '<=', $today)
             ->get();
 
         if ($due->isEmpty()) {

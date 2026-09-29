@@ -86,13 +86,15 @@ Schedule::command('academy:auto-send-tests')
 // Curso" na data de início. Sem isto, a turma ficava presa em "Agendada" mesmo
 // depois de a data de início passar, e o acesso/entrega dos testes na área do
 // formador ficava bloqueado. Idempotente (só toca em turmas ainda "scheduled").
-// Corre logo após a meia-noite para a turma estar "Em Curso" desde o início do
-// seu primeiro dia.
-// NOTE (prod): como o academy:auto-send-tests e os banks:send-*, em produção o
-// schedule:run não dispara (proc_open desativado) — esta entrada TEM de ser
-// espelhada como cron direto de artisan no host. Ver o checklist de deploy do PR.
+// Corre de hora a hora (aos 10 minutos): a primeira corrida do dia (00:10 de
+// Lisboa) põe a turma "Em Curso" desde o início do seu primeiro dia, e as
+// seguintes apanham uma corrida perdida (contentor a reiniciar num deploy) ou
+// uma turma criada já com data de início passada, sem esperar pelo dia seguinte.
+// NOTE (prod): como o academy:auto-send-tests e os banks:send-*, onde o
+// schedule:run não dispara esta entrada TEM de ser espelhada como cron direto
+// de artisan no host. Ver o checklist de deploy do PR.
 Schedule::command('academy:advance-class-states')
-    ->dailyAt('00:10')
+    ->hourlyAt(10)
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();

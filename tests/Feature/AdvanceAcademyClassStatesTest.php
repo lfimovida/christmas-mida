@@ -3,7 +3,10 @@
 namespace Tests\Feature;
 
 use App\Models\AcademyClass;
+use Illuminate\Console\Scheduling\Event;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Tests\TestCase;
 
 /**
@@ -81,5 +84,46 @@ class AdvanceAcademyClassStatesTest extends TestCase
         $this->artisan('academy:advance-class-states')->assertSuccessful();
 
         $this->assertSame('scheduled', $class->fresh()->status);
+    }
+
+    /**
+     * LF-100237 — o «hoje» da turma é o de Lisboa. Num contentor em UTC, às
+     * 00:30 de Lisboa de 16/07 ainda são 23:30 de 15/07: a turma que começa a
+     * 16/07 tem de arrancar já, e a que começa a 17/07 ainda não.
+     */
+    public function test_start_day_is_decided_in_lisbon_even_when_the_app_runs_in_utc(): void
+    {
+        $previousPhpTimezone = date_default_timezone_get();
+        config(['app.timezone' => 'UTC']);
+        date_default_timezone_set('UTC');
+
+        try {
+            $this->travelTo(Carbon::parse('2026-07-15 23:30:00', 'UTC'));
+
+            $startsToday = $this->makeClass('scheduled', '2026-07-16');
+            $startsTomorrow = $this->makeClass('scheduled', '2026-07-17');
+
+            $this->artisan('academy:advance-class-states')->assertSuccessful();
+
+            $this->assertSame('in_progress', $startsToday->fresh()->status);
+            $this->assertSame('scheduled', $startsTomorrow->fresh()->status);
+        } finally {
+            date_default_timezone_set($previousPhpTimezone);
+        }
+    }
+
+    /**
+     * De hora a hora, em Lisboa: uma corrida perdida (deploy) ou uma turma
+     * criada com a data de início já passada não esperam pelo dia seguinte.
+     */
+    public function test_the_command_is_scheduled_hourly_in_lisbon(): void
+    {
+        $events = collect(app(Schedule::class)->events())
+            ->filter(fn (Event $e) => str_contains((string) $e->command, 'academy:advance-class-states'));
+
+        $this->assertCount(1, $events);
+        $event = $events->first();
+        $this->assertSame('10 * * * *', $event->expression);
+        $this->assertSame('Europe/Lisbon', $event->timezone);
     }
 }
