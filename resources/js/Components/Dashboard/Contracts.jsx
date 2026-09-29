@@ -37,6 +37,22 @@ export default function ContractsDashboard({ resultados }) {
     const mediadores = resultados?.mediadores || [];
     const pdeads = resultados?.pdeads || [];
 
+    // The "Mediadores" cards open the per-consultant contract consultation
+    // page, pre-filtered to the state the card represents. State is read from
+    // the label so the mapping survives copy changes ("Rejeitados/ Cancelados").
+    const contractStateFor = (label = '') => {
+        const l = label.toLowerCase();
+        if (l.includes('finaliz')) return 'finalizado';
+        if (l.includes('pend')) return 'pendente';
+        if (l.includes('rejeit') || l.includes('cancel')) return 'rejeitado';
+        return null;
+    };
+
+    const openContractConsultation = (label) => {
+        const estado = contractStateFor(label);
+        router.get(route('consultant-contracts.index'), estado ? { estado } : {});
+    };
+
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col space-y-6 sm:space-y-8 md:space-y-10">
             {/* Contratos - Por cargo e Mediadores */}
@@ -59,7 +75,12 @@ export default function ContractsDashboard({ resultados }) {
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                         {mediadores.map((item, index) => (
-                            <CardSingle key={index} title={item.label} value={item.value} />
+                            <CardSingle
+                                key={index}
+                                title={item.label}
+                                value={item.value}
+                                onClick={() => openContractConsultation(item.label)}
+                            />
                         ))}
                     </div>
                 </div>

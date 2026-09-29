@@ -36,7 +36,8 @@ class FineExtractionTruncationTest extends TestCase
                 }
 
                 return [
-                    'content' => '{"fields":{"taeg":{"value":1.5,"confidence":0.9}}}',
+                    // LF-100211 (S1): uma FINE tem pelo menos um campo-chave.
+                    'content' => '{"fields":{"montante_credito":{"value":150000,"confidence":0.9}}}',
                     'tool_calls' => [],
                     'finish_reason' => 'stop',
                     'prompt_tokens' => 0,

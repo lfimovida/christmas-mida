@@ -208,8 +208,11 @@ class FineSingleUploadFlowTest extends TestCase
     {
         $src = $this->detailSource();
 
-        $this->assertStringContainsString('let col = simBankColumnIndex(clone, bankName);', $src);
-        $this->assertStringContainsString('if (col < 0) col = simAppendBankColumn(clone, bankName);', $src);
+        // LF-100380: a coluna do banco é a da OFERTA escolhida no diálogo (a
+        // principal, a da FINE substituída, ou a nova com o seu nome).
+        $this->assertStringContainsString('let col = fineTargetColumnIndex(clone, bankName, columnTarget);', $src);
+        // Revisão L-17: a coluna criada leva os valores do processo; continua a ser UMA.
+        $this->assertStringContainsString('if (col < 0) col = simAppendBankColumn(clone, columnName, fineColumnSeeds);', $src);
         $this->assertSame(
             1,
             substr_count($src, 'clone[f.bucket][f.col][col] = f.proposed;'),
@@ -220,10 +223,82 @@ class FineSingleUploadFlowTest extends TestCase
     /** LF-1127 (aprovado): aviso informativo quando o separador já tinha valores. */
     public function test_the_prior_values_toast_is_informational_and_present(): void
     {
-        $block = $this->slice('let targetHadValues = false;', 5000);
+        // Do início do cálculo ao disparo das cotações: o bloco cresceu e uma
+        // janela fixa de 5000 caracteres já não chegava ao toast.
+        $src = $this->detailSource();
+        $start = strpos($src, 'let targetHadValues = false;');
+        $end = strpos($src, 'runAutoLifeQuotes(autoQuoteTargets);', (int) $start);
+        $this->assertNotFalse($start);
+        $this->assertNotFalse($end);
+        $block = substr($src, $start, $end - $start);
 
-        $this->assertStringContainsString('Este separador já tinha valores anteriores', $block);
+        $this->assertStringContainsString('A coluna deste banco já tinha valores', $block);
         $this->assertStringContainsString("type: 'info'", $block);
+        // LF-100211 (U2): mede a COLUNA do banco, não o separador inteiro.
+        $this->assertStringContainsString('simColumnIsFilled(next[idx], colBefore)', $block);
+        $this->assertStringNotContainsString('if (simScenarioIsFilled(next[idx])) targetHadValues = true;', $block);
+    }
+
+    /**
+     * LF-100211 (U1): uma análise falhada deixava só um toast de ~4 s. O erro
+     * fica ao pé do «Adiciona mais FINES», com «Tentar de novo», até ser fechado
+     * ou até outra FINE ser carregada.
+     */
+    public function test_a_failed_analysis_leaves_a_persistent_inline_error_with_retry(): void
+    {
+        $src = $this->detailSource();
+
+        $this->assertStringContainsString("setFineError({ message, fileName: file.name || '' });", $src);
+        $this->assertStringContainsString('data-testid="fine-analyze-error"', $src);
+        $this->assertStringContainsString('Tentar de novo', $src);
+        $this->assertStringContainsString('retry: () => analyzeFineFile(lastFineFileRef.current)', $src);
+        // Um novo carregamento limpa o erro anterior.
+        $this->assertMatchesRegularExpression('/lastFineFileRef\.current = file;\s*setFineError\(null\);/', $src);
+    }
+
+    /**
+     * LF-100211 (U2): aplicar uma FINE já não muda o separador ativo em
+     * silêncio — só quando o aberto ficou vazio, e o toast diz para onde.
+     */
+    public function test_applying_a_fine_keeps_the_active_tab_unless_it_is_empty(): void
+    {
+        $src = $this->detailSource();
+        $block = $this->slice('let keepIdx = activeIdx;', 1200);
+
+        $this->assertStringContainsString('!simScenarioIsFilled(next[activeIdx])', $block);
+        $this->assertStringContainsString('Valores aplicados em:', $block);
+        $this->assertStringNotContainsString('setActiveIdx(appliedIdx)', $src);
+    }
+
+    /** Revisão L-17: a coluna que a FINE cria nasce com os valores do processo. */
+    public function test_a_column_created_by_a_fine_is_seeded_with_the_process_values(): void
+    {
+        $src = $this->detailSource();
+
+        $this->assertStringContainsString('simAppendBankColumn(clone, columnName, fineColumnSeeds)', $src);
+        $this->assertStringContainsString('valorAquisicao: defaultAcquisition ? simFmtMoney(simParseNum(defaultAcquisition)) :', $src);
+        $this->assertStringContainsString('valorEmprestimo: defaultLoanCapital ? simFmtMoney(simParseNum(defaultLoanCapital)) :', $src);
+    }
+
+    /** Revisão L-18: o botão do rascunho diz que está à espera do serviço de IA. */
+    public function test_the_ai_draft_button_says_it_is_waiting_for_the_ai_service(): void
+    {
+        $block = $this->slice('const [aiSlow, setAiSlow] = useState(false);', 400);
+        $this->assertStringContainsString('setTimeout(() => setAiSlow(true), 15000)', $block);
+        $this->assertStringContainsString("{aiSlow ? 'A aguardar o serviço de IA…' : 'A gerar…'}", $this->detailSource());
+    }
+
+    /**
+     * LF-100211 (B1): um separador criado por uma FINE não copia as colunas
+     * vazias; numa Transferência mantém sempre a ATUAL. A regra está em
+     * fineNewScenario (tests/js/simFineNewTab.test.mjs).
+     */
+    public function test_a_fine_created_tab_only_keeps_the_current_loan_column(): void
+    {
+        $this->assertStringContainsString(
+            'fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next })',
+            $this->detailSource()
+        );
     }
 
     /**
@@ -268,7 +343,7 @@ class FineSingleUploadFlowTest extends TestCase
 
         $this->assertStringContainsString('Banco desta FINE', $src);
         $this->assertStringContainsString('changeFineReviewBank', $src);
-        $this->assertStringContainsString('disabled={fineSubmitting || !fineReview.bankName}', $src);
+        $this->assertStringContainsString('disabled={fineSubmitting || !fineReview.bankName || fineChoiceMissing(fineReview)}', $src);
     }
 
     // ---- revisão 28/08: F3 (coluna ATUAL renomeada) e F4 (mutuante ruído) --

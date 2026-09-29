@@ -898,4 +898,30 @@ class CcDocumentAccessMatrixTest extends TestCase
             ->get(route('documents.view', $document->id))
             ->assertForbidden();
     }
+
+    /**
+     * LF-100200 (varredura do #309, 28/09): o mesmo carregamento num processo
+     * retirado — já expurgado — é recusado e não deixa nada no disco. O teste
+     * de cima é o controlo: a mesma CTM, o mesmo pedido, processo vivo.
+     */
+    public function test_no_cc_is_stored_on_a_process_withdrawn_from_rgpd(): void
+    {
+        $ctm = $this->user('CreditTeamManager');
+        [$proposal, $holder] = $this->makeFundingProposalFor($ctm);
+        Proposal::whereKey($proposal->id)->update(['stage' => 'Recusado RGPD']);
+
+        $this->actingAs($ctm)->post(
+            route('proposals.cc-documents.upload', ['proposalId' => $proposal->id]),
+            [
+                'file'          => UploadedFile::fake()->create('cc.pdf', 10, 'application/pdf'),
+                'titular_type'  => 'account_holder',
+                'titular_id'    => $holder->id,
+                'document_type' => 'cc',
+                'side'          => 'front',
+            ]
+        )->assertForbidden();
+
+        $this->assertSame(0, Document::where('proposal_id', $proposal->id)->count());
+        $this->assertSame([], Storage::disk('private')->allFiles());
+    }
 }

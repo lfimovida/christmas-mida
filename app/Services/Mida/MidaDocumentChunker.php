@@ -363,7 +363,7 @@ class MidaDocumentChunker
 
     private function isHeading(string $line): bool
     {
-        if ($line === '') {
+        if ($line === '' || mb_strlen($line) > 120) {
             return false;
         }
 

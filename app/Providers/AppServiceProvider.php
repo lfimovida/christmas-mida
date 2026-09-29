@@ -10,6 +10,7 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Support\Facades\Event;
+use App\Support\MarketingTagsGuard;
 use App\Support\QueueWorkerGuard;
 use Illuminate\Foundation\Console\AboutCommand;
 
@@ -29,6 +30,38 @@ class AppServiceProvider extends ServiceProvider
                 default => new \App\Services\Mida\AzureOpenAIProvider(),
             }
         );
+
+        // LF-1165 — a extração da FINE partilha o provider da Mida mas NÃO o
+        // seu limite de resposta: 2048 tokens chegam para uma conversa, não
+        // para o JSON de uma FINE com vários cenários (chegava cortado em
+        // produção, «O serviço de IA não devolveu um resultado válido»).
+        $this->app->when(\App\Services\Fine\FineExtractionService::class)
+            ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
+            ->give(fn () => match (config('services.mida.provider', 'azure')) {
+                default => new \App\Services\Mida\AzureOpenAIProvider(
+                    maxTokens: (int) config('services.fine.max_tokens'),
+                    // LF-100211 (R1) — espera longa em 429 só na FINE.
+                    rateLimitBudgetSeconds: (int) config('services.fine.rate_limit_budget_seconds'),
+                    rateLimitMaxAttempts: (int) config('services.fine.rate_limit_max_attempts'),
+                    // LF-100211 (N1) — temperatura 0: a mesma FINE, os mesmos valores.
+                    temperature: (float) config('services.fine.temperature'),
+                    // LF-100211 (M1/O1) — JSON mode: nada de `{…},{…}` nem contas no value.
+                    responseFormat: ['type' => 'json_object'],
+                ),
+            });
+
+        // LF-100211 (decisão André, 11/09) — o rascunho do relatório gasta a
+        // mesma quota por minuto que a FINE (costuma ser gerado logo a seguir a
+        // aplicá-la), por isso espera pelo 429 com a mesma política longa. O
+        // limite de resposta e a temperatura continuam os da Mida.
+        $this->app->when(\App\Services\Fine\FineReportWriter::class)
+            ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
+            ->give(fn () => match (config('services.mida.provider', 'azure')) {
+                default => new \App\Services\Mida\AzureOpenAIProvider(
+                    rateLimitBudgetSeconds: (int) config('services.fine.rate_limit_budget_seconds'),
+                    rateLimitMaxAttempts: (int) config('services.fine.rate_limit_max_attempts'),
+                ),
+            });
     }
 
     /**
@@ -41,6 +74,11 @@ class AppServiceProvider extends ServiceProvider
         // email seja entregue, em silêncio. Isto grita (log `error` → Sentry)
         // em vez de bloquear; ver App\Support\QueueWorkerGuard.
         QueueWorkerGuard::check();
+
+        // LF-1135 — a simétrica: com os valores por omissão do tracking agora
+        // vazios, produção SEM as variáveis definidas fica sem tags nenhumas,
+        // em silêncio. Mesmo desenho (log `error` → Sentry, nunca uma exceção).
+        MarketingTagsGuard::check();
 
         AboutCommand::add('Filas (LF-100160)', fn () => [
             'Worker' => QueueWorkerGuard::aboutLine(),
@@ -159,6 +197,37 @@ class AppServiceProvider extends ServiceProvider
         // Com o LF-1129 (#241) aterrado, request->ip() já é o IP do cliente e
         // esse risco deixou de existir nesta forma — os tetos podem ser
         // revistos, no LF-100138 e não aqui.
+        // LF-100244 — a proposta de compra pelo link público é a porta mais
+        // aberta da F5: escrita anónima, num link feito para circular com o
+        // anúncio. DOIS baldes, pelas mesmas razões do `marketing-consent`:
+        //
+        //  - por TOKEN, para que um IP partilhado (NAT/CGNAT de um escritório,
+        //    um proxy de cliques de email) não consiga impedir um comprador
+        //    genuíno de enviar a proposta dele gastando o balde de outro;
+        //  - por IP, folgado, porque o token vem de quem chama e variá-lo
+        //    abriria baldes novos sem limite — cada pedido custa uma consulta.
+        //
+        // Dez por minuto no mesmo link é muito acima do que uma pessoa a
+        // preencher um formulário alcança, e bem abaixo do que serve para
+        // encher o ecrã do consultor de propostas falsas.
+        RateLimiter::for('public-real-estate-offer', fn (Request $request) => [
+            Limit::perMinute(10)->by('re-offer-token:'.($request->route('token') ?: $request->ip())),
+            Limit::perMinute(60)->by('re-offer-ip:'.$request->ip()),
+        ]);
+
+        // LF-100244 (M3 da revisão) — o CPCV assinado que chega de fora é um
+        // upload ANÓNIMO de 16 MB. O raciocínio do tecto foi escrito ao lado,
+        // para a proposta, e não tinha sido aplicado aqui.
+        //
+        // Os números são mais apertados do que os da proposta e por uma razão:
+        // este link vai para UMA pessoa, não circula com o anúncio, e um envio
+        // substitui o anterior. Ninguém legítimo precisa de mais do que isto —
+        // corrigir um PDF errado são dois ou três envios, não trinta.
+        RateLimiter::for('public-real-estate-cpcv', fn (Request $request) => [
+            Limit::perMinute(5)->by('re-cpcv-token:'.($request->route('token') ?: $request->ip())),
+            Limit::perMinute(30)->by('re-cpcv-ip:'.$request->ip()),
+        ]);
+
         RateLimiter::for('public-real-estate-lead', fn (Request $request) => [
             Limit::perMinute(10)->by($sessionBucket($request, 'lead')),
             Limit::perMinute(300)->by('lead-ip:'.$request->ip()),

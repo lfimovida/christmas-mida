@@ -119,6 +119,31 @@ class SimMapAutoSaveTest extends TestCase
     }
 
     /**
+     * LF-100233 — o autosave é o ÚNICO caminho por onde o id da FINE de origem
+     * chega à base de dados: se o controlador o deixar cair, o FineReportWriter
+     * nunca vê um órfão e toda a funcionalidade morre em silêncio. Só um
+     * inteiro positivo é guardado: "-5" ou "1e30" numa coluna UNSIGNED davam
+     * um 500 no autosave.
+     */
+    public function test_the_source_fine_id_survives_the_autosave_and_garbage_is_dropped(): void
+    {
+        $p = $this->makeProcess();
+        $payload = $this->payload(['CGD', 'BPI', 'NOVOBANCO', 'SANTANDER']);
+        foreach (['42', '', '-5', '1e30'] as $i => $id) {
+            $payload['scenarios'][0]['banks'][$i]['expenses']['sourceBankFineId'] = $id;
+        }
+
+        $this->actingAs($this->cm)->patchJson($this->url($p), $payload)->assertOk();
+
+        $ids = FundingSimulationMap::where('proposal_id', $p->id)->pluck('source_bank_fine_id', 'bank_name')->map(fn ($v) => $v === null ? null : (int) $v)->all();
+        // Âncora: o id válido chega mesmo à coluna.
+        $this->assertSame(42, $ids['CGD']);
+        $this->assertNull($ids['BPI']);
+        $this->assertNull($ids['NOVOBANCO']);
+        $this->assertNull($ids['SANTANDER']);
+    }
+
+    /**
      * BLOCKER-2 — a scenario momentarily left with zero named banks (every bank
      * dropped as unnamed) must NOT 422 the whole auto-save. `banks` is now
      * `present|array`, so an empty banks array is accepted (nothing persisted).
