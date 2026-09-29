@@ -15,6 +15,7 @@ use App\Models\AcademySchedule;
 use App\Models\AcademyScheduleSession;
 use App\Models\AcademyTrainee;
 use App\Models\AcademyTrainer;
+use App\Models\Document;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Role;
@@ -56,6 +57,7 @@ class AcademyPagesPersonalDataTest extends TestCase
     private AcademyQuiz $quiz;
     private AcademyQuizAttempt $attempt;
     private AcademyQuizDraft $draft;
+    private Document $document;
 
     protected function setUp(): void
     {
@@ -145,6 +147,16 @@ class AcademyPagesPersonalDataTest extends TestCase
             'titulo' => 'Rascunho LF-100412',
             'pontuacao_maxima' => 10,
         ]);
+
+        // Documento da biblioteca carregado pelo Xavier e atribuído ao Duarte:
+        // o autor e os atribuídos vão nas props das listas e da edição.
+        $this->document = Document::create([
+            'name' => 'Manual LF-100412.pdf',
+            'academy_specific' => true,
+            'category' => 'Formações',
+            'created_by' => $this->xavier->user_id,
+        ]);
+        $this->document->assignedUsers()->attach($this->duarte->user_id);
     }
 
     private function withPersonalData(User $user, string $suffix): User
@@ -237,6 +249,10 @@ class AcademyPagesPersonalDataTest extends TestCase
             'turma: criar (seletor de formadores)' => ['AcademyDirector', 'academy.classes.create', [], ['Rita Formadora', 'Xavier Adicional']],
             'turma: editar (seletor de formadores)' => ['AcademyDirector', 'academy.classes.edit', ['class'], ['Rita Formadora', 'Xavier Adicional']],
             'turma: criar (formador)' => ['rita', 'academy.trainer.classes.create', [], ['Rita Formadora']],
+            'documentos' => ['AcademyDirector', 'academy.documents.index', [], ['Manual LF-100412.pdf', 'Duarte Formando']],
+            'documento: editar' => ['AcademyDirector', 'academy.documents.edit', ['document'], ['Manual LF-100412.pdf', 'Duarte Formando']],
+            'documentos do formador' => ['rita', 'academy.trainer.documents.index', [], ['Manual LF-100412.pdf', 'Duarte Formando']],
+            'documentos do formando' => ['duarte', 'academy.trainee.documents', [], ['Manual LF-100412.pdf']],
         ];
     }
 
