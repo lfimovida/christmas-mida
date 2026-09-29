@@ -71,6 +71,9 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'financialEscriturados' => 'financial.escriturados',
         'generateCommissions' => 'commissions.generate',
         'rvsSync' => 'rvs.sync',
+        // LF-100197
+        'paymentsInternal' => 'payments.internal',
+        'paymentsConsultant' => 'payments.consultant',
     ];
 
     /**
@@ -94,6 +97,9 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'financialEscriturados' => 'homepage',
         'generateCommissions' => 'homepage',
         'rvsSync' => 'homepage',
+        // LF-100197 — `role:` manda para a página inicial.
+        'paymentsInternal' => 'homepage',
+        'paymentsConsultant' => 'homepage',
     ];
 
     protected function setUp(): void

@@ -89,6 +89,9 @@ class HandleInertiaRequests extends Middleware
                 'financialEscriturados' => RouteRoleGate::allows($user, 'financial.escriturados'),
                 'generateCommissions' => RouteRoleGate::allows($user, 'commissions.generate'),
                 'rvsSync' => RouteRoleGate::allows($user, 'rvs.sync'),
+                // LF-100197 — Pagamentos Internos / Consultores (o `role:` das rotas).
+                'paymentsInternal' => RouteRoleGate::allows($user, 'payments.internal'),
+                'paymentsConsultant' => RouteRoleGate::allows($user, 'payments.consultant'),
             ],
             // LF-100308 — desenha o cartão «Registos Internos» e o botão «Criar
             // user». A MESMA função que guarda /equipa/criar, para o botão nunca

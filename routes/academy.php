@@ -222,7 +222,11 @@ Route::middleware(['auth', 'role:Trainer|AcademyDirector|CEO|SuperAdmin'])
     ->name('academy.trainer.quiz-attempts.show');
 
 // Module video streaming (Range-enabled) — available to every academy role that can view modules
-Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirector|NationalCoordinator|Coordinator|AdministrativeCoordinator|Trainer|Trainee'])
+// LF-100190 — AcademyModulesController::authorizeVideoScope() lê esta lista
+// (menos o Trainee, que tem o seu percurso): acrescentar aqui um papel é dar-lhe
+// os vídeos. Norte/Sul entram como o Coordenador, como em /academia/modulos
+// (LF-100326) — antes abriam a página dos módulos e o leitor ia para casa.
+Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirector|NationalCoordinator|Coordinator|NorthCoordinator|SouthCoordinator|AdministrativeCoordinator|Trainer|Trainee'])
     ->get('/academia/modulos/videos/{id}', [AcademyModulesController::class, 'streamVideo'])
     ->where('id', '[0-9]+')
     ->name('academy.modules.videos.stream');
