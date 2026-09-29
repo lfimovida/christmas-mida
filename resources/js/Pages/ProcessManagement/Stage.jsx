@@ -520,7 +520,7 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
     const movedToast = (page, stage) => {
         const warning = page?.props?.flash?.warning;
         if (warning) {
-            handleToast({ message: `Processo movido para "${stage}", mas o email ao cliente falhou`, description: warning, type: 'warning' });
+            handleToast({ message: `Processo movido para "${stage}", mas o email ao cliente não saiu`, description: warning, type: 'warning' });
         } else {
             handleToast({ message: `Processo movido para "${stage}"`, type: 'success' });
         }
