@@ -1100,13 +1100,13 @@ export default function ClientSubmittedDocsCard({
                             <strong>Documentação submetida há mais de 3 meses.</strong>{' '}
                             Os documentos do cliente têm de ser atualizados de 3 em 3 meses
                             {docsRefreshDueAt ? <> (por atualizar desde <strong>{docsRefreshDueAt}</strong>)</> : null} —
-                            peça-lhe uma nova submissão (recibos, extratos e mapa de responsabilidades
+                            pede-lhe uma nova submissão (recibos, extratos e mapa de responsabilidades
                             recentes) antes de avançar.
                         </p>
                         {canInvalidate && (
                             <>
                                 <p className="text-sm text-amber-900 leading-snug mt-2">
-                                    Use <strong>Invalidar</strong> em cada documento desatualizado: o cliente
+                                    Usa <strong>Invalidar</strong> em cada documento desatualizado: o cliente
                                     recebe o email de devolução com o motivo e a página dele volta a aceitar envios.
                                     Cada invalidação reenvia esse email com a lista completa do que já foi pedido.
                                 </p>

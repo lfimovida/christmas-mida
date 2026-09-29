@@ -10750,7 +10750,7 @@ class ProcessManagementController extends Controller
         if ($termYears === null && preg_match_all('/\d+(?:[.,]\d+)?/', (string) $validated['duracao']) > 1) {
             return response()->json([
                 'success' => false,
-                'message' => 'A duração tem mais do que um valor — corrija a célula (ex.: 30).',
+                'message' => 'A duração tem mais do que um valor — corrige a célula (ex.: 30).',
             ], 422);
         }
 

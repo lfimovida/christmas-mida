@@ -107,7 +107,7 @@ class QuoteLifeInsuranceTest extends TestCase
         foreach (['35 anos (420 meses)', '2 anos e 6 meses'] as $duracao) {
             $this->quote($this->makeProposal(), ['duracao' => $duracao])
                 ->assertStatus(422)
-                ->assertJson(['success' => false, 'message' => 'A duração tem mais do que um valor — corrija a célula (ex.: 30).']);
+                ->assertJson(['success' => false, 'message' => 'A duração tem mais do que um valor — corrige a célula (ex.: 30).']);
         }
     }
 
