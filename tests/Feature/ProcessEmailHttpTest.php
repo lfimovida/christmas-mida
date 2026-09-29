@@ -137,6 +137,24 @@ class ProcessEmailHttpTest extends TestCase
         $this->actingAs($consultant)->get(route('process-email.inbox'))->assertNotFound();
     }
 
+    public function test_a_credit_only_gestora_uses_the_email_of_her_processes(): void
+    {
+        // The Gestoras de Crédito are credit-only accounts
+        // (can_access_insurance = false); the feature is for them.
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $gc->forceFill(['can_access_insurance' => false])->save();
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $this->storeEmail($gc, $proposal, ['subject' => '[LF-5001] FINE', 'body_text' => 'texto do banco']);
+
+        $this->actingAs($gc)->get(route('process-email.inbox'))->assertOk();
+        $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))
+            ->assertOk()->assertJsonPath('items.0.body', 'texto do banco');
+        $this->actingAs($gc)->get(route('process.detail', ['processId' => $proposal->id]))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('permissions.canUseProcessEmail', true)
+                ->where('routeAccess.processEmail', true));
+    }
+
     public function test_the_envelope_counts_only_what_her_inbox_shows(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');

@@ -44,8 +44,9 @@ final class ProcessEmailAccess
     {
         return self::enabled()
             && $user !== null
-            // As rotas vivem no grupo /processos, atrás do insurance.access.
-            && (bool) $user->can_access_insurance
+            // No can_access_insurance here: /processos is not behind
+            // insurance.access, and that flag is exactly what marks the
+            // credit-only accounts (the Gestoras de Crédito) this is for.
             && ProcessManagementAccess::allows($user)
             && $user->hasAnyRole(self::ROLES);
     }
