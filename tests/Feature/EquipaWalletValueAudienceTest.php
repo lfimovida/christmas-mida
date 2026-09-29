@@ -172,7 +172,8 @@ class EquipaWalletValueAudienceTest extends TestCase
             $props = $this->actingAs($this->makeUser($role, "Painel {$role}"))
                 ->get(route('dashboard.wallets'))->assertOk()->viewData('page')['props'];
 
-            return collect($props['resultados']['by_user']['wallet_values'])->firstWhere('id', $member->id)['name'] ?? null;
+            // LF-100403: a coordenação recebe um id opaco — a linha acha-se pelo valor.
+            return collect($props['resultados']['by_user']['wallet_values'])->firstWhere('wallet_value', 1234.56)['name'] ?? null;
         };
 
         // Cada papel que a rota admite: nome completo se está na audiência
