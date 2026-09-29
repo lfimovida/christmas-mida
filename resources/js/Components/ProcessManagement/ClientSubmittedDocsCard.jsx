@@ -343,7 +343,7 @@ function ProvenanceBadge({ name, role, viaWhatsApp = false }) {
 // LF-100418 — justificação sugerida no «Invalidar» quando a documentação passou
 // o prazo de 3 meses (LF-299). Vai no email de devolução ao cliente; a GC pode
 // editá-la antes de confirmar.
-export const REFRESH_INVALIDATE_NOTE = 'Documento com mais de 3 meses — é necessária uma versão atualizada.';
+export const REFRESH_INVALIDATE_NOTE = 'A documentação foi submetida há mais de 3 meses — é necessária uma versão atualizada deste documento.';
 
 export default function ClientSubmittedDocsCard({
     groups: groupsProp = null,
@@ -499,8 +499,14 @@ export default function ClientSubmittedDocsCard({
     // LF-1097 — invalidação de um documento validado (pós-aprovação): o
     // ficheiro alvo, a justificação obrigatória e o estado do pedido.
     const [invalidateTarget, setInvalidateTarget] = useState(null);
-    // LF-100418 — o destino do botão «Pedir documentos atualizados» do aviso LF-299.
+    // LF-100418 — o destino do botão «Ver documentos a invalidar» do aviso LF-299.
     const docsListRef = useRef(null);
+    // A ronda de renovação continua depois do 1.º Invalidar: esse reabre a
+    // documentação, o prazo perde a âncora e o aviso some (docsRefreshDue
+    // passa a false). Enquanto a devolução em curso levar o motivo do prazo,
+    // os documentos seguintes abrem com a mesma justificação.
+    const refreshRound = docsRefreshDue
+        || (isReturned && (returnedNote || '').includes(REFRESH_INVALIDATE_NOTE));
     const [invalidateNote, setInvalidateNote] = useState('');
     const [invalidating, setInvalidating] = useState(false);
     // Rejection notes, collected in the app's own dialog (native prompt() blocks
@@ -1079,9 +1085,9 @@ export default function ClientSubmittedDocsCard({
                 Passa a dar o caminho que já existe para pedir um ficheiro novo:
                 «Invalidar» em cada documento desatualizado (LF-1097), que reabre
                 a documentação e manda ao cliente o email de devolução com o
-                motivo, pelas Definições de Email. O botão leva à lista, e a
-                justificação do Invalidar vem preenchida com o motivo do prazo
-                (editável). Um pedido de renovação em bloco (que documentos,
+                motivo, pelas Definições de Email. O botão leva à lista (não
+                envia nada, daí o nome), e a justificação do Invalidar vem
+                preenchida com o motivo do prazo (editável). Um pedido de renovação em bloco (que documentos,
                 que email) fica para decisão da L&F. */}
             {showDocsChrome && docsRefreshDue && (
                 <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 flex items-start gap-2">
@@ -1099,13 +1105,14 @@ export default function ClientSubmittedDocsCard({
                                 <p className="text-sm text-amber-900 leading-snug mt-2">
                                     Usa <strong>Invalidar</strong> em cada documento desatualizado: o cliente
                                     recebe o email de devolução com o motivo e a página dele volta a aceitar envios.
+                                    Cada invalidação reenvia esse email com a lista completa do que já foi pedido.
                                 </p>
                                 <button
                                     type="button"
                                     onClick={() => docsListRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })}
                                     className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-amber-500 bg-white px-3 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100"
                                 >
-                                    Pedir documentos atualizados
+                                    Ver documentos a invalidar
                                 </button>
                             </>
                         )}
@@ -1348,7 +1355,7 @@ export default function ClientSubmittedDocsCard({
                                                     && !f.outside_cycle && (
                                                     <button
                                                         type="button"
-                                                        onClick={() => { setInvalidateNote(docsRefreshDue ? REFRESH_INVALIDATE_NOTE : ''); setInvalidateTarget(f); }}
+                                                        onClick={() => { setInvalidateNote(refreshRound ? REFRESH_INVALIDATE_NOTE : ''); setInvalidateTarget(f); }}
                                                         title="Invalida este documento: o processo regressa a «Documentos requisitados» e o cliente é notificado"
                                                         className="inline-flex items-center gap-1.5 rounded-full border border-red-600 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-50 shrink-0"
                                                     >

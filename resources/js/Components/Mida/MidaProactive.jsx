@@ -130,13 +130,14 @@ export default function MidaProactive({ enabled = false, userId = null, onOpen =
 
     return (
         <div className={className}>
-            {/* (a) contador — é também o botão que mostra/esconde a bolha */}
+            {/* (a) contador — é também o botão que mostra/esconde a bolha; 24 px,
+                o alvo mínimo de toque (WCAG 2.5.8) */}
             <button
                 type="button"
                 onClick={() => setBubbleOpen((aberta) => !aberta)}
                 aria-expanded={bubbleOpen}
                 aria-label={`${bubbleOpen ? "Esconder" : "Ver"} ${visible.length} ${visible.length === 1 ? "assunto" : "assuntos"} para hoje`}
-                className="absolute -top-1 -right-1 z-10 min-w-[1.25rem] h-5 px-1 flex items-center justify-center rounded-full bg-red-600 text-white text-[11px] font-semibold shadow"
+                className="absolute -top-1.5 -right-1.5 z-10 min-w-[1.5rem] h-6 px-1 flex items-center justify-center rounded-full bg-red-600 text-white text-[11px] font-semibold shadow"
                 title={`${visible.length} ${visible.length === 1 ? "assunto" : "assuntos"} para hoje`}
             >
                 {visible.length}
