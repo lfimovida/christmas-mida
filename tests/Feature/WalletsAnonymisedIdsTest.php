@@ -51,6 +51,8 @@ class WalletsAnonymisedIdsTest extends TestCase
 
         // Ids afastados dos que o viewer recebe, e apelidos que o primeiro nome não traz.
         $this->ana = $this->makeUser('Consultant', 'Ana Carteira Silvestre', ['register_date' => '2021-03-17']);
+        // Limiar individual: o /equipa mostra-o, portanto também identifica.
+        $this->ana->forceFill(['unlock_start_date' => '2022-08-09', 'wallet_personal_unlock_threshold' => 13579])->save();
         $this->bruno = $this->makeUser('Consultant', 'Bruno Valor Quaresma', ['register_date' => '2019-11-05']);
 
         // Ana: carteira de 4 dígitos, pagamentos esperados, uma apólice cancelada este ano.
@@ -149,6 +151,8 @@ class WalletsAnonymisedIdsTest extends TestCase
             $real = $this->realIds();
             foreach ($ids as $id) {
                 $this->assertNotContains((string) $id, $real, "{$role}: id real {$id} numa linha anonimizada.");
+                // Nem embutido nem derivado: só o formato opaco.
+                $this->assertMatchesRegularExpression('/^anon-[0-9a-f]{16}$/', (string) $id, $role);
             }
 
             // O ecrã junta as três listas pelo id: continua a dar.
@@ -160,11 +164,20 @@ class WalletsAnonymisedIdsTest extends TestCase
             // Nada mais cruzável: email, datas da pessoa, apelido, números de apólice.
             $this->assertNull($anaRow['email'], $role);
             $this->assertNull($anaRow['register_date'], $role);
+            $this->assertNull($anaRow['unlock_start_date'], $role);
+            $this->assertNull($anaRow['required_api'], $role);
+            $this->assertNull($anaRow['api_percentage'], $role);
             $this->assertSame([], $byUser['cancelled_wallet'][$anaRow['id']]['policies'], $role);
             $json = json_encode($byUser);
-            foreach ([$this->ana->email, $this->bruno->email, 'Silvestre', 'Quaresma', 'AP-ANA', '2021-03-17'] as $needle) {
+            foreach ([$this->ana->email, $this->bruno->email, 'Silvestre', 'Quaresma', 'AP-ANA', '2021-03-17', '2022-08-09', '13579'] as $needle) {
                 $this->assertStringNotContainsString($needle, $json, "{$role}: «{$needle}» no payload anonimizado.");
             }
+
+            // Por pedido: o mesmo viewer, outro pedido, outro id (um id estável
+            // por pessoa seria cruzável entre pedidos).
+            $again = $this->rowFor($this->wallets(User::where('name', "Viewer {$role}")->firstOrFail())['by_user']['wallet_values'], 'wallet_value', 1234.56);
+            $this->assertSame('Ana', $again['name'] ?? null, $role);
+            $this->assertNotSame($anaRow['id'], $again['id'], $role);
         }
     }
 
@@ -199,6 +212,7 @@ class WalletsAnonymisedIdsTest extends TestCase
             $this->assertSame('Ana Carteira Silvestre', $anaRow['name'] ?? null, $role);
             $this->assertEquals(1234.56, $anaRow['wallet_value'], $role);
             $this->assertSame('2021-03-17', $anaRow['register_date'], $role);
+            $this->assertSame(13579, $anaRow['required_api'], $role);
             $this->assertSame($this->ana->id, collect($byUser['expected_payments'])->firstWhere('total_expected', 50.25)['id'] ?? null, $role);
             $this->assertSame('AP-ANA-CANCELADA', $byUser['cancelled_wallet'][$this->ana->id]['policies'][0]['number'] ?? null, $role);
             $this->assertSame($this->ana->id, $r['selected_user_id'], $role);

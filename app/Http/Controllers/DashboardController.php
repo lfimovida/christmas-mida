@@ -3104,8 +3104,10 @@ class DashboardController extends Controller
                         'register_date' => null,
                         'unlock_start_date' => null,
                         'current_api' => round($currentAPI, 2),
-                        'required_api' => $requiredAPI,
-                        'api_percentage' => $requiredAPI > 0 ? round(($currentAPI / $requiredAPI) * 100, 1) : 0
+                        // O limiar pode ser individual (wallet_personal_unlock_threshold,
+                        // que o /equipa mostra) e a percentagem devolve-o.
+                        'required_api' => null,
+                        'api_percentage' => null,
                     ];
                 }
 

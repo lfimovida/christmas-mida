@@ -137,7 +137,7 @@ export default function WalletsDashboard({ resultados }) {
                                     <p className="text-orange-600 font-bold text-lg sm:text-xl mb-2">
                                         Carteira Bloqueada
                                     </p>
-                                    {selectedUser.current_api !== undefined && selectedUser.required_api !== undefined && (
+                                    {selectedUser.current_api != null && selectedUser.required_api != null && (
                                         <div className="mt-3">
                                             <div className="w-full bg-gray-200 rounded-full h-4 mb-2">
                                                 <div
