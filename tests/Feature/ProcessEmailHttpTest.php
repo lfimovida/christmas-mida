@@ -180,10 +180,16 @@ class ProcessEmailHttpTest extends TestCase
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         $super = $this->staff('CreditManager', 'super@lfimovida.pt');
         [$proposal] = $this->creditProcess($gc, '5001');
+        [$other] = $this->creditProcess($gc, '5002', 'Rui Costa', '123456789');
         $hers = $this->storeEmail($gc, $proposal, []);
         $supers = $this->storeEmail($super, $proposal, []);
+        $this->storeEmail($gc, $other, []);
 
-        $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->assertOk();
+        // The thread answers with the envelope count AFTER this read: only the
+        // other process's email is still unread for her.
+        $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))
+            ->assertOk()
+            ->assertJsonPath('unread', 1);
 
         $this->assertNotNull($hers->fresh()->read_at);
         $this->assertNull($supers->fresh()->read_at);

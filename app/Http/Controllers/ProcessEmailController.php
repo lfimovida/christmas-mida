@@ -365,6 +365,8 @@ class ProcessEmailController extends Controller
         ]);
 
         return response()->json([
+            // The envelope count after this read, for the header (LF-100372).
+            'unread'              => self::unreadCount($user),
             'mailbox'             => self::mailboxPayload($user),
             'send'                => self::sendState($user, $proposal),
             'ai_enabled'          => ProcessEmailSummarizer::enabled() && ! $withdrawn,

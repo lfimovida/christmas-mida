@@ -351,6 +351,10 @@ export default function ProcessEmailCard({ proposalId }) {
             const res = await axios.get(route("process.email.thread", { id: proposalId }));
             setData(res.data);
             setLoadError(null);
+            // Opening the thread marked its emails as read: tell the header envelope.
+            if (typeof res.data?.unread === "number") {
+                window.dispatchEvent(new CustomEvent("process-email:unread", { detail: res.data.unread }));
+            }
         } catch (e) {
             setLoadError(errorMessage(e, "Não foi possível carregar os emails do processo."));
         } finally {

@@ -21,6 +21,18 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
         setUnreadCount(unreadNotificationsCount || 0);
     }, [unreadNotificationsCount]);
 
+    // LF-100372 — opening a process thread marks its emails as read; the card
+    // announces the new count so the envelope does not wait for the next page.
+    const [emailUnread, setEmailUnread] = useState(processEmailUnread || 0);
+    useEffect(() => {
+        setEmailUnread(processEmailUnread || 0);
+    }, [processEmailUnread]);
+    useEffect(() => {
+        const onUnread = (e) => setEmailUnread(Number(e.detail) || 0);
+        window.addEventListener("process-email:unread", onUnread);
+        return () => window.removeEventListener("process-email:unread", onUnread);
+    }, []);
+
     const formatUserName = (fullName) => {
         if (!fullName) return ""; // Handle empty cases
 
@@ -81,9 +93,9 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                     aria-label="Email dos processos"
                                 >
                                     <Mail className="w-6 h-6" />
-                                    {processEmailUnread > 0 && (
+                                    {emailUnread > 0 && (
                                         <span className="absolute -top-1 -right-1 bg-accent text-white text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
-                                            {processEmailUnread}
+                                            {emailUnread}
                                         </span>
                                     )}
                                 </Link>
@@ -147,9 +159,9 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                 aria-label="Email dos processos"
                             >
                                 <Mail className="w-6 h-6 sm:w-[30px] sm:h-[30px]" />
-                                {processEmailUnread > 0 && (
+                                {emailUnread > 0 && (
                                     <span className="absolute -top-1 -right-1 bg-accent text-white text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
-                                        {processEmailUnread}
+                                        {emailUnread}
                                     </span>
                                 )}
                             </Link>
