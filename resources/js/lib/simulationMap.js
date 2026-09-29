@@ -788,6 +788,27 @@ export function simOrphanedBankNames(scenarios = [], fines = []) {
 }
 
 /**
+ * LF-100233 — o que a confirmação do «Enviar» do relatório ao cliente lista:
+ * por cenário que segue no PDF do mapa (os preenchidos, como o gerador do
+ * PDF), as colunas cuja FINE de origem já não existe. Por cenário, não no
+ * conjunto: a mesma CGD pode ter a FINE apagada num separador e viva noutro.
+ * `labels` são os rótulos das abas (simScenarioLabels); o rótulo só segue
+ * quando há mais do que um cenário preenchido — a mesma regra do PDF.
+ * Devolve [] quando não há nada a confirmar.
+ */
+export function simSendFineWarnings(scenarios = [], fines = [], labels = []) {
+    const filled = simFilledScenarioCount(scenarios || []);
+    const out = [];
+    (scenarios || []).forEach((scenario, idx) => {
+        if (!simScenarioIsFilled(scenario)) return;
+        const banks = simOrphanedBankNames([scenario], fines);
+        if (!banks.length) return;
+        out.push({ label: filled > 1 ? (labels[idx] ?? null) : null, banks });
+    });
+    return out;
+}
+
+/**
  * LF-100233 — ao reenviar a FINE de um banco (mesmo banco, mesmo cenário), o
  * servidor apaga a anterior e cria uma nova com outro id. Todas as colunas que
  * apontavam para uma das FINEs substituídas passam a apontar para a nova —
