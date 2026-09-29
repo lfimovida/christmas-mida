@@ -175,7 +175,13 @@ class EquipaWalletValueAudienceTest extends TestCase
             return collect($props['resultados']['by_user']['wallet_values'])->firstWhere('id', $member->id)['name'] ?? null;
         };
 
+        // Cada papel que a rota admite: nome completo se está na audiência
+        // nomeada, só o primeiro nome se não está (a coordenação).
         $this->assertSame('Consultora Com Apelido', $nameFor('FinancialDirector'));
-        $this->assertSame('Consultora', $nameFor('Coordinator'));
+        foreach (DashboardAccess::ROUTE_ROLES['dashboard.wallets'] as $role) {
+            $expected = in_array($role, DashboardAccess::NAMED_WALLET_ROLES, true) ? 'Consultora Com Apelido' : 'Consultora';
+            $this->assertSame($expected, $nameFor($role), $role);
+        }
+        $this->assertCount(7, DashboardAccess::ROUTE_ROLES['dashboard.wallets']);
     }
 }
