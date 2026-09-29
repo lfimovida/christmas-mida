@@ -941,6 +941,7 @@ Route::middleware('auth')->group(function () {
 
         // ------------------------------------------------ CPCV (LF-100244)
         Route::post('/{id}/cpcv/clausulas', [\App\Http\Controllers\RealEstateProcessController::class, 'saveCpcvClauses'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('save-cpcv-clauses');
+        Route::post('/{id}/cpcv/elementos', [\App\Http\Controllers\RealEstateProcessController::class, 'saveCpcvParticulars'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('save-cpcv-particulars');
         Route::post('/{id}/cpcv/clausulas/mida', [\App\Http\Controllers\RealEstateProcessController::class, 'draftCpcvClause'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('draft-cpcv-clause');
         Route::post('/{id}/cpcv/assinado', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadSignedCpcv'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('upload-signed-cpcv');
         Route::post('/{id}/cpcv/pedir', [\App\Http\Controllers\RealEstateProcessController::class, 'sendCpcvSignatureLink'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('request-cpcv');
@@ -1042,7 +1043,15 @@ Route::middleware('auth')->group(function () {
         Route::get('/export-receipts', [\App\Http\Controllers\SalaryPaymentController::class, 'exportReceipts']);
     });
 
-    Route::group(['prefix' => 'pagamentos'], function () {
+    // LF-100197 — audiência decidida pelo André (29/09): CEO, SuperAdmin,
+    // Direção Financeira e Coordenação Administrativa. Antes só havia `auth`:
+    // qualquer papel via a lista de internos e de consultores. O cartão da
+    // página inicial e o atalho seguem este `role:` (routeAccess, via
+    // RouteRoleGate). O SuperAdmin e a Coordenação Administrativa abrem as
+    // páginas (a lista de pessoas), mas os dados de salários e comissões por
+    // trás (/api/salaries, commissions.financial) continuam só do CEO e da
+    // Direção Financeira — escolha deliberada, fixada em teste.
+    Route::group(['prefix' => 'pagamentos', 'middleware' => ['role:CEO|SuperAdmin|FinancialDirector|AdministrativeCoordinator']], function () {
         Route::get('/interno', [PaymentsController::class, 'internal'])->name('payments.internal');
         Route::get('/consultor', [PaymentsController::class, 'consultant'])->name('payments.consultant');
     });

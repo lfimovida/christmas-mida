@@ -1201,6 +1201,22 @@ class RealEstateProcess extends Model
         return $this->property_docs_approved_at !== null;
     }
 
+    /**
+     * «Concluir e aprovar» only from the documents stage on, after the owner
+     * was sent the link — he always goes through it (Ricardo, 28/09/2026).
+     * Later stages stay allowed: a round reopened in «Marketing do Imóvel» by
+     * removing the only approved file is closed again there. One rule for the
+     * server and for the card's button.
+     */
+    public function canConcludePropertyDocuments(): bool
+    {
+        $at = array_search($this->stage, self::STAGES, true);
+
+        return $at !== false
+            && $at >= array_search(RealEstatePropertyDocsRequest::STAGE, self::STAGES, true)
+            && RealEstatePropertyDocsRequest::activeFor($this)?->sent_at !== null;
+    }
+
     /** Quantas linhas obrigatórias ainda não têm ficheiro aprovado. */
     public function propertyDocumentsMissingCount(): int
     {
@@ -1275,6 +1291,38 @@ class RealEstateProcess extends Model
     public function creditProposal(): BelongsTo
     {
         return $this->belongsTo(Proposal::class, 'credit_proposal_id');
+    }
+
+    /**
+     * Offers have reached the owner by email since the process last entered
+     * «Anúncio do Imóvel» — the event that moves it to «Propostas Recebidas»
+     * (LF-100385). A request whose email did not leave keeps `sent_at` null and
+     * does not count. Neither does one from before a move back to «Anúncio»:
+     * the old request stays open, and counting it would push the process
+     * forward again (and restart the owner's reminders) with no new offers.
+     */
+    public function offersSentToOwner(): bool
+    {
+        $since = $this->stageHistories()
+            ->reorder('id', 'desc')
+            ->where('to_stage', self::ADVERTISING_STAGE)
+            ->value('created_at');
+
+        return $this->offerChoiceRequests()
+            ->whereNotNull('sent_at')
+            ->when($since, fn ($q) => $q->where('sent_at', '>=', $since))
+            ->exists();
+    }
+
+    /**
+     * The buyer's credit is handled by us and its credit process exists — the
+     * event that moves «CPCV» to «Processo em Análise de Crédito» (LF-100385).
+     */
+    public function creditHandedOffInternally(): bool
+    {
+        return $this->credit_mode === self::CREDIT_MODE_INTERNAL
+            && $this->credit_proposal_id !== null
+            && $this->creditProposal()->exists();
     }
 
     public function creditOffer(): BelongsTo

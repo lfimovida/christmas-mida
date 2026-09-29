@@ -322,6 +322,13 @@ export default function NotificationsIndex({ auth, notifications }) {
                 const docs = n === 1 ? '1 documento' : `${n} documentos`;
                 return `O proprietário enviou ${docs} para validar — Processo ${data.process_number || ''}`;
             }
+            case 'real_estate_rgpd_signed':
+                return `${data.client_name || 'O proprietário'} ${data.rejected ? 'recusou' : 'assinou'} o RGPD — Processo ${data.process_number || ''}`;
+            case 'real_estate_offer_received': {
+                const who = data.buyer_name ? ` de ${data.buyer_name}` : '';
+                const amount = data.amount_formatted ? ` por ${data.amount_formatted}` : '';
+                return `Proposta de compra${who}${amount}, por registar — Processo ${data.process_number || ''}`;
+            }
             case 'trainee_registered':
                 return 'Foste registado(a) na Academia L&F. Consulta os teus agendamentos e testes.';
             default: {
@@ -373,7 +380,10 @@ export default function NotificationsIndex({ auth, notifications }) {
                 router.visit(data.lead_id ? route('leads.show', { id: data.lead_id }) : route('leads.index'));
                 break;
 
-            case 'real_estate_property_documents_submitted': {
+            // The real-estate notifications that reach the bell all point at the process.
+            case 'real_estate_property_documents_submitted':
+            case 'real_estate_rgpd_signed':
+            case 'real_estate_offer_received': {
                 const processId = notification.data?.related_model_id;
                 router.visit(processId ? route('real-estate.process.detail', { id: processId }) : route('homepage'));
                 break;

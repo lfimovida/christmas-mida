@@ -490,7 +490,7 @@ class RgpdRetentionInventoryTest extends TestCase
         // credit client, but a consent withdrawal on that credit process does
         // not reach their offer here: retention of real-estate data is LF-100135.
         'real_estate_cpcv_signature_requests'   => self::IMOBILIARIO . ' — pedido do CPCV assinado (nome/email de quem assina, prova do envio)',
-        'real_estate_cpcvs'                     => self::IMOBILIARIO . ' — cláusulas do CPCV e o negócio em que assentam',
+        'real_estate_cpcvs'                     => self::IMOBILIARIO . ' — cláusulas do CPCV, o negócio em que assentam e os elementos das partes (morada, documento de identificação, estado civil)',
         'real_estate_offer_choice_requests'     => self::IMOBILIARIO . ' — escolha do proprietário (propostas enviadas, prova da escolha)',
         'real_estate_offer_links'               => self::IMOBILIARIO . ' — link público de propostas (token)',
         'real_estate_offers'                    => self::IMOBILIARIO . ' — propostas de compra (dados do comprador); a retirada de consentimento no crédito não as alcança',

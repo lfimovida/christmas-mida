@@ -1,5 +1,6 @@
 import { useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
+import FileInput from "@/Components/FileInput";
 
 /**
  * Página pública onde chega o CPCV assinado — LF-100244.
@@ -9,11 +10,16 @@ import SeoHead from "@/Components/SeoHead";
  * «recebido» — o documento está connosco, **ainda não está confirmado**.
  */
 export default function RealEstateCpcvSignature({ state, token, recipientName, propertyLabel, propertyCity, uploadedAt, uploadedName, acceptedFormats }) {
-    const { setData, post, processing, errors, progress } = useForm({ file: null });
+    const { data, setData, post, processing, errors, progress, reset } = useForm({ file: null });
 
     const submit = (e) => {
         e.preventDefault();
-        post(route("public.real-estate-cpcv.upload", { token }), { forceFormData: true });
+        post(route("public.real-estate-cpcv.upload", { token }), {
+            forceFormData: true,
+            // The page moves to «recebido» with a fresh replace form: the file just
+            // sent must not show there as if it were already picked.
+            onSuccess: () => reset("file"),
+        });
     };
 
     const formatDate = (iso) => { try { return iso ? new Date(iso).toLocaleString("pt-PT") : ""; } catch { return iso; } };
@@ -36,12 +42,13 @@ export default function RealEstateCpcvSignature({ state, token, recipientName, p
                         <form onSubmit={submit} noValidate>
                             <p className="mt-8 font-bold text-black">O CPCV assinado:</p>
                             <p className="mt-1 text-sm text-neutral-500">Podes enviar o PDF ou uma fotografia legível de todas as páginas assinadas.</p>
-                            <input
+                            <FileInput
                                 id="file"
-                                type="file"
                                 accept={accepted}
+                                file={data.file}
                                 onChange={(e) => setData("file", e.target.files?.[0] || null)}
-                                className="mt-3 block w-full text-sm text-neutral-700 file:mr-3 file:rounded-full file:border-0 file:bg-[#E2A90C] file:px-5 file:py-2.5 file:text-sm file:font-bold file:text-black hover:file:bg-[#c9970b]"
+                                className="mt-3"
+                                buttonClassName="py-2.5 bg-[#E2A90C] text-black hover:bg-[#c9970b]"
                             />
                             {errors.file && <p className="mt-2 text-xs text-red-600">{errors.file}</p>}
 
@@ -69,12 +76,13 @@ export default function RealEstateCpcvSignature({ state, token, recipientName, p
                         <p className="mt-4 text-sm text-neutral-500">Enviaste o ficheiro errado? Podes substituí-lo aqui enquanto o consultor não o confirmar.</p>
 
                         <form onSubmit={submit} noValidate>
-                            <input
+                            <FileInput
                                 id="file"
-                                type="file"
                                 accept={accepted}
+                                file={data.file}
                                 onChange={(e) => setData("file", e.target.files?.[0] || null)}
-                                className="mt-4 block w-full text-sm text-neutral-700 file:mr-3 file:rounded-full file:border-0 file:bg-[#E6E6E6] file:px-5 file:py-2.5 file:text-sm file:font-bold file:text-black hover:file:bg-[#d9d9d9]"
+                                className="mt-4"
+                                buttonClassName="py-2.5 bg-[#E6E6E6] text-black hover:bg-[#d9d9d9]"
                             />
                             {errors.file && <p className="mt-2 text-xs text-red-600">{errors.file}</p>}
                             <button type="submit" disabled={processing} className="mt-4 w-full rounded-full bg-[#E6E6E6] px-6 py-2.5 text-sm font-bold text-black hover:bg-[#d9d9d9] disabled:opacity-50 sm:w-auto">

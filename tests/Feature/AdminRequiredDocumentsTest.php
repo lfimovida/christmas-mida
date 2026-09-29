@@ -222,6 +222,9 @@ class AdminRequiredDocumentsTest extends TestCase
         $process = $this->makeProcess($consultant, ['stage' => 'Requisição de Documentos do Imóvel']);
         $this->signRgpd($process);
         $this->registerContract($process);
+        // Seeded straight into the stage: send the owner's link, as entering it does.
+        \Illuminate\Support\Facades\Notification::fake();
+        \App\Models\RealEstatePropertyDocsRequest::dispatchForProcess($process);
 
         // Só um documento entregue, de seis.
         $first = PropertyRequiredDocument::forType(PropertyRequiredDocument::GENERIC_TYPE)->first();

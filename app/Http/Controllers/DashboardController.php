@@ -3040,7 +3040,9 @@ class DashboardController extends Controller
     {
         $user_role = Auth::user()->getRoleNames()->first();
         $user_role = str_replace(' ', '', $user_role);
-        $isCoordinator = in_array($user_role, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
+        // LF-100196 — nomes só para a audiência nomeada (a mesma do /equipa);
+        // o resto da audiência da rota (a coordenação) vê anonimizado.
+        $isCoordinator = ! Auth::user()->hasAnyRole(DashboardAccess::NAMED_WALLET_ROLES);
 
         // Get user_id from request (for linking from policies page)
         $selectedUserId = request()->get('user_id');

@@ -21,6 +21,11 @@ use App\Models\User;
  * e ficha de candidatos (AcademyCandidatePolicy / AcademyCandidatesController).
  * Se um dia o valor mudar, muda nos três ao mesmo tempo.
  *
+ * Exceção deliberada (LF-100196, decisão do André 29/09): o VALOR de carteira
+ * que o DE/DDJ recebe em /equipa fica sempre na própria estrutura, seja qual
+ * for esta definição (DashboardAccess::walletValuesFor) — um montante é mais
+ * sensível do que um nome.
+ *
  * Âmbitos:
  *   - `propria_estrutura` — a equipa própria (subárvore por `supervisor_id`) e,
  *     no organograma, o superior direto. É o valor por omissão.

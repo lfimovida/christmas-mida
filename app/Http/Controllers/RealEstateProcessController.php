@@ -946,6 +946,8 @@ class RealEstateProcessController extends Controller
                     // «Invalidar» only until «Marketing do Imóvel» (see invalidatePropertyDocument).
                     'can_invalidate' => in_array($process->stage, [RealEstatePropertyDocsRequest::STAGE, 'Marketing do Imóvel'], true),
                     'can_return' => $process->stage === RealEstatePropertyDocsRequest::STAGE,
+                    'can_conclude' => $process->canConcludePropertyDocuments(),
+                    'request_sent' => RealEstatePropertyDocsRequest::activeFor($process)?->sent_at !== null,
                 ]),
                 // The link that asks the owner for the documents (23/09/2026).
                 'property_documents_request' => ($docsRequest = RealEstatePropertyDocsRequest::activeFor($process)) ? [
@@ -978,6 +980,9 @@ class RealEstateProcessController extends Controller
                     'enabled' => (bool) $process->auto_advance_enabled,
                     'stop_stage' => RealEstateStageAutoAdvance::STOP_STAGE,
                     'pending_reason' => RealEstateStageAutoAdvance::pendingReason($process),
+                    // LF-100385 — the «CPCV» confirmation says the process goes
+                    // straight on to «Processo em Análise de Crédito».
+                    'credit_handed_off' => $process->creditHandedOffInternally(),
                 ],
                 'notes' => $process->notes->map(fn ($n) => [
                     'id' => $n->id,
@@ -1958,6 +1963,17 @@ class RealEstateProcessController extends Controller
         $summary = $process->propertyDocumentsValidationSummary();
 
         if ($summary['ready'] === 'approve') {
+            // The owner always goes through the link (Ricardo, 28/09/2026):
+            // staff may upload ahead, but the round only closes from the
+            // documents stage on, once the link was sent. Concluding earlier
+            // emailed him «aprovados» before the RGPD and later skipped the
+            // stage, so the link he got was already closed.
+            if (! $process->canConcludePropertyDocuments()) {
+                throw ValidationException::withMessages([
+                    'property_documents' => 'Só se concluem os documentos na etapa «' . RealEstatePropertyDocsRequest::STAGE . '», depois de o proprietário receber o link.',
+                ]);
+            }
+
             $process->forceFill([
                 'property_docs_approved_at' => now(),
                 'property_docs_approved_by' => Auth::id(),
@@ -3042,11 +3058,12 @@ class RealEstateProcessController extends Controller
 
         return Inertia::render('RealEstateProcesses/CpcvPrint', [
             'process' => ['id' => $process->id, 'number' => $process->number],
-            'sections' => RealEstateCpcv::generatedSections($process, $deal),
+            'sections' => RealEstateCpcv::generatedSections($process, $deal, $cpcv),
             'clauses' => $cpcv?->clauseList() ?: [],
             'deal_is_live' => $deal ? $deal->isLive() : null,
             'deal_status_label' => $deal?->statusLabel(),
             'changes_since_snapshot' => $cpcv ? $cpcv->changesSinceSnapshot($process, $deal) : [],
+            'viewer_is_validator' => Auth::user()->hasRole('CEO'),
         ]);
     }
 
@@ -3118,6 +3135,9 @@ class RealEstateProcessController extends Controller
             // Same sentence the refused actions return: the card hides the
             // create/send buttons instead of offering a click that fails.
             'locked_reason' => $process->offersBlockReason(),
+            // LF-100385 — «CPCV» stays manual; the card suggests it after an
+            // accepted offer, while the property is still advertised.
+            'still_advertised' => $process->advertises(),
             'link' => $link ? [
                 'id' => $link->id,
                 'url' => $link->publicUrl(),
@@ -3232,16 +3252,29 @@ class RealEstateProcessController extends Controller
             ]);
         }
 
+        // LF-100384 — the NIF typed here goes into the CPCV, so it follows the
+        // app's NIF rule (NifInput): 9 digits, or 5–20 letters/digits when the
+        // consultant marks it as foreign.
+        $foreign = $request->boolean('buyer_nif_foreign');
         $validated = $request->validate([
             'consultant_notes' => 'nullable|string|max:2000',
-            'buyer_nif' => 'nullable|string|max:20',
+            'buyer_nif_foreign' => 'nullable|boolean',
+            'buyer_nif' => $foreign
+                ? ['nullable', 'string', 'regex:/^[A-Za-z0-9]{5,20}$/']
+                : ['nullable', 'string', 'regex:/^\d{9}$/'],
+        ], [
+            'buyer_nif.regex' => $foreign
+                ? 'O NIF estrangeiro deve ter entre 5 e 20 letras ou números.'
+                : 'O NIF deve ter exatamente 9 dígitos.',
         ]);
 
         $offer->update([
             'registered_at' => now(),
             'registered_by' => Auth::id(),
-            'consultant_notes' => $validated['consultant_notes'] ?? $offer->consultant_notes,
-            'buyer_nif' => $validated['buyer_nif'] ?? $offer->buyer_nif,
+            // The registration dialog shows the current values: a field that
+            // is sent replaces them (empty clears), one left out keeps them.
+            'consultant_notes' => $request->has('consultant_notes') ? ($validated['consultant_notes'] ?? null) : $offer->consultant_notes,
+            'buyer_nif' => $request->has('buyer_nif') ? ($validated['buyer_nif'] ?? null) : $offer->buyer_nif,
         ]);
 
         return redirect()->back()->with('success', 'Proposta registada. Já pode ir ao proprietário.');
@@ -3438,10 +3471,15 @@ class RealEstateProcessController extends Controller
 
         $choice = RealEstateOfferChoiceRequest::dispatchForProcess($process, $offers, Auth::id());
 
+        // LF-100385 — offers reaching the owner move «Anúncio do Imóvel» to
+        // «Propostas Recebidas». Only once the email left (sent_at).
+        $moved = $choice->sent_at ? RealEstateStageAutoAdvance::evaluate($process->fresh()) : [];
+
         return redirect()->back()->with(
             $choice->sent_at ? 'success' : 'error',
             $choice->sent_at
                 ? 'Propostas enviadas ao proprietário (' . $offers->count() . ').'
+                    . ($moved ? ' O processo avançou para «' . end($moved) . '».' : '')
                 : 'O pedido foi criado mas o email não saiu. Confirma o email do proprietário e tenta de novo.'
         );
     }
@@ -3564,7 +3602,12 @@ class RealEstateProcessController extends Controller
             ] : null,
             // The part generated from the process data (24/09 meeting), derived
             // live — see RealEstateCpcv::generatedSections().
-            'generated' => RealEstateCpcv::generatedSections($process, $deal),
+            'generated' => RealEstateCpcv::generatedSections($process, $deal, $cpcv),
+            'previous_buyer' => $cpcv?->previousBuyerName($deal),
+            // Francisco Barbosa validates the draft; he is not told to wait for himself.
+            'viewer_is_validator' => Auth::user()->hasRole('CEO'),
+            'particular_placeholders' => RealEstateCpcv::PARTICULAR_PLACEHOLDERS,
+            'particular_max' => RealEstateCpcv::PARTICULAR_MAX,
             'print_url' => route('real-estate.process.print-cpcv', ['id' => $process->id]),
             'brief_min' => RealEstateCpcvClauseWriter::BRIEF_MIN,
             'brief_max' => RealEstateCpcvClauseWriter::BRIEF_MAX,
@@ -3632,6 +3675,65 @@ class RealEstateProcessController extends Controller
         ]);
 
         return redirect()->back()->with('success', 'Cláusulas do CPCV guardadas.');
+    }
+
+    /**
+     * LF-100386 — the CPCV elements the process cannot know (addresses,
+     * identity documents, marital status, land registry, use licence, place
+     * and date). The whole set comes from the card at once; a blank clears it.
+     * The buyer's NIF belongs to the deal offer and is written there, so the
+     * offers list and the register export show it too.
+     */
+    public function saveCpcvParticulars(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'cpcv')) {
+            abort(403, 'Não tens permissão para editar o CPCV deste processo.');
+        }
+        $this->assertCpcvUnlocked($process);
+
+        $rules = ['buyer_nif' => 'nullable|string|max:20', 'signing_date' => 'nullable|date_format:Y-m-d'];
+        foreach (array_keys(RealEstateCpcv::PARTICULARS) as $key) {
+            $rules[$key] ??= 'nullable|string|max:' . RealEstateCpcv::PARTICULAR_MAX;
+        }
+        $validated = $request->validate($rules, [
+            'buyer_nif.max' => 'O NIF do comprador não pode ter mais de 20 caracteres.',
+            'signing_date.date_format' => 'A data do contrato não é válida.',
+            '*.max' => 'Cada elemento pode ter até ' . RealEstateCpcv::PARTICULAR_MAX . ' caracteres.',
+        ]);
+
+        $deal = $process->dealOffer();
+        $buyerNif = trim((string) ($validated['buyer_nif'] ?? ''));
+        if ($buyerNif !== '' && ! $deal) {
+            throw ValidationException::withMessages([
+                'buyer_nif' => 'Ainda não há proposta aceite nem escolhida: o NIF do comprador fica na proposta.',
+            ]);
+        }
+
+        $particulars = [];
+        foreach (array_keys(RealEstateCpcv::PARTICULARS) as $key) {
+            $value = trim((string) ($validated[$key] ?? ''));
+            if ($value !== '') {
+                $particulars[$key] = $value;
+            }
+        }
+        // The buyer's elements are this buyer's: remembered with the offer so
+        // they stop printing if the deal moves to someone else.
+        if ($deal && array_intersect_key($particulars, array_flip(RealEstateCpcv::BUYER_PARTICULARS))) {
+            $particulars['buyer_offer_id'] = $deal->id;
+        }
+
+        DB::transaction(function () use ($process, $deal, $particulars, $request, $buyerNif) {
+            $this->cpcvFor($process)->update(['particulars' => $particulars ?: null]);
+
+            // Only when the card sent the field: without a deal it is not shown.
+            if ($deal && $request->has('buyer_nif')) {
+                $deal->update(['buyer_nif' => $buyerNif !== '' ? $buyerNif : null]);
+            }
+        });
+
+        return redirect()->back()->with('success', 'Elementos do CPCV guardados.');
     }
 
     /**
@@ -3993,9 +4095,14 @@ class RealEstateProcessController extends Controller
             ]);
         }
 
+        // LF-100385 — from «CPCV», the credit handed off moves the process to
+        // «Processo em Análise de Crédito»; opened earlier, it waits for «CPCV».
+        $moved = RealEstateStageAutoAdvance::evaluate($process->fresh());
+
         return redirect()->back()->with(
             'success',
             'Processo de crédito ' . ($proposal->number ?: ('#' . $proposal->id)) . ' aberto e entregue à Gestora de Crédito.'
+                . ($moved ? ' O processo avançou para «' . end($moved) . '».' : '')
         );
     }
 
