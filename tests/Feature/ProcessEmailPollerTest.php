@@ -190,6 +190,60 @@ class ProcessEmailPollerTest extends TestCase
         $this->assertNull(ProposalBankResponse::where('bank_name', 'BPI')->value('responded_by'));
     }
 
+    public function test_a_daily_reminder_after_the_bank_reply_does_not_stop_it_counting(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $mailbox = $this->connectMailbox($gc);
+        $id = 'lf.' . $proposal->id . '.bbbbbbbbbbbbbbbbbbbbbbbb@lfimovida.pt';
+        ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => 'documents_sent_to_bank',
+            'recipient_email' => 'simulacoes@bpi.test', 'recipient_name' => 'BPI', 'subject' => '[LF-5001]',
+            'message_id' => $id, 'context' => ['bank_name' => 'BPI'], 'sent_at' => now()->subDays(3),
+        ]);
+        // O lembrete desta manhã, já depois de o banco ter respondido ontem.
+        ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => 'documents_sent_to_bank',
+            'recipient_email' => 'simulacoes@bpi.test', 'recipient_name' => 'BPI', 'subject' => '[LF-5001] Lembrete',
+            'context' => ['bank_name' => 'BPI', 'daily_reminder' => true], 'sent_at' => now()->subHour(),
+        ]);
+        $this->imap->deliver($gc->email, $this->rawEmail(['from' => 'g@bpi.test', 'subject' => 'Re: x', 'in_reply_to' => $id, 'date' => now()->subDay()->format(DATE_RFC2822)]));
+
+        $this->poller()->pollMailbox($mailbox->id);
+
+        $this->assertSame(['BPI'], ProposalBankResponse::whereNotNull('responded_at')->pluck('bank_name')->all());
+    }
+
+    public function test_an_oversized_message_keeps_its_date_and_an_auto_reply_does_not_mark_the_bank(): void
+    {
+        config(['process_email.max_message_bytes' => 1000]);
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $mailbox = $this->connectMailbox($gc);
+        $id = 'lf.' . $proposal->id . '.cccccccccccccccccccccccc@lfimovida.pt';
+        ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => 'documents_sent_to_bank',
+            'recipient_email' => 'simulacoes@bpi.test', 'recipient_name' => 'BPI', 'subject' => '[LF-5001]',
+            'message_id' => $id, 'context' => ['bank_name' => 'BPI'], 'sent_at' => now()->subDays(3),
+        ]);
+        $big = str_repeat('x', 5000);
+        $this->imap->deliver($gc->email, "Auto-Submitted: auto-replied\r\n" . $this->rawEmail([
+            'from' => 'g@bpi.test', 'subject' => 'Re: x', 'in_reply_to' => $id, 'date' => 'Mon, 28 Sep 2026 09:30:00 +0100', 'body' => $big,
+        ]));
+
+        $this->poller()->pollMailbox($mailbox->id);
+
+        $email = ProcessEmail::sole();
+        $this->assertTrue($email->truncated);
+        $this->assertSame([], $this->imap->rawFetches);
+        // A hora do Date do email, na hora da aplicação (não a hora da leitura).
+        $this->assertSame(
+            \Illuminate\Support\Carbon::parse('2026-09-28 09:30:00 +0100')->setTimezone(config('app.timezone'))->format('Y-m-d H:i'),
+            $email->sent_at->format('Y-m-d H:i')
+        );
+        $this->assertSame(0, ProposalBankResponse::count());
+    }
+
     public function test_direction_comes_from_the_folder_not_from_a_forged_from(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');

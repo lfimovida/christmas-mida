@@ -193,7 +193,9 @@ class ProcessEmailSummarizer
             } else {
                 // O nome completo e cada palavra dele com 3+ letras, como
                 // palavra inteira («Ana» não apaga «semana»).
-                $words = array_filter(preg_split('/\s+/u', $term), fn ($w) => mb_strlen($w) >= 3);
+                // As partículas dos apelidos («dos», «das», «del») não são o nome.
+                $words = array_filter(preg_split('/\s+/u', $term), fn ($w) => mb_strlen($w) >= 3
+                    && ! in_array(mb_strtolower($w), ['dos', 'das', 'del', 'van', 'von'], true));
                 foreach (array_merge([$term], $words) as $piece) {
                     $text = preg_replace('/(?<!\pL)' . preg_quote($piece, '/') . '(?!\pL)/iu', '[titular]', $text) ?? $text;
                 }

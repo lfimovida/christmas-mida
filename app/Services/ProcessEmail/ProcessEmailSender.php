@@ -101,17 +101,23 @@ class ProcessEmailSender
         try {
             $sent = $this->mailers->make($mailbox->email, $password)->send($mailable);
         } catch (TransportExceptionInterface $e) {
-            Log::warning('Email do processo não enviado', ['proposal_id' => $proposal->id, 'user_id' => $user->id, 'error' => $e->getMessage()]);
+            // Sem o texto do erro no log: um «550 <cliente@…> rejected» traz o
+            // endereço do cliente, e o laravel.log não é alcançado pelo expurgo.
+            Log::warning('Email do processo não enviado', ['proposal_id' => $proposal->id, 'user_id' => $user->id, 'exception' => get_class($e), 'code' => $e->getCode()]);
             $auth = preg_match('/\b(535|534|530)\b|authenticat/i', $e->getMessage()) === 1;
             $fail('body', $auth
                 ? 'O servidor de email recusou a tua palavra-passe. Volta a ligar a caixa e tenta de novo.'
                 : 'O servidor de email não aceitou o envio. Tenta de novo dentro de instantes.');
         }
 
-        // Grava-se ANTES de pôr a cópia nos enviados dela: uma leitura da pasta
+        // Grava-se ANTES de pôr a cópia nos enviados dela (uma leitura da pasta
         // dos enviados entre as duas coisas guardava a cópia primeiro, e este
-        // registo dava de caras com a deduplicação.
-        $email = $this->recorder->record($user, $proposal, new ParsedEmail(
+        // registo dava de caras com a deduplicação) — mas a cópia vai SEMPRE,
+        // mesmo que o registo falhe: o email já saiu, e a cópia é o que a
+        // próxima leitura traz de volta ao processo.
+        $raw = $sent?->getSymfonySentMessage()?->toString();
+        try {
+            $email = $this->recorder->record($user, $proposal, new ParsedEmail(
             messageId: $messageId,
             inReplyTo: $inReplyTo,
             references: $references,
@@ -124,10 +130,10 @@ class ProcessEmailSender
             text: $body,
             attachments: [],
         ), ProcessEmail::DIRECTION_OUT, ProcessEmail::MATCHED_BY_PLATFORM, ['folder' => ProcessEmail::FOLDER_PLATFORM]);
-
-        $raw = $sent?->getSymfonySentMessage()?->toString();
-        if ($raw) {
-            $this->copyToSent($mailbox->email, $password, $raw);
+        } finally {
+            if ($raw) {
+                $this->copyToSent($mailbox->email, $password, $raw);
+            }
         }
 
         if (! $email) {
@@ -256,7 +262,7 @@ class ProcessEmailSender
                 $session->logout();
             }
         } catch (\Throwable $e) {
-            Log::info('Cópia do email na pasta dos enviados não guardada', ['error' => $e->getMessage()]);
+            Log::info('Cópia do email na pasta dos enviados não guardada', ['exception' => get_class($e)]);
         }
     }
 }

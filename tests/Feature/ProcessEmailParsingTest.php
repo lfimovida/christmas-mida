@@ -126,10 +126,11 @@ class ProcessEmailParsingTest extends TestCase
 
     public function test_holder_name_redaction_matches_whole_words_only(): void
     {
-        $out = ProcessEmailSummarizer::redact('Esta semana a Ana Sousa enviou; a Sra. Sousa confirma.', ['Ana Sousa']);
+        $out = ProcessEmailSummarizer::redact('Esta semana a Ana dos Santos enviou os documentos; a Sra. Santos confirma.', ['Ana dos Santos']);
 
         $this->assertStringContainsString('semana', $out);
-        $this->assertStringNotContainsString('Sousa', $out);
+        $this->assertStringContainsString('os documentos', $out);
+        $this->assertStringNotContainsString('Santos', $out);
     }
 
     public function test_html_only_email_becomes_text_without_scripts(): void
@@ -145,16 +146,74 @@ class ProcessEmailParsingTest extends TestCase
         $this->assertStringNotContainsString('<', $email->text);
     }
 
-    public function test_an_inline_signature_image_is_not_an_attachment(): void
+    public function test_outlook_signature_logos_are_decoration_but_a_pasted_photo_is_an_attachment(): void
     {
-        $png = "\x89PNG\r\n\x1A\n" . str_repeat("\0", 20);
+        $logo = "\x89PNG\r\n\x1A\n" . str_repeat("\0", 2000);
+        $photo = "\xFF\xD8\xFF\xE0" . str_repeat('J', 120 * 1024);
         $raw = "From: a@b.test\r\nSubject: x\r\nContent-Type: multipart/related; boundary=R\r\n\r\n"
-            . "--R\r\nContent-Type: text/plain\r\n\r\nTexto\r\n"
-            . "--R\r\nContent-Type: image/png\r\nContent-ID: <logo@banco>\r\nContent-Transfer-Encoding: base64\r\n\r\n"
-            . base64_encode($png) . "\r\n--R--\r\n";
+            . "--R\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Segue o recibo</p><img src=\"cid:image001.png@01D\"><img src=\"cid:ii_abc\">\r\n"
+            // Outlook: o logótipo vem inline, COM nome e Content-ID.
+            . "--R\r\nContent-Type: image/png; name=\"image001.png\"\r\nContent-Disposition: inline; filename=\"image001.png\"\r\nContent-ID: <image001.png@01D>\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+            . chunk_split(base64_encode($logo))
+            // Gmail: a fotografia colada no corpo, com Content-ID e SEM nome.
+            . "--R\r\nContent-Type: image/jpeg\r\nContent-ID: <ii_abc>\r\nX-Attachment-Id: ii_abc\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+            . chunk_split(base64_encode($photo))
+            . "--R--\r\n";
 
-        $this->assertSame([], MimeParser::parse($raw)->attachments);
-        $this->assertSame('Texto', MimeParser::parse($raw)->text);
+        $email = MimeParser::parse($raw);
+
+        $this->assertSame('Segue o recibo', $email->text);
+        $this->assertCount(1, $email->attachments);
+        $this->assertSame('image/jpeg', $email->attachments[0]['mime']);
+        $this->assertSame('imagem-1.jpg', $email->attachments[0]['filename']);
+        $this->assertSame($photo, $email->attachments[0]['content']);
+    }
+
+    public function test_text_around_an_attachment_in_the_middle_is_all_kept(): void
+    {
+        $raw = "From: a@b.test\r\nSubject: x\r\nContent-Type: multipart/mixed; boundary=M\r\n\r\n"
+            . "--M\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nAntes do anexo\r\n"
+            . "--M\r\nContent-Type: application/pdf; name=f.pdf\r\nContent-Disposition: inline; filename=f.pdf\r\n\r\n%PDF-1.4 x\r\n"
+            . "--M\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nDepois do anexo: assinar até sexta\r\n--M--\r\n";
+
+        $email = MimeParser::parse($raw);
+
+        $this->assertSame("Antes do anexo\n\nDepois do anexo: assinar até sexta", $email->text);
+        $this->assertSame(['f.pdf'], array_column($email->attachments, 'filename'));
+    }
+
+    public function test_an_empty_plain_alternative_falls_back_to_the_html(): void
+    {
+        $raw = "From: a@b.test\r\nSubject: x\r\nContent-Type: multipart/alternative; boundary=A\r\n\r\n"
+            . "--A\r\nContent-Type: text/plain\r\n\r\n \r\n"
+            . "--A\r\nContent-Type: text/html\r\n\r\n<p>Proposta aprovada com spread 1%</p>\r\n--A--\r\n";
+
+        $this->assertSame('Proposta aprovada com spread 1%', MimeParser::parse($raw)->text);
+    }
+
+    public function test_the_plain_and_html_of_one_alternative_are_not_doubled(): void
+    {
+        $raw = "From: a@b.test\r\nSubject: x\r\nContent-Type: multipart/alternative; boundary=A\r\n\r\n"
+            . "--A\r\nContent-Type: text/plain\r\n\r\nUma vez\r\n"
+            . "--A\r\nContent-Type: text/plain\r\n\r\nUma vez (outra versão)\r\n--A--\r\n";
+
+        $this->assertSame('Uma vez', MimeParser::parse($raw)->text);
+    }
+
+    public function test_a_part_without_headers_keeps_its_first_line(): void
+    {
+        $raw = "From: a@b.test\r\nSubject: x\r\nContent-Type: multipart/mixed; boundary=M\r\n\r\n"
+            . "--M\r\n\r\nPrimeira linha\r\n\r\nSegunda linha\r\n--M--\r\n";
+
+        $this->assertSame("Primeira linha\n\nSegunda linha", MimeParser::parse($raw)->text);
+    }
+
+    public function test_a_body_line_starting_with_the_boundary_text_is_not_a_delimiter(): void
+    {
+        $raw = "From: a@b.test\r\nSubject: x\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n"
+            . "--b\r\nContent-Type: text/plain\r\n\r\nCondições:\r\n--bonificação de 0,1% no spread\r\nfim\r\n--b--\r\n";
+
+        $this->assertSame("Condições:\n--bonificação de 0,1% no spread\nfim", MimeParser::parse($raw)->text);
     }
 
     public function test_attachment_inspection_trusts_bytes_not_names(): void

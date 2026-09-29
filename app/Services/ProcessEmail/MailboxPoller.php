@@ -157,7 +157,7 @@ class MailboxPoller
 
             return ['ok' => false, 'stored' => $stored];
         } catch (\Throwable $e) {
-            Log::error('Leitura de caixa de email falhou', ['mailbox_id' => $mailbox->id, 'error' => $e->getMessage()]);
+            Log::error('Leitura de caixa de email falhou', ['mailbox_id' => $mailbox->id, 'exception' => get_class($e), 'code' => (string) $e->getCode()]);
             $this->connectionFailure($mailbox, 'exception');
 
             return ['ok' => false, 'stored' => $stored];
@@ -468,7 +468,7 @@ class MailboxPoller
                 'url'           => route('process-email.inbox', [], false),
             ]));
         } catch (\Throwable $e) {
-            Log::warning('Aviso de caixa de email sem ligação não enviado', ['mailbox_id' => $mailbox->id, 'error' => $e->getMessage()]);
+            Log::warning('Aviso de caixa de email sem ligação não enviado', ['mailbox_id' => $mailbox->id, 'exception' => get_class($e)]);
         }
     }
 }

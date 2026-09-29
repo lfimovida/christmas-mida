@@ -52,15 +52,18 @@ class MimeParser
         [$headerBlock, $body] = self::splitHeaderBody($raw);
         $headers = self::headerMap($headerBlock);
 
-        $text = null;
+        $texts = [];
         $html = null;
         $attachments = [];
-        $this->walk($headers, $body, 0, $text, $html, $attachments);
+        $this->walk($headers, $body, 0, $texts, $html, $attachments, null);
 
-        if ($text === null && $html !== null) {
+        // Todas as partes de texto (o iPhone parte o texto à volta de um anexo
+        // no meio do corpo); sem texto útil, o HTML convertido.
+        $text = trim(implode("\n\n", array_filter(array_map('trim', $texts), fn ($t) => $t !== '')));
+        if ($text === '' && $html !== null) {
             $text = self::htmlToText($html);
         }
-        $text = self::cleanText((string) $text);
+        $text = self::cleanText($text);
 
         $from = self::parseAddresses($headers['from'][0] ?? '');
         $messageId = self::firstMessageId($headers['message-id'][0] ?? '');
@@ -87,9 +90,21 @@ class MimeParser
     }
 
     /**
-     * @param  array<string, array<int, string>>  $headers
+     * Imagem embutida até este tamanho, com Content-ID, é decoração (o
+     * logótipo da assinatura do Outlook, «image001.png», vem com nome e tudo).
+     * Uma fotografia colada no corpo (o recibo, o CC que o cliente cola no
+     * Gmail, sem nome) passa disto e é um anexo.
      */
-    private function walk(array $headers, string &$body, int $depth, ?string &$text, ?string &$html, array &$attachments): void
+    public const INLINE_DECORATION_MAX_BYTES = 30 * 1024;
+
+    /** Grupos multipart/alternative já com a sua parte de texto. */
+    private array $alternativeWithText = [];
+
+    /**
+     * @param  array<string, array<int, string>>  $headers
+     * @param  array<int, string>  $texts
+     */
+    private function walk(array $headers, string &$body, int $depth, array &$texts, ?string &$html, array &$attachments, ?string $alternative): void
     {
         if (++$this->partCount > self::MAX_PARTS || $depth > self::MAX_DEPTH) {
             return;
@@ -106,10 +121,13 @@ class MimeParser
             // guardado em todos os níveis, um email grande e aninhado esgotava
             // a memória do PHP.
             $body = '';
+            // Num multipart/alternative as partes são o MESMO texto em formatos
+            // diferentes: só a primeira de texto conta.
+            $group = $type === 'multipart/alternative' ? 'alt' . $this->partCount : $alternative;
             foreach (array_keys($parts) as $i) {
                 [$partHeaderBlock, $partBody] = self::splitHeaderBody($parts[$i]);
                 unset($parts[$i]);
-                $this->walk(self::headerMap($partHeaderBlock), $partBody, $depth + 1, $text, $html, $attachments);
+                $this->walk(self::headerMap($partHeaderBlock), $partBody, $depth + 1, $texts, $html, $attachments, $group);
                 unset($partBody);
             }
 
@@ -118,26 +136,32 @@ class MimeParser
 
         $decoded = self::decodeTransfer($body, $headers['content-transfer-encoding'][0] ?? '');
         $body = '';
-        $isAttachment = $disposition === 'attachment' || ($filename !== null && $filename !== '');
 
-        if (! $isAttachment && $type === 'text/plain' && $text === null) {
-            $text = self::toUtf8($decoded, $params['charset'] ?? null);
+        if ($disposition !== 'attachment' && ! ($filename && ! str_starts_with($type, 'image/') && ! str_starts_with($type, 'text/'))) {
+            if ($type === 'text/plain' && ! ($filename && $disposition !== 'inline')) {
+                if ($alternative === null || ! isset($this->alternativeWithText[$alternative])) {
+                    $texts[] = self::toUtf8($decoded, $params['charset'] ?? null);
+                    if ($alternative !== null && trim($decoded) !== '') {
+                        $this->alternativeWithText[$alternative] = true;
+                    }
+                }
 
-            return;
-        }
-        if (! $isAttachment && $type === 'text/html' && $html === null) {
-            $html = self::toUtf8($decoded, $params['charset'] ?? null);
+                return;
+            }
+            if ($type === 'text/html' && ! $filename) {
+                if ($html === null || trim(strip_tags($html)) === '') {
+                    $html = self::toUtf8($decoded, $params['charset'] ?? null);
+                }
 
-            return;
-        }
-        if (! $isAttachment && str_starts_with($type, 'text/')) {
-            return;
-        }
-
-        // Imagens embutidas no corpo (logótipos de assinatura, com Content-ID
-        // e sem nome de ficheiro) não são anexos de ninguém.
-        if (! $isAttachment && isset($headers['content-id'])) {
-            return;
+                return;
+            }
+            if (str_starts_with($type, 'text/') && ! $filename) {
+                return;
+            }
+            // Imagem embutida pequena com Content-ID: decoração da assinatura.
+            if (str_starts_with($type, 'image/') && isset($headers['content-id']) && strlen($decoded) <= self::INLINE_DECORATION_MAX_BYTES) {
+                return;
+            }
         }
 
         if ($decoded === '') {
@@ -145,7 +169,12 @@ class MimeParser
         }
 
         $attachments[] = [
-            'filename' => $filename ?: ($type === 'message/rfc822' ? 'mensagem.eml' : null),
+            'filename' => $filename ?: match (true) {
+                $type === 'message/rfc822'      => 'mensagem.eml',
+                $type === 'image/jpeg'          => 'imagem-' . (count($attachments) + 1) . '.jpg',
+                $type === 'image/png'           => 'imagem-' . (count($attachments) + 1) . '.png',
+                default                         => null,
+            },
             'mime'     => $type,
             'content'  => $decoded,
         ];
@@ -185,6 +214,12 @@ class MimeParser
     /** @return array{0: string, 1: string} */
     private static function splitHeaderBody(string $raw): array
     {
+        // Uma parte que começa por uma linha vazia não tem cabeçalhos (RFC
+        // 2046: vale text/plain); sem isto, a primeira linha do texto era
+        // tomada por cabeçalho.
+        if (str_starts_with($raw, "\r\n") || str_starts_with($raw, "\n")) {
+            return ['', str_starts_with($raw, "\r\n") ? substr($raw, 2) : substr($raw, 1)];
+        }
         if (preg_match("/\r?\n\r?\n/", $raw, $m, PREG_OFFSET_CAPTURE)) {
             $pos = $m[0][1];
 
@@ -448,7 +483,9 @@ class MimeParser
 
     public static function htmlToText(string $html): string
     {
-        $html = preg_replace('#<(script|style|head|title)\b[^>]*>.*?</\1\s*>#is', '', $html) ?? '';
+        // Um bloco enorme pode rebentar o limite do PCRE: nesse caso fica o
+        // strip_tags do original em vez de um corpo vazio.
+        $html = preg_replace('#<(script|style|head|title)\b[^>]*>.*?</\1\s*>#is', '', $original = $html) ?? $original;
         $html = preg_replace('#<br\s*/?>#i', "\n", $html) ?? '';
         $html = preg_replace('#</(p|div|tr|li|h[1-6]|blockquote|table)\s*>#i', "\n", $html) ?? '';
         $html = preg_replace('#<li\b[^>]*>#i', '• ', $html) ?? '';

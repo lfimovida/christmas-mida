@@ -140,11 +140,15 @@ class ProcessEmailRecorder
 
             $email->update(['bank_name' => $bank]);
 
-            // Um email anterior ao último pedido a esse banco responde a um
-            // pedido antigo, não ao que está à espera.
+            // Um email anterior ao último PEDIDO a esse banco responde a um
+            // pedido antigo, não ao que está à espera. Os lembretes diários
+            // ficam de fora: são o mesmo pedido, e contá-los fazia uma resposta
+            // de ontem, lida depois do lembrete desta manhã, não contar.
             $lastSend = ProposalEmailLog::where('proposal_id', $proposal->id)
                 ->where('email_type_key', 'documents_sent_to_bank')
                 ->where('recipient_name', $bank)
+                ->get(['sent_at', 'context'])
+                ->reject(fn ($l) => (bool) ($l->context['daily_reminder'] ?? false))
                 ->max('sent_at');
             if ($lastSend && $email->sent_at && $email->sent_at->lte(Carbon::parse($lastSend))) {
                 return;
@@ -166,7 +170,7 @@ class ProcessEmailRecorder
             Log::warning('Não foi possível marcar «banco respondeu» a partir de um email', [
                 'proposal_id' => $proposal->id,
                 'email_id'    => $email->id,
-                'error'       => $e->getMessage(),
+                'exception'   => get_class($e),
             ]);
         }
     }
