@@ -361,15 +361,48 @@ class WhatsAppMediaReviewFixesTest extends TestCase
 
         $save()->assertOk();
         $this->assertNotNull($media()['saved_document_id']);
+        // Diz onde ficou; com um só titular, sem o prefixo do titular.
+        $this->assertSame('Recibos de vencimento', $media()['saved_document_label']);
         $this->assertFalse($media()['can_save']);
 
         // A gestora apagou a cópia (categoria errada).
         Document::query()->delete();
 
         $this->assertNull($media()['saved_document_id']);
+        $this->assertNull($media()['saved_document_label']);
         $this->assertTrue($media()['can_save']);
         $save()->assertOk();
         $this->assertSame(1, Document::count());
+    }
+
+    public function test_a_saved_copy_names_its_category_and_holder_only_to_whoever_sees_the_documents(): void
+    {
+        $consultant = $this->makeWaUser('Consultant');
+        $cm = $this->makeWaUser('CreditManager');
+        [$proposal, $first] = $this->makeWaProcess($consultant);
+        $second = (new AccountHolder())->forceFill([
+            'funding_proposal_id' => $first->funding_proposal_id, 'name' => 'Rui Martins',
+            'email' => 'rui@teste.pt', 'phone_number' => '913000000', 'nif' => '123456789',
+            'first_holder' => false, 'added_at' => now()->subDay(), 'added_by_user_id' => $cm->id,
+        ]);
+        $second->save();
+        $m = $this->storedMedia($proposal, $second, self::PDF_BYTES, 'application/pdf', 'document', 'recibo Rui.pdf');
+        $slot = FundingRequiredDocument::forType('Nova Aquisição')->where('title', 'Recibos de vencimento')->firstOrFail();
+
+        $this->actingAs($cm)->withHeaders(['Accept' => 'application/json'])
+            ->post(route('process.whatsapp.media.save-document', ['proposalId' => $proposal->id, 'messageId' => $m->id]), [
+                'funding_required_document_id' => $slot->id, 'holder_id' => $second->id,
+            ])->assertOk();
+
+        $media = fn ($u) => $this->actingAs($u)->get(route('process.detail', $proposal->id))
+            ->viewData('page')['props']['proposal']['whatsappLogs'][0]['media'];
+
+        $this->assertSame('Recibos de vencimento · 2º Titular', $media($cm)['saved_document_label']);
+
+        // O Consultor sabe que houve um ficheiro, não onde foi parar.
+        $hidden = $media($consultant);
+        $this->assertTrue($hidden['hidden']);
+        $this->assertArrayNotHasKey('saved_document_label', $hidden);
     }
 
     public function test_a_row_purged_while_its_download_was_in_flight_stays_purged(): void

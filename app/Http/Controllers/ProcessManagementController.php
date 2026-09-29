@@ -4480,8 +4480,13 @@ class ProcessManagementController extends Controller
                     && $proposal->stage !== 'Recusado RGPD';
                 // Uma cópia guardada que entretanto foi apagada (categoria
                 // errada, titular removido) deixa de contar como guardada.
-                $liveSavedDocIds = Document::whereIn('id', $messages->pluck('media_document_id')->filter()->unique())
-                    ->pluck('id')->flip();
+                // The live copy also says WHERE it went (category, and the
+                // holder on a two-holder process), so the bubble can name it.
+                $liveSavedDocs = Document::with('fundingRequiredDocument:id,title')
+                    ->whereIn('id', $messages->pluck('media_document_id')->filter()->unique())
+                    ->get(['id', 'funding_required_document_id', 'account_holder_id'])
+                    ->keyBy('id');
+                $savedDocHolderLabels = $liveSavedDocs->isNotEmpty() ? self::documentHolderLabels($proposal) : [];
                 return $messages->map(fn ($m) => [
                     'id'                => $m->id,
                     'direction'         => $m->direction,
@@ -4521,7 +4526,7 @@ class ProcessManagementController extends Controller
                     // documentos do processo: quem não os vê sabe que houve um
                     // ficheiro, mas não o nome nem o caminho para o abrir.
                     'media'             => $m->media_type
-                        ? $this->whatsappMediaPayload($m, $proposal, $canViewDocuments, $canSaveWhatsAppMedia, $liveSavedDocIds->has($m->media_document_id))
+                        ? $this->whatsappMediaPayload($m, $proposal, $canViewDocuments, $canSaveWhatsAppMedia, $liveSavedDocs->get($m->media_document_id), $savedDocHolderLabels)
                         : null,
                 ])->values()->all();
             })(),
@@ -8281,8 +8286,9 @@ class ProcessManagementController extends Controller
      * endereço para o abrir. O endereço sozinho não bastaria (a rota recusa-o),
      * mas o nome do ficheiro já é informação do cliente.
      */
-    private function whatsappMediaPayload(\App\Models\WhatsAppMessage $m, Proposal $proposal, bool $canView, bool $canSave, bool $savedCopyExists = false): array
+    private function whatsappMediaPayload(\App\Models\WhatsAppMessage $m, Proposal $proposal, bool $canView, bool $canSave, ?Document $savedCopy = null, array $holderLabels = []): array
     {
+        $savedCopyExists = $savedCopy !== null;
         $status = $m->media_status;
         $base = [
             'kind'   => $m->media_type,
@@ -8306,6 +8312,14 @@ class ProcessManagementController extends Controller
             'url'               => $url,
             'download_url'      => $url ? $url . '?download=1' : null,
             'saved_document_id' => $savedCopyExists ? $m->media_document_id : null,
+            // "Declaração de IRS + Nota de Liquidação", plus " · 2º Titular" on a
+            // two-holder process — where the manager finds the saved copy.
+            'saved_document_label' => $savedCopyExists
+                ? (implode(' · ', array_filter([
+                    $savedCopy->fundingRequiredDocument?->title,
+                    $holderLabels[$savedCopy->account_holder_id] ?? null,
+                ])) ?: null)
+                : null,
             'can_save'          => $canSave
                 && $m->direction === 'inbound'
                 && ! $savedCopyExists

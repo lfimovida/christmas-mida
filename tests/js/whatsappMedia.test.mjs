@@ -62,8 +62,8 @@ test('um vídeo guardado tem leitor na conversa, sem «Guardar como documento»'
 });
 
 test('já guardado: diz onde está e não oferece guardar outra vez', () => {
-    const html = renderPage(WhatsAppMedia, { media: { ...stored, saved_document_id: 5, can_save: false }, messageId: 9, proposalId: 7, categoryOptions: categories });
-    assert.ok(html.includes('Guardado nos documentos do processo'), html);
+    const html = renderPage(WhatsAppMedia, { media: { ...stored, saved_document_id: 5, saved_document_label: 'Recibos de vencimento · 2º Titular', can_save: false }, messageId: 9, proposalId: 7, categoryOptions: categories });
+    assert.ok(html.includes('Guardado em «Recibos de vencimento · 2º Titular» nos documentos do processo.'), html);
     assert.ok(!html.includes('Guardar como documento'), html);
 });
 

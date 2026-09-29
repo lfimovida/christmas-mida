@@ -76,7 +76,13 @@ function SaveAsDocument({ proposalId, messageId, categoryOptions, holderOptions 
                 preserveScroll: true,
                 onSuccess: () => {
                     setOpen(false);
-                    handleToast({ message: 'Guardado nos documentos do processo', description: 'Fica como um documento carregado pela equipa, já validado.', type: 'success' });
+                    // Same wording as the bubble: the category, plus the holder
+                    // only when the process has two of them.
+                    const holder = needsHolder && holderOptions.length > 1
+                        ? holderOptions.find((h) => String(h.id) === String(holderId))
+                        : null;
+                    const where = [category.title, holder?.label].filter(Boolean).join(' · ');
+                    handleToast({ message: `Guardado em «${where}»`, description: 'Fica como um documento carregado pela equipa, já validado.', type: 'success' });
                 },
                 onError: (errors) => handleToast({
                     message: 'Não foi possível guardar o documento',
@@ -223,7 +229,11 @@ export default function WhatsAppMedia({ media, messageId, proposalId, categoryOp
                 )}
             </p>
             {media.saved_document_id ? (
-                <p className="text-[11px] font-semibold text-emerald-700">Guardado nos documentos do processo.</p>
+                <p className="text-[11px] font-semibold text-emerald-700">
+                    {media.saved_document_label
+                        ? `Guardado em «${media.saved_document_label}» nos documentos do processo.`
+                        : 'Guardado nos documentos do processo.'}
+                </p>
             ) : media.can_save && categoryOptions.length > 0 ? (
                 <SaveAsDocument
                     proposalId={proposalId}
