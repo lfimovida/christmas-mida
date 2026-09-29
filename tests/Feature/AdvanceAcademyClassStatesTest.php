@@ -133,18 +133,32 @@ class AdvanceAcademyClassStatesTest extends TestCase
 
     /**
      * Uma turma esquecida em «Agendada» cujo fim já passou não passa a «Em
-     * Curso» meses depois; a que termina hoje ainda arranca.
+     * Curso» meses depois; a que termina hoje ainda arranca. «Hoje» é o de
+     * Lisboa: o relógio fica às 23:30 UTC de 15/07 (00:30 de Lisboa de 16/07)
+     * com a app em UTC, a hora em que o dia do contentor e o de Lisboa diferem.
      */
     public function test_a_scheduled_class_that_already_ended_is_left_alone(): void
     {
-        $endsToday = $this->makeClass('scheduled', now()->subDays(10)->toDateString(), now()->toDateString());
-        $ended = $this->makeClass('scheduled', now()->subMonths(8)->toDateString(), now()->subMonths(8)->addDays(7)->toDateString());
+        $previousPhpTimezone = date_default_timezone_get();
+        config(['app.timezone' => 'UTC']);
+        date_default_timezone_set('UTC');
 
-        $this->artisan('academy:advance-class-states')
-            ->expectsOutputToContain("Turma #{$ended->id}")
-            ->assertSuccessful();
+        try {
+            $this->travelTo(Carbon::parse('2026-07-15 23:30:00', 'UTC'));
 
-        $this->assertSame('in_progress', $endsToday->fresh()->status);
-        $this->assertSame('scheduled', $ended->fresh()->status);
+            $endsToday = $this->makeClass('scheduled', '2026-07-06', '2026-07-16');
+            $endedYesterday = $this->makeClass('scheduled', '2026-07-06', '2026-07-15');
+            $endedLongAgo = $this->makeClass('scheduled', '2026-01-12', '2026-01-21');
+
+            $this->artisan('academy:advance-class-states')
+                ->expectsOutputToContain("Turma #{$endedLongAgo->id}")
+                ->assertSuccessful();
+
+            $this->assertSame('in_progress', $endsToday->fresh()->status);
+            $this->assertSame('scheduled', $endedYesterday->fresh()->status);
+            $this->assertSame('scheduled', $endedLongAgo->fresh()->status);
+        } finally {
+            date_default_timezone_set($previousPhpTimezone);
+        }
     }
 }

@@ -56,9 +56,15 @@ class AdvanceAcademyClassStates extends Command
         foreach ($stale as $class) {
             $this->warn("  [IGNORADA] Turma #{$class->id} «{$class->nome}» ainda Agendada mas já terminou a {$class->end_date?->toDateString()} — fechar ou reagendar à mão.");
         }
+        if ($stale->isNotEmpty() && ! $dryRun) {
+            // A saída do schedule:work não vai para lado nenhum: fica no log.
+            Log::warning('LF-16: turmas ainda Agendadas mas já terminadas — ignoradas; fechar ou reagendar à mão.', [
+                'class_ids' => $stale->pluck('id')->all(),
+            ]);
+        }
 
         if ($due->isEmpty()) {
-            $this->info('Nenhuma turma Agendada com data de início já passada — nada a transitar.');
+            $this->info('Nenhuma turma a transitar para Em Curso.');
 
             return self::SUCCESS;
         }
