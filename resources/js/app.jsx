@@ -13,7 +13,7 @@ import CookieConsentBanner from '@/Components/CookieConsent/CookieConsentBanner'
 import { initTracking, setTrackingAuthenticated } from './lib/tracking';
 import { handleToast } from '@/Components/toast';
 import { makeInertiaExceptionHandler } from './lib/networkError';
-import { initLivePageProps } from '@/lib/livePageProps';
+import { initLivePageProps, getLivePageProps, subscribeLivePageProps } from '@/lib/livePageProps';
 
 // Only initialise Glitchtip outside of local — set VITE_SENTRY_ENVIRONMENT to
 // development|production on the dev/prod servers to opt in.
@@ -73,14 +73,6 @@ createInertiaApp({
     title: (title) => title ? `${appName} - ${title}` : appName,
     resolve: (name) => resolvePageComponent(`./Pages/${name}.jsx`, import.meta.glob('./Pages/**/*.jsx')),
     setup({ el, App, props }) {
-        // Loads Google Ads / Meta Pixel only once the visitor has accepted the
-        // "marketing" cookie category, and reacts to later changes of mind.
-        // Never in a signed-in session (LF-1135) — see lib/tracking.js.
-        initTracking({ authenticated: Boolean(props.initialPage?.props?.auth?.user) });
-        router.on('navigate', (event) => {
-            setTrackingAuthenticated(Boolean(event.detail.page?.props?.auth?.user));
-        });
-
         const root = createRoot(el);
 
         // LF-100276 — `props.initialPage` é a FOTOGRAFIA do primeiro
@@ -88,6 +80,15 @@ createInertiaApp({
         // cortada a meio de uma navegação) tem de acompanhar a página actual,
         // senão fica preso ao que era verdade quando a aba abriu.
         initLivePageProps(props?.initialPage);
+
+        // Loads Google Ads / Meta Pixel only once the visitor has accepted the
+        // "marketing" cookie category, and reacts to later changes of mind.
+        // Never in a signed-in session (LF-1135) — see lib/tracking.js. Lido
+        // do store da página actual: entrar na sessão pode ser uma visita que
+        // não dispara `navigate` (mesmo URL), e o `success` cobre-a.
+        const signedIn = () => getLivePageProps().authUserId != null;
+        initTracking({ authenticated: signedIn() });
+        subscribeLivePageProps(() => setTrackingAuthenticated(signedIn()));
 
         root.render(
             <QueryClientProvider client={queryClient}>
