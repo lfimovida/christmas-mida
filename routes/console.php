@@ -66,7 +66,11 @@ Schedule::command('process-email:poll')
     ->everyMinute()
     ->timezone('Europe/Lisbon')
     ->onOneServer()
-    ->withoutOverlapping(15);
+    ->withoutOverlapping(15)
+    // In the background: a slow read (several mailboxes, a first sync, a
+    // server timing out) must not delay banks:send-scheduled and the daily
+    // reminders that share this schedule:run (as whatsapp:retry-media).
+    ->runInBackground();
 
 // Envios agendados de documentos aos bancos. Corre a cada minuto para respeitar
 // a hora escolhida pela GC; só processa agendamentos "pending" já vencidos.

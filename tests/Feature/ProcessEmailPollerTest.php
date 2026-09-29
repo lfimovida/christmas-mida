@@ -489,6 +489,24 @@ class ProcessEmailPollerTest extends TestCase
         $this->assertSame(now()->toDateString(), ProcessEmail::sole()->sent_at->toDateString());
     }
 
+    public function test_a_utc_date_in_summer_is_stored_in_lisbon_time(): void
+    {
+        // Every deployed environment runs Europe/Lisbon: 15:00 UTC in July is
+        // 16:00 on screen. Stored as the header's wall clock it would read
+        // 15:00 — an hour early every summer.
+        config(['app.timezone' => 'Europe/Lisbon']);
+        date_default_timezone_set('Europe/Lisbon');
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $this->creditProcess($gc, '5001');
+        $mailbox = $this->connectMailbox($gc);
+        DB::table('user_mailboxes')->where('id', $mailbox->id)->update(['folders' => json_encode(['INBOX' => ['uidvalidity' => 1000, 'last_uid' => 0]])]);
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] FINE de julho', 'date' => 'Wed, 15 Jul 2026 15:00:00 +0000']));
+
+        $this->poller()->pollMailbox($mailbox->id);
+
+        $this->assertSame('2026-07-15 16:00', ProcessEmail::sole()->sent_at->format('Y-m-d H:i'));
+    }
+
     public function test_the_same_message_in_inbox_and_sent_is_stored_once_as_hers(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
@@ -574,6 +592,18 @@ class ProcessEmailPollerTest extends TestCase
         $this->assertSame(MailboxException::CREDENTIAL, $mailbox->fresh()->last_error_code);
         // Com o email desligado em Definições de Email, sai só o sininho.
         Notification::assertSentTo($gc, MailboxConnectionFailedNotification::class, fn ($n) => $n->via($gc) === ['database']);
+    }
+
+    public function test_the_poll_runs_in_the_background_of_the_scheduler(): void
+    {
+        // A slow read must not hold back banks:send-scheduled and the daily
+        // reminders, which run in the same schedule:run every minute.
+        $event = collect(app(\Illuminate\Console\Scheduling\Schedule::class)->events())
+            ->first(fn ($e) => str_contains((string) $e->command, 'process-email:poll'));
+
+        $this->assertNotNull($event);
+        $this->assertTrue($event->runInBackground);
+        $this->assertTrue($event->withoutOverlapping);
     }
 
     public function test_connection_failures_back_off_without_alerting(): void
