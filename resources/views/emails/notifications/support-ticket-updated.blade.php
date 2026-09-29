@@ -39,8 +39,8 @@
                 <tr>
                     <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
                         <p style="margin: 0 0 8px; font-size: 12px; font-weight: 900; color: #E2A90C; text-transform: uppercase;">Detalhes</p>
-                        @if(!empty($data['title']))
-                        <strong>Título:</strong> {{ $data['title'] }}<br>
+                        @if(!empty($data['has_reply']))
+                        Tem uma nova resposta.<br>
                         @endif
                         @if(!empty($data['status_label']))
                         <strong>Estado:</strong> {{ $data['status_label'] }}
@@ -51,21 +51,6 @@
         </td>
     </tr>
 
-    @if(!empty($data['reply']))
-    {{-- ============ RESPOSTA ============ --}}
-    <tr>
-        <td style="padding: 14px 32px 0;">
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #FFFFFF; border-left: 4px solid #E2A90C;">
-                <tr>
-                    <td style="padding: 15px 20px;">
-                        <p style="margin: 0 0 8px; color: #888888; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;"><strong>Resposta</strong></p>
-                        <p style="margin: 0; color: #000000; white-space: pre-wrap; line-height: 1.5;">{{ $data['reply'] }}</p>
-                    </td>
-                </tr>
-            </table>
-        </td>
-    </tr>
-    @endif
 
     @if(!empty($data['url']))
     <tr>

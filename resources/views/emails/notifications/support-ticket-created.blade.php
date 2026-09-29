@@ -42,11 +42,8 @@
                         @if(!empty($data['category_label']))
                         <strong>Categoria:</strong> {{ $data['category_label'] }}<br>
                         @endif
-                        @if(!empty($data['title']))
-                        <strong>Título:</strong> {{ $data['title'] }}<br>
-                        @endif
                         @if(!empty($data['author_role']))
-                        <strong>Aberto por:</strong> {{ $data['author_name'] ?? '' }}{{ !empty($data['author_name']) ? ' — ' : '' }}{{ $data['author_role'] }}
+                        <strong>Aberto por:</strong> {{ $data['author_role'] }}
                         @endif
                     </td>
                 </tr>

@@ -11,9 +11,11 @@ use Illuminate\Support\Facades\Log;
  * (`POST /api/ingest/tickets`, autenticado por um segredo partilhado).
  *
  * O que viaja é o MÍNIMO para a equipa técnica pegar no assunto: referência,
- * título, categoria, estado, o cargo do autor e o link de volta. A descrição,
- * a conversa, o anexo e o nome do autor ficam na plataforma: o card vive num
- * repositório git, de onde um dado pessoal não se consegue apagar.
+ * categoria, estado, o cargo do autor e o link de volta. Nenhum texto escrito
+ * pelo autor — nem o título: o card vive num repositório git, de onde um dado
+ * pessoal não se consegue apagar, e a retirada de consentimento RGPD
+ * (anonymiseSupportTickets) só alcança a plataforma. O título do card é a
+ * categoria; o título real lê-se no ticket, pelo link, com sessão iniciada.
  *
  * Nunca rebenta com quem chama: um quadro em baixo não pode impedir ninguém de
  * abrir um ticket. O ticket fica por sincronizar e o comando
@@ -103,7 +105,8 @@ class ProjectsTasksTicketSync
             'ticket' => [
                 'id' => $ticket->id,
                 'reference' => $ticket->reference(),
-                'title' => $ticket->title,
+                // Texto neutro, nunca o título escrito pelo autor (ver acima).
+                'title' => $ticket->categoryLabel(),
                 'category' => $ticket->category,
                 'category_label' => $ticket->categoryLabel(),
                 'technical' => $ticket->isTechnical(),

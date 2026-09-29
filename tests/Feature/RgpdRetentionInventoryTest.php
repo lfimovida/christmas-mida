@@ -376,7 +376,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'support_tickets.process_reference'          => 'mantida: o número do processo, como proposals.number',
         'support_tickets.user_agent'                 => 'mantida: o browser do COLABORADOR que abriu o ticket, não do cliente',
         'support_tickets.author_role'                => 'mantida: o cargo de quem abriu o ticket',
-        'support_tickets.projectstasks_task_id'      => 'mantida: id do card no quadro (o card nunca levou descrição nem conversa)',
+        'support_tickets.projectstasks_task_id'      => 'mantida: id do card no quadro (o card só leva referência, categoria, estado, cargo do autor e link — nenhum texto do autor)',
         'support_tickets.projectstasks_synced_status' => 'mantida: último estado confirmado pelo quadro',
         'support_ticket_comments.body'               => 'expurgada (anonymiseSupportTickets)',
         'support_ticket_comments.status_from'        => 'mantida: mudança de estado, sem texto',

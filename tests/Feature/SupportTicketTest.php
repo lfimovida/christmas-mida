@@ -99,7 +99,10 @@ class SupportTicketTest extends TestCase
 
         foreach ([$this->ceo, $this->superAdmin] as $manager) {
             Notification::assertSentTo($manager, SupportTicketSiteAlertNotification::class,
-                fn ($n) => $n->event === SupportTicketSiteAlertNotification::CREATED && $n->ticketId === $ticket->id);
+                fn ($n) => $n->event === SupportTicketSiteAlertNotification::CREATED && $n->ticketId === $ticket->id
+                    // A linha do sino fica longe do ticket: nenhum texto do autor.
+                    && str_contains(json_encode($n->toArray($manager)), 'TK-' . $ticket->id)
+                    && ! str_contains(json_encode($n->toArray($manager), JSON_UNESCAPED_UNICODE), 'Guardar'));
         }
         Notification::assertNotSentTo($this->consultant, SupportTicketSiteAlertNotification::class);
         Notification::assertNotSentTo($this->otherConsultant, SupportTicketSiteAlertNotification::class);
@@ -319,6 +322,25 @@ class SupportTicketTest extends TestCase
         }
     }
 
+    public function test_a_status_only_change_keeps_the_assignment(): void
+    {
+        $ticket = $this->open($this->consultant);
+        $this->actingAs($this->ceo)
+            ->patch(route('admin.tickets.update', $ticket->id), [
+                'status' => SupportTicket::STATUS_IN_REVIEW,
+                'assigned_to' => $this->superAdmin->id,
+            ])
+            ->assertSessionHasNoErrors();
+        $this->assertSame($this->superAdmin->id, (int) $ticket->fresh()->assigned_to);
+
+        $this->actingAs($this->ceo)
+            ->patch(route('admin.tickets.update', $ticket->id), ['status' => SupportTicket::STATUS_RESOLVED])
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(SupportTicket::STATUS_RESOLVED, $ticket->fresh()->status);
+        $this->assertSame($this->superAdmin->id, (int) $ticket->fresh()->assigned_to);
+    }
+
     public function test_a_ticket_is_assigned_only_to_someone_who_manages_tickets(): void
     {
         $ticket = $this->open($this->consultant);
@@ -353,7 +375,9 @@ class SupportTicketTest extends TestCase
             $this->assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
         }
 
-        $this->actingAs($this->otherConsultant)->get(route('tickets.attachment', $ticket->id))->assertNotFound();
+        foreach ([$this->otherConsultant, $this->teamDirector] as $stranger) {
+            $this->actingAs($stranger)->get(route('tickets.attachment', $ticket->id))->assertNotFound();
+        }
     }
 
     public function test_an_attachment_that_is_not_a_pdf_or_an_image_is_refused(): void
@@ -414,12 +438,26 @@ class SupportTicketTest extends TestCase
             ->assertSessionHasNoErrors();
 
         Notification::assertSentTo($this->consultant, SupportTicketUpdatedNotification::class,
-            fn ($n, $channels) => $channels === ['mail']);
+            fn ($n, $channels) => $channels === ['mail']
+                // Referência e estado, nunca o texto do ticket.
+                && $n->logData()['reference'] === 'TK-' . $ticket->id
+                && ! str_contains(json_encode($n->logData(), JSON_UNESCAPED_UNICODE), 'Guardar'));
 
         $this->open($this->otherConsultant);
         Notification::assertSentTo($this->ceo, SupportTicketCreatedNotification::class,
             fn ($n, $channels) => $channels === ['mail']);
         Notification::assertNotSentTo($this->otherConsultant, SupportTicketCreatedNotification::class);
+    }
+
+    public function test_both_emails_render_on_the_branded_layout_with_the_link(): void
+    {
+        foreach (['support-ticket-created' => ['reference' => 'TK-9', 'category_label' => 'Dúvida', 'author_role' => 'Consultor'],
+                  'support-ticket-updated' => ['reference' => 'TK-9', 'status_label' => 'Resolvido', 'has_reply' => true]] as $view => $data) {
+            $html = view('emails.notifications.' . $view, ['data' => $data + ['url' => 'https://lf.test/tickets/9']])->render();
+            $this->assertStringContainsString('TK-9', $html);
+            $this->assertStringContainsString('href="https://lf.test/tickets/9"', $html);
+            $this->assertStringContainsString('#E2A90C', $html);
+        }
     }
 
     // ── ProjectsTasks ─────────────────────────────────────────────────
@@ -449,12 +487,14 @@ class SupportTicketTest extends TestCase
                 && $body['project'] === 'lf-seguros'
                 && $body['ticket']['id'] === $ticket->id
                 && $body['ticket']['reference'] === 'TK-' . $ticket->id
-                && $body['ticket']['title'] === 'Sem acesso ao email'
+                // O título do card é a categoria, nunca o texto do autor.
+                && $body['ticket']['title'] === 'Acessos e questões técnicas'
+                && ! str_contains(json_encode($body, JSON_UNESCAPED_UNICODE), 'Sem acesso ao email')
                 && $body['ticket']['technical'] === true
                 && $body['ticket']['author_role'] === 'Consultor'
                 && $body['ticket']['url'] === route('tickets.show', $ticket->id)
-                && ! str_contains(json_encode($body), 'Carrego em Guardar')
-                && ! str_contains(json_encode($body), 'Consultor Autor');
+                && ! str_contains(json_encode($body, JSON_UNESCAPED_UNICODE), 'Carrego em Guardar')
+                && ! str_contains(json_encode($body, JSON_UNESCAPED_UNICODE), 'Consultor Autor');
         });
 
         $ticket->refresh();

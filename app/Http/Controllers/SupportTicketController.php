@@ -117,11 +117,12 @@ class SupportTicketController extends Controller
         Notification::send($managers, SupportTicketSiteAlertNotification::for(SupportTicketSiteAlertNotification::CREATED, $ticket));
 
         try {
+            // Sem título nem descrição: as Definições de Email deixam juntar
+            // destinatários (p. ex. o responsável hierárquico do autor), e o
+            // ticket só pode ser lido por quem o vê na plataforma — o link.
             EmailNotificationService::send('support_ticket_created', [
                 'reference' => $ticket->reference(),
-                'title' => $ticket->title,
                 'category_label' => $ticket->categoryLabel(),
-                'author_name' => $user->name,
                 'author_role' => $ticket->author_role,
                 'url' => route('tickets.show', $ticket->id),
             ], $ticket, null, $user->id);
@@ -207,7 +208,7 @@ class SupportTicketController extends Controller
 
         if ((int) $ticket->user_id !== (int) $user->id) {
             // Quem gere respondeu: o autor sabe-o no sino (e por email, se ligado).
-            $this->notifyAuthor($ticket, SupportTicketSiteAlertNotification::REPLY, $comment->body);
+            $this->notifyAuthor($ticket, SupportTicketSiteAlertNotification::REPLY);
         } else {
             // O autor respondeu: avisa quem está atribuído, ou quem gere.
             $recipients = $ticket->assigned_to
@@ -320,7 +321,11 @@ class SupportTicketController extends Controller
         $from = $ticket->status;
         $to = $validated['status'];
 
-        $ticket->assigned_to = $validated['assigned_to'] ?? null;
+        // Só mexe na atribuição quando o pedido a traz: um PATCH só de estado
+        // não pode desatribuir o ticket.
+        if ($request->has('assigned_to')) {
+            $ticket->assigned_to = $validated['assigned_to'] ?? null;
+        }
         $ticket->status = $to;
         if ($from !== $to) {
             $ticket->resolved_at = $to === SupportTicket::STATUS_RESOLVED ? now() : ($to === SupportTicket::STATUS_CLOSED ? $ticket->resolved_at : null);
@@ -335,7 +340,7 @@ class SupportTicketController extends Controller
                 'status_from' => $from,
                 'status_to' => $to,
             ]);
-            $this->notifyAuthor($ticket, SupportTicketSiteAlertNotification::STATUS, null);
+            $this->notifyAuthor($ticket, SupportTicketSiteAlertNotification::STATUS);
             self::syncAfterResponse($ticket);
         }
 
@@ -356,7 +361,7 @@ class SupportTicketController extends Controller
         return $ticket;
     }
 
-    private function notifyAuthor(SupportTicket $ticket, string $event, ?string $reply): void
+    private function notifyAuthor(SupportTicket $ticket, string $event): void
     {
         $author = User::find($ticket->user_id);
         if (! $author || $author->id === auth()->id()) {
@@ -366,11 +371,12 @@ class SupportTicketController extends Controller
         $author->notify(SupportTicketSiteAlertNotification::for($event, $ticket));
 
         try {
+            // Só referência, estado e link — o texto da resposta fica na
+            // plataforma (ver o email do novo ticket, acima).
             EmailNotificationService::send('support_ticket_updated', [
                 'reference' => $ticket->reference(),
-                'title' => $ticket->title,
                 'status_label' => $ticket->statusLabel(),
-                'reply' => $reply,
+                'has_reply' => $event === SupportTicketSiteAlertNotification::REPLY,
                 'url' => route('tickets.show', $ticket->id),
             ], $ticket, null, auth()->id());
         } catch (\Throwable $e) {

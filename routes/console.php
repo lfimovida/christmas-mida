@@ -124,7 +124,7 @@ Schedule::command('reminders:real-estate-owner')
 
 // LF-100391 — tickets que não chegaram ao ProjectsTasks (quadro em baixo, rede,
 // segredo trocado): repete o envio. Inerte sem PROJECTSTASKS_TICKETS_URL/SECRET.
-// NOTE (prod): como os banks:send-*, precisa de entrada de cron directa no host.
+// Corre no serviço `scheduler` (schedule:work), que recebe as mesmas variáveis.
 Schedule::command('tickets:sync-projectstasks')
     ->everyFifteenMinutes()
     ->timezone('Europe/Lisbon')
