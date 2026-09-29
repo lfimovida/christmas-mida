@@ -165,7 +165,10 @@ class AcademyQuizAttemptsController extends Controller
         // aparece quando há perguntas manuais), e o formando nunca via a nota —
         // que, no entanto, já estava calculada. A mesma regra do frontend
         // (questionsNeedingManualGrading: pergunta de texto OU opção "Outra").
-        $needsManualGrading = false;
+        // As perguntas de texto contam-se no TESTE, não nas respostas enviadas:
+        // um pedido que omita uma resposta aberta não pode transformar o teste
+        // em correção automática e saltar o formador.
+        $needsManualGrading = $attempt->quiz->questions->contains(fn ($q) => $q->tipo === 'text');
 
         // Process each answer
         foreach ($validated['answers'] as $answerData) {
@@ -216,6 +219,12 @@ class AcademyQuizAttemptsController extends Controller
             'status' => $needsManualGrading ? 'completed' : 'graded',
             'evaluated_at' => $needsManualGrading ? null : now(),
         ]);
+
+        // A nota automática é a final: se reprova, o aviso do LF-072 tem de sair
+        // aqui, porque esta tentativa nunca vai passar pela avaliação do formador.
+        if (!$needsManualGrading) {
+            $this->notifyIfReproved($attempt, (float) $totalScore);
+        }
 
         // Determine the correct route based on user role
         $user = Auth::user();
@@ -386,10 +395,26 @@ class AcademyQuizAttemptsController extends Controller
         }
 
         // Notify FinancialDirector if trainee scored below passing threshold (LF-072)
+        $this->notifyIfReproved($attempt, (float) $validated['final_score']);
+
+        return redirect()->back()->with('success', 'Teste de avaliação avaliado com sucesso.');
+    }
+
+    /**
+     * LF-072 — avisa (Definições de Email, tipo trainee_reproved) quando a nota
+     * final fica abaixo do limiar de aprovação. Chamado pela avaliação do
+     * formador e, desde o LF-100237, também pela correção automática de um teste
+     * sem perguntas manuais — que nunca passa pela avaliação do formador e, sem
+     * isto, reprovava em silêncio. Best effort: nunca parte a avaliação.
+     */
+    private function notifyIfReproved(AcademyQuizAttempt $attempt, float $finalScore): void
+    {
+        $attempt->loadMissing(['quiz', 'trainee.user']);
+
         try {
             $maxScore = $attempt->quiz->pontuacao_maxima ?? 0;
             $passingThreshold = $attempt->quiz->passing_percentage ?? 0.5;
-            $isReproved = $maxScore > 0 && $validated['final_score'] < ($maxScore * $passingThreshold);
+            $isReproved = $maxScore > 0 && $finalScore < ($maxScore * $passingThreshold);
 
             if ($isReproved) {
                 $traineeName = $attempt->trainee->user->name ?? 'Formando desconhecido';
@@ -398,7 +423,7 @@ class AcademyQuizAttemptsController extends Controller
                     'trainee_user_id' => $attempt->trainee->user->id ?? null,
                     'trainee_name' => $traineeName,
                     'quiz_name' => $attempt->quiz->titulo ?? $attempt->quiz->title ?? 'Teste',
-                    'score' => $validated['final_score'],
+                    'score' => $finalScore,
                     'max_score' => $maxScore,
                     'date' => now()->format('d/m/Y'),
                 ], $attempt);
@@ -406,7 +431,5 @@ class AcademyQuizAttemptsController extends Controller
         } catch (\Exception $e) {
             \Illuminate\Support\Facades\Log::warning('Failed to send trainee reproved notification: ' . $e->getMessage());
         }
-
-        return redirect()->back()->with('success', 'Teste de avaliação avaliado com sucesso.');
     }
 }
