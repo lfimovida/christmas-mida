@@ -121,3 +121,12 @@ Schedule::command('reminders:real-estate-owner')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
+
+// LF-100391 — tickets que não chegaram ao ProjectsTasks (quadro em baixo, rede,
+// segredo trocado): repete o envio. Inerte sem PROJECTSTASKS_TICKETS_URL/SECRET.
+// NOTE (prod): como os banks:send-*, precisa de entrada de cron directa no host.
+Schedule::command('tickets:sync-projectstasks')
+    ->everyFifteenMinutes()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10);

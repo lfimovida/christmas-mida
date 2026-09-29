@@ -11,6 +11,8 @@ use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
+use App\Models\SupportTicket;
+use App\Models\SupportTicketComment;
 use App\Services\DocumentStorageService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -166,6 +168,7 @@ class RgpdConsentWithdrawalService
             self::anonymiseProcessNotes($proposal);
             self::anonymiseStatusHistories($proposal);
             self::deleteSimulationMaps($proposal);
+            self::anonymiseSupportTickets($proposal);
             self::deleteStaffNotifications($proposal);
             self::moveProposalToRejected($proposal, $consent);
         // Três tentativas: um deadlock do InnoDB (duas transações a tocarem nas
@@ -1333,6 +1336,52 @@ class RgpdConsentWithdrawalService
         DB::table('funding_simulation_maps')
             ->where('proposal_id', $proposal->id)
             ->delete();
+    }
+
+    /**
+     * `support_tickets` + `support_ticket_comments` (LF-100391).
+     *
+     * A ticket que o autor ligou a este processo (pelo número) fala, quase
+     * sempre, do cliente: o título, a descrição, as respostas e o anexo saem.
+     * Fica o facto — que houve um ticket, de que categoria, em que estado, sobre
+     * que processo — como fica o número do processo. A página onde foi aberto
+     * sai também: o URL pode trazer uma pesquisa pelo nome do cliente.
+     *
+     * Só os tickets LIGADOS ao processo: um ticket que cite o cliente sem o
+     * número não é encontrável, e é por isso que o formulário pede para não
+     * escrever dados de clientes. O card no ProjectsTasks nunca levou a
+     * descrição nem a conversa (ProjectsTasksTicketSync).
+     */
+    private static function anonymiseSupportTickets(?Proposal $proposal): void
+    {
+        if (!$proposal) {
+            return;
+        }
+
+        $tickets = SupportTicket::where('proposal_id', $proposal->id)->get(['id', 'attachment_path']);
+        if ($tickets->isEmpty()) {
+            return;
+        }
+
+        // Os bytes primeiro, como em purgeFines(): o disco não volta com um rollback.
+        foreach ($tickets as $ticket) {
+            DocumentStorageService::deleteFile($ticket->attachment_path);
+        }
+
+        $ids = $tickets->pluck('id');
+
+        SupportTicket::whereIn('id', $ids)->update([
+            'title'           => self::PURGED_PLACEHOLDER,
+            'description'     => self::PURGED_DESCRIPTION_NOTE,
+            'page_url'        => null,
+            'attachment_path' => null,
+            'attachment_name' => null,
+            'attachment_size' => null,
+        ]);
+
+        SupportTicketComment::whereIn('support_ticket_id', $ids)
+            ->whereNotNull('body')
+            ->update(['body' => self::PURGED_PLACEHOLDER]);
     }
 
     /**

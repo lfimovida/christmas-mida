@@ -96,6 +96,9 @@ class HandleInertiaRequests extends Middleware
             // que substituem esse prop.
             'canRegisterStaff' => StaffManagementAccess::canRegister($user),
             'unreadNotificationsCount' => $user ? $user->unreadNotifications->count() : 0,
+            // LF-100391 — as categorias do «Novo ticket» da barra de topo (a
+            // janela vive no layout, em todas as páginas autenticadas).
+            'ticketCategories' => $user ? \App\Http\Controllers\SupportTicketController::categoryOptions() : [],
             // LF-100276 (adenda) — QUEM está autenticado, como um escalar estável.
             //
             // Existe para quem vive FORA do <App> e tem de saber que a PESSOA

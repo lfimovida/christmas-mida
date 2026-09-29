@@ -76,6 +76,16 @@ return [
     // Mida — internal AI agent for LF Seguros staff. Backed by Azure OpenAI.
     // Disabled unless explicitly enabled AND a provider key/endpoint is set, so
     // the widget never renders in environments that aren't wired up.
+    // LF-100391 — cada ticket da plataforma cria (e acompanha) um card no
+    // ProjectsTasks. Inerte enquanto o URL ou o segredo estiverem vazios: sem
+    // eles nada sai da plataforma. O segredo é o TICKETS_INGEST_SECRET do
+    // quadro; nunca vive no repositório.
+    'projectstasks' => [
+        'tickets_url' => EnvDefault::get('PROJECTSTASKS_TICKETS_URL'),
+        'tickets_secret' => EnvDefault::get('PROJECTSTASKS_TICKETS_SECRET'),
+        'tickets_project' => EnvDefault::get('PROJECTSTASKS_TICKETS_PROJECT', 'lf-seguros'),
+    ],
+
     'mida' => [
         'enabled' => EnvDefault::get('MIDA_ENABLED', false),
         'provider' => EnvDefault::get('MIDA_PROVIDER', 'azure'),

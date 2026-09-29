@@ -88,6 +88,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'proposals'                 => "DB::table('proposals')",
         'real_estate_leads'         => "DB::table('real_estate_leads')",
         'scheduled_bank_sends'      => 'ScheduledBankSend::where',
+        'support_tickets'           => "SupportTicket::whereIn('id',\$ids)->update([",
+        'support_ticket_comments'   => "SupportTicketComment::whereIn('support_ticket_id',\$ids)",
         'whatsapp_messages'         => "'whatsapp_messages'",
         'whatsapp_unmatched_messages' => "DB::table('whatsapp_unmatched_messages')",
     ];
@@ -129,6 +131,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'anonymiseProcessNotes',
         'anonymiseStatusHistories',
         'deleteSimulationMaps',
+        'anonymiseSupportTickets',
         'deleteStaffNotifications',
         'anonymiseWhatsAppMessages',
     ];
@@ -361,6 +364,23 @@ class RgpdRetentionInventoryTest extends TestCase
         'real_estate_leads.source'                   => 'mantida: por onde entrou o pedido',
         'scheduled_bank_sends.subject'               => 'expurgada (purgeDocuments)',
         'scheduled_bank_sends.status'                => 'mantida: se a mensagem chegou a sair',
+
+        // --- LF-100391: caixa de tickets (anonymiseSupportTickets, só os tickets LIGADOS ao processo) ---
+        'support_tickets.title'                      => 'expurgada (anonymiseSupportTickets)',
+        'support_tickets.description'                => 'expurgada (anonymiseSupportTickets)',
+        'support_tickets.page_url'                   => 'expurgada (anonymiseSupportTickets): o URL pode trazer uma pesquisa pelo nome do cliente',
+        'support_tickets.attachment_path'            => 'expurgada (anonymiseSupportTickets): o ficheiro é apagado do disco',
+        'support_tickets.attachment_name'            => 'expurgada (anonymiseSupportTickets)',
+        'support_tickets.category'                   => 'mantida: de que tipo era o pedido',
+        'support_tickets.status'                     => 'mantida: em que estado ficou',
+        'support_tickets.process_reference'          => 'mantida: o número do processo, como proposals.number',
+        'support_tickets.user_agent'                 => 'mantida: o browser do COLABORADOR que abriu o ticket, não do cliente',
+        'support_tickets.author_role'                => 'mantida: o cargo de quem abriu o ticket',
+        'support_tickets.projectstasks_task_id'      => 'mantida: id do card no quadro (o card nunca levou descrição nem conversa)',
+        'support_tickets.projectstasks_synced_status' => 'mantida: último estado confirmado pelo quadro',
+        'support_ticket_comments.body'               => 'expurgada (anonymiseSupportTickets)',
+        'support_ticket_comments.status_from'        => 'mantida: mudança de estado, sem texto',
+        'support_ticket_comments.status_to'          => 'mantida: mudança de estado, sem texto',
 
         // --- reconciliação com o main (28/09): WhatsApp, Centro de Leads (#286) ---
         'account_holders.whatsapp_opt_in_source'     => 'expurgada (anonymiseAccountHolders): a prova vai com o consentimento que prova',

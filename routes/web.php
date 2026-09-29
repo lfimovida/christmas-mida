@@ -1200,6 +1200,26 @@ Route::middleware('auth')->group(function () {
         Route::get('/manual/{slug}', [\App\Http\Controllers\ManualController::class, 'show'])->name('manual.show');
     });
 
+    // LF-100391 — caixa de tickets. Qualquer utilizador abre um ticket e vê os
+    // seus; SuperAdmin e CEO veem e gerem todos. O ticket de outra pessoa dá
+    // 404 (SupportTicketController::findVisible).
+    Route::middleware('verified')->group(function () {
+        Route::get('/tickets', [\App\Http\Controllers\SupportTicketController::class, 'index'])->name('tickets.index');
+        Route::post('/tickets', [\App\Http\Controllers\SupportTicketController::class, 'store'])
+            ->middleware('throttle:10,1')
+            ->name('tickets.store');
+        Route::get('/tickets/{ticket}', [\App\Http\Controllers\SupportTicketController::class, 'show'])->whereNumber('ticket')->name('tickets.show');
+        Route::post('/tickets/{ticket}/respostas', [\App\Http\Controllers\SupportTicketController::class, 'comment'])
+            ->whereNumber('ticket')
+            ->middleware(['authz:findVisible', 'throttle:30,1'])
+            ->name('tickets.comment');
+        Route::get('/tickets/{ticket}/anexo', [\App\Http\Controllers\SupportTicketController::class, 'attachment'])->whereNumber('ticket')->name('tickets.attachment');
+    });
+    Route::group(['prefix' => 'admin/tickets', 'middleware' => ['verified', 'role:SuperAdmin|CEO']], function () {
+        Route::get('/', [\App\Http\Controllers\SupportTicketController::class, 'manage'])->name('admin.tickets.index');
+        Route::patch('/{ticket}', [\App\Http\Controllers\SupportTicketController::class, 'update'])->whereNumber('ticket')->name('admin.tickets.update');
+    });
+
     // LF-264 — simulador de crédito interno: todos os perfis autenticados
     // (como o manual), sem captura de lead.
     Route::middleware('verified')->group(function () {

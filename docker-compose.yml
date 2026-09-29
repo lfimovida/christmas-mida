@@ -129,6 +129,12 @@ services:
       # `scheduler` (onde o cron corre de facto) — uma variável que a Coolify
       # guarda mas que o compose não passa nunca chega ao contentor.
       DOCS_CANCEL_NOT_BEFORE: ${DOCS_CANCEL_NOT_BEFORE}
+      # LF-100391 — card no ProjectsTasks por cada ticket. O `app` envia logo
+      # a seguir à resposta; o `scheduler` repete os que falharam
+      # (tickets:sync-projectstasks). Vazias = integração desligada.
+      PROJECTSTASKS_TICKETS_URL: ${PROJECTSTASKS_TICKETS_URL}
+      PROJECTSTASKS_TICKETS_SECRET: ${PROJECTSTASKS_TICKETS_SECRET}
+      PROJECTSTASKS_TICKETS_PROJECT: ${PROJECTSTASKS_TICKETS_PROJECT}
     volumes:
       - storage:/var/www/html/storage
     depends_on:
@@ -202,6 +208,12 @@ services:
       # `docs:check-expired` às 07:05, por isso o corte de vigência tem
       # obrigatoriamente de existir aqui.
       DOCS_CANCEL_NOT_BEFORE: ${DOCS_CANCEL_NOT_BEFORE}
+      # LF-100391 — card no ProjectsTasks por cada ticket. O `app` envia logo
+      # a seguir à resposta; o `scheduler` repete os que falharam
+      # (tickets:sync-projectstasks). Vazias = integração desligada.
+      PROJECTSTASKS_TICKETS_URL: ${PROJECTSTASKS_TICKETS_URL}
+      PROJECTSTASKS_TICKETS_SECRET: ${PROJECTSTASKS_TICKETS_SECRET}
+      PROJECTSTASKS_TICKETS_PROJECT: ${PROJECTSTASKS_TICKETS_PROJECT}
     volumes:
       - storage:/var/www/html/storage
     depends_on:
