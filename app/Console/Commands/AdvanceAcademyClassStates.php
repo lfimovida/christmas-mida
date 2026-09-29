@@ -19,6 +19,9 @@ use Illuminate\Support\Facades\Log;
  * todas as turmas agendadas cuja data de início (dia de Lisboa) já chegou. É idempotente (só
  * toca em turmas ainda "scheduled") e não mexe em turmas canceladas/concluídas.
  *
+ * Uma turma "Agendada" cuja data de FIM também já passou não é tocada (só
+ * listada): arrancá-la meses depois não é o que aconteceu.
+ *
  * A transição "Em Curso" → "Concluída" continua a ser feita à mão (fecho de
  * turma pelo Diretor de Academia), como hoje — não é o que este ponto pede.
  */
@@ -37,10 +40,22 @@ class AdvanceAcademyClassStates extends Command
         // verão ainda via o dia anterior e a turma só arrancava um dia depois.
         $today = now(AcademyClass::CALENDAR_TIMEZONE)->toDateString();
 
+        // Uma turma «Agendada» cujo fim também já passou não arrancou: ficou
+        // esquecida. Pô-la «Em Curso» meses depois contaria-a como turma ativa
+        // (painel da Academia) e o fecho é à mão; fica como está e é listada.
         $due = AcademyClass::where('status', 'scheduled')
             ->whereNotNull('start_date')
             ->whereDate('start_date', '<=', $today)
+            ->where(fn ($q) => $q->whereNull('end_date')->orWhereDate('end_date', '>=', $today))
             ->get();
+
+        $stale = AcademyClass::where('status', 'scheduled')
+            ->whereNotNull('end_date')
+            ->whereDate('end_date', '<', $today)
+            ->get();
+        foreach ($stale as $class) {
+            $this->warn("  [IGNORADA] Turma #{$class->id} «{$class->nome}» ainda Agendada mas já terminou a {$class->end_date?->toDateString()} — fechar ou reagendar à mão.");
+        }
 
         if ($due->isEmpty()) {
             $this->info('Nenhuma turma Agendada com data de início já passada — nada a transitar.');

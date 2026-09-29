@@ -72,6 +72,17 @@ class AcademyQuizAttemptsController extends Controller
                 ->with('error', 'Tens de concluir todos os vídeos do módulo antes de iniciar este teste.');
         }
 
+        // Uma tentativa ainda por entregar retoma-se sempre (antes da guarda
+        // abaixo: quem tem uma entregue E uma a meio, de antes da guarda, não
+        // pode ficar impedido de acabar a que começou).
+        $attempt = AcademyQuizAttempt::where('quiz_id', $quiz->id)
+            ->where('trainee_id', $trainee->id)
+            ->where('status', 'in_progress')
+            ->first();
+        if ($attempt) {
+            return redirect()->route('academy.trainee.quiz-attempts.take', $attempt->id);
+        }
+
         // LF-100237 — um teste já entregue não se repete por conta própria. Com a
         // correção automática, uma tentativa só de escolha múltipla fica «Avaliada»
         // na hora e sem formador pelo meio: sem esta guarda, bastava voltar a
@@ -104,21 +115,13 @@ class AcademyQuizAttemptsController extends Controller
             ->where('status', 'enrolled')
             ->first();
 
-        // Resume existing in-progress attempt or create a new one
-        $attempt = AcademyQuizAttempt::where('quiz_id', $quiz->id)
-            ->where('trainee_id', $trainee->id)
-            ->where('status', 'in_progress')
-            ->first();
-
-        if (!$attempt) {
-            $attempt = AcademyQuizAttempt::create([
-                'quiz_id' => $quiz->id,
-                'trainee_id' => $trainee->id,
-                'enrollment_id' => $enrollment?->id,
-                'started_at' => now(),
-                'status' => 'in_progress',
-            ]);
-        }
+        $attempt = AcademyQuizAttempt::create([
+            'quiz_id' => $quiz->id,
+            'trainee_id' => $trainee->id,
+            'enrollment_id' => $enrollment?->id,
+            'started_at' => now(),
+            'status' => 'in_progress',
+        ]);
 
         // Redirect to the GET answering page so the browser URL is GET-able.
         // (Rendering inline here left the URL on the POST-only route, so a page

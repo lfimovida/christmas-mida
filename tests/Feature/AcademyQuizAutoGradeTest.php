@@ -344,4 +344,20 @@ class AcademyQuizAutoGradeTest extends TestCase
         $this->actingAs($this->trainee->user)->post(route('academy.trainee.quizzes.start', $quiz->id))->assertSessionMissing('error');
         $this->assertSame(2, AcademyQuizAttempt::where('quiz_id', $quiz->id)->count());
     }
+
+    public function test_an_unfinished_attempt_is_resumed_even_next_to_a_delivered_one(): void
+    {
+        $quiz = $this->quiz();
+        [$q1, , $wrong1] = $this->mcq($quiz, 10, 0);
+        AcademyQuizAssignment::create(['quiz_id' => $quiz->id, 'trainee_id' => $this->trainee->id, 'available_from' => now()->subDay()]);
+        // Estado herdado de antes da guarda: uma entregue e outra a meio.
+        $delivered = $this->attempt($quiz);
+        $this->submit($delivered, [['question_id' => $q1->id, 'selected_option_id' => $wrong1->id]]);
+        $this->assertSame('graded', $delivered->fresh()->status);
+        $open = $this->attempt($quiz);
+
+        $this->actingAs($this->trainee->user)->post(route('academy.trainee.quizzes.start', $quiz->id))
+            ->assertRedirect(route('academy.trainee.quiz-attempts.take', $open->id));
+        $this->assertSame(2, AcademyQuizAttempt::where('quiz_id', $quiz->id)->count());
+    }
 }

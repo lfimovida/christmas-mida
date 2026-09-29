@@ -130,4 +130,21 @@ class AdvanceAcademyClassStatesTest extends TestCase
         $this->assertTrue($event->withoutOverlapping);
         $this->assertSame(10, $event->expiresAt);
     }
+
+    /**
+     * Uma turma esquecida em «Agendada» cujo fim já passou não passa a «Em
+     * Curso» meses depois; a que termina hoje ainda arranca.
+     */
+    public function test_a_scheduled_class_that_already_ended_is_left_alone(): void
+    {
+        $endsToday = $this->makeClass('scheduled', now()->subDays(10)->toDateString(), now()->toDateString());
+        $ended = $this->makeClass('scheduled', now()->subMonths(8)->toDateString(), now()->subMonths(8)->addDays(7)->toDateString());
+
+        $this->artisan('academy:advance-class-states')
+            ->expectsOutputToContain("Turma #{$ended->id}")
+            ->assertSuccessful();
+
+        $this->assertSame('in_progress', $endsToday->fresh()->status);
+        $this->assertSame('scheduled', $ended->fresh()->status);
+    }
 }
