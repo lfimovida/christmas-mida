@@ -18,7 +18,9 @@ class AcademyClassesController extends Controller
         $user = Auth::user();
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
         
-        $query = AcademyClass::with(['trainer.user']);
+        // LF-100409 — a lista só mostra o nome do formador: o registo inteiro
+        // levava IBAN, NIF e morada a todos os papéis da Academia.
+        $query = AcademyClass::with(['trainer.user:id,name']);
 
         // Filter by status
         // - If status is explicitly provided (even if empty string), use it
@@ -102,7 +104,8 @@ class AcademyClassesController extends Controller
             $query->where('tipo', $request->tipo);
         }
         
-        $classes = $query->with(['trainer.user'])
+        // LF-100409 — só o nome do formador (ver index()).
+        $classes = $query->with(['trainer.user:id,name'])
             ->orderBy('start_date', 'desc')
             ->get()
             ->map(function ($class) use ($user, $isAcademyDirector) {
