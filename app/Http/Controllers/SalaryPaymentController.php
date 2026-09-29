@@ -291,13 +291,14 @@ class SalaryPaymentController extends Controller
         $salaryPayment = SalaryPayment::with('receiptDocument')
             ->where('user_id', Auth::id())
             ->find($salary);
-        if (!$salaryPayment || !$salaryPayment->hasReceipt()) {
+        if (!$salaryPayment || !$salaryPayment->hasReceipt() || !$salaryPayment->receiptDocument) {
             abort(404, 'Recibo não encontrado');
         }
 
         try {
             $fileData = DocumentStorageService::getFileStream($salaryPayment->receiptDocument);
-            $fileName = $salaryPayment->receiptDocument->name ?? 'recibo.pdf';
+            // Sem aspas nem quebras de linha no cabeçalho.
+            $fileName = str_replace(['"', "\r", "\n"], '', $salaryPayment->receiptDocument->name ?? '') ?: 'recibo.pdf';
 
             return response($fileData['contents'], 200)
                 ->header('Content-Type', $fileData['mime_type'])

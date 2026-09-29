@@ -368,4 +368,70 @@ class CommissionReproducibilityTest extends TestCase
             'a refund the FD excluded must not create debt');
         $this->assertSame(0, \App\Models\CancellationDebtBalance::where('user_id', $director->id)->where('entry_type', 'debt_created')->count());
     }
+
+    public function test_excluding_one_of_two_duplicate_rows_with_different_amounts_keeps_that_row(): void
+    {
+        CommissionStatus::forceCreate(['slug' => 'pending-receipt', 'name' => 'Pendente']);
+
+        $agent = User::factory()->create();
+        $agent->assignRole('Consultant');
+        $policy = $this->makePolicy($agent->id, '2025-06-01', '07/555003');
+
+        // The same policy twice in Personal/Active: €5,00 and €30,00 (e.g. the
+        // normal row and a reactivation catch-up). Gross with both = €35,00.
+        $fresh = function () use ($policy): CommissionSummary {
+            $s = new CommissionSummary(3, 2026);
+            $s->total_api = 1000;
+            $s->gross_commission = 35.00;
+            $s->net_amount = 35.00;
+            $s->getPersonal()->addActivePolicy(['policy' => $policy, 'total_api' => 100, 'total_commission' => 5.00]);
+            $s->getPersonal()->addActivePolicy(['policy' => $policy, 'total_api' => 100, 'total_commission' => 30.00]);
+            return $s;
+        };
+
+        CommissionToDBConverter::saveToDatabase($fresh(), $agent->id);
+        $gen1 = Commission::where('user_id', $agent->id)->where('month', 3)->where('year', 2026)->firstOrFail();
+        CommissionPolicy::where('commission_id', $gen1->id)->where('total_commission', 30.00)->firstOrFail()
+            ->update(['excluded_at' => now(), 'excluded_by' => $agent->id, 'exclusion_reason' => 'teste']);
+
+        foreach ([1, 2] as $round) {
+            CommissionToDBConverter::saveToDatabase($fresh(), $agent->id);
+            $gen = Commission::where('user_id', $agent->id)->where('month', 3)->where('year', 2026)->firstOrFail();
+            $this->assertEqualsWithDelta(5.00, (float) $gen->gross_commission, 0.001, "regeneração {$round}: sai o de 30 €, fica o de 5 €");
+            $excluded = CommissionPolicy::where('commission_id', $gen->id)->whereNotNull('excluded_at')->get();
+            $this->assertCount(1, $excluded);
+            $this->assertEqualsWithDelta(30.00, (float) $excluded[0]->total_commission, 0.001, "regeneração {$round}: a exclusão volta à linha de 30 €");
+        }
+    }
+
+    public function test_a_zero_refund_row_that_is_never_saved_does_not_hide_the_excluded_one(): void
+    {
+        CommissionStatus::forceCreate(['slug' => 'pending-receipt', 'name' => 'Pendente']);
+
+        $director = User::factory()->create();
+        $director->assignRole('TeamDirector');
+        $policy = $this->makePolicy($director->id, '2025-06-01', '07/555004');
+
+        // Team/Cancelled holds the policy twice: €0 (not saved) and €50.
+        $fresh = function () use ($policy): CommissionSummary {
+            $s = new CommissionSummary(3, 2026);
+            $s->total_api = 1000;
+            $s->gross_commission = 350.00;
+            $s->commission_refund_total = 50.00;
+            $s->net_amount = 350.00;
+            $s->getTeam()->addCancelledPolicy(['policy' => $policy, 'total_api' => 100, 'total_commission' => 0.0, 'months_paid' => 12]);
+            $s->getTeam()->addCancelledPolicy(['policy' => $policy, 'total_api' => 100, 'total_commission' => 50.00, 'months_paid' => 6]);
+            return $s;
+        };
+
+        CommissionToDBConverter::saveToDatabase($fresh(), $director->id);
+        $gen1 = Commission::where('user_id', $director->id)->where('month', 3)->where('year', 2026)->firstOrFail();
+        $saved = CommissionPolicy::where('commission_id', $gen1->id)->where('status', 'C')->get();
+        $this->assertCount(1, $saved, 'the €0 row is not saved');
+        $saved[0]->update(['excluded_at' => now(), 'excluded_by' => $director->id, 'exclusion_reason' => 'teste']);
+
+        CommissionToDBConverter::saveToDatabase($fresh(), $director->id);
+        $gen2 = Commission::where('user_id', $director->id)->where('month', 3)->where('year', 2026)->firstOrFail();
+        $this->assertEqualsWithDelta(400.00, (float) $gen2->gross_commission, 0.001, 'the excluded €50 refund is added back');
+    }
 }

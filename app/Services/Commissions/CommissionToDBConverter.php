@@ -47,10 +47,26 @@ class CommissionToDBConverter
                 $preservedExclusionRows = CommissionPolicy::whereIn('commission_id', $ids)
                     ->whereNotNull('excluded_at')
                     ->get();
+                // `position`: a ordem da linha entre as linhas com a mesma
+                // (apólice, tipo, estado) desta comissão. Uma apólice pode aparecer
+                // duas vezes no mesmo balde com valores diferentes (ex.: a linha
+                // normal e a de recuperação de uma reativação); a exclusão da DF
+                // tem de voltar à MESMA linha, não à primeira. As linhas são
+                // gravadas pela ordem do resumo, por isso a posição sobrevive à
+                // regeneração enquanto o resumo tiver a mesma forma.
+                $positionOf = [];
+                $seenPerKey = [];
+                foreach (CommissionPolicy::whereIn('commission_id', $ids)->orderBy('commission_id')->orderBy('id')
+                    ->get(['id', 'commission_id', 'type', 'status', 'policy_number']) as $cp) {
+                    $key = $cp->commission_id . "\0" . $cp->type . "\0" . $cp->status . "\0" . $cp->policy_number;
+                    $positionOf[$cp->id] = $seenPerKey[$key] ?? 0;
+                    $seenPerKey[$key] = $positionOf[$cp->id] + 1;
+                }
                 $preservedExclusions = $preservedExclusionRows->map(fn($cp) => [
                     'policy_number' => $cp->policy_number,
                     'type' => $cp->type,
                     'status' => $cp->status,
+                    'position' => $positionOf[$cp->id] ?? 0,
                     'excluded_at' => $cp->excluded_at,
                     'excluded_by' => $cp->excluded_by,
                     'exclusion_reason' => $cp->exclusion_reason,
@@ -312,16 +328,20 @@ class CommissionToDBConverter
             if (!empty($preservedExclusions ?? [])) {
                 $reapplied = 0;
                 foreach ($preservedExclusions as $exc) {
-                    // whereNull('excluded_at'): com a mesma apólice duas vezes no
-                    // balde e as duas excluídas, cada exclusão tem de marcar a SUA
-                    // linha — sem isto as duas marcavam a primeira e uma perdia-se.
-                    $row = CommissionPolicy::where('commission_id', $commission->id)
+                    // Pela posição (ver acima): com a mesma apólice duas vezes no
+                    // balde, cada exclusão marca a SUA linha. Se a posição já não
+                    // existir (o balde encolheu) ou já estiver marcada, cai na
+                    // primeira linha ainda não excluída, como antes.
+                    $candidates = CommissionPolicy::where('commission_id', $commission->id)
                         ->where('policy_number', $exc['policy_number'])
                         ->where('type', $exc['type'])
                         ->where('status', $exc['status'])
-                        ->whereNull('excluded_at')
                         ->orderBy('id')
-                        ->first();
+                        ->get();
+                    $row = $candidates->get((int) ($exc['position'] ?? 0));
+                    if (!$row || $row->excluded_at !== null) {
+                        $row = $candidates->first(fn ($c) => $c->excluded_at === null);
+                    }
                     if ($row) {
                         $row->excluded_at = $exc['excluded_at'];
                         $row->excluded_by = $exc['excluded_by'];
@@ -343,32 +363,46 @@ class CommissionToDBConverter
      * resumo pode ter a mesma apólice mais do que uma vez no mesmo balde (o
      * user 7 tinha a 07/189367 duas vezes em Equipa/Anuladas, 72,15 € cada, e só
      * uma estava excluída): somar todas as correspondências dava 144,30 € em vez
-     * de 72,15 € (bruto 451,27 em vez de 379,12). Por isso agrupa as exclusões
-     * por (tipo, apólice), conta-as e consome exatamente esse número de linhas.
-     * Uma apólice que deixou de aparecer contribui 0.
+     * de 72,15 € (bruto 451,27 em vez de 379,12). Por isso cada exclusão lê a
+     * linha fresca na SUA posição (a mesma que a reposição vai marcar), entre as
+     * linhas que o conversor grava — as anuladas/repostas a 0 € não são gravadas
+     * e também não contam aqui. Sem linha nessa posição, a primeira ainda não
+     * usada; uma apólice que deixou de aparecer contribui 0.
      *
      * @param  array<int, array{policy_number:string,type:string,status:string}>  $preservedExclusions
      */
     private static function sumRecomputedExclusions(CommissionSummary $summary, array $preservedExclusions, string $status): float
     {
-        $excludedCounts = [];
+        $byKey = [];
         foreach ($preservedExclusions as $exc) {
             if (($exc['status'] ?? null) !== $status) {
                 continue;
             }
             $key = ($exc['type'] ?? '') . "\0" . ($exc['policy_number'] ?? '');
-            $excludedCounts[$key] = ($excludedCounts[$key] ?? 0) + 1;
+            $byKey[$key][] = (int) ($exc['position'] ?? 0);
         }
 
         $total = 0.0;
-        foreach ($excludedCounts as $key => $excludedCount) {
+        foreach ($byKey as $key => $positions) {
             [$type, $policyNumber] = explode("\0", $key, 2);
 
-            $total += self::freshRowsFor($summary, $type, $status)
+            $fresh = self::freshRowsFor($summary, $type, $status)
                 ->filter(fn ($row) => (string) ($row['policy']->number ?? '') === $policyNumber)
-                ->values()
-                ->take($excludedCount)
-                ->sum(fn ($row) => (float) ($row['total_commission'] ?? 0));
+                // As mesmas linhas que savePolicies() grava.
+                ->reject(fn ($row) => in_array($status, ['C', 'R'], true) && ($row['total_commission'] ?? 0) == 0)
+                ->values();
+
+            $used = [];
+            foreach ($positions as $position) {
+                $index = ($fresh->has($position) && !isset($used[$position]))
+                    ? $position
+                    : $fresh->keys()->first(fn ($i) => !isset($used[$i]));
+                if ($index === null) {
+                    continue;
+                }
+                $used[$index] = true;
+                $total += (float) ($fresh[$index]['total_commission'] ?? 0);
+            }
         }
 
         return round($total, 2);
