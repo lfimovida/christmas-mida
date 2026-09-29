@@ -55,21 +55,45 @@ class ProcessEmailSummarizer
             && ! empty(config('services.mida.azure.api_key'));
     }
 
-    /** Os emails de um processo num dia (hora da aplicação, Lisboa), mais antigos primeiro. */
+    /**
+     * The emails of a process on a day (application time, Lisbon) that go to
+     * the model: the MAX_EMAILS most recent, oldest first. On a busy day the
+     * latest ones are the ones that matter.
+     */
     public static function emailsOf(Proposal $proposal, string $day)
     {
+        return self::dayQuery($proposal, $day)
+            ->orderByDesc('sent_at')
+            ->orderByDesc('id')
+            ->withCount('attachments')
+            ->limit(self::MAX_EMAILS)
+            ->get()
+            ->reverse()
+            ->values();
+    }
+
+    /**
+     * How many emails the day has and the newest id — over ALL of them, not
+     * only the ones summarised, so a summary goes stale when any new email
+     * arrives, even past MAX_EMAILS.
+     *
+     * @return array{count: int, last_id: int}
+     */
+    public static function dayFingerprint(Proposal $proposal, string $day): array
+    {
+        $row = self::dayQuery($proposal, $day)->selectRaw('COUNT(*) AS c, MAX(id) AS m')->first();
+
+        return ['count' => (int) ($row->c ?? 0), 'last_id' => (int) ($row->m ?? 0)];
+    }
+
+    private static function dayQuery(Proposal $proposal, string $day)
+    {
         $start = Carbon::parse($day)->startOfDay();
-        $end = $start->copy()->addDay();
 
         return ProcessEmail::where('proposal_id', $proposal->id)
             ->whereNull('purged_at')
             ->where('sent_at', '>=', $start)
-            ->where('sent_at', '<', $end)
-            ->orderBy('sent_at')
-            ->orderBy('id')
-            ->withCount('attachments')
-            ->limit(self::MAX_EMAILS)
-            ->get();
+            ->where('sent_at', '<', $start->copy()->addDay());
     }
 
     public function summarize(Proposal $proposal, string $day, User $by): ProcessEmailSummary
@@ -82,6 +106,9 @@ class ProcessEmailSummarizer
         if ($emails->isEmpty()) {
             throw ValidationException::withMessages(['summary' => 'Não há emails deste processo nesse dia.']);
         }
+        // Taken before the model call: an email arriving meanwhile leaves the
+        // summary stale instead of silently «up to date».
+        $fingerprint = self::dayFingerprint($proposal, $day);
 
         $response = $this->provider->chat([
             ['role' => 'system', 'content' => self::SYSTEM_PROMPT],
@@ -98,7 +125,7 @@ class ProcessEmailSummarizer
         // relida (o padrão do writeUnlessRgpdWithdrawn): ou o resumo existe
         // antes da retirada e o expurgo apaga-o, ou a retirada acabou primeiro
         // e o resumo não chega a existir.
-        return DB::transaction(function () use ($proposal, $day, $summary, $emails, $by) {
+        return DB::transaction(function () use ($proposal, $day, $summary, $fingerprint, $by) {
             if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
                 throw ValidationException::withMessages(['summary' => 'O titular retirou o consentimento RGPD: o resumo não foi guardado.']);
             }
@@ -107,8 +134,8 @@ class ProcessEmailSummarizer
                 ['proposal_id' => $proposal->id, 'day' => Carbon::parse($day)->toDateString()],
                 [
                     'summary'       => mb_substr($summary, 0, 3000),
-                    'email_count'   => $emails->count(),
-                    'last_email_id' => (int) $emails->max('id'),
+                    'email_count'   => $fingerprint['count'],
+                    'last_email_id' => $fingerprint['last_id'],
                     'generated_by'  => $by->id,
                 ]
             );

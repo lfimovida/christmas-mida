@@ -133,7 +133,7 @@ class ProcessEmailController extends Controller
                         ])->all(),
                         'summary'      => $summary && $proposal ? [
                             'text'  => $summary->summary,
-                            'stale' => self::summaryIsStale($summary, ProcessEmailSummarizer::emailsOf($proposal, $day)),
+                            'stale' => self::summaryIsStale($summary, ProcessEmailSummarizer::dayFingerprint($proposal, $day)),
                         ] : null,
                     ];
                 })->values()->all();
@@ -360,7 +360,7 @@ class ProcessEmailController extends Controller
         $summaries = ProcessEmailSummary::where('proposal_id', $proposal->id)->get()->mapWithKeys(fn ($s) => [
             $s->day->toDateString() => [
                 'text'  => $s->summary,
-                'stale' => self::summaryIsStale($s, ProcessEmailSummarizer::emailsOf($proposal, $s->day->toDateString())),
+                'stale' => self::summaryIsStale($s, ProcessEmailSummarizer::dayFingerprint($proposal, $s->day->toDateString())),
             ],
         ]);
 
@@ -697,13 +697,16 @@ class ProcessEmailController extends Controller
         return $banks->concat($holders)->unique('email')->values()->all();
     }
 
-    /** Um email novo nesse dia (ou um que saiu) desatualiza o resumo. */
-    private static function summaryIsStale(ProcessEmailSummary $summary, $dayEmails): bool
+    /**
+     * Um email novo nesse dia (ou um que saiu) desatualiza o resumo — contado
+     * sobre TODOS os emails do dia, não só os que foram ao modelo.
+     *
+     * @param  array{count: int, last_id: int}  $day
+     */
+    private static function summaryIsStale(ProcessEmailSummary $summary, array $day): bool
     {
-        $emails = collect($dayEmails);
-
-        return $emails->count() !== (int) $summary->email_count
-            || (int) $emails->max('id') !== (int) $summary->last_email_id;
+        return $day['count'] !== (int) $summary->email_count
+            || $day['last_id'] !== (int) $summary->last_email_id;
     }
 
     private static function processLabel(Proposal $proposal): string

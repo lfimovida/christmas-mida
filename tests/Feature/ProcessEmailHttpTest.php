@@ -472,6 +472,50 @@ class ProcessEmailHttpTest extends TestCase
         $this->assertSame(1, ProcessEmailSummary::where('proposal_id', $proposal->id)->count());
     }
 
+    public function test_on_a_busy_day_the_summary_reads_the_latest_emails_and_goes_stale_on_a_new_one(): void
+    {
+        config(['process_email.ai_summaries' => true, 'services.mida.azure.endpoint' => 'https://ia.test', 'services.mida.azure.api_key' => 'k']);
+        $provider = new class implements MidaProvider {
+            public array $calls = [];
+
+            public function chat(array $messages, array $tools = []): array
+            {
+                $this->calls[] = $messages;
+
+                return ['content' => 'Resumo do dia.', 'tool_calls' => [], 'finish_reason' => 'stop', 'prompt_tokens' => 0, 'completion_tokens' => 0, 'total_tokens' => 0];
+            }
+
+            public function name(): string
+            {
+                return 'fake';
+            }
+        };
+        $this->app->instance(MidaProvider::class, $provider);
+
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $day = now()->startOfDay();
+        $max = \App\Services\ProcessEmail\ProcessEmailSummarizer::MAX_EMAILS;
+        for ($i = 1; $i <= $max + 1; $i++) {
+            $this->storeEmail($gc, $proposal, ['body_text' => "mensagem número {$i}.", 'sent_at' => $day->copy()->addMinutes(10 * $i)]);
+        }
+
+        $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])->assertOk();
+
+        // The model reads the most recent ones: the newest is in, the first is out.
+        $sent = $provider->calls[0][1]['content'];
+        $this->assertStringContainsString('mensagem número ' . ($max + 1) . '.', $sent);
+        $this->assertStringNotContainsString('mensagem número 1.', $sent);
+
+        $stale = fn () => $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))
+            ->json('summaries.' . $day->toDateString() . '.stale');
+        $this->assertFalse($stale());
+
+        // One more email that day: the summary says there is something new.
+        $this->storeEmail($gc, $proposal, ['body_text' => 'mais uma.', 'sent_at' => $day->copy()->addHours(23)]);
+        $this->assertTrue($stale());
+    }
+
     public function test_a_summary_finished_after_a_withdrawal_is_not_kept(): void
     {
         config(['process_email.ai_summaries' => true, 'services.mida.azure.endpoint' => 'https://ia.test', 'services.mida.azure.api_key' => 'k']);
