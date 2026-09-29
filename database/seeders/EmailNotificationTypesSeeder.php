@@ -772,6 +772,24 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'user_id',
                 ],
             ],
+            [
+                // LF-242: quando o consultor insere (faz upload de) o recibo da sua
+                // comissão, a Direção Financeira (Liliana) tem de ser avisada por email.
+                // FinancialDirector é a função que consegue abrir o CTA (comissoes/
+                // financeira) sem 403 e é como o código trata a Liliana no financeiro.
+                'key' => 'commission_receipt_uploaded',
+                'name' => 'Recibo de Comissão Inserido',
+                'description' => 'Quando um consultor insere (faz upload de) o recibo de uma comissão. Avisa a Direção Financeira para dar seguimento ao pagamento.',
+                'category' => 'commissions',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['FinancialDirector'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
 
             // Reminders (aniversários de clientes + apólices em risco)
             [
