@@ -60,11 +60,12 @@ function writeDismissed(userId, keys) {
 export default function MidaProactive({ enabled = false, userId = null, onOpen = null, className = "" }) {
     const [items, setItems] = useState([]);
     const [dismissed, setDismissed] = useState(() => readDismissed(userId).keys ?? []);
-    // LF-100418 — a bolha nasce FECHADA. Aberta à partida, no primeiro
-    // carregamento do painel tapava o cartão «Total a Receber» (1440×900): é um
-    // cartão de 288 px no canto onde a página também tem conteúdo. O contador
-    // continua à vista sobre o botão da Mida e é ele que abre (e fecha) a
-    // bolha; aberta a pedido, tapar é escolha de quem clicou.
+    // LF-100418 — a bolha nasce FECHADA (quem o garante é o reset no efeito
+    // abaixo, que corre no mount e a cada troca de pessoa). Aberta à partida,
+    // no primeiro carregamento do painel tapava o cartão «Total a Receber»
+    // (1440×900): é um cartão de 288 px no canto onde a página também tem
+    // conteúdo. O contador continua à vista sobre o botão da Mida e é ele que
+    // abre (e fecha) a bolha; aberta a pedido, tapar é escolha de quem clicou.
     const [bubbleOpen, setBubbleOpen] = useState(false);
 
     // LF-100276 (adenda) — o resumo é da PESSOA, e por isso o `userId` está nas

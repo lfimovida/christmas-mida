@@ -336,8 +336,8 @@ class QuoteLifeInsuranceTest extends TestCase
         ])->save();
 
         $message = $this->quote($proposal->fresh())->assertStatus(422)->json('message');
-        $this->assertStringStartsWith(
-            'Falta a data de nascimento do 1.º titular (João Silva) e do 2.º titular (Maria Costa).',
+        $this->assertSame(
+            'Faltam as datas de nascimento do 1.º titular (João Silva) e do 2.º titular (Maria Costa). Preencha-as em «Editar» no cartão de cada titular e simule de novo, ou preencha o seguro de vida à mão.',
             $message
         );
     }

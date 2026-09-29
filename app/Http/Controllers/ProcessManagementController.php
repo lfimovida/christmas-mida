@@ -10774,10 +10774,13 @@ class ProcessManagementController extends Controller
                 $missing[] = $who($second, '2.º');
             }
 
+            $message = count($missing) === 1
+                ? 'Falta a data de nascimento '.$missing[0].'. Preencha-a em «Editar» no cartão do titular'
+                : 'Faltam as datas de nascimento '.implode(' e ', $missing).'. Preencha-as em «Editar» no cartão de cada titular';
+
             return response()->json([
                 'success' => false,
-                'message' => 'Falta a data de nascimento '.implode(' e ', $missing)
-                    .'. Preencha-a em «Editar» no cartão do titular e simule de novo, ou preencha o seguro de vida à mão.',
+                'message' => $message.' e simule de novo, ou preencha o seguro de vida à mão.',
             ], 422);
         }
 

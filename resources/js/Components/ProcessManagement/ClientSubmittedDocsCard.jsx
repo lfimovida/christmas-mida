@@ -342,8 +342,11 @@ function ProvenanceBadge({ name, role, viaWhatsApp = false }) {
 
 // LF-100418 — justificação sugerida no «Invalidar» quando a documentação passou
 // o prazo de 3 meses (LF-299). Vai no email de devolução ao cliente; a GC pode
-// editá-la antes de confirmar.
-export const REFRESH_INVALIDATE_NOTE = 'A documentação foi submetida há mais de 3 meses — é necessária uma versão atualizada deste documento.';
+// editá-la antes de confirmar. Neutra em número: o email junta numa linha os
+// documentos com a mesma justificação («Recibos, Extratos: …»). Também serve
+// para reconhecer a ronda em curso (refreshRound): mudar o texto faz as rondas
+// já abertas perderem o preenchimento (falha para o lado seguro: vazio).
+export const REFRESH_INVALIDATE_NOTE = 'A documentação foi submetida há mais de 3 meses — é necessário enviar uma versão atualizada.';
 
 export default function ClientSubmittedDocsCard({
     groups: groupsProp = null,
