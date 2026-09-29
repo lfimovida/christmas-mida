@@ -6,7 +6,7 @@
 import assert from 'node:assert';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { loadModule } from './renderPage.mjs';
+import { loadModule, loadPage, renderPage } from './renderPage.mjs';
 
 let passed = 0;
 function test(name, fn) {
@@ -28,6 +28,29 @@ test('caixa parada: a faixa aparece, como alerta, com o motivo', () => {
 test('caixa a funcionar: nada', () => {
     assert.strictEqual(render({ needs_reconnect: false }), '');
     assert.strictEqual(render(null), '');
+});
+
+// A página: a faixa está MESMO na caixa inteligente, por cima do painel, e o
+// campo da palavra-passe já vem aberto (revisão J — o componente sozinho não
+// provava que a página o desenha).
+const Inbox = await loadPage('ProcessEmail/Inbox.jsx');
+const pageHtml = (mailbox) => renderPage(Inbox, {
+    auth: { user: { name: 'Gestora Teste', roles: [] } },
+    mailbox: { connected: true, email: 'gc@lfimovida.pt', status: 'active', imap_host: 'mail.lfimovida.pt', ...mailbox },
+    days: [], onlyUnread: false, aiEnabled: false, aiNotice: '', inboxDays: 14,
+});
+
+test('na página: caixa parada mostra a faixa e abre o campo da palavra-passe', () => {
+    const html = pageHtml({ status: 'auth_failed', needs_reconnect: true, reconnect_reason: 'O servidor de email recusou a palavra-passe guardada (foi mudada ou expirou).' });
+    assert.match(html, /role="alert"[^>]*>.*Volte a ligar a sua caixa de email/s);
+    assert.match(html, /type="password"/);
+    assert.ok(html.indexOf('Volte a ligar') < html.indexOf('A tua caixa de email'), 'a faixa vem antes do painel');
+});
+
+test('na página: caixa a funcionar não tem faixa nem campo aberto', () => {
+    const html = pageHtml({ needs_reconnect: false });
+    assert.doesNotMatch(html, /Volte a ligar a sua caixa de email/);
+    assert.doesNotMatch(html, /type="password"/);
 });
 
 console.log(`\n${passed} testes passaram`);

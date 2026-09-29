@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\UserMailbox;
+use App\Services\ProcessEmail\MailboxException;
 use Illuminate\Console\Command;
 use Illuminate\Encryption\Encrypter;
 use Illuminate\Support\Facades\DB;
@@ -38,7 +39,12 @@ class ReencryptMailboxCredentials extends Command
         $cipher = (string) config('app.cipher');
         $current = new Encrypter(self::keyBytes((string) config('app.key')), $cipher);
 
-        $oldKeys = array_values(array_filter((array) $this->option('old-key')));
+        // Como a APP_PREVIOUS_KEYS: várias chaves separadas por vírgulas.
+        $oldKeys = [];
+        foreach ((array) $this->option('old-key') as $value) {
+            $oldKeys = array_merge($oldKeys, array_map('trim', explode(',', (string) $value)));
+        }
+        $oldKeys = array_values(array_filter($oldKeys));
         if ($oldKeys === []) {
             $oldKeys = array_values(array_filter((array) config('app.previous_keys')));
         }
@@ -59,8 +65,17 @@ class ReencryptMailboxCredentials extends Command
 
         DB::table('user_mailboxes')->orderBy('id')->select(['id', 'password', 'status', 'last_error_code'])
             ->each(function ($row) use ($current, $old, $dry, &$stats, &$unreadable) {
+                $stoppedByCredential = $row->status === UserMailbox::STATUS_AUTH_FAILED
+                    && $row->last_error_code === MailboxException::CREDENTIAL;
+
                 if (self::tryDecrypt($current, (string) $row->password) !== null) {
                     $stats['atual']++;
+                    // Já se lê com a chave atual mas a leitura tinha parado por
+                    // não a conseguir ler (a chave voltou atrás): volta a ler.
+                    if ($stoppedByCredential && ! $dry) {
+                        DB::table('user_mailboxes')->where('id', $row->id)->where('password', $row->password)
+                            ->update(self::REACTIVATE + ['next_poll_at' => now(), 'updated_at' => now()]);
+                    }
 
                     return;
                 }
@@ -86,17 +101,12 @@ class ReencryptMailboxCredentials extends Command
 
                 $update = ['password' => $current->encryptString($plain), 'updated_at' => now()];
                 // Parada por não conseguir ler a palavra-passe: volta a ler.
-                if ($row->status === UserMailbox::STATUS_AUTH_FAILED && $row->last_error_code === 'credential') {
-                    $update += [
-                        'status'               => UserMailbox::STATUS_ACTIVE,
-                        'consecutive_failures' => 0,
-                        'last_error_code'      => null,
-                        'last_error_at'        => null,
-                        'alerted_at'           => null,
-                        'next_poll_at'         => now(),
-                    ];
+                if ($stoppedByCredential) {
+                    $update += self::REACTIVATE + ['next_poll_at' => now()];
                 }
-                DB::table('user_mailboxes')->where('id', $row->id)->update($update);
+                // Só se a palavra-passe ainda for a que lemos: se ela voltou a
+                // ligar a caixa entretanto, a nova fica.
+                DB::table('user_mailboxes')->where('id', $row->id)->where('password', $row->password)->update($update);
             });
 
         $this->info(($dry ? '[simulação] ' : '') . "Já com a chave atual: {$stats['atual']}; reencriptadas: {$stats['reencriptadas']}; ilegíveis: {$stats['ilegiveis']}.");
@@ -109,6 +119,14 @@ class ReencryptMailboxCredentials extends Command
 
         return self::SUCCESS;
     }
+
+    private const REACTIVATE = [
+        'status'               => UserMailbox::STATUS_ACTIVE,
+        'consecutive_failures' => 0,
+        'last_error_code'      => null,
+        'last_error_at'        => null,
+        'alerted_at'           => null,
+    ];
 
     private static function keyBytes(string $key): string
     {

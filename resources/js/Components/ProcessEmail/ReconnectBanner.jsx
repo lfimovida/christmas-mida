@@ -9,7 +9,7 @@ export default function ReconnectBanner({ mailbox }) {
             <p className="text-base sm:text-lg font-extrabold text-red-800">Volte a ligar a sua caixa de email</p>
             {mailbox.reconnect_reason && <p className="mt-1 text-sm text-red-800">{mailbox.reconnect_reason}</p>}
             <p className="mt-1 text-sm text-red-800">
-                Enquanto não o fizer, os emails dos seus processos deixam de chegar à plataforma. Escreva a palavra-passe do email abaixo e carregue em «Guardar a palavra-passe nova».
+                Enquanto não o fizeres, os emails dos teus processos deixam de chegar à plataforma. Escreve a palavra-passe do email abaixo e carrega em «Guardar a palavra-passe nova».
             </p>
         </div>
     );

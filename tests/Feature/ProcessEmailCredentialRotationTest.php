@@ -51,7 +51,7 @@ class ProcessEmailCredentialRotationTest extends TestCase
         $a = $this->staff('CreditTeamManager', 'gc.a@lfimovida.pt');
         $b = $this->staff('CreditTeamManager', 'gc.b@lfimovida.pt');
         // A da gestora A foi cifrada com a chave ANTIGA, e a leitura já a parou.
-        $stale = $this->mailboxWithRaw($a, $old->encryptString('SenhaAntiga1'), ['status' => 'auth_failed', 'last_error_code' => 'credential', 'next_poll_at' => null]);
+        $stale = $this->mailboxWithRaw($a, $old->encryptString('SenhaAntiga1'), ['status' => 'auth_failed', 'last_error_code' => 'credential', 'next_poll_at' => null, 'alerted_at' => now()]);
         // A da B já está com a chave atual (âncora do idempotente).
         $fresh = UserMailbox::create(['user_id' => $b->id, 'email' => $b->email, 'password' => 'SenhaAtual2', 'status' => 'active']);
         $freshRaw = DB::table('user_mailboxes')->where('id', $fresh->id)->value('password');
@@ -72,6 +72,7 @@ class ProcessEmailCredentialRotationTest extends TestCase
         // Parada por não se ler a palavra-passe: volta a ler.
         $this->assertSame(UserMailbox::STATUS_ACTIVE, $stale->status);
         $this->assertNull($stale->last_error_code);
+        $this->assertNull($stale->alerted_at);
         $this->assertNotNull($stale->next_poll_at);
         $this->assertSame($freshRaw, DB::table('user_mailboxes')->where('id', $fresh->id)->value('password'));
 
@@ -99,6 +100,18 @@ class ProcessEmailCredentialRotationTest extends TestCase
             ->assertExitCode(1);
 
         $this->assertSame('Senha1', $readable->fresh()->password);
+    }
+
+    public function test_a_row_stopped_by_credential_but_readable_now_is_reactivated(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.a@lfimovida.pt');
+        // A chave voltou atrás: a palavra-passe lê-se com a atual, mas a leitura tinha parado.
+        $mailbox = UserMailbox::create(['user_id' => $gc->id, 'email' => $gc->email, 'password' => 'Senha', 'status' => 'auth_failed', 'last_error_code' => 'credential']);
+
+        $this->artisan('email:reencrypt-credentials', ['--old-key' => []])->assertExitCode(0);
+
+        $this->assertSame(UserMailbox::STATUS_ACTIVE, $mailbox->fresh()->status);
+        $this->assertSame('Senha', $mailbox->fresh()->password);
     }
 
     public function test_an_unreadable_password_stops_reading_and_is_obvious_to_her_even_with_the_email_switched_off(): void
@@ -138,6 +151,25 @@ class ProcessEmailCredentialRotationTest extends TestCase
 
         $this->app->make(MailboxPoller::class)->pollMailbox($mailbox->id);
 
-        Notification::assertSentTo($gc, MailboxConnectionFailedNotification::class, fn ($n) => $n->via($gc) === ['mail', 'database']);
+        // O sininho primeiro: um email que falhe não o impede (fila sync).
+        Notification::assertSentTo($gc, MailboxConnectionFailedNotification::class, fn ($n) => $n->via($gc) === ['database', 'mail']);
+    }
+
+    public function test_the_bell_survives_a_broken_smtp(): void
+    {
+        config([
+            'queue.default'            => 'sync',
+            'mail.default'             => 'smtp',
+            'mail.mailers.smtp.host'   => '127.0.0.1',
+            'mail.mailers.smtp.port'   => 1,
+            'mail.mailers.smtp.timeout' => 2,
+        ]);
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $mailbox = $this->mailboxWithRaw($gc, 'isto-nao-e-um-payload');
+
+        $this->app->make(MailboxPoller::class)->pollMailbox($mailbox->id);
+
+        $this->assertSame(UserMailbox::STATUS_AUTH_FAILED, $mailbox->fresh()->status);
+        $this->assertSame(1, DB::table('notifications')->where('notifiable_id', $gc->id)->count());
     }
 }

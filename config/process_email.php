@@ -27,7 +27,8 @@ return [
     // (PROCESS_EMAIL_ENABLED=true). Variável ausente ou vazia (a Coolify passa
     // "" quando não está definida) = desligado. Desligado, ninguém liga caixas,
     // o poller não corre e o envelope e o separador não aparecem.
-    'enabled' => (bool) EnvDefault::get('PROCESS_EMAIL_ENABLED', false),
+    // filter_var e não (bool): «off»/«no» são desligado, não uma string não vazia.
+    'enabled' => filter_var(EnvDefault::get('PROCESS_EMAIL_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
 
     'imap' => [
         'host' => EnvDefault::get('PROCESS_EMAIL_IMAP_HOST', 'mail.lfimovida.pt'),

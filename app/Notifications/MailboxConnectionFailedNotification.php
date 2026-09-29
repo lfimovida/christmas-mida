@@ -19,11 +19,21 @@ class MailboxConnectionFailedNotification extends BaseNotification
      */
     public bool $withMail = true;
 
+    /**
+     * O sininho PRIMEIRO: com a fila `sync`, cada canal corre pela ordem do
+     * via(), e um email que falhe (SMTP em baixo) lança antes de o canal
+     * seguinte correr — era exatamente quando o email falha que a gestora
+     * ficava sem aviso nenhum (revisão J).
+     */
     public function via($notifiable): array
     {
         $channels = parent::via($notifiable);
+        if (! $this->withMail) {
+            $channels = array_diff($channels, ['mail']);
+        }
+        usort($channels, fn ($a, $b) => ($a === 'database' ? 0 : 1) <=> ($b === 'database' ? 0 : 1));
 
-        return $this->withMail ? $channels : array_values(array_diff($channels, ['mail']));
+        return array_values($channels);
     }
 
     protected function getSubject(): string
