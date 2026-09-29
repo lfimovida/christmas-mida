@@ -178,6 +178,34 @@ class CommissionReceiptUploadedNotificationTest extends TestCase
     }
 
     /**
+     * O aviso é para quando o CONSULTOR insere o próprio recibo. Quando a Direção
+     * Financeira (ou o CEO) carrega o recibo por ele, quem o carregou já sabe: um
+     * email aqui seria a Liliana a avisar-se a si própria.
+     */
+    public function test_the_financial_director_uploading_on_someones_behalf_sends_no_email(): void
+    {
+        Storage::fake('private');
+        Notification::fake();
+
+        $liliana = $this->makeUser('FinancialDirector');
+        $otherFd = $this->makeUser('FinancialDirector');
+        $consultant = $this->makeUser('Consultant');
+        $commission = $this->makePendingReceiptCommission($consultant);
+
+        $this->actingAs($liliana)
+            ->post("/api/commissions/{$commission->id}/receipt", [
+                'file' => UploadedFile::fake()->create('recibo.pdf', 10, 'application/pdf'),
+            ])
+            ->assertOk();
+
+        // Âncora positiva: o upload aconteceu mesmo (o recibo ficou gravado).
+        $this->assertSame('recibo.pdf', $commission->fresh()->receipt?->file_name);
+
+        Notification::assertNotSentTo($liliana, CommissionReceiptUploadedNotification::class);
+        Notification::assertNotSentTo($otherFd, CommissionReceiptUploadedNotification::class);
+    }
+
+    /**
      * upload() is also the replace path, so a consultant fixing a wrong PDF sends a
      * second email. The Direção Financeira should still be told — but the subject has
      * to say it is a replacement, or the two reads as a duplicate of the first.

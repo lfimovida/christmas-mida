@@ -147,6 +147,49 @@ class DemotionUnlinksSupervisorTest extends TestCase
     }
 
     /**
+     * O formulário completo «Atualizar Utilizador» (update()) é o outro caminho que
+     * declara a intenção de mudar o cargo. Até aqui só o archive() era exercido por
+     * HTTP: repor ali um syncRoles() solto deixava a suite verde e a equipa ficava
+     * ligada a um Consultor (e sem histórico de cargo nem email).
+     */
+    public function test_demoting_a_team_director_on_the_full_form_detaches_their_team_over_http(): void
+    {
+        $ceo = $this->makeUser('CEO');
+        $miguel = $this->makeUser('TeamDirector');
+        $arlindo = $this->makeUser('Consultant', ['supervisor_id' => $miguel->id]);
+
+        $supervision = Supervision::create([
+            'user_id' => $arlindo->id,
+            'supervisor_id' => $miguel->id,
+            'start_date' => now()->subMonths(2),
+            'end_date' => null,
+        ]);
+
+        $this->actingAs($ceo)
+            ->put("/equipa/{$miguel->id}", [
+                'email' => $miguel->email,
+                'role' => (string) Role::where('name', 'Consultant')->value('id'),
+                'birth_date' => '1990-01-01',
+                'register_date' => '2020-01-01',
+                'iban' => 'PT50000000000000000000000',
+                'taxpayer_number' => '123456789',
+                'phone_number' => '912345678',
+            ])
+            ->assertSessionHasNoErrors();
+
+        // Âncora positiva: o cargo mudou mesmo por este caminho, com histórico.
+        $this->assertTrue($miguel->fresh()->hasRole('Consultant'));
+        $this->assertTrue(
+            RoleHistory::where('user_id', $miguel->id)
+                ->where('role_name', 'Consultant')
+                ->whereNull('end_date')
+                ->exists()
+        );
+        $this->assertNull($arlindo->fresh()->supervisor_id);
+        $this->assertNotNull($supervision->fresh()->end_date);
+    }
+
+    /**
      * The role-history screens are archival bookkeeping, not a decision to dissolve a
      * team. Recording "was a Consultant since <date>" with no end date makes that entry
      * current and syncs the live role down — but it must NOT detach the team, because

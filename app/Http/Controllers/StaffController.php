@@ -271,8 +271,7 @@ class StaffController extends Controller
             // Log the actual subordinate IDs (not just the count) so the unlink is
             // reversible — there is otherwise no record of who was detached from whom.
             Log::info(sprintf(
-                'LF-336: demoted %s (ID %d) unlinked from team — %d subordinate(s) cleared [%s], %d open supervision record(s) closed.',
-                $user->name,
+                'LF-336: demoted user ID %d unlinked from team — %d subordinate(s) cleared [%s], %d open supervision record(s) closed.',
                 $user->id,
                 $subordinateIds->count(),
                 $subordinateIds->implode(', '),
