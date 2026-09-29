@@ -36,6 +36,8 @@ const ACCESS_KEY = {
     documents: "documents",
     ranking: "ranking",
     leads: "dashboardLeads",
+    // LF-100197 — só CEO, SuperAdmin e Direção Financeira abrem a página.
+    "internal-payments": "paymentsInternal",
 };
 
 /** Total card slots per section: fixed ones + earned-by-use ones. */
