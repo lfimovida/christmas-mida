@@ -306,6 +306,42 @@ class QuoteLifeInsuranceTest extends TestCase
             ->assertJson(['success' => false]);
     }
 
+    /**
+     * LF-100418 — o 422 diz QUE titular não tem a data e onde se preenche. Os
+     * nomes acabam em letras diferentes («Silva» / «Costa») para que um nome
+     * cortado ou trocado de titular se veja.
+     */
+    public function test_a_missing_birth_date_names_the_holder_who_needs_it(): void
+    {
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
+            $mock->shouldReceive('quoteMonthly')->never();
+        });
+
+        $proposal = $this->makeProposal(withBirthDate: false);
+
+        $message = $this->quote($proposal)->assertStatus(422)->json('message');
+        $this->assertSame(
+            'Falta a data de nascimento do 1.º titular (João Silva). Preencha-a em «Editar» no cartão do titular e simule de novo, ou preencha o seguro de vida à mão.',
+            $message
+        );
+
+        // Com um 2.º titular também sem data, a mensagem nomeia os dois.
+        (new AccountHolder())->forceFill([
+            'funding_proposal_id' => FundingProposal::where('proposal_id', $proposal->id)->value('id'),
+            'name'                => 'Maria Costa',
+            'email'               => 'maria@teste.pt',
+            'phone_number'        => '912345679',
+            'first_holder'        => false,
+            'birth_date'          => null,
+        ])->save();
+
+        $message = $this->quote($proposal->fresh())->assertStatus(422)->json('message');
+        $this->assertStringStartsWith(
+            'Falta a data de nascimento do 1.º titular (João Silva) e do 2.º titular (Maria Costa).',
+            $message
+        );
+    }
+
     public function test_a_consultant_cannot_quote(): void
     {
         $proposal = $this->makeProposal();
