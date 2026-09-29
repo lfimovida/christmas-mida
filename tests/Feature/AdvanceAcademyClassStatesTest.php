@@ -125,5 +125,9 @@ class AdvanceAcademyClassStatesTest extends TestCase
         $event = $events->first();
         $this->assertSame('10 * * * *', $event->expression);
         $this->assertSame('Europe/Lisbon', $event->timezone);
+        $this->assertTrue($event->onOneServer);
+        // Uma corrida morta a meio não pode bloquear as seguintes durante 24 h.
+        $this->assertTrue($event->withoutOverlapping);
+        $this->assertSame(10, $event->expiresAt);
     }
 }

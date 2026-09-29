@@ -97,7 +97,9 @@ Schedule::command('academy:advance-class-states')
     ->hourlyAt(10)
     ->timezone('Europe/Lisbon')
     ->onOneServer()
-    ->withoutOverlapping();
+    // 10 min, como o academy:auto-send-tests: uma corrida morta a meio (deploy)
+    // não pode deixar o bloqueio de 24 h por omissão calar a corrida de hora a hora.
+    ->withoutOverlapping(10);
 
 // O índice único em proposals.number é o que faz o token [LF-n] de um email a um
 // banco resolver para UM processo. A migração não o cria quando já há duplicados

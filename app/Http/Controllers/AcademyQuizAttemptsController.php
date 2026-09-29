@@ -72,6 +72,33 @@ class AcademyQuizAttemptsController extends Controller
                 ->with('error', 'Tens de concluir todos os vídeos do módulo antes de iniciar este teste.');
         }
 
+        // LF-100237 — um teste já entregue não se repete por conta própria. Com a
+        // correção automática, uma tentativa só de escolha múltipla fica «Avaliada»
+        // na hora e sem formador pelo meio: sem esta guarda, bastava voltar a
+        // POSTar /iniciar para tentar até passar (o progresso guarda a melhor
+        // nota) e cada tentativa falhada avisava a Direção Financeira. A nova
+        // tentativa continua possível como a página de atribuição a descreve
+        // («Permitir nova tentativa a um formando»): voltar a atribuir o teste
+        // (ao formando ou à turma) depois da última entrega.
+        $lastFinished = AcademyQuizAttempt::where('quiz_id', $quiz->id)
+            ->where('trainee_id', $trainee->id)
+            ->whereIn('status', ['completed', 'graded'])
+            ->max('completed_at');
+        if ($lastFinished !== null) {
+            $reassignedAfter = \App\Models\AcademyQuizAssignment::where('quiz_id', $quiz->id)
+                ->where(function ($query) use ($trainee, $enrolledClassIds) {
+                    $query->where('trainee_id', $trainee->id)
+                        ->orWhereIn('class_id', $enrolledClassIds);
+                })
+                ->where('updated_at', '>', $lastFinished)
+                ->exists();
+
+            if (!$reassignedAfter) {
+                return redirect()->route('academy.trainee.quizzes')
+                    ->with('error', 'Já entregaste este teste de avaliação. Para uma nova tentativa, fala com o teu formador.');
+            }
+        }
+
         // Get any active enrollment (optional — trainee may have direct assignment without class)
         $enrollment = AcademyClassEnrollment::where('trainee_id', $trainee->id)
             ->where('status', 'enrolled')
@@ -163,8 +190,8 @@ class AcademyQuizAttemptsController extends Controller
         // distinção a tentativa ficava presa em "Submetido" à espera de uma
         // avaliação que nunca podia acontecer (o formulário de avaliação só
         // aparece quando há perguntas manuais), e o formando nunca via a nota —
-        // que, no entanto, já estava calculada. A mesma regra do frontend
-        // (questionsNeedingManualGrading: pergunta de texto OU opção "Outra").
+        // que, no entanto, já estava calculada. Correção manual = pergunta de
+        // texto OU opção "Outra" escolhida (a regra do formulário de avaliação).
         // As perguntas de texto contam-se no TESTE, não nas respostas enviadas:
         // um pedido que omita uma resposta aberta não pode transformar o teste
         // em correção automática e saltar o formador.

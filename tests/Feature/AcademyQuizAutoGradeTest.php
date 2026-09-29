@@ -7,6 +7,7 @@ use App\Models\AcademyClass;
 use App\Models\AcademyClassEnrollment;
 use App\Models\AcademyModule;
 use App\Models\AcademyQuiz;
+use App\Models\AcademyQuizAssignment;
 use App\Models\AcademyQuizAttempt;
 use App\Models\AcademyQuizQuestion;
 use App\Models\AcademyQuizQuestionOption;
@@ -187,5 +188,59 @@ class AcademyQuizAutoGradeTest extends TestCase
 
         $this->assertSame('graded', $failed->fresh()->status);
         Notification::assertSentToTimes($fd, TraineeReprovedNotification::class, 1);
+    }
+
+    public function test_a_mixed_quiz_with_a_low_provisional_score_does_not_warn_before_the_trainer_grades(): void
+    {
+        Notification::fake();
+        $fd = User::factory()->create();
+        $fd->assignRole('FinancialDirector');
+
+        // Âncora: um teste só de escolha múltipla com 3/10 avisa.
+        $mcqOnly = $this->quiz();
+        [$a1, , $aWrong] = $this->mcq($mcqOnly, 7, 0);
+        [$a2, $aRight] = $this->mcq($mcqOnly, 3, 1);
+        $this->submit($this->attempt($mcqOnly), [
+            ['question_id' => $a1->id, 'selected_option_id' => $aWrong->id],
+            ['question_id' => $a2->id, 'selected_option_id' => $aRight->id],
+        ]);
+        Notification::assertSentToTimes($fd, TraineeReprovedNotification::class, 1);
+
+        // O mesmo 3/10 provisório com uma pergunta aberta por corrigir: nada.
+        $mixed = $this->quiz();
+        [$m1, $mRight] = $this->mcq($mixed, 3, 0);
+        $open = AcademyQuizQuestion::create(['quiz_id' => $mixed->id, 'pergunta' => 'Explica.', 'tipo' => 'text', 'ordem' => 1, 'pontuacao' => 7]);
+        $this->submit($this->attempt($mixed), [
+            ['question_id' => $m1->id, 'selected_option_id' => $mRight->id],
+            ['question_id' => $open->id, 'text_answer' => 'Resposta longa.'],
+        ]);
+        Notification::assertSentToTimes($fd, TraineeReprovedNotification::class, 1);
+    }
+
+    public function test_a_delivered_quiz_cannot_be_restarted_until_it_is_reassigned(): void
+    {
+        $quiz = $this->quiz();
+        [$q1, , $wrong1] = $this->mcq($quiz, 10, 0);
+        $assignment = AcademyQuizAssignment::create([
+            'quiz_id' => $quiz->id, 'trainee_id' => $this->trainee->id, 'available_from' => now()->subDay(),
+        ]);
+        $start = fn () => $this->actingAs($this->trainee->user)->post(route('academy.trainee.quizzes.start', $quiz->id));
+
+        // Primeira tentativa: começa, entrega, fica avaliada com 0.
+        $start()->assertRedirect();
+        $first = AcademyQuizAttempt::where('quiz_id', $quiz->id)->sole();
+        $this->submit($first, [['question_id' => $q1->id, 'selected_option_id' => $wrong1->id]]);
+        $this->assertSame('graded', $first->fresh()->status);
+
+        // Voltar a /iniciar sem nova atribuição: recusado, nenhuma tentativa nova.
+        $this->travel(5)->minutes();
+        $start()->assertRedirect(route('academy.trainee.quizzes'))->assertSessionHas('error');
+        $this->assertSame(1, AcademyQuizAttempt::where('quiz_id', $quiz->id)->count());
+
+        // O formador volta a atribuir (a página de atribuição: «Permitir nova tentativa»).
+        $this->travel(5)->minutes();
+        $assignment->update(['available_from' => now()]);
+        $start()->assertRedirect();
+        $this->assertSame(2, AcademyQuizAttempt::where('quiz_id', $quiz->id)->count());
     }
 }

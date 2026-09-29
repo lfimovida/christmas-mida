@@ -184,11 +184,15 @@ class AcademyTraineeEnrolledEmailTest extends TestCase
         Notification::fake();
         $future = $this->makeClass('scheduled', '2099-03-02');
         $running = $this->makeClass('in_progress', now()->subDays(3)->toDateString());
+        // Fronteira: começa HOJE (dia de Lisboa) → já «começou».
+        $today = $this->makeClass('scheduled', now('Europe/Lisbon')->toDateString());
         $ana = $this->makeTrainee('ana.formanda@invalid.example');
         $bruno = $this->makeTrainee('bruno.formando@invalid.example');
+        $carla = $this->makeTrainee('carla.formanda@invalid.example');
 
         $this->actingAs($this->director)->post(route('academy.classes.enroll', $future->id), ['trainee_ids' => [$ana->id]]);
         $this->actingAs($this->director)->post(route('academy.classes.enroll', $running->id), ['trainee_ids' => [$bruno->id]]);
+        $this->actingAs($this->director)->post(route('academy.classes.enroll', $today->id), ['trainee_ids' => [$carla->id]]);
 
         $bodies = [];
         Notification::assertSentOnDemand(
@@ -203,5 +207,6 @@ class AcademyTraineeEnrolledEmailTest extends TestCase
         $this->assertStringContainsString('vai começar em <strong>02/03/2099</strong>', $bodies['ana.formanda@invalid.example']);
         $this->assertStringContainsString('começou em <strong>'.now()->subDays(3)->format('d/m/Y').'</strong>', $bodies['bruno.formando@invalid.example']);
         $this->assertStringNotContainsString('vai começar', $bodies['bruno.formando@invalid.example']);
+        $this->assertStringContainsString('começou em <strong>'.now('Europe/Lisbon')->format('d/m/Y').'</strong>', $bodies['carla.formanda@invalid.example']);
     }
 }
