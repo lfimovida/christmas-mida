@@ -127,6 +127,13 @@ class CommissionToDBConverter
                 // below doesn't add it back on top of a net that no longer
                 // contains it.
                 $commissionSummary->cancellation_debt_deducted = 0;
+                // A dívida de cancelados também foi decidida pelo gerador ANTES da
+                // exclusão (net negativo → dívida). Uma devolução que a DF excluiu
+                // não pode continuar a criar dívida: refaz-se com a mesma regra do
+                // gerador sobre o bruto já ajustado (bruto < 0 → dívida = −bruto).
+                // Caso real (dev, março): a devolução excluída da 07/189367 deixava
+                // 45,17 € de dívida ao DE, descontados no recibo de abril.
+                $commissionSummary->cancellation_debt_created = round(max(0, -$newGross), 2);
                 Log::info("Applied exclusion adjustments for user {$userId}: -{$excludedActive}€ active, +{$excludedCancelled}€ cancelled → gross {$newGross}, retention {$newRetention}, net {$commissionSummary->net_amount}");
             }
 

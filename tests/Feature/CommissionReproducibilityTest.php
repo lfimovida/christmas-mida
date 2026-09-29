@@ -330,4 +330,42 @@ class CommissionReproducibilityTest extends TestCase
                 "regeneração {$round}: as duas exclusões têm de sobreviver");
         }
     }
+
+    public function test_an_excluded_refund_does_not_leave_a_cancellation_debt_behind(): void
+    {
+        CommissionStatus::forceCreate(['slug' => 'pending-receipt', 'name' => 'Pendente']);
+
+        $director = User::factory()->create();
+        $director->assignRole('TeamDirector');
+        $policy = $this->makePolicy($director->id, '2025-06-01', '07/555002');
+
+        // What the generator hands over: base €87,11, refund €132,28 → gross
+        // −€45,17, net 0 and €45,17 of debt (the dev March case, user 14).
+        $fresh = function () use ($policy): CommissionSummary {
+            $s = new CommissionSummary(3, 2026);
+            $s->total_api = 1000;
+            $s->gross_commission = -45.17;
+            $s->commission_refund_total = 132.28;
+            $s->net_amount = 0.0;
+            $s->cancellation_debt_created = 45.17;
+            $s->getPersonal()->addCancelledPolicy(['policy' => $policy, 'total_api' => 500, 'total_commission' => 132.28, 'months_paid' => 1]);
+            return $s;
+        };
+
+        // Anchor: without an exclusion the debt is real and lands on the ledger.
+        CommissionToDBConverter::saveToDatabase($fresh(), $director->id);
+        $gen1 = Commission::where('user_id', $director->id)->where('month', 3)->where('year', 2026)->firstOrFail();
+        $this->assertEqualsWithDelta(45.17, (float) $gen1->cancellation_debt_created, 0.001);
+        $this->assertSame(1, \App\Models\CancellationDebtBalance::where('user_id', $director->id)->where('entry_type', 'debt_created')->count());
+
+        CommissionPolicy::where('commission_id', $gen1->id)->where('status', 'C')->firstOrFail()
+            ->update(['excluded_at' => now(), 'excluded_by' => $director->id, 'exclusion_reason' => 'teste']);
+
+        CommissionToDBConverter::saveToDatabase($fresh(), $director->id);
+        $gen2 = Commission::where('user_id', $director->id)->where('month', 3)->where('year', 2026)->firstOrFail();
+        $this->assertEqualsWithDelta(87.11, (float) $gen2->gross_commission, 0.001);
+        $this->assertEqualsWithDelta(0.00, (float) $gen2->cancellation_debt_created, 0.001,
+            'a refund the FD excluded must not create debt');
+        $this->assertSame(0, \App\Models\CancellationDebtBalance::where('user_id', $director->id)->where('entry_type', 'debt_created')->count());
+    }
 }
