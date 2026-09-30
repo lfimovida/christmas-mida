@@ -22,6 +22,15 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        // O canal `mail` das notificações com o reenvio dos financiamentos
+        // quando o relay recusa a GC como remetente (GcSenderFallback). O
+        // ChannelManager resolve o MailChannel pelo container, por isso o
+        // nome do canal continua `mail` para tudo o que o lê.
+        $this->app->bind(
+            \Illuminate\Notifications\Channels\MailChannel::class,
+            \App\Notifications\Channels\GcFallbackMailChannel::class,
+        );
+
         // Mida AI agent: resolve the chat provider from config. Only Azure
         // OpenAI is wired today; the contract keeps room for more providers.
         $this->app->bind(
