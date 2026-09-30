@@ -142,3 +142,11 @@ export function useLivePageUserId() {
         () => null,
     );
 }
+
+export function useLivePageVisualAssets() {
+    return useSyncExternalStore(
+        subscribeLivePageProps,
+        () => getLivePageProps().midaVisualAssets ?? null,
+        () => null,
+    );
+}

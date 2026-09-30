@@ -128,9 +128,12 @@ class PaymentsPagesAccessTest extends TestCase
             foreach (array_keys(self::PAGES) as $route) {
                 $response = $this->actingAs($viewer)->get(route($route));
                 $this->assertNotSame(200, $response->getStatusCode(), "{$role} abriu {$route}.");
-                // Inactive é terminado antes (EnsureUserIsActive); os outros
-                // levam a recusa do `role:`.
-                if ($role !== 'Inactive') {
+                // Inactive é terminado antes (EnsureUserIsActive); o 3D Designer
+                // é recusado com 403 antes da rota (RestrictVisualDesigner); os
+                // outros levam a recusa do `role:`.
+                if ($role === \App\Support\VisualDesignerAccess::ROLE) {
+                    $response->assertForbidden();
+                } elseif ($role !== 'Inactive') {
                     $response->assertRedirect(route('homepage'));
                 }
             }

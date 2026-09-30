@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { loadPage, renderPage, plain } from './renderPage.mjs';
+
+const source = (path) => readFileSync(new URL(`../../resources/js/${path}`, import.meta.url), 'utf8');
+
+test('active and preview releases render office and MIDA in one fullscreen Canvas', () => {
+    const widget = source('Components/Mida/MidaWidget.jsx');
+    const inline = source('Components/Mida/MidaInlinePanel.jsx');
+    const avatar = source('Components/Mida/Avatar/MidaAvatar.jsx');
+    const scene = source('Components/Mida/Avatar/MidaAvatarScene.jsx');
+    const model = source('Components/Mida/Avatar/MidaModel.jsx');
+    const environment = source('Components/Mida/Avatar/MidaEnvironment.jsx');
+    const preview = source('Pages/Admin/MidaVisualAssetPreview.jsx');
+
+    assert.equal((widget.match(/assetUrls=\{currentVisualAssets\}/g) || []).length, 2, 'widget and fullscreen use the same active release');
+    assert.match(inline, /assetUrls=\{midaVisualAssets\}/, 'Academia receives the active release');
+    assert.match(avatar, /<MidaAvatarScene[^>]+assetUrls=\{assetUrls\}/);
+    assert.match(scene, /<MidaModel[^>]+assetUrls=\{assetUrls\}/);
+    assert.match(model, /variant === "full" \? assetUrls\?\.full \|\| MODEL_URL_FULL : assetUrls\?\.bust \|\| MODEL_URL/);
+    assert.match(model, /useGLTF\(url\)/);
+    assert.equal((preview.match(/assetUrls=\{assetUrls\}/g) || []).length, 2, 'preview passes its explicit release to bust and full');
+    assert.match(widget, /sceneConfig=\{currentVisualAssets\?\.scene\}/, 'fullscreen receives the active scene config');
+    assert.match(preview, /sceneConfig=\{assetUrls\.scene\}/, 'preview uses the draft scene config');
+    assert.doesNotMatch(widget + preview, /backgroundImage.*office|assetUrls\.background|currentVisualAssets\.background/, 'office is not a CSS image');
+    const canvas = scene.slice(scene.indexOf('<Canvas'), scene.lastIndexOf('</Canvas>'));
+    assert.equal((canvas.match(/<Canvas\b/g) || []).length, 1);
+    assert.match(canvas, /<MidaEnvironment url=\{office\} config=\{sceneConfig\}/);
+    assert.match(canvas, /<MidaModel[^>]+sceneConfig=\{variant === "full" \? sceneConfig : null\}/);
+    assert.match(scene, /variant === "full" \? assetUrls\?\.environment : null/);
+    assert.match(environment, /useGLTF\(url\)/);
+    assert.match(environment, /environment_x|environment_rotation_y|environment_scale/);
+    assert.match(model, /avatar_x|avatar_rotation_y|model_scale/);
+    assert.match(scene, /config\?\.camera_distance/, 'renderer applies camera settings');
+    assert.match(scene, /sceneConfig\?\.light_intensity/, 'renderer applies lighting settings');
+    assert.match(scene, /<EnvironmentBoundary key=\{office\}/, 'office failure is isolated from avatar');
+    assert.match(scene, /onError=\{\(\) => setFailedOffice\(office\)\}/, 'failed office restores the previous visual setup');
+    assert.match(scene, /variant === "full" && !office && \(/, 'the avatar keeps its contact shadow after office failure');
+    assert.doesNotMatch(preview, /MidaWidget|useMidaVoice|useMidaAzureVoice/, 'preview stays visual-only');
+});
+
+test('release management and preview show the selected environment', async () => {
+    const auth = { user: { name: 'Visual Artist' } };
+    const Manage = await loadPage('Admin/MidaVisualAssets.jsx');
+    const release = {
+        id: 7, note: 'Escritório', created_at: '2026-09-25T10:00:00Z', creator_name: 'Visual Artist',
+        bust: { original_name: 'mida.glb' }, full: { original_name: 'mida-full.glb' },
+        environment: { original_name: 'office.glb' },
+        scene: { camera_distance: 4.5, camera_x: 0, camera_target_y: 0.95, light_intensity: 1.2, model_scale: 0.9,
+            avatar_x: 0.7, avatar_y: 0, avatar_z: -0.5, avatar_rotation_y: 0,
+            environment_x: 0, environment_y: 0, environment_z: 0, environment_rotation_y: 0, environment_scale: 1 },
+    };
+    const management = plain(renderPage(Manage, { auth, releases: [release], activeReleaseId: null }));
+    assert.match(management, /office\.glb/);
+    assert.match(management, /distância 4\.5 m \/ altura 0\.95 m/);
+    assert.match(management, /Ambiente 3D · escritório/);
+
+    const Preview = await loadPage('Admin/MidaVisualAssetPreview.jsx');
+    const html = renderPage(Preview, { auth, release, assetUrls: {
+        bust: '/bust.glb', full: '/full.glb', environment: '/office.glb', scene: release.scene,
+    } });
+    assert.match(plain(html), /escritório 3D da release/);
+    assert.match(plain(html), /Luz 1\.2× · Escala MIDA 0\.9×/);
+});
