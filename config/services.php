@@ -2,6 +2,22 @@
 
 use App\Support\EnvDefault;
 
+/*
+ * LF-100406 — a específica (_VH/_VP) se tiver conteúdo, senão a geral. Vazia OU
+ * só com espaços conta como não definida: um espaço colado na Coolify não pode
+ * esconder as credenciais gerais. O valor que passa sai tal e qual (sem trim).
+ */
+$realVida = static function (string $specific, string $general): ?string {
+    foreach ([$specific, $general] as $var) {
+        $value = EnvDefault::get($var);
+        if (filled($value)) {
+            return (string) $value;
+        }
+    }
+
+    return null;
+};
+
 return [
 
     /*
@@ -45,15 +61,18 @@ return [
      * _VH/_VP como string VAZIA quando não estão definidos na Coolify — com
      * env() o recuo nunca acontecia e as cotações saíam com credenciais vazias.
      * Sem nenhuma das duas, fica null e o RealVidaCredentials recusa ir lá fora.
+     * ATENÇÃO: o docker-compose.yml só passa os quatro _VH/_VP; RV_USERNAME e
+     * RV_PASSWORD só chegam ao contentor se a Coolify os injectar por outra via
+     * (confirmar com printenv antes de contar com o recuo).
      */
     'real_vida' => [
         'vh' => [
-            'username' => EnvDefault::get('RV_USERNAME_VH', fn () => EnvDefault::get('RV_USERNAME')),
-            'password' => EnvDefault::get('RV_PASSWORD_VH', fn () => EnvDefault::get('RV_PASSWORD')),
+            'username' => $realVida('RV_USERNAME_VH', 'RV_USERNAME'),
+            'password' => $realVida('RV_PASSWORD_VH', 'RV_PASSWORD'),
         ],
         'vp' => [
-            'username' => EnvDefault::get('RV_USERNAME_VP', fn () => EnvDefault::get('RV_USERNAME')),
-            'password' => EnvDefault::get('RV_PASSWORD_VP', fn () => EnvDefault::get('RV_PASSWORD')),
+            'username' => $realVida('RV_USERNAME_VP', 'RV_USERNAME'),
+            'password' => $realVida('RV_PASSWORD_VP', 'RV_PASSWORD'),
         ],
     ],
 
