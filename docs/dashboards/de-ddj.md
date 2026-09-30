@@ -227,7 +227,9 @@ desenho:
    Consultor na tabela «Desbloqueio de Carteira» são limiares de **equipa**
    (`team_wallet_unlocked`), que ainda não têm barra nenhuma.
 2. **A meta de financiamentos** vem de `getFundingAnnualTarget($user_role)`, ou
-   seja é a meta do papel do observador — a do DE não é a do consultor.
+   seja é a meta do papel do observador — a do DE não é a do consultor. A soma
+   é a mesma do consultor: escrituras próprias dos últimos 12 meses móveis
+   (decisão do André de 21/09/2026, LF-1390).
 3. **O Top 3** compara o observador com os seus pares do mesmo papel
    («Diretores de Equipa», «Diretores de Distrito Júnior») e não com os
    consultores, e o tooltip diz que o pódio é sobre produção **individual** —
