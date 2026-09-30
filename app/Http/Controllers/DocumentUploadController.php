@@ -44,6 +44,11 @@ class DocumentUploadController extends Controller
      * processo — o withdraw() bloqueia a mesma linha à entrada. Sem isto, um
      * carregamento que leu o processo antes do commit da retirada guardava o
      * documento depois da varredura, sem expurgo nenhum à frente.
+     *
+     * A escrita recebe a cópia BLOQUEADA ($locked) e é sobre ela que decide:
+     * o $proposal do controlador foi lido no início do pedido e pode já estar
+     * desatualizado — ex.: a gestão aprovou a documentação entretanto
+     * (LF-100442, «Avançar sem submissão do cliente»).
      */
     private static function underRgpdLock(Proposal $proposal, callable $write): mixed
     {
@@ -53,7 +58,7 @@ class DocumentUploadController extends Controller
                 abort(404);
             }
 
-            return $write();
+            return $write($locked);
         });
     }
 
@@ -375,7 +380,13 @@ class DocumentUploadController extends Controller
 
         $requiredDoc = FundingRequiredDocument::findOrFail($validated['required_document_id']);
 
-        return self::underRgpdLock($proposal, function () use ($request, $proposal, $requiredDoc, $validated) {
+        return self::underRgpdLock($proposal, function (Proposal $locked) use ($request, $proposal, $requiredDoc, $validated) {
+            // Relido debaixo do bloqueio: a aprovação pode ter entrado depois
+            // da verificação acima.
+            if ($locked->docs_approved_at !== null) {
+                return back()->withErrors(['file' => 'A documentação já foi aprovada. Não é possível alterar.']);
+            }
+
             try {
                 FundingDocumentRequestService::storeUploadedDocument(
                     $request->file('file'),
@@ -502,8 +513,17 @@ class DocumentUploadController extends Controller
             return back()->withErrors(['submit' => 'Não há documentos novos para submeter. Carrega pelo menos 1 documento.']);
         }
 
-        return self::underRgpdLock($proposal, function () use ($proposal) {
-            FundingDocumentRequestService::submitForReview($proposal);
+        return self::underRgpdLock($proposal, function (Proposal $locked) {
+            // LF-100442: a gestão pode ter avançado a documentação (aprovando-a)
+            // entre a leitura do início do pedido e este bloqueio. Com a cópia
+            // antiga, o submitForReview() via docs_approved_at vazio e voltava a
+            // pôr o processo em «Documentos em validação», com a aprovação já
+            // gravada, uma linha «Cliente submeteu» e a GC notificada.
+            if ($locked->docs_approved_at) {
+                return back()->withErrors(['submit' => 'A documentação já foi aprovada.']);
+            }
+
+            FundingDocumentRequestService::submitForReview($locked);
 
             return back();
         });
