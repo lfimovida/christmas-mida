@@ -140,7 +140,11 @@ class AcademyCandidatesController extends Controller
     {
         $user = Auth::user();
 
-        $candidate = AcademyCandidate::with(['trainee.user', 'emailHistory.sender', 'referrer', 'owner'])
+        // LF-100423 — só o que a ficha lê: o nome do referenciador e se já há
+        // registo de formando. Antes iam os User inteiros (IBAN, NIF, telefone,
+        // data de nascimento) do formando, do referenciador, do dono e de quem
+        // enviou emails; o histórico de emails e o dono não são mostrados.
+        $candidate = AcademyCandidate::with(['trainee:id,candidate_id,user_id,status', 'referrer:id,name'])
             ->findOrFail($id);
 
         Gate::authorize('view', $candidate);

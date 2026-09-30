@@ -97,11 +97,13 @@ export default function CreditAnalysisCard({ process, constants = {}, canManage 
 
             {!collapsed && (
                 <div className="space-y-5">
-                    {!credit.is_at_stage && (
+                    {/* Opening the credit process does not move this process's stage — say so instead of "not there yet".
+                        LF-100416: the sentence comes from the server (the same rule as the stage card's hint), so
+                        before «CPCV» it says «CPCV», and past the credit stage it says nothing. */}
+                    {!credit.is_at_stage && (credit.proposal ? credit.open_hint : true) && (
                         <p className="text-sm text-gray-600">
-                            {/* Opening the credit process does not move this process's stage — say so instead of "not there yet". */}
                             {credit.proposal
-                                ? <>O processo de crédito já está aberto. Muda a etapa deste processo para «{credit.stage}» quando fizer sentido.</>
+                                ? credit.open_hint
                                 : <>Este cartão é a etapa «{credit.stage}». O processo ainda não lá está — podes preparar a via na mesma.</>}
                         </p>
                     )}
