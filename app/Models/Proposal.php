@@ -382,6 +382,73 @@ class Proposal extends Model
     }
 
     /**
+     * A Gestor(a) de Crédito ATRIBUÍDA a este processo de crédito, se ainda for
+     * GC. NULL quando o processo não é de crédito, não tem GC, ou a GC
+     * entretanto perdeu o papel — re-verificação no momento do uso (mesmo
+     * padrão de creditManagerOnCreate): trocada para Inactive na desativação,
+     * deixa de assinar e de dar contactos em nome do processo.
+     *
+     * Query explícita (não acesso lazy) porque preventLazyLoading está ativo
+     * fora de produção e o BaseNotification faz unsetRelations() antes da queue.
+     */
+    public function activeCreditManager(): ?User
+    {
+        $gc = (int) $this->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT
+            ? $this->creditManager()->first()
+            : null;
+
+        return $gc && ProcessAssignmentService::isValidCreditManagerTarget($gc) ? $gc : null;
+    }
+
+    /**
+     * Remetente (From + Reply-To) dos emails que saem EM NOME da GC deste
+     * processo: aos bancos (decisão de 18/08) e ao cliente (decisão do André
+     * de 30/09, revendo a LF-308). É a GC atribuída quando tem um email
+     * válido; NULL = cada chamador cai no seu remetente de recurso (bancos: o
+     * default da app; cliente: config mail.credit_from).
+     */
+    public function creditManagerSender(): ?User
+    {
+        $gc = $this->activeCreditManager();
+
+        return $gc && filter_var($gc->email, FILTER_VALIDATE_EMAIL) ? $gc : null;
+    }
+
+    /**
+     * Remetente dos emails de CLIENTE do processo de crédito: a GC atribuída
+     * (creditManagerSender) ou, sem ela, o endereço dos financiamentos
+     * (config mail.credit_from). NULL só quando nem esse está configurado — o
+     * email sai então do remetente default (mail.from).
+     *
+     * @return array{address: string, name: ?string, is_gc: bool}|null
+     */
+    public function clientCreditSender(): ?array
+    {
+        $gc = $this->creditManagerSender();
+        if ($gc) {
+            return ['address' => $gc->email, 'name' => $gc->name, 'is_gc' => true];
+        }
+
+        return self::creditFromFallback();
+    }
+
+    /**
+     * O remetente de recurso dos emails de cliente do crédito (LF-308):
+     * config mail.credit_from. NULL quando o endereço está vazio.
+     *
+     * @return array{address: string, name: ?string, is_gc: bool}|null
+     */
+    public static function creditFromFallback(): ?array
+    {
+        $creditFrom = config('mail.credit_from');
+        if (empty($creditFrom['address'])) {
+            return null;
+        }
+
+        return ['address' => $creditFrom['address'], 'name' => $creditFrom['name'] ?? null, 'is_gc' => false];
+    }
+
+    /**
      * Contactos (telefone + email) a mostrar nos emails de CLIENTE deste
      * processo de crédito (LF-100134): os da Gestor(a) de Crédito ATRIBUÍDA
      * (credit_manager_id — nunca o lookup estrutural legado), com fallback POR
@@ -398,17 +465,7 @@ class Proposal extends Model
     {
         $defaults = config('mail.footer_contacts');
 
-        $gc = (int) $this->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT
-            ? $this->creditManager()->first()
-            : null;
-
-        // Re-verificação no momento do uso (mesmo padrão de
-        // creditManagerOnCreate): se a GC atribuída entretanto perdeu o papel
-        // de GC — p.ex. trocado para Inactive na desativação —, os contactos
-        // dela deixam de valer e caímos nos genéricos da empresa.
-        if ($gc && !ProcessAssignmentService::isValidCreditManagerTarget($gc)) {
-            $gc = null;
-        }
+        $gc = $this->activeCreditManager();
 
         $phone = trim((string) ($gc?->phone_number ?? ''));
         $email = trim((string) ($gc?->email ?? ''));

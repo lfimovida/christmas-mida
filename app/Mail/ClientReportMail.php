@@ -39,6 +39,10 @@ class ClientReportMail extends Mailable
         // LF-1099: o PDF da simulação do Seguro de Vida segue anexado? A caixa
         // "Em anexo" do email só o menciona quando é verdade.
         public bool $withInsurancePdf = false,
+        // Remetente da cópia do CLIENTE (Proposal::clientCreditSender): a GC
+        // atribuída ou, sem ela, o endereço dos financiamentos. null = o
+        // Mailable resolve o recurso sozinho (mail.credit_from).
+        public ?array $clientSender = null,
     ) {}
 
     public function envelope(): Envelope
@@ -47,26 +51,46 @@ class ClientReportMail extends Mailable
             ? "Relatório do processo de crédito {$this->processNumber} enviado ao cliente"
             : "Relatório do seu processo de crédito {$this->processNumber}";
 
-        // LF-308: a cópia do CLIENTE sai do endereço dos financiamentos; as
-        // cópias internas (consultor/superior/CEO) mantêm o remetente default.
-        $creditFrom = config('mail.credit_from');
         $forClient = $this->audience === 'client';
-
-        // Reply-To = o contacto que ESTE email mostra no rodapé (a GC
-        // atribuída, LF-100134). Sem ele, "Responder" ia para a caixa
-        // partilhada dos financiamentos enquanto o rodapé mandava o cliente
-        // escrever à GC.
-        $replyTo = $forClient ? ($this->footerContact['email'] ?? null) : null;
 
         return new Envelope(
             subject: $subject,
-            from: $forClient && !empty($creditFrom['address'])
-                ? new Address($creditFrom['address'], $creditFrom['name'] ?? null)
-                : null,
-            replyTo: $replyTo && filter_var($replyTo, FILTER_VALIDATE_EMAIL)
-                ? [new Address($replyTo)]
-                : [],
+            from: $forClient ? self::clientFrom($this->clientSender) : null,
+            replyTo: $forClient ? self::clientReplyTo($this->clientSender, $this->footerContact) : [],
         );
+    }
+
+    /**
+     * From de um email de CLIENTE do processo de crédito: a GC atribuída
+     * (decisão do André de 30/09, como os emails aos bancos) ou, sem GC, o
+     * endereço dos financiamentos (LF-308, config mail.credit_from). As cópias
+     * internas (consultor/superior/CEO) mantêm o remetente default.
+     *
+     * @param array{address: string, name: ?string, is_gc?: bool}|null $sender
+     */
+    public static function clientFrom(?array $sender): ?Address
+    {
+        $sender ??= \App\Models\Proposal::creditFromFallback();
+
+        return $sender ? new Address($sender['address'], $sender['name'] ?? null) : null;
+    }
+
+    /**
+     * Reply-To de um email de CLIENTE: a GC que o assina; sem GC, o contacto
+     * que o rodapé mostra (LF-100134). Sem isto o "Responder" ia para a caixa
+     * partilhada dos financiamentos enquanto o rodapé mandava escrever à GC.
+     *
+     * @return array<int, Address>
+     */
+    public static function clientReplyTo(?array $sender, ?array $footerContact): array
+    {
+        if (!empty($sender['is_gc'])) {
+            return [new Address($sender['address'], $sender['name'] ?? null)];
+        }
+
+        $replyTo = $footerContact['email'] ?? null;
+
+        return $replyTo && filter_var($replyTo, FILTER_VALIDATE_EMAIL) ? [new Address($replyTo)] : [];
     }
 
     public function content(): Content
