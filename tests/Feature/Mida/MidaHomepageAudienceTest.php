@@ -16,13 +16,14 @@ class MidaHomepageAudienceTest extends TestCase
     public function test_homepage_card_audience_and_mida_navigation_agree(): void
     {
         foreach ([
-            ['Consultant', true, true, true],
-            ['Consultant', false, false, true],
-            ['MarketingDirector', true, false, false],
-            ['CEO', true, true, false],
-            ['FinancialDirector', true, true, false],
-            ['SuperAdmin', true, true, false],
-        ] as [$role, $insurance, $atRisk, $personalCommissions]) {
+            ['Consultant', true, true, true, true],
+            ['Consultant', false, false, true, true],
+            ['MarketingDirector', true, false, false, false],
+            ['CEO', true, true, false, true],
+            ['FinancialDirector', true, true, false, false],
+            ['SuperAdmin', true, true, false, true],
+            ['CreditTeamManager', false, false, true, false],
+        ] as [$role, $insurance, $atRisk, $personalCommissions, $leadCentre]) {
             Role::findOrCreate($role, 'web');
             $user = User::factory()->create([
                 'email_verified_at' => now(),
@@ -34,9 +35,12 @@ class MidaHomepageAudienceTest extends TestCase
             $response->assertOk();
             $response->assertInertia(fn (Assert $page) => $page
                 ->where('homepageNavigation.atRiskPolicies', $atRisk)
-                ->where('homepageNavigation.personalCommissions', $personalCommissions));
+                ->where('homepageNavigation.personalCommissions', $personalCommissions)
+                // LF-100271: o atalho «Leads (CRM)» do /painel lê esta audiência.
+                ->where('homepageNavigation.leadCentre', $leadCentre));
 
             $navigation = app(MidaNavigation::class);
+            $this->assertSame($leadCentre, $navigation->resolve(['destination' => 'leads'], $user)['ok'], $role);
             // Mida também segue os atalhos do /painel (DashboardObjectiveShortcuts):
             // o MarketingDirector não tem o cartão mas tem o atalho.
             $this->assertSame($atRisk || ($insurance && $role === 'MarketingDirector'),

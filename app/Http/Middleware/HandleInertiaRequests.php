@@ -107,6 +107,7 @@ class HandleInertiaRequests extends Middleware
             'homepageNavigation' => [
                 'atRiskPolicies' => \App\Support\HomepageNavigationAccess::atRiskPolicies($user),
                 'personalCommissions' => \App\Support\HomepageNavigationAccess::personalCommissions($user),
+                'leadCentre' => \App\Support\HomepageNavigationAccess::leadCentre($user),
             ],
             // Emails de processo por ler na caixa da própria gestora (o número
             // no envelope). Só se conta para quem tem o envelope.

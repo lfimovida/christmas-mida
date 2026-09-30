@@ -46,6 +46,18 @@ final class HomepageNavigationAccess
             && in_array($user->getRoleNames()->first(), ComissoesController::FINANCIAL_ROLES, true);
     }
 
+    /**
+     * The «Centro de Leads» audience (decision of 17/09/2026, derived from the
+     * homepage cards by MidaLeadCentreAudienceTest). The /painel «Leads (CRM)»
+     * shortcut follows it too, so the platform offers the screen in one place
+     * only to whom it offers it everywhere.
+     */
+    public static function leadCentre(?User $user): bool
+    {
+        return $user !== null
+            && in_array(self::homepageRole($user), \App\Services\Mida\MidaNavigation::LEAD_CENTRE_ROLES, true);
+    }
+
     /** Generic cards are absent from these homepages, and NationalCoordinatorBlockedRoutes refuses the pages. */
     public static function genericDocumentsCalendar(?User $user): bool
     {
