@@ -16,6 +16,7 @@ use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Log;
 use Mockery;
 use Tests\TestCase;
 
@@ -30,17 +31,18 @@ class MidaOfficialSourcesScheduleTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_dre_sync_is_scheduled_daily_off_hours_in_lisbon_and_only_with_mida_enabled(): void
+    public function test_dre_sync_is_scheduled_three_times_a_day_in_lisbon_and_only_with_mida_enabled(): void
     {
         $event = $this->scheduledEvent('mida:sync-dre');
 
         $this->assertStringContainsString('--limit=20', $event->command);
-        $this->assertSame('30 5 * * *', $event->expression);
+        $this->assertSame('30 5,13,21 * * *', $event->expression);
         $this->assertSame('Europe/Lisbon', $event->timezone);
         $this->assertTrue($event->withoutOverlapping);
         $this->assertSame(60, $event->expiresAt);
         $this->assertTrue($event->onOneServer);
         $this->assertTrue($event->runInBackground);
+        $this->assertOutputIsKeptAndFailuresAreLogged($event, 'mida:sync-dre');
 
         config(['services.mida.enabled' => true]);
         $this->assertTrue($event->filtersPass($this->app));
@@ -59,6 +61,7 @@ class MidaOfficialSourcesScheduleTest extends TestCase
         $this->assertSame(60, $event->expiresAt);
         $this->assertTrue($event->onOneServer);
         $this->assertTrue($event->runInBackground);
+        $this->assertOutputIsKeptAndFailuresAreLogged($event, 'mida:sync-impic');
 
         config(['services.mida.enabled' => true]);
         $this->assertTrue($event->filtersPass($this->app));
@@ -202,6 +205,26 @@ class MidaOfficialSourcesScheduleTest extends TestCase
             ->assertSuccessful();
 
         $this->assertSame(1, MidaExternalDocument::where('source', 'impic')->count());
+    }
+
+    /**
+     * Em segundo plano a saída iria para /dev/null: fica num ficheiro, e uma
+     * saída ≠ 0 deixa um aviso no log da app.
+     * finish() é o que o schedule:finish chama quando o processo em segundo
+     * plano acaba, com o código de saída dele.
+     */
+    private function assertOutputIsKeptAndFailuresAreLogged(Event $event, string $command): void
+    {
+        $this->assertSame(storage_path('logs/mida-sync.log'), $event->output);
+        $this->assertTrue($event->shouldAppendOutput);
+
+        Log::spy();
+        $event->finish($this->app, 1);
+        Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message) => str_contains($message, $command));
+
+        // Sucesso: nenhum aviso novo (o spy acumula — continua a ser só um).
+        $event->finish($this->app, 0);
+        Log::shouldHaveReceived('warning')->once();
     }
 
     private function scheduledEvent(string $command): Event
