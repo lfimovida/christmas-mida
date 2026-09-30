@@ -499,6 +499,173 @@ class FundingDocumentRequestService
     }
 
     /**
+     * LF-100442 — whether the credit team can close the documentation phase
+     * without the client submitting, because the team itself filed every
+     * required document (client decision 30/09).
+     *
+     * Returns null when the action is not on offer at all: the documentation is
+     * already submitted or approved, the process is outside "Documentos
+     * requisitados", or a required document is still missing — the normal
+     * request/reminder flow applies. Otherwise returns ['blocker' => ?string]:
+     * null means the action can run; a string is the reason it cannot yet,
+     * worded for the credit manager.
+     *
+     * The blockers keep the one rule the shortcut must not break: nothing the
+     * CLIENT sent is approved without having been seen. Uploads still waiting
+     * for his "Submeter" have never reached the team, and documents from an
+     * earlier round that were returned or never judged are still open.
+     */
+    public static function staffAdvanceState(Proposal $proposal): ?array
+    {
+        if ($proposal->docs_approved_at || $proposal->docs_submitted_at) {
+            return null;
+        }
+        if ($proposal->stage !== 'Documentos requisitados') {
+            return null;
+        }
+
+        $slots = $proposal->fundingDocumentSlotSummary(true);
+        if ($slots['total'] === 0 || $slots['filled'] < $slots['total']) {
+            return null;
+        }
+
+        return ['blocker' => self::staffAdvanceBlocker($proposal)];
+    }
+
+    private static function staffAdvanceBlocker(Proposal $proposal): ?string
+    {
+        if ($proposal->documentsBlockedByPendingRgpd()) {
+            return 'Falta a assinatura do RGPD de ' . implode(', ', $proposal->pendingRgpdHolderNames()) . '.';
+        }
+        if (!$proposal->ccRequirementMet()) {
+            return 'Falta a frente ou o verso do Cartão de Cidadão de um titular.';
+        }
+
+        // Client uploads not yet published: they only reach the team when he
+        // presses "Submeter documentos" (submitForReview).
+        $unsubmitted = Document::where('proposal_id', $proposal->id)
+            ->whereNotNull('funding_required_document_id')
+            ->whereNull('submitted_at')
+            ->whereNull('purged_at')
+            ->count();
+        if ($unsubmitted > 0) {
+            return $unsubmitted === 1
+                ? 'O cliente tem 1 documento carregado no link por submeter — pede-lhe para carregar em «Submeter documentos».'
+                : "O cliente tem {$unsubmitted} documentos carregados no link por submeter — pede-lhe para carregar em «Submeter documentos».";
+        }
+
+        if (self::clientDocumentsStillOpen($proposal)->isNotEmpty()) {
+            return 'Há documentos enviados pelo cliente que foram devolvidos ou ficaram por validar — o cliente tem de voltar a submeter.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Client files from an earlier submission (a devolution nulls
+     * docs_submitted_at, so a returned process is back here) whose verdict is
+     * not "approved". Identity CCs are not included: a pending one is what the
+     * credit manager confirms with the action; only a rejected one blocks it.
+     */
+    private static function clientDocumentsStillOpen(Proposal $proposal)
+    {
+        $slotFiles = Document::where('proposal_id', $proposal->id)
+            ->whereNotNull('funding_required_document_id')
+            ->whereNotNull('submitted_at')
+            ->whereNull('created_by')
+            ->whereNull('purged_at')
+            ->where(fn ($q) => $q->whereNull('review_status')->orWhere('review_status', '!=', 'approved'))
+            ->pluck('id');
+
+        $rejectedCc = self::identityCcQuery($proposal)
+            ->where('review_status', 'rejected')
+            ->pluck('id');
+
+        return $slotFiles->merge($rejectedCc);
+    }
+
+    /** The holders' Cartão de Cidadão on file (identity documents, both sides). */
+    private static function identityCcQuery(Proposal $proposal)
+    {
+        $proposal->loadProposalDetails();
+        $holderIds = $proposal->proposalDetails?->accountHolders()->pluck('id') ?? collect();
+
+        return Document::whereIn('account_holder_id', $holderIds)
+            ->where('document_type', 'cc')
+            ->where('is_sensitive', true)
+            ->where(fn ($q) => $q->where('identity_document_type', 'cc')->orWhereNull('identity_document_type'))
+            ->whereNull('purged_at');
+    }
+
+    /**
+     * LF-100442 — the credit manager closes the documentation phase herself:
+     * the submission and the approval are recorded in one step, and approve()
+     * does the rest exactly as when she validates a client's submission (stage,
+     * history, email and WhatsApp to the client).
+     *
+     * docs_submitted_at is stamped too, not skipped: invalidating a document
+     * later (invalidateApproved) and the documents panel both read it.
+     *
+     * Returns null when the process advanced, or the reason it did not.
+     * $clientNotified comes back from approve() untouched.
+     */
+    public static function advanceWithoutClientSubmission(Proposal $proposal, \App\Models\User $manager, ?bool &$clientNotified = null): ?string
+    {
+        $clientNotified = false;
+
+        // Decide and stamp under the row lock: a double click, or the client
+        // pressing "Submeter" at the same moment, reads the state again after
+        // the first commit and is refused.
+        $refusal = DB::transaction(function () use ($proposal, $manager) {
+            $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+            $state = $locked ? self::staffAdvanceState($locked) : null;
+            if ($state === null) {
+                return 'A documentação já não está à espera do cliente, ou falta algum documento obrigatório.';
+            }
+            if ($state['blocker'] !== null) {
+                return $state['blocker'];
+            }
+
+            // The credit manager confirms the identity documents on file —
+            // including the CC the consultant collected at creation, which
+            // would otherwise sit unjudged in the closed cycle.
+            self::identityCcQuery($locked)
+                ->where(fn ($q) => $q->whereNull('review_status')->orWhere('review_status', '!=', 'approved'))
+                ->update([
+                    'review_status' => 'approved',
+                    'reviewed_at'   => now(),
+                    'reviewed_by'   => $manager->id,
+                    'review_note'   => null,
+                ]);
+
+            $locked->docs_submitted_at = now();
+            $locked->save();
+
+            // Deliberately not "Cliente submeteu…": the panel's submission
+            // history is built from rows with that prefix, and the client did
+            // not submit anything.
+            \App\Models\ProposalStatusHistory::create([
+                'proposal_id'        => $locked->id,
+                'proposal_status_id' => $locked->proposal_status_id,
+                'user_id'            => $manager->id,
+                'description'        => 'Documentação completa carregada pela equipa de crédito — '
+                    . $manager->name . ' avançou sem submissão do cliente.',
+            ]);
+
+            return null;
+        });
+
+        if ($refusal !== null) {
+            return $refusal;
+        }
+
+        // Outside the lock: approve() sends the email and the WhatsApp message.
+        return self::approve($proposal->fresh(), $manager, $clientNotified)
+            ? null
+            : 'Não foi possível aprovar a documentação.';
+    }
+
+    /**
      * Staff rejected the submitted documentation with a note. The note is
      * forwarded to the client by email, the upload page becomes editable
      * again, and the proposal rolls back to "Documentos requisitados" so the

@@ -8496,6 +8496,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     canInvalidate={!!docsRequest.can_validate && !stageIsTerminal && (docsApproved || docsReturned)}
                                     pendingBankSends={(scheduledBankSends || []).filter((s) => s.status === 'pending').length}
                                     stageAfterApproval={docsRequest.stage_after_approval || null}
+                                    staffAdvance={docsRequest.staff_advance || null}
                                     // Downloading is not validating: it follows whoever can
                                     // already see the documents and outlives the cycle.
                                     canDownload={!!effectivePermissions.canViewDocuments}

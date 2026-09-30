@@ -877,6 +877,36 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * LF-100442 — the team filed every required document itself, so the credit
+     * manager closes the documentation phase without waiting for the client's
+     * "Submeter". Every rule lives in the service (staffAdvanceState); this
+     * only authorises and reports the outcome.
+     */
+    public function advanceStaffCompletedDocs(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode validar a documentação.');
+        }
+        $this->assertNotRgpdWithdrawn($proposal);
+
+        $refusal = \App\Services\FundingDocumentRequestService::advanceWithoutClientSubmission(
+            $proposal,
+            Auth::user(),
+            $clientNotified
+        );
+        if ($refusal !== null) {
+            return back()->withErrors(['docs_validate' => $refusal]);
+        }
+
+        return $clientNotified
+            ? back()->with('success', 'Documentação aprovada. Cliente foi notificado.')
+            : back()->with('warning', 'Documentação aprovada, mas NÃO foi possível enviar o email ao cliente — verifica o email do 1.º titular.');
+    }
+
+    /**
      * Put the last "documentação devolvida" email back in the client's inbox.
      * Clients lose emails and that message carries the only explanation of what
      * has to be corrected; re-sending it does not touch the deadline or the
@@ -4207,6 +4237,11 @@ class ProcessManagementController extends Controller
                     // confirmation dialog names it (LF-1097: a post-approval
                     // invalidation restores the stage it took the process from).
                     'stage_after_approval'        => \App\Services\FundingDocumentRequestService::stageAfterApproval($proposal),
+                    // LF-100442 — null when the "advance without the client"
+                    // action is not on offer; otherwise its blocker (null = ready).
+                    'staff_advance'               => $this->canManageDocsValidation($proposal)
+                        ? \App\Services\FundingDocumentRequestService::staffAdvanceState($proposal)
+                        : null,
                     // What the client still owes, in the exact words the
                     // reminder email uses — the panel shows the same list in
                     // the confirmation dialog so nobody sends blind.
