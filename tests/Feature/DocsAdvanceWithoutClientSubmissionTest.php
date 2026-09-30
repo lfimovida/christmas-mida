@@ -367,6 +367,40 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
 
     // ——— Who ———
 
+    public function test_a_gestora_de_credito_advances_only_the_processes_assigned_to_her(): void
+    {
+        // Same authority as validating documentation (canManageDocsValidation):
+        // CreditManager and CEO everywhere, CreditTeamManager on her processes.
+        $gc = User::factory()->create();
+        $gc->assignRole('CreditTeamManager');
+
+        $notHers = $this->makeProcess();
+        $this->giveIdentityCc($notHers);
+        $this->staffFillsTheRest($notHers);
+        $this->advance($notHers, $gc)->assertForbidden();
+        $this->assertNull($notHers->fresh()->docs_approved_at);
+
+        $hers = $this->makeProcess();
+        $hers->forceFill(['credit_manager_id' => $gc->id])->save();
+        $this->giveIdentityCc($hers);
+        $this->staffFillsTheRest($hers);
+        $this->advance($hers, $gc)->assertSessionHasNoErrors();
+        $this->assertSame('Documentos Aprovados', $hers->fresh()->stage);
+    }
+
+    public function test_the_ceo_can_advance(): void
+    {
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+
+        $proposal = $this->makeProcess();
+        $this->giveIdentityCc($proposal);
+        $this->staffFillsTheRest($proposal);
+
+        $this->advance($proposal, $ceo)->assertSessionHasNoErrors();
+        $this->assertSame('Documentos Aprovados', $proposal->fresh()->stage);
+    }
+
     public function test_a_consultant_cannot_advance(): void
     {
         $proposal = $this->makeProcess();
