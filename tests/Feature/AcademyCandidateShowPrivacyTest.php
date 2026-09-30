@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AcademyCandidate;
 use App\Models\AcademyEmailHistory;
 use App\Models\AcademyTrainee;
+use App\Models\Document;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Role;
@@ -36,7 +37,7 @@ class AcademyCandidateShowPrivacyTest extends TestCase
     {
         parent::setUp();
 
-        foreach (['AcademyDirector', 'CEO', 'SuperAdmin', 'TeamDirector', 'Trainee', 'Agent'] as $role) {
+        foreach (['AcademyDirector', 'CEO', 'SuperAdmin', 'TeamDirector', 'Trainee', 'Agent', 'Coordinator'] as $role) {
             Role::findOrCreate($role, 'web');
         }
     }
@@ -124,6 +125,57 @@ class AcademyCandidateShowPrivacyTest extends TestCase
             }
         }
         $this->assertStringNotContainsString(self::BIRTH_DATE, $json, 'data de nascimento saiu nas props');
+    }
+
+    /**
+     * LF-100436 — a lista de documentos só vai para quem a policy deixa ver os
+     * documentos (viewDocuments), e só com as colunas que a ficha lê. Um
+     * Coordenador lê a ficha de qualquer candidato (view), mas os documentos só
+     * dos da sua estrutura.
+     */
+    public function test_document_list_goes_only_to_who_may_see_the_documents(): void
+    {
+        $owner = $this->personWithData('TeamDirector', 'Diogo Dono', 'o');
+        $candidate = AcademyCandidate::create([
+            'nome_completo' => 'Carolina Candidata',
+            'email' => 'candidata.docs@invalid.example',
+            'contacto' => '910000000',
+            'status' => 'pending',
+            'owner_id' => $owner->id,
+        ]);
+        $doc = Document::forceCreate([
+            'candidate_id' => $candidate->id,
+            'document_type' => 'cc',
+            'name' => 'cc-carolina-LF100436.pdf',
+            'path' => 'candidates/secreto-LF100436/cc.pdf',
+            'url' => 'https://invalid.example/secreto-LF100436/cc.pdf',
+            'size' => 1234,
+        ]);
+
+        // Âncora positiva: a Diretora da Academia recebe o documento, só com o
+        // que a ficha lê (id, tipo, nome).
+        $props = $this->actingAs($this->userWithRole('AcademyDirector'))
+            ->get(route('academy.candidates.show', $candidate->id))
+            ->assertOk()
+            ->viewData('page')['props'];
+        $this->assertTrue($props['canViewDocuments']);
+        $this->assertSame([[
+            'id' => $doc->id,
+            'candidate_id' => $candidate->id,
+            'document_type' => 'cc',
+            'name' => 'cc-carolina-LF100436.pdf',
+        ]], $props['candidate']['documents']);
+        $this->assertStringNotContainsString('secreto-LF100436', json_encode($props));
+
+        // O Coordenador lê a ficha, mas o candidato não é da sua estrutura: sem documentos.
+        $props = $this->actingAs($this->userWithRole('Coordinator'))
+            ->get(route('academy.candidates.show', $candidate->id))
+            ->assertOk()
+            ->viewData('page')['props'];
+        $this->assertSame('Carolina Candidata', $props['candidate']['nome_completo']);
+        $this->assertFalse($props['canViewDocuments']);
+        $this->assertSame([], $props['candidate']['documents']);
+        $this->assertStringNotContainsString('LF100436', json_encode($props));
     }
 
     private function userWithRole(string $role): User
