@@ -103,8 +103,8 @@ class AcademyTrainerRecordTest extends TestCase
         $this->assertNotNull($record, 'o registo de formador devia nascer com o registo do colaborador');
         $this->assertTrue($record->is_active);
 
-        // O seletor lê o registo; comparar com o que já existe prova que foi o
-        // registo do colaborador (e não o seletor) a criá-lo.
+        // O registo já existia antes de qualquer página (o POST redirecciona sem
+        // seguir); o seletor passa a listá-lo.
         $this->assertContains($trainer->id, $this->selectableUserIds());
         $this->assertSame(1, AcademyTrainer::where('user_id', $trainer->id)->count());
     }
@@ -128,6 +128,22 @@ class AcademyTrainerRecordTest extends TestCase
         $this->assertTrue(AcademyTrainer::where('user_id', $becomesTrainer->id)->exists(), 'passar a Formador devia criar o registo');
         $this->assertSame(['TeamDirector'], $staysConsultant->fresh()->getRoleNames()->all());
         $this->assertFalse(AcademyTrainer::where('user_id', $staysConsultant->id)->exists(), 'um Diretor de Equipa não é formador');
+    }
+
+    public function test_trainer_as_a_second_role_also_gets_the_record(): void
+    {
+        // Um papel que vem antes do Trainer na lista de papéis do utilizador
+        // (ordenada pelo id do papel): o Trainer fica em segundo.
+        $firstRole = Role::where('id', '<', Role::where('name', 'Trainer')->value('id'))->orderBy('id')->value('name');
+        $user = User::factory()->create();
+        $user->assignRole($firstRole);
+        $this->assertFalse(AcademyTrainer::where('user_id', $user->id)->exists(), "{$firstRole} não é formador");
+
+        // O gancho pergunta pelo papel, não pelo primeiro papel.
+        $user->assignRole('Trainer');
+
+        $this->assertSame([$firstRole, 'Trainer'], $user->fresh()->getRoleNames()->all());
+        $this->assertTrue(AcademyTrainer::where('user_id', $user->id)->exists(), 'Formador como segundo papel devia ter o registo');
     }
 
     public function test_assigning_the_role_again_neither_duplicates_nor_touches_the_record(): void

@@ -236,12 +236,6 @@ class User extends Authenticatable
     }
 
     /**
-     * Give this user a microsite slug if they belong to the selling structure
-     * and do not have one yet. Idempotent and safe to call from anywhere.
-     * Writes the column directly (no model events) so it cannot interfere
-     * with whatever save cycle triggered it.
-     */
-    /**
      * LF-100413 — quem passa a Formador fica logo com o registo AcademyTrainer
      * (formador_id das turmas, testes e calendário aponta para ele). Antes só
      * nascia num GET, quando o formador abria as suas páginas. Idempotente:
@@ -261,6 +255,12 @@ class User extends Authenticatable
         AcademyTrainer::ensureRecordFor($this);
     }
 
+    /**
+     * Give this user a microsite slug if they belong to the selling structure
+     * and do not have one yet. Idempotent and safe to call from anywhere.
+     * Writes the column directly (no model events) so it cannot interfere
+     * with whatever save cycle triggered it.
+     */
     public function ensureMicrositeSlug(): void
     {
         if (! $this->exists || $this->microsite_slug !== null) {
