@@ -424,6 +424,10 @@ export default function ClientSubmittedDocsCard({
     // The stage the approval will leave the process in — "Documentos
     // Aprovados", or the stage a post-approval invalidation stored.
     stageAfterApproval = null,
+    // LF-100442 — the team filed every required document: the credit manager
+    // can close the documentation phase without the client's "Submeter".
+    // null = not on offer; { blocker: null } = ready; { blocker: '…' } = why not yet.
+    staffAdvance = null,
 }) {
     const isReturned = !!returnedAt && !showSubmissionChrome;
     // Everything that shows a document's verdict — statuses, dots, column header.
@@ -522,6 +526,8 @@ export default function ClientSubmittedDocsCard({
     const [finalizeOpen, setFinalizeOpen] = useState(false);
     const [downloadOpen, setDownloadOpen] = useState(false);
     const [finalizing, setFinalizing] = useState(false);
+    const [advanceOpen, setAdvanceOpen] = useState(false);
+    const [advancing, setAdvancing] = useState(false);
 
     const toggleFile = (id) => setSelected((prev) => {
         const next = new Set(prev);
@@ -748,6 +754,29 @@ export default function ClientSubmittedDocsCard({
         });
     };
 
+    // LF-100442 — same outcome handling as finalizeValidation: whether the
+    // client's email went out is only known server-side, so read the flash.
+    const advanceWithoutClient = () => {
+        setAdvancing(true);
+        router.post(route('process.docs.advance-staff', { proposalId }), {}, {
+            preserveScroll: true,
+            preserveState: false,
+            onSuccess: (page) => {
+                const flash = page?.props?.flash || {};
+                if (flash.warning) {
+                    handleToast({ message: flash.warning, type: 'warning' });
+                } else if (flash.success) {
+                    handleToast({ message: flash.success, type: 'success' });
+                }
+            },
+            onError: (errors) => handleToast({ message: errors?.docs_validate || 'Não foi possível avançar o processo', type: 'error' }),
+            onFinish: () => {
+                setAdvancing(false);
+                setAdvanceOpen(false);
+            },
+        });
+    };
+
     // What the download dialog lists, in the shape the archive will have: one
     // block per titular, so the summary promises exactly what comes out. Built
     // from the same walk as selectedForReject, minus the pending filter — every
@@ -896,6 +925,26 @@ export default function ClientSubmittedDocsCard({
         </a>
     );
 
+    // LF-100442 — tudo carregado pela equipa: a gestora pode fechar a fase
+    // documental sem esperar pelo cliente. Rendido antes da primeira submissão
+    // e também com a documentação devolvida (reject() limpa a submissão), por
+    // isso é definido uma vez, como o atalho do Hapi.
+    const staffAdvanceButton = staffAdvance && (
+        <button
+            type="button"
+            onClick={() => setAdvanceOpen(true)}
+            disabled={!!staffAdvance.blocker}
+            className="rounded-full bg-green-600 px-4 py-2 text-xs font-bold text-white hover:bg-green-700 disabled:bg-gray-300 disabled:cursor-not-allowed transition-colors"
+        >
+            ✓ Avançar para Documentos Aprovados
+        </button>
+    );
+    const staffAdvanceNote = staffAdvance && (
+        <p className={`mt-2 text-xs text-right ${staffAdvance.blocker ? 'text-amber-700' : 'text-gray-500'}`}>
+            {staffAdvance.blocker || 'Todos os documentos obrigatórios estão carregados — não é preciso esperar pela submissão do cliente.'}
+        </p>
+    );
+
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             {/* Cabeçalho */}
@@ -1034,6 +1083,9 @@ export default function ClientSubmittedDocsCard({
                                 sinal nenhum dele. Sem seleção envia o conjunto
                                 todo; marcar documentos restringe o envio a
                                 esses. */}
+                            {/* LF-100442 — devolvida ao cliente, mas a equipa já
+                                substituiu o que ele tinha de corrigir. */}
+                            {staffAdvance && staffAdvanceButton}
                             {canSendToBanks && (
                                 <button
                                     type="button"
@@ -1047,6 +1099,7 @@ export default function ClientSubmittedDocsCard({
                                 </button>
                             )}
                         </div>
+                        {staffAdvance && staffAdvanceNote}
                         {/* Quando saiu o último lembrete — só interessa enquanto o
                             cliente ainda deve documentos. */}
                         {canManage && !isReturned && missingDocuments.length > 0 && lastReminderAt && (
@@ -1054,6 +1107,14 @@ export default function ClientSubmittedDocsCard({
                                 Último lembrete em {lastReminderAt}.
                             </p>
                         )}
+                    </div>
+                ) : staffAdvance ? (
+                    <div className="ml-auto max-w-lg text-right">
+                        <div className="flex flex-wrap gap-2 justify-end">
+                            {hapiPortalLink}
+                            {staffAdvanceButton}
+                        </div>
+                        {staffAdvanceNote}
                     </div>
                 ) : (
                     // Antes da submissão não há bloco de ações — o atalho para o
@@ -1725,6 +1786,38 @@ export default function ClientSubmittedDocsCard({
                                 {busy
                                     ? <><FaSpinner className="animate-spin" /> A rejeitar…</>
                                     : `Rejeitar ${selectedForReject.length}`}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* LF-100442 — closing the documentation phase without the client. */}
+            {advanceOpen && staffAdvance && !staffAdvance.blocker && (
+                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !advancing && setAdvanceOpen(false)}>
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
+                        <h3 className="text-lg font-black text-primary mb-3">Avançar sem a submissão do cliente?</h3>
+                        <p className="text-sm text-gray-600 mb-3">
+                            Todos os documentos obrigatórios estão carregados. Ao confirmar, o processo avança para{' '}
+                            <strong>{stageAfterApproval || 'Documentos Aprovados'}</strong> sem esperar que o cliente carregue em
+                            «Submeter documentos».
+                        </p>
+                        <ul className="text-sm text-gray-600 mb-4 list-disc pl-5 space-y-1">
+                            <li>O <strong>Cartão de Cidadão</strong> de cada titular fica validado por ti.</li>
+                            <li>O cliente recebe o aviso de documentação validada e deixa de poder submeter documentos pelo link.</li>
+                            <li>Fica registado no histórico que foste tu a avançar.</li>
+                        </ul>
+                        <div className="flex justify-end gap-2">
+                            <button type="button" onClick={() => setAdvanceOpen(false)} disabled={advancing} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">
+                                Cancelar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={advanceWithoutClient}
+                                disabled={advancing}
+                                className="px-6 py-2 rounded-lg bg-green-600 text-white font-bold inline-flex items-center gap-2 hover:bg-green-700 disabled:opacity-50"
+                            >
+                                {advancing ? <><FaSpinner className="animate-spin" /> A avançar…</> : 'Aprovar e notificar cliente'}
                             </button>
                         </div>
                     </div>

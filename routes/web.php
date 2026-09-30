@@ -673,6 +673,11 @@ Route::middleware('auth')->group(function () {
         Route::post('/{proposalId}/docs/finalizar', [\App\Http\Controllers\ProcessManagementController::class, 'finalizeDocsValidation'])
             ->middleware('authz:canManageDocsValidation')
             ->name('process.docs.finalize');
+        // LF-100442 — a equipa carregou todos os documentos obrigatórios: a
+        // gestora fecha a fase documental sem esperar pelo «Submeter» do cliente.
+        Route::post('/{proposalId}/docs/avancar', [\App\Http\Controllers\ProcessManagementController::class, 'advanceStaffCompletedDocs'])
+            ->middleware('authz:canManageDocsValidation')
+            ->name('process.docs.advance-staff');
         // Reenviar o email da última devolução, sem mexer no estado do processo.
         Route::post('/{proposalId}/docs/reenviar-devolucao', [\App\Http\Controllers\ProcessManagementController::class, 'resendDocsRejection'])
             ->middleware('authz:canManageDocsValidation')

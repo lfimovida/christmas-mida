@@ -8472,7 +8472,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 <ClientSubmittedDocsCard
                                     groups={docGroups}
                                     proposalId={proposal?.id}
-                                    title={(docsSubmitted || docsReturned) ? 'Documentos Submetidos pelo Cliente' : 'Documentos do Processo'}
+                                    // LF-100442 — advanced by the team: the client submitted nothing.
+                                    title={(docsSubmitted || docsReturned) && !docsRequest.advanced_by_team ? 'Documentos Submetidos pelo Cliente' : 'Documentos do Processo'}
                                     showSubmissionChrome={docsSubmitted}
                                     returnedAt={docsReturned ? docsRequest.last_rejection_at_formatted : null}
                                     returnedNote={docsReturned ? docsRequest.last_rejection_note : null}
@@ -8496,6 +8497,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     canInvalidate={!!docsRequest.can_validate && !stageIsTerminal && (docsApproved || docsReturned)}
                                     pendingBankSends={(scheduledBankSends || []).filter((s) => s.status === 'pending').length}
                                     stageAfterApproval={docsRequest.stage_after_approval || null}
+                                    staffAdvance={docsRequest.staff_advance || null}
                                     // Downloading is not validating: it follows whoever can
                                     // already see the documents and outlives the cycle.
                                     canDownload={!!effectivePermissions.canViewDocuments}
@@ -8506,7 +8508,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     // picks that copy.
                                     canDelete={!!effectivePermissions.canDeleteDocuments}
                                     docsApproved={docsApproved}
-                                    lastSubmission={docsRequest.submitted_at_formatted || null}
+                                    lastSubmission={docsRequest.advanced_by_team ? null : (docsRequest.submitted_at_formatted || null)}
                                     submissionHistory={docsRequest.submission_history || []}
                                     approvedAt={docsRequest.approved_at_formatted || null}
                                     rejectionHistory={docsRequest.rejection_history || []}

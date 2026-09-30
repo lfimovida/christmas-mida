@@ -254,6 +254,9 @@ class DocumentUploadController extends Controller
             'ccMissing'      => !$ccMet,
             'submittedAtFormatted' => $proposal->docs_submitted_at?->format('d-m-Y H:i'),
             'approvedAtFormatted'  => $proposal->docs_approved_at?->format('d-m-Y H:i'),
+            // LF-100442 — the team closed the documentation without the
+            // client's "Submeter": the page must not tell him he submitted it.
+            'advancedByTeam'       => FundingDocumentRequestService::advancedByTeam($proposal),
             'rejectionNote'        => $proposal->docs_last_rejection_note,
             'rejectedAtFormatted'  => $proposal->docs_last_rejection_at?->format('d-m-Y H:i'),
             'firstHolder'    => $firstHolder ? [
