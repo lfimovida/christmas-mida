@@ -88,8 +88,10 @@ export default function WalletsDashboard({ resultados }) {
                             <p className="text-accent font-black text-2xl sm:text-3xl md:text-4xl break-words">
                                 {(selectedUser.wallet_value ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                             </p>
-                            {/* LF-100403 — anonimizado, o id é opaco: não há lista a filtrar. */}
-                            {isAnonymized ? (
+                            {/* LF-100403 — anonimizado, o id é opaco: não há lista a filtrar.
+                                LF-100407 — a linha «N/A» das apólices sem dono tem id vazio:
+                                um user_id vazio não filtra e abriria a lista de toda a gente. */}
+                            {isAnonymized || !selectedUser.id ? (
                                 <p className="text-sm text-primary font-semibold mt-2">
                                     {selectedUser.policy_count} {selectedUser.policy_count === 1 ? 'apólice' : 'apólices'}
                                 </p>

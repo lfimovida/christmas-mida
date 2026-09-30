@@ -13,14 +13,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const bundle = join(mkdtempSync(join(cache, 'tracking-')), 'tracking.mjs');
+const bundle = join(bundleDir('tracking-'), 'tracking.mjs');
 
 // Um só bundle com os dois módulos: o teste precisa do initTracking e do
 // saveConsent que o banner usa, a partilhar o mesmo document falso.

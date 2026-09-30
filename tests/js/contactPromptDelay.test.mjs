@@ -29,7 +29,8 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { build } from 'esbuild';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { act, render } from './reactHarness.mjs';
@@ -157,11 +158,9 @@ export const Button = (props) => React.createElement('button', props);
 `;
 
 async function loadModal() {
-    const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-    mkdirSync(cache, { recursive: true });
     // realpath: ver midaLivePageProps.test.mjs — sem isto o esbuild pode
     // empacotar duas cópias do mesmo módulo em worktrees com node_modules ligado.
-    const dir = realpathSync(mkdtempSync(join(cache, 'contact-')));
+    const dir = realpathSync(bundleDir('contact-'));
     const modalStub = join(dir, 'modal-stub.js');
     const headlessStub = join(dir, 'headless-stub.js');
     const out = join(dir, 'bundle.mjs');

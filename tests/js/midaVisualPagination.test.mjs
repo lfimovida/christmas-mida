@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { mkdirSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import React from 'react';
@@ -10,8 +10,7 @@ import { act, find, render } from './reactHarness.mjs';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 
 async function loadPage() {
-    const dir = join(root, 'node_modules', '.cache', 'lf-js-tests'); mkdirSync(dir, { recursive: true });
-    const outfile = join(dir, `mida-pagination-${Date.now()}.mjs`);
+    const outfile = join(bundleDir('mida-pagination-'), 'bundle.mjs');
     const stubs = new Map([
         ['@inertiajs/react', `import React from 'react'; export const Head=()=>null; export const Link=(p)=>React.createElement('a',p,p.children); export const router={on:()=>()=>{},post(){},delete(){}}; export function useForm(initial){const [data,set]=React.useState(initial);return {data,setData:(k,v)=>set(typeof k==='object'?k:{...data,[k]:v}),post(){},processing:false,errors:{}}}`],
         ['lucide-react', `import React from 'react'; export const Trash2=(p)=>React.createElement('trash',p);`],
