@@ -11,6 +11,7 @@ class ManualArticle extends Model
 
     protected $fillable = [
         'slug',
+        'seed_slug',
         'title',
         'category',
         'feature_key',
