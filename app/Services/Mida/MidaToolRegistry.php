@@ -32,6 +32,7 @@ use App\Services\Fine\FineReportWriter;
 use App\Services\SimulationMapService;
 use App\Support\BankNameMatcher;
 use App\Support\ProcessManagementAccess;
+use App\Support\VisualDesignerAccess;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -368,18 +369,33 @@ class MidaToolRegistry
     ];
 
     /**
+     * O papel da pessoa está na lista da ferramenta, ou a ferramenta é para
+     * todos ('*'). LF-1437: «para todos» não inclui o 3D Designer, que só
+     * recebe as ferramentas sem dados de negócio (VisualDesignerAccess).
+     */
+    private function userMayUse(string $name, array $tool, User $user): bool
+    {
+        // Para o 3D Designer a lista só estreita, nunca alarga.
+        if (VisualDesignerAccess::restricts($user) && ! VisualDesignerAccess::allowsMidaTool($name)) {
+            return false;
+        }
+        // LF-100316: a revisão documental segue os painéis que o detalhe do processo mostra ao papel.
+        if ($name === 'get_process_documents_status' && ! ProcessManagementAccess::offersDocumentReview($user)) {
+            return false;
+        }
+
+        return $tool['roles'] === '*' || in_array($user->getRoleNames()->first(), $tool['roles'], true);
+    }
+
+    /**
      * OpenAI tool definitions available to this user, filtered by role.
      */
     public function definitionsForUser(User $user): array
     {
-        $role = $user->getRoleNames()->first();
         $defs = [];
 
         foreach ($this->catalog() as $name => $tool) {
-            if ($name === 'get_process_documents_status' && !ProcessManagementAccess::offersDocumentReview($user)) {
-                continue;
-            }
-            if ($tool['roles'] === '*' || in_array($role, $tool['roles'], true)) {
+            if ($this->userMayUse($name, $tool, $user)) {
                 $defs[] = ['type' => 'function', 'function' => $tool['def']];
             }
         }
@@ -390,13 +406,12 @@ class MidaToolRegistry
     /** Names of the write tools currently available to this user. */
     public function availableWriteTools(User $user): array
     {
-        $role = $user->getRoleNames()->first();
         $names = [];
         foreach ($this->catalog() as $name => $tool) {
             if (! in_array($name, self::WRITE_TOOLS, true)) {
                 continue;
             }
-            if ($tool['roles'] === '*' || in_array($role, $tool['roles'], true)) {
+            if ($this->userMayUse($name, $tool, $user)) {
                 $names[] = $name;
             }
         }
@@ -427,9 +442,8 @@ class MidaToolRegistry
         );
 
         // Defense in depth: re-check role gating at execution time.
-        $role = $user->getRoleNames()->first();
         $tool = $catalog[$name];
-        if ($tool['roles'] !== '*' && ! in_array($role, $tool['roles'], true)) {
+        if (! $this->userMayUse($name, $tool, $user)) {
             return $this->fail("Não tem permissão para usar a ferramenta '{$name}'.");
         }
 
