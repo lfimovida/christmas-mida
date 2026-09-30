@@ -104,7 +104,8 @@ class AcademyTrainerRecordTest extends TestCase
         $this->assertTrue($record->is_active);
 
         // O registo já existia antes de qualquer página (o POST redirecciona sem
-        // seguir); o seletor passa a listá-lo.
+        // seguir). O seletor lista por papel e já o listava em main; isto só
+        // confirma que continua a listar o formador com o registo criado.
         $this->assertContains($trainer->id, $this->selectableUserIds());
         $this->assertSame(1, AcademyTrainer::where('user_id', $trainer->id)->count());
     }
