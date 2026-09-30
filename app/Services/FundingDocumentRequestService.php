@@ -402,6 +402,20 @@ class FundingDocumentRequestService
             return true; // already approved (idempotent)
         }
 
+        $description = self::applyApproval($proposal);
+        self::announceApproval($proposal, $approver, $description, $clientNotified);
+
+        return true;
+    }
+
+    /**
+     * The state change of an approval: timestamp, stage (LF-1097 rules) and
+     * the cleared memo. Returns the history line describing it. Split from the
+     * announcement so a caller holding the row lock (LF-100442) can approve
+     * inside it and send the email only after the commit.
+     */
+    private static function applyApproval(Proposal $proposal): string
+    {
         $memo = $proposal->docs_stage_before_invalidation;
         $inDocsWindow = in_array($proposal->stage, Proposal::DOCS_WINDOW_STAGES, true);
         $restores = $memo !== null && $inDocsWindow;
@@ -425,6 +439,14 @@ class FundingDocumentRequestService
         } elseif ($keepsManualStage) {
             $description .= ' Etapa mantida em «' . $targetStage . '» (alterada manualmente depois da invalidação do documento).';
         }
+
+        return $description;
+    }
+
+    /** History line, email and WhatsApp for an approval already committed. */
+    private static function announceApproval(Proposal $proposal, ?\App\Models\User $approver, string $description, ?bool &$clientNotified): void
+    {
+        $clientNotified = false;
 
         try {
             \App\Models\ProposalStatusHistory::create([
@@ -494,8 +516,6 @@ class FundingDocumentRequestService
                 . WhatsAppService::processLabel($financingLabel, $proposal)
                 . " foi validada pela equipa do Grupo L&F. Vamos avançar com a análise e damos notícias em breve.",
         );
-
-        return true;
     }
 
     /**
@@ -599,24 +619,27 @@ class FundingDocumentRequestService
 
     /**
      * LF-100442 — the credit manager closes the documentation phase herself:
-     * the submission and the approval are recorded in one step, and approve()
-     * does the rest exactly as when she validates a client's submission (stage,
-     * history, email and WhatsApp to the client).
+     * the submission and the approval are recorded in one step, with the same
+     * approval approve() applies when she validates a client's submission
+     * (stage, history, email and WhatsApp).
      *
      * docs_submitted_at is stamped too, not skipped: invalidating a document
      * later (invalidateApproved) and the documents panel both read it.
      *
      * Returns null when the process advanced, or the reason it did not.
-     * $clientNotified comes back from approve() untouched.
+     * $clientNotified says whether the client's email went out, as in approve().
      */
     public static function advanceWithoutClientSubmission(Proposal $proposal, \App\Models\User $manager, ?bool &$clientNotified = null): ?string
     {
         $clientNotified = false;
 
-        // Decide and stamp under the row lock: a double click, or the client
-        // pressing "Submeter" at the same moment, reads the state again after
-        // the first commit and is refused.
-        $refusal = DB::transaction(function () use ($proposal, $manager) {
+        // Decide, stamp and approve under the row lock: a double click, or the
+        // client pressing "Submeter" at the same moment, reads the state again
+        // after the commit and is refused — by then docs_approved_at is set, so
+        // there is no window in which his submission counts as a resubmission
+        // of documentation about to be approved.
+        $description = null;
+        $refusal = DB::transaction(function () use ($proposal, $manager, &$description) {
             $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
             $state = $locked ? self::staffAdvanceState($locked) : null;
             if ($state === null) {
@@ -652,6 +675,8 @@ class FundingDocumentRequestService
                     . $manager->name . ' avançou sem submissão do cliente.',
             ]);
 
+            $description = self::applyApproval($locked);
+
             return null;
         });
 
@@ -659,10 +684,10 @@ class FundingDocumentRequestService
             return $refusal;
         }
 
-        // Outside the lock: approve() sends the email and the WhatsApp message.
-        return self::approve($proposal->fresh(), $manager, $clientNotified)
-            ? null
-            : 'Não foi possível aprovar a documentação.';
+        // Outside the lock: no row held during the SMTP / WhatsApp calls.
+        self::announceApproval($proposal->fresh(), $manager, $description, $clientNotified);
+
+        return null;
     }
 
     /**

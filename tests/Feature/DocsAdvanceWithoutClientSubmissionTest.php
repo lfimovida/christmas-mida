@@ -255,6 +255,25 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
         $this->assertNull($proposal->docs_approved_at);
     }
 
+    public function test_a_returned_process_advances_once_the_team_replaced_what_was_rejected(): void
+    {
+        // The documentation went back to the client (reject() nulls the
+        // submission); the client then emailed the corrected file and the credit
+        // manager filed it, deleting the rejected one. Documents of his that
+        // were approved in the first round stay approved.
+        $proposal = $this->makeProcess();
+        $proposal->forceFill(['docs_last_rejection_at' => now()->subDay(), 'docs_last_rejection_note' => 'Extratos ilegíveis.'])->save();
+        $this->giveIdentityCc($proposal, reviewStatus: 'approved');
+        $this->staffFillsTheRest($proposal, skipTitle: 'Recibos de vencimento');
+        $this->slotUpload($proposal, $this->requirement('Recibos de vencimento'), createdBy: null, reviewStatus: 'approved');
+
+        $this->assertSame(['blocker' => null], FundingDocumentRequestService::staffAdvanceState($proposal->fresh()));
+
+        $this->advance($proposal)->assertSessionHasNoErrors();
+
+        $this->assertSame('Documentos Aprovados', $proposal->fresh()->stage);
+    }
+
     // ——— Not on offer ———
 
     public function test_not_on_offer_while_a_required_document_is_missing(): void

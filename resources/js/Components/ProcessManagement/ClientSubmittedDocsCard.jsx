@@ -925,6 +925,26 @@ export default function ClientSubmittedDocsCard({
         </a>
     );
 
+    // LF-100442 — tudo carregado pela equipa: a gestora pode fechar a fase
+    // documental sem esperar pelo cliente. Rendido antes da primeira submissão
+    // e também com a documentação devolvida (reject() limpa a submissão), por
+    // isso é definido uma vez, como o atalho do Hapi.
+    const staffAdvanceButton = staffAdvance && (
+        <button
+            type="button"
+            onClick={() => setAdvanceOpen(true)}
+            disabled={!!staffAdvance.blocker}
+            className="rounded-full bg-green-600 px-4 py-2 text-xs font-bold text-white hover:bg-green-700 disabled:bg-gray-300 disabled:cursor-not-allowed transition-colors"
+        >
+            ✓ Avançar para Documentos Aprovados
+        </button>
+    );
+    const staffAdvanceNote = staffAdvance && (
+        <p className={`mt-2 text-xs sm:text-right ${staffAdvance.blocker ? 'text-amber-700' : 'text-gray-500'}`}>
+            {staffAdvance.blocker || 'Todos os documentos obrigatórios estão carregados — não é preciso esperar pela submissão do cliente.'}
+        </p>
+    );
+
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             {/* Cabeçalho */}
@@ -1063,6 +1083,9 @@ export default function ClientSubmittedDocsCard({
                                 sinal nenhum dele. Sem seleção envia o conjunto
                                 todo; marcar documentos restringe o envio a
                                 esses. */}
+                            {/* LF-100442 — devolvida ao cliente, mas a equipa já
+                                substituiu o que ele tinha de corrigir. */}
+                            {staffAdvance && staffAdvanceButton}
                             {canSendToBanks && (
                                 <button
                                     type="button"
@@ -1076,6 +1099,7 @@ export default function ClientSubmittedDocsCard({
                                 </button>
                             )}
                         </div>
+                        {staffAdvance && staffAdvanceNote}
                         {/* Quando saiu o último lembrete — só interessa enquanto o
                             cliente ainda deve documentos. */}
                         {canManage && !isReturned && missingDocuments.length > 0 && lastReminderAt && (
@@ -1085,23 +1109,12 @@ export default function ClientSubmittedDocsCard({
                         )}
                     </div>
                 ) : staffAdvance ? (
-                    // LF-100442 — tudo carregado pela equipa: a gestora pode
-                    // fechar a fase documental sem esperar pelo cliente.
                     <div className="sm:text-right sm:max-w-xs">
                         <div className="flex flex-wrap gap-2 sm:justify-end">
                             {hapiPortalLink}
-                            <button
-                                type="button"
-                                onClick={() => setAdvanceOpen(true)}
-                                disabled={!!staffAdvance.blocker}
-                                className="rounded-full bg-green-600 px-4 py-2 text-xs font-bold text-white hover:bg-green-700 disabled:bg-gray-300 disabled:cursor-not-allowed transition-colors"
-                            >
-                                ✓ Avançar para Documentos Aprovados
-                            </button>
+                            {staffAdvanceButton}
                         </div>
-                        <p className={`mt-2 text-xs ${staffAdvance.blocker ? 'text-amber-700' : 'text-gray-500'}`}>
-                            {staffAdvance.blocker || 'Todos os documentos obrigatórios estão carregados — não é preciso esperar pela submissão do cliente.'}
-                        </p>
+                        {staffAdvanceNote}
                     </div>
                 ) : (
                     // Antes da submissão não há bloco de ações — o atalho para o
