@@ -13,6 +13,14 @@ abstract class MidaSyncExternalSource extends Command
 
     public function handle(MidaExternalDocumentSyncService $sync): int
     {
+        // Corre no agendador (routes/console.php): sem a Mida ligada não há
+        // nada que indexar, e não se fazem pedidos à fonte nem aos embeddings.
+        if (! config('services.mida.enabled')) {
+            $this->warn('Mida está desativada (MIDA_ENABLED=false) — nada foi sincronizado.');
+
+            return self::SUCCESS;
+        }
+
         $rawLimit = filter_var($this->option('limit'), FILTER_VALIDATE_INT);
         if ($rawLimit === false || $rawLimit < 1 || $rawLimit > 10) {
             $this->error('A opção --limit tem de ser um número inteiro entre 1 e 10.');
