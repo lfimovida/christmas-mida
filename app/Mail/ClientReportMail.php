@@ -96,8 +96,29 @@ class ClientReportMail extends Mailable
         return $replyTo && filter_var($replyTo, FILTER_VALIDATE_EMAIL) ? [new Address($replyTo)] : [];
     }
 
+    /**
+     * Rodapé de um email de CLIENTE: o contacto da GC (LF-100134), excepto
+     * quando o relay recusou a mailbox dela e o email seguiu do recurso
+     * (GcSenderFallback, rejected_gc) — aí o email mostrado é o endereço que
+     * de facto enviou, não a mailbox que acabou de ser recusada.
+     *
+     * @return array{phone: string, email: string}|null
+     */
+    public static function clientFooterContact(?array $footerContact, ?array $sender): ?array
+    {
+        if ($footerContact !== null && !empty($sender['rejected_gc'])) {
+            $footerContact['email'] = $sender['address'];
+        }
+
+        return $footerContact;
+    }
+
     public function content(): Content
     {
+        // Na PROPRIEDADE e não só no with(): as propriedades públicas entram
+        // na view por cima do with() (Mailable::buildViewData).
+        $this->footerContact = self::clientFooterContact($this->footerContact, $this->clientSender);
+
         return new Content(
             view: 'emails.client-report',
             with: [

@@ -148,7 +148,12 @@ abstract class BaseNotification extends Notification implements ShouldQueue
             in_array($this->getTypeKey(), self::CLIENT_CREDIT_KEYS, true)
             && $this->relatedModel instanceof \App\Models\Proposal
         ) {
-            $viewData['footerContact'] = $this->relatedModel->footerContact();
+            // Depois de o relay recusar a mailbox da GC, o rodapé mostra o
+            // endereço que de facto enviou (ClientReportMail::clientFooterContact).
+            $viewData['footerContact'] = \App\Mail\ClientReportMail::clientFooterContact(
+                $this->relatedModel->footerContact(),
+                $this->senderOverride,
+            );
         }
 
         $mail = (new MailMessage)
