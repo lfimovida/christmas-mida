@@ -289,6 +289,17 @@ class RealVidaMissingCredentialsTest extends TestCase
         $this->assertSame('utilizador-geral', $this->freshRealVidaConfig()['vp']['username']);
     }
 
+    /** Uma credencial é texto: sai tal e qual — sem trim, e "false"/"true" não viram booleanos. */
+    public function test_a_credential_comes_out_exactly_as_written(): void
+    {
+        $this->setEnv('RV_USERNAME', 'utilizador-geral');
+
+        foreach ([' utilizador-vp ', 'false', 'true'] as $written) {
+            $this->setEnv('RV_USERNAME_VP', $written);
+            $this->assertSame($written, $this->freshRealVidaConfig()['vp']['username'], "«{$written}» não saiu tal e qual");
+        }
+    }
+
     public function test_all_variables_empty_leaves_no_credentials(): void
     {
         $this->setEnv('RV_USERNAME_VH', 'utilizador-vh');
