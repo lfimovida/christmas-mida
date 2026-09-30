@@ -3956,6 +3956,7 @@ class RealEstateProcessController extends Controller
             'mode_labels' => RealEstateProcess::CREDIT_MODE_LABELS,
             'modes' => RealEstateProcess::CREDIT_MODES,
             'is_at_stage' => $process->stage === RealEstateProcess::CREDIT_STAGE,
+            'open_hint' => RealEstateStageAutoAdvance::creditOpenHint($process),
             'handoff_at_formatted' => $process->credit_handoff_at?->format('d-m-Y H:i'),
             'handoff_by' => $process->creditHandoffBy?->name,
             'proposal' => RealEstateCreditHandoff::snapshot($process),
