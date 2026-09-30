@@ -22,9 +22,24 @@ use Illuminate\Support\Facades\Schema;
  * Um artigo com editor mas igual ao seed não se tranca, porque a edição já se
  * tinha perdido. Assim continua a receber o seed, incluindo a correção de
  * papéis da LF-100416.
+ *
+ * «Igual ao seed» inclui as versões ANTERIORES do .md. Produção guarda o que o
+ * arranque anterior escreveu, e esse .md pode ter mudado desde então (o
+ * dashboard.md mudou na LF-1390). Sem isto, esse artigo ficava trancado no
+ * texto antigo para sempre.
  */
 return new class extends Migration
 {
+    /**
+     * sha256 de cada versão anterior (já commitada) de database/seeders/manual/<slug>.md,
+     * com `git log` sobre a pasta a 30/09/2026. A versão atual lê-se do disco.
+     */
+    public const PREVIOUS_SEED_SHA256 = [
+        'dashboard' => ['2c6e68fcf66b50d1c8ff79128ac505a30a3e301846ece31bab4fab9eaa956a4e'],
+        'processos-de-credito' => ['b7320a97892f8213d594dc8f33dc0563429ac9c165772f750a57868eda7e0eb8'],
+        'simular' => ['74e69b9ce9b7b00eeed72f08a5f645f53e6bcc0f6ecd2a7f8ddce13d6e9f3d2e'],
+    ];
+
     public function up(): void
     {
         // Re-executável: o DDL do MySQL não é transacional, e um preenchimento
@@ -49,7 +64,9 @@ return new class extends Migration
                 $md = database_path("seeders/manual/{$row->slug}.md");
                 if (is_file($md) && trim((string) file_get_contents($md)) !== '') {
                     $seedStatus = is_file(public_path("img/manual/{$row->slug}.png")) ? 'published' : 'draft';
-                    if ($row->body === file_get_contents($md) && $row->status === $seedStatus) {
+                    $isSeedBody = $row->body === file_get_contents($md)
+                        || in_array(hash('sha256', (string) $row->body), self::PREVIOUS_SEED_SHA256[$row->slug] ?? [], true);
+                    if ($isSeedBody && $row->status === $seedStatus) {
                         return;
                     }
                 }

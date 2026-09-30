@@ -179,7 +179,12 @@ class ManualSeedKeepsAdminEditsTest extends TestCase
         $this->assertSame('published', $statusOnly->status, 'simular tem imagem: o seed publica-o');
 
         ManualArticle::whereKey($edited->id)->update(['updated_by' => $editor->id, 'body' => 'Editado depois do último arranque.']);
-        ManualArticle::whereKey($sameAsSeed->id)->update(['updated_by' => $editor->id]);
+        // «dashboard» com o texto que o arranque ANTERIOR escreveu (antes da
+        // LF-1390) e um editor antigo: é seed, não edição — não se tranca, e
+        // o texto novo chega.
+        $oldDashboard = file_get_contents(base_path('tests/Fixtures/manual/dashboard-antes-lf1390.md'));
+        $this->assertNotSame(file_get_contents(database_path('seeders/manual/dashboard.md')), $oldDashboard);
+        ManualArticle::whereKey($sameAsSeed->id)->update(['updated_by' => $editor->id, 'body' => $oldDashboard]);
         ManualArticle::whereKey($noMd->id)->update(['updated_by' => $editor->id]);
         ManualArticle::whereKey($noEditor->id)->update(['body' => 'Mexido sem editor.']);
         ManualArticle::whereKey($statusOnly->id)->update(['updated_by' => $editor->id, 'status' => 'draft']);
@@ -192,7 +197,9 @@ class ManualSeedKeepsAdminEditsTest extends TestCase
 
         $this->assertNotNull($edited->fresh()->admin_edited_at, 'editado e diferente do seed: tranca');
         $this->assertNotNull($noMd->fresh()->admin_edited_at, 'sem .md e com editor: tranca');
-        $this->assertNull($sameAsSeed->fresh()->admin_edited_at, 'igual ao seed: a edição já se tinha perdido');
+        $this->assertNull($sameAsSeed->fresh()->admin_edited_at, 'igual a uma versão do seed: a edição já se tinha perdido');
+        $this->deploySeed();
+        $this->assertSame(file_get_contents(database_path('seeders/manual/dashboard.md')), $sameAsSeed->fresh()->body, 'o texto novo do .md chega');
         $this->assertNull($noEditor->fresh()->admin_edited_at, 'sem editor: não é do admin');
         $this->assertNotNull($statusOnly->fresh()->admin_edited_at, 'só o estado mudou no admin: tranca');
     }
