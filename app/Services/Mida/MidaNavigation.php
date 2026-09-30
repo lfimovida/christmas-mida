@@ -20,6 +20,9 @@ class MidaNavigation
         'monthly_receipts' => ['comissoes', 'os recibos do mês'],
         'commissions' => ['comissoes', 'as comissões'],
         'processes' => ['processes', 'os processos de crédito'],
+        // O simulador interno: a página «Simular» (/simular) oferece-o a todos
+        // os perfis autenticados; a rota só exige email confirmado.
+        'credit_simulator' => ['credit-simulator.internal', 'o simulador de crédito'],
         'policies' => ['proposal.review', 'as apólices'],
         'at_risk_policies' => ['reminders.at-risk', 'as apólices em risco'],
         'leads' => ['leads.index', 'as leads'],
@@ -67,6 +70,9 @@ class MidaNavigation
     private const TARGET_NOUNS = [
         'calendar' => 'calendario',
         'notifications' => 'notificacoes',
+        // Antes de «processos de credito»: sem destino próprio, o modelo
+        // mandava «abre o simulador de crédito» para /processos.
+        'credit_simulator' => 'simulador de credito(?: habitacao)?',
         'processes' => 'processos(?: de credito)?',
         'at_risk_policies' => 'apolices em risco',
         'policies' => 'apolices',
@@ -448,7 +454,7 @@ class MidaNavigation
             // dele, e é isso que a frase diz.
             return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
-        if ($destination === 'leads' && !$user->hasVerifiedEmail()) {
+        if (in_array($destination, ['leads', 'credit_simulator'], true) && !$user->hasVerifiedEmail()) {
             return $this->failure('Confirme o seu endereço de email antes de abrir esta página.');
         }
         if (in_array($destination, ['documents', 'calendar'], true)
