@@ -175,6 +175,40 @@ class ProcessEmailHttpTest extends TestCase
                 ->where('days.0.processes.0.proposal_id', $mine->id));
     }
 
+    public function test_the_thread_is_split_by_who_each_email_is_with(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001'); // holder: joana.martins@cliente.test
+        \App\Models\ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => 'documents_sent_to_bank',
+            'recipient_email' => 'gestor@bpi.test', 'recipient_name' => 'BPI', 'subject' => '[LF-5001] Documentação',
+            'message_id' => 'lf.1.abc@lf.test', 'context' => ['bank_name' => 'BPI'], 'sent_at' => now()->subHour(),
+        ]);
+        $bank = $this->storeEmail($gc, $proposal, ['from_email' => 'outro.gestor@bpi.test']);
+        $client = $this->storeEmail($gc, $proposal, ['from_email' => 'Joana.Martins@cliente.test']);
+        $other = $this->storeEmail($gc, $proposal, ['from_email' => 'contabilista@escritorio.test']);
+        $toBank = $this->storeEmail($gc, $proposal, ['direction' => 'out', 'from_email' => $gc->email, 'to' => [['email' => 'gestor@bpi.test', 'name' => null]], 'read_at' => now()]);
+
+        $json = $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->assertOk()->json();
+
+        $partyOf = collect($json['items'])->pluck('party', 'id');
+        $this->assertSame('bank:BPI', $partyOf[$bank->id]);
+        $this->assertSame('client', $partyOf[$client->id]);
+        $this->assertSame('other', $partyOf[$other->id]);
+        $this->assertSame('bank:BPI', $partyOf[$toBank->id]);
+        $this->assertSame('bank:BPI', $partyOf['log-' . \App\Models\ProposalEmailLog::sole()->id]);
+
+        // Client first, banks, then «Outros»; with counts, the unread-at-open
+        // flag, and who «Novo email» in that tab writes to.
+        $this->assertSame(['client', 'bank:BPI', 'other'], array_column($json['parties'], 'key'));
+        $parties = collect($json['parties'])->keyBy('key');
+        $this->assertSame(3, $parties['bank:BPI']['count']);
+        $this->assertSame(1, $parties['bank:BPI']['new']);
+        $this->assertSame('gestor@bpi.test', $parties['bank:BPI']['recipient']);
+        $this->assertSame('joana.martins@cliente.test', $parties['client']['recipient']);
+        $this->assertSame('contabilista@escritorio.test', $parties['other']['recipient']);
+    }
+
     public function test_opening_the_thread_marks_only_her_received_emails_as_read(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');

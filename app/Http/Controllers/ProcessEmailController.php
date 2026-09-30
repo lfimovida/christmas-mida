@@ -298,6 +298,14 @@ class ProcessEmailController extends Controller
             ->reverse()
             ->values();
 
+        // The ones still unread before this open: the tabs flag them as new.
+        $newIds = ProcessEmail::where('proposal_id', $proposal->id)
+            ->where('user_id', $user->id)
+            ->where('direction', ProcessEmail::DIRECTION_IN)
+            ->whereNull('read_at')
+            ->pluck('id')
+            ->flip();
+
         // Abrir o fio é ler: os emails recebidos NA CAIXA DELA deixam de
         // contar como novos na caixa inteligente.
         ProcessEmail::where('proposal_id', $proposal->id)
@@ -329,6 +337,7 @@ class ProcessEmailController extends Controller
             'truncated'  => (bool) $e->truncated,
             'purged'     => $e->purged_at !== null,
             'can_reply'  => ! $withdrawn && $e->purged_at === null,
+            'new'        => $newIds->has($e->id),
             'attachments' => $e->attachments->map(fn (ProcessEmailAttachment $a) => self::attachmentPayload($proposal, $a, $withdrawn, $liveDocIds->has($a->document_id)))->values()->all(),
         ]);
 
@@ -356,6 +365,7 @@ class ProcessEmailController extends Controller
             ]);
 
         $all = $items->concat($platform)->sortBy('sort_at')->values();
+        [$all, $parties] = self::withParties($proposal, $all);
 
         $summaries = ProcessEmailSummary::where('proposal_id', $proposal->id)->get()->mapWithKeys(fn ($s) => [
             $s->day->toDateString() => [
@@ -372,6 +382,7 @@ class ProcessEmailController extends Controller
             'ai_enabled'          => ProcessEmailSummarizer::enabled() && ! $withdrawn,
             'ai_notice'           => self::AI_NOTICE,
             'items'               => $all,
+            'parties'             => $parties,
             'summaries'           => $summaries,
             'document_categories' => $withdrawn ? [] : self::documentCategories($proposal),
             'holders'             => self::holderOptions($proposal),
@@ -697,6 +708,83 @@ class ProcessEmailController extends Controller
             ->map(fn ($h) => ['email' => mb_strtolower($h->email), 'label' => ($h->name ?: 'Titular')]);
 
         return $banks->concat($holders)->unique('email')->values()->all();
+    }
+
+    /**
+     * Who each email is with, for the tabs of the «Email do processo» card:
+     * a bank contacted in this process (the same domain rule as «banco
+     * respondeu»), the client (a holder's email), or «Outros». A received email
+     * belongs to its sender; one she sent, to its recipients.
+     *
+     * @return array{0: \Illuminate\Support\Collection, 1: array<int, array{key: string, label: string, kind: string, count: int, new: int, recipient: ?string}>}
+     */
+    private static function withParties(Proposal $proposal, $items): array
+    {
+        $matcher = app(\App\Services\ProcessEmail\ProcessEmailMatcher::class);
+        $proposal->loadProposalDetails();
+        $holderEmails = collect($proposal->proposalDetails?->accountHolders ?? [])
+            ->pluck('email')
+            ->filter(fn ($e) => filter_var($e, FILTER_VALIDATE_EMAIL))
+            ->map(fn ($e) => mb_strtolower(trim($e)))
+            ->values();
+
+        $bankCache = [];
+        $bankOf = function (?string $address) use (&$bankCache, $matcher, $proposal): ?string {
+            $address = mb_strtolower(trim((string) $address));
+            if ($address === '') {
+                return null;
+            }
+            if (! array_key_exists($address, $bankCache)) {
+                $bankCache[$address] = $matcher->bankFor($proposal, $address);
+            }
+
+            return $bankCache[$address];
+        };
+
+        $parties = [];
+        $items = $items->map(function (array $item) use (&$parties, $holderEmails, $bankOf) {
+            $addresses = $item['direction'] === ProcessEmail::DIRECTION_IN
+                ? [$item['from_email'] ?? null]
+                : array_merge($item['to'] ?? [], $item['cc'] ?? []);
+            $addresses = array_values(array_filter(array_map(fn ($a) => mb_strtolower(trim((string) $a)), $addresses)));
+
+            $bank = $item['bank_name'] ?? null;
+            foreach ($addresses as $address) {
+                $bank ??= $bankOf($address);
+            }
+
+            if ($bank) {
+                [$key, $label, $kind] = ['bank:' . $bank, $bank, 'bank'];
+            } elseif (array_intersect($addresses, $holderEmails->all())) {
+                [$key, $label, $kind] = ['client', 'Cliente', 'client'];
+            } else {
+                [$key, $label, $kind] = ['other', 'Outros', 'other'];
+            }
+
+            $parties[$key] ??= ['key' => $key, 'label' => $label, 'kind' => $kind, 'count' => 0, 'new' => 0, 'recipient' => null];
+            $parties[$key]['count']++;
+            $parties[$key]['new'] += ! empty($item['new']) ? 1 : 0;
+            // «Novo email» in this tab writes to whoever this conversation is
+            // with: the latest address seen (items come oldest first).
+            if ($addresses !== []) {
+                $parties[$key]['recipient'] = $addresses[0];
+            }
+            $item['party'] = $key;
+
+            return $item;
+        });
+
+        if (isset($parties['client']) && $holderEmails->isNotEmpty()) {
+            $parties['client']['recipient'] = $holderEmails->first();
+        }
+
+        $order = ['client' => 0, 'bank' => 1, 'other' => 2];
+        $parties = collect($parties)
+            ->sortBy(fn ($p) => [$order[$p['kind']], $p['label']])
+            ->values()
+            ->all();
+
+        return [$items, $parties];
     }
 
     /**

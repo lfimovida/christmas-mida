@@ -151,9 +151,9 @@ function EmailItem({ item, canReply, onReply, onSave, highlighted = false }) {
     );
 }
 
-function Composer({ data, replyTo, onCancel, onSent, proposalId }) {
+function Composer({ data, replyTo, initialTo = "", onCancel, onSent, proposalId }) {
     const mine = data?.mailbox?.email || "";
-    const [to, setTo] = useState(replyTo ? replyRecipients(replyTo, mine).join(", ") : "");
+    const [to, setTo] = useState(replyTo ? replyRecipients(replyTo, mine).join(", ") : initialTo || "");
     const [cc, setCc] = useState("");
     const [subject, setSubject] = useState("");
     const [body, setBody] = useState("");
@@ -344,6 +344,8 @@ export default function ProcessEmailCard({ proposalId, revision = null, onDocume
     const [composer, setComposer] = useState(null); // null | { replyTo }
     const [saving, setSaving] = useState(null);
     const [showAll, setShowAll] = useState(false);
+    // Tab: "all" or the key of who the emails are with (client, bank:<name>, other).
+    const [party, setParty] = useState("all");
     const [collapsed, setCollapsed] = useState(false);
 
     const load = useCallback(async () => {
@@ -389,13 +391,17 @@ export default function ProcessEmailCard({ proposalId, revision = null, onDocume
         const all = data.items || [];
         const index = all.findIndex((i) => i.kind === "email" && i.id === id);
         if (index === -1) return;
+        setParty("all");
         if (index < all.length - 15) setShowAll(true);
         setHighlightId(id);
         requestAnimationFrame(() => document.getElementById(`email-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
         setTimeout(() => setHighlightId(null), 4000);
     }, [data]);
 
-    const items = data?.items || [];
+    const allItems = data?.items || [];
+    const parties = data?.parties || [];
+    const activeParty = parties.find((p) => p.key === party) || null;
+    const items = activeParty ? allItems.filter((i) => i.party === activeParty.key) : allItems;
     const visible = showAll ? items : items.slice(-15);
     const groups = groupByDay(visible);
     const canSend = !!data?.send?.allowed;
@@ -450,6 +456,31 @@ export default function ProcessEmailCard({ proposalId, revision = null, onDocume
                                 {" "}Aqui entram os emails com <strong>{data.token}</strong> no assunto e as respostas aos emails do processo; o resto da tua caixa não.
                             </p>
 
+                            {parties.length > 1 && (
+                                <div className="mb-3 flex flex-wrap gap-2" role="tablist" aria-label="Com quem">
+                                    {[{ key: "all", label: "Todos", count: allItems.length, new: parties.reduce((n, p) => n + p.new, 0) }, ...parties].map((p) => {
+                                        const active = (activeParty?.key || "all") === p.key;
+                                        return (
+                                            <button
+                                                key={p.key}
+                                                type="button"
+                                                role="tab"
+                                                aria-selected={active}
+                                                onClick={() => {
+                                                    setParty(p.key);
+                                                    setComposer(null);
+                                                }}
+                                                className={`inline-flex min-h-[32px] sm:min-h-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${active ? "bg-primary text-white" : "border border-gray-300 text-gray-600 hover:bg-gray-50"}`}
+                                            >
+                                                {p.label}
+                                                <span className={active ? "text-white/80" : "text-gray-400"}>{p.count}</span>
+                                                {p.new > 0 && <span className="h-2 w-2 rounded-full bg-accent" aria-label="por ler" />}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            )}
+
                             {items.length === 0 ? (
                                 <p className="text-sm text-gray-500">Ainda não há emails deste processo.</p>
                             ) : (
@@ -463,14 +494,14 @@ export default function ProcessEmailCard({ proposalId, revision = null, onDocume
                                         {groups.map((g) => (
                                             <div key={g.day} className="space-y-2">
                                                 <p className="text-center text-[11px] font-bold uppercase tracking-wide text-gray-400">{dayLabel(g.day)}</p>
-                                                <DaySummary
+                                                {!activeParty && <DaySummary
                                                     day={g.day}
                                                     summary={data.summaries?.[g.day]}
                                                     aiEnabled={data.ai_enabled && g.items.some((i) => i.kind === "email")}
                                                     aiNotice={data.ai_notice}
                                                     proposalId={proposalId}
                                                     onDone={load}
-                                                />
+                                                />}
                                                 {g.items.map((item) => (
                                                     <EmailItem
                                                         key={item.id}
@@ -489,9 +520,10 @@ export default function ProcessEmailCard({ proposalId, revision = null, onDocume
 
                             {composer ? (
                                 <Composer
-                                    key={composer.replyTo?.id || "new"}
+                                    key={composer.replyTo?.id || `new-${activeParty?.key || "all"}`}
                                     data={data}
                                     replyTo={composer.replyTo}
+                                    initialTo={activeParty?.recipient || ""}
                                     proposalId={proposalId}
                                     onCancel={() => setComposer(null)}
                                     onSent={() => {
@@ -507,7 +539,11 @@ export default function ProcessEmailCard({ proposalId, revision = null, onDocume
                                         disabled={!canSend}
                                         className="bg-primary text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-primary/90 disabled:opacity-60"
                                     >
-                                        Novo email
+                                        {activeParty?.kind === "bank"
+                                            ? `Novo email para o ${activeParty.label}`
+                                            : activeParty?.kind === "client"
+                                              ? "Novo email para o cliente"
+                                              : "Novo email"}
                                     </button>
                                     {!canSend && data.send?.reason && <span className="text-xs text-gray-500">{data.send.reason}</span>}
                                 </div>
