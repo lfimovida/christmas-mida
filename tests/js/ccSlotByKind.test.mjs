@@ -39,9 +39,12 @@ test('pedido renomeado com a chave do CC: desenha-se por lados', () => {
 
 test('o título antigo sem a chave é uma categoria como as outras', () => {
     const tree = render(React.createElement(Card, props({
-        id: 2, title: 'Cartão de Cidadão', is_cc_slot: false, category_status: 'nao_submetido', files: [],
+        id: 2, title: 'Cartão de Cidadão', is_cc_slot: false, category_status: 'pending',
+        files: [{ id: 77, name: 'ficheiro.pdf', label: 'ficheiro.pdf', review_status: 'pending' }],
     })));
-    assert.ok(!textOf(tree).includes('Frente do CC'), 'sem a chave não há slots por lado');
+    const text = textOf(tree);
+    assert.ok(text.includes('ficheiro.pdf'), 'âncora: a categoria é desenhada, com o ficheiro');
+    assert.ok(!text.includes('Frente do CC'), 'sem a chave não há slots por lado');
 });
 
 console.log(`ccSlotByKind: ${passed} passed`);

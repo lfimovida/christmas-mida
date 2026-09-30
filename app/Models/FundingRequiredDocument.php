@@ -33,8 +33,11 @@ class FundingRequiredDocument extends Model
         // As migrações antigas criam pedidos por este modelo ANTES de a coluna
         // existir (2026_10_01_090000 marca-os depois): sem a coluna não se toca.
         static::creating(function (self $doc) {
+            // Um tipo tem um só pedido do CC: se o original foi renomeado, um
+            // pedido novo com o título antigo é um pedido comum.
             if ($doc->kind === null && trim((string) $doc->title) === self::CC_TITLE
-                && Schema::hasColumn($doc->getTable(), 'kind')) {
+                && Schema::hasColumn($doc->getTable(), 'kind')
+                && !static::where('financing_type', $doc->financing_type)->ccSlot()->exists()) {
                 $doc->kind = self::KIND_CC;
             }
         });

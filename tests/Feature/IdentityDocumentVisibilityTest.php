@@ -228,4 +228,49 @@ class IdentityDocumentVisibilityTest extends TestCase
         $this->assertArrayNotHasKey($doc->id, $summary['files'] ?? []);
         $this->assertNull($summary['ready'], 'Um processo com só um passaporte não tem ciclo para fechar.');
     }
+    /**
+     * LF-100415 (seguimento): o pedido do CC reconhece-se pela chave
+     * (funding_required_documents.kind) e não pelo título. Depois de a L&F o
+     * renomear em admin, o painel do processo continua a receber a linha do
+     * CC marcada (is_cc_slot) e com a identificação dada na criação, e a página
+     * pública do cliente continua a tratá-la como o CC (is_cc).
+     */
+    public function test_a_renamed_cc_request_is_still_the_cc_on_the_panel_and_on_the_public_page(): void
+    {
+        $slot = \App\Models\FundingRequiredDocument::forType('Crédito Pessoal')->ccSlot()->firstOrFail();
+        $slot->update(['title' => 'Documento de identificação (frente e verso)']);
+
+        $proposal = $this->makeProcess();
+        $holder = $this->makeHolder($proposal, 'João Silva', 'cc');
+        $doc = $this->makeIdentityDocument($proposal, $holder, 'cc', 'front');
+
+        $response = $this->actingAs($this->creditManager)->get("/processos/detalhe/{$proposal->id}");
+        $response->assertOk();
+        $rows = [];
+        foreach ($response->viewData('page')['props']['proposal']['fundingProposal']['accountHolders'] ?? [] as $h) {
+            if (($h['id'] ?? null) === $holder->id) {
+                $rows = $h['required_documents'] ?? [];
+            }
+        }
+        $ccRows = array_values(array_filter($rows, fn ($r) => ($r['is_cc_slot'] ?? null) === true));
+        $this->assertCount(1, $ccRows, 'uma e só uma linha do CC');
+        $this->assertSame('Documento de identificação (frente e verso)', $ccRows[0]['title']);
+        $this->assertSame([$doc->id], array_column($ccRows[0]['files'], 'id'), 'a identificação da criação continua na linha do CC');
+        $this->assertGreaterThan(1, count($rows), 'âncora: há outras linhas');
+        foreach ($rows as $r) {
+            if ($r['required_document_id'] !== $slot->id) {
+                $this->assertFalse($r['is_cc_slot'], "{$r['title']} não é o CC");
+            }
+        }
+
+        // A página pública do cliente.
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update([
+            'docs_request_token' => 'tok-cc-renomeado', 'rgpd_consent_flow_exempt' => true, 'stage' => 'Documentos requisitados',
+        ]);
+        $public = $this->get(route('public.docs.show', 'tok-cc-renomeado'));
+        $public->assertOk();
+        $required = collect($public->viewData('page')['props']['requiredDocuments']);
+        $this->assertTrue($required->firstWhere('id', $slot->id)['is_cc']);
+        $this->assertSame(1, $required->where('is_cc', true)->count());
+    }
 }

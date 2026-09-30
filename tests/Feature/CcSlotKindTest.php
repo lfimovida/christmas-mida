@@ -150,6 +150,26 @@ class CcSlotKindTest extends TestCase
         $od = $this->user('OperationsDirector');
         $this->actingAs($od)->get(route('documents.view', $cc->id))->assertForbidden();
         $this->actingAs($ceo)->get(route('documents.edit', $cc->id))->assertNotFound();
+        $this->actingAs($ceo)->get(route('documents.manage'))->assertOk()
+            ->assertInertia(fn ($page) => $page->where('documents', fn ($docs) => !collect($docs)->pluck('id')->contains($cc->id)));
+    }
+
+    /**
+     * Um segundo pedido com o título do CC no mesmo tipo (depois de o original
+     * ter sido renomeado) não passa a ser outro CC: cada tipo tem um só.
+     */
+    public function test_a_type_never_gets_a_second_cc_slot(): void
+    {
+        $slot = $this->ccSlot();
+        $slot->update(['title' => 'Documento de identificação']);
+
+        $again = FundingRequiredDocument::create(['financing_type' => 'Crédito Pessoal', 'title' => FundingRequiredDocument::CC_TITLE, 'order' => 9]);
+        $this->assertNull($again->fresh()->kind);
+        $this->assertSame(1, FundingRequiredDocument::forType('Crédito Pessoal')->ccSlot()->count());
+
+        // Âncora: noutro tipo, o mesmo título nasce com a chave.
+        $other = FundingRequiredDocument::create(['financing_type' => 'Nova Aquisição', 'title' => FundingRequiredDocument::CC_TITLE, 'order' => 1]);
+        $this->assertSame(FundingRequiredDocument::KIND_CC, $other->fresh()->kind);
     }
 
     /**
@@ -203,5 +223,25 @@ class CcSlotKindTest extends TestCase
         $proposal = $proposal->fresh();
         $proposal->loadProposalDetails();
         $this->assertTrue($proposal->ccRequirementMet());
+    }
+    /**
+     * O seeder apagava as linhas cujo título não está na lista: um CC
+     * renomeado era apagado e os CCs carregados nele perdiam o pedido (FK
+     * nullOnDelete), saindo da regra de identidade. Agora fica.
+     */
+    public function test_the_seeder_keeps_a_renamed_cc_slot_and_its_uploads(): void
+    {
+        $this->seed(\Database\Seeders\FundingRequiredDocumentsSeeder::class);
+        $slot = FundingRequiredDocument::forType('Crédito Pessoal')->ccSlot()->firstOrFail();
+        $slot->update(['title' => 'Documento de identificação']);
+        [, $cc] = $this->processWithSlotUpload($slot);
+
+        $this->seed(\Database\Seeders\FundingRequiredDocumentsSeeder::class);
+
+        $this->assertNotNull($slot->fresh(), 'o pedido do CC renomeado não é apagado');
+        $this->assertSame($slot->id, $cc->fresh()->funding_required_document_id);
+        $this->assertSame(1, FundingRequiredDocument::forType('Crédito Pessoal')->ccSlot()->count(), 'nem ganha um gémeo');
+        // Âncora: o seeder correu — os outros pedidos do tipo existem.
+        $this->assertGreaterThan(1, FundingRequiredDocument::forType('Crédito Pessoal')->count());
     }
 }
