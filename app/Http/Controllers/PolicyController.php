@@ -369,8 +369,13 @@ class PolicyController extends Controller
             $policy->number = $newNumber;
             $policy->save();
 
-            // LF-100434 — o detalhe de meses fechados fica com o número com que foi pago.
-            CommissionMonthLock::renameOpenCommissionPolicies($oldNumber, $newNumber, ['entry' => 'PolicyController::update', 'user_id' => $user->id]);
+            // Renumera o detalhe de TODOS os meses, pagos incluídos, de propósito
+            // (LF-100434): `policy_number` é o único elo entre a apólice e o
+            // histórico de comissões — as devoluções da reactivação (LF-150,
+            // BaseCommissionCalculator::reversalsForReactivatedPolicies) e o
+            // PolicyReactivationService procuram pelo número ACTUAL. Deixar os
+            // meses pagos no número antigo perdia o dinheiro devido ao agente.
+            CommissionPolicy::where('policy_number', $oldNumber)->update(['policy_number' => $newNumber]);
             DB::table('import_conflicts')->where('policy_number', $oldNumber)->update(['policy_number' => $newNumber]);
 
             DB::table('policy_number_changes')->insert([

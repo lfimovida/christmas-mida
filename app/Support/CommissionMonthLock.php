@@ -84,35 +84,6 @@ final class CommissionMonthLock
         return ['deleted' => count($open), 'kept' => count($closed)];
     }
 
-    /**
-     * LF-100434 — renumerar uma apólice (PolicyController::update) reescrevia
-     * o `policy_number` do detalhe de TODOS os meses, pagos incluídos: o PDF
-     * e a lista de um mês pago mostravam depois um número que não era o do
-     * pagamento. Só as linhas dos meses por pagar acompanham o novo número;
-     * as dos meses fechados ficam com o número com que foram pagas.
-     *
-     * @param  array<string, mixed>  $context  quem pediu e por onde (fica no log)
-     * @return array{renamed: int, kept: int}
-     */
-    public static function renameOpenCommissionPolicies(string $oldNumber, string $newNumber, array $context = []): array
-    {
-        [$open, $closed] = self::partitionCommissionPolicies($oldNumber);
-
-        if ($open !== []) {
-            CommissionPolicy::whereIn('id', $open)->update(['policy_number' => $newNumber]);
-        }
-
-        if ($closed !== []) {
-            Log::info('Linhas de comissão de meses fechados mantêm o número antigo ao renumerar a apólice (LF-100434)', $context + [
-                'old_number' => $oldNumber,
-                'new_number' => $newNumber,
-                'kept_ids' => $closed,
-            ]);
-        }
-
-        return ['renamed' => count($open), 'kept' => count($closed)];
-    }
-
     /** Uma linha de detalhe pertence a um mês fechado? (mês da comissão dela) */
     public static function isCommissionPolicyLocked(CommissionPolicy $row): bool
     {

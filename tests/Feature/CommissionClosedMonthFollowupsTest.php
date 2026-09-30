@@ -298,23 +298,24 @@ class CommissionClosedMonthFollowupsTest extends TestCase
     // ── 3. Renumerar a apólice ──────────────────────────────────────────
 
     /**
-     * PolicyController::update reescrevia o número no detalhe de TODOS os
-     * meses; o de um mês pago fica com o número com que foi pago.
+     * Decisão contrária ao follow-up inicial (revisões A/B do #494): o
+     * detalhe de TODOS os meses segue o novo número. `policy_number` é o único
+     * elo para o histórico — as devoluções da reactivação (LF-150) somam as
+     * linhas 'C' de meses anteriores (pagos) pelo número ACTUAL; deixá-las no
+     * número antigo perdia o dinheiro devido ao agente.
      */
-    public function test_renaming_a_policy_keeps_the_paid_month_detail_on_the_old_number(): void
+    public function test_renaming_a_policy_moves_the_whole_detail_history_including_paid_months(): void
     {
         $policy = $this->policy();
-        $oldNumber = $policy->number;
         [$paidRow, $openRow, $otherPolicy] = $this->detailRows($policy);
 
         $this->actingAs($this->ceo)
             ->patch(route('policy.update', $policy->id), ['number' => '07/777777'])
             ->assertSessionHasNoErrors();
 
-        // Âncora: a renumeração aconteceu (apólice e detalhe do mês por pagar).
         $this->assertSame('07/777777', $policy->fresh()->number);
         $this->assertSame('07/777777', $openRow->fresh()->policy_number);
-        $this->assertSame($oldNumber, $paidRow->fresh()->policy_number, 'O detalhe do mês pago foi renumerado.');
+        $this->assertSame('07/777777', $paidRow->fresh()->policy_number, 'O histórico do mês pago ficou no número antigo.');
         $this->assertSame('07/000001', $otherPolicy->fresh()->policy_number);
     }
 
