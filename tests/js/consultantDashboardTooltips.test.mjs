@@ -17,7 +17,8 @@ import assert from 'node:assert';
 import { build } from 'esbuild';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -45,9 +46,7 @@ globalThis.route = (name) => '/__route__/' + name;
 // Personal.jsx and sectorLayout read the query string at render time.
 globalThis.window = { location: { search: '', pathname: '/painel', origin: 'http://localhost' }, history: { state: {}, replaceState() {} } };
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'consultant-tooltips-'));
+const dir = bundleDir('consultant-tooltips-');
 const inertiaStub = join(dir, 'inertia-stub.js');
 const infoTipStub = join(dir, 'infotip-stub.js');
 writeFileSync(inertiaStub, INERTIA_STUB);
