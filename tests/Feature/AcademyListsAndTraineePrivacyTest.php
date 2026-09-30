@@ -76,7 +76,7 @@ class AcademyListsAndTraineePrivacyTest extends TestCase
         $user->forceFill(['name' => $name])->save();
         $this->withPersonalData($user, $suffix);
 
-        return AcademyTrainer::create(['user_id' => $user->id, 'is_active' => true]);
+        return AcademyTrainer::firstOrCreate(['user_id' => $user->id], ['is_active' => true]);
     }
 
     private function classFor(AcademyTrainer $trainer, string $nome): AcademyClass
@@ -275,7 +275,7 @@ class AcademyListsAndTraineePrivacyTest extends TestCase
         foreach (['AcademyDirector', 'CEO', 'SuperAdmin'] as $role) {
             // Com Trainer também: o papel de diretor continua a mandar.
             $viewer = $this->userWithRoles($role, 'Trainer');
-            AcademyTrainer::create(['user_id' => $viewer->id, 'is_active' => true]);
+            AcademyTrainer::firstOrCreate(['user_id' => $viewer->id], ['is_active' => true]);
             $this->actingAs($viewer);
 
             $this->get(route('academy.trainer.trainees.show', $theirs->id))

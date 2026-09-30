@@ -17,6 +17,7 @@ import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/Proces
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import SendWithoutFineDialog from "@/Components/ProcessManagement/SendWithoutFineDialog";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
+import ProcessEmailCard from "@/Components/ProcessManagement/ProcessEmailCard";
 import MessageTextarea, { MessagePreview } from "@/Components/ProcessManagement/MessageTextarea";
 import FileInput from "@/Components/FileInput";
 import WhatsAppMedia, { whatsappAttachmentProblem, whatsappSaveCategoryOptions, WHATSAPP_ATTACHMENT_ACCEPT } from "@/Components/ProcessManagement/WhatsAppMedia";
@@ -7757,7 +7758,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             onSuccess: (page) => {
                 const warning = page?.props?.flash?.warning;
                 if (warning) {
-                    handleToast({ message: 'Processo guardado, mas o email ao cliente falhou', description: warning, type: 'warning' });
+                    handleToast({ message: 'Processo guardado, mas o email ao cliente não saiu', description: warning, type: 'warning' });
                 } else {
                     handleToast({ message: 'Processo guardado com sucesso!', type: 'success' });
                 }
@@ -8471,7 +8472,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 <ClientSubmittedDocsCard
                                     groups={docGroups}
                                     proposalId={proposal?.id}
-                                    title={(docsSubmitted || docsReturned) ? 'Documentos Submetidos pelo Cliente' : 'Documentos do Processo'}
+                                    // LF-100442 — advanced by the team: the client submitted nothing.
+                                    title={(docsSubmitted || docsReturned) && !docsRequest.advanced_by_team ? 'Documentos Submetidos pelo Cliente' : 'Documentos do Processo'}
                                     showSubmissionChrome={docsSubmitted}
                                     returnedAt={docsReturned ? docsRequest.last_rejection_at_formatted : null}
                                     returnedNote={docsReturned ? docsRequest.last_rejection_note : null}
@@ -8495,6 +8497,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     canInvalidate={!!docsRequest.can_validate && !stageIsTerminal && (docsApproved || docsReturned)}
                                     pendingBankSends={(scheduledBankSends || []).filter((s) => s.status === 'pending').length}
                                     stageAfterApproval={docsRequest.stage_after_approval || null}
+                                    staffAdvance={docsRequest.staff_advance || null}
                                     // Downloading is not validating: it follows whoever can
                                     // already see the documents and outlives the cycle.
                                     canDownload={!!effectivePermissions.canViewDocuments}
@@ -8505,7 +8508,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     // picks that copy.
                                     canDelete={!!effectivePermissions.canDeleteDocuments}
                                     docsApproved={docsApproved}
-                                    lastSubmission={docsRequest.submitted_at_formatted || null}
+                                    lastSubmission={docsRequest.advanced_by_team ? null : (docsRequest.submitted_at_formatted || null)}
                                     submissionHistory={docsRequest.submission_history || []}
                                     approvedAt={docsRequest.approved_at_formatted || null}
                                     rejectionHistory={docsRequest.rejection_history || []}
@@ -8743,6 +8746,20 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     proposalId={proposal?.id}
                                     saveCategoryOptions={whatsappSaveCategoryOptions(docCategoryOptions, identityCategoryId)}
                                     holderOptions={docHolderOptions}
+                                />
+                            </section>
+                        )}
+
+                        {/* Email do processo (LF-100372): os emails da caixa da
+                            gestora ligados a este processo, nos dois sentidos,
+                            com resposta e «Guardar como documento». Só para a
+                            regra dos Bancos Mutuantes (permissão do servidor). */}
+                        {!proposal?.is_mock && effectivePermissions.canUseProcessEmail && (
+                            <section className="mb-6 sm:mb-8">
+                                <ProcessEmailCard
+                                    proposalId={proposal?.id}
+                                    revision={stateRevision}
+                                    onDocumentsChanged={() => router.reload({ only: LIVE_SYNC_PROPS, preserveScroll: true, preserveState: true })}
                                 />
                             </section>
                         )}

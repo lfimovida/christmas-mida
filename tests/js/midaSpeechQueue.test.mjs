@@ -522,8 +522,8 @@ test("uma resposta a caminho da pessoa ANTERIOR não aterra no painel da nova", 
     assert.ok(/sendStreaming\(id, text, gen\)/.test(send), "e passá-la ao caminho streaming");
     assert.equal(
         (send.match(/if \(gen !== turnGenRef\.current\) return;/g) || []).length,
-        3,
-        "os três pontos em que se volta de um await — criar a conversa, o caminho alternativo e o catch — desistem todos"
+        4,
+        "criar a conversa, terminar streaming, o caminho alternativo e o catch desistem quando a geração mudou"
     );
 
     const stream = src.slice(src.indexOf("const sendStreaming = useCallback"), src.indexOf("const onTranscript = "));

@@ -74,6 +74,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
         // LF-100197
         'paymentsInternal' => 'payments.internal',
         'paymentsConsultant' => 'payments.consultant',
+        // LF-100372 — o envelope do topo (caixa inteligente do email dos processos).
+        'processEmail' => 'process-email.inbox',
     ];
 
     /**
@@ -100,6 +102,7 @@ class HomepageCardRouteCoherenceTest extends TestCase
         // LF-100197 — `role:` manda para a página inicial.
         'paymentsInternal' => 'homepage',
         'paymentsConsultant' => 'homepage',
+        'processEmail' => 404,
     ];
 
     protected function setUp(): void
@@ -107,6 +110,9 @@ class HomepageCardRouteCoherenceTest extends TestCase
         parent::setUp();
 
         $this->seed(RolesSeeder::class);
+        // LF-100372 — o email dos processos vem desligado por omissão; aqui
+        // liga-se, para o envelope ser percorrido como os outros cartões.
+        config(['process_email.enabled' => true]);
         BusinessSector::firstOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'insurances']);
         BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'fundings']);
     }
@@ -203,7 +209,11 @@ class HomepageCardRouteCoherenceTest extends TestCase
                     }
                 } else {
                     $withheld++;
-                    if (! $this->refused($response, $card)) {
+                    // LF-1437 — o 3D Designer é recusado com 403 em qualquer rota
+                    // fora da sua lista (RestrictVisualDesigner), antes da guarda
+                    // própria da rota.
+                    $refusedEarly = $role === \App\Support\VisualDesignerAccess::ROLE && $status === 403;
+                    if (! $refusedEarly && ! $this->refused($response, $card)) {
                         $divergences[] = "{$role}: cartão {$card} escondido, mas a rota não recusa como devia ({$this->describe($response)})";
                     }
                 }

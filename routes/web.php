@@ -324,6 +324,21 @@ Route::group(['prefix' => 'publico'], function () {
 });
 
 Route::middleware('auth')->group(function () {
+    // MIDA visual releases: disabled outside environments that opt in explicitly.
+    Route::get('/mida/visual-assets/current', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'current'])->name('mida.visual-assets.current');
+    Route::get('/mida/visual-assets/{release}/environment/{hash}.glb', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'activeEnvironment'])->whereNumber('release')->name('mida.visual-assets.environment');
+    Route::get('/mida/visual-assets/{release}/{slot}/{hash}.glb', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'activeFile'])->whereNumber('release')->where('slot', 'bust|full')->name('mida.visual-assets.file');
+    Route::prefix('admin/mida-assets')->name('admin.mida-assets.')->group(function () {
+        Route::get('/', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'index'])->name('index');
+        Route::get('/release-options', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'releaseOptions'])->name('release-options');
+        Route::post('/', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'store'])->middleware(['throttle:10,1', 'authz:manage'])->name('store');
+        Route::get('/{release}/preview', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'preview'])->whereNumber('release')->name('preview');
+        Route::get('/{release}/files/{slot}/{hash}.glb', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'previewFile'])->whereNumber('release')->name('file');
+        Route::get('/{release}/environment/{hash}.glb', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'previewEnvironment'])->whereNumber('release')->name('environment');
+        Route::post('/{release}/activate', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'activate'])->whereNumber('release')->middleware('authz:manage')->name('activate');
+        Route::delete('/{release}', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'destroy'])->whereNumber('release')->middleware('authz:manage')->name('destroy');
+    });
+
     Route::get('/perfil', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/perfil', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/perfil', [ProfileController::class, 'destroy'])->name('profile.destroy');
@@ -658,6 +673,11 @@ Route::middleware('auth')->group(function () {
         Route::post('/{proposalId}/docs/finalizar', [\App\Http\Controllers\ProcessManagementController::class, 'finalizeDocsValidation'])
             ->middleware('authz:canManageDocsValidation')
             ->name('process.docs.finalize');
+        // LF-100442 — a equipa carregou todos os documentos obrigatórios: a
+        // gestora fecha a fase documental sem esperar pelo «Submeter» do cliente.
+        Route::post('/{proposalId}/docs/avancar', [\App\Http\Controllers\ProcessManagementController::class, 'advanceStaffCompletedDocs'])
+            ->middleware('authz:canManageDocsValidation')
+            ->name('process.docs.advance-staff');
         // Reenviar o email da última devolução, sem mexer no estado do processo.
         Route::post('/{proposalId}/docs/reenviar-devolucao', [\App\Http\Controllers\ProcessManagementController::class, 'resendDocsRejection'])
             ->middleware('authz:canManageDocsValidation')
@@ -720,6 +740,48 @@ Route::middleware('auth')->group(function () {
             ->middleware('authz:canEditProposal')
             ->middleware('throttle:20,1')
             ->name('process.add-note');
+
+        // LF-100372 + LF-100393 — email dos processos: cada gestora liga a SUA
+        // caixa @lfimovida.pt; os emails de um processo aparecem no detalhe e
+        // na caixa inteligente. Autorização no controlador (ProcessEmailAccess:
+        // a regra dos Bancos Mutuantes), declarada aqui por nome.
+        Route::get('/email', [\App\Http\Controllers\ProcessEmailController::class, 'inbox'])
+            ->name('process-email.inbox');
+        // Testa a palavra-passe no servidor de email: limitado, para a rota não
+        // servir de banco de ensaio de palavras-passe.
+        Route::post('/email/caixa', [\App\Http\Controllers\ProcessEmailController::class, 'connect'])
+            ->middleware(['authz:assertCanUseMailbox', 'throttle:5,1'])
+            ->name('process-email.connect');
+        Route::delete('/email/caixa', [\App\Http\Controllers\ProcessEmailController::class, 'disconnect'])
+            ->middleware('authz:assertCanUseMailbox')
+            ->name('process-email.disconnect');
+        Route::post('/email/caixa/sincronizar', [\App\Http\Controllers\ProcessEmailController::class, 'syncNow'])
+            ->middleware(['authz:assertCanUseMailbox', 'throttle:6,1'])
+            ->name('process-email.sync');
+        Route::post('/email/lidos', [\App\Http\Controllers\ProcessEmailController::class, 'markAllRead'])
+            ->middleware('authz:assertCanUseMailbox')
+            ->name('process-email.read-all');
+        Route::get('/{id}/emails', [\App\Http\Controllers\ProcessEmailController::class, 'thread'])
+            ->whereNumber('id')
+            ->name('process.email.thread');
+        // Um email para fora, da caixa dela: o mesmo teto das notas (LF-152).
+        Route::post('/{id}/emails', [\App\Http\Controllers\ProcessEmailController::class, 'send'])
+            ->whereNumber('id')
+            ->middleware(['authz:authorizeProcess', 'throttle:20,1'])
+            ->name('process.email.send');
+        Route::post('/{id}/emails/resumo', [\App\Http\Controllers\ProcessEmailController::class, 'summarize'])
+            ->whereNumber('id')
+            ->middleware(['authz:authorizeProcess', 'throttle:10,1'])
+            ->name('process.email.summarize');
+        Route::get('/{id}/emails/anexos/{attachmentId}', [\App\Http\Controllers\ProcessEmailController::class, 'attachment'])
+            ->whereNumber('id')
+            ->whereNumber('attachmentId')
+            ->name('process.email.attachment');
+        Route::post('/{id}/emails/anexos/{attachmentId}/documento', [\App\Http\Controllers\ProcessEmailController::class, 'saveAsDocument'])
+            ->whereNumber('id')
+            ->whereNumber('attachmentId')
+            ->middleware('authz:authorizeProcess')
+            ->name('process.email.save-document');
 
         Route::post('/{id}/enviar-aos-bancos', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocumentsToBanks'])
             ->middleware('authz:assertBankManagerProcessScope')
@@ -1056,6 +1118,14 @@ Route::middleware('auth')->group(function () {
         Route::post('/{salary}/mark-unpaid', [\App\Http\Controllers\SalaryPaymentController::class, 'markUnpaid']);
         Route::get('/export-receipts', [\App\Http\Controllers\SalaryPaymentController::class, 'exportReceipts']);
     });
+
+    // LF-286 — o utilizador interno vê os seus pagamentos de salário e descarrega
+    // os seus recibos. Só leitura e só do próprio (o controlador filtra por
+    // user_id = utilizador autenticado); as rotas da DF acima não mudam.
+    Route::get('/pagamentos/meus-recibos', [PaymentsController::class, 'myReceipts'])->name('payments.my-receipts');
+    Route::get('/api/my-salaries', [\App\Http\Controllers\SalaryPaymentController::class, 'myPayments'])->name('salaries.mine');
+    Route::get('/api/my-salaries/{salary}/receipt/download', [\App\Http\Controllers\SalaryPaymentController::class, 'downloadOwnReceipt'])
+        ->where('salary', '[0-9]+')->name('salaries.mine.download');
 
     // LF-100197 — audiência decidida pelo André (29/09): CEO, SuperAdmin,
     // Direção Financeira e Coordenação Administrativa. Antes só havia `auth`:

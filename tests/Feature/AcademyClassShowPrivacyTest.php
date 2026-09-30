@@ -59,7 +59,7 @@ class AcademyClassShowPrivacyTest extends TestCase
     {
         $user = $this->userWithRole('Trainer');
 
-        return AcademyTrainer::create(['user_id' => $user->id, 'is_active' => true]);
+        return AcademyTrainer::firstOrCreate(['user_id' => $user->id], ['is_active' => true]);
     }
 
     private function makeClass(?int $formadorId): AcademyClass
@@ -249,7 +249,11 @@ class AcademyClassShowPrivacyTest extends TestCase
         $class = $this->makeClass($other->id);
 
         // Papel Trainer sem registo de formador: não é formador de turma nenhuma.
-        $this->actingAs($this->userWithRole('Trainer'));
+        // Desde o LF-100413 o papel cria o registo; tira-se para manter o caso.
+        $withoutRecord = $this->userWithRole('Trainer');
+        AcademyTrainer::where('user_id', $withoutRecord->id)->delete();
+        $this->assertFalse(AcademyTrainer::where('user_id', $withoutRecord->id)->exists());
+        $this->actingAs($withoutRecord);
 
         $this->get(route('academy.trainer.classes.show', $class->id))
             ->assertRedirect(route('academy.trainer.classes.index'))

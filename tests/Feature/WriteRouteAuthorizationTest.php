@@ -47,7 +47,7 @@ class WriteRouteAuthorizationTest extends TestCase
     private const AUTHENTICATED_ONLY = [
         // --- a própria conta do utilizador ---
         'PATCH perfil' => 'O próprio perfil: ProfileController::update escreve apenas em $request->user().',
-        'DELETE perfil' => 'A própria conta: exige a password atual (regra current_password) antes de apagar.',
+        'DELETE perfil' => 'Recusa sempre (LF-100432, decisão de 30/09): devolve «contacte a administração» e não escreve nada.',
         'PUT password' => 'A própria password: exige a password atual (regra current_password).',
         'POST confirmar-password' => 'Confirmação da password do próprio, revalidada contra o guard web.',
         'POST email/notificacao-verificacao' => 'Reenvio do email de verificação ao próprio; throttle:6,1 na rota.',
