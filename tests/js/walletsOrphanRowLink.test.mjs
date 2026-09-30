@@ -70,7 +70,6 @@ const row = (id, name, value, count) => ({
 });
 
 const resultados = {
-    is_anonymized: false,
     global: { wallet_value: 1234.56 + 987654.32 },
     by_user: {
         wallet_values: [row(42, 'Ana Com Dono', 1234.56, 1), row('', 'N/A', 987654.32, 3)],

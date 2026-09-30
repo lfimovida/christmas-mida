@@ -109,6 +109,10 @@ class DashboardAccess
         // é a lista NAMED_WALLET_ROLES, a mesma que o /equipa usa para decidir
         // quem recebe `wallet_value` (uma audiência só, decidida pelo André a
         // 29/09).
+        // LF-100408 (André, 29/09): as carteiras deixaram de anonimizar. A
+        // coordenação também vê nomes, mas só da sua rede — o Coordenador
+        // Nacional a empresa inteira, os outros três a própria subárvore
+        // (DashboardController::walletScopeIds). A produção continua anonimizada.
         'dashboard.wallets' => [...self::NAMED_WALLET_ROLES, 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'],
         //
         // Merge com main (#374–#419): production() passou a anonimizar para os

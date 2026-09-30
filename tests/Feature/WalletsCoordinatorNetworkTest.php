@@ -20,20 +20,27 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 /**
- * LF-100403 — o /painel/carteiras anonimiza os nomes para a coordenação, mas
- * cada linha levava o users.id real (wallet_values, expected_payments e as
- * chaves de cancelled_wallet). O Coordenador Nacional vê id e nome no /equipa:
- * cruzando pelo id, sabia o valor de carteira de cada pessoa.
+ * LF-100408 (decisão do André, 29/09) — em /painel/carteiras a coordenação vê
+ * NOMES REAIS, mas só da sua rede. Substitui o primeiro nome e os ids opacos
+ * do LF-100196/LF-100403.
  *
- * Aqui: nenhuma linha anonimizada leva um id real (nem outro dado cruzável),
- * o ecrã continua a conseguir juntar as três listas, e a audiência nomeada
- * (CEO, SuperAdmin, Direção Financeira) continua com os ids reais.
+ * Rede: o Coordenador Nacional lê a empresa inteira (a mesma regra dos
+ * separadores C's/DE's/DDJ's, DashboardController::readsWholeNetwork); o
+ * Coordenador e os Coordenadores Norte/Sul leem só a própria subárvore por
+ * supervisor_id. Quem está fora da rede não aparece em nenhuma das três
+ * listas, nem nos totais, nem pelo ?user_id=.
+ *
+ * A produção (/painel/producao) continua anonimizada: não faz parte desta
+ * decisão.
  */
-class WalletsAnonymisedIdsTest extends TestCase
+class WalletsCoordinatorNetworkTest extends TestCase
 {
     use RefreshDatabase;
 
     private const COORDINATION = ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'];
+
+    /** Os papéis de coordenação que só veem a própria subárvore. */
+    private const SUBTREE_COORDINATION = ['Coordinator', 'NorthCoordinator', 'SouthCoordinator'];
 
     private User $ana;
 
@@ -115,81 +122,87 @@ class WalletsAnonymisedIdsTest extends TestCase
             ->assertOk()->viewData('page')['props']['resultados'];
     }
 
-    /** @return list<string> os ids reais de toda a gente na base, como texto */
-    private function realIds(): array
-    {
-        return User::pluck('id')->map(fn ($id) => (string) $id)->all();
-    }
-
     private function rowFor(array $rows, string $field, float $value): ?array
     {
         return collect($rows)->first(fn ($row) => (float) $row[$field] === $value);
     }
 
-    public function test_a_coordenacao_nao_recebe_nenhum_id_real_nas_linhas_anonimizadas(): void
+    /** A linha de uma pessoa, achada pelo id real (o ecrã junta as três listas por ele). */
+    private function rowById(array $rows, int $id): ?array
     {
-        foreach (self::COORDINATION as $role) {
-            $r = $this->wallets($this->makeUser($role, "Viewer {$role}"));
+        return collect($rows)->firstWhere('id', $id);
+    }
+
+    public function test_o_coordenador_nacional_ve_a_empresa_inteira_com_nomes(): void
+    {
+        $viewer = $this->makeUser('NationalCoordinator', 'Viewer Nacional');
+        $r = $this->wallets($viewer, ['user_id' => $this->ana->id]);
+        $byUser = $r['by_user'];
+
+        // As duas pessoas, com o nome completo e o id real, sem ninguém debaixo do viewer.
+        $anaRow = $this->rowById($byUser['wallet_values'], $this->ana->id);
+        $brunoRow = $this->rowById($byUser['wallet_values'], $this->bruno->id);
+        $this->assertSame('Ana Carteira Silvestre', $anaRow['name'] ?? null);
+        $this->assertEquals(1234.56, $anaRow['wallet_value']);
+        $this->assertSame('Bruno Valor Quaresma', $brunoRow['name'] ?? null);
+        $this->assertEquals(987654.32, $brunoRow['wallet_value']);
+
+        // A mesma linha que a audiência nomeada recebe.
+        $this->assertSame($this->ana->email, $anaRow['email']);
+        $this->assertSame('2021-03-17', $anaRow['register_date']);
+        $this->assertSame(13579, $anaRow['required_api']);
+        $this->assertSame($this->ana->id, $this->rowFor($byUser['expected_payments'], 'total_expected', 50.25)['id'] ?? null);
+        $this->assertSame('AP-ANA-CANCELADA', $byUser['cancelled_wallet'][$this->ana->id]['policies'][0]['number'] ?? null);
+        $this->assertStringNotContainsString('anon-', json_encode($byUser));
+
+        // O ?user_id= volta a escolher a pessoa.
+        $this->assertSame($this->ana->id, $r['selected_user_id']);
+        $this->assertSame($this->ana->id, $r['selected_user']['id'] ?? null);
+
+        // Totais da empresa.
+        $this->assertEqualsWithDelta(1234.56 + 987654.32, $r['global']['wallet_value'], 0.001);
+    }
+
+    public function test_os_outros_coordenadores_veem_so_a_propria_subarvore(): void
+    {
+        foreach (self::SUBTREE_COORDINATION as $role) {
+            // A Ana fica dois níveis abaixo do viewer (viewer → DE → Ana); o Bruno fora.
+            $viewer = $this->makeUser($role, "Viewer {$role}");
+            $director = $this->makeUser('TeamDirector', "Diretor de {$role}");
+            $director->forceFill(['supervisor_id' => $viewer->id])->save();
+            $this->ana->forceFill(['supervisor_id' => $director->id])->save();
+
+            $r = $this->wallets($viewer, ['user_id' => $this->ana->id]);
             $byUser = $r['by_user'];
 
-            // Âncora: as linhas existem, com os valores e o primeiro nome.
-            $anaRow = $this->rowFor($byUser['wallet_values'], 'wallet_value', 1234.56);
-            $brunoRow = $this->rowFor($byUser['wallet_values'], 'wallet_value', 987654.32);
-            $this->assertSame('Ana', $anaRow['name'] ?? null, $role);
-            $this->assertSame('Bruno', $brunoRow['name'] ?? null, $role);
-            $anaPayment = $this->rowFor($byUser['expected_payments'], 'total_expected', 50.25);
-            $this->assertNotEmpty($anaPayment, $role);
-            $this->assertCount(1, $byUser['cancelled_wallet'], $role);
-            $this->assertTrue($r['is_anonymized'], $role);
+            // Âncora: a Ana, com nome completo e id real.
+            $anaRow = $this->rowById($byUser['wallet_values'], $this->ana->id);
+            $this->assertSame('Ana Carteira Silvestre', $anaRow['name'] ?? null, $role);
+            $this->assertEquals(1234.56, $anaRow['wallet_value'], $role);
+            $this->assertSame($this->ana->id, $r['selected_user_id'], $role);
+            $this->assertSame(1, $byUser['cancelled_wallet'][$this->ana->id]['count'] ?? null, $role);
+            $this->assertSame($this->ana->id, $this->rowFor($byUser['expected_payments'], 'total_expected', 50.25)['id'] ?? null, $role);
 
-            // Nenhum id (nem chave) é um users.id real.
-            $ids = array_merge(
-                array_column($byUser['wallet_values'], 'id'),
-                array_column($byUser['expected_payments'], 'id'),
-                array_keys($byUser['cancelled_wallet']),
-            );
-            $real = $this->realIds();
-            foreach ($ids as $id) {
-                $this->assertNotContains((string) $id, $real, "{$role}: id real {$id} numa linha anonimizada.");
-                // Nem embutido nem derivado: só o formato opaco.
-                $this->assertMatchesRegularExpression('/^anon-[0-9a-f]{16}$/', (string) $id, $role);
-            }
+            // O Bruno está fora da rede: em nenhuma lista, nem nos totais.
+            $this->assertSame([$this->ana->id], array_column($byUser['wallet_values'], 'id'), $role);
+            $this->assertSame([$this->ana->id], array_column($byUser['expected_payments'], 'id'), $role);
+            $this->assertSame([$this->ana->id], array_keys($byUser['cancelled_wallet']), $role);
+            $this->assertStringNotContainsString('Bruno', json_encode($r), $role);
+            $this->assertEqualsWithDelta(1234.56, $r['global']['wallet_value'], 0.001, $role);
+            $this->assertEqualsWithDelta(1234.56, $r['global']['portfolio_value'], 0.001, $role);
+            $this->assertEqualsWithDelta(50.25, $r['global']['total_expected_payments'], 0.001, $role);
 
-            // O ecrã junta as três listas pelo id: continua a dar.
-            $this->assertSame($anaRow['id'], $anaPayment['id'], $role);
-            $this->assertSame(1, $byUser['cancelled_wallet'][$anaRow['id']]['count'] ?? null, $role);
-            $this->assertEquals(777.77, $byUser['cancelled_wallet'][$anaRow['id']]['total_wallet_value'], $role);
-            $this->assertNotSame($anaRow['id'], $brunoRow['id'], $role);
-
-            // Nada mais cruzável: email, datas da pessoa, apelido, números de apólice.
-            $this->assertNull($anaRow['email'], $role);
-            $this->assertNull($anaRow['register_date'], $role);
-            $this->assertNull($anaRow['unlock_start_date'], $role);
-            $this->assertNull($anaRow['required_api'], $role);
-            $this->assertNull($anaRow['api_percentage'], $role);
-            $this->assertSame([], $byUser['cancelled_wallet'][$anaRow['id']]['policies'], $role);
-            $json = json_encode($byUser);
-            foreach ([$this->ana->email, $this->bruno->email, 'Silvestre', 'Quaresma', 'AP-ANA', '2021-03-17', '2022-08-09', '13579'] as $needle) {
-                $this->assertStringNotContainsString($needle, $json, "{$role}: «{$needle}» no payload anonimizado.");
-            }
-
-            // Por pedido: o mesmo viewer, outro pedido, outro id (um id estável
-            // por pessoa seria cruzável entre pedidos).
-            $again = $this->rowFor($this->wallets(User::where('name', "Viewer {$role}")->firstOrFail())['by_user']['wallet_values'], 'wallet_value', 1234.56);
-            $this->assertSame('Ana', $again['name'] ?? null, $role);
-            $this->assertNotSame($anaRow['id'], $again['id'], $role);
+            // Nem pelo URL: o id do Bruno não escolhe ninguém.
+            $out = $this->wallets($viewer, ['user_id' => $this->bruno->id]);
+            $this->assertNull($out['selected_user_id'], $role);
+            $this->assertNull($out['selected_user'], $role);
         }
     }
 
-    public function test_um_id_real_no_url_nao_seleciona_ninguem_para_a_coordenacao(): void
+    public function test_a_producao_continua_anonimizada_para_a_coordenacao(): void
     {
         foreach (self::COORDINATION as $role) {
             $viewer = $this->makeUser($role, "Viewer URL {$role}");
-
-            $r = $this->wallets($viewer, ['user_id' => $this->ana->id]);
-            $this->assertNotEmpty($this->rowFor($r['by_user']['wallet_values'], 'wallet_value', 1234.56), $role);
-            $this->assertNull($r['selected_user_id'], $role);
-            $this->assertNull($r['selected_user'], $role);
 
             // /painel/producao?user_id=<id real> dava a produção daquela pessoa.
             $p = $this->actingAs($viewer)->get(route('dashboard.production', ['user_id' => $this->ana->id]))
@@ -217,7 +230,6 @@ class WalletsAnonymisedIdsTest extends TestCase
             $this->assertSame('AP-ANA-CANCELADA', $byUser['cancelled_wallet'][$this->ana->id]['policies'][0]['number'] ?? null, $role);
             $this->assertSame($this->ana->id, $r['selected_user_id'], $role);
             $this->assertSame($this->ana->id, $r['selected_user']['id'] ?? null, $role);
-            $this->assertFalse($r['is_anonymized'], $role);
 
             // A produção continua a filtrar pela pessoa para quem a vê com nome.
             $p = $this->actingAs($viewer)->get(route('dashboard.production', ['user_id' => $this->ana->id]))

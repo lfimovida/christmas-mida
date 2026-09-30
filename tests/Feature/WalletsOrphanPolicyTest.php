@@ -112,8 +112,9 @@ class WalletsOrphanPolicyTest extends TestCase
 
     public function test_as_carteiras_abrem_com_apolices_sem_dono(): void
     {
-        // As duas audiências da página: nomeada e anonimizada.
-        foreach (['CEO' => 'Ana Com Dono', 'NationalCoordinator' => 'Ana'] as $role => $anaName) {
+        // Os dois papéis que leem a empresa inteira: a audiência nomeada e,
+        // desde o LF-100408, o Coordenador Nacional (também com nomes).
+        foreach (['CEO' => 'Ana Com Dono', 'NationalCoordinator' => 'Ana Com Dono'] as $role => $anaName) {
             $r = $this->actingAs($this->makeUser($role, "Viewer {$role}"))
                 ->get(route('dashboard.wallets'))->assertOk()->viewData('page')['props']['resultados'];
             $rows = $r['by_user']['wallet_values'];
