@@ -11,6 +11,7 @@ use App\Support\NationalCoordinatorBlockedRoutes;
 use App\Support\ProcessManagementAccess;
 use App\Support\ReviewProposalsAccess;
 use App\Support\RouteRoleGate;
+use App\Support\VisualDesignerAccess;
 use Illuminate\Support\Carbon;
 
 /**
@@ -202,6 +203,12 @@ class MidaSystemPrompt
      */
     public static function platformMap(User $user): string
     {
+        // LF-1437 — o 3D Designer só tem a página inicial, o perfil, o manual e a
+        // Mida (VisualDesignerAccess); tudo o resto lhe dá 403.
+        if (VisualDesignerAccess::restricts($user)) {
+            return 'MAPA DA PLATAFORMA: este perfil só tem a página inicial, o perfil e o manual (/manual). '
+                .'O mapa só lista ecrãs que este perfil tem: não encaminhe para caminhos fora dele. ';
+        }
         $role = (string) $user->getRoleNames()->first();
         $homepageRole = HomepageController::homepageRole($role);
         $insurance = (bool) $user->can_access_insurance;

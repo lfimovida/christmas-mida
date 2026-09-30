@@ -13,31 +13,45 @@ use App\Services\FeatureUsage\ShortcutService;
  * `defaults` de cada separador) ou ganhos pelo uso (ShortcutService, os mais
  * visitados da pessoa).
  *
- * Por omissão: «Apólices em Risco» está nos atalhos de Pessoal, Equipa e
- * Marketing, e esses separadores chegam a todos os papéis cujo /painel não
- * redirige para outro painel. Os três de fora estão aqui; o
- * DashboardObjectiveShortcutsTest recalcula-os a partir da árvore JSX
- * (Pages/Dashboard/Index.jsx → componente do papel → NavigatePerObjective) e
- * falha se divergirem. «Comissões» não está nas listas fixas de nenhum
+ * Três papéis nunca vêem o «Navegar por objetivo»: o DashboardController
+ * redirige-os para outro painel (config lf.role_reference) cujos componentes
+ * não o desenham (Direção Financeira → pagamentos, Coordenação Administrativa →
+ * análise, Gestão de Crédito → crédito). Para eles não há atalho nenhum, nem
+ * por omissão nem ganho. Todos os outros papéis têm «Apólices em Risco» nos
+ * atalhos por omissão (Pessoal, Equipa, Marketing). O
+ * DashboardObjectiveShortcutsTest recalcula as duas coisas a partir da árvore
+ * JSX (Pages/Dashboard/Index.jsx → componente do papel → NavigatePerObjective)
+ * e falha se divergirem. «Comissões» não está nas listas fixas de nenhum
  * separador: só aparece ganho pelo uso.
+ *
+ * Aproximação assumida: o componente desenha no máximo 6 atalhos (fixos, depois
+ * ganhos, depois por omissão), por isso quem já ganhou vários atalhos pode não
+ * ver «Apólices em Risco» nesse dia, e um atalho ganho abaixo do corte também
+ * conta aqui. A página abre a todos estes papéis; o desvio é a Mida oferecer
+ * um pouco mais do que o painel mostra hoje, nunca uma página que recusa.
  *
  * Decidido pelo NOME do papel, como o resto da MidaNavigation. O histórico de
  * uso só existe para contas guardadas (`exists`).
  */
 final class DashboardObjectiveShortcuts
 {
-    /** Papéis cujo /painel não mostra «Apólices em Risco» nos atalhos por omissão. */
-    public const ROLES_WITHOUT_AT_RISK_DEFAULT = ['AdministrativeCoordinator', 'CreditManager', 'FinancialDirector'];
+    /** Papéis cujo /painel nunca desenha o «Navegar por objetivo». */
+    public const ROLES_WITHOUT_OBJECTIVE_SHORTCUTS = ['AdministrativeCoordinator', 'CreditManager', 'FinancialDirector'];
+
+    public static function showsShortcuts(User $user): bool
+    {
+        return ! in_array($user->getRoleNames()->first(), self::ROLES_WITHOUT_OBJECTIVE_SHORTCUTS, true);
+    }
 
     public static function offersByDefault(User $user, string $key): bool
     {
-        return $key === 'at-risk'
-            && ! in_array($user->getRoleNames()->first(), self::ROLES_WITHOUT_AT_RISK_DEFAULT, true);
+        return $key === 'at-risk' && self::showsShortcuts($user);
     }
 
     public static function earned(User $user, string $key): bool
     {
-        return $user->exists && in_array($key, app(ShortcutService::class)->topKeys($user), true);
+        return $user->exists && self::showsShortcuts($user)
+            && in_array($key, app(ShortcutService::class)->topKeys($user), true);
     }
 
     public static function offers(User $user, string $key): bool

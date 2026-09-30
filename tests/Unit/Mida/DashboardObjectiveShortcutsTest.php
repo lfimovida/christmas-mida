@@ -6,17 +6,19 @@ use App\Support\DashboardObjectiveShortcuts;
 use PHPUnit\Framework\TestCase;
 
 /**
- * LF-100271 — DashboardObjectiveShortcuts::ROLES_WITHOUT_AT_RISK_DEFAULT é escrita
+ * LF-100271 — DashboardObjectiveShortcuts::ROLES_WITHOUT_OBJECTIVE_SHORTCUTS é escrita
  * à mão; este teste recalcula-a a partir da árvore do /painel:
  * Pages/Dashboard/Index.jsx (`role === "X" && <Componente`) → imports →
- * ficheiros cujo <NavigatePerObjective> lista "at-risk". Um papel sem ramo
- * próprio cai no ramo por omissão (o ConsultantDashboard).
+ * ficheiros que desenham <NavigatePerObjective> (fora de comentários) e as
+ * chaves das suas listas. Um papel sem ramo próprio cai no ramo por omissão
+ * (o ConsultantDashboard).
  *
  * NÃO APANHA um separador escondido por uma condição dentro do componente do
  * papel, nem um redireccionamento do DashboardController (config
  * lf.role_reference) para um painel com atalhos diferentes. Hoje os três
  * papéis redirigidos (Direção Financeira, Coordenação Administrativa, Gestão de
- * Crédito) são exactamente os três sem o atalho.
+ * Crédito) são exactamente os três cuja árvore não desenha o componente — o
+ * teste também o verifica.
  */
 class DashboardObjectiveShortcutsTest extends TestCase
 {
@@ -61,16 +63,22 @@ class DashboardObjectiveShortcutsTest extends TestCase
         return $out;
     }
 
-    /** O ficheiro desenha o «Navegar por objetivo» com esta chave nas listas? */
-    private function offersKey(string $file, string $key): bool
+    /** O código sem comentários: vários painéis citam «<NavigatePerObjective …/>» em comentário. */
+    private function code(string $file): string
     {
-        $source = (string) file_get_contents($file);
+        return (string) preg_replace(['#/\*.*?\*/#s', '#(?<![:"\'])//[^\n]*#', '#\{/\*.*?\*/\}#s'], '', (string) file_get_contents($file));
+    }
 
-        return str_contains($source, '<NavigatePerObjective') && str_contains($source, '"' . $key . '"');
+    /** O ficheiro desenha o «Navegar por objetivo» (e, com $key, com essa chave nas listas)? */
+    private function offersKey(string $file, ?string $key): bool
+    {
+        $source = $this->code($file);
+
+        return str_contains($source, '<NavigatePerObjective') && ($key === null || str_contains($source, '"' . $key . '"'));
     }
 
     /** @return array<string, bool> papel (ou «*» para o ramo por omissão) → tem o atalho */
-    private function derive(string $key): array
+    private function derive(?string $key): array
     {
         $index = self::repo('resources/js/Pages/Dashboard/Index.jsx');
         $source = (string) file_get_contents($index);
@@ -93,18 +101,38 @@ class DashboardObjectiveShortcutsTest extends TestCase
         return $result;
     }
 
-    public function test_the_roles_without_the_at_risk_shortcut_are_derived_from_the_dashboard_tree(): void
+    public function test_the_roles_without_shortcuts_are_derived_from_the_dashboard_tree(): void
     {
-        $derived = $this->derive('at-risk');
-        // Âncoras positivas: o Consultant e o ramo por omissão têm o atalho.
-        $this->assertTrue($derived['Consultant']);
-        $this->assertTrue($derived['*']);
+        $renders = $this->derive(null);
+        // Âncoras positivas: o Consultant e o ramo por omissão desenham o componente.
+        $this->assertTrue($renders['Consultant']);
+        $this->assertTrue($renders['*']);
 
-        $without = array_keys(array_filter($derived, fn ($has) => ! $has));
+        $without = array_keys(array_filter($renders, fn ($has) => ! $has));
         sort($without);
-        $expected = DashboardObjectiveShortcuts::ROLES_WITHOUT_AT_RISK_DEFAULT;
+        $expected = DashboardObjectiveShortcuts::ROLES_WITHOUT_OBJECTIVE_SHORTCUTS;
         sort($expected);
-        $this->assertSame($expected, $without, 'Os papéis sem «Apólices em Risco» nos atalhos do /painel mudaram.');
+        $this->assertSame($expected, $without, 'Os papéis cujo /painel não desenha o «Navegar por objetivo» mudaram.');
+
+        // Os três são exactamente os que o DashboardController redirige para outro
+        // painel: pela config lf.role_reference, e a Gestão de Crédito por um `if`
+        // próprio no index().
+        $config = require self::repo('config/lf.php');
+        $redirected = array_keys(array_filter($config['role_reference'], fn ($ref) => $ref !== '' && $ref !== 'people'));
+        $controller = (string) file_get_contents(self::repo('app/Http/Controllers/DashboardController.php'));
+        $this->assertMatchesRegularExpression("/user_role === 'CreditManager'\\) \\{\\s*return redirect\\(\\)->intended\\(route\\('dashboard\\.credit'\\)\\)/", $controller);
+        $redirected[] = 'CreditManager';
+        sort($redirected);
+        $this->assertSame($expected, $redirected);
+    }
+
+    /** Todos os que desenham o componente têm «Apólices em Risco» por omissão (offersByDefault). */
+    public function test_everyone_with_shortcuts_has_the_at_risk_default(): void
+    {
+        $renders = $this->derive(null);
+        $atRisk = $this->derive('at-risk');
+        $this->assertContains(true, $atRisk);
+        $this->assertSame($renders, $atRisk);
     }
 
     /** «Comissões» não está nas listas fixas de nenhum separador: só aparece ganho pelo uso. */

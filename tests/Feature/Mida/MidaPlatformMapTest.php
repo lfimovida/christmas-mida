@@ -53,7 +53,7 @@ class MidaPlatformMapTest extends TestCase
         $this->assertContains('/proposta/revisao', $this->mapPaths($this->mapFor('Consultant')));
 
         $routes = $this->getRoutes();
-        foreach ([...MidaEvalGrader::ALL_ROLES, 'CreditTeamManager'] as $role) {
+        foreach ([...MidaEvalGrader::ALL_ROLES, 'CreditTeamManager', '3D Designer'] as $role) {
             foreach ([true, false] as $insurance) {
                 foreach ($this->mapPaths($this->mapFor($role, $insurance)) as $path) {
                     $this->assertContains(preg_replace('/\{[^}]+\}/', '{}', $path), $routes, "O mapa do {$role} indica {$path}, que não é uma rota GET.");
@@ -99,6 +99,8 @@ class MidaPlatformMapTest extends TestCase
         $this->assertTrue($has('CEO', '/comissoes/financeira'));
         $this->assertFalse($has('CEO', '/comissoes'));
         $this->assertFalse($has('MarketingDirector', '/comissoes'));
+        // O 3D Designer só tem a página inicial, o perfil e o manual (LF-1437).
+        $this->assertSame(['/manual'], $this->mapPaths($this->mapFor('3D Designer')));
         // Academia: documentos e calendário da própria academia.
         $this->assertTrue($has('Trainee', '/academia/meus-documentos'));
         $this->assertFalse($has('Trainee', '/documentos'));
@@ -110,11 +112,13 @@ class MidaPlatformMapTest extends TestCase
      */
     public function test_every_path_in_a_role_map_opens_for_that_role(): void
     {
-        foreach ([...MidaEvalGrader::ALL_ROLES, 'CreditTeamManager'] as $role) {
+        foreach ([...MidaEvalGrader::ALL_ROLES, 'CreditTeamManager', '3D Designer'] as $role) {
             \Spatie\Permission\Models\Role::findOrCreate($role, 'web');
         }
+        // As páginas de seguros leem os setores de negócio; sem eles davam 500.
+        $this->seed(\Database\Seeders\BusinessSectorSeeder::class);
         $opened = 0;
-        foreach (['Consultant', 'NationalCoordinator', 'FinancialDirector', 'TeamDirector', 'MarketingDirector', 'Trainee', 'CEO'] as $role) {
+        foreach (['Consultant', 'NationalCoordinator', 'FinancialDirector', 'TeamDirector', 'MarketingDirector', 'Trainee', 'CEO', 'CreditTeamManager', '3D Designer'] as $role) {
             $user = \App\Models\User::factory()->create(['can_access_insurance' => true, 'email_verified_at' => now()]);
             $user->assignRole($role);
             if ($role === 'Trainee') {
@@ -133,7 +137,7 @@ class MidaPlatformMapTest extends TestCase
                 }
                 $response = $this->actingAs($user)->get($path);
                 $status = $response->getStatusCode();
-                $this->assertNotContains($status, [403, 404], "{$role} → {$path} deu {$status}.");
+                $this->assertLessThan(400, $status, "{$role} → {$path} deu {$status}.");
                 if ($response->isRedirect()) {
                     $target = parse_url((string) $response->headers->get('Location'), PHP_URL_PATH) ?: '/';
                     $this->assertNotContains($target, ['/', '/pagina-inicial', '/iniciar-sessao'], "{$role} → {$path} foi mandado para {$target}.");
@@ -141,7 +145,7 @@ class MidaPlatformMapTest extends TestCase
                 $opened++;
             }
         }
-        $this->assertGreaterThan(60, $opened);
+        $this->assertGreaterThan(70, $opened);
     }
 
     public function test_review_proposals_is_only_in_the_map_of_roles_the_route_admits(): void
@@ -236,5 +240,19 @@ class MidaPlatformMapTest extends TestCase
 
         $this->assertSame('/comissoes', $navigation->resolve(['destination' => 'commissions'], $user)['navigation']['url'] ?? null);
         $this->assertContains('/comissoes', $this->mapPaths(MidaSystemPrompt::platformMap($user)));
+
+        // Quem nunca vê o «Navegar por objetivo» (o /painel redirige-o) não ganha
+        // atalhos, mesmo com visitas: a Coordenação Administrativa que abriu a
+        // lista de apólices em risco por uma notificação não a tem no painel.
+        $admin = \App\Models\User::factory()->create(['can_access_insurance' => true]);
+        $admin->assignRole('AdministrativeCoordinator');
+        \Illuminate\Support\Facades\DB::table('feature_visits')->insert([
+            ['user_id' => $admin->id, 'feature_key' => 'at-risk', 'day' => now()->subDay()->toDateString(), 'visits' => 5],
+            ['user_id' => $admin->id, 'feature_key' => 'commissions', 'day' => now()->subDay()->toDateString(), 'visits' => 5],
+        ]);
+        \Illuminate\Support\Facades\Cache::flush();
+        $this->assertContains('at-risk', app(\App\Services\FeatureUsage\ShortcutService::class)->topKeys($admin));
+        $this->assertFalse($navigation->resolve(['destination' => 'at_risk_policies'], $admin)['ok']);
+        $this->assertFalse($navigation->resolve(['destination' => 'commissions'], $admin)['ok']);
     }
 }

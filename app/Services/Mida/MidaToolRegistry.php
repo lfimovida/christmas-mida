@@ -1268,11 +1268,9 @@ class MidaToolRegistry
         if (!ProcessManagementAccess::offersDocumentReview($user)) {
             return $this->fail('A plataforma não disponibiliza a revisão documental ao seu perfil.');
         }
-        $matches = self::findProcessByReference($user, $args['process_number'] ?? $args['process_id'] ?? null);
-        if ($matches->count() > 1) {
-            return $this->fail('Essa referência corresponde a mais do que um processo (um número e um ID interno). Indique o número do processo tal como aparece na plataforma.');
-        }
-        $proposal = $matches->first();
+        $proposal = isset($args['process_number']) && $args['process_number'] !== ''
+            ? self::findProcessByReference($user, $args['process_number'], byNumberFirst: true)
+            : self::findProcessByReference($user, $args['process_id'] ?? null, byNumberFirst: false);
         if (!$proposal || !ProcessManagementAccess::canViewDocuments($user, $proposal)) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
@@ -1328,29 +1326,29 @@ class MidaToolRegistry
 
     /**
      * LF-100271 — as gestoras referem-se ao processo pelo NÚMERO («5011», «GC 5011»,
-     * «LFS.09.011»), não pelo id interno. Como o detalhe do processo
-     * (ProcessManagementController::showDetail), procura por número OU id, sempre
-     * dentro do âmbito da plataforma. Devolve todos os que batem: dois (o número
-     * de um e o id de outro) é ambíguo e quem chama recusa.
+     * «Processo N° GC 5011», «LFS.09.011»), não pelo id interno. Procura sempre
+     * dentro do âmbito da plataforma (ProcessManagementAccess::proposalsQuery).
+     * O campo que o modelo usou diz o que quis: pelo número, o número ganha e o
+     * id é o recurso; pelo id, o contrário (o modelo às vezes põe o número dito
+     * no campo do id). Nunca há ambiguidade a recusar.
      */
-    public static function findProcessByReference(User $user, mixed $reference): \Illuminate\Support\Collection
+    public static function findProcessByReference(User $user, mixed $reference, bool $byNumberFirst): ?Proposal
     {
         $reference = trim((string) $reference);
-        // Tira o prefixo com que se fala do processo: «GC 5011», «processo nº 5011», «#5011».
-        $reference = (string) preg_replace('/^(?:(?:gc|processo|proc\.|n\.?\s*º|numero|número)\s*)+[#:]?\s*|^#\s*/iu', '', $reference);
+        // Prefixos com que se fala do processo: «GC 5011», «processo nº 5011»,
+        // «Processo N° GC 5011» (o ° é o que a própria plataforma imprime), «#5011».
+        $reference = (string) preg_replace('/^(?:(?:gc|processo|proc\.?|n\.?\s*[º°o]\.?|nr\.?|numero|número)\s*|#\s*)+/iu', '', $reference);
+        $reference = rtrim($reference, " \t.,;:!?");
         if ($reference === '' || !preg_match('/^[A-Za-z0-9][A-Za-z0-9.\-\/]*$/', $reference)) {
-            return collect();
+            return null;
         }
 
-        return ProcessManagementAccess::proposalsQuery($user)
-            ->where(function ($query) use ($reference) {
-                $query->where('number', $reference);
-                if (ctype_digit($reference)) {
-                    $query->orWhere('id', (int) $reference);
-                }
-            })
-            ->limit(2)
-            ->get();
+        $byNumber = fn () => ProcessManagementAccess::proposalsQuery($user)->where('number', $reference)->first();
+        $byId = fn () => ctype_digit($reference)
+            ? ProcessManagementAccess::proposalsQuery($user)->whereKey((int) $reference)->first()
+            : null;
+
+        return $byNumberFirst ? ($byNumber() ?? $byId()) : ($byId() ?? $byNumber());
     }
 
     private function processFineAvailability(Proposal $proposal): array
