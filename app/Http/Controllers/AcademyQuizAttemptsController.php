@@ -247,7 +247,8 @@ class AcademyQuizAttemptsController extends Controller
             'quiz.questions.options',
             'answers.question',
             'answers.selectedOption',
-            'trainee.user'
+            // LF-100412 — o ecrã mostra só o nome do formando.
+            'trainee.user:id,name',
         ])->findOrFail($attemptId);
 
         $user = Auth::user();

@@ -553,7 +553,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                         {/* 6b. Funding annual target */}
                         <Section title="Meta Anual de Financiamentos">
                             <p className="text-xs text-gray-500 mb-4">
-                                Objetivo mostrado na barra de progresso "Financiamentos" da dashboard pessoal.
+                                Objetivo mostrado na barra "Meta de financiamentos" da dashboard pessoal. É comparado com as escrituras dos últimos 12 meses (12 meses móveis), não do ano civil.
                             </p>
                             <div className="space-y-4">
                                 {commissionRoles
