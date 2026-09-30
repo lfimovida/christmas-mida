@@ -1,0 +1,324 @@
+<?php
+
+namespace App\Support;
+
+use InvalidArgumentException;
+
+class MidaGlb
+{
+    /** Teto do chunk JSON (os GLB atuais da Mida têm 146 KB e 279 KB). */
+    public const MAX_JSON_BYTES = 4 * 1024 * 1024;
+
+    public static function validate(string $path, string $slot): void
+    {
+        $json = self::validateStructure($path);
+        if (! isset($json['animations']) || ! is_array($json['animations'])) {
+            throw new InvalidArgumentException('O GLB não contém animações válidas da MIDA.');
+        }
+
+        $clips = array_filter(array_column($json['animations'], 'name'), 'is_string');
+        $required = $slot === 'bust' ? ['idle', 'speaking'] : ['stand', 'talk'];
+        if (array_diff($required, $clips)) {
+            throw new InvalidArgumentException('O GLB não contém as animações essenciais da MIDA: '.implode(', ', $required).'.');
+        }
+
+        $morphs = [];
+        foreach ($json['meshes'] as $mesh) {
+            if (! is_array($mesh) || ! is_array($mesh['extras']['targetNames'] ?? null)) {
+                continue;
+            }
+            $morphs = array_merge($morphs, array_filter($mesh['extras']['targetNames'], 'is_string'));
+        }
+        if (! array_intersect(['viseme_aa', 'aa_02', 'aa_ah_ax_01', 'jawOpen'], $morphs)) {
+            throw new InvalidArgumentException('O GLB não contém um morph target para a boca da MIDA.');
+        }
+    }
+
+    public static function validateEnvironment(string $path): void
+    {
+        $json = self::validateStructure($path);
+        $scene = $json['scene'] ?? 0;
+        $roots = is_int($scene) ? ($json['scenes'][$scene]['nodes'] ?? null) : null;
+        if (! is_array($roots) || ! $roots) {
+            throw new InvalidArgumentException('O GLB do ambiente não contém uma cena utilizável.');
+        }
+        $pending = $roots;
+        $visited = [];
+        $hasMesh = false;
+        while ($pending) {
+            $index = array_pop($pending);
+            if (! is_int($index) || ! isset($json['nodes'][$index]) || ! is_array($json['nodes'][$index])) {
+                throw new InvalidArgumentException('O GLB do ambiente contém um node inválido.');
+            }
+            if (isset($visited[$index])) {
+                continue;
+            }
+            $visited[$index] = true;
+            $node = $json['nodes'][$index];
+            if (isset($node['mesh'])) {
+                $mesh = is_int($node['mesh']) ? ($json['meshes'][$node['mesh']] ?? null) : null;
+                if (! is_array($mesh) || ! is_array($mesh['primitives'] ?? null) || ! $mesh['primitives']) {
+                    throw new InvalidArgumentException('O GLB do ambiente contém uma mesh inválida.');
+                }
+                $hasMesh = true;
+            }
+            if (isset($node['children']) && ! is_array($node['children'])) {
+                throw new InvalidArgumentException('O GLB do ambiente contém nodes inválidos.');
+            }
+            array_push($pending, ...($node['children'] ?? []));
+        }
+        if (! $hasMesh) {
+            throw new InvalidArgumentException('O GLB do ambiente não contém geometria visível.');
+        }
+    }
+
+    private static function validateStructure(string $path): array
+    {
+        $size = filesize($path);
+        $stream = fopen($path, 'rb');
+        if (! $stream || $size < 28) {
+            throw new InvalidArgumentException('O ficheiro GLB está incompleto.');
+        }
+
+        try {
+            $header = fread($stream, 20);
+            if (strlen($header) !== 20 || substr($header, 0, 4) !== 'glTF') {
+                throw new InvalidArgumentException('O ficheiro não é um GLB válido.');
+            }
+            $version = unpack('V', substr($header, 4, 4))[1];
+            $length = unpack('V', substr($header, 8, 4))[1];
+            $jsonLength = unpack('V', substr($header, 12, 4))[1];
+            if ($version !== 2 || $length !== $size || $jsonLength < 2 || $jsonLength > $size - 28 || $jsonLength % 4 !== 0 || substr($header, 16, 4) !== 'JSON') {
+                throw new InvalidArgumentException('O GLB tem versão ou estrutura inválida.');
+            }
+            // O JSON de um modelo real tem centenas de KB; sem teto, um chunk de
+            // vários MB feito de arrays vazios esgota a memória no json_decode
+            // (erro fatal, o worker morre) antes de qualquer validação.
+            if ($jsonLength > self::MAX_JSON_BYTES) {
+                throw new InvalidArgumentException('O JSON interno do GLB é demasiado grande.');
+            }
+            $json = json_decode(fread($stream, $jsonLength), true, 64);
+            if (! is_array($json) || ! is_array($json['asset'] ?? null) || ($json['asset']['version'] ?? null) !== '2.0') {
+                throw new InvalidArgumentException('O JSON interno do GLB é inválido.');
+            }
+            foreach (['scenes', 'nodes', 'meshes', 'buffers'] as $key) {
+                if (! isset($json[$key]) || ! is_array($json[$key]) || ! array_is_list($json[$key])) {
+                    throw new InvalidArgumentException('O GLB não contém uma cena 3D utilizável.');
+                }
+            }
+            if (isset($json['images']) && ! is_array($json['images'])) {
+                throw new InvalidArgumentException('As imagens do GLB são inválidas.');
+            }
+            $binHeader = fread($stream, 8);
+            if (strlen($binHeader) !== 8 || substr($binHeader, 4, 4) !== "BIN\0") {
+                throw new InvalidArgumentException('O GLB não contém dados binários válidos.');
+            }
+            $binLength = unpack('V', substr($binHeader, 0, 4))[1];
+            if ($binLength % 4 !== 0 || 28 + $jsonLength + $binLength !== $size
+                || count($json['buffers']) !== 1
+                || ! is_array($json['buffers'][0])
+                || ! is_int($json['buffers'][0]['byteLength'] ?? null)
+                || $json['buffers'][0]['byteLength'] < 0
+                || $json['buffers'][0]['byteLength'] > $binLength) {
+                throw new InvalidArgumentException('O comprimento dos dados GLB é inválido.');
+            }
+        } finally {
+            fclose($stream);
+        }
+
+        if (empty($json['scenes']) || empty($json['nodes']) || empty($json['meshes']) || empty($json['buffers'])) {
+            throw new InvalidArgumentException('O GLB não contém uma cena 3D utilizável.');
+        }
+        $hasUri = false;
+        array_walk_recursive($json, function ($value, $key) use (&$hasUri) {
+            if ($key === 'uri') {
+                $hasUri = true;
+            }
+        });
+        if ($hasUri) {
+            throw new InvalidArgumentException('O GLB não pode referenciar recursos externos.');
+        }
+
+        self::validateSemantics($json);
+
+        return $json;
+    }
+
+    private static function validateSemantics(array $json): void
+    {
+        $buffers = $json['buffers'];
+        $bufferViews = $json['bufferViews'] ?? [];
+        $accessors = $json['accessors'] ?? [];
+        if (! is_array($bufferViews) || ! array_is_list($bufferViews) || ! is_array($accessors) || ! array_is_list($accessors)) {
+            throw new InvalidArgumentException('Os dados binários do GLB são inválidos.');
+        }
+        foreach ($bufferViews as $index => $view) {
+            if (! is_array($view) || ! self::validIndex($view['buffer'] ?? null, count($buffers))
+                || ! is_array($buffers[$view['buffer']] ?? null)
+                || ! self::nonNegativeInt($buffers[$view['buffer']]['byteLength'] ?? null)) {
+                throw new InvalidArgumentException('O GLB contém um bufferView inválido.');
+            }
+            $offset = $view['byteOffset'] ?? 0;
+            $length = $view['byteLength'] ?? null;
+            if (! self::nonNegativeInt($offset) || ! self::positiveInt($length)
+                || $offset + $length > $buffers[$view['buffer']]['byteLength']) {
+                throw new InvalidArgumentException('Os limites de um bufferView são inválidos.');
+            }
+        }
+        foreach ($accessors as $index => $accessor) {
+            if (! is_array($accessor) || ! self::nonNegativeInt($accessor['count'] ?? null)
+                || ! isset($accessor['componentType'], $accessor['type'])
+                || ! in_array($accessor['type'], ['SCALAR', 'VEC2', 'VEC3', 'VEC4', 'MAT2', 'MAT3', 'MAT4'], true)) {
+                throw new InvalidArgumentException('O GLB contém um accessor inválido.');
+            }
+            if (! in_array($accessor['componentType'], [5120, 5121, 5122, 5123, 5125, 5126], true)) {
+                throw new InvalidArgumentException('O GLB contém um componentType inválido.');
+            }
+            if (! self::nonNegativeInt($accessor['byteOffset'] ?? 0)) {
+                throw new InvalidArgumentException('Os limites de um accessor são inválidos.');
+            }
+            if (! array_key_exists('bufferView', $accessor)) {
+                continue;
+            }
+            if (! self::validIndex($accessor['bufferView'], count($bufferViews))) {
+                throw new InvalidArgumentException('O accessor referencia um bufferView inválido.');
+            }
+            $view = $bufferViews[$accessor['bufferView']];
+            $componentSize = in_array($accessor['componentType'], [5120, 5121], true) ? 1 : (in_array($accessor['componentType'], [5122, 5123], true) ? 2 : 4);
+            $components = ['SCALAR' => 1, 'VEC2' => 2, 'VEC3' => 3, 'VEC4' => 4, 'MAT2' => 4, 'MAT3' => 9, 'MAT4' => 16][$accessor['type']];
+            $elementSize = $componentSize * $components;
+            $lastElementSize = $elementSize;
+            if (in_array($accessor['type'], ['MAT2', 'MAT3'], true) && $componentSize < 4) {
+                $column = $componentSize * (int) sqrt($components);
+                $elementSize = (int) ceil($column / 4) * 4 * (int) sqrt($components);
+                // glTF 2.0 permits omitted trailing padding after the last matrix column.
+                $lastElementSize = $elementSize - (4 - $column % 4) % 4;
+            }
+            $stride = $view['byteStride'] ?? $elementSize;
+            if (! self::positiveInt($stride)) {
+                throw new InvalidArgumentException('Os limites de um accessor são inválidos.');
+            }
+            $offset = ($view['byteOffset'] ?? 0) + ($accessor['byteOffset'] ?? 0);
+            $span = $accessor['count'] === 0 ? 0 : $stride * ($accessor['count'] - 1) + $lastElementSize;
+            if (! self::nonNegativeInt($accessor['byteOffset'] ?? 0) || $stride < $elementSize
+                || $offset + $span > ($view['byteOffset'] ?? 0) + $view['byteLength']) {
+                throw new InvalidArgumentException('Os limites de um accessor são inválidos.');
+            }
+        }
+
+        $animations = $json['animations'] ?? [];
+        if (! is_array($animations) || ! array_is_list($animations)) {
+            throw new InvalidArgumentException('As animações do GLB são inválidas.');
+        }
+        foreach ($animations as $animation) {
+            if (! is_array($animation) || ! is_array($animation['samplers'] ?? null) || ! array_is_list($animation['samplers'])
+                || ! is_array($animation['channels'] ?? null) || ! array_is_list($animation['channels'])) {
+                throw new InvalidArgumentException('As animações do GLB são inválidas.');
+            }
+            foreach ($animation['samplers'] as $sampler) {
+                if (! is_array($sampler)) {
+                    throw new InvalidArgumentException('A animação contém um sampler inválido.');
+                }
+                if (! self::validIndex($sampler['input'] ?? null, count($accessors)) || ! self::validIndex($sampler['output'] ?? null, count($accessors))) {
+                    throw new InvalidArgumentException('A animação referencia um accessor inválido.');
+                }
+            }
+            foreach ($animation['channels'] as $channel) {
+                if (! is_array($channel)) {
+                    throw new InvalidArgumentException('A animação contém um channel inválido.');
+                }
+                if (! self::validIndex($channel['sampler'] ?? null, count($animation['samplers'] ?? []))) {
+                    throw new InvalidArgumentException('A animação referencia um sampler inválido.');
+                }
+                if (! is_array($channel['target'] ?? null)) {
+                    throw new InvalidArgumentException('A animação contém um target inválido.');
+                }
+                if (array_key_exists('node', $channel['target']) && ! self::validIndex($channel['target']['node'], count($json['nodes']))) {
+                    throw new InvalidArgumentException('A animação referencia um node inválido.');
+                }
+            }
+        }
+        self::validateNodeGraph($json['nodes']);
+        foreach ($json['meshes'] as $mesh) {
+            if (! is_array($mesh)) {
+                throw new InvalidArgumentException('O GLB contém uma mesh inválida.');
+            }
+            if (! is_array($mesh['primitives'] ?? null) || ! array_is_list($mesh['primitives'])) {
+                throw new InvalidArgumentException('O GLB contém primitives inválidas.');
+            }
+            foreach ($mesh['primitives'] as $primitive) {
+                if (! is_array($primitive)) {
+                    throw new InvalidArgumentException('O GLB contém uma primitive inválida.');
+                }
+                $targets = $primitive['targets'] ?? [];
+                if (! is_array($targets) || ! array_is_list($targets)) {
+                    throw new InvalidArgumentException('O GLB contém morph targets inválidos.');
+                }
+                foreach ($targets as $target) {
+                    if (! is_array($target)) {
+                        throw new InvalidArgumentException('O GLB contém um morph target inválido.');
+                    }
+                    foreach ($target as $accessorIndex) {
+                        if (! self::validIndex($accessorIndex, count($accessors))) {
+                            throw new InvalidArgumentException('Um morph target referencia um accessor inválido.');
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static function validateNodeGraph(array $nodes): void
+    {
+        $state = [];
+        foreach (array_keys($nodes) as $root) {
+            $stack = [[$root, false]];
+            while ($stack) {
+                [$index, $leaving] = array_pop($stack);
+                if (! self::validIndex($index, count($nodes))) {
+                    throw new InvalidArgumentException('O GLB contém um node inválido.');
+                }
+                if ($leaving) {
+                    $state[$index] = 2;
+
+                    continue;
+                }
+                if (($state[$index] ?? 0) === 1) {
+                    throw new InvalidArgumentException('O GLB contém um ciclo de nodes.');
+                }
+                if (($state[$index] ?? 0) === 2) {
+                    continue;
+                }
+                if (! is_array($nodes[$index])) {
+                    throw new InvalidArgumentException('O GLB contém um node inválido.');
+                }
+                if (! is_array($nodes[$index]['children'] ?? []) || ! array_is_list($nodes[$index]['children'] ?? [])) {
+                    throw new InvalidArgumentException('O GLB contém children inválidos.');
+                }
+                $state[$index] = 1;
+                $stack[] = [$index, true];
+                foreach ($nodes[$index]['children'] ?? [] as $child) {
+                    if (! self::validIndex($child, count($nodes))) {
+                        throw new InvalidArgumentException('O GLB contém um node filho inválido.');
+                    }
+                    $stack[] = [$child, false];
+                }
+            }
+        }
+    }
+
+    private static function validIndex(mixed $index, int $count): bool
+    {
+        return is_int($index) && $index >= 0 && $index < $count;
+    }
+
+    private static function nonNegativeInt(mixed $value): bool
+    {
+        return is_int($value) && $value >= 0;
+    }
+
+    private static function positiveInt(mixed $value): bool
+    {
+        return is_int($value) && $value > 0;
+    }
+}

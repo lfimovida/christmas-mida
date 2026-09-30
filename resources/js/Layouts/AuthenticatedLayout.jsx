@@ -9,11 +9,13 @@ import SeoHead from "@/Components/SeoHead";
 import { useEffect, useState } from "react";
 
 export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-secondary" }) {
-    const { unreadNotificationsCount = 0 } = usePage().props;
+    // LF-1437 — o 3D Designer é recusado nas notícias e nas notificações
+    // (VisualDesignerAccess): o cabeçalho não lhe oferece essas entradas.
+    const { unreadNotificationsCount = 0, restrictedToVisualAssets = false } = usePage().props;
     const [unreadCount, setUnreadCount] = useState(unreadNotificationsCount || 0);
 
     const isTrainee = user?.roles?.some((r) => (typeof r === 'string' ? r : r?.name) === 'Trainee');
-    const showNews = news && !isTrainee;
+    const showNews = news && !isTrainee && !restrictedToVisualAssets;
 
     useEffect(() => {
         setUnreadCount(unreadNotificationsCount || 0);
@@ -72,6 +74,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                             >
                                 <BookOpen className="w-6 h-6" />
                             </Link>
+                            {!restrictedToVisualAssets && (
                             <Link
                                 href={route("notifications.index")}
                                 className="relative text-white"
@@ -83,18 +86,26 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                     </span>
                                 )}
                             </Link>
+                            )}
                             <Dropdown>
                                 <Dropdown.Trigger>
                                     <AiOutlineMenu className="w-6 h-6 text-white cursor-pointer" />
                                 </Dropdown.Trigger>
 
                                 <Dropdown.Content>
+                                    {!restrictedToVisualAssets && (
                                     <Dropdown.Link href={route("notifications.index")}>
                                         Notificações {unreadCount > 0 && `(${unreadCount})`}
                                     </Dropdown.Link>
+                                    )}
                                     <Dropdown.Link href={route("profile.edit")}>
                                         Perfil
                                     </Dropdown.Link>
+                                    {user?.is_interno && !restrictedToVisualAssets && (
+                                        <Dropdown.Link href={route("payments.my-receipts")}>
+                                            Os meus recibos
+                                        </Dropdown.Link>
+                                    )}
                                     <Dropdown.Link
                                         href={route("logout")}
                                         method="post"
@@ -123,6 +134,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                         >
                             <BookOpen className="w-6 h-6 sm:w-[30px] sm:h-[30px]" />
                         </Link>
+                        {!restrictedToVisualAssets && (
                         <Link
                             href={route("notifications.index")}
                             className="relative text-white hover:text-primary transition-colors"
@@ -134,18 +146,26 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                 </span>
                             )}
                         </Link>
+                        )}
                         <Dropdown>
                             <Dropdown.Trigger>
                                 <AiOutlineMenu className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white cursor-pointer" />
                             </Dropdown.Trigger>
 
                             <Dropdown.Content>
+                                {!restrictedToVisualAssets && (
                                 <Dropdown.Link href={route("notifications.index")}>
                                     Notificações {unreadCount > 0 && `(${unreadCount})`}
                                 </Dropdown.Link>
+                                )}
                                 <Dropdown.Link href={route("profile.edit")}>
                                     Perfil
                                 </Dropdown.Link>
+                                {user?.is_interno && !restrictedToVisualAssets && (
+                                    <Dropdown.Link href={route("payments.my-receipts")}>
+                                        Os meus recibos
+                                    </Dropdown.Link>
+                                )}
                                 <Dropdown.Link
                                     href={route("logout")}
                                     method="post"

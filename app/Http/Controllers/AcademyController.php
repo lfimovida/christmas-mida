@@ -38,10 +38,12 @@ class AcademyController extends Controller
         ];
 
         // Get recent candidates (pending review)
+        // LF-100412 — o painel mostra nome, email e data; o registo inteiro
+        // levava NIF, CC e morada a todos os papéis da Academia.
         $recentCandidates = AcademyCandidate::where('status', 'pending')
             ->orderBy('created_at', 'desc')
             ->limit(5)
-            ->get();
+            ->get(['id', 'nome_completo', 'email', 'created_at']);
 
         // Get last consultor formation
         $lastConsultorFormation = AcademyClass::where('tipo', 'consultor')
@@ -61,8 +63,9 @@ class AcademyController extends Controller
         $user = \Illuminate\Support\Facades\Auth::user();
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
         
+        // LF-100412 — do formador só o nome (o painel não mostra mais nada).
         $activeFormations = AcademyClass::whereIn('status', ['scheduled', 'in_progress'])
-            ->with(['trainer.user'])
+            ->with(['trainer.user:id,name'])
             ->withCount('enrollments')
             ->orderBy('start_date')
             ->limit(5)
@@ -77,13 +80,13 @@ class AcademyController extends Controller
 
         // Get upcoming schedule (next 7 days)
         $upcomingSchedule = AcademySchedule::whereBetween('start_time', [now(), now()->addDays(7)])
-            ->with(['academyClass', 'module', 'trainer.user', 'sessions'])
+            ->with(['academyClass', 'module', 'trainer.user:id,name', 'sessions'])
             ->orderBy('start_time')
             ->limit(5)
             ->get();
 
         // Get recent trainees
-        $recentTrainees = AcademyTrainee::with(['user', 'candidate', 'currentClass'])
+        $recentTrainees = AcademyTrainee::with(['user:id,name,email', 'candidate:id,nome_completo,email', 'currentClass'])
             ->orderBy('registration_date', 'desc')
             ->limit(5)
             ->get();
@@ -167,7 +170,7 @@ class AcademyController extends Controller
         // Get trainer's active classes (main or additional) AND global classes
         $myClasses = AcademyClass::forTrainer($trainer->id, includeGlobal: true)
             ->whereIn('status', ['scheduled', 'in_progress'])
-            ->with(['trainer.user'])
+            ->with(['trainer.user:id,name'])
             ->withCount('enrollments')
             ->orderBy('start_date')
             ->limit(5)
@@ -193,7 +196,7 @@ class AcademyController extends Controller
 
         return Inertia::render('Academy/TrainerDashboard', [
             'stats' => $stats,
-            'trainer' => $trainer->load('user'),
+            'trainer' => $trainer->load('user:id,name'),
             'myClasses' => $myClasses,
             'upcomingSchedule' => $upcomingSchedule,
         ]);

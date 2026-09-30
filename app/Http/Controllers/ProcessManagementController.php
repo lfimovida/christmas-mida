@@ -5249,6 +5249,14 @@ class ProcessManagementController extends Controller
             $this->handleRgpdResendOnStageChange($proposal, $request);
         }
 
+        // LF-100416: gravar a etapa que o processo já tem não é uma mudança de
+        // etapa — não grava, não notifica. Antes reenviava o
+        // funding_stage_changed à equipa inteira (8 destinatários na validação)
+        // de cada vez que alguém carregava em Guardar sem mexer na etapa.
+        if ($oldStage === $newStage) {
+            return $this->unchangedStageResponse($request, $proposal, jsonForApi: true);
+        }
+
         // Auto-assign process number if leaving "Novo" stage and number is null
         if ($oldStage === 'Novo' && $newStage !== 'Novo' && !$proposal->number) {
             $proposal->number = $this->generateProposalNumber();
@@ -5268,6 +5276,7 @@ class ProcessManagementController extends Controller
         });
 
         // Send email notification
+        $clientEmailTypes = [];
         try {
             $proposal->loadProposalDetails();
             $holders = $proposal->proposalDetails?->accountHolders;
@@ -5301,6 +5310,7 @@ class ProcessManagementController extends Controller
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_cancelled_client', $cancelData, $proposal, $firstHolder->email);
+                    $clientEmailTypes[] = 'funding_cancelled_client';
                 }
             }
 
@@ -5327,6 +5337,7 @@ class ProcessManagementController extends Controller
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_approved_client', $approvedData, $proposal, $firstHolder->email);
+                    $clientEmailTypes[] = 'funding_approved_client';
                 }
             }
 
@@ -5346,6 +5357,7 @@ class ProcessManagementController extends Controller
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_deeded_client', $deededData, $proposal, $firstHolder->email);
+                    $clientEmailTypes[] = 'funding_deeded_client';
                 }
             }
 
@@ -5361,9 +5373,7 @@ class ProcessManagementController extends Controller
         // LF-1133: a etapa mudou, mas se o email ao cliente que essa mudança
         // dispara (aprovado / escriturado / cancelado) não saiu, quem gravou
         // tem de o saber agora — não só no histórico.
-        $clientEmailWarning = \App\Models\ProposalEmailLog::failureWarning(
-            \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
-        );
+        $clientEmailWarning = $this->stageClientEmailWarning($proposal, $clientEmailTypes);
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
@@ -5449,6 +5459,14 @@ class ProcessManagementController extends Controller
             $this->handleRgpdResendOnStageChange($proposal, $request);
         }
 
+        // LF-100416: gravar a etapa que o processo já tem não é uma mudança de
+        // etapa — não grava, não notifica. Antes reenviava o
+        // funding_stage_changed à equipa inteira (8 destinatários na validação)
+        // de cada vez que alguém carregava em Guardar sem mexer na etapa.
+        if ($oldStage === $newStage) {
+            return $this->unchangedStageResponse($request, $proposal, jsonForApi: false);
+        }
+
         // Auto-assign process number if leaving "Novo" stage and number is null
         if ($oldStage === 'Novo' && $newStage !== 'Novo' && !$proposal->number) {
             $proposal->number = $this->generateProposalNumber();
@@ -5468,6 +5486,7 @@ class ProcessManagementController extends Controller
         });
 
         // Send email notification
+        $clientEmailTypes = [];
         try {
             $proposal->loadProposalDetails();
             $holders = $proposal->proposalDetails?->accountHolders;
@@ -5501,6 +5520,7 @@ class ProcessManagementController extends Controller
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_cancelled_client', $cancelData, $proposal, $firstHolder->email);
+                    $clientEmailTypes[] = 'funding_cancelled_client';
                 }
             }
 
@@ -5527,6 +5547,7 @@ class ProcessManagementController extends Controller
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_approved_client', $approvedData, $proposal, $firstHolder->email);
+                    $clientEmailTypes[] = 'funding_approved_client';
                 }
             }
 
@@ -5546,6 +5567,7 @@ class ProcessManagementController extends Controller
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_deeded_client', $deededData, $proposal, $firstHolder->email);
+                    $clientEmailTypes[] = 'funding_deeded_client';
                 }
             }
 
@@ -5562,14 +5584,79 @@ class ProcessManagementController extends Controller
         // dispara (aprovado / escriturado / cancelado) não saiu, quem gravou
         // tem de o saber agora — não só no histórico. 'warning' e não 'error':
         // a gravação aconteceu; foi a notificação que falhou.
-        $clientEmailWarning = \App\Models\ProposalEmailLog::failureWarning(
-            \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
-        );
+        $clientEmailWarning = $this->stageClientEmailWarning($proposal, $clientEmailTypes);
         if ($clientEmailWarning) {
             return redirect()->back()->with('warning', $clientEmailWarning);
         }
 
         return redirect()->back()->with('success', 'Stage updated successfully');
+    }
+
+    /**
+     * LF-100416 — resposta a uma «mudança» de etapa para a etapa que o processo
+     * já tem: nada gravado, nada notificado. A única coisa que pode ter saído é
+     * o reenvio do pedido de RGPD («RGPD enviado» → «RGPD enviado» com
+     * confirmação, handleRgpdResendOnStageChange), e se esse falhou para o
+     * cliente a GC tem de o saber, como numa mudança a sério.
+     */
+    private function unchangedStageResponse(Request $request, Proposal $proposal, bool $jsonForApi)
+    {
+        $warning = \App\Models\ProposalEmailLog::failureWarning(
+            \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+        );
+
+        // Não se diz «ninguém foi notificado»: o reenvio do RGPD pode ter saído.
+        $unchanged = 'O processo já estava em «' . $proposal->stage . '»: a etapa não mudou.';
+
+        if ($jsonForApi && ! $request->header('X-Inertia')) {
+            return response()->json([
+                'success'   => true,
+                'unchanged' => true,
+                'warning'   => $warning,
+                'message'   => $unchanged,
+                'number'    => $proposal->number,
+            ]);
+        }
+
+        if ($warning) {
+            return redirect()->back()->with('warning', $warning);
+        }
+
+        // O kanban (flashToastPayload) mostra este texto em vez de «Processo
+        // movido para …»; o detalhe mantém o seu «Processo guardado».
+        return $jsonForApi
+            ? redirect()->back()->with('success', $unchanged)
+            : redirect()->back();
+    }
+
+    /**
+     * O aviso de uma mudança de etapa sobre os emails AO CLIENTE que ela
+     * dispara: os que falharam no envio (LF-1133) e — LF-100416 — os que nem
+     * foram tentados porque o tipo está desligado em Admin → Definições de
+     * Email. Sem a segunda parte a resposta dizia «Stage updated successfully»
+     * e a GC ficava convencida de que o cliente tinha sido avisado. Mesmo
+     * texto que a rota das notas usa para o tipo desligado.
+     *
+     * @param string[] $clientEmailTypes tipos de cliente que a mudança pediu
+     */
+    private function stageClientEmailWarning(Proposal $proposal, array $clientEmailTypes): ?string
+    {
+        $parts = [\App\Models\ProposalEmailLog::failureWarning(
+            \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+        )];
+
+        foreach (array_unique($clientEmailTypes) as $typeKey) {
+            if (\App\Services\EmailNotificationService::isEnabled($typeKey)) {
+                continue;
+            }
+            $parts[] = 'A etapa foi guardada, mas o email ao cliente NÃO foi enviado: o tipo "'
+                . \App\Models\ProposalEmailLog::attemptedTypeName($typeKey)
+                . '" está desligado em Admin → Definições de Email.';
+        }
+
+        $parts = array_filter($parts);
+
+        return $parts ? implode(' ', $parts) : null;
     }
 
     /**

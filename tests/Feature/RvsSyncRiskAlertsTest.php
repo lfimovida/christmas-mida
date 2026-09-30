@@ -267,6 +267,33 @@ class RvsSyncRiskAlertsTest extends TestCase
         Notification::assertSentToTimes($this->bruno, PolicyPaymentAtRiskNotification::class, 1);
     }
 
+    /**
+     * LF-100416: rvs_syncs.at_risk_notified ficava a 0 com utilizadores
+     * avisados (27 na validação de 29/09). Conta UTILIZADORES avisados — a
+     * Ana tem duas apólices e o Bruno uma: 2 utilizadores, 3 apólices, e é o
+     * 2 que tem de ficar gravado.
+     */
+    public function test_the_sync_row_records_how_many_users_were_notified(): void
+    {
+        Notification::fake();
+
+        $this->sync($this->fullSync());
+
+        // Âncora: avisou mesmo os dois (e três apólices, que não é o que se conta).
+        Notification::assertCount(2);
+        $this->assertSame(3, PolicyRiskAlert::count());
+        $first = \App\Models\RvsSync::latest('id')->first();
+        $this->assertSame(2, (int) $first->at_risk_notified);
+
+        // Uma segunda sincronização igual não avisa ninguém: a sua linha fica
+        // a 0, e a da primeira não é tocada.
+        $this->sync($this->fullSync());
+        $second = \App\Models\RvsSync::latest('id')->first();
+        $this->assertNotSame($first->id, $second->id);
+        $this->assertSame(0, (int) $second->at_risk_notified);
+        $this->assertSame(2, (int) $first->fresh()->at_risk_notified);
+    }
+
     public function test_a_policy_that_leaves_risk_and_comes_back_notifies_again(): void
     {
         Notification::fake();
