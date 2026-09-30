@@ -370,6 +370,62 @@ class QuoteLifeInsuranceTest extends TestCase
         );
     }
 
+    private function addSecondHolder(Proposal $proposal, ?string $birthDate): void
+    {
+        (new AccountHolder())->forceFill([
+            'funding_proposal_id' => FundingProposal::where('proposal_id', $proposal->id)->value('id'),
+            'name'                => 'Maria Costa',
+            'email'               => 'maria2@teste.pt',
+            'phone_number'        => '912345670',
+            'first_holder'        => false,
+            'birth_date'          => $birthDate,
+        ])->save();
+    }
+
+    /**
+     * LF-100439 — dois titulares, os dois com data: a cotação leva as DUAS
+     * datas ao segurador e a resposta diz que cobre 2 pessoas.
+     */
+    public function test_two_dated_holders_are_both_quoted(): void
+    {
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
+            $mock->shouldReceive('quoteMonthly')
+                ->once()
+                ->withArgs(fn (array $input) => $input['birth_date_1'] === '1985-04-12'
+                    && $input['birth_date_2'] === '1988-11-23')
+                ->andReturn(['monthly' => 120.40, 'annual' => 1444.80, 'raw' => []]);
+        });
+
+        $proposal = $this->makeProposal();
+        $this->addSecondHolder($proposal, '1988-11-23');
+
+        $this->quote($proposal->fresh())
+            ->assertStatus(200)
+            ->assertJson(['success' => true, 'value' => '120,40€', 'holders' => 2]);
+    }
+
+    /**
+     * LF-100439 — o 2.º titular sem data de nascimento recusa com 422 e diz
+     * quem é. Antes ia `birth_date_2 = null` ao simulador, que cotava UMA
+     * pessoa para um crédito de duas (200, sem aviso).
+     */
+    public function test_a_second_holder_without_birth_date_is_a_422_naming_them(): void
+    {
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
+            $mock->shouldReceive('quoteMonthly')->never();
+        });
+
+        $proposal = $this->makeProposal();
+        $this->addSecondHolder($proposal, null);
+
+        $this->quote($proposal->fresh())
+            ->assertStatus(422)
+            ->assertExactJson([
+                'success' => false,
+                'message' => 'Falta a data de nascimento do 2.º titular (Maria Costa). Preencha-a em «Editar» no cartão do titular e simule de novo, ou preencha o seguro de vida à mão.',
+            ]);
+    }
+
     public function test_a_consultant_cannot_quote(): void
     {
         $proposal = $this->makeProposal();
