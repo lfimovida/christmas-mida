@@ -3083,30 +3083,34 @@ class DashboardController extends Controller
             ->get()
             ->groupBy('user_id')
             ->map(function($policies, $userId) use ($isCoordinator, $rowId) {
+                // LF-100407 — $user é null quando a apólice não tem dono: user_id
+                // nulo (a FK é ON DELETE SET NULL) ou um id que já não existe.
+                // A linha fica («N/A»), para os totais continuarem a bater certo;
+                // antes, ler-lhe as propriedades dava 500 à página inteira.
                 $user = $policies->first()->user;
                 $walletValue = $policies->sum(fn($policy) => $policy->getValorCarteira());
                 $policyCount = $policies->count();
 
                 // Get wallet unlock information
-                $walletUnlocked = $user->wallet_unlocked ?? false;
-                $unlockStartDate = $user->unlock_start_date ? Carbon::parse($user->unlock_start_date)->format('Y-m-d') : null;
+                $walletUnlocked = $user?->wallet_unlocked ?? false;
+                $unlockStartDate = $user?->unlock_start_date ? Carbon::parse($user->unlock_start_date)->format('Y-m-d') : null;
 
                 // Calculate current API from the policies in wallet (all_paid policies)
                 // API is base_api + complementary_api from the same policies that are in the wallet
                 $currentAPI = $policies->sum(fn($policy) => $policy->totalApi());
 
                 // Get required API based on user role
-                $userRole = $user->roles->first()?->name ?? '';
+                $userRole = $user?->roles->first()?->name ?? '';
                 $walletSupported = \App\Services\WalletUnlock\WalletUnlockVerifier::supportsRole($userRole);
                 // Same as the personal bar: honour a per-user threshold override.
                 $requiredAPI = $walletSupported ? CommissionSetting::getWalletUnlockThreshold($userRole, null, $user) : 0;
 
-                $registerDate = $user->register_date ? Carbon::parse($user->register_date)->format('Y-m-d') : null;
+                $registerDate = $user?->register_date ? Carbon::parse($user->register_date)->format('Y-m-d') : null;
 
                 // Anonymize data for Coordinator
                 if ($isCoordinator) {
                     $nameParts = explode(' ', $user->name ?? '');
-                    $firstName = $nameParts[0] ?? 'N/A';
+                    $firstName = $nameParts[0] !== '' ? $nameParts[0] : 'N/A';
                     return [
                         'id' => $rowId($userId),
                         'name' => $firstName,
@@ -3180,7 +3184,7 @@ class DashboardController extends Controller
                 // Anonymize data for Coordinator
                 if ($isCoordinator) {
                     $nameParts = explode(' ', $user->name ?? '');
-                    $firstName = $nameParts[0] ?? 'N/A';
+                    $firstName = $nameParts[0] !== '' ? $nameParts[0] : 'N/A';
                     return [
                         'id' => $rowId($userId),
                         'name' => $firstName,
