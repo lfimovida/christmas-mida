@@ -673,7 +673,7 @@ class ProcessEmailController extends Controller
         if ($docs->isEmpty()) {
             $docs = FundingRequiredDocument::forType('Crédito Pessoal')->get();
         }
-        $docs = $docs->reject(fn ($d) => $d->title === 'Cartão de Cidadão')->values();
+        $docs = $docs->reject(fn ($d) => $d->isCcSlot())->values();
 
         return $asModels
             ? $docs->all()

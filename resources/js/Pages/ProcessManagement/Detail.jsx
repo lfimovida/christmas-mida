@@ -7336,7 +7336,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         const byTitle = new Map();
         for (const r of (rows || [])) {
             if (!byTitle.has(r.title)) {
-                byTitle.set(r.title, { title: r.title, subtitle: r.subtitle, is_required: !!r.is_required, order: r.order ?? 999, files: [] });
+                byTitle.set(r.title, { title: r.title, subtitle: r.subtitle, is_required: !!r.is_required, is_cc_slot: !!r.is_cc_slot, order: r.order ?? 999, files: [] });
             }
             byTitle.get(r.title).files.push(...(r.files || []));
         }
@@ -7467,7 +7467,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 // category is stored with no titular (both the checklist and the
                 // client's page group it under "reqId:null"), so sending one
                 // would hide the file from every list.
-                byId.set(r.required_document_id, { id: r.required_document_id, title: r.title, is_per_holder: r.is_per_holder !== false });
+                byId.set(r.required_document_id, { id: r.required_document_id, title: r.title, is_per_holder: r.is_per_holder !== false, is_cc_slot: !!r.is_cc_slot });
             }
         }
         let opts = [...byId.values()];
@@ -7476,7 +7476,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         // para cc-documents.upload, vedado à rede comercial (403 → 500). Fica fora
         // da lista para não oferecer um upload que falharia.
         if (!effectivePermissions.canViewDocuments) {
-            opts = opts.filter((c) => c.title !== 'Cartão de Cidadão');
+            opts = opts.filter((c) => !c.is_cc_slot);
         }
         return opts;
     }, [holder1Data.required_documents, holder2Data.required_documents, sharedRequiredDocuments, effectivePermissions.canViewDocuments]);
@@ -7509,7 +7509,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // side, and re-uploading a side replaces it. The card needs to know which slot
     // is the identification one and what each titular already has.
     const identityCategoryId = useMemo(
-        () => docCategoryOptions.find((c) => c.title === 'Cartão de Cidadão')?.id ?? null,
+        () => docCategoryOptions.find((c) => c.is_cc_slot)?.id ?? null,
         [docCategoryOptions]
     );
 

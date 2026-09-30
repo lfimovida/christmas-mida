@@ -3385,7 +3385,7 @@ class ProcessManagementController extends Controller
                 $files = [];
 
                 // CC slot: include the identification given at creation.
-                if ($req->title === 'Cartão de Cidadão' && $holderId) {
+                if ($req->isCcSlot() && $holderId) {
                     foreach (($identityDocsByHolder->get($holderId) ?? collect()) as $idDoc) {
                         $idType = $idDoc->identity_document_type ?: 'cc';
                         $files[] = [
@@ -3465,6 +3465,9 @@ class ProcessManagementController extends Controller
                 return [
                     'required_document_id' => $req->id,
                     'title'        => $req->title,
+                    // O slot do CC reconhece-se pela chave, não pelo título
+                    // (editável em admin): a UI desenha-o por lados.
+                    'is_cc_slot'   => $req->isCcSlot(),
                     'subtitle'     => $req->subtitle,
                     'order'        => $req->order,
                     'is_per_holder' => (bool) $req->is_per_holder,
@@ -3524,7 +3527,7 @@ class ProcessManagementController extends Controller
                     // Cartão de Cidadão the client uploaded into the CC slot and
                     // already submitted (staging). This keeps the identity section
                     // in sync with the "Documentos pedidos" CC slot.
-                    $ccReqId = optional($requiredDocs->firstWhere('title', 'Cartão de Cidadão'))->id;
+                    $ccReqId = optional($requiredDocs->first(fn ($r) => $r->isCcSlot()))->id;
                     $holderCCs = Document::where('account_holder_id', $holder->id)
                         ->where(function($q) use ($ccReqId) {
                             $q->where(function($id) {
@@ -3595,6 +3598,9 @@ class ProcessManagementController extends Controller
             $scaffoldRow = fn ($req) => [
                 'required_document_id' => $req->id,
                 'title'         => $req->title,
+                // Detail.jsx tira o CC das categorias de quem só submete (LF-253)
+                // por esta marca — tem de vir também nas linhas-andaime.
+                'is_cc_slot'    => $req->isCcSlot(),
                 'subtitle'      => $req->subtitle,
                 'order'         => $req->order,
                 'is_per_holder' => (bool) $req->is_per_holder,
@@ -6173,6 +6179,14 @@ class ProcessManagementController extends Controller
             ]);
         }
 
+        // Em modo formação (Formando) só existem os documentos de exercício
+        // (mock_doc_…), tratados acima. Um id real é um documento que ele não
+        // tem: 404, como o documento de exercício que não é dele — e não o 500
+        // do fail-safe logo abaixo, que continua lá como segunda defesa.
+        if (MockModeService::isMockModeEnabled()) {
+            abort(404, 'Documento não encontrado.');
+        }
+
         // Fail-safe: Ensure we're NOT in mock mode before database operations
         MockModeService::ensureNotMockMode();
 
@@ -8468,7 +8482,7 @@ class ProcessManagementController extends Controller
                 'funding_required_document_id' => 'Essa categoria não pertence a este processo.',
             ]);
         }
-        if ($requiredDoc->title === 'Cartão de Cidadão') {
+        if ($requiredDoc->isCcSlot()) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'funding_required_document_id' => 'O Cartão de Cidadão guarda-se por lados: descarrega o ficheiro e carrega-o em «Outros Documentos», indicando a frente ou o verso.',
             ]);

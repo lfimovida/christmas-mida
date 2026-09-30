@@ -61,15 +61,13 @@ final class IdentityDocumentAccess
     /** Veem os da equipa (getTeamMembers) e os seus. */
     public const TEAM_ROLES = ['TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator'];
 
-    /** O título do pedido «Cartão de Cidadão» (FundingRequiredDocumentsSeeder). */
-    public const CC_SLOT_TITLE = 'Cartão de Cidadão';
-
     /**
      * Um documento de identidade: o que o CCDocumentController serve
      * (document_type 'cc' ou um identity_document_type) E o Cartão de Cidadão
      * que o cliente carrega no pedido «Cartão de Cidadão» de um processo de
      * crédito (document_type 'funding_required', funding_required_document_id
-     * desse pedido — há um por tipo de financiamento). O segundo é o mesmo
+     * desse pedido — há um por tipo de financiamento, marcado com kind = 'cc',
+     * não pelo título, que se edita em admin). O segundo é o mesmo
      * ficheiro para quem o vê: o painel do processo mostra-o na secção do CC
      * («enviado pelo cliente») e Proposal::ccRequirementMet() conta-o como CC.
      */
@@ -80,14 +78,14 @@ final class IdentityDocumentAccess
                 && in_array($document->identity_document_type, IdentityDocumentTypeEnum::values(), true))
             || ($document->funding_required_document_id
                 && FundingRequiredDocument::whereKey($document->funding_required_document_id)
-                    ->where('title', self::CC_SLOT_TITLE)
+                    ->ccSlot()
                     ->exists());
     }
 
     /** Os ids dos pedidos «Cartão de Cidadão», como subconsulta. */
     public static function ccSlotIdsQuery()
     {
-        return FundingRequiredDocument::query()->where('title', self::CC_SLOT_TITLE)->select('id');
+        return FundingRequiredDocument::query()->ccSlot()->select('id');
     }
 
     public static function allows(User $user, ?Proposal $proposal): bool

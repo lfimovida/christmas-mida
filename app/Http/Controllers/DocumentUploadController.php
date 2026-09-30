@@ -186,7 +186,7 @@ class DocumentUploadController extends Controller
         ])->values()->all();
 
         $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $uploads, $ccIdentityByHolder, $mapUploads, $viewUrl) {
-            $isIdentityReq = $req->title === 'Cartão de Cidadão';
+            $isIdentityReq = $req->isCcSlot();
             $slots = [];
             if ($req->is_per_holder) {
                 foreach ($holders as $holder) {

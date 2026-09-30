@@ -266,4 +266,28 @@ class MockModeFailSafeTest extends TestCase
         $this->assertSame([], Storage::disk('private')->allFiles());
         $this->assertSame(0, \App\Models\CommissionReceipt::where('commission_id', $commission->id)->count());
     }
+    /**
+     * Apagar um documento REAL do painel do processo (processos/documents/{id}).
+     * O Formando só tem documentos de exercício (mock_doc_…); um id real era
+     * apanhado pelo fail-safe e saía como 500. Passou a ser 404, como o
+     * documento de exercício que não é dele — e o documento fica.
+     */
+    public function test_a_trainee_deleting_a_real_process_document_gets_a_404_not_a_500(): void
+    {
+        Storage::fake('private');
+        $proposal = $this->makeCreditProposal();
+        $doc = new \App\Models\Document();
+        $doc->forceFill(['name' => 'Recibo.pdf', 'path' => 'proposals/' . $proposal->id . '/recibo.pdf', 'size' => 10, 'proposal_id' => $proposal->id])->save();
+
+        $this->actingAs($this->makeUser('Trainee'))
+            ->deleteJson(route('process.delete-document', ['documentId' => $doc->id]))
+            ->assertNotFound();
+        $this->assertDatabaseHas('documents', ['id' => $doc->id]);
+
+        // Âncora: a mesma rota apaga-o a quem pode (a Gestão de Crédito).
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->deleteJson(route('process.delete-document', ['documentId' => $doc->id]))
+            ->assertSuccessful();
+        $this->assertDatabaseMissing('documents', ['id' => $doc->id]);
+    }
 }

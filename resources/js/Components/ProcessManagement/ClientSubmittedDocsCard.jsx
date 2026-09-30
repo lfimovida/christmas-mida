@@ -42,9 +42,9 @@ const STATUS = {
     arquivo:       { label: 'Carregado pela equipa', dot: 'bg-gray-300', badge: 'bg-gray-100 text-gray-600' },
 };
 
-// Title of the checklist slot the identification lands in (see
-// $buildChecklistRow in ProcessManagementController).
-const IDENTITY_CATEGORY = 'Cartão de Cidadão';
+// The checklist slot the identification lands in is flagged `is_cc_slot` by
+// $buildChecklistRow in ProcessManagementController (its kind, not its title,
+// which the admin can edit).
 
 const IDENTITY_TYPE_LABELS = {
     cc: 'Cartão de Cidadão',
@@ -462,7 +462,7 @@ export default function ClientSubmittedDocsCard({
                 categories: showDocsChrome
                     ? splitIdentityOnly(cats)
                     : cats.filter((c) => c.activeFiles.length > 0
-                        || (c.title === IDENTITY_CATEGORY && canManageIdentity && g.holderId)),
+                        || (c.is_cc_slot && canManageIdentity && g.holderId)),
             };
         }).filter((g) => showDocsChrome || g.categories.length > 0);
     }, [groupsProp, categories, showDocsChrome, canManageIdentity]);
@@ -1314,7 +1314,7 @@ export default function ClientSubmittedDocsCard({
                     // Before submission the identification gets its own presentation:
                     // one slot per side, with upload on whichever is missing. Outside
                     // that phase it is a category like any other, so validation works.
-                    if (!showDocsChrome && cat.title === IDENTITY_CATEGORY) {
+                    if (!showDocsChrome && cat.is_cc_slot) {
                         return (
                             <IdentitySlots
                                 key={catKey}
