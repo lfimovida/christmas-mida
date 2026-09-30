@@ -10,7 +10,8 @@
 import { build } from 'esbuild';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -96,10 +97,9 @@ export async function loadModule(modulePath, options = {}) {
 
 async function loadEntry(entryPoint, { inertiaStub = INERTIA_STUB } = {}) {
     // O bundle fica DENTRO do projeto (node_modules/.cache): em /tmp o `import`
-    // do node não conseguia resolver o `react` que deixámos externo.
-    const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-    mkdirSync(cache, { recursive: true });
-    const dir = mkdtempSync(join(cache, 'page-'));
+    // do node não conseguia resolver o `react` que deixámos externo. A pasta
+    // apaga-se sozinha no fim do processo (bundleDir, LF-100431).
+    const dir = bundleDir('page-');
     const stub = join(dir, 'inertia-stub.js');
     writeFileSync(stub, inertiaStub);
     const out = join(dir, 'page.mjs');

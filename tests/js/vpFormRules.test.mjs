@@ -13,7 +13,8 @@
 //   node --test tests/js/vpFormRules.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { bundleDir } from "./bundleDir.mjs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
@@ -192,9 +193,7 @@ test("nunca lança com um estado incompleto", () => {
 // ---------------------------------------------------------------------------
 
 async function loadComponent(relPath) {
-    const cache = join(root, "node_modules", ".cache", "lf-js-tests");
-    mkdirSync(cache, { recursive: true });
-    const dir = mkdtempSync(join(cache, "vp-"));
+    const dir = bundleDir("vp-");
     const stub = join(dir, "inertia-stub.js");
     writeFileSync(stub, "export const router = {}; export const usePage = () => ({ props: {} }); export const Link = () => null; export const Head = () => null;");
     const out = join(dir, "component.mjs");

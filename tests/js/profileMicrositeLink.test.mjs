@@ -11,7 +11,8 @@ import assert from 'node:assert';
 import { build } from 'esbuild';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -26,9 +27,7 @@ export default function Stub({ children }) { return React.createElement('div', n
 
 globalThis.route = (name, slug) => '/__route__/' + name + '/' + slug;
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'profile-'));
+const dir = bundleDir('profile-');
 const stub = join(dir, 'stub.js');
 writeFileSync(stub, stubSrc);
 
