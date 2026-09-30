@@ -1271,6 +1271,41 @@ class BankCommunicationTest extends TestCase
         });
     }
 
+    /**
+     * Mesma resolução dos emails de cliente (Proposal::creditManagerSender):
+     * uma GC que perdeu o papel (desativada → Inactive) deixa de assinar os
+     * emails aos bancos, que saem do remetente default da app.
+     */
+    public function test_a_credit_manager_who_lost_the_role_no_longer_signs_bank_emails(): void
+    {
+        Role::findOrCreate('Inactive', 'web');
+        $former = User::factory()->create(['email' => 'ex.gestora@lfimovida.example']);
+        $former->assignRole('Inactive');
+
+        $proposal = $this->makeProcess();
+        $proposal->forceFill(['credit_manager_id' => $former->id])->save();
+        $this->makeDocument($proposal);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'       => 'Documentação em anexo.',
+                'recipients' => $this->recipients(),
+            ]);
+
+        // Âncora positiva: o email aos bancos SAIU; só o remetente mudou.
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, function ($mail) use ($former) {
+            $addresses = collect($mail->from)->pluck('address')
+                ->merge(collect($mail->replyTo)->pluck('address'));
+
+            return !$addresses->contains($former->email);
+        });
+        Mail::assertNotSent(ProcessDocumentsToBanksMail::class, function ($mail) use ($former) {
+            return collect($mail->from)->pluck('address')->contains($former->email);
+        });
+    }
+
     public function test_the_daily_reminder_skips_weekends(): void
     {
         $proposal = $this->makeProcess();
