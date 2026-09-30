@@ -3072,6 +3072,10 @@ class ProcessManagementController extends Controller
             $agg(\App\Models\BankSendDraft::where('proposal_id', $proposal->id)),
             $agg(\App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)),
             $agg(\App\Models\ProposalEmailLog::where('proposal_id', $proposal->id), 'sent_at'),
+            // LF-100372: an email read from a mailbox (or saved as a document)
+            // reaches an open «Email do processo» card without an F5.
+            $agg(\App\Models\ProcessEmail::where('proposal_id', $proposal->id)),
+            $agg(\App\Models\ProcessEmailAttachment::where('proposal_id', $proposal->id)),
             // As FINEs e o relatório ao cliente também viajam para o ecrã e
             // também podem mexer sem ser por esta sessão.
             $agg(\App\Models\BankFine::where('proposal_id', $proposal->id), 'created_at'),
@@ -4566,6 +4570,9 @@ class ProcessManagementController extends Controller
                 ['CreditTeamManager', 'CreditManager', 'CEO'],
                 true
             ),
+            // LF-100372 — o separador de email do processo (fio, responder,
+            // anexos): a regra dos Bancos Mutuantes, em ProcessEmailAccess.
+            'canUseProcessEmail' => \App\Support\ProcessEmailAccess::allows(Auth::user(), $proposal),
             // Atribuir Gestor(a) de Crédito (LF-148) — CEO/CreditManager
             // anywhere, DDJ inside his own structure.
             'canAssignGc' => $this->canAssignGc($proposal),
@@ -12015,6 +12022,9 @@ class ProcessManagementController extends Controller
             // exists to erase the process's data; the table was simply missed.
             \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
 
+            // The process emails (LF-100372): same reason, no foreign key.
+            \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
+
             // Delete the proposal
             $proposal->delete();
 
@@ -12023,6 +12033,7 @@ class ProcessManagementController extends Controller
             // E os ficheiros da conversa (LF-100371), depois do commit: sem as
             // linhas e sem o processo, nenhuma retirada os voltaria a alcançar.
             \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
+            \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
 
             Log::info('Credit process deleted by CEO', [
                 'proposal_id' => $id,

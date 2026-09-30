@@ -131,6 +131,23 @@ services:
       # `scheduler` (onde o cron corre de facto) — uma variável que a Coolify
       # guarda mas que o compose não passa nunca chega ao contentor.
       DOCS_CANCEL_NOT_BEFORE: ${DOCS_CANCEL_NOT_BEFORE}
+      # LF-100372 — email dos processos. DESLIGADO por omissão: liga-se com
+      # PROCESS_EMAIL_ENABLED=true. As outras são opcionais (os defaults servem
+      # a produção: mail.lfimovida.pt 993/465, TLS verificado, resumos por IA
+      # DESLIGADOS). Declaradas no `app` (ligar a caixa, responder) e no
+      # `scheduler` (quem lê as caixas).
+      PROCESS_EMAIL_ENABLED: ${PROCESS_EMAIL_ENABLED}
+      PROCESS_EMAIL_IMAP_HOST: ${PROCESS_EMAIL_IMAP_HOST}
+      PROCESS_EMAIL_IMAP_PORT: ${PROCESS_EMAIL_IMAP_PORT}
+      PROCESS_EMAIL_SMTP_HOST: ${PROCESS_EMAIL_SMTP_HOST}
+      PROCESS_EMAIL_SMTP_PORT: ${PROCESS_EMAIL_SMTP_PORT}
+      PROCESS_EMAIL_TLS_VERIFY: ${PROCESS_EMAIL_TLS_VERIFY}
+      PROCESS_EMAIL_DOMAINS: ${PROCESS_EMAIL_DOMAINS}
+      PROCESS_EMAIL_POLL_MINUTES: ${PROCESS_EMAIL_POLL_MINUTES}
+      PROCESS_EMAIL_INITIAL_SYNC_DAYS: ${PROCESS_EMAIL_INITIAL_SYNC_DAYS}
+      PROCESS_EMAIL_AI_SUMMARIES: ${PROCESS_EMAIL_AI_SUMMARIES}
+      PROCESS_EMAIL_MAX_MESSAGE_BYTES: ${PROCESS_EMAIL_MAX_MESSAGE_BYTES}
+      PROCESS_EMAIL_TIMEOUT: ${PROCESS_EMAIL_TIMEOUT}
     volumes:
       - storage:/var/www/html/storage
     depends_on:
@@ -211,6 +228,23 @@ services:
       # `docs:check-expired` às 07:05, por isso o corte de vigência tem
       # obrigatoriamente de existir aqui.
       DOCS_CANCEL_NOT_BEFORE: ${DOCS_CANCEL_NOT_BEFORE}
+      # LF-100372 — email dos processos. DESLIGADO por omissão: liga-se com
+      # PROCESS_EMAIL_ENABLED=true. As outras são opcionais (os defaults servem
+      # a produção: mail.lfimovida.pt 993/465, TLS verificado, resumos por IA
+      # DESLIGADOS). Declaradas no `app` (ligar a caixa, responder) e no
+      # `scheduler` (quem lê as caixas).
+      PROCESS_EMAIL_ENABLED: ${PROCESS_EMAIL_ENABLED}
+      PROCESS_EMAIL_IMAP_HOST: ${PROCESS_EMAIL_IMAP_HOST}
+      PROCESS_EMAIL_IMAP_PORT: ${PROCESS_EMAIL_IMAP_PORT}
+      PROCESS_EMAIL_SMTP_HOST: ${PROCESS_EMAIL_SMTP_HOST}
+      PROCESS_EMAIL_SMTP_PORT: ${PROCESS_EMAIL_SMTP_PORT}
+      PROCESS_EMAIL_TLS_VERIFY: ${PROCESS_EMAIL_TLS_VERIFY}
+      PROCESS_EMAIL_DOMAINS: ${PROCESS_EMAIL_DOMAINS}
+      PROCESS_EMAIL_POLL_MINUTES: ${PROCESS_EMAIL_POLL_MINUTES}
+      PROCESS_EMAIL_INITIAL_SYNC_DAYS: ${PROCESS_EMAIL_INITIAL_SYNC_DAYS}
+      PROCESS_EMAIL_AI_SUMMARIES: ${PROCESS_EMAIL_AI_SUMMARIES}
+      PROCESS_EMAIL_MAX_MESSAGE_BYTES: ${PROCESS_EMAIL_MAX_MESSAGE_BYTES}
+      PROCESS_EMAIL_TIMEOUT: ${PROCESS_EMAIL_TIMEOUT}
     volumes:
       - storage:/var/www/html/storage
     depends_on:

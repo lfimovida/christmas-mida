@@ -17,6 +17,7 @@ import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/Proces
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import SendWithoutFineDialog from "@/Components/ProcessManagement/SendWithoutFineDialog";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
+import ProcessEmailCard from "@/Components/ProcessManagement/ProcessEmailCard";
 import MessageTextarea, { MessagePreview } from "@/Components/ProcessManagement/MessageTextarea";
 import FileInput from "@/Components/FileInput";
 import WhatsAppMedia, { whatsappAttachmentProblem, whatsappSaveCategoryOptions, WHATSAPP_ATTACHMENT_ACCEPT } from "@/Components/ProcessManagement/WhatsAppMedia";
@@ -8743,6 +8744,20 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     proposalId={proposal?.id}
                                     saveCategoryOptions={whatsappSaveCategoryOptions(docCategoryOptions, identityCategoryId)}
                                     holderOptions={docHolderOptions}
+                                />
+                            </section>
+                        )}
+
+                        {/* Email do processo (LF-100372): os emails da caixa da
+                            gestora ligados a este processo, nos dois sentidos,
+                            com resposta e «Guardar como documento». Só para a
+                            regra dos Bancos Mutuantes (permissão do servidor). */}
+                        {!proposal?.is_mock && effectivePermissions.canUseProcessEmail && (
+                            <section className="mb-6 sm:mb-8">
+                                <ProcessEmailCard
+                                    proposalId={proposal?.id}
+                                    revision={stateRevision}
+                                    onDocumentsChanged={() => router.reload({ only: LIVE_SYNC_PROPS, preserveScroll: true, preserveState: true })}
                                 />
                             </section>
                         )}
