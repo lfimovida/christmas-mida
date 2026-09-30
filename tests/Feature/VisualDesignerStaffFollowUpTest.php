@@ -102,16 +102,18 @@ class VisualDesignerStaffFollowUpTest extends TestCase
 
     public function test_ceo_registers_a_designer_without_payroll_data_and_a_hand_made_post_stores_none(): void
     {
-        // Sem data de nascimento, IBAN, NIF nem telefone: regista.
+        // Só nome, email e cargo (sem data de nascimento, IBAN, NIF, telefone
+        // nem data de entrada): regista, com a entrada de hoje.
         $this->actingAs($this->ceo)->post(route('staff.store'), [
             'name' => 'Designer Externa',
             'email' => 'designer-externa-3@invalid.example',
             'role' => $this->roleId(VisualDesignerAccess::ROLE),
-            'register_date' => now()->toDateString(),
         ])->assertSessionHasNoErrors();
 
         $designer = User::where('email', 'designer-externa-3@invalid.example')->firstOrFail();
         $this->assertSame([VisualDesignerAccess::ROLE], $designer->getRoleNames()->all());
+        $this->assertSame(now()->toDateString(), RoleHistory::where('user_id', $designer->id)->firstOrFail()->start_date->format('Y-m-d'));
+        $this->assertSame(now()->toDateString(), substr((string) $designer->register_date, 0, 10));
 
         // Um pedido feito à mão com os dados todos: fica a ficha, sem eles.
         $leader = $this->userWithRole('TeamDirector');
@@ -151,8 +153,7 @@ class VisualDesignerStaffFollowUpTest extends TestCase
             'name' => 'Consultora Sem Dados',
             'email' => 'consultora-sem-dados-4@invalid.example',
             'role' => $this->roleId('Consultant'),
-            'register_date' => now()->toDateString(),
-        ])->assertSessionHasErrors(['birth_date', 'iban', 'taxpayer_number', 'phone_number']);
+        ])->assertSessionHasErrors(['birth_date', 'iban', 'taxpayer_number', 'phone_number', 'register_date']);
         $this->assertFalse(User::where('email', 'consultora-sem-dados-4@invalid.example')->exists());
 
         $consultant = $this->userWithRole('Consultant');

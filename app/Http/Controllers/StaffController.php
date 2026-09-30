@@ -811,6 +811,12 @@ class StaffController extends Controller
 
         $isDesigner = $this->requestedRoleIsDesigner($request);
 
+        // LF-100429: para a Designer 3D chegam o nome e o email; sem data de
+        // entrada, conta a de hoje (o histórico de cargos precisa de uma).
+        if ($isDesigner && !$request->filled('register_date')) {
+            $request->merge(['register_date' => Carbon::now()->format('Y-m-d')]);
+        }
+
         $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255|unique:' . User::class,
