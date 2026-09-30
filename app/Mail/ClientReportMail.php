@@ -85,7 +85,9 @@ class ClientReportMail extends Mailable
      */
     public static function clientReplyTo(?array $sender, ?array $footerContact): array
     {
-        if (!empty($sender['is_gc'])) {
+        // rejected_gc: recurso depois de o relay recusar a GC (GcSenderFallback)
+        // — responder para a mailbox dela devolvia o email.
+        if (!empty($sender['is_gc']) || !empty($sender['rejected_gc'])) {
             return [new Address($sender['address'], $sender['name'] ?? null)];
         }
 

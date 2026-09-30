@@ -50,6 +50,8 @@ abstract class BaseNotification extends Notification implements ShouldQueue
 
     protected $data;
     protected $relatedModel;
+    /** @var array{address: string, name: ?string}|null ver sendAs() */
+    protected ?array $senderOverride = null;
 
     /**
      * Create a new notification instance.
@@ -162,13 +164,19 @@ abstract class BaseNotification extends Notification implements ShouldQueue
         // nota em CLIENT_CREDIT_KEYS: o critério é a KEY, não o destinatário.
         if (in_array($this->getTypeKey(), self::CLIENT_CREDIT_KEYS, true)) {
             $proposal = $this->relatedModel instanceof \App\Models\Proposal ? $this->relatedModel : null;
-            $sender = $proposal ? $proposal->clientCreditSender() : \App\Models\Proposal::creditFromFallback();
+            // senderOverride: o remetente de recurso quando o relay recusou a
+            // GC (GcFallbackMailChannel → GcSenderFallback).
+            $sender = $this->senderOverride
+                ?? ($proposal ? $proposal->clientCreditSender() : \App\Models\Proposal::creditFromFallback());
 
             if ($sender) {
                 $mail->from($sender['address'], $sender['name'] ?? null);
             }
 
-            if ($sender && $sender['is_gc']) {
+            // Reply-To = o próprio remetente quando é a GC, ou quando é o
+            // recurso depois de a mailbox da GC ter sido recusada (responder
+            // para ela devolvia o email).
+            if ($sender && (!empty($sender['is_gc']) || !empty($sender['rejected_gc']))) {
                 $mail->replyTo($sender['address'], $sender['name'] ?? null);
             } elseif ($proposal) {
                 $replyTo = $viewData['footerContact']['email'] ?? null;
@@ -179,6 +187,46 @@ abstract class BaseNotification extends Notification implements ShouldQueue
         }
 
         return $mail;
+    }
+
+    /**
+     * O remetente GC desta notificação — só nas keys de cliente do crédito com
+     * GC que pode assinar; null nas restantes. Lido pelo GcFallbackMailChannel
+     * para saber se uma recusa do remetente é recuperável.
+     *
+     * @return array{address: string, name: ?string, is_gc: bool}|null
+     */
+    public function gcSender(): ?array
+    {
+        if (
+            !in_array($this->getTypeKey(), self::CLIENT_CREDIT_KEYS, true)
+            || !$this->relatedModel instanceof \App\Models\Proposal
+        ) {
+            return null;
+        }
+
+        $sender = $this->relatedModel->clientCreditSender();
+
+        return !empty($sender['is_gc']) ? $sender : null;
+    }
+
+    /** Força o remetente do próximo toMail() (null = resolução normal). */
+    public function sendAs(?array $sender): void
+    {
+        $this->senderOverride = $sender;
+    }
+
+    /**
+     * Para o log do GcSenderFallback.
+     *
+     * @return array<string, mixed>
+     */
+    public function senderLogContext(): array
+    {
+        return [
+            'proposal_id' => $this->relatedModel?->id,
+            'email'       => $this->getTypeKey(),
+        ];
     }
 
     /**
