@@ -1,5 +1,6 @@
 // LF-100233 — confirmação do «Enviar» do relatório ao cliente quando o PDF do
-// mapa leva colunas cuja FINE de origem já foi apagada. O aviso é só para a
+// mapa leva colunas cuja FINE de origem já não é válida (apagada, ou passada
+// para outro banco — LF-100411). O aviso é só para a
 // GC: o PDF (que segue anexado ao email do cliente) não leva texto nenhum
 // sobre isto — decisão do André (opção 2 do #427).
 //
@@ -23,8 +24,9 @@ export default function SendWithoutFineDialog({ warnings = [], onCancel, onConfi
                     Há colunas sem FINE válida
                 </h3>
                 <p className="text-sm text-gray-600 mb-3">
-                    A FINE de onde vieram os valores destas colunas já foi apagada. O mapa de simulações
-                    vai seguir para o cliente com estes valores tal como estão:
+                    A FINE de onde vieram os valores destas colunas já não é válida: foi apagada, ou passou
+                    para outro banco. O mapa de simulações vai seguir para o cliente com estes valores tal
+                    como estão:
                 </p>
                 <ul className="text-sm text-gray-800 mb-3 list-disc pl-5 space-y-1">
                     {warnings.map((w, i) => (
