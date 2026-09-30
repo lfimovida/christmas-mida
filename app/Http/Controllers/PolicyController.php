@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redirect;
 use Carbon\Carbon;
+use App\Support\CommissionMonthLock;
 
 class PolicyController extends Controller
 {
@@ -71,8 +72,9 @@ class PolicyController extends Controller
                 \App\Models\PolicyPayment::where('policy_id', $policy->id)->delete();
             }
 
-            // Delete commission policies if they exist
-            \App\Models\CommissionPolicy::where('policy_number', $policyNumber)->delete();
+            // Delete commission policies if they exist — excepto as de meses
+            // pagos, que são o histórico do que foi pago (LF-100434).
+            CommissionMonthLock::deleteOpenCommissionPolicies((string) $policyNumber, ['entry' => 'PolicyController::delete', 'user_id' => $user->id]);
 
             // Delete the policy
             $policy->delete();

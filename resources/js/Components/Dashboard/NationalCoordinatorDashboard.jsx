@@ -1,6 +1,7 @@
 import NavButton from "@/Components/Dashboard/NavButton";
 import PersonalDashboard from "@/Components/Dashboard/Personal";
 import TeamDashboard from "@/Components/Dashboard/Team";
+import WalletsDashboard from "@/Components/Dashboard/WalletsDashboard";
 
 /**
  * The Coordenador Nacional's dashboard (LF-1374).
@@ -38,6 +39,11 @@ export default function NationalCoordinatorDashboard({
                         active={reference === "ddjs"}
                     />
                     <NavButton
+                        label="Carteiras"
+                        path="dashboard.wallets"
+                        active={reference === "wallets"}
+                    />
+                    <NavButton
                         label="Pessoal"
                         path="dashboard"
                         active={reference === "people"}
@@ -52,7 +58,9 @@ export default function NationalCoordinatorDashboard({
              * structure and was handed one person's numbers.
              */}
             {reference === "people" && <PersonalDashboard resultados={resultados} />}
-            {reference !== "people" && <TeamDashboard resultados={resultados} />}
+            {/* LF-100408 — carteiras com nomes, da rede do coordenador. */}
+            {reference === "wallets" && <WalletsDashboard resultados={resultados} />}
+            {reference !== "people" && reference !== "wallets" && <TeamDashboard resultados={resultados} />}
         </>
     );
 }

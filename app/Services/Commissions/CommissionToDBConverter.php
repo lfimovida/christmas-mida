@@ -31,8 +31,8 @@ class CommissionToDBConverter
             // por ele ou faz-nos esperar, e a leitura seguinte já o vê. Sem
             // isto, um recibo ainda por confirmar escapava à guarda e ia em
             // cascata no DELETE de baixo.
-            Commission::where('year', $commissionSummary->year)
-                ->where('month', $commissionSummary->month)
+            // LF-100433: forMonth usa o índice (year, month) — só este mês fica trancado.
+            Commission::forMonth((int) $commissionSummary->year, (int) $commissionSummary->month)
                 ->lockForUpdate()
                 ->pluck('id');
             CommissionMonthLock::assertUnlocked(

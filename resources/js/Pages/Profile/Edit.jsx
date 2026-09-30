@@ -1,11 +1,10 @@
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import DeleteUserForm from './Partials/DeleteUserForm';
 import MicrositeLinkCard from './Partials/MicrositeLinkCard';
 import UpdatePasswordForm from './Partials/UpdatePasswordForm';
 import UpdateProfileInformationForm from './Partials/UpdateProfileInformationForm';
 import { Head } from '@inertiajs/react';
 
-export default function Edit({ auth, mustVerifyEmail, status, micrositeUrl = null, accountDeletionBlocked = null }) {
+export default function Edit({ auth, mustVerifyEmail, status, micrositeUrl = null }) {
     return (
         <AuthenticatedLayout
             user={auth.user}
@@ -36,12 +35,6 @@ export default function Edit({ auth, mustVerifyEmail, status, micrositeUrl = nul
 
                     <div className="p-4 sm:p-8 bg-white shadow sm:rounded-lg">
                         <UpdatePasswordForm className="max-w-xl" />
-                    </div>
-
-                    <div className="p-4 sm:p-8 bg-white shadow sm:rounded-lg">
-                        {/* LF-100432 — com comissões/recibos/pagamentos/processos a
-                            conta não se apaga: o servidor manda o texto a mostrar. */}
-                        <DeleteUserForm className="max-w-xl" blockedReason={accountDeletionBlocked} />
                     </div>
                 </div>
             </div>
