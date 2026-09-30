@@ -37,3 +37,16 @@ test('an earned «Leads (CRM)» shortcut is hidden too', () => {
     globalThis.__lfPageProps = { routeAccess: {}, objectiveShortcuts: ['leads-crm'], homepageNavigation: { leadCentre: false } };
     assert.ok(!renderPage(Navigate, personal).includes(leadsCrm));
 });
+
+// Revisão do #501: a aba «Leads» do /painel (dashboard.leads), que fica no
+// lugar do atalho, tinha um botão «Abrir Centro de Leads» sem condição.
+const LeadsDashboard = await loadComponent('Components/Dashboard/Leads.jsx', { inertiaStub });
+const resultados = { funnel: [], kpis: {}, proposal_funnel: [], filters: {} };
+
+test('the /painel Leads tab links to the Lead Centre only for its audience', () => {
+    globalThis.__lfPageProps = { homepageNavigation: { leadCentre: true } };
+    assert.ok(renderPage(LeadsDashboard, { resultados }).includes(leadsCrm));
+
+    globalThis.__lfPageProps = { homepageNavigation: { leadCentre: false } };
+    assert.ok(!renderPage(LeadsDashboard, { resultados }).includes(leadsCrm));
+});
