@@ -303,14 +303,16 @@ class MidaToolRegistry
             return [];
         }
 
+        $decoded = json_decode((string) ($result['content'] ?? ''), true);
+        $decoded = is_array($decoded) ? $decoded : [];
+
         if ($argument = self::PROCESS_ARGUMENT[$tool] ?? null) {
-            $id = (int) ($args[$argument] ?? 0);
+            // O processo que a ferramenta RESOLVEU manda sobre o argumento: um
+            // pedido por número («5011») não traz o id interno no argumento.
+            $id = (int) ($decoded['process_id'] ?? 0) ?: (int) ($args[$argument] ?? 0);
 
             return $id > 0 ? [$id] : [];
         }
-
-        $decoded = json_decode((string) ($result['content'] ?? ''), true);
-        $decoded = is_array($decoded) ? $decoded : [];
 
         if (in_array($tool, self::PROCESS_RESULT, true)) {
             $id = (int) ($decoded['process_id'] ?? 0);
@@ -1266,7 +1268,11 @@ class MidaToolRegistry
         if (!ProcessManagementAccess::offersDocumentReview($user)) {
             return $this->fail('A plataforma não disponibiliza a revisão documental ao seu perfil.');
         }
-        $proposal = ProcessManagementAccess::proposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
+        $matches = self::findProcessByReference($user, $args['process_number'] ?? $args['process_id'] ?? null);
+        if ($matches->count() > 1) {
+            return $this->fail('Essa referência corresponde a mais do que um processo (um número e um ID interno). Indique o número do processo tal como aparece na plataforma.');
+        }
+        $proposal = $matches->first();
         if (!$proposal || !ProcessManagementAccess::canViewDocuments($user, $proposal)) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
@@ -1293,6 +1299,9 @@ class MidaToolRegistry
         $othersAvailable = $proposal->showsOtherDocuments();
 
         return $this->ok([
+            // process_id: o id interno resolvido — é por ele que a conversa fica
+            // ligada ao processo (proposalsTouched), venha o pedido por número ou por ID.
+            'process_id' => $proposal->id,
             'process' => $proposal->number ?? $proposal->id,
             'stage' => $proposal->stage,
             'documents_available' => (bool) $documentsAvailable,
@@ -1315,6 +1324,33 @@ class MidaToolRegistry
                 .'Uma FINE válida refere-se à associação atual ao banco/cenário, não à validação do seu conteúdo. '
                 .'Secções indisponíveis nesta etapa não foram consultadas.',
         ]);
+    }
+
+    /**
+     * LF-100271 — as gestoras referem-se ao processo pelo NÚMERO («5011», «GC 5011»,
+     * «LFS.09.011»), não pelo id interno. Como o detalhe do processo
+     * (ProcessManagementController::showDetail), procura por número OU id, sempre
+     * dentro do âmbito da plataforma. Devolve todos os que batem: dois (o número
+     * de um e o id de outro) é ambíguo e quem chama recusa.
+     */
+    public static function findProcessByReference(User $user, mixed $reference): \Illuminate\Support\Collection
+    {
+        $reference = trim((string) $reference);
+        // Tira o prefixo com que se fala do processo: «GC 5011», «processo nº 5011», «#5011».
+        $reference = (string) preg_replace('/^(?:(?:gc|processo|proc\.|n\.?\s*º|numero|número)\s*)+[#:]?\s*|^#\s*/iu', '', $reference);
+        if ($reference === '' || !preg_match('/^[A-Za-z0-9][A-Za-z0-9.\-\/]*$/', $reference)) {
+            return collect();
+        }
+
+        return ProcessManagementAccess::proposalsQuery($user)
+            ->where(function ($query) use ($reference) {
+                $query->where('number', $reference);
+                if (ctype_digit($reference)) {
+                    $query->orWhere('id', (int) $reference);
+                }
+            })
+            ->limit(2)
+            ->get();
     }
 
     private function processFineAvailability(Proposal $proposal): array
@@ -3269,8 +3305,10 @@ class MidaToolRegistry
                     'description' => 'Consultar APENAS quando o utilizador pedir a revisão documental de um processo de crédito. Devolve checklist e estados em falta, pendente, rejeitado e aprovado na plataforma, FINEs por banco/cenário e casos sem FINE válida, e contagem de Outros Documentos. Read-only: não aprova, rejeita nem analisa o conteúdo dos ficheiros; presença não significa aprovação. Listas vazias significam zero itens; secções indisponíveis não foram consultadas.',
                     'parameters' => [
                         'type' => 'object',
-                        'required' => ['process_id'],
-                        'properties' => ['process_id' => ['type' => 'integer', 'description' => 'ID do processo.']],
+                        'properties' => [
+                            'process_number' => ['type' => 'string', 'description' => 'Número do processo tal como o utilizador o diz ou aparece na plataforma (ex.: 5011, GC 5011, LFS.09.011). Preferir este.'],
+                            'process_id' => ['type' => 'integer', 'description' => 'ID interno do processo, só quando vier de outra ferramenta.'],
+                        ],
                     ],
                 ],
             ],

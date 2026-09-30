@@ -2,9 +2,15 @@
 
 namespace App\Services\Mida;
 
+use App\Http\Controllers\HomepageController;
+use App\Http\Middleware\DashboardAccess;
+use App\Http\Middleware\StaffManagementAccess;
 use App\Models\User;
+use App\Support\HomepageNavigationAccess;
+use App\Support\NationalCoordinatorBlockedRoutes;
 use App\Support\ProcessManagementAccess;
 use App\Support\ReviewProposalsAccess;
+use App\Support\RouteRoleGate;
 use Illuminate\Support\Carbon;
 
 /**
@@ -75,7 +81,7 @@ class MidaSystemPrompt
             . 'FORMATAÇÃO: Apresente listas como tabelas markdown. Ao listar itens, comece com um resumo da contagem (ex.: "Encontrei 5 processos:"). '
             . 'Valores monetários em euros (€). Datas no formato DD/MM/AAAA. '
             . 'Quando fizer sentido, transforme o número do processo/apólice numa ligação markdown para a página de detalhe. '
-            . 'Padrões de URL: Processos: /processos/detalhe/{id}. '
+            . (ProcessManagementAccess::allows($user) ? 'Padrões de URL: Processos: /processos/detalhe/{id}. ' : '')
             // /apolices redirige para «Rever Propostas»: só para quem lá entra.
             . (ReviewProposalsAccess::allows($user) ? 'Apólices: /apolices. ' : '')
             . self::RULES
@@ -188,29 +194,71 @@ class MidaSystemPrompt
      * even where she has no tool. Deliberately short — it is a signpost, not
      * documentation; para "como se faz" existe o search_user_manual.
      *
-     * Cada caminho tem de existir como rota GET (MidaPlatformMapTest). «Rever
-     * Propostas» só entra para quem a rota deixa entrar (ReviewProposalsAccess):
-     * o mapa indicava /propostas/rever, que não existe, a todos os perfis. O
-     * /apolices é o mesmo ecrã (PolicyController redirige), por isso vai junto.
+     * Por papel (LF-100271): cada caminho só entra para quem a plataforma o
+     * oferece, pelas MESMAS guardas que as rotas e os cartões usam — o nome do
+     * papel, como o resto da Mida (o fixture das avaliações não tem tabela de
+     * papéis). Cada caminho tem de existir como rota GET e abrir a quem o recebe
+     * (MidaPlatformMapTest).
      */
-    public const PLATFORM_MAP =
-        'MAPA DA PLATAFORMA (para encaminhar quando não tiver ferramenta; use search_user_manual para os passos): '
-        .'Comissões → /comissoes (resumos mensais, recibos, detalhe por apólice); dívida de cancelados e fundo de retenção na mesma área. '
-        .'Carteira/wallet → /painel/carteiras e o painel pessoal (/painel): valor da carteira e desbloqueio. '
-        .'Seguros → /simular e /simulacoes (simuladores Vida Pleno, Vida Habitação, Saúde, Acidentes Pessoais). '
-        .'Carteira Real Vida / cobranças → /lembretes/apolices-em-risco (apólices em cobrança, com atraso e em processo de anulação). '
-        .'Gestão de crédito → /processos (pipeline de processos), /processos/detalhe/{id} (detalhe, documentos, RGPD, bancos), /simulador-credito (simulador de crédito habitação). '
-        .'Leads → /leads (funil e Centro de Leads da L&F), /leads/relatorio (indicadores). '
-        .'Academia → /academia (turmas, módulos, vídeos, questionários, calendário de formações). '
-        .'Equipa → /organograma (estrutura), /equipa e /painel/equipa (indicadores da equipa), /ranking. '
-        .'Documentos → /documentos. Notificações → /notificacoes. Calendário → /calendario. Pagamentos → /painel/pagamentos. ';
-
-    public const REVIEW_PROPOSALS_ENTRY = 'Rever propostas e apólices → /proposta/revisao (também /apolices). ';
-
-    private static function platformMap(User $user): string
+    public static function platformMap(User $user): string
     {
-        return self::PLATFORM_MAP
-            . (ReviewProposalsAccess::allows($user) ? self::REVIEW_PROPOSALS_ENTRY : '')
-            . 'Nem todas as áreas estão disponíveis para todas as funções — se o utilizador não vir um ecrã, é por causa do perfil dele. ';
+        $role = (string) $user->getRoleNames()->first();
+        $homepageRole = HomepageController::homepageRole($role);
+        $insurance = (bool) $user->can_access_insurance;
+        $dashboard = fn (string $route) => in_array($role, DashboardAccess::ROUTE_ROLES[$route] ?? [], true);
+        $routeRoles = function (string $route) use ($role): bool {
+            foreach (RouteRoleGate::roleLists($route) as $roles) {
+                if (! in_array($role, $roles, true)) {
+                    return false;
+                }
+            }
+
+            return true;
+        };
+        $notBlocked = $role !== NationalCoordinatorBlockedRoutes::ROLE;
+        $join = fn (array $parts) => implode(', ', array_keys(array_filter($parts)));
+
+        $lines = [];
+        if ($commissions = MidaNavigation::commissionsRoute($user)) {
+            $lines[] = $commissions === 'commissions.financial'
+                ? 'Comissões → /comissoes/financeira (comissões da rede por mês).'
+                : 'Comissões → /comissoes (resumos mensais, recibos, detalhe por apólice); dívida de cancelados e fundo de retenção na mesma área.';
+        }
+        $lines[] = 'Painel → /painel'.($dashboard('dashboard.wallets') ? '; carteiras → /painel/carteiras' : '').' (valor da carteira e desbloqueio).';
+        $lines[] = 'Seguros → '.$join(['/simular' => true, '/simulacoes' => $insurance]).' (simuladores Vida Pleno, Vida Habitação, Saúde, Acidentes Pessoais).';
+        if (ReviewProposalsAccess::allows($user)) {
+            $lines[] = 'Rever propostas e apólices → /proposta/revisao (também /apolices).';
+        }
+        if (MidaNavigation::offersAtRisk($user)) {
+            $lines[] = 'Carteira Real Vida / cobranças → /lembretes/apolices-em-risco (apólices em cobrança, com atraso e em processo de anulação).';
+        }
+        $lines[] = 'Gestão de crédito → '.(ProcessManagementAccess::allows($user)
+            ? '/processos (pipeline de processos), /processos/detalhe/{id} (detalhe, documentos, RGPD, bancos), '
+            : '').'/simulador-credito (simulador de crédito habitação).';
+        if (in_array($homepageRole, MidaNavigation::LEAD_CENTRE_ROLES, true)) {
+            $lines[] = 'Leads → /leads (funil e Centro de Leads da L&F), /leads/relatorio (indicadores).';
+        }
+        if ($routeRoles('academy.index')) {
+            $lines[] = 'Academia → /academia (turmas, módulos, vídeos, questionários, calendário de formações).';
+        }
+        $lines[] = 'Equipa → '.$join([
+            '/organograma' => true,
+            '/equipa' => in_array($role, StaffManagementAccess::ROLES, true),
+            '/painel/equipa' => $dashboard('dashboard.team'),
+            '/ranking' => $notBlocked,
+        ]).'.';
+        if ($academy = MidaNavigation::ACADEMY_DESTINATIONS[$homepageRole] ?? null) {
+            $lines[] = 'Documentos → '.route($academy['documents'], [], false).'. Calendário → '.route($academy['calendar'], [], false).'.';
+        } elseif (HomepageNavigationAccess::genericDocumentsCalendar($user)) {
+            $lines[] = 'Documentos → /documentos. Calendário → /calendario.';
+        }
+        $lines[] = 'Notificações → /notificacoes.';
+        if ($dashboard('dashboard.payments')) {
+            $lines[] = 'Pagamentos → /painel/pagamentos.';
+        }
+
+        return 'MAPA DA PLATAFORMA (os ecrãs que este perfil tem; para encaminhar quando não tiver ferramenta; use search_user_manual para os passos): '
+            .implode(' ', $lines).' '
+            .'O mapa só lista ecrãs que este perfil tem: não encaminhe para caminhos fora dele. ';
     }
 }
