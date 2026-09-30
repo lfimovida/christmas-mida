@@ -277,6 +277,10 @@ export default function Create({
                                             title="Supervisor"
                                             showRole
                                             emptyLabel="Sem Supervisor(a) atribuído(a)"
+                                            // Controlado: o bloco desmonta-se com o cargo
+                                            // Designer 3D e, ao voltar, tem de mostrar o
+                                            // superior que vai ser gravado (LF-100429).
+                                            value={data.supervisor ?? ""}
                                             onChange={(e) =>
                                                 setData("supervisor", e.target.value)
                                             }

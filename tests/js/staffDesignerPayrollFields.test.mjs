@@ -77,15 +77,15 @@ const roles = [
 const Create = await loadPage('Staff/Create');
 const Edit = await loadPage('Staff/Edit');
 
-function renderCreate(roleId) {
-    globalThis.__form = { role: roleId };
+function renderCreate(roleId, form = {}, possibleSupervisors = []) {
+    globalThis.__form = { role: roleId, ...form };
     globalThis.__formErrors = {};
 
     return renderToStaticMarkup(React.createElement(Create, {
         auth: { user: { roles: [{ name: 'CEO' }] } },
         roles,
         commissionTypes: [],
-        possibleSupervisors: [],
+        possibleSupervisors,
         possibleResponsiblePersons: [],
         possibleCreditManagers: [],
     }));
@@ -148,4 +148,14 @@ test('Editar: a recusa «apólices ativas» aparece junto ao cargo, venha do for
     assert.doesNotMatch(renderEdit('Consultant'), /role="alert"/);
     assert.match(renderEdit('Consultant', { formErrors: { role_change: message } }), new RegExp(escaped));
     assert.match(renderEdit('Consultant', { pageErrors: { role_change: message } }), new RegExp(escaped));
+});
+
+test('Registo interno: o Superior mostra o que vai ser gravado (o bloco desmonta-se com o cargo Designer 3D)', () => {
+    // Revisão PR-479-d3d-B (B1): o select não era controlado; Consultor → Designer
+    // 3D → Consultor voltava a mostrar «Sem Supervisor(a)» com o superior 9 ainda
+    // nos dados, e o servidor gravava-o.
+    const people = [{ id: 9, name: 'Superior Nove', role: 'TeamDirector' }];
+    const html = renderCreate('4', { supervisor: '9' }, people);
+    assert.match(html, /<option value="9" selected="">Superior Nove/);
+    assert.doesNotMatch(renderCreate('4', { supervisor: '' }, people), /<option value="9" selected/);
 });

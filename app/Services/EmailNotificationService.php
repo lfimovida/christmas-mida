@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\EmailNotificationType;
 use App\Models\EmailNotificationSetting;
 use App\Models\User;
+use App\Support\VisualDesignerAccess;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
@@ -357,6 +358,14 @@ class EmailNotificationService
         foreach ($recipients as $recipient) {
             if ($recipient instanceof User) {
                 if ($excludeUserId !== null && $recipient->id === $excludeUserId) {
+                    continue;
+                }
+                // LF-100429 — a Designer 3D (externa, recusada nos processos,
+                // apólices e leads) nunca recebe por email um registo de negócio,
+                // mesmo que ainda esteja em seu nome (creator_id, user_id,
+                // assigned_id…) ou que um admin lhe junte o papel. Só os emails
+                // sobre ela própria (modelo relacionado = User) lhe chegam.
+                if (!$relatedModel instanceof User && VisualDesignerAccess::restricts($recipient)) {
                     continue;
                 }
                 if (!in_array($recipient->email, $seenEmails)) {

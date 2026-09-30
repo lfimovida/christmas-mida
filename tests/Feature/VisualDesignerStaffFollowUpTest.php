@@ -193,6 +193,7 @@ class VisualDesignerStaffFollowUpTest extends TestCase
         $this->assertSame(['Consultant'], $owner->fresh()->getRoleNames()->all());
 
         // Histórico de papéis: recusado, e a linha não fica escrita.
+        $open = RoleHistory::create(['user_id' => $owner->id, 'role_name' => 'Consultant', 'start_date' => now()->subYear()->toDateString(), 'end_date' => null, 'changed_by_user_id' => $this->ceo->id]);
         $rows = RoleHistory::where('user_id', $owner->id)->count();
         $this->actingAs($this->ceo)->post(route('staff.role-history.store', $owner->id), [
             'role_name' => VisualDesignerAccess::ROLE,
@@ -200,6 +201,15 @@ class VisualDesignerStaffFollowUpTest extends TestCase
         ])->assertSessionHasErrors('role_change');
         $this->assertSame(['Consultant'], $owner->fresh()->getRoleNames()->all());
         $this->assertSame($rows, RoleHistory::where('user_id', $owner->id)->count());
+        $this->assertNull($open->fresh()->end_date, 'a linha aberta não foi fechada');
+
+        // Editar a linha aberta para Designer 3D: recusado, e a linha fica como estava.
+        $this->actingAs($this->ceo)->put(route('staff.role-history.update', ['id' => $owner->id, 'historyId' => $open->id]), [
+            'role_name' => VisualDesignerAccess::ROLE,
+            'start_date' => now()->subYear()->toDateString(),
+        ])->assertSessionHasErrors('role_change');
+        $this->assertSame(['Consultant'], $owner->fresh()->getRoleNames()->all());
+        $this->assertSame('Consultant', $open->fresh()->role_name);
     }
 
     public function test_once_the_policies_are_cancelled_or_reassigned_the_change_goes_through(): void
@@ -254,6 +264,33 @@ class VisualDesignerStaffFollowUpTest extends TestCase
         // Âncora: a consultora recebe o aniversário do seu cliente.
         Notification::assertSentTo($consultant, ClientBirthdayUpcomingNotification::class);
         Notification::assertNotSentTo($designer, ClientBirthdayUpcomingNotification::class);
+    }
+
+    // ── 2. Emails: destinatários das Definições de Email ─────────────────────
+
+    public function test_email_recipients_never_include_a_designer_for_a_business_record_only_for_herself(): void
+    {
+        $consultant = $this->userWithRole('Consultant');
+        $designer = $this->userWithRole(VisualDesignerAccess::ROLE);
+        $setting = (new EmailNotificationSetting())->forceFill([
+            'is_enabled' => true,
+            'recipient_type' => 'mixed',
+            'recipient_roles' => [VisualDesignerAccess::ROLE],
+            'recipient_emails' => [],
+            'user_related_field' => 'user_id',
+        ]);
+        $recipientIds = fn ($model) => collect(\App\Services\EmailNotificationService::getRecipients($setting, $model))
+            ->map(fn ($r) => $r instanceof User ? $r->id : $r)->all();
+
+        // Âncora: a apólice de uma consultora chega-lhe (e o papel por role cai).
+        $this->assertSame([$consultant->id], $recipientIds((new Policy())->forceFill(['user_id' => $consultant->id])));
+        // Uma apólice ainda em nome da designer, ou o papel escolhido por um
+        // admin: nada.
+        $this->assertSame([], $recipientIds((new Policy())->forceFill(['user_id' => $designer->id])));
+        // Um email sobre ela própria (mudança de cargo, registo): chega.
+        $setting->user_related_field = 'id';
+        $setting->recipient_roles = [];
+        $this->assertSame([$designer->id], $recipientIds($designer));
     }
 
     // ── 3. Histórico de papéis desfaz a equipa, como o Registo interno ───────

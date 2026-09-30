@@ -1553,10 +1553,13 @@ class StaffController extends Controller
             return redirect()->back()->withErrors(['error' => 'Não é possível remover o cargo atual do utilizador.']);
         }
 
-        $roleHistory->delete();
+        // LF-100429: numa transação, como no storeRoleHistory.
+        DB::transaction(function () use ($user, $roleHistory) {
+            $roleHistory->delete();
 
-        // Sync user's actual role to the current active role history entry
-        $this->syncUserRoleFromHistory($user);
+            // Sync user's actual role to the current active role history entry
+            $this->syncUserRoleFromHistory($user);
+        });
 
         return redirect()->back()->with('success', 'Histórico de cargo removido com sucesso!');
     }
