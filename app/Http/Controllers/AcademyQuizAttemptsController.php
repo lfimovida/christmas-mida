@@ -251,8 +251,15 @@ class AcademyQuizAttemptsController extends Controller
         ])->findOrFail($attemptId);
 
         $user = Auth::user();
-        $isTrainee = $attempt->trainee->user_id === $user->id;
+        $isTrainee = (int) $attempt->trainee?->user_id === (int) $user->id;
         $isFormador = AcademyTrainer::where('user_id', $user->id)->exists();
+
+        // LF-100422 — quem abre a tentativa tem de ter direito a ela. Antes, um
+        // formando que mudasse o número no URL caía no ecrã de gestão (chave de
+        // respostas + respostas do colega) e um formador abria as de qualquer turma.
+        if (!$isTrainee && !$this->canViewAsStaff($user, $attempt)) {
+            abort(403);
+        }
 
         // Use different views based on user role
         if ($isTrainee) {
@@ -278,6 +285,32 @@ class AcademyQuizAttemptsController extends Controller
                 'isFormador' => $isFormador,
             ]);
         }
+    }
+
+    /**
+     * LF-100422 — leitura de uma tentativa alheia: Diretor da Academia / CEO /
+     * SuperAdmin veem todas; um formador só as de formandos inscritos numa turma
+     * em que é formador principal ou adicional (a regra de grade()). Os outros
+     * papéis, incluindo o formando, não veem tentativas de terceiros.
+     */
+    private function canViewAsStaff($user, AcademyQuizAttempt $attempt): bool
+    {
+        if ($user->hasAnyRole(['AcademyDirector', 'CEO', 'SuperAdmin'])) {
+            return true;
+        }
+
+        if (!$user->hasRole('Trainer')) {
+            return false;
+        }
+
+        $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+        if (!$trainer) {
+            return false;
+        }
+
+        return AcademyClassEnrollment::where('trainee_id', $attempt->trainee_id)
+            ->whereIn('class_id', AcademyClass::forTrainer($trainer->id)->select('id'))
+            ->exists();
     }
 
     public function grade(Request $request, $attemptId)

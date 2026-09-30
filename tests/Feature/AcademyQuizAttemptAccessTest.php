@@ -1,0 +1,265 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AcademyCandidate;
+use App\Models\AcademyClass;
+use App\Models\AcademyClassEnrollment;
+use App\Models\AcademyModule;
+use App\Models\AcademyQuiz;
+use App\Models\AcademyQuizAttempt;
+use App\Models\AcademyQuizQuestion;
+use App\Models\AcademyQuizQuestionOption;
+use App\Models\AcademyTrainee;
+use App\Models\AcademyTrainer;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-100422 — a página de resultados de uma tentativa de teste não verificava
+ * a quem pertencia a tentativa: um formando que mudasse o número no URL via o
+ * ecrã de gestão (chave de respostas + respostas do colega) e um formador
+ * abria tentativas de qualquer turma.
+ *
+ * Regra: o formando vê só as suas (sem chave de respostas); o formador só as
+ * de formandos das turmas em que é principal ou adicional; Diretor da
+ * Academia / CEO / SuperAdmin veem todas.
+ */
+class AcademyQuizAttemptAccessTest extends TestCase
+{
+    use RefreshDatabase;
+
+    /** Texto único da opção certa — só pode chegar a quem pode ver a chave. */
+    private const RIGHT = 'Opção certa LF-100422';
+
+    private const WRONG = 'Opção errada LF-100422';
+
+    private AcademyTrainer $mainTrainer;
+
+    private AcademyTrainer $extraTrainer;
+
+    private AcademyTrainer $otherTrainer;
+
+    private AcademyTrainee $owner;
+
+    private AcademyTrainee $classmate;
+
+    private AcademyTrainee $outsider;
+
+    private AcademyQuizAttempt $attempt;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        foreach (['AcademyDirector', 'CEO', 'SuperAdmin', 'Trainer', 'Trainee'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+
+        $this->mainTrainer = $this->trainerRecord();
+        $this->extraTrainer = $this->trainerRecord();
+        $this->otherTrainer = $this->trainerRecord();
+
+        $class = $this->makeClass($this->mainTrainer->id);
+        $class->additionalTrainers()->sync([$this->extraTrainer->id]);
+        $otherClass = $this->makeClass($this->otherTrainer->id);
+
+        $this->owner = $this->trainee('Olga Dona');
+        $this->classmate = $this->trainee('Carla Colega');
+        $this->outsider = $this->trainee('Filipe Fora');
+        $enrollment = $this->enroll($class, $this->owner);
+        $this->enroll($class, $this->classmate);
+        $this->enroll($otherClass, $this->outsider);
+
+        $module = AcademyModule::create(['nome' => 'Módulo 1', 'tipo' => 'consultor', 'ordem' => 0, 'is_active' => true]);
+        $quiz = AcademyQuiz::create([
+            'module_id' => $module->id,
+            'titulo' => 'Teste LF-100422',
+            'pontuacao_maxima' => 10,
+            'is_active' => true,
+        ]);
+        $question = AcademyQuizQuestion::create([
+            'quiz_id' => $quiz->id,
+            'pergunta' => 'Qual a opção certa?',
+            'tipo' => 'multiple_choice',
+            'ordem' => 0,
+            'pontuacao' => 10,
+        ]);
+        AcademyQuizQuestionOption::create(['question_id' => $question->id, 'opcao' => self::RIGHT, 'is_correct' => true, 'ordem' => 0]);
+        $wrong = AcademyQuizQuestionOption::create(['question_id' => $question->id, 'opcao' => self::WRONG, 'is_correct' => false, 'ordem' => 1]);
+
+        $this->attempt = AcademyQuizAttempt::create([
+            'quiz_id' => $quiz->id,
+            'trainee_id' => $this->owner->id,
+            'enrollment_id' => $enrollment->id,
+            'started_at' => now()->subHour(),
+            'completed_at' => now(),
+            'score' => 0,
+            'status' => 'completed',
+        ]);
+        $this->attempt->answers()->create([
+            'question_id' => $question->id,
+            'selected_option_id' => $wrong->id,
+            'is_correct' => false,
+            'pontuacao_obtida' => 0,
+        ]);
+    }
+
+    private function userWithRole(string $role, array $attributes = []): User
+    {
+        $user = User::factory()->create($attributes);
+        $user->assignRole($role);
+
+        return $user;
+    }
+
+    private function trainerRecord(): AcademyTrainer
+    {
+        return AcademyTrainer::create(['user_id' => $this->userWithRole('Trainer')->id, 'is_active' => true]);
+    }
+
+    private function makeClass(int $formadorId): AcademyClass
+    {
+        return AcademyClass::create([
+            'nome' => 'Turma LF-100422',
+            'tipo' => 'consultor',
+            'formador_id' => $formadorId,
+            'status' => 'scheduled',
+        ]);
+    }
+
+    private function trainee(string $name): AcademyTrainee
+    {
+        $user = $this->userWithRole('Trainee', ['name' => $name]);
+        $candidate = AcademyCandidate::create([
+            'nome_completo' => $name,
+            'email' => $user->email,
+            'contacto' => '910000000',
+            'status' => 'registered',
+        ]);
+
+        return AcademyTrainee::create([
+            'candidate_id' => $candidate->id,
+            'user_id' => $user->id,
+            'status' => 'registered',
+            'registration_date' => now()->toDateString(),
+        ]);
+    }
+
+    private function enroll(AcademyClass $class, AcademyTrainee $trainee): AcademyClassEnrollment
+    {
+        return AcademyClassEnrollment::create([
+            'class_id' => $class->id,
+            'trainee_id' => $trainee->id,
+            'enrollment_date' => now(),
+            'attendance_count' => 0,
+            'absences_count' => 0,
+            'status' => 'enrolled',
+        ]);
+    }
+
+    private function attemptJson($response): string
+    {
+        return json_encode($response->viewData('page')['props']['attempt'], JSON_UNESCAPED_UNICODE);
+    }
+
+    // ---- Formando -------------------------------------------------------------
+
+    public function test_trainee_sees_own_attempt_without_the_answer_key(): void
+    {
+        $response = $this->actingAs($this->owner->user)
+            ->get(route('academy.trainee.quiz-attempts.show', $this->attempt->id))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Academy/Trainee/QuizResults')
+                ->where('attempt.id', $this->attempt->id));
+
+        // Âncora positiva: as opções e a resposta dada chegam à página.
+        $json = $this->attemptJson($response);
+        $this->assertStringContainsString(self::RIGHT, $json);
+        $this->assertStringContainsString(self::WRONG, $json);
+        $this->assertCount(1, $response->viewData('page')['props']['attempt']['answers']);
+
+        // A chave de respostas não: nem nas opções, nem na resposta, nem na opção escolhida.
+        $this->assertStringNotContainsString('"is_correct"', $json);
+    }
+
+    public function test_trainee_cannot_open_a_classmates_attempt(): void
+    {
+        // Âncora positiva: a mesma rota abre para a dona (teste acima); para a
+        // colega da mesma turma é recusada sem página nenhuma.
+        $response = $this->actingAs($this->classmate->user)
+            ->get(route('academy.trainee.quiz-attempts.show', $this->attempt->id));
+
+        $response->assertForbidden();
+        $this->assertStringNotContainsString(self::RIGHT, $response->getContent());
+    }
+
+    // ---- Formador ------------------------------------------------------------
+
+    public static function trainersOfTheClass(): array
+    {
+        return [
+            'formador principal' => ['mainTrainer'],
+            'formador adicional' => ['extraTrainer'],
+        ];
+    }
+
+    /** @dataProvider trainersOfTheClass */
+    public function test_trainer_of_the_trainees_class_sees_the_attempt_with_the_answer_key(string $which): void
+    {
+        $response = $this->actingAs($this->{$which}->user)
+            ->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Academy/Quizzes/Results')
+                ->where('attempt.id', $this->attempt->id));
+
+        // Quem avalia precisa da chave.
+        $this->assertStringContainsString('"is_correct"', $this->attemptJson($response));
+    }
+
+    public function test_trainer_of_another_class_is_refused(): void
+    {
+        // Âncora positiva: o formador de fora abre a tentativa do seu formando.
+        $own = $this->attempt->replicate()->fill(['trainee_id' => $this->outsider->id, 'enrollment_id' => null]);
+        $own->save();
+        $this->actingAs($this->otherTrainer->user)
+            ->get(route('academy.trainer.quiz-attempts.show', $own->id))
+            ->assertOk();
+
+        $this->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))
+            ->assertForbidden();
+    }
+
+    public function test_trainer_role_without_trainer_record_is_refused(): void
+    {
+        $this->actingAs($this->userWithRole('Trainer'))
+            ->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))
+            ->assertForbidden();
+    }
+
+    // ---- Direção -------------------------------------------------------------
+
+    public static function directorRoles(): array
+    {
+        return [
+            'AcademyDirector' => ['AcademyDirector'],
+            'CEO' => ['CEO'],
+            'SuperAdmin' => ['SuperAdmin'],
+        ];
+    }
+
+    /** @dataProvider directorRoles */
+    public function test_directors_see_any_attempt(string $role): void
+    {
+        $this->actingAs($this->userWithRole($role))
+            ->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Academy/Quizzes/Results')
+                ->where('attempt.id', $this->attempt->id));
+    }
+}
