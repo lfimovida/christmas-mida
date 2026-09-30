@@ -28,14 +28,14 @@ class AcademyScheduleController extends Controller
         $user = Auth::user();
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
 
-        $schedules = AcademySchedule::with(['academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate', 'sessions.responsibleTrainer.user'])
+        $schedules = AcademySchedule::with(['academyClass', 'module', 'trainer.user:id,name', 'trainee.user:id,name', 'trainee.candidate:id,nome_completo', 'sessions.responsibleTrainer.user:id,name'])
             ->orderBy('start_time')
             ->get();
 
         $classes = AcademyClass::where('status', '!=', 'cancelled')->get();
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
         $trainers = AcademyTrainer::selectableInstructors();
-        $trainees = AcademyTrainee::with(['user', 'candidate'])->get();
+        $trainees = AcademyTrainee::with(['user:id,name', 'candidate:id,nome_completo'])->get();
 
         return Inertia::render('Academy/Schedule/Index', [
             'schedules' => $schedules,
@@ -64,7 +64,7 @@ class AcademyScheduleController extends Controller
         $classes = AcademyClass::where('status', '!=', 'cancelled')->get();
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
         $trainers = AcademyTrainer::selectableInstructors();
-        $trainees = AcademyTrainee::with(['user', 'candidate'])->get();
+        $trainees = AcademyTrainee::with(['user:id,name', 'candidate:id,nome_completo'])->get();
 
         return Inertia::render('Academy/Schedule/Create', [
             'classes' => $classes,
@@ -223,21 +223,21 @@ class AcademyScheduleController extends Controller
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
 
         $schedule = AcademySchedule::with([
-            'academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate',
-            'sessions.responsibleTrainer.user', 'sessions.attendances',
+            'academyClass', 'module', 'trainer.user:id,name', 'trainee.user:id,name', 'trainee.candidate:id,nome_completo',
+            'sessions.responsibleTrainer.user:id,name', 'sessions.attendances',
         ])->findOrFail($id);
 
         $classes = AcademyClass::where('status', '!=', 'cancelled')->get();
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
         $trainers = AcademyTrainer::selectableInstructors();
-        $trainees = AcademyTrainee::with(['user', 'candidate'])->get();
+        $trainees = AcademyTrainee::with(['user:id,name', 'candidate:id,nome_completo'])->get();
 
         // Load enrolled trainees for attendance (only for 'aula' type with a class)
         $enrollments = [];
         if ($schedule->schedule_type === 'aula' && $schedule->class_id) {
             $enrollments = AcademyClassEnrollment::where('class_id', $schedule->class_id)
                 ->where('status', 'enrolled')
-                ->with('trainee.user', 'trainee.candidate')
+                ->with('trainee.user:id,name', 'trainee.candidate:id,nome_completo')
                 ->get();
         }
 
@@ -465,7 +465,7 @@ class AcademyScheduleController extends Controller
             $query->where('trainee_id', $trainee->id)
                 ->orWhereIn('class_id', $enrolledClassIds);
         })
-            ->with(['academyClass', 'module', 'trainer.user', 'sessions.responsibleTrainer.user'])
+            ->with(['academyClass', 'module', 'trainer.user:id,name', 'sessions.responsibleTrainer.user:id,name'])
             ->orderBy('start_time')
             ->get();
 
@@ -498,7 +498,7 @@ class AcademyScheduleController extends Controller
                 $query->orWhereIn('class_id', $trainerClassIds);
             }
         })
-            ->with(['academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate', 'sessions.responsibleTrainer.user'])
+            ->with(['academyClass', 'module', 'trainer.user:id,name', 'trainee.user:id,name', 'trainee.candidate:id,nome_completo', 'sessions.responsibleTrainer.user:id,name'])
             ->orderBy('start_time')
             ->get();
 
@@ -508,13 +508,13 @@ class AcademyScheduleController extends Controller
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
         $trainees = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
             $q->whereIn('class_id', $trainerClassIds);
-        })->with(['user', 'candidate'])->get();
+        })->with(['user:id,name', 'candidate:id,nome_completo'])->get();
 
         return Inertia::render('Academy/Schedule/Index', [
             'schedules' => $schedules,
             'classes' => $classes,
             'modules' => $modules,
-            'trainers' => collect([$trainer->load('user')]), // Only themselves
+            'trainers' => collect([$trainer->load('user:id,name')]), // Only themselves
             'trainees' => $trainees,
             'isTrainer' => true,
         ]);
@@ -541,12 +541,12 @@ class AcademyScheduleController extends Controller
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
         $trainees = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
             $q->whereIn('class_id', $trainerClassIds);
-        })->with(['user', 'candidate'])->get();
+        })->with(['user:id,name', 'candidate:id,nome_completo'])->get();
 
         return Inertia::render('Academy/Schedule/Create', [
             'classes' => $classes,
             'modules' => $modules,
-            'trainers' => collect([$trainer->load('user')]),
+            'trainers' => collect([$trainer->load('user:id,name')]),
             'trainees' => $trainees,
             'documents' => $this->academyDocumentOptions(),
             'isTrainer' => true,

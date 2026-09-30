@@ -32,9 +32,11 @@ class AcademyTrainer extends Model
      */
     public static function selectableInstructors()
     {
+        // LF-100412 — só id e nome: a lista vai nas props dos formulários de
+        // turma e de calendário, e o registo inteiro levava IBAN, NIF e morada.
         return User::role(['Trainer', 'AcademyDirector'])
             ->orderBy('name')
-            ->get()
+            ->get(['users.id', 'users.name'])
             ->map(function ($user) {
                 $trainer = static::firstOrCreate(
                     ['user_id' => $user->id],
