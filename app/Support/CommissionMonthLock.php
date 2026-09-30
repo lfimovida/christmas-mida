@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Exceptions\CommissionMonthPaidException;
 use App\Models\Commission;
+use App\Models\CommissionPolicy;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -52,6 +53,53 @@ final class CommissionMonthLock
 
             throw new CommissionMonthPaidException($year, $month);
         }
+    }
+
+    /**
+     * LF-100434 — apagar uma apólice (PolicyController::delete) ou uma proposta
+     * de seguro (ProposalsController::deleteInsuranceProposal) apagava as
+     * linhas `commission_policies` dessa apólice em TODOS os meses: a comissão
+     * paga ficava com totais que já não batiam com o detalhe, e o PDF e a
+     * lista mudavam depois de pagos. As linhas de um mês fechado ficam (são o
+     * histórico do que foi pago); só as dos meses por pagar se apagam.
+     *
+     * @param  array<string, mixed>  $context  quem pediu e por onde (fica no log)
+     * @return array{deleted: int, kept: int}
+     */
+    public static function deleteOpenCommissionPolicies(string $policyNumber, array $context = []): array
+    {
+        $rows = CommissionPolicy::where('policy_number', $policyNumber)
+            ->with('commission:id,year,month')
+            ->get(['id', 'commission_id']);
+
+        $closedMonths = [];
+        $keep = [];
+        $delete = [];
+        foreach ($rows as $row) {
+            $commission = $row->commission;
+            $key = $commission ? "{$commission->year}-{$commission->month}" : null;
+            $closed = $commission
+                && ($closedMonths[$key] ??= self::isLocked((int) $commission->year, (int) $commission->month));
+
+            if ($closed) {
+                $keep[] = $row->id;
+            } else {
+                $delete[] = $row->id;
+            }
+        }
+
+        if ($delete !== []) {
+            CommissionPolicy::whereIn('id', $delete)->delete();
+        }
+
+        if ($keep !== []) {
+            Log::info('Linhas de comissão de meses pagos mantidas ao apagar a apólice (LF-100434)', $context + [
+                'policy_number' => $policyNumber,
+                'kept_ids' => $keep,
+            ]);
+        }
+
+        return ['deleted' => count($delete), 'kept' => count($keep)];
     }
 
     /** Comissões que fecham o mês: estado pago/por pagar, ou recibo anexado. */

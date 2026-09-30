@@ -51,6 +51,17 @@ class GenerateCommissionsFromFiles extends Command
             return 1;
         }
 
+        // LF-100434 — a mesma recusa de «publicado» que a página e a API
+        // (CommissionController::generateCommissionsPost): regenerar um mês
+        // publicado mudava valores que a equipa já está a ver. A saída é
+        // despublicar primeiro. Antes das importações, também em --dry-run.
+        if (GeneralSetting::isCommissionMonthPublished($year, $month)) {
+            Log::warning('Refused to regenerate published commissions', ['year' => $year, 'month' => $month, 'entry' => 'artisan:commission:generate-from-files', 'dry_run' => (bool) $dryRun]);
+            $this->error('Não é possível regenerar comissões já publicadas. Despublique o mês primeiro em "Comissões geradas".');
+
+            return 1;
+        }
+
         $importers = [];
         $allUnmatched = [];
         $hasConflicts = false;
