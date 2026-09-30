@@ -451,14 +451,15 @@ class MidaNavigation
         $homepageRole = HomepageController::homepageRole((string) $user->getRoleNames()->first());
         if ($destination === 'leads' && !in_array($homepageRole, self::LEAD_CENTRE_ROLES, true)) {
             // A recusa tem de ser VERDADE: ao contrário de /processes e
-            // /proposta/revisao, a rota /leads só exige email confirmado — quem
-            // colar o URL na barra entra. O que não existe é o ecrã no perfil
+            // /proposta/revisao, a rota /leads só exige sessão — quem colar o
+            // URL na barra entra. O que não existe é o ecrã no perfil
             // dele, e é isso que a frase diz.
             return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
-        if ($destination === 'leads' && !$user->hasVerifiedEmail()) {
-            return $this->failure('Confirme o seu endereço de email antes de abrir esta página.');
-        }
+        // Sem verificação de email: o `verified` de /leads e /simulador-credito
+        // não trava ninguém (User não implementa MustVerifyEmail), e recusar aqui
+        // era dizer a quase todos que confirmassem um email que a plataforma
+        // nunca pede (MidaPlatformMapTest).
         if (in_array($destination, ['documents', 'calendar'], true)
             && !isset(self::ACADEMY_DESTINATIONS[$homepageRole])
             && !HomepageNavigationAccess::genericDocumentsCalendar($user)) {

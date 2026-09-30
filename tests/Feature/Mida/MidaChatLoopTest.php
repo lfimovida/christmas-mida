@@ -1042,14 +1042,15 @@ class MidaChatLoopTest extends TestCase
         }
     }
 
-    public function test_leads_navigation_still_requires_a_confirmed_email(): void
+    /** O `verified` da rota é inerte (User não implementa MustVerifyEmail): a Mida não recusa. */
+    public function test_leads_navigation_does_not_ask_for_a_confirmed_email(): void
     {
         $user = $this->user('Consultant');
         $user->email_verified_at = null;
         $result = app(MidaToolRegistry::class)->execute('navigate_platform', ['destination' => 'leads'], $user);
 
-        $this->assertFalse($result['ok']);
-        $this->assertStringContainsString('email', json_decode($result['content'], true)['error']);
+        $this->assertTrue($result['ok']);
+        $this->assertSame('/leads', $result['navigation']['url']);
     }
 
     // ------------------------------------------- o mês tem de ser um inteiro --

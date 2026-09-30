@@ -15,6 +15,8 @@ use Tests\TestCase;
  */
 class MidaPlatformMapTest extends TestCase
 {
+    use \Illuminate\Foundation\Testing\RefreshDatabase;
+
     /** @return list<string> os caminhos que o mapa indica, com {id} normalizado */
     private function mapPaths(string $map): array
     {
@@ -94,5 +96,25 @@ class MidaPlatformMapTest extends TestCase
         $unverified->forceFill(['email_verified_at' => null]);
         $this->assertSame('/simulador-credito',
             $navigation->resolve(['destination' => 'credit_simulator'], $unverified)['navigation']['url'] ?? null);
+    }
+
+    /**
+     * A premissa das duas decisões acima, medida na rota e não lida no código:
+     * uma conta sem email confirmado abre /leads e /simulador-credito. Se um
+     * dia o User passar a implementar MustVerifyEmail, este teste fica vermelho
+     * e a Mida tem de voltar a exigir o email nesses dois destinos.
+     */
+    public function test_the_verified_middleware_does_not_stop_an_unconfirmed_account(): void
+    {
+        // O LeadController consulta outros papéis pelo nome: têm de existir.
+        foreach ([...MidaEvalGrader::ALL_ROLES, 'CreditTeamManager'] as $role) {
+            \Spatie\Permission\Models\Role::findOrCreate($role, 'web');
+        }
+        $user = \App\Models\User::factory()->create(['email_verified_at' => null]);
+        $user->assignRole('Consultant');
+        $this->assertFalse($user->hasVerifiedEmail());
+
+        $this->actingAs($user)->get(route('credit-simulator.internal'))->assertOk();
+        $this->actingAs($user)->get(route('leads.index'))->assertOk();
     }
 }
