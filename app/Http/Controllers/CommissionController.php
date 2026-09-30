@@ -350,8 +350,11 @@ class CommissionController extends Controller
                 Log::info("Successfully generated commission for user: {$user->name}");
             } catch (CommissionMonthPaidException $e) {
                 // Um recibo chegou a meio da geração: o mês fechou, pára aqui.
-                $errors[] = $e->getMessage();
-                break;
+                // Não é um sucesso — quem gerou tem de saber que ficou a meio.
+                \App\Models\CommissionSetting::$useCurrentRates = false;
+                $message = "Geração interrompida depois de {$generatedCount} utilizador(es): " . $e->getMessage();
+
+                return response()->json(['success' => false, 'error' => $message, 'message' => $message, 'commissionsGenerated' => $generatedCount], 422);
             } catch (\Exception $e) {
                 $errorMsg = "Erro ao gerar comissões para {$user->name}: " . $e->getMessage();
                 $errors[] = $errorMsg;
@@ -532,6 +535,9 @@ class CommissionController extends Controller
                 'success' => true,
                 'message' => "Comissão gerada com sucesso para {$user->name}",
             ]);
+        } catch (CommissionMonthPaidException $e) {
+            // O mês fechou entre a guarda de cima e a gravação.
+            return response()->json(['success' => false, 'error' => $e->getMessage(), 'message' => $e->getMessage()], 422);
         } catch (\Exception $e) {
             Log::error("Error generating commission for user {$user->id}: " . $e->getMessage());
             return response()->json([

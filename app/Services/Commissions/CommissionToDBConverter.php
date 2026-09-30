@@ -26,6 +26,15 @@ class CommissionToDBConverter
             // que apaga linhas `commissions` (e, em cascata, os recibos): a
             // guarda repete-se aqui para apanhar qualquer entrada de geração,
             // presente ou futura, e um recibo carregado a meio de uma geração.
+            // As linhas do mês ficam trancadas (FOR UPDATE) ANTES da leitura:
+            // um carregamento de recibo em curso (FK para a comissão) espera
+            // por ele ou faz-nos esperar, e a leitura seguinte já o vê. Sem
+            // isto, um recibo ainda por confirmar escapava à guarda e ia em
+            // cascata no DELETE de baixo.
+            Commission::where('year', $commissionSummary->year)
+                ->where('month', $commissionSummary->month)
+                ->lockForUpdate()
+                ->pluck('id');
             CommissionMonthLock::assertUnlocked(
                 (int) $commissionSummary->year,
                 (int) $commissionSummary->month,

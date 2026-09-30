@@ -8,9 +8,13 @@ use App\Models\CommissionReceipt;
 use App\Models\CommissionStatus;
 use App\Models\GeneralSetting;
 use App\Models\User;
+use App\Services\Commissions\CommissionGenerator;
 use App\Services\Commissions\CommissionSummary;
 use App\Services\Commissions\CommissionToDBConverter;
+use App\Support\CommissionMonthLock;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Mail;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -284,5 +288,146 @@ class CommissionPaidMonthLockTest extends TestCase
 
         $this->assertMonthUntouched($paid, $open);
         $this->assertTrue(CommissionReceipt::whereKey($receipt->id)->exists());
+    }
+
+    // ── Recibo chega a meio de uma geração ──────────────────────────────
+
+    /**
+     * Gerador que, na primeira chamada, fecha o mês (outra comissão passa a
+     * «Pago») antes de gravar — o recibo que chega a meio de uma geração.
+     */
+    private function generatorThatClosesTheMonthMidRun(int $month): object
+    {
+        $closer = $this->ceo;
+        $generator = new class($closer, $month) extends CommissionGenerator {
+            public int $calls = 0;
+
+            public function __construct(private User $closer, private int $month) {}
+
+            public function generateCommission(User $user, $month, $year)
+            {
+                if ($this->calls++ === 0) {
+                    Commission::create([
+                        'year' => $year, 'month' => $this->month, 'user_id' => $this->closer->id,
+                        'commission_status_id' => CommissionStatus::firstWhere('slug', 'paid')->id,
+                        'total_api' => 0, 'gross_commission' => 0, 'retention_fund' => 0, 'net_amount' => 0,
+                        'commission_refund_total' => 0, 'total_charged' => 0,
+                        'cancellation_debt_created' => 0, 'cancellation_debt_deducted' => 0,
+                    ]);
+                }
+
+                return parent::generateCommission($user, $month, $year);
+            }
+        };
+        $this->app->instance(CommissionGenerator::class, $generator);
+
+        return $generator;
+    }
+
+    public function test_web_generate_stops_and_says_so_when_the_month_closes_mid_run(): void
+    {
+        $old = $this->commission($this->colleague, self::OPEN_MONTH);
+        $generator = $this->generatorThatClosesTheMonthMidRun(self::OPEN_MONTH);
+
+        $this->actingAs($this->ceo)
+            ->postJson(route('commissions.generate-post'), ['month' => self::OPEN_MONTH, 'year' => self::YEAR])
+            ->assertStatus(422)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('message', 'Geração interrompida depois de 0 utilizador(es): ' . CommissionMonthPaidException::messageFor(self::YEAR, self::OPEN_MONTH));
+
+        // Pára no primeiro: nenhum outro agente é tentado com o mês já fechado.
+        $this->assertSame(1, $generator->calls);
+        $this->assertTrue(Commission::whereKey($old->id)->exists());
+    }
+
+    public function test_single_user_generate_answers_422_when_the_month_closes_mid_run(): void
+    {
+        $old = $this->commission($this->colleague, self::OPEN_MONTH);
+        $this->generatorThatClosesTheMonthMidRun(self::OPEN_MONTH);
+
+        $this->actingAs($this->ceo)
+            ->postJson(route('generate-commission'), ['month' => self::OPEN_MONTH, 'year' => self::YEAR, 'user_id' => $this->colleague->id])
+            ->assertStatus(422)
+            ->assertJsonPath('message', CommissionMonthPaidException::messageFor(self::YEAR, self::OPEN_MONTH));
+
+        $this->assertTrue(Commission::whereKey($old->id)->exists());
+    }
+
+    public function test_command_stops_when_the_month_closes_mid_run(): void
+    {
+        $old = $this->commission($this->colleague, self::OPEN_MONTH);
+        $generator = $this->generatorThatClosesTheMonthMidRun(self::OPEN_MONTH);
+
+        $this->artisan('commission:generate-from-files', ['month' => self::OPEN_MONTH, 'year' => self::YEAR])
+            ->expectsOutput('Geração interrompida depois de 0 utilizador(es): ' . CommissionMonthPaidException::messageFor(self::YEAR, self::OPEN_MONTH))
+            ->assertExitCode(1);
+
+        $this->assertSame(1, $generator->calls);
+        $this->assertTrue(Commission::whereKey($old->id)->exists());
+    }
+
+    // ── Guarda antes das importações ────────────────────────────────────
+
+    public function test_web_generate_refuses_a_paid_unpublished_month_before_reading_the_uploads(): void
+    {
+        [$paid, $receipt, $open] = $this->paidMay();
+
+        // Um ficheiro que o importador não sabe ler: se a guarda viesse depois
+        // das importações, a resposta seria o erro da importação, não esta.
+        $this->actingAs($this->ceo)
+            ->post(route('commissions.generate-post'), [
+                'month' => self::PAID_MONTH,
+                'year' => self::YEAR,
+                'paid_receipts_file' => UploadedFile::fake()->create('Recibos cobrados.xlsx', 4, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+            ], ['Accept' => 'application/json'])
+            ->assertStatus(422)
+            ->assertJsonPath('message', CommissionMonthPaidException::messageFor(self::YEAR, self::PAID_MONTH));
+
+        $this->assertMonthUntouched($paid, $open);
+        $this->assertTrue(CommissionReceipt::whereKey($receipt->id)->exists());
+    }
+
+    public function test_command_refuses_a_paid_month_before_reading_the_files(): void
+    {
+        [$paid, $receipt, $open] = $this->paidMay();
+
+        // Caminho que não existe: depois das importações o erro seria «File not found».
+        $this->artisan('commission:generate-from-files', ['month' => self::PAID_MONTH, 'year' => self::YEAR, '--paid-receipts' => '/nao/existe/ListaDeRecibos.xls'])
+            ->expectsOutput(CommissionMonthPaidException::messageFor(self::YEAR, self::PAID_MONTH))
+            ->assertExitCode(1);
+
+        $this->assertMonthUntouched($paid, $open);
+        $this->assertTrue(CommissionReceipt::whereKey($receipt->id)->exists());
+    }
+
+    // ── Apagar o recibo não reabre um mês pago ──────────────────────────
+
+    public function test_agent_can_still_delete_the_receipt_of_an_unpaid_commission(): void
+    {
+        Mail::fake();
+        $waiting = $this->commission($this->agent, self::OPEN_MONTH, 'pending-payment');
+        $receipt = $this->receipt($waiting);
+
+        $this->actingAs($this->agent)
+            ->deleteJson("/api/commissions/{$waiting->id}/receipt")
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->assertFalse(CommissionReceipt::whereKey($receipt->id)->exists());
+    }
+
+    public function test_receipt_of_a_paid_commission_cannot_be_deleted_and_the_month_stays_closed(): void
+    {
+        Mail::fake();
+        [$paid, $receipt, $open] = $this->paidMay();
+
+        $this->actingAs($this->agent)
+            ->deleteJson("/api/commissions/{$paid->id}/receipt")
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'Não é possível apagar o recibo de uma comissão já paga.');
+
+        $this->assertTrue(CommissionReceipt::whereKey($receipt->id)->exists());
+        $this->assertMonthUntouched($paid, $open);
+        $this->assertTrue(CommissionMonthLock::isLocked(self::YEAR, self::PAID_MONTH));
     }
 }

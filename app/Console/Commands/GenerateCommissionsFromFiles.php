@@ -228,8 +228,10 @@ class GenerateCommissionsFromFiles extends Command
                 $generatedCount++;
             } catch (CommissionMonthPaidException $e) {
                 // Um recibo chegou a meio da geração: o mês fechou, pára aqui.
-                $errors[] = $e->getMessage();
-                break;
+                $this->newLine();
+                $this->error("Geração interrompida depois de {$generatedCount} utilizador(es): " . $e->getMessage());
+
+                return 1;
             } catch (\Exception $e) {
                 $errors[] = "{$user->name} (ID:{$user->id}): {$e->getMessage()}";
                 Log::error("Commission generation error for user {$user->id}: " . $e->getMessage(), [
