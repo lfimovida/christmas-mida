@@ -203,7 +203,11 @@ class HomepageCardRouteCoherenceTest extends TestCase
                     }
                 } else {
                     $withheld++;
-                    if (! $this->refused($response, $card)) {
+                    // LF-1437 — o 3D Designer é recusado com 403 em qualquer rota
+                    // fora da sua lista (RestrictVisualDesigner), antes da guarda
+                    // própria da rota.
+                    $refusedEarly = $role === \App\Support\VisualDesignerAccess::ROLE && $status === 403;
+                    if (! $refusedEarly && ! $this->refused($response, $card)) {
                         $divergences[] = "{$role}: cartão {$card} escondido, mas a rota não recusa como devia ({$this->describe($response)})";
                     }
                 }
