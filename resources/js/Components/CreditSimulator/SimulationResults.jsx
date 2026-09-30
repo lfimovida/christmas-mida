@@ -79,18 +79,46 @@ export function simulatorExpenseRowLabel(label, acquisitionTaxesIncluded) {
 // desenha: um total vazio lê-se como uma avaria, nunca como «não se sabe».
 const EXCLUDED_TOTAL_NAMES = { multirriscos: "multirriscos", seguroVida: "seguro de vida" };
 
+// Aquisição sem valor de aquisição (o campo é opcional): os impostos de
+// escritura são só o Selo do crédito, e o IMT e o Selo da compra — devidos —
+// não estão em total nenhum. O total que os inclui di-lo também no rótulo.
+export const SEM_IMPOSTOS_DA_COMPRA = "IMT e Imposto do Selo da compra";
+
 export function simulatorTotalsExclusions(lifeMissing) {
     return lifeMissing ? ["seguroVida", "multirriscos"] : ["multirriscos"];
 }
 
-/** «Custo total da operação» → «Custo total da operação (sem multirriscos)». */
-export function simulatorTotalRowLabel(label, excludedLabels = []) {
-    const names = SIM_EXPENSE_ROWS.filter((r) => excludedLabels.includes(r.label))
-        .map((r) => EXCLUDED_TOTAL_NAMES[r.key] ?? r.label.toLowerCase());
+/**
+ * «Custo total da operação» → «Custo total da operação (sem multirriscos)».
+ * `extraMissing` — o que falta ao total por outra via que não uma linha
+ * excluída (ex.: SEM_IMPOSTOS_DA_COMPRA).
+ */
+export function simulatorTotalRowLabel(label, excludedLabels = [], extraMissing = []) {
+    const names = [
+        ...SIM_EXPENSE_ROWS.filter((r) => excludedLabels.includes(r.label)).map(
+            (r) => EXCLUDED_TOTAL_NAMES[r.key] ?? r.label.toLowerCase()
+        ),
+        ...extraMissing,
+    ];
     if (names.length === 0) return label;
     const sem = `sem ${names.join(" nem ")}`;
     // «Despesas recorrentes (período completo)» não leva um segundo parêntese.
     return label.endsWith(")") ? `${label.slice(0, -1)}, ${sem})` : `${label} (${sem})`;
+}
+
+// LF-100420 — a linha da prestação chama-se «Mensalidade (período inicial)»,
+// e nas vistas Anual e Até fim o número ao lado dela é a mensalidade × 12 e
+// × 12 × prazo (296 434,80 € num crédito de 180 000 €). O rótulo tem de
+// nomear o número que está ao lado. Fica NESTE componente, como o rótulo dos
+// impostos acima: o Mapa da GC, o PDF e a Escolha do Banco não mudam.
+const PRESTACAO_LABEL = SIM_EXPENSE_ROWS.find((r) => r.key === "prestacao")?.label ?? "";
+const PRESTACAO_VIEW_LABELS = {
+    anual: "Soma das mensalidades de um ano (ao valor do período inicial)",
+    final: "Soma das mensalidades até ao fim do prazo (ao valor do período inicial)",
+};
+
+export function simulatorPrestacaoRowLabel(label, viewKey) {
+    return label === PRESTACAO_LABEL && PRESTACAO_VIEW_LABELS[viewKey] ? PRESTACAO_VIEW_LABELS[viewKey] : label;
 }
 
 // LF-100420 — o dinheiro da tabela com a MESMA grafia do resumo da página
@@ -145,6 +173,9 @@ export default function SimulationResults({
     insuranceUnavailable = false,
     copyButton = false,
     display = {},
+    // Vista aberta ao entrar. As páginas não o passam; existe para os testes
+    // poderem desenhar as vistas que só se abrem com um clique.
+    initialView = "mensal",
 }) {
     const {
         taegEnabled = true,
@@ -161,7 +192,7 @@ export default function SimulationResults({
     );
 
     const [scenarioIdx, setScenarioIdx] = useState(0);
-    const [view, setView] = useState("mensal");
+    const [view, setView] = useState(initialView);
     const [copied, setCopied] = useState(false);
 
     const mapped = useMemo(
@@ -273,13 +304,23 @@ export default function SimulationResults({
                 !(acquisitionMissing && row.label === VALOR_AQUISICAO_LABEL)
         )
         // LF-100280 — sem impostos da compra, a linha não os pode nomear.
-        .map((row) => ({ ...row, label: simulatorExpenseRowLabel(row.label, acquisitionTaxesIncluded) }));
+        .map((row) => ({
+            ...row,
+            label: simulatorPrestacaoRowLabel(simulatorExpenseRowLabel(row.label, acquisitionTaxesIncluded), safeView),
+        }));
 
     // LF-100420 — cada total diz o que lhe ficou de fora; o que não é
     // calculável nem assim não se desenha (nunca uma linha vazia).
     const totalRows = table.totalRows
         .filter((row) => String(row.values[0] ?? "").trim() !== "")
-        .map((row) => ({ ...row, label: simulatorTotalRowLabel(row.label, row.excluded) }));
+        .map((row) => ({
+            ...row,
+            label: simulatorTotalRowLabel(
+                row.label,
+                row.excluded,
+                acquisitionValueMissing && row.keys?.includes("impostosEscritura") ? [SEM_IMPOSTOS_DA_COMPRA] : []
+            ),
+        }));
 
     const copyValues = async () => {
         const lines = [
@@ -290,7 +331,9 @@ export default function SimulationResults({
             ...(taegEnabled && taeg ? [`TAEG: ${taeg}`] : []),
         ];
         try {
-            await navigator.clipboard.writeText(lines.join("\n"));
+            // O espaço inquebrável dos valores vira espaço normal: colado numa
+            // folha de cálculo, "200 000,00 €" com U+00A0 não se lê como número.
+            await navigator.clipboard.writeText(lines.join("\n").replace(/\u00a0/g, " "));
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
         } catch {
@@ -338,7 +381,7 @@ export default function SimulationResults({
 
             {table.title && <p className="text-sm font-bold text-neutral-700">{table.title}</p>}
 
-            <dl className="space-y-2 sm:space-y-1.5">
+            <dl className="space-y-3 sm:space-y-1.5">
                 {expenseRows.map((row, i) => (
                     <ResultRow
                         key={`e-${i}`}

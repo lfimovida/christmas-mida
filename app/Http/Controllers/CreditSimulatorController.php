@@ -228,6 +228,12 @@ class CreditSimulatorController extends Controller
 
         $result = $this->resolveResults($simulator, $insurer, $state);
         $display = CreditSimulatorSettings::display(public: true);
+        if (! ($display['taegEnabled'] ?? false)) {
+            // LF-100420 — idem para o texto que fala dela: o exemplo
+            // representativo traz, por natureza, uma TAEG escrita.
+            $display['exemploRepresentativo'] = '';
+            $display['taegIncludes'] = [];
+        }
 
         return Inertia::render('Public/SimularCreditoResultados', [
             'inputs' => $state['inputs'],

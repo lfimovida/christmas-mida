@@ -443,22 +443,6 @@ export function simTotalValue(scenario, bankIdx, view) {
     return simTotalValueOrNull(scenario, bankIdx, view) ?? 0;
 }
 
-// LF-100420 — a linha da prestação chama-se «Mensalidade (período inicial)», e
-// nas vistas "Anual" e "Até fim do empréstimo" o número ao lado dela é a
-// mensalidade × 12 e × 12 × prazo (296 434,80 € num crédito de 180 000 €). O
-// rótulo tem de nomear o número que está ao lado. Só a prestação: os seguros
-// não dizem «mensal» no nome, e o título da vista ("Custos Anuais", "Custo
-// Total Até ao Fim do Empréstimo") já diz a escala.
-export const SIM_PRESTACAO_VIEW_LABELS = {
-    anual: "Mensalidades de um ano (período inicial)",
-    final: "Mensalidades até ao fim do prazo (à do período inicial)",
-};
-function simRecurringRowLabel(row, viewKey) {
-    return row.key === "prestacao" && SIM_PRESTACAO_VIEW_LABELS[viewKey]
-        ? SIM_PRESTACAO_VIEW_LABELS[viewKey]
-        : row.label;
-}
-
 // Build a fully-computed, string-formatted table for one view (used by the PDF).
 /**
  * @param {object} [opts]
@@ -484,7 +468,7 @@ export function simBuildView(scenario, viewKey, opts = {}) {
     const expenseRows = rows.map(row => ({
         label: viewKey === "final" && row.kind === "onetime"
             ? `${row.label} (uma vez, na escritura)`
-            : simRecurringRowLabel(row, viewKey),
+            : row.label,
         // "" numa célula em branco (o "—" é posto por quem desenha a tabela);
         // NUNCA "0,00€", que era indistinguível de um zero escrito pela GC.
         values: scenario.banks.map((_, i) => {
@@ -503,6 +487,8 @@ export function simBuildView(scenario, viewKey, opts = {}) {
             label,
             highlight,
             missing,
+            // As linhas de que este total depende (já sem as excluídas).
+            keys,
             excluded: allKeys
                 .filter(k => exclude.includes(k))
                 .map(k => SIM_EXPENSE_ROWS.find(r => r.key === k)?.label || k),
