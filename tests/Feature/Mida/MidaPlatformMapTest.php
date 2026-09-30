@@ -87,8 +87,12 @@ class MidaPlatformMapTest extends TestCase
         $result = $navigation->resolve(['destination' => 'credit_simulator'], $user);
         $this->assertSame('/simulador-credito', $result['navigation']['url'] ?? null);
 
+        // Revisão C do #474: 402 de 407 contas em dev não têm email confirmado e
+        // a rota abre-lhes na mesma (User não implementa MustVerifyEmail). A
+        // Mida não pode recusar o que a plataforma deixa abrir.
         $unverified = MidaEvalGrader::fakeUser('Consultant');
         $unverified->forceFill(['email_verified_at' => null]);
-        $this->assertFalse($navigation->resolve(['destination' => 'credit_simulator'], $unverified)['ok']);
+        $this->assertSame('/simulador-credito',
+            $navigation->resolve(['destination' => 'credit_simulator'], $unverified)['navigation']['url'] ?? null);
     }
 }

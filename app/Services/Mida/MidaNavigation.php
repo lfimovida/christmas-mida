@@ -21,7 +21,8 @@ class MidaNavigation
         'commissions' => ['comissoes', 'as comissões'],
         'processes' => ['processes', 'os processos de crédito'],
         // O simulador interno: a página «Simular» (/simular) oferece-o a todos
-        // os perfis autenticados; a rota só exige email confirmado.
+        // os perfis autenticados. O `verified` da rota não trava ninguém (User
+        // não implementa MustVerifyEmail), por isso a Mida também não exige.
         'credit_simulator' => ['credit-simulator.internal', 'o simulador de crédito'],
         'policies' => ['proposal.review', 'as apólices'],
         'at_risk_policies' => ['reminders.at-risk', 'as apólices em risco'],
@@ -454,7 +455,7 @@ class MidaNavigation
             // dele, e é isso que a frase diz.
             return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
-        if (in_array($destination, ['leads', 'credit_simulator'], true) && !$user->hasVerifiedEmail()) {
+        if ($destination === 'leads' && !$user->hasVerifiedEmail()) {
             return $this->failure('Confirme o seu endereço de email antes de abrir esta página.');
         }
         if (in_array($destination, ['documents', 'calendar'], true)
