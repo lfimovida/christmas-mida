@@ -17,9 +17,11 @@ use Tests\TestCase;
 /**
  * LF-308 — os emails de CLIENTE do processo de crédito saem do endereço dos
  * financiamentos (config mail.credit_from, default financiamento@lfimovida.pt
- * / "L&F Financiamentos") em vez do noreply genérico (mail.from).
+ * / "L&F Financiamentos") em vez do noreply genérico (mail.from) QUANDO o
+ * processo não tem GC atribuída; com GC, saem em nome dela (decisão de 30/09,
+ * ver CreditClientGcSenderTest).
  *
- * O âmbito é a mesma audiência da LF-100134: as 12 notificações de cliente
+ * O âmbito é a mesma audiência da LF-100134: as 13 notificações de cliente
  * (BaseNotification::CLIENT_CREDIT_KEYS) e as pernas de CLIENTE de
  * ClientReportMail / ProcessNoteAlertMail. Emails de staff, bancos e seguros
  * mantêm o remetente default.
@@ -194,16 +196,27 @@ class CreditFinancingSenderTest extends TestCase
         ]);
     }
 
-    public function test_client_credit_notifications_reply_to_the_contact_shown_in_the_footer(): void
+    public function test_client_credit_notifications_with_a_gc_come_from_and_reply_to_the_gc(): void
     {
         $proposal = $this->proposalWithCreditManager('gestora@lfimovida.pt');
+        $gcName = $proposal->creditManager()->first()->name;
 
         $class = 'App\\Notifications\\FundingDocumentsRejectedNotification';
         $mail = (new $class($this->payload(), $proposal))->toMail('cliente@example.invalid');
 
-        // O rodapé mostra a GC (LF-100134) — o "Responder" tem de ir ao mesmo
-        // sítio, não à caixa partilhada dos financiamentos.
-        $this->assertSame([['gestora@lfimovida.pt', null]], $mail->replyTo);
+        // Decisão de 30/09 (revê a LF-308): com GC atribuída o email sai em
+        // nome dela — From e "Responder" = a GC, como os emails aos bancos.
+        $this->assertSame(['gestora@lfimovida.pt', $gcName], $mail->from);
+        $this->assertSame([['gestora@lfimovida.pt', $gcName]], $mail->replyTo);
+    }
+
+    public function test_without_a_credit_manager_the_sender_falls_back_to_the_financing_mailbox(): void
+    {
+        $proposal = $this->proposalWithCreditManager(null);
+
+        $class = 'App\\Notifications\\FundingDocumentsRejectedNotification';
+        $mail = (new $class($this->payload(), $proposal))->toMail('cliente@example.invalid');
+
         $this->assertSame(['financiamento@lfimovida.pt', 'L&F Financiamentos'], $mail->from);
     }
 
