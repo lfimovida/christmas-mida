@@ -10,7 +10,7 @@
 // Correr: `node tests/js/midaProactiveFechada.test.mjs`.
 import assert from 'node:assert';
 import { build } from 'esbuild';
-import { mkdtempSync, mkdirSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import React from 'react';
@@ -19,9 +19,7 @@ import { render, act } from './reactHarness.mjs';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'mida-proactive-'));
+const dir = bundleDir('mida-proactive-');
 const out = join(dir, 'proactive.mjs');
 
 await build({
