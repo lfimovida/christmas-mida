@@ -25,6 +25,16 @@ class AcademyTrainer extends Model
     }
 
     /**
+     * LF-100413 — o registo de formador de um utilizador, criado se faltar.
+     * Chamado quando o papel Trainer é atribuído (User::assignRole/syncRoles)
+     * e pela migração de backfill; as páginas do formador só o lêem.
+     */
+    public static function ensureRecordFor(User $user): self
+    {
+        return static::firstOrCreate(['user_id' => $user->id], ['is_active' => true]);
+    }
+
+    /**
      * People that can be assigned as instructors on a turma: every user with the
      * Trainer or AcademyDirector role. AcademyDirectors get an AcademyTrainer
      * record created on demand (formador_id references this table). Each item is

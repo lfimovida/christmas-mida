@@ -391,7 +391,8 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                                             handleToast({ message: 'Linha restaurada', type: 'success' });
                                             queryClient.invalidateQueries(['commission-summary', commissionId]);
                                           } catch (e) {
-                                            handleToast({ message: 'Erro ao restaurar', type: 'error' });
+                                            // LF-100434 — a recusa de mês fechado vem com a razão em pt-PT.
+                                            handleToast({ message: e?.response?.data?.error || 'Erro ao restaurar', type: 'error' });
                                           }
                                         }}
                                         className="text-green-600 hover:text-green-800 p-1"
@@ -408,7 +409,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                                             handleToast({ message: 'Linha excluída', type: 'success' });
                                             queryClient.invalidateQueries(['commission-summary', commissionId]);
                                           } catch (e) {
-                                            handleToast({ message: 'Erro ao excluir', type: 'error' });
+                                            handleToast({ message: e?.response?.data?.error || 'Erro ao excluir', type: 'error' });
                                           }
                                         }}
                                         className="text-red-500 hover:text-red-700 p-1"

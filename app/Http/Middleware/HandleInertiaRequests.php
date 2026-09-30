@@ -98,6 +98,9 @@ class HandleInertiaRequests extends Middleware
                 // LF-100197 — Pagamentos Internos / Consultores (o `role:` das rotas).
                 'paymentsInternal' => RouteRoleGate::allows($user, 'payments.internal'),
                 'paymentsConsultant' => RouteRoleGate::allows($user, 'payments.consultant'),
+                // LF-100372 — o envelope do topo (caixa inteligente): a mesma
+                // guarda da rota process-email.inbox.
+                'processEmail' => \App\Support\ProcessEmailAccess::canUseMailbox($user),
             ]),
             // Card audiences narrower than their routes. Mida navigation reads
             // these same decisions; they are not authorization for the routes.
@@ -105,6 +108,11 @@ class HandleInertiaRequests extends Middleware
                 'atRiskPolicies' => \App\Support\HomepageNavigationAccess::atRiskPolicies($user),
                 'personalCommissions' => \App\Support\HomepageNavigationAccess::personalCommissions($user),
             ],
+            // Emails de processo por ler na caixa da própria gestora (o número
+            // no envelope). Só se conta para quem tem o envelope.
+            'processEmailUnread' => $user && \App\Support\ProcessEmailAccess::canUseMailbox($user)
+                ? \App\Http\Controllers\ProcessEmailController::unreadCount($user)
+                : 0,
             // LF-100308 — desenha o cartão «Registos Internos» e o botão «Criar
             // user». A MESMA função que guarda /equipa/criar, para o botão nunca
             // aparecer a quem a rota recusa. Fora de `auth` porque há páginas

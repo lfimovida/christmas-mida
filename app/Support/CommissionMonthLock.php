@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Exceptions\CommissionMonthPaidException;
 use App\Models\Commission;
+use App\Models\CommissionPolicy;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -52,6 +53,73 @@ final class CommissionMonthLock
 
             throw new CommissionMonthPaidException($year, $month);
         }
+    }
+
+    /**
+     * LF-100434 — apagar uma apólice (PolicyController::delete) ou uma proposta
+     * de seguro (ProposalsController::deleteInsuranceProposal) apagava as
+     * linhas `commission_policies` dessa apólice em TODOS os meses: a comissão
+     * paga ficava com totais que já não batiam com o detalhe, e o PDF e a
+     * lista mudavam depois de pagos. As linhas de um mês fechado ficam (são o
+     * histórico do que foi pago); só as dos meses por pagar se apagam.
+     *
+     * @param  array<string, mixed>  $context  quem pediu e por onde (fica no log)
+     * @return array{deleted: int, kept: int}
+     */
+    public static function deleteOpenCommissionPolicies(string $policyNumber, array $context = []): array
+    {
+        [$open, $closed] = self::partitionCommissionPolicies($policyNumber);
+
+        if ($open !== []) {
+            CommissionPolicy::whereIn('id', $open)->delete();
+        }
+
+        if ($closed !== []) {
+            Log::info('Linhas de comissão de meses fechados mantidas ao apagar a apólice (LF-100434)', $context + [
+                'policy_number' => $policyNumber,
+                'kept_ids' => $closed,
+            ]);
+        }
+
+        return ['deleted' => count($open), 'kept' => count($closed)];
+    }
+
+    /** Uma linha de detalhe pertence a um mês fechado? (mês da comissão dela) */
+    public static function isCommissionPolicyLocked(CommissionPolicy $row): bool
+    {
+        $commission = $row->commission;
+
+        return $commission !== null && self::isLocked((int) $commission->year, (int) $commission->month);
+    }
+
+    /**
+     * As linhas de uma apólice, separadas pelo mês da comissão de cada uma.
+     *
+     * @return array{0: list<int>, 1: list<int>}  [ids em meses abertos, ids em meses fechados]
+     */
+    private static function partitionCommissionPolicies(string $policyNumber): array
+    {
+        $rows = CommissionPolicy::where('policy_number', $policyNumber)
+            ->with('commission:id,year,month')
+            ->get(['id', 'commission_id']);
+
+        $closedMonths = [];
+        $open = [];
+        $closed = [];
+        foreach ($rows as $row) {
+            $commission = $row->commission;
+            $key = $commission ? "{$commission->year}-{$commission->month}" : null;
+            $isClosed = $commission
+                && ($closedMonths[$key] ??= self::isLocked((int) $commission->year, (int) $commission->month));
+
+            if ($isClosed) {
+                $closed[] = $row->id;
+            } else {
+                $open[] = $row->id;
+            }
+        }
+
+        return [$open, $closed];
     }
 
     /** Comissões que fecham o mês: estado pago/por pagar, ou recibo anexado. */

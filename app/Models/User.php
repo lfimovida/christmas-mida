@@ -13,6 +13,7 @@ use Spatie\Permission\Traits\HasRoles;
 use App\Notifications\CustomResetPasswordNotification;
 use App\Casts\PasswordCast;
 use App\Models\Supervision;
+use App\Support\AccountDeletionGuard;
 
 
 class User extends Authenticatable
@@ -98,6 +99,7 @@ class User extends Authenticatable
         $wasInactive = $this->exists && $this->hasRole('Inactive');
         $result = $this->spatieAssignRole(...$roles);
         $this->ensureMicrositeSlug();
+        $this->ensureAcademyTrainerRecord();
         $this->endSessionsIfNowInactive($wasInactive);
 
         return $result;
@@ -113,6 +115,7 @@ class User extends Authenticatable
             $this->syncingRoles = false;
         }
         $this->ensureMicrositeSlug();
+        $this->ensureAcademyTrainerRecord();
         $this->endSessionsIfNowInactive($wasInactive);
 
         return $result;
@@ -234,6 +237,26 @@ class User extends Authenticatable
     }
 
     /**
+     * LF-100413 — quem passa a Formador fica logo com o registo AcademyTrainer
+     * (formador_id das turmas, testes e calendário aponta para ele). Antes só
+     * nascia num GET, quando o formador abria as suas páginas. Idempotente:
+     * um registo existente não é tocado.
+     */
+    public function ensureAcademyTrainerRecord(): void
+    {
+        if (! $this->exists || ! $this->hasRole('Trainer')) {
+            return;
+        }
+
+        // Migrações antigas atribuem papéis antes de a tabela existir.
+        if (! \Illuminate\Support\Facades\Schema::hasTable('academy_trainers')) {
+            return;
+        }
+
+        AcademyTrainer::ensureRecordFor($this);
+    }
+
+    /**
      * Give this user a microsite slug if they belong to the selling structure
      * and do not have one yet. Idempotent and safe to call from anywhere.
      * Writes the column directly (no model events) so it cannot interfere
@@ -310,6 +333,12 @@ class User extends Authenticatable
     protected static function boot()
     {
         parent::boot();
+
+        // LF-100432 — `users` é pai, em cascata, de comissões, recibos,
+        // pagamentos e processos. Nenhum caminho apaga uma conta que os tenha.
+        static::deleting(function ($user) {
+            AccountDeletionGuard::assertDeletable($user, ['via' => 'User::deleting']);
+        });
 
         // AGGRESSIVELY prevent password rehashing - this is critical
         static::saving(function ($user) {

@@ -7,6 +7,7 @@ use App\Models\FundingSimulationMap;
 use App\Models\Proposal;
 use App\Support\BankNameMatcher;
 use App\Support\SimulationScenarioType;
+use Illuminate\Support\Collection;
 
 /**
  * The simulation-map scenarios projection, shared between the staff detail
@@ -271,7 +272,7 @@ class SimulationMapService
      *
      * @return array<string, int> map bank column name => bank_fine id
      */
-    public static function finesForScenario(Proposal $proposal, ?array $scenario): array
+    public static function finesForScenario(Proposal $proposal, ?array $scenario, ?Collection $fines = null): array
     {
         if (! $scenario) {
             return [];
@@ -281,7 +282,7 @@ class SimulationMapService
         // FINE corrigida (spread revisto, prazo corrigido) é rotina, e o cliente
         // tem de ver a oferta que está de pé, não a que foi substituída. Ordem
         // descendente + primeiro a entrar torna isso determinístico.
-        $fines = BankFine::where('proposal_id', $proposal->id)
+        $fines ??= BankFine::where('proposal_id', $proposal->id)
             ->whereNotNull('bank_name')
             // Nunca oferecer ao cliente uma FINE expurgada por retirada de
             // consentimento (LF-100183): o ficheiro já não existe.
@@ -383,6 +384,18 @@ class SimulationMapService
         }
 
         return $out;
+    }
+
+    /** Provenance guard shared with the report: deleted/purged/moved sources are orphaned. */
+    public static function hasLiveSourceFine(array $bank, Collection $liveFinesById): bool
+    {
+        $sourceId = $bank['source_bank_fine_id'] ?? null;
+        if ($sourceId === null || $sourceId === '') {
+            return true; // Legacy/manual column, without tracked provenance.
+        }
+        $source = $liveFinesById->get((int) $sourceId);
+
+        return $source !== null && self::fineBelongsToColumn($source, (string) ($bank['bank_name'] ?? ''));
     }
 
     /**
