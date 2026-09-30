@@ -1008,8 +1008,8 @@ class Proposal extends Model
         }
 
         $financingType = $details->financing_type;
-        $ccReq = FundingRequiredDocument::forType($financingType ?? '')->where('title', 'Cartão de Cidadão')->first()
-            ?? FundingRequiredDocument::forType('Crédito Pessoal')->where('title', 'Cartão de Cidadão')->first();
+        $ccReq = FundingRequiredDocument::forType($financingType ?? '')->ccSlot()->first()
+            ?? FundingRequiredDocument::forType('Crédito Pessoal')->ccSlot()->first();
         if (!$ccReq) {
             return true; // financing type doesn't request a CC — nothing to enforce
         }
@@ -1101,7 +1101,7 @@ class Proposal extends Model
             foreach ($req->is_per_holder ? $holders : [null] as $holder) {
                 $holderId = $holder?->id;
                 $files = [];
-                if ($req->title === 'Cartão de Cidadão' && $holderId) {
+                if ($req->isCcSlot() && $holderId) {
                     foreach ($identities->get($holderId, collect()) as $doc) {
                         $files[] = ['id' => $doc->id, 'label' => $doc->identityLabel(),
                             'review_status' => $doc->review_status ?: 'pending', 'outside_cycle' => false];
@@ -1259,7 +1259,7 @@ class Proposal extends Model
 
         foreach ($requiredDocs as $req) {
             $uploadedForReq = $uploaded->get($req->id) ?? collect();
-            $isCC = $req->title === 'Cartão de Cidadão';
+            $isCC = $req->isCcSlot();
 
             // Staff uploads (created_by set, filed through "Outros Documentos")
             // count as filled — the document IS delivered, so reminders stop
@@ -1434,7 +1434,7 @@ class Proposal extends Model
 
         // Identity CC given at creation shows in the CC slot, so it is validated
         // there too. Same condition as the checklist: a per-holder CC slot.
-        $ccReq = $requiredDocs->firstWhere('title', 'Cartão de Cidadão');
+        $ccReq = $requiredDocs->first(fn ($r) => $r->isCcSlot());
         if ($ccReq && $ccReq->is_per_holder && $holderIds->isNotEmpty()) {
             foreach (Document::whereIn('account_holder_id', $holderIds)
                 ->where('document_type', 'cc')
