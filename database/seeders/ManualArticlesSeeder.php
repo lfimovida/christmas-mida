@@ -36,7 +36,8 @@ class ManualArticlesSeeder extends Seeder
 
     /**
      * firstOrCreate a stub by slug, then (re)sync its roles. Idempotent:
-     * an existing article keeps its body/title/etc. — only roles are synced.
+     * an existing article keeps its body/title/etc. — only roles are synced,
+     * and not even those once the article was edited in /admin/manual.
      */
     private function seedArticle(array $entry): void
     {
@@ -56,6 +57,13 @@ class ManualArticlesSeeder extends Seeder
                 'order' => $entry['order'] ?? 0,
             ]
         );
+
+        // LF-100437: corre em CADA arranque (docker/entrypoint.sh). Os papéis
+        // de um artigo editado em /admin/manual (admin_edited_at, que só o
+        // controlador grava) são os que a L&F escolheu — não se reescrevem.
+        if ($article->admin_edited_at !== null) {
+            return;
+        }
 
         // Resolve role names to ids; skip any that do not exist.
         $roleIds = [];

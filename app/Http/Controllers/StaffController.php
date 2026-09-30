@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\CommissionSetting;
 use App\Models\CommissionType;
+use App\Models\Policy;
 use App\Models\Supervision;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -16,6 +17,8 @@ use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use App\Models\AcademyTrainee;
 use App\Services\ProcessAssignmentService;
 use App\Services\UserPasswordService;
@@ -75,6 +78,27 @@ class StaffController extends Controller
         'CreditTeamManager',
         'JuniorDistrictDirector',
         'TeamDirector',
+    ];
+
+    /**
+     * LF-100429 — RGPD (minimização): a Designer 3D é externa e não é paga pela
+     * plataforma, por isso o Registo interno não lhe exige os dados pessoais de
+     * pagamento (data de nascimento, IBAN, NIF) nem o telefone. No registo nem
+     * os grava, nem os da estrutura comercial e das comissões (código de
+     * agente, interno, superior, Gestor(a) de Crédito predefinida): o
+     * formulário esconde-os e um pedido feito à mão não os mete na ficha.
+     * Os outros papéis mantêm as regras de sempre.
+     */
+    private const DESIGNER_OPTIONAL_FIELDS = ['birth_date', 'iban', 'taxpayer_number', 'phone_number'];
+
+    private const DESIGNER_DISCARDED_ON_REGISTER = [
+        'birth_date' => null,
+        'iban' => null,
+        'taxpayer_number' => null,
+        'agent_code' => null,
+        'is_interno' => false,
+        'supervisor_id' => null,
+        'default_credit_manager_id' => null,
     ];
 
     /**
@@ -179,6 +203,8 @@ class StaffController extends Controller
             return;
         }
 
+        $this->assertNoActivePoliciesForDesigner($user, $newRoleName);
+
         $user->syncRoles([$newRoleName]);
 
         // LF-336: a DE/DDJ/Coordenador demoted to a role that cannot hold a team
@@ -237,7 +263,8 @@ class StaffController extends Controller
      *
      * Reached only from applyRoleChange(), i.e. from the paths where someone
      * deliberately changes a role: the staff form (update) and archive(). It is
-     * deliberately NOT wired into syncUserRoleFromHistory() — see the note there.
+     * deliberately NOT wired into syncUserRoleFromHistory() — see the note there
+     * (LF-100429: except a move into 3D Designer, which detaches there too).
      */
     private function detachTeamIfDemoted(User $user, ?string $oldRoleName, string $newRoleName): void
     {
@@ -255,6 +282,67 @@ class StaffController extends Controller
             && !in_array($newRoleName, self::SUPERVISOR_CAPABLE_ROLES, true)) {
             $this->detachAsSupervisor($user);
         }
+    }
+
+    /**
+     * LF-100429 — ninguém passa a 3D Designer com apólices ativas em seu nome.
+     *
+     * A carteira (policies.user_id) é o que decide quem recebe os emails de
+     * aniversários dos clientes e das apólices em risco, e a Designer 3D não
+     * pode abrir nada disso na plataforma: ficaria com dados de clientes por
+     * email e com uma carteira que ninguém trabalha. Não há reatribuição de
+     * carteira automática na mudança de papel (nenhuma outra mudança de papel
+     * mexe na carteira, nem o arquivo), por isso a mudança é recusada até as
+     * apólices estarem noutro nome. Os emails também excluem este papel
+     * (SendBirthdayReminders, AtRiskAlertService), para o caso de uma apólice
+     * lhe chegar por outro caminho.
+     *
+     * Só pesa numa MUDANÇA para o papel: quem já é Designer 3D grava a ficha
+     * sem esta verificação.
+     */
+    private function assertNoActivePoliciesForDesigner(User $user, ?string $newRoleName, string $field = 'role_change'): void
+    {
+        if ($newRoleName !== VisualDesignerAccess::ROLE || $user->getRoleNames()->first() === VisualDesignerAccess::ROLE) {
+            return;
+        }
+
+        $active = Policy::where('user_id', $user->id)->whereNull('cancel_date')->count();
+
+        if ($active > 0) {
+            throw ValidationException::withMessages([
+                $field => sprintf(
+                    'Não é possível passar a Designer 3D: tem %d %s em seu nome. Reatribua a carteira a outro consultor primeiro.',
+                    $active,
+                    $active === 1 ? 'apólice ativa' : 'apólices ativas',
+                ),
+            ]);
+        }
+    }
+
+    /** O cargo escolhido no formulário é o 3D Designer (antes da validação: pode ser um id inválido). */
+    private function requestedRoleIsDesigner(Request $request): bool
+    {
+        return $request->filled('role')
+            && Role::where('id', $request->role)->value('name') === VisualDesignerAccess::ROLE;
+    }
+
+    /** LF-100429 — as regras dos dados pessoais da ficha; opcionais só para a Designer 3D. */
+    private function profileFieldRules(bool $isDesigner): array
+    {
+        $rules = [
+            'birth_date' => 'required|date',
+            'iban' => 'required|string',
+            'taxpayer_number' => 'required|string',
+            'phone_number' => 'required|string',
+        ];
+
+        if ($isDesigner) {
+            foreach (self::DESIGNER_OPTIONAL_FIELDS as $field) {
+                $rules[$field] = str_replace('required|', 'nullable|', $rules[$field]);
+            }
+        }
+
+        return $rules;
     }
 
     /**
@@ -721,14 +809,27 @@ class StaffController extends Controller
             'email' => $request->email ? Str::lower($request->email) : '',
         ]);
 
+        $isDesigner = $this->requestedRoleIsDesigner($request);
+
+        // LF-100429: para a Designer 3D chegam o nome e o email; sem data de
+        // entrada, conta a de hoje (o histórico de cargos precisa de uma). Os
+        // campos que não se gravam também não se validam: um código de agente
+        // repetido, escrito antes de mudar o cargo e agora escondido, não pode
+        // travar o registo.
+        if ($isDesigner) {
+            $request->merge([
+                'register_date' => $request->filled('register_date') ? $request->register_date : Carbon::now()->format('Y-m-d'),
+                'agent_code' => null,
+                'supervisor' => null,
+                'default_credit_manager' => null,
+            ]);
+        }
+
         $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255|unique:' . User::class,
             'role' => ['required', Rule::in($allowed_roles_names->pluck('id')->map(fn($id) => (string)$id)->toArray())],
-            'birth_date' => 'required|date',
-            'iban' => 'required|string',
-            'taxpayer_number' => 'required|string',
-            'phone_number' => 'required|string',
+            ...$this->profileFieldRules($isDesigner),
             'register_date' => 'required|date',
             'agent_code' => 'nullable|string|max:50|unique:users,agent_code',
             'supervisor' => 'nullable|string|exists:users,id',
@@ -769,6 +870,10 @@ class StaffController extends Controller
             'photo' => $photoPath,
         ];
 
+        if ($isDesigner) {
+            $data = array_merge($data, self::DESIGNER_DISCARDED_ON_REGISTER);
+        }
+
         $role_name = Role::where('id', $request->role)->first()->name;
         if ($role_name == 'Consultant') {
             $data['unlock_start_date'] = $request->register_date;
@@ -780,7 +885,7 @@ class StaffController extends Controller
 
         $user = User::create($data);
 
-        if ($request->supervisor) {
+        if ($data['supervisor_id']) {
             Supervision::create([
                 'user_id' => $user->id,
                 'supervisor_id' => $request->supervisor,
@@ -1207,10 +1312,7 @@ class StaffController extends Controller
             // caminho completo) mantém o email; o formulário manda-o sempre.
             'email' => ['sometimes', 'required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
             'role' => ['required', Rule::in($allowed_roles_names->pluck('id')->map(fn($id) => (string)$id)->toArray())],
-            'birth_date' => 'required|date',
-            'iban' => 'required|string',
-            'taxpayer_number' => 'required|string',
-            'phone_number' => 'required|string',
+            ...$this->profileFieldRules($this->requestedRoleIsDesigner($request)),
             'register_date' => 'required|date',
             'supervisor' => 'nullable|string|exists:users,id',
             'responsible_person' => 'nullable|string|exists:users,id',
@@ -1224,6 +1326,9 @@ class StaffController extends Controller
             $validationRules['agent_code'] = ['nullable', 'string', 'max:50', Rule::unique('users', 'agent_code')->ignore($user->id)];
         }
         $request->validate($validationRules);
+
+        // Antes de gravar a ficha: uma recusa aqui não pode deixar metade feita.
+        $this->assertNoActivePoliciesForDesigner($user, Role::where('id', $request->role)->value('name'));
 
         Log::info('Validation passed successfully!');
 
@@ -1384,24 +1489,33 @@ class StaffController extends Controller
             'notes' => 'nullable|string|max:1000',
         ]);
 
-        // If new entry has no end_date, close the current open entry
+        // LF-100429: uma linha aberta passa a ser o cargo atual. Recusa ANTES de
+        // escrever: role_history é MyISAM em dev/prod (dump de prod) e ignora o
+        // ROLLBACK, por isso a transação abaixo é só uma segunda rede (InnoDB).
         if (!$request->end_date) {
-            RoleHistory::where('user_id', $user->id)
-                ->whereNull('end_date')
-                ->update(['end_date' => $request->start_date]);
+            $this->assertNoActivePoliciesForDesigner($user, $request->role_name);
         }
 
-        RoleHistory::create([
-            'user_id' => $user->id,
-            'role_name' => $request->role_name,
-            'start_date' => $request->start_date,
-            'end_date' => $request->end_date,
-            'changed_by_user_id' => Auth::id(),
-            'notes' => $request->notes,
-        ]);
+        DB::transaction(function () use ($request, $user) {
+            // If new entry has no end_date, close the current open entry
+            if (!$request->end_date) {
+                RoleHistory::where('user_id', $user->id)
+                    ->whereNull('end_date')
+                    ->update(['end_date' => $request->start_date]);
+            }
 
-        // Sync user's actual role to the current active role history entry
-        $this->syncUserRoleFromHistory($user);
+            RoleHistory::create([
+                'user_id' => $user->id,
+                'role_name' => $request->role_name,
+                'start_date' => $request->start_date,
+                'end_date' => $request->end_date,
+                'changed_by_user_id' => Auth::id(),
+                'notes' => $request->notes,
+            ]);
+
+            // Sync user's actual role to the current active role history entry
+            $this->syncUserRoleFromHistory($user);
+        });
 
         return redirect()->back()->with('success', 'Histórico de cargo adicionado com sucesso!');
     }
@@ -1422,16 +1536,26 @@ class StaffController extends Controller
             'notes' => 'nullable|string|max:1000',
         ]);
 
-        $roleHistory->update([
-            'role_name' => $request->role_name,
-            'start_date' => $request->start_date,
-            'end_date' => $request->end_date,
-            'changed_by_user_id' => Auth::id(),
-            'notes' => $request->notes,
-        ]);
+        // LF-100429: recusa antes de escrever, como no storeRoleHistory (MyISAM).
+        // Uma linha que fica aberta pode passar a ser o cargo atual; se houver
+        // outra aberta mais recente a verificação é mais estrita do que o
+        // necessário, o que é o lado seguro.
+        if (!$request->end_date) {
+            $this->assertNoActivePoliciesForDesigner($user, $request->role_name);
+        }
 
-        // Sync user's actual role to the current active role history entry
-        $this->syncUserRoleFromHistory($user);
+        DB::transaction(function () use ($request, $user, $roleHistory) {
+            $roleHistory->update([
+                'role_name' => $request->role_name,
+                'start_date' => $request->start_date,
+                'end_date' => $request->end_date,
+                'changed_by_user_id' => Auth::id(),
+                'notes' => $request->notes,
+            ]);
+
+            // Sync user's actual role to the current active role history entry
+            $this->syncUserRoleFromHistory($user);
+        });
 
         return redirect()->back()->with('success', 'Histórico de cargo atualizado com sucesso!');
     }
@@ -1449,10 +1573,13 @@ class StaffController extends Controller
             return redirect()->back()->withErrors(['error' => 'Não é possível remover o cargo atual do utilizador.']);
         }
 
-        $roleHistory->delete();
+        // LF-100429: numa transação, como no storeRoleHistory.
+        DB::transaction(function () use ($user, $roleHistory) {
+            $roleHistory->delete();
 
-        // Sync user's actual role to the current active role history entry
-        $this->syncUserRoleFromHistory($user);
+            // Sync user's actual role to the current active role history entry
+            $this->syncUserRoleFromHistory($user);
+        });
 
         return redirect()->back()->with('success', 'Histórico de cargo removido com sucesso!');
     }
@@ -1522,7 +1649,23 @@ class StaffController extends Controller
                 // because moving back up ranks as a promotion and re-links nobody.
                 // The detach belongs to the paths that declare the intent: update() and
                 // archive().
+                //
+                // LF-100429 — exceção: passar a 3D Designer. Aí não é uma correção de
+                // arquivo: a pessoa fica recusada em quase toda a plataforma, e como
+                // superior de uma equipa continuaria a receber os emails «superior»
+                // com os dados dos clientes da equipa. Este caminho faz o mesmo que o
+                // Registo interno (applyRoleChange): recusa com apólices ativas e
+                // desfaz a equipa.
+                $toDesigner = $currentRoleHistory->role_name === VisualDesignerAccess::ROLE;
+                if ($toDesigner) {
+                    $this->assertNoActivePoliciesForDesigner($user, $currentRoleHistory->role_name);
+                }
+
                 $user->syncRoles([$currentRoleHistory->role_name]);
+
+                if ($toDesigner) {
+                    $this->detachAsSupervisor($user);
+                }
             }
         }
     }
