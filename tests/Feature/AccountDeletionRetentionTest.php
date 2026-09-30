@@ -65,15 +65,19 @@ class AccountDeletionRetentionTest extends TestCase
 
     public function test_a_paid_commission_and_its_receipt_block_self_delete_and_survive(): void
     {
-        // Âncora: a mesma rota apaga uma conta sem registos.
-        $clean = User::factory()->create();
-        $this->deleteOwnAccount($clean)->assertSessionHasNoErrors()->assertRedirect('/');
-        $this->assertNull($clean->fresh());
-        $this->assertGuest();
-
         $agent = User::factory()->create();
         $paid = $this->commission($agent, 'paid');
         $receipt = $this->receipt($paid);
+
+        // Âncora, com as tabelas JÁ preenchidas por outra pessoa (uma guarda
+        // que ignorasse o dono bloqueava toda a gente): quem só marcou o
+        // recibo como pago (`paid_by`, SET NULL) apaga-se pela mesma rota.
+        $clean = User::factory()->create();
+        $receipt->forceFill(['paid_by' => $clean->id])->save();
+        $this->deleteOwnAccount($clean)->assertSessionHasNoErrors()->assertRedirect('/');
+        $this->assertNull($clean->fresh());
+        $this->assertGuest();
+        $this->assertNull($receipt->fresh()->paid_by);
 
         $this->deleteOwnAccount($agent)
             ->assertRedirect('/perfil')
@@ -135,11 +139,12 @@ class AccountDeletionRetentionTest extends TestCase
     /** Nenhum caminho futuro (admin, comando) apaga a conta pelo modelo. */
     public function test_deleting_the_model_directly_is_refused_too(): void
     {
-        $clean = User::factory()->create();
-        $this->assertTrue($clean->delete());
-
         $agent = User::factory()->create();
         $paid = $this->commission($agent, 'paid');
+
+        // Âncora com a tabela já preenchida por outra pessoa.
+        $clean = User::factory()->create();
+        $this->assertTrue($clean->delete());
 
         try {
             $agent->delete();
@@ -203,15 +208,49 @@ class AccountDeletionRetentionTest extends TestCase
 
     public function test_the_profile_page_shows_the_reason_instead_of_the_button(): void
     {
+        $agent = User::factory()->create();
+        $this->commission($agent, 'pending-receipt');
+
+        // Âncora com a tabela já preenchida por outra pessoa.
         $clean = User::factory()->create();
         $props = $this->actingAs($clean)->get('/perfil')->assertOk()->viewData('page')['props'];
         $this->assertArrayHasKey('accountDeletionBlocked', $props);
         $this->assertNull($props['accountDeletionBlocked']);
 
-        $agent = User::factory()->create();
-        $this->commission($agent, 'pending-receipt');
         $props = $this->actingAs($agent)->get('/perfil')->assertOk()->viewData('page')['props'];
         $this->assertSame(AccountHasRetainedRecordsException::MESSAGE, $props['accountDeletionBlocked']);
+    }
+
+    /**
+     * Filhos em cascata (a qualquer profundidade) das tabelas em NOT_RETAINED
+     * que podem ir com a conta, com a razão. Revisão C: `academy_trainers`
+     * parecia «a ficha da própria pessoa» e levava as tentativas e presenças
+     * dos formandos por quizzes/horários; a primeira rede só olhava um nível.
+     */
+    private const NOT_RETAINED_CASCADE_CHILDREN = [
+        'mida_messages' => 'mensagens das conversas da própria pessoa com a Mida',
+        'academy_video_questions' => 'respostas às perguntas da própria pessoa num vídeo (auto-referência)',
+        'post_training_form_answers' => 'respostas da própria pessoa ao pós-formação',
+        'post_training_notes' => 'notas sobre as respostas da própria pessoa',
+    ];
+
+    /** @return \Illuminate\Support\Collection<int, object{t: string, c: string, p: string, rule: string}> */
+    private function foreignKeys()
+    {
+        // Filtrar pelas três colunas de schema: sem isso o information_schema
+        // materializa as ~100 BDs do servidor de testes (51 s contra 0,07 s).
+        return collect(DB::select(
+            "SELECT k.TABLE_NAME AS t, k.COLUMN_NAME AS c, k.REFERENCED_TABLE_NAME AS p, r.DELETE_RULE AS rule
+               FROM information_schema.KEY_COLUMN_USAGE k
+               JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+                 ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA
+                AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
+                AND r.TABLE_NAME = k.TABLE_NAME
+              WHERE k.CONSTRAINT_SCHEMA = DATABASE()
+                AND k.TABLE_SCHEMA = DATABASE()
+                AND r.CONSTRAINT_SCHEMA = DATABASE()
+                AND k.REFERENCED_TABLE_NAME IS NOT NULL"
+        ));
     }
 
     /**
@@ -224,17 +263,9 @@ class AccountDeletionRetentionTest extends TestCase
      */
     public function test_every_foreign_key_to_users_is_classified(): void
     {
-        $fks = collect(DB::select(
-            "SELECT k.TABLE_NAME AS t, k.COLUMN_NAME AS c
-               FROM information_schema.KEY_COLUMN_USAGE k
-               JOIN information_schema.REFERENTIAL_CONSTRAINTS r
-                 ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA
-                AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
-                AND r.TABLE_NAME = k.TABLE_NAME
-              WHERE k.CONSTRAINT_SCHEMA = DATABASE()
-                AND k.REFERENCED_TABLE_NAME = 'users'
-                AND r.DELETE_RULE <> 'SET NULL'"
-        ))->map(fn ($row) => "{$row->t}.{$row->c}")->unique()->values();
+        $fks = $this->foreignKeys()
+            ->filter(fn ($fk) => $fk->p === 'users' && $fk->rule !== 'SET NULL')
+            ->map(fn ($fk) => "{$fk->t}.{$fk->c}")->unique()->values();
 
         // Âncoras: a cascata que deu origem ao cartão e a RESTRICT da revisão.
         $this->assertContains('commissions.user_id', $fks->all());
@@ -246,5 +277,43 @@ class AccountDeletionRetentionTest extends TestCase
         $this->assertSame([], $retained->intersect($notRetained)->values()->all(), 'FK nas duas listas.');
         $this->assertSame([], $retained->merge($notRetained)->diff($fks)->values()->all(), 'Entrada que não é uma FK (não SET NULL) para users.');
         $this->assertSame([], $fks->diff($retained)->diff($notRetained)->values()->all(), 'FK para users sem decisão na guarda.');
+    }
+
+    /**
+     * Uma tabela em NOT_RETAINED vai com a conta — e com ela, em cascata, os
+     * seus filhos. Nenhum desses filhos pode ser registo de outra pessoa.
+     */
+    public function test_nothing_outside_the_allow_list_cascades_from_a_not_retained_table(): void
+    {
+        $cascadeChildren = $this->foreignKeys()
+            ->filter(fn ($fk) => $fk->rule === 'CASCADE')
+            ->groupBy('p')
+            ->map(fn ($rows) => $rows->pluck('t')->unique()->values());
+
+        // Âncora: a cascata conhecida está lá (Mida → mensagens).
+        $this->assertContains('mida_messages', $cascadeChildren->get('mida_conversations', collect())->all());
+
+        $reached = [];
+        foreach (array_keys(AccountDeletionGuard::NOT_RETAINED) as $entry) {
+            $root = explode('.', $entry)[0];
+            $queue = [$root];
+            $seen = [$root => true];
+            while ($queue !== []) {
+                $table = array_shift($queue);
+                foreach ($cascadeChildren->get($table, collect()) as $child) {
+                    if ($child === $root) {
+                        $reached[$child] = $root; // auto-referência (respostas a perguntas)
+                    }
+                    if (! isset($seen[$child])) {
+                        $seen[$child] = true;
+                        $reached[$child] = $root;
+                        $queue[] = $child;
+                    }
+                }
+            }
+        }
+
+        $unexpected = array_diff_key($reached, self::NOT_RETAINED_CASCADE_CHILDREN);
+        $this->assertSame([], $unexpected, 'Filho em cascata de uma tabela NOT_RETAINED sem decisão (tabela => raiz).');
     }
 }

@@ -56,10 +56,16 @@ final class AccountDeletionGuard
         ['salary_payments', 'user_id', 'pagamentos'],
         ['salary_payments', 'created_by', 'pagamentos'],
         ['commission_setting_audits', 'changed_by', 'histórico de definições de comissões'],
+        // commission_settings leva em cascata a auditoria das alterações às
+        // regras da pessoa (escrita pela administração).
+        ['commission_settings', 'user_id', 'regras de comissão'],
         ['consultant_contracts', 'user_id', 'contrato'],
         ['proposals', 'creator_id', 'processos de clientes'],
         ['process_notes', 'user_id', 'notas em processos de clientes'],
         ['supervisions', 'supervisor_id', 'estrutura de equipa'],
+        // academy_trainers leva em cascata os quizzes e os horários do
+        // formador, e com eles as tentativas e as presenças dos formandos.
+        ['academy_trainers', 'user_id', 'registos de formação de outras pessoas'],
         ['academy_module_evaluations', 'evaluated_by', 'registos de formação de outras pessoas'],
         ['candidate_notes', 'user_id', 'registos de formação de outras pessoas'],
         ['post_training_form_submissions', 'sent_by', 'registos de formação de outras pessoas'],
@@ -72,15 +78,14 @@ final class AccountDeletionGuard
      * As outras FKs para `users` que não são SET NULL: dados da própria
      * pessoa, sem obrigação de conservação, que podem ir com a conta. A
      * decisão fica escrita; AccountDeletionRetentionTest falha quando aparece
-     * uma FK nova que não esteja numa das duas listas.
+     * uma FK nova que não esteja numa das duas listas, ou quando uma destas
+     * tabelas passa a levar em cascata uma tabela que não está autorizada.
      */
     public const NOT_RETAINED = [
-        'academy_trainers.user_id' => 'a ficha de formador da própria pessoa',
-        'academy_video_feedback.user_id' => 'reacções da própria pessoa aos vídeos',
+        'academy_video_feedback.user_id' => 'reações da própria pessoa aos vídeos',
         'academy_video_notes.user_id' => 'notas pessoais nos vídeos',
         'academy_video_progress.user_id' => 'progresso pessoal nos vídeos',
-        'academy_video_questions.user_id' => 'perguntas da própria pessoa nos vídeos',
-        'commission_settings.user_id' => 'regras de comissão próprias: configuração, não registo de pagamento',
+        'academy_video_questions.user_id' => 'perguntas da própria pessoa nos vídeos (e as respostas a elas)',
         'document_user.user_id' => 'partilha de documentos com a pessoa (o documento fica)',
         'feature_visits.user_id' => 'telemetria de uso',
         'mida_conversations.user_id' => 'conversas da própria pessoa com a Mida',
@@ -88,7 +93,7 @@ final class AccountDeletionGuard
         'notification_preferences.user_id' => 'preferências da própria pessoa',
         'performance_analyses.user_id' => 'auto-avaliação mensal da própria pessoa',
         'policy_risk_alerts.user_id' => 'avisos de risco mostrados à pessoa (pop-up)',
-        'post_training_form_submissions.user_id' => 'respostas da própria pessoa ao pós-formação',
+        'post_training_form_submissions.user_id' => 'respostas da própria pessoa ao pós-formação (e as notas sobre elas)',
         'role_history.user_id' => 'histórico de cargos da própria pessoa (sem comissões, não é usado)',
         'supervisions.user_id' => 'quem supervisionava a própria pessoa (sem comissões, não é usado)',
         'vouchers.user_id' => 'vales entregues à própria pessoa',
