@@ -57,6 +57,22 @@ Schedule::command('reminders:send-birthdays')
     ->onOneServer()
     ->withoutOverlapping();
 
+// Email dos processos (LF-100372): lê as caixas ligadas pelas gestoras. Cada
+// caixa tem a sua vez (next_poll_at, PROCESS_EMAIL_POLL_MINUTES) e a sua espera
+// depois de uma falha; o comando a cada minuto só apanha as que chegaram à vez.
+// withoutOverlapping: uma leitura lenta (primeira sincronização) não se
+// sobrepõe à seguinte — e a reserva por caixa (next_poll_at) protege também
+// contra o «Sincronizar agora» da página.
+Schedule::command('process-email:poll')
+    ->everyMinute()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(15)
+    // In the background: a slow read (several mailboxes, a first sync, a
+    // server timing out) must not delay banks:send-scheduled and the daily
+    // reminders that share this schedule:run (as whatsapp:retry-media).
+    ->runInBackground();
+
 // Envios agendados de documentos aos bancos. Corre a cada minuto para respeitar
 // a hora escolhida pela GC; só processa agendamentos "pending" já vencidos.
 Schedule::command('banks:send-scheduled')

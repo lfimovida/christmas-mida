@@ -298,6 +298,19 @@ html.lf-cookie-notice-open .min-h-screen {
     min-height: calc(100vh - var(--lf-cookie-notice-height, 0px));
 }
 
+/* LF-100418 (resto da LF-100327) — no telemóvel o aviso mede ~377 px (a
+   390×844) e, debaixo dos 300 px do herói do AuthenticatedLayout, a 1.ª
+   notificação de /notificacoes (456–616 px) nascia por baixo dele. Enquanto o
+   aviso está aberto, e só abaixo de 640 px, o herói fica com o mínimo de 180
+   px: é fundo decorativo, e o logótipo, os ícones e a saudação cabem. Com a
+   escolha feita a marca sai e o herói volta aos 300 px. A outra metade está
+   no CookieConsentBanner (os dois botões de decisão numa linha). */
+@media (max-width: 639px) {
+    html.lf-cookie-notice-open .lf-hero-above-cookies {
+        min-height: 180px;
+    }
+}
+
 /* LF-100298 — o que a reserva de cima NÃO alcança: elementos `position: fixed`
    ancorados ao fundo (o botão da Mida, os toasts, a barra «Guardar» das
    definições, o botão do WhatsApp). São posicionados contra a JANELA, não

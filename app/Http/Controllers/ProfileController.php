@@ -6,7 +6,6 @@ use App\Http\Requests\ProfileUpdateRequest;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redirect;
 use Inertia\Inertia;
@@ -57,24 +56,18 @@ class ProfileController extends Controller
         return Redirect::route('profile.edit');
     }
 
+    /** LF-100432 — o texto que quem tenta apagar a própria conta lê. */
+    public const SELF_DELETE_DISABLED_MESSAGE = 'Para apagar a conta, contacte a administração.';
+
     /**
-     * Delete the user's account.
+     * LF-100432 — decisão do André (30/09): não há apagamento de conta em
+     * self-service. Contas apagam-se pela equipa de desenvolvimento, a pedido
+     * (o `User::deleting` continua a recusar contas com registos a conservar,
+     * ver AccountDeletionGuard). A rota fica para dar esta resposta a quem a
+     * chame directamente.
      */
     public function destroy(Request $request): RedirectResponse
     {
-        $request->validate([
-            'password' => ['required', 'current_password'],
-        ]);
-
-        $user = $request->user();
-
-        Auth::logout();
-
-        $user->delete();
-
-        $request->session()->invalidate();
-        $request->session()->regenerateToken();
-
-        return Redirect::to('/');
+        return Redirect::route('profile.edit')->withErrors(['account' => self::SELF_DELETE_DISABLED_MESSAGE]);
     }
 }
