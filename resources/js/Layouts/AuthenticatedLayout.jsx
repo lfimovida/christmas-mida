@@ -3,7 +3,7 @@ import Dropdown from "@/Components/Dropdown";
 import { Link, usePage } from "@inertiajs/react";
 import { AiOutlineMenu } from "react-icons/ai";
 import { BellIcon } from "@/Components/Icons";
-import { BookOpen } from "lucide-react";
+import { BookOpen, Mail } from "lucide-react";
 import NewsContainer from "@/Components/NewsContainer";
 import SeoHead from "@/Components/SeoHead";
 import { useEffect, useState } from "react";
@@ -11,7 +11,9 @@ import { useEffect, useState } from "react";
 export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-secondary" }) {
     // LF-1437 — o 3D Designer é recusado nas notícias e nas notificações
     // (VisualDesignerAccess): o cabeçalho não lhe oferece essas entradas.
-    const { unreadNotificationsCount = 0, restrictedToVisualAssets = false } = usePage().props;
+    const { unreadNotificationsCount = 0, restrictedToVisualAssets = false, routeAccess = {}, processEmailUnread = 0 } = usePage().props;
+    // LF-100372 — o envelope só aparece a quem a rota da caixa deixa entrar.
+    const showProcessEmail = !!routeAccess?.processEmail;
     const [unreadCount, setUnreadCount] = useState(unreadNotificationsCount || 0);
 
     const isTrainee = user?.roles?.some((r) => (typeof r === 'string' ? r : r?.name) === 'Trainee');
@@ -20,6 +22,18 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
     useEffect(() => {
         setUnreadCount(unreadNotificationsCount || 0);
     }, [unreadNotificationsCount]);
+
+    // LF-100372 — opening a process thread marks its emails as read; the card
+    // announces the new count so the envelope does not wait for the next page.
+    const [emailUnread, setEmailUnread] = useState(processEmailUnread || 0);
+    useEffect(() => {
+        setEmailUnread(processEmailUnread || 0);
+    }, [processEmailUnread]);
+    useEffect(() => {
+        const onUnread = (e) => setEmailUnread(Number(e.detail) || 0);
+        window.addEventListener("process-email:unread", onUnread);
+        return () => window.removeEventListener("process-email:unread", onUnread);
+    }, []);
 
     const formatUserName = (fullName) => {
         if (!fullName) return ""; // Handle empty cases
@@ -74,6 +88,21 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                             >
                                 <BookOpen className="w-6 h-6" />
                             </Link>
+                            {showProcessEmail && (
+                                <Link
+                                    href={route("process-email.inbox")}
+                                    className="relative text-white"
+                                    title="Email dos processos"
+                                    aria-label="Email dos processos"
+                                >
+                                    <Mail className="w-6 h-6" />
+                                    {emailUnread > 0 && (
+                                        <span className="absolute -top-1 -right-1 bg-accent text-white text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
+                                            {emailUnread}
+                                        </span>
+                                    )}
+                                </Link>
+                            )}
                             {!restrictedToVisualAssets && (
                             <Link
                                 href={route("notifications.index")}
@@ -134,6 +163,21 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                         >
                             <BookOpen className="w-6 h-6 sm:w-[30px] sm:h-[30px]" />
                         </Link>
+                        {showProcessEmail && (
+                            <Link
+                                href={route("process-email.inbox")}
+                                className="relative text-white hover:text-primary transition-colors"
+                                title="Email dos processos"
+                                aria-label="Email dos processos"
+                            >
+                                <Mail className="w-6 h-6 sm:w-[30px] sm:h-[30px]" />
+                                {emailUnread > 0 && (
+                                    <span className="absolute -top-1 -right-1 bg-accent text-white text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
+                                        {emailUnread}
+                                    </span>
+                                )}
+                            </Link>
+                        )}
                         {!restrictedToVisualAssets && (
                         <Link
                             href={route("notifications.index")}
