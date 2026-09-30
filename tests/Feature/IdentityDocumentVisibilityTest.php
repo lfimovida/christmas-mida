@@ -273,4 +273,32 @@ class IdentityDocumentVisibilityTest extends TestCase
         $this->assertTrue($required->firstWhere('id', $slot->id)['is_cc']);
         $this->assertSame(1, $required->where('is_cc', true)->count());
     }
+    /**
+     * Revisão H: quem só pode submeter (o Consultor, LF-253) recebe linhas-
+     * andaime, e o Detail.jsx tira-lhes o CC por is_cc_slot. Sem a marca nessas
+     * linhas o Consultor via o CC em «Outros Documentos» e carregava-o sem lado.
+     */
+    public function test_submit_only_scaffold_rows_carry_the_cc_flag(): void
+    {
+        $consultant = User::factory()->create();
+        $consultant->assignRole('Consultant');
+        $proposal = $this->makeProcess();
+        $proposal->forceFill(['creator_id' => $consultant->id])->save();
+        $holder = $this->makeHolder($proposal, 'João Silva', 'cc');
+
+        $response = $this->actingAs($consultant)->get("/processos/detalhe/{$proposal->id}");
+        $response->assertOk();
+        $rows = [];
+        foreach ($response->viewData('page')['props']['proposal']['fundingProposal']['accountHolders'] ?? [] as $h) {
+            if (($h['id'] ?? null) === $holder->id) {
+                $rows = $h['required_documents'] ?? [];
+            }
+        }
+
+        // Âncora: o Consultor recebe as linhas (andaime) do seu processo.
+        $this->assertGreaterThan(1, count($rows));
+        $flags = array_column($rows, 'is_cc_slot', 'title');
+        $this->assertCount(count($rows), $flags, 'todas as linhas trazem a marca');
+        $this->assertSame([\App\Models\FundingRequiredDocument::CC_TITLE], array_keys(array_filter($flags)));
+    }
 }

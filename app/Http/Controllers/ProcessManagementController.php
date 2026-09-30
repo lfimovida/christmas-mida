@@ -3598,6 +3598,9 @@ class ProcessManagementController extends Controller
             $scaffoldRow = fn ($req) => [
                 'required_document_id' => $req->id,
                 'title'         => $req->title,
+                // Detail.jsx tira o CC das categorias de quem só submete (LF-253)
+                // por esta marca — tem de vir também nas linhas-andaime.
+                'is_cc_slot'    => $req->isCcSlot(),
                 'subtitle'      => $req->subtitle,
                 'order'         => $req->order,
                 'is_per_holder' => (bool) $req->is_per_holder,

@@ -47,10 +47,10 @@ class CcSlotKindTest extends TestCase
         return $user;
     }
 
-    private function ccSlot(): FundingRequiredDocument
+    private function ccSlot(string $type = 'Crédito Pessoal'): FundingRequiredDocument
     {
         return FundingRequiredDocument::firstOrCreate(
-            ['financing_type' => 'Crédito Pessoal', 'title' => FundingRequiredDocument::CC_TITLE],
+            ['financing_type' => $type, 'title' => FundingRequiredDocument::CC_TITLE],
             ['order' => 1, 'is_required' => true, 'is_per_holder' => true],
         );
     }
@@ -76,7 +76,7 @@ class CcSlotKindTest extends TestCase
 
         $details = FundingProposal::create([
             'proposal_id'       => $proposal->id,
-            'financing_type'    => 'Crédito Pessoal',
+            'financing_type'    => $slot->financing_type,
             'requested_capital' => 100000,
         ]);
         $holder = new AccountHolder();
@@ -205,7 +205,10 @@ class CcSlotKindTest extends TestCase
     /** A regra do processo (CC com frente e verso) também segue a chave. */
     public function test_cc_requirement_follows_the_key_after_a_rename(): void
     {
-        $slot = $this->ccSlot();
+        // Um tipo que não é o de recurso (Crédito Pessoal): prova a primeira
+        // leitura do ccRequirementMet, não o fallback.
+        $this->ccSlot();
+        $slot = $this->ccSlot('Nova Aquisição');
         [$proposal] = $this->processWithSlotUpload($slot);
         $proposal->loadProposalDetails();
 
@@ -241,6 +244,8 @@ class CcSlotKindTest extends TestCase
         $this->assertNotNull($slot->fresh(), 'o pedido do CC renomeado não é apagado');
         $this->assertSame($slot->id, $cc->fresh()->funding_required_document_id);
         $this->assertSame(1, FundingRequiredDocument::forType('Crédito Pessoal')->ccSlot()->count(), 'nem ganha um gémeo');
+        $this->assertSame(0, FundingRequiredDocument::forType('Crédito Pessoal')->where('title', FundingRequiredDocument::CC_TITLE)->count(),
+            'nem um pedido comum com o título antigo ao lado');
         // Âncora: o seeder correu — os outros pedidos do tipo existem.
         $this->assertGreaterThan(1, FundingRequiredDocument::forType('Crédito Pessoal')->count());
     }
