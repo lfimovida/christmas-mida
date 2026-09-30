@@ -311,4 +311,13 @@ class PaymentsController extends Controller
             'resultados' => $resultados
         ]);
     }
+
+    /**
+     * LF-286 — página «Os meus recibos» do utilizador interno. Os dados vêm de
+     * GET /api/my-salaries, que só devolve os pagamentos do próprio.
+     */
+    public function myReceipts()
+    {
+        return Inertia::render('Payments/MyReceipts');
+    }
 }
