@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Support\HomepageNavigationAccess;
 use App\Support\ProcessManagementAccess;
 use App\Support\ReviewProposalsAccess;
+use App\Support\VisualDesignerAccess;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -477,6 +478,12 @@ class MidaNavigation
         }
         if (!Route::has($routeName)) {
             return $this->failure('Esta página não está disponível neste ambiente.');
+        }
+        // LF-1437 — o 3D Designer é recusado fora de VisualDesignerAccess: a
+        // Mida não o manda para uma página que lhe devolve 403.
+        if (VisualDesignerAccess::restricts($user)
+            && !VisualDesignerAccess::allowsRoute(Route::getRoutes()->getByName($routeName), 'GET')) {
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
         // /apolices redirects here without selecting the policies tab.
         $parameters = $destination === 'policies' ? ['view' => 'policies'] : [];
