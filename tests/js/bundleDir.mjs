@@ -20,7 +20,7 @@
 // do node não conseguia resolver o `react` que os testes deixam externo.
 //
 // REGRA: nenhum teste chama `mkdtempSync` nem escreve em `lf-js-tests` por
-// conta própria — o bundleDirInventario.test.mjs falha se alguém o fizer.
+// conta própria — o bundleDirCleanup.test.mjs falha se alguém o fizer.
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,7 +52,10 @@ process.on('exit', () => {
  * @returns {string} o caminho absoluto da pasta criada
  */
 export function bundleDir(prefix) {
-    const base = process.env.LF_JS_TESTS_RUN_DIR || BUNDLE_CACHE;
+    return createIn(process.env.LF_JS_TESTS_RUN_DIR || BUNDLE_CACHE, prefix);
+}
+
+function createIn(base, prefix) {
     mkdirSync(base, { recursive: true });
     const dir = mkdtempSync(join(base, prefix));
     created.push(dir);
@@ -69,5 +72,7 @@ export function bundleDir(prefix) {
  * @returns {string} o caminho absoluto da pasta da corrida
  */
 export function runBundleDir() {
-    return bundleDir('run-');
+    // Sempre na cache, mesmo que este processo tenha herdado uma pasta de
+    // corrida: a de uma corrida não pode viver dentro da de outra.
+    return createIn(BUNDLE_CACHE, 'run-');
 }

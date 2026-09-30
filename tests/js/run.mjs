@@ -124,16 +124,27 @@ const isNodeTestFile = (name) =>
 // bundles da outra a meio.
 // O bundleDir regista a pasta para a apagar no `exit` deste processo.
 const runDir = runBundleDir();
-// Ctrl-C / `timeout`: sem isto o Node sai sem emitir `exit`.
-for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) process.once(signal, () => process.exit(code));
+// Ctrl-C / `timeout`: sem isto o Node sai sem emitir `exit`. O ficheiro que
+// estiver a correr morre primeiro — senão ficava órfão a recriar a pasta da
+// corrida depois de ela ter sido apagada (revisão do #478).
+let running = null;
+for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+    process.once(signal, () => {
+        running?.kill('SIGKILL');
+        process.exit(code);
+    });
+}
 
 const runFile = (name) =>
     new Promise((resolve) => {
         const child = spawn(process.execPath, [join(here, name)], {
             cwd: join(here, '..', '..'),
-            env: { ...process.env, LF_JS_TESTS_RUN_DIR: runDir },
+            // LF_JS_TESTS_RUNNER: o bundleDirCleanup.test.mjs usa-o para saber
+            // que corre dentro do run.mjs e que a pasta da corrida TEM de vir.
+            env: { ...process.env, LF_JS_TESTS_RUN_DIR: runDir, LF_JS_TESTS_RUNNER: '1' },
             stdio: ['ignore', 'pipe', 'pipe'],
         });
+        running = child;
         let out = '';
         const timer = setTimeout(() => {
             out += `\n[run.mjs] TIMEOUT ao fim de ${TIMEOUT_MS / 1000}s — ficheiro morto.\n`;
@@ -145,6 +156,7 @@ const runFile = (name) =>
         child.stdout.on('data', (d) => { out += d; process.stdout.write(d); });
         child.stderr.on('data', (d) => { out += d; process.stderr.write(d); });
         child.on('close', (code) => {
+            running = null;
             clearTimeout(timer);
             resolve({ code: code ?? 1, out });
         });
