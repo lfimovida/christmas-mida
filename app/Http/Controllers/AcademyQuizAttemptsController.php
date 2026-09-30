@@ -233,7 +233,8 @@ class AcademyQuizAttemptsController extends Controller
         if ($isTrainee) {
             return redirect()->route('academy.trainee.quiz-attempts.show', $attempt->id)->with('success', 'Teste de avaliação submetido com sucesso.');
         } else {
-            return redirect()->route('academy.quiz-attempts.show', $attempt->id)->with('success', 'Teste de avaliação submetido com sucesso.');
+            // LF-100435 — academy.quiz-attempts.show não existe (ver routes/academy.php).
+            return redirect()->route('academy.trainer.quiz-attempts.show', $attempt->id)->with('success', 'Teste de avaliação submetido com sucesso.');
         }
     }
 
