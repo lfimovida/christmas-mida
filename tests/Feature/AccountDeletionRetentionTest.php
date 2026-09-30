@@ -19,8 +19,10 @@ use Tests\TestCase;
  * utilizador, e as FKs em cascata a partir de `users` levavam as comissões
  * PAGAS, os recibos, os pagamentos e os processos dos clientes.
  *
- * Cada recusa tem ao lado a âncora positiva: uma conta sem registos continua
- * a apagar-se pela mesma rota (o bloqueio não é «a rota deixou de funcionar»).
+ * Desde 30/09 (decisão do André) não há apagamento em self-service
+ * (ProfileTest); a equipa apaga a pedido, pelo modelo, e o `User::deleting`
+ * recusa contas com registos a conservar. Cada recusa tem ao lado a âncora
+ * positiva: uma conta sem registos continua a apagar-se pelo mesmo caminho.
  */
 class AccountDeletionRetentionTest extends TestCase
 {
@@ -58,12 +60,20 @@ class AccountDeletionRetentionTest extends TestCase
         ]);
     }
 
-    private function deleteOwnAccount(User $user)
+    /**
+     * O caminho que resta (decisão do André, 30/09): a equipa apaga a conta a
+     * pedido, pelo modelo. `false` = a guarda recusou.
+     */
+    private function deleteByModel(User $user): bool
     {
-        return $this->actingAs($user)->from('/perfil')->delete('/perfil', ['password' => 'password']);
+        try {
+            return (bool) $user->delete();
+        } catch (AccountHasRetainedRecordsException) {
+            return false;
+        }
     }
 
-    public function test_a_paid_commission_and_its_receipt_block_self_delete_and_survive(): void
+    public function test_a_paid_commission_and_its_receipt_block_deletion_and_survive(): void
     {
         $agent = User::factory()->create();
         $paid = $this->commission($agent, 'paid');
@@ -71,32 +81,18 @@ class AccountDeletionRetentionTest extends TestCase
 
         // Âncora, com as tabelas JÁ preenchidas por outra pessoa (uma guarda
         // que ignorasse o dono bloqueava toda a gente): quem só marcou o
-        // recibo como pago (`paid_by`, SET NULL) apaga-se pela mesma rota.
+        // recibo como pago (`paid_by`, SET NULL) apaga-se pelo mesmo caminho.
         $clean = User::factory()->create();
         $receipt->forceFill(['paid_by' => $clean->id])->save();
-        $this->deleteOwnAccount($clean)->assertSessionHasNoErrors()->assertRedirect('/');
+        $this->assertTrue($this->deleteByModel($clean));
         $this->assertNull($clean->fresh());
-        $this->assertGuest();
         $this->assertNull($receipt->fresh()->paid_by);
 
-        $this->deleteOwnAccount($agent)
-            ->assertRedirect('/perfil')
-            ->assertSessionHasErrors(['account' => AccountHasRetainedRecordsException::MESSAGE]);
+        $this->assertFalse($this->deleteByModel($agent));
 
         $this->assertNotNull($agent->fresh(), 'A conta foi apagada.');
-        $this->assertAuthenticatedAs($agent);
         $this->assertNotNull(Commission::find($paid->id), 'A comissão paga foi apagada.');
         $this->assertNotNull(CommissionReceipt::find($receipt->id), 'O recibo foi apagado.');
-    }
-
-    public function test_a_wrong_password_still_answers_with_the_password_error_first(): void
-    {
-        $agent = User::factory()->create();
-        $this->commission($agent, 'paid');
-
-        $this->actingAs($agent)->from('/perfil')->delete('/perfil', ['password' => 'errada'])
-            ->assertSessionHasErrors('password')
-            ->assertSessionDoesntHaveErrors('account');
     }
 
     /**
@@ -104,7 +100,7 @@ class AccountDeletionRetentionTest extends TestCase
      * created_by` também é ON DELETE CASCADE — quem registou o salário de
      * outra pessoa apagava-o ao apagar a própria conta.
      */
-    public function test_registering_someone_elses_salary_payment_blocks_self_delete(): void
+    public function test_registering_someone_elses_salary_payment_blocks_deletion(): void
     {
         $admin = User::factory()->create();
         $interno = User::factory()->create();
@@ -120,18 +116,18 @@ class AccountDeletionRetentionTest extends TestCase
 
         $this->assertSame(['pagamentos'], AccountDeletionGuard::retainedRecords($admin));
 
-        $this->deleteOwnAccount($admin)->assertSessionHasErrors('account');
+        $this->assertFalse($this->deleteByModel($admin));
 
         $this->assertNotNull($admin->fresh());
         $this->assertNotNull(SalaryPayment::find($salary->id), 'O salário de outra pessoa foi apagado.');
     }
 
-    public function test_a_created_client_process_blocks_self_delete(): void
+    public function test_a_created_client_process_blocks_deletion(): void
     {
         $consultant = User::factory()->create();
         $proposal = Proposal::factory()->create(['creator_id' => $consultant->id]);
 
-        $this->deleteOwnAccount($consultant)->assertSessionHasErrors('account');
+        $this->assertFalse($this->deleteByModel($consultant));
 
         $this->assertNotNull(Proposal::find($proposal->id), 'O processo do cliente foi apagado.');
     }
@@ -161,7 +157,7 @@ class AccountDeletionRetentionTest extends TestCase
      * Revisão (A/B): uma dívida de estornos importada existe SEM comissão
      * nenhuma — a conta passava a guarda e a dívida ia em cascata.
      */
-    public function test_an_imported_cancellation_debt_alone_blocks_self_delete_and_survives(): void
+    public function test_an_imported_cancellation_debt_alone_blocks_deletion_and_survives(): void
     {
         $agent = User::factory()->create();
         $debtId = DB::table('cancellation_debt_balances')->insertGetId([
@@ -175,7 +171,7 @@ class AccountDeletionRetentionTest extends TestCase
         ]);
 
         $this->assertSame(['dívidas de estornos'], AccountDeletionGuard::retainedRecords($agent));
-        $this->deleteOwnAccount($agent)->assertSessionHasErrors('account');
+        $this->assertFalse($this->deleteByModel($agent));
 
         $this->assertNotNull($agent->fresh());
         $this->assertTrue(DB::table('cancellation_debt_balances')->where('id', $debtId)->exists(), 'A dívida foi apagada.');
@@ -183,9 +179,9 @@ class AccountDeletionRetentionTest extends TestCase
 
     /**
      * `commission_adjustments.created_by` é RESTRICT: sem a guarda, o DELETE
-     * falhava com 500 DEPOIS do logout (conta intacta, pessoa fora da sessão).
+     * falhava com um erro de BD em vez da recusa com a razão.
      */
-    public function test_an_adjustment_author_is_refused_before_logout_not_with_a_500(): void
+    public function test_an_adjustment_author_is_refused_by_the_guard_not_by_the_database(): void
     {
         $director = User::factory()->create();
         $agent = User::factory()->create();
@@ -200,25 +196,10 @@ class AccountDeletionRetentionTest extends TestCase
             'updated_at' => now(),
         ]);
 
-        $this->deleteOwnAccount($director)
-            ->assertRedirect('/perfil')
-            ->assertSessionHasErrors(['account' => AccountHasRetainedRecordsException::MESSAGE]);
-        $this->assertAuthenticatedAs($director);
-    }
-
-    public function test_the_profile_page_shows_the_reason_instead_of_the_button(): void
-    {
-        $agent = User::factory()->create();
-        $this->commission($agent, 'pending-receipt');
-
-        // Âncora com a tabela já preenchida por outra pessoa.
-        $clean = User::factory()->create();
-        $props = $this->actingAs($clean)->get('/perfil')->assertOk()->viewData('page')['props'];
-        $this->assertArrayHasKey('accountDeletionBlocked', $props);
-        $this->assertNull($props['accountDeletionBlocked']);
-
-        $props = $this->actingAs($agent)->get('/perfil')->assertOk()->viewData('page')['props'];
-        $this->assertSame(AccountHasRetainedRecordsException::MESSAGE, $props['accountDeletionBlocked']);
+        // Sem a entrada na guarda, a FK RESTRICT dava QueryException (1451),
+        // que deleteByModel não apanha: o teste fica vermelho.
+        $this->assertFalse($this->deleteByModel($director));
+        $this->assertNotNull($director->fresh());
     }
 
     /**
