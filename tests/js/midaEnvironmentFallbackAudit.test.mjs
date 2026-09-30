@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { mkdirSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import React from 'react';
@@ -10,8 +10,7 @@ import { act, find, render } from './reactHarness.mjs';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 
 async function loadScene() {
-    const dir = join(root, 'node_modules', '.cache', 'lf-js-tests'); mkdirSync(dir, { recursive: true });
-    const outfile = join(dir, `mida-scene-${Date.now()}.mjs`);
+    const outfile = join(bundleDir('mida-scene-'), 'bundle.mjs');
     const stubs = new Map([
         ['@react-three/fiber', `import React from 'react'; const C=React.createContext(null); export const Canvas=({children})=>React.createElement('canvas',null,React.createElement(C.Provider,{value:{gl:{},scene:{},camera:{position:{set(){}},lookAt(){},updateProjectionMatrix(){}},invalidate(){}}},children)); export const useThree=()=>React.useContext(C);`],
         ['@react-three/drei', `import React from 'react'; export const useGLTF={clear(){}}; export const Html=({children})=>React.createElement('html-message',null,children); export const ContactShadows=(p)=>React.createElement('contact-shadows',p);`],

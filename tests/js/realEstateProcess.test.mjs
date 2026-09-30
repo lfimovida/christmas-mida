@@ -87,6 +87,16 @@ test('formatEuros agrupa SEMPRE os milhares, como o servidor (LF-100244)', () =>
     assert.strictEqual(formatEuros(null, null), null);
 });
 
+test('formatEuros arredonda como o number_format do PHP (LF-100430)', () => {
+    const NB = '\u00a0';
+    assert.strictEqual(formatEuros(1.25), `1,25${NB}€`);
+    // toFixed(2) sozinho: 1,00 / 2,67 — o binário exato de 1.005 é 1.00499…
+    assert.strictEqual(formatEuros(1.005), `1,01${NB}€`);
+    assert.strictEqual(formatEuros(2.675), `2,68${NB}€`);
+    assert.strictEqual(formatEuros(-0.004), `0,00${NB}€`);
+    assert.strictEqual(formatEuros(-8000.005), `−8${NB}000,01${NB}€`);
+});
+
 test('formatEuros diz o mesmo que o number_format do servidor', () => {
     // Saídas medidas do PHP `number_format($v, 2, ',', ' ') . ' €'` — a diferença
     // é só o tipo de espaço (o servidor usa o normal), que se vê igual no ecrã.

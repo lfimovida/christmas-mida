@@ -17,7 +17,8 @@ import assert from 'node:assert';
 import { build } from 'esbuild';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
-import { mkdtempSync, mkdirSync, writeFileSync, readdirSync } from 'node:fs';
+import { writeFileSync, readdirSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -46,9 +47,7 @@ const respDir = join(root, 'resources/js/Components/Homepage/Responsibilities');
 const flat = readdirSync(respDir).filter((f) => f.endsWith('Responsibilities.jsx'));
 const topLevel = readdirSync(join(respDir, 'TopLevel')).filter((f) => f.endsWith('.jsx'));
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'simulate-entry-'));
+const dir = bundleDir('simulate-entry-');
 const stub = join(dir, 'inertia-stub.js');
 writeFileSync(stub, INERTIA_STUB);
 const layoutStub = join(dir, 'layout-stub.jsx');

@@ -10,7 +10,8 @@
 //   node --test tests/js/creditTermByAge.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { writeFileSync, readFileSync } from "node:fs";
+import { bundleDir } from "./bundleDir.mjs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
@@ -192,9 +193,7 @@ test("nunca lança com um estado incompleto", () => {
 // ---------------------------------------------------------------------------
 
 async function loadComponent(relPath) {
-    const cache = join(root, "node_modules", ".cache", "lf-js-tests");
-    mkdirSync(cache, { recursive: true });
-    const dir = mkdtempSync(join(cache, "term-"));
+    const dir = bundleDir("term-");
     const stub = join(dir, "inertia-stub.js");
     writeFileSync(
         stub,
@@ -222,9 +221,7 @@ async function loadComponent(relPath) {
 // componente por ser a única forma de a alcançar sem um clique (ver
 // simulatorExpenseRowLabel).
 async function loadModule(relPath) {
-    const cache = join(root, "node_modules", ".cache", "lf-js-tests");
-    mkdirSync(cache, { recursive: true });
-    const dir = mkdtempSync(join(cache, "mod-"));
+    const dir = bundleDir("mod-");
     const stub = join(dir, "inertia-stub.js");
     writeFileSync(
         stub,
