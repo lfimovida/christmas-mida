@@ -9,6 +9,7 @@ import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessMan
 import DropZone from "@/Components/ProcessManagement/DropZone";
 import SortSelect, { sortConsultants } from "@/Components/ProcessManagement/SortSelect";
 import { handleToast } from "@/Components/toast";
+import { flashToastPayload } from "@/lib/flashToast";
 // LF-1374 — a navegação da área de crédito leva consigo o estreitamento do URL atual.
 import { creditRoute } from "@/lib/creditListScope";
 
@@ -523,7 +524,10 @@ export default function Priority({ auth, priority = "alta", proposals = [], stag
         }, {
             preserveScroll: true,
             preserveState: false,
-            onSuccess: () => handleToast({ message: `Processo movido para "${newStage}"`, type: 'success' }),
+            // LF-1133/LF-100416: o servidor avisa no flash 'warning' quando o
+            // email ao cliente não saiu (falhou ou o tipo está desligado) — o
+            // toast verde composto aqui às cegas escondia-o.
+            onSuccess: (page) => handleToast(flashToastPayload(page, `Processo movido para "${newStage}"`)),
             onError: (errors) => handleToast({ message: errors?.cancel_reason || errors?.stage || 'Falha ao mover o processo.', type: 'error' }),
             ...callbacks,
         });
@@ -535,8 +539,8 @@ export default function Priority({ auth, priority = "alta", proposals = [], stag
         // O modal só fecha no sucesso — num erro (permissões, validação) o
         // motivo escrito mantém-se para o utilizador corrigir e reenviar.
         patchStage(cancelModal.consultant, cancelModal.stage, { cancel_reason: cancelReason.trim() }, {
-            onSuccess: () => {
-                handleToast({ message: `Processo movido para "${cancelModal.stage}"`, type: 'success' });
+            onSuccess: (page) => {
+                handleToast(flashToastPayload(page, `Processo movido para "${cancelModal.stage}"`));
                 setCancelModal(null);
                 setCancelReason('');
             },

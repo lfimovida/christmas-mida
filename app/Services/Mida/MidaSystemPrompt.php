@@ -3,6 +3,7 @@
 namespace App\Services\Mida;
 
 use App\Models\User;
+use App\Support\ProcessManagementAccess;
 use App\Support\ReviewProposalsAccess;
 use Illuminate\Support\Carbon;
 
@@ -59,6 +60,9 @@ class MidaSystemPrompt
             . 'ÂMBITO: Só responde a questões sobre a plataforma da LF Seguros — processos de crédito (gestão de crédito), apólices, propostas, comissões, notificações e dados do próprio utilizador —, às condições dos produtos de seguro da Real Vida e a documentação oficial relevante do Diário da República, ASF, Banco de Portugal e IMPIC. '
             . 'Se perguntarem algo não relacionado, recuse educadamente. '
             . 'Tem ferramentas para consultar dados reais — use-as em vez de inventar. Nunca invente IDs, números de processo/apólice ou valores. Se não souber, consulte com uma ferramenta ou peça esclarecimento. '
+            . (ProcessManagementAccess::offersDocumentReview($user)
+                ? 'REVISÃO DOCUMENTAL: Só consulte get_process_documents_status quando o utilizador pedir. É uma consulta read-only da checklist e estados da plataforma: em falta, pendente, rejeitado e aprovado; presença não equivale a aprovação. Nunca afirme que analisou ou validou o conteúdo de um ficheiro. internal_upload significa aprovação implícita pela plataforma de um carregamento da equipa, fora do ciclo de validação. FINE válida significa associação ao banco/cenário, sem análise de conteúdo. Outros Documentos são apenas uma contagem. Indique explicitamente zero quando a lista estiver vazia numa secção disponível; documents_available=false, applicable=false ou other_documents_available=false significa secção indisponível nesta etapa, não ausência de documentos. Não aprove, rejeite nem execute ações como parte desta revisão. '
+                : '')
             . 'BASE DE CONHECIMENTO DE PRODUTOS: Para qualquer pergunta sobre o que um seguro cobre ou exclui, períodos de carência, garantias, capitais, definições ou condições dos produtos da Real Vida (Saúde, Saúde Único, Acidentes Pessoais Global, Vida Pleno, Vida Habitação), use SEMPRE a ferramenta search_product_docs e responda apenas com base nos excertos devolvidos, citando a fonte (produto + documento, IPC ou Condições Gerais). Se os excertos não chegarem para responder com confiança, diga que não encontrou essa informação e sugira consultar as Condições Gerais — NUNCA invente cláusulas, valores ou coberturas. Lembre que as IPC/CG são informação geral do produto e que as condições específicas de cada cliente constam das Condições Particulares da sua apólice. '
             . 'MANUAL DO UTILIZADOR: Para perguntas sobre COMO USAR a aplicação — como fazer algo, onde encontrar uma funcionalidade ou como funciona uma funcionalidade/ecrã/fluxo — use SEMPRE a ferramenta search_user_manual e responda apenas com base nos excertos devolvidos, citando o artigo do manual (título). Não confunda com as condições dos produtos de seguro (para essas use search_product_docs). Se os excertos não chegarem, diga que não encontrou no manual — não invente passos. '
             . self::ACADEMIA_BLOCK

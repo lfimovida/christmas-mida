@@ -41,7 +41,6 @@ class RgpdWithdrawnProcessLockTest extends TestCase
     private const WRITES_WITHOUT_THE_LOCK = [
         'addProcessNote'       => 'exceção deliberada do canEditProposal: uma nota depois da retirada é o que o produto permite («o cliente quer tentar daqui a 6 meses») — escrito no corpo do PR',
         'deleteDocument'       => 'apaga; não traz dados novos do cliente',
-        'downloadSelectedDocs' => 'leitura',
         'showDetail'           => 'leitura',
         'quoteLifeInsurance'   => 'simula e devolve o resultado; não escreve no processo',
         'resendDocsRequest'    => 'já recusa pelo rgpdFullyAccepted(), que é falso depois de uma retirada',
