@@ -97,6 +97,58 @@ class ManualSeedRespectsAdminDeletesTest extends TestCase
         $this->assertSame('painel', $article->fresh()->slug);
     }
 
+    /**
+     * Renomeado e depois apagado: a lápide é do seed_slug, não do slug atual.
+     * Com o slug atual («painel») o «dashboard» voltava no arranque seguinte.
+     */
+    public function test_an_article_renamed_then_deleted_in_admin_is_not_recreated(): void
+    {
+        $article = ManualArticle::where('slug', 'dashboard')->firstOrFail();
+        $total = ManualArticle::count();
+
+        $this->actingAs($this->ceo)
+            ->put(route('admin.manual.update', ['id' => $article->id]), [
+                'title' => 'Painel', 'slug' => 'painel', 'category' => $article->category, 'body' => $article->body,
+                'is_general' => false, 'include_in_mida' => true, 'status' => 'published', 'order' => $article->order, 'role_ids' => [],
+            ])
+            ->assertSessionHasNoErrors();
+        $this->assertSame('painel', $article->fresh()->slug);
+
+        $this->actingAs($this->ceo)
+            ->delete(route('admin.manual.destroy', ['id' => $article->id]))
+            ->assertRedirect(route('admin.manual.index'));
+
+        $this->deploySeed();
+
+        $this->assertFalse(ManualArticle::where('slug', 'dashboard')->exists(), 'o renomeado e apagado não volta');
+        $this->assertSame($total - 1, ManualArticle::count());
+    }
+
+    /**
+     * Histórico de antes deste deploy: artigo da matriz apagado (sem lápide) e
+     * recriado no admin com o mesmo slug. O seeder deixa-o em paz, sem bater
+     * no índice único a cada arranque (Log::warning).
+     */
+    public function test_a_seed_slug_taken_by_an_admin_article_is_left_alone_quietly(): void
+    {
+        ManualArticle::where('slug', 'dashboard')->firstOrFail()->delete();
+        $this->actingAs($this->ceo)
+            ->post(route('admin.manual.store'), [
+                'title' => 'O nosso dashboard', 'slug' => 'dashboard', 'category' => 'Geral', 'body' => 'Texto da equipa.',
+                'is_general' => true, 'include_in_mida' => true, 'status' => 'draft',
+            ])
+            ->assertSessionHasNoErrors();
+        // Âncora: é o artigo do admin que lá está.
+        $this->assertNull(ManualArticle::where('slug', 'dashboard')->value('seed_slug'));
+
+        \Illuminate\Support\Facades\Log::spy();
+        $this->deploySeed();
+        \Illuminate\Support\Facades\Log::shouldNotHaveReceived('warning');
+
+        $this->assertSame(1, ManualArticle::where('slug', 'dashboard')->count());
+        $this->assertSame('Texto da equipa.', ManualArticle::where('slug', 'dashboard')->value('body'));
+    }
+
     public function test_the_backfill_marks_only_the_articles_the_seed_created(): void
     {
         $seeded = ManualArticle::where('slug', 'documentos')->firstOrFail();
