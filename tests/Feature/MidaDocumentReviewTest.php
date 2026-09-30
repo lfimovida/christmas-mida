@@ -337,6 +337,57 @@ class MidaDocumentReviewTest extends TestCase
         $this->assertSame([], $list['processes']);
     }
 
+    /**
+     * LF-100271 — as gestoras dizem o NÚMERO do processo («5011», «GC 5011»,
+     * «LFS.09.011»), não o id interno. A revisão encontra-o pelo número, dentro
+     * do âmbito, e a conversa fica ligada ao processo RESOLVIDO (RGPD).
+     */
+    public function test_process_is_found_by_its_number_within_scope_and_linked_for_rgpd(): void
+    {
+        $p = $this->process();
+        $p->forceFill(['number' => 'LFS.09.011'])->save();
+        $digits = $this->process();
+        $digits->forceFill(['number' => (string) ($digits->id + 90000)])->save();
+        $registry = app(MidaToolRegistry::class);
+        $ask = fn (array $args, ?User $user = null) => $registry->execute('get_process_documents_status', $args, $user ?? $this->manager);
+        $resolved = fn (array $result) => $result['ok'] ? json_decode($result['content'], true)['process_id'] : null;
+
+        // Âncora: pelo id interno continua a funcionar.
+        $this->assertSame($p->id, $resolved($ask(['process_id' => $p->id])));
+
+        foreach (['LFS.09.011', 'lfs.09.011', 'GC LFS.09.011', 'processo nº LFS.09.011', 'LFS.09.011.'] as $said) {
+            $result = $ask(['process_number' => $said]);
+            $this->assertSame($p->id, $resolved($result), $said);
+            $this->assertSame([$p->id], MidaToolRegistry::proposalsTouched('get_process_documents_status', ['process_number' => $said], $result), $said);
+        }
+        // O rótulo que a própria plataforma imprime usa o sinal de grau: «Processo N° GC 5011».
+        foreach (['GC ' . $digits->number, 'Processo N° GC ' . $digits->number, 'n.º ' . $digits->number, '#' . $digits->number] as $said) {
+            $this->assertSame($digits->id, $resolved($ask(['process_number' => $said])), $said);
+        }
+        // O número dito no campo do id (o modelo nem sempre escolhe o campo certo).
+        $result = $ask(['process_id' => (int) $digits->number]);
+        $this->assertSame($digits->id, $resolved($result));
+        $this->assertSame([$digits->id], MidaToolRegistry::proposalsTouched('get_process_documents_status', ['process_id' => (int) $digits->number], $result));
+
+        // Fora do âmbito, pelo número: igual a pelo id.
+        $gc = $this->user('CreditTeamManager', ['is_interno' => false]);
+        $this->assertFalse($ask(['process_number' => 'LFS.09.011'], $gc)['ok']);
+
+        // Um número igual ao id de outro processo: o campo usado decide, sem recusa.
+        $clash = $this->process();
+        $clash->forceFill(['number' => (string) $p->id])->save();
+        $this->assertSame($clash->id, $resolved($ask(['process_number' => (string) $p->id])));
+        $this->assertSame($p->id, $resolved($ask(['process_id' => $p->id])));
+
+        // Um processo FORA do âmbito com esse número não entra na pesquisa: o
+        // processo do âmbito continua a ser encontrado pelo id, sem oráculo.
+        $gcOwn = $this->process();
+        $gcOwn->update(['credit_manager_id' => $gc->id]);
+        $outside = $this->process();
+        $outside->forceFill(['number' => (string) $gcOwn->id])->save();
+        $this->assertSame($gcOwn->id, $resolved($ask(['process_number' => (string) $gcOwn->id], $gc)));
+    }
+
     public function test_document_review_does_not_expand_existing_lookup_pipeline_or_note_scope(): void
     {
         // A secondary regional role must not widen the existing TeamDirector tools.

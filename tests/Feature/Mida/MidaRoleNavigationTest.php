@@ -55,15 +55,24 @@ class MidaRoleNavigationTest extends TestCase
         $this->assertSame('/calendario', $this->url('calendar', $this->user('Consultant')));
     }
 
-    public function test_at_risk_policies_follow_the_card_and_insurance_flag(): void
+    /**
+     * «Apólices em Risco» é oferecida pelo cartão da página inicial E pelos
+     * atalhos «Navegar por objetivo» do /painel (DashboardObjectiveShortcuts):
+     * o MarketingDirector, o Coordenador Nacional e o Formador têm-na no painel.
+     * Só os papéis cujo /painel redirige para outro painel ficam de fora.
+     */
+    public function test_at_risk_policies_follow_the_card_the_dashboard_and_insurance_flag(): void
     {
-        foreach (['CEO', 'SuperAdmin', 'FinancialDirector', 'Consultant', 'JuniorDistrictDirector', 'TeamDirector'] as $role) {
+        foreach (['CEO', 'SuperAdmin', 'FinancialDirector', 'Consultant', 'JuniorDistrictDirector', 'TeamDirector',
+            'MarketingDirector', 'NationalCoordinator', 'Trainer', 'CreditTeamManager'] as $role) {
             $this->assertSame('/lembretes/apolices-em-risco', $this->url('at_risk_policies', $this->user($role)), $role);
         }
-        foreach (['MarketingDirector', 'CreditManager', 'NationalCoordinator', 'Trainer'] as $role) {
+        foreach (['CreditManager', 'AdministrativeCoordinator'] as $role) {
             $this->assertNull($this->url('at_risk_policies', $this->user($role)), $role);
         }
+        // A rota exige a área de seguros; o atalho do painel não a verifica, a Mida sim.
         $this->assertNull($this->url('at_risk_policies', $this->user('Consultant', false)));
+        $this->assertNull($this->url('at_risk_policies', $this->user('MarketingDirector', false)));
     }
 
     public function test_commissions_follow_the_card_for_each_role(): void
