@@ -227,6 +227,13 @@ class CreditSimulatorController extends Controller
         }
 
         $result = $this->resolveResults($simulator, $insurer, $state);
+        $display = CreditSimulatorSettings::display(public: true);
+        if (! ($display['taegEnabled'] ?? false)) {
+            // LF-100420 — idem para o texto que fala dela: o exemplo
+            // representativo traz, por natureza, uma TAEG escrita.
+            $display['exemploRepresentativo'] = '';
+            $display['taegIncludes'] = [];
+        }
 
         return Inertia::render('Public/SimularCreditoResultados', [
             'inputs' => $state['inputs'],
@@ -237,12 +244,15 @@ class CreditSimulatorController extends Controller
             'financingTypeLabel' => CreditSimulatorService::financingTypeLabel(
                 $state['inputs']['financing_type'] ?? null
             ),
-            'scenarios' => $result['scenarios'],
+            // LF-100420 — com a TAEG desligada no backoffice ela não viaja nas
+            // props: o componente não a desenhava, mas o valor ficava legível
+            // no código-fonte da página.
+            'scenarios' => self::withoutHiddenTaeg($result['scenarios'], (bool) ($display['taegEnabled'] ?? false)),
             'insuranceUnavailable' => $result['insurance_unavailable'],
             'creditDisclosure' => $this->creditDisclosure(),
             // A vista "Custo total da operação" é escondível SÓ aqui (decisão
             // do Francisco 29/08); o simulador interno mostra-a sempre.
-            'display' => CreditSimulatorSettings::display(public: true),
+            'display' => $display,
             // LF-100171 — o passo opcional de contacto vive nesta página, depois
             // dos resultados. A redação da caixa de marketing vem daqui
             // (A4: a redação mostrada É a redação gravada no registo).
@@ -802,6 +812,28 @@ class CreditSimulatorController extends Controller
 
             return false;
         }
+    }
+
+    /**
+     * LF-100420 — os cenários para a página pública, sem a TAEG quando ela
+     * está desligada (`taeg_enabled`, decisão de compliance do Francisco).
+     *
+     * Esconder a linha no componente não chegava: a TAEG calculada seguia nas
+     * props do Inertia e lia-se no código-fonte da página. Saem as três chaves
+     * — o valor, os encargos que entraram nele e a nota de porque não há —
+     * porque qualquer uma delas fala de uma TAEG que ainda não se divulga. O
+     * cálculo em si não muda: o email e o interno continuam a recebê-la.
+     */
+    private static function withoutHiddenTaeg(array $scenarios, bool $taegEnabled): array
+    {
+        if ($taegEnabled) {
+            return $scenarios;
+        }
+
+        return array_map(
+            fn (array $scenario) => array_diff_key($scenario, array_flip(['taeg', 'taeg_includes', 'taeg_note'])),
+            $scenarios
+        );
     }
 
     /**

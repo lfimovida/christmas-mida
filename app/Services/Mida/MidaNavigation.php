@@ -4,6 +4,7 @@ namespace App\Services\Mida;
 
 use App\Http\Controllers\HomepageController;
 use App\Models\User;
+use App\Support\DashboardObjectiveShortcuts;
 use App\Support\HomepageNavigationAccess;
 use App\Support\ProcessManagementAccess;
 use App\Support\ReviewProposalsAccess;
@@ -57,7 +58,7 @@ class MidaNavigation
     ];
 
     /** The Academy cards use their own pages rather than the generic library/calendar. */
-    private const ACADEMY_DESTINATIONS = [
+    public const ACADEMY_DESTINATIONS = [
         'AcademyDirector' => ['documents' => 'academy.documents.index', 'calendar' => 'academy.schedule.index'],
         'Trainer' => ['documents' => 'academy.trainer.documents.index', 'calendar' => 'academy.trainer.schedule.index'],
         'Trainee' => ['documents' => 'academy.trainee.documents', 'calendar' => 'academy.trainee.schedule'],
@@ -423,6 +424,36 @@ class MidaNavigation
         return null;
     }
 
+    /**
+     * «Apólices em Risco» é oferecida pelo cartão da página inicial OU pelos
+     * atalhos do /painel (DashboardObjectiveShortcuts). A rota exige a área de
+     * seguros, e o atalho do /painel não a verifica: a Mida verifica.
+     */
+    public static function offersAtRisk(User $user): bool
+    {
+        return (bool) $user->can_access_insurance
+            && (HomepageNavigationAccess::atRiskPolicies($user)
+                || DashboardObjectiveShortcuts::offers($user, 'at-risk'));
+    }
+
+    /**
+     * A página de comissões que a plataforma oferece ao papel, ou null: a
+     * financeira (cartão da CEO/Direção Financeira), a pessoal (cartão
+     * «Comissões» ou atalho ganho no /painel).
+     */
+    public static function commissionsRoute(User $user): ?string
+    {
+        if (HomepageNavigationAccess::financialCommissions($user)) {
+            return 'commissions.financial';
+        }
+        if (HomepageNavigationAccess::personalCommissions($user)
+            || DashboardObjectiveShortcuts::offers($user, 'commissions')) {
+            return 'comissoes';
+        }
+
+        return null;
+    }
+
     public function resolve(array $args, User $user): array
     {
         $destination = $args['destination'] ?? null;
@@ -442,7 +473,7 @@ class MidaNavigation
         if ($destination === 'policies' && !ReviewProposalsAccess::allows($user)) {
             return $this->failure('Não tem acesso a esta página com o seu perfil.');
         }
-        if ($destination === 'at_risk_policies' && !HomepageNavigationAccess::atRiskPolicies($user)) {
+        if ($destination === 'at_risk_policies' && !self::offersAtRisk($user)) {
             return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
         // A rota exige email confirmado; o produto restringe ainda mais quem vê
@@ -471,9 +502,8 @@ class MidaNavigation
             $routeName = self::ACADEMY_DESTINATIONS[$homepageRole][$destination] ?? $routeName;
         }
         if (in_array($destination, ['monthly_receipts', 'commissions'], true)) {
-            if (HomepageNavigationAccess::financialCommissions($user)) {
-                $routeName = 'commissions.financial';
-            } elseif (!HomepageNavigationAccess::personalCommissions($user)) {
+            $routeName = self::commissionsRoute($user);
+            if ($routeName === null) {
                 return $this->failure('Esse ecrã não faz parte do seu perfil.');
             }
         }

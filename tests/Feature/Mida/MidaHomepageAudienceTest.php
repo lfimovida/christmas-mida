@@ -37,7 +37,9 @@ class MidaHomepageAudienceTest extends TestCase
                 ->where('homepageNavigation.personalCommissions', $personalCommissions));
 
             $navigation = app(MidaNavigation::class);
-            $this->assertSame($atRisk,
+            // Mida também segue os atalhos do /painel (DashboardObjectiveShortcuts):
+            // o MarketingDirector não tem o cartão mas tem o atalho.
+            $this->assertSame($atRisk || ($insurance && $role === 'MarketingDirector'),
                 $navigation->resolve(['destination' => 'at_risk_policies'], $user)['ok'], $role);
             $this->assertSame($personalCommissions || in_array($role, ['CEO', 'FinancialDirector'], true),
                 $navigation->resolve(['destination' => 'commissions'], $user)['ok'], $role);

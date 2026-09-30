@@ -38,17 +38,114 @@ class MidaPlatformMapTest extends TestCase
         return $uris;
     }
 
-    public function test_every_path_in_the_map_is_a_real_get_route(): void
+    /** O mapa de um papel, com ou sem a área de seguros. */
+    private function mapFor(string $role, bool $insurance = true): string
     {
-        $paths = $this->mapPaths(MidaSystemPrompt::PLATFORM_MAP . MidaSystemPrompt::REVIEW_PROPOSALS_ENTRY);
-        $this->assertContains('/comissoes', $paths);
-        $this->assertContains('/proposta/revisao', $paths);
-        $this->assertGreaterThan(15, count($paths));
+        $user = MidaEvalGrader::fakeUser($role);
+        $user->forceFill(['can_access_insurance' => $insurance]);
+
+        return MidaSystemPrompt::platformMap($user);
+    }
+
+    public function test_every_path_in_every_role_map_is_a_real_get_route(): void
+    {
+        $this->assertContains('/comissoes', $this->mapPaths($this->mapFor('Consultant')));
+        $this->assertContains('/proposta/revisao', $this->mapPaths($this->mapFor('Consultant')));
 
         $routes = $this->getRoutes();
-        foreach ($paths as $path) {
-            $this->assertContains(preg_replace('/\{[^}]+\}/', '{}', $path), $routes, "O mapa da Mida indica {$path}, que não é uma rota GET.");
+        foreach ([...MidaEvalGrader::ALL_ROLES, 'CreditTeamManager', '3D Designer'] as $role) {
+            foreach ([true, false] as $insurance) {
+                foreach ($this->mapPaths($this->mapFor($role, $insurance)) as $path) {
+                    $this->assertContains(preg_replace('/\{[^}]+\}/', '{}', $path), $routes, "O mapa do {$role} indica {$path}, que não é uma rota GET.");
+                }
+            }
         }
+    }
+
+    /**
+     * LF-100271 — o mapa é por papel: só os caminhos que o papel abre. A âncora
+     * de cada ausência é outro papel que tem o caminho.
+     */
+    public function test_each_role_map_only_lists_what_the_role_opens(): void
+    {
+        $has = fn (string $role, string $path, bool $insurance = true) => in_array($path, $this->mapPaths($this->mapFor($role, $insurance)), true);
+
+        // Bloqueados ao Coordenador Nacional (NationalCoordinatorBlockedRoutes).
+        foreach (['/ranking', '/documentos', '/calendario'] as $path) {
+            $this->assertTrue($has('Consultant', $path), $path);
+            $this->assertFalse($has('NationalCoordinator', $path), $path);
+        }
+        // /painel/* segue DashboardAccess::ROUTE_ROLES.
+        $this->assertTrue($has('FinancialDirector', '/painel/pagamentos'));
+        $this->assertFalse($has('Consultant', '/painel/pagamentos'));
+        $this->assertTrue($has('NationalCoordinator', '/painel/carteiras'));
+        $this->assertFalse($has('Consultant', '/painel/carteiras'));
+        $this->assertTrue($has('TeamDirector', '/painel/equipa'));
+        $this->assertFalse($has('Consultant', '/painel/equipa'));
+        // /equipa segue StaffManagementAccess; /academia o `role:` da rota.
+        $this->assertTrue($has('TeamDirector', '/equipa'));
+        $this->assertFalse($has('Consultant', '/equipa'));
+        $this->assertTrue($has('CEO', '/academia'));
+        $this->assertFalse($has('Consultant', '/academia'));
+        // Processos: ProcessManagementAccess; seguros: can_access_insurance.
+        $this->assertTrue($has('Consultant', '/processos'));
+        $this->assertFalse($has('MarketingDirector', '/processos'));
+        $this->assertFalse($has('Consultant', '/simulacoes', false));
+        $this->assertFalse($has('Consultant', '/lembretes/apolices-em-risco', false));
+        // O atalho do /painel não verifica a área de seguros; o mapa verifica.
+        $this->assertTrue($has('MarketingDirector', '/lembretes/apolices-em-risco'));
+        $this->assertFalse($has('MarketingDirector', '/lembretes/apolices-em-risco', false));
+        // Comissões: a financeira para quem tem o cartão financeiro.
+        $this->assertTrue($has('CEO', '/comissoes/financeira'));
+        $this->assertFalse($has('CEO', '/comissoes'));
+        $this->assertFalse($has('MarketingDirector', '/comissoes'));
+        // O 3D Designer só tem a página inicial, o perfil e o manual (LF-1437).
+        $this->assertSame(['/manual'], $this->mapPaths($this->mapFor('3D Designer')));
+        // Academia: documentos e calendário da própria academia.
+        $this->assertTrue($has('Trainee', '/academia/meus-documentos'));
+        $this->assertFalse($has('Trainee', '/documentos'));
+    }
+
+    /**
+     * A prova ao contrário, na rota: uma conta real de cada papel abre cada
+     * caminho do SEU mapa sem 403, 404 nem ser mandada embora.
+     */
+    public function test_every_path_in_a_role_map_opens_for_that_role(): void
+    {
+        foreach ([...MidaEvalGrader::ALL_ROLES, 'CreditTeamManager', '3D Designer'] as $role) {
+            \Spatie\Permission\Models\Role::findOrCreate($role, 'web');
+        }
+        // As páginas de seguros leem os setores de negócio; sem eles davam 500.
+        $this->seed(\Database\Seeders\BusinessSectorSeeder::class);
+        $opened = 0;
+        foreach (['Consultant', 'NationalCoordinator', 'FinancialDirector', 'TeamDirector', 'MarketingDirector', 'Trainee', 'CEO', 'CreditTeamManager', '3D Designer'] as $role) {
+            $user = \App\Models\User::factory()->create(['can_access_insurance' => true, 'email_verified_at' => now()]);
+            $user->assignRole($role);
+            if ($role === 'Trainee') {
+                // Um formando a sério tem ficha na Academia; sem ela as páginas
+                // dele mandam-no para casa («Não é formando»).
+                $candidate = \App\Models\AcademyCandidate::create([
+                    'nome_completo' => $user->name, 'email' => $user->email, 'contacto' => '910000000', 'status' => 'registered',
+                ]);
+                \App\Models\AcademyTrainee::create([
+                    'candidate_id' => $candidate->id, 'user_id' => $user->id, 'status' => 'registered', 'registration_date' => now()->toDateString(),
+                ]);
+            }
+            foreach ($this->mapPaths(MidaSystemPrompt::platformMap($user)) as $path) {
+                if (str_contains($path, '{')) {
+                    continue;
+                }
+                $response = $this->actingAs($user)->get($path);
+                $status = $response->getStatusCode();
+                $this->assertLessThan(400, $status, "{$role} → {$path} deu {$status}.");
+                if ($response->isRedirect()) {
+                    $target = parse_url((string) $response->headers->get('Location'), PHP_URL_PATH) ?: '/';
+                    $this->assertNotContains($target, ['/', '/pagina-inicial', '/iniciar-sessao'], "{$role} → {$path} foi mandado para {$target}.");
+                }
+                $opened++;
+            }
+        }
+        $this->assertGreaterThan(70, $opened);
     }
 
     public function test_review_proposals_is_only_in_the_map_of_roles_the_route_admits(): void
@@ -116,5 +213,46 @@ class MidaPlatformMapTest extends TestCase
 
         $this->actingAs($user)->get(route('credit-simulator.internal'))->assertOk();
         $this->actingAs($user)->get(route('leads.index'))->assertOk();
+    }
+
+    /**
+     * LF-100271 — «Comissões» só aparece no /painel como atalho GANHO pelo uso
+     * (ShortcutService). Quando a plataforma o oferece a alguém sem o cartão, a
+     * Mida oferece também; sem o histórico, não.
+     */
+    public function test_an_earned_dashboard_shortcut_offers_commissions(): void
+    {
+        foreach ([...MidaEvalGrader::ALL_ROLES, 'CreditTeamManager'] as $role) {
+            \Spatie\Permission\Models\Role::findOrCreate($role, 'web');
+        }
+        $navigation = app(MidaNavigation::class);
+        $user = \App\Models\User::factory()->create(['can_access_insurance' => true]);
+        $user->assignRole('MarketingDirector');
+
+        $this->assertFalse($navigation->resolve(['destination' => 'commissions'], $user)['ok']);
+        $this->assertNotContains('/comissoes', $this->mapPaths(MidaSystemPrompt::platformMap($user)));
+
+        \Illuminate\Support\Facades\DB::table('feature_visits')->insert([
+            'user_id' => $user->id, 'feature_key' => 'commissions', 'day' => now()->subDay()->toDateString(), 'visits' => 3,
+        ]);
+        \Illuminate\Support\Facades\Cache::flush();
+        $this->assertContains('commissions', app(\App\Services\FeatureUsage\ShortcutService::class)->topKeys($user));
+
+        $this->assertSame('/comissoes', $navigation->resolve(['destination' => 'commissions'], $user)['navigation']['url'] ?? null);
+        $this->assertContains('/comissoes', $this->mapPaths(MidaSystemPrompt::platformMap($user)));
+
+        // Quem nunca vê o «Navegar por objetivo» (o /painel redirige-o) não ganha
+        // atalhos, mesmo com visitas: a Coordenação Administrativa que abriu a
+        // lista de apólices em risco por uma notificação não a tem no painel.
+        $admin = \App\Models\User::factory()->create(['can_access_insurance' => true]);
+        $admin->assignRole('AdministrativeCoordinator');
+        \Illuminate\Support\Facades\DB::table('feature_visits')->insert([
+            ['user_id' => $admin->id, 'feature_key' => 'at-risk', 'day' => now()->subDay()->toDateString(), 'visits' => 5],
+            ['user_id' => $admin->id, 'feature_key' => 'commissions', 'day' => now()->subDay()->toDateString(), 'visits' => 5],
+        ]);
+        \Illuminate\Support\Facades\Cache::flush();
+        $this->assertContains('at-risk', app(\App\Services\FeatureUsage\ShortcutService::class)->topKeys($admin));
+        $this->assertFalse($navigation->resolve(['destination' => 'at_risk_policies'], $admin)['ok']);
+        $this->assertFalse($navigation->resolve(['destination' => 'commissions'], $admin)['ok']);
     }
 }

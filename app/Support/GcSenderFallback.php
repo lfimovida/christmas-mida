@@ -11,8 +11,8 @@ use Illuminate\Support\Facades\Log;
  * de email aceitar o endereço dela como remetente. Quando o relay o recusa
  * («550 Verification failed for gc2@lfimovida.pt … Sender verify failed»,
  * LF-1118), o email não pode morrer por isso: sai UMA vez de novo do endereço
- * dos financiamentos (Proposal::creditFromFallback) e fica um WARNING no log a
- * dizer de que GC é o endereço a corrigir.
+ * dos financiamentos (Proposal::creditFromFallback) e fica um ERROR no log
+ * (chega ao GlitchTip) a dizer de que GC é o endereço a corrigir.
  */
 final class GcSenderFallback
 {
@@ -32,7 +32,11 @@ final class GcSenderFallback
 
         $message = $e->getMessage();
 
-        if (stripos($message, $senderEmail) === false) {
+        // Comparação EXACTA com os endereços que a mensagem nomeia — um
+        // substring deixava ana@ casar com uma recusa sobre joana@.
+        preg_match_all('/[A-Z0-9._%+\'-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+/i', $message, $matches);
+        $named = array_map('strtolower', $matches[0]);
+        if (!in_array(strtolower(trim($senderEmail)), $named, true)) {
             return false;
         }
 
@@ -44,7 +48,7 @@ final class GcSenderFallback
 
     /**
      * Envia o email construído por $send para o remetente $gcSender; se o relay
-     * recusar a GC como remetente, regista um WARNING e volta a enviar UMA vez
+     * recusar a GC como remetente, regista um ERROR e volta a enviar UMA vez
      * com o remetente dos financiamentos. Qualquer outro erro sobe para o
      * chamador, que já o trata; se o reenvio também falhar, sobe a recusa
      * original (a que nomeia a mailbox da GC) e a do reenvio fica no log.
@@ -74,7 +78,9 @@ final class GcSenderFallback
                 throw $e;
             }
 
-            Log::warning('O servidor de email recusou o endereço da Gestora de Crédito como remetente; a reenviar dos financiamentos. Corrigir a mailbox da GC.', $context + [
+            // error, não warning: é o nível que chega ao GlitchTip
+            // (LOG_LEVEL_SENTRY=error) — sem isso só se via lendo o laravel.log.
+            Log::error('O servidor de email recusou o endereço da Gestora de Crédito como remetente; a reenviar dos financiamentos. Corrigir a mailbox da GC.', $context + [
                 'gc_email'      => $gcSender['address'],
                 'gc_name'       => $gcSender['name'] ?? null,
                 'fallback_from' => $fallback['address'],

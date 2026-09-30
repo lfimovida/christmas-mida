@@ -51,6 +51,10 @@ class ProcessNoteAlertMail extends Mailable
 
     public function content(): Content
     {
+        // Na PROPRIEDADE e não só no with(): as propriedades públicas entram
+        // na view por cima do with() (Mailable::buildViewData).
+        $this->footerContact = ClientReportMail::clientFooterContact($this->footerContact, $this->clientSender);
+
         return new Content(
             view: 'emails.process-note-alert',
             with: [
