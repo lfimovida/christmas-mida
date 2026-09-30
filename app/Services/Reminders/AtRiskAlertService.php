@@ -6,6 +6,7 @@ use App\Models\PolicyRiskAlert;
 use App\Models\RvsSnapshotReceipt;
 use App\Models\User;
 use App\Notifications\PolicyPaymentAtRiskNotification;
+use App\Support\VisualDesignerAccess;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -53,7 +54,7 @@ class AtRiskAlertService
     public const REPORTS = ['cancelled', 'pending_cancellation', 'overdue'];
 
     /**
-     * @return array{notified_users: int, policies: int, unassigned: int, failed_users: int, skipped?: bool, copies?: int, failed_copies?: int, duration_ms?: int}
+     * @return array{notified_users: int, policies: int, unassigned: int, designer_owned?: int, failed_users: int, skipped?: bool, copies?: int, failed_copies?: int, duration_ms?: int}
      */
     public function notifyNewlyAtRisk(?int $syncId = null): array
     {
@@ -83,7 +84,7 @@ class AtRiskAlertService
     }
 
     /**
-     * @return array{notified_users: int, policies: int, unassigned: int, failed_users: int, copies: int, failed_copies: int, duration_ms: int}
+     * @return array{notified_users: int, policies: int, unassigned: int, designer_owned: int, failed_users: int, copies: int, failed_copies: int, duration_ms: int}
      */
     private function notifyUnderLock(?int $syncId, int $started): array
     {
@@ -107,10 +108,19 @@ class AtRiskAlertService
         $failedUsers = 0;
         $copies = 0;
         $failedCopies = 0;
+        $designerOwned = 0;
 
         foreach ($new->groupBy('owner_user_id') as $ownerId => $items) {
             $owner = User::find($ownerId);
             if (! $owner) {
+                continue;
+            }
+
+            // LF-100429 — a Designer 3D (externa, sem acesso às apólices) não
+            // recebe dados de clientes: a apólice conta como sem dono. Sem
+            // registo, por isso quem a receber na reatribuição é avisado.
+            if (VisualDesignerAccess::restricts($owner)) {
+                $designerOwned += $items->count();
                 continue;
             }
 
@@ -160,6 +170,7 @@ class AtRiskAlertService
             'notified_users' => $notifiedUsers,
             'policies'       => $policies,
             'unassigned'     => $unassigned,
+            'designer_owned' => $designerOwned,
             'failed_users'   => $failedUsers,
             'copies'         => $copies,
             'failed_copies'  => $failedCopies,

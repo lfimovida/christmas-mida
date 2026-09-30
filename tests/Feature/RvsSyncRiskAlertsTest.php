@@ -58,7 +58,7 @@ class RvsSyncRiskAlertsTest extends TestCase
     {
         parent::setUp();
 
-        foreach (['CEO', 'Consultant'] as $role) {
+        foreach (['CEO', 'Consultant', \App\Support\VisualDesignerAccess::ROLE] as $role) {
             Role::findOrCreate($role, 'web');
         }
 
@@ -361,6 +361,32 @@ class RvsSyncRiskAlertsTest extends TestCase
         Notification::assertSentToTimes($this->ana, PolicyPaymentAtRiskNotification::class, 2);
         $last = Notification::sent($this->ana, PolicyPaymentAtRiskNotification::class)->last();
         $this->assertSame(['7/100001'], self::numbers($last, $this->ana));
+    }
+
+    /**
+     * LF-100429 — uma apólice em nome de uma Designer 3D (externa, sem acesso
+     * às apólices) não lhe manda os dados do cliente: conta como sem dono, sem
+     * registo, e quem a receber na reatribuição é avisado.
+     */
+    public function test_a_designer_owner_is_not_notified_and_the_next_owner_is(): void
+    {
+        Notification::fake();
+        $this->bruno->syncRoles([\App\Support\VisualDesignerAccess::ROLE]);
+
+        $this->sync($this->fullSync());
+
+        // Âncora: a Ana continua a ser avisada na mesma sincronização.
+        Notification::assertSentToTimes($this->ana, PolicyPaymentAtRiskNotification::class, 1);
+        Notification::assertNotSentTo($this->bruno, PolicyPaymentAtRiskNotification::class);
+        $this->assertFalse(PolicyRiskAlert::where('policy_number', '7/100003')->exists());
+
+        // A carteira passa para a Ana: a apólice em anulação chega-lhe.
+        Policy::where('number', '07/100003')->update(['user_id' => $this->ana->id]);
+        $this->sync($this->fullSync());
+
+        Notification::assertSentToTimes($this->ana, PolicyPaymentAtRiskNotification::class, 2);
+        $last = Notification::sent($this->ana, PolicyPaymentAtRiskNotification::class)->last();
+        $this->assertSame(['7/100003'], self::numbers($last, $this->ana));
     }
 
     public function test_a_sync_that_overlaps_another_notifying_sync_does_not_notify_twice(): void

@@ -69,6 +69,21 @@ final class VisualDesignerAccess
         return $user !== null && $user->getRoleNames()->contains(self::ROLE);
     }
 
+    /**
+     * Os ids de quem tem o papel, para filtrar destinatários em lote (LF-100429:
+     * os emails de aniversários dos clientes). Pela tabela de papéis, sem
+     * User::role(), que rebenta se o papel ainda não existir.
+     *
+     * @return int[]
+     */
+    public static function userIds(): array
+    {
+        return User::whereHas('roles', fn ($q) => $q->where('name', self::ROLE))
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
     public static function allowsRoute(Route $route, string $method): bool
     {
         $name = $route->getName();
