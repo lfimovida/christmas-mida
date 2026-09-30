@@ -527,6 +527,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
         'SouthCoordinator': 'Coordenador(a) Sul',
         'RealEstateManager': 'Gestor(a) de Imobiliário',
         'RealEstateAgent': 'Agente Imobiliário',
+        '3D Designer': 'Designer 3D',
     };
 
     const allowedRoleSet = Array.isArray(allowedRoleNames) ? new Set(allowedRoleNames) : null;
