@@ -1,0 +1,116 @@
+<?php
+
+namespace Tests\Unit\Mida;
+
+use App\Support\HomepageNavigationAccess;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * LF-100271 — as duas audiências de HomepageNavigationAccess são escritas à mão
+ * (a Mida e a prop `homepageNavigation` lêem-nas). Este teste recalcula-as a
+ * partir da árvore de componentes, como MidaLeadCentreAudienceTest faz para o
+ * Centro de Leads, e falha se divergirem nos dois sentidos: um papel a mais na
+ * lista (a Mida manda-o para um ecrã que não tem) ou um cartão novo numa
+ * homepage (o cartão não se desenha, porque a prop diz false, e a Mida recusa).
+ *
+ * A excepção: «Apólices em Risco» vive também em «Gestão Financeira»
+ * (TopLevel/FinancialResponsibilities), que o ResponsibilitiesContainer esconde
+ * ao Coordinator e ao NationalCoordinator (shouldShowSection) e que a homepage
+ * do OperationsDirector desliga (`disableFinancial`). A derivação segue imports,
+ * não avalia condições; por isso esses três papéis saem à mão, e o teste
+ * confirma no código-fonte que cada um continua escondido. Os limites da
+ * derivação estão no docblock de MidaLeadCentreAudienceTest.
+ */
+class MidaHomepageCardAudienceTest extends TestCase
+{
+    use DerivesHomepageCardAudience;
+
+    private const PAGES = 'resources/js/Pages/Homepage';
+
+    private const RESPONSIBILITIES = 'resources/js/Components/Homepage/Responsibilities';
+
+    private const CONTAINER = 'resources/js/Components/Homepage/ResponsibilitiesContainer.jsx';
+
+    /** Homepages que chegam a «Gestão Financeira» pelo contentor mas não a mostram. */
+    private const FINANCIAL_SECTION_HIDDEN = ['Coordinator', 'NationalCoordinator', 'OperationsDirector'];
+
+    private string $card = '';
+
+    private array $conditional = [];
+
+    private array $renderers = [];
+
+    /** Papel → primeiro ficheiro onde a derivação encontrou a tag. */
+    private array $reachedVia = [];
+
+    private static function repo(string $path): string
+    {
+        return dirname(__DIR__, 3) . '/' . $path;
+    }
+
+    /** @return list<string> homepages (papéis) cuja árvore desenha o cartão */
+    private function derive(string $card): array
+    {
+        $this->card = $card;
+        $this->conditional = [];
+
+        $this->reachedVia = [];
+        $roles = [];
+        foreach (glob(self::repo(self::PAGES . '/*.jsx')) as $page) {
+            $this->renderers = [];
+            if ($this->rendersTheCard($page)) {
+                $roles[] = basename($page, '.jsx');
+                $this->reachedVia[basename($page, '.jsx')] = basename(end($this->renderers));
+            }
+        }
+        sort($roles);
+
+        $this->assertSame([], $this->conditional, "{$card}: o cartão passou a estar atrás de uma condição JSX; a audiência deixou de ser derivável.");
+
+        return $roles;
+    }
+
+    public function test_personal_commissions_audience_is_the_credit_card_tree(): void
+    {
+        $derived = $this->derive('ResponsibilityCards/Credit');
+        $this->assertContains('Consultant', $derived);
+
+        $expected = HomepageNavigationAccess::PERSONAL_COMMISSIONS_ROLES;
+        sort($expected);
+        $this->assertSame($expected, $derived,
+            'O cartão «Crédito» (comissões pessoais) mudou de homepages; alinhe HomepageNavigationAccess::PERSONAL_COMMISSIONS_ROLES.');
+    }
+
+    public function test_at_risk_audience_is_the_policies_at_risk_card_tree(): void
+    {
+        $derived = $this->derive('ResponsibilityCards/PoliciesAtRisk');
+        $this->assertContains('Consultant', $derived);
+
+        $expected = HomepageNavigationAccess::AT_RISK_POLICIES_ROLES;
+        sort($expected);
+        $this->assertSame($expected, array_values(array_diff($derived, self::FINANCIAL_SECTION_HIDDEN)),
+            'O cartão «Apólices em Risco» mudou de homepages; alinhe HomepageNavigationAccess::AT_RISK_POLICIES_ROLES.');
+    }
+
+    /** A excepção à mão só vale enquanto o código continuar a esconder a secção a esses papéis. */
+    public function test_the_hidden_financial_section_is_still_hidden(): void
+    {
+        $container = (string) file_get_contents(self::repo(self::CONTAINER));
+        foreach (['Coordinator', 'NationalCoordinator'] as $role) {
+            $this->assertMatchesRegularExpression(
+                "/userRole === '{$role}'\\) \\{\\s*return[^;]*'Gestão Financeira'/",
+                $container,
+                "shouldShowSection já não esconde «Gestão Financeira» ao {$role}."
+            );
+        }
+
+        $operations = (string) file_get_contents(self::repo(self::PAGES . '/OperationsDirector.jsx'));
+        $this->assertMatchesRegularExpression('/<ResponsibilitiesContainer\s+disableFinancial\b/', $operations);
+
+        // Os três chegam ao cartão pela «Gestão Financeira», não por outra área.
+        $this->derive('ResponsibilityCards/PoliciesAtRisk');
+        foreach (self::FINANCIAL_SECTION_HIDDEN as $role) {
+            $this->assertSame('FinancialResponsibilities.jsx', $this->reachedVia[$role] ?? null, $role);
+        }
+    }
+}
