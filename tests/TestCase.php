@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Models\ProposalEmailLog;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use RuntimeException;
@@ -149,6 +150,15 @@ abstract class TestCase extends BaseTestCase
     protected function setUpTraits()
     {
         $this->guardTestingDatabase($this->app);
+
+        // LF-100402: o colector de falhas de email ao cliente é estático (vive
+        // um pedido HTTP em produção), mas na suite o processo PHP é um só.
+        // Um teste que regista uma falha sem a drenar (lembretes agendados,
+        // comandos) deixava-a para os seguintes; depois do migrate:fresh do
+        // MigrationRollbackTest os ids dos processos recomeçam, e a falha
+        // velha colava-se ao processo de outro teste com o mesmo id (o aviso
+        // passava a «Os emails … NÃO foram enviados», no plural).
+        ProposalEmailLog::takeRecordedFailures();
 
         try {
             return parent::setUpTraits();
