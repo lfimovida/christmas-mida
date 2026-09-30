@@ -361,7 +361,8 @@ class MidaDocumentReviewTest extends TestCase
             $this->assertSame([$p->id], MidaToolRegistry::proposalsTouched('get_process_documents_status', ['process_number' => $said], $result), $said);
         }
         // O rótulo que a própria plataforma imprime usa o sinal de grau: «Processo N° GC 5011».
-        foreach (['GC ' . $digits->number, 'Processo N° GC ' . $digits->number, 'n.º ' . $digits->number, '#' . $digits->number] as $said) {
+        foreach (['GC ' . $digits->number, 'Processo N° GC ' . $digits->number, 'n.º ' . $digits->number, '#' . $digits->number,
+            'Processo nº: ' . $digits->number] as $said) {
             $this->assertSame($digits->id, $resolved($ask(['process_number' => $said])), $said);
         }
         // O número dito no campo do id (o modelo nem sempre escolhe o campo certo).
@@ -386,6 +387,13 @@ class MidaDocumentReviewTest extends TestCase
         $outside = $this->process();
         $outside->forceFill(['number' => (string) $gcOwn->id])->save();
         $this->assertSame($gcOwn->id, $resolved($ask(['process_number' => (string) $gcOwn->id], $gc)));
+
+        // O mesmo pelo lado do id: um processo fora do âmbito cujo ID é o número
+        // de um processo do âmbito não pode ganhar a pesquisa por id.
+        $gcNumbered = $this->process();
+        $gcNumbered->update(['credit_manager_id' => $gc->id]);
+        $gcNumbered->forceFill(['number' => (string) $outside->id])->save();
+        $this->assertSame($gcNumbered->id, $resolved($ask(['process_id' => $outside->id], $gc)));
     }
 
     public function test_document_review_does_not_expand_existing_lookup_pipeline_or_note_scope(): void

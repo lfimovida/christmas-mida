@@ -1336,8 +1336,9 @@ class MidaToolRegistry
     {
         $reference = trim((string) $reference);
         // Prefixos com que se fala do processo: «GC 5011», «processo nº 5011»,
-        // «Processo N° GC 5011» (o ° é o que a própria plataforma imprime), «#5011».
-        $reference = (string) preg_replace('/^(?:(?:gc|processo|proc\.?|n\.?\s*[º°o]\.?|nr\.?|numero|número)\s*|#\s*)+/iu', '', $reference);
+        // «Processo N° GC 5011» (o ° é o que a própria plataforma imprime), «#5011»,
+        // «Processo nº: 5011».
+        $reference = (string) preg_replace('/^(?:(?:gc|processo|proc\.?|n\.?\s*[º°o]\.?|nr\.?|numero|número)\s*|[#:]\s*)+/iu', '', $reference);
         $reference = rtrim($reference, " \t.,;:!?");
         if ($reference === '' || !preg_match('/^[A-Za-z0-9][A-Za-z0-9.\-\/]*$/', $reference)) {
             return null;
