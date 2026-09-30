@@ -418,6 +418,16 @@ class MidaDocumentReviewTest extends TestCase
             }
         }
 
+        // O âmbito do get_fine_summary: os papéis que vêem FINEs vêem todos os
+        // processos de CRÉDITO, e só esses. Um processo de seguros com o mesmo
+        // tipo de número não entra, nem pelo número nem pelo id.
+        BusinessSector::firstOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'seguros']);
+        $insurance = Proposal::create(['business_sector_id' => 1, 'proposal_status_id' => $p->proposal_status_id,
+            'creator_id' => $this->manager->id, 'stage' => 'Novo', 'priority' => 'media']);
+        $insurance->forceFill(['number' => 'LFS.09.099'])->save();
+        $this->assertFalse($registry->execute('get_fine_summary', ['process_number' => 'LFS.09.099'], $this->manager)['ok']);
+        $this->assertFalse($registry->execute('get_fine_summary', ['process_id' => $insurance->id], $this->manager)['ok']);
+
         // O âmbito de cada ferramenta mantém-se: um Consultor que não criou nem
         // tem o processo atribuído não o encontra pelo número.
         $consultant = $this->user('Consultant');

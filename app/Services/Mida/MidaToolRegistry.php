@@ -615,9 +615,9 @@ class MidaToolRegistry
     {
         $proposal = $this->processFromArgs($args, 'id', fn () => $this->processLookupQuery($user));
         if (! $proposal) {
-            $said = (string) ($args['process_number'] ?? $args['id'] ?? '');
+            $said = trim((string) (($args['process_number'] ?? '') !== '' ? $args['process_number'] : ($args['id'] ?? '')));
 
-            return $this->fail("Processo {$said} não encontrado ou sem acesso.");
+            return $this->fail(trim("Processo {$said}") . ' não encontrado ou sem acesso.');
         }
 
         $notes = ProcessNote::where('proposal_id', $proposal->id)
