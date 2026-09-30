@@ -10734,15 +10734,22 @@ class ProcessManagementController extends Controller
         // Era «O processo não tem a data de nascimento do titular», sem nome:
         // num processo de dois titulares a GC não sabia qual abrir. Se o 2.º
         // também não a tiver, diz-se já, para não haver uma segunda volta.
+        // LF-100439 — o 2.º titular sem data também recusa. Antes só o 1.º
+        // contava: ia `birth_date_2 = null` ao simulador, que cota UMA pessoa
+        // (numPessoas = 1), e a GC recebia o prémio de um crédito de duas
+        // pessoas como se fosse só de uma, sem aviso nenhum.
+        $who = fn ($holder, string $ordinal) => trim((string) ($holder->name ?? '')) !== ''
+            ? "do {$ordinal} titular (".trim((string) $holder->name).')'
+            : "do {$ordinal} titular";
+        $missing = [];
         if (! $birth($first)) {
-            $who = fn ($holder, string $ordinal) => trim((string) ($holder->name ?? '')) !== ''
-                ? "do {$ordinal} titular (".trim((string) $holder->name).')'
-                : "do {$ordinal} titular";
-            $missing = [$who($first, '1.º')];
-            if ($second && ! $birth($second)) {
-                $missing[] = $who($second, '2.º');
-            }
+            $missing[] = $who($first, '1.º');
+        }
+        if ($second && ! $birth($second)) {
+            $missing[] = $who($second, '2.º');
+        }
 
+        if ($missing !== []) {
             $message = count($missing) === 1
                 ? 'Falta a data de nascimento '.$missing[0].'. Preencha-a em «Editar» no cartão do titular'
                 : 'Faltam as datas de nascimento '.implode(' e ', $missing).'. Preencha-as em «Editar» no cartão de cada titular';
