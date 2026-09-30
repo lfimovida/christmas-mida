@@ -21,6 +21,10 @@ class MidaNavigation
         'monthly_receipts' => ['comissoes', 'os recibos do mês'],
         'commissions' => ['comissoes', 'as comissões'],
         'processes' => ['processes', 'os processos de crédito'],
+        // O simulador interno: a página «Simular» (/simular) oferece-o a todos
+        // os perfis autenticados. O `verified` da rota não trava ninguém (User
+        // não implementa MustVerifyEmail), por isso a Mida também não exige.
+        'credit_simulator' => ['credit-simulator.internal', 'o simulador de crédito'],
         'policies' => ['proposal.review', 'as apólices'],
         'at_risk_policies' => ['reminders.at-risk', 'as apólices em risco'],
         'leads' => ['leads.index', 'as leads'],
@@ -68,6 +72,9 @@ class MidaNavigation
     private const TARGET_NOUNS = [
         'calendar' => 'calendario',
         'notifications' => 'notificacoes',
+        // Antes de «processos de credito»: sem destino próprio, o modelo
+        // mandava «abre o simulador de crédito» para /processos.
+        'credit_simulator' => 'simulador de credito(?: habitacao)?',
         'processes' => 'processos(?: de credito)?',
         'at_risk_policies' => 'apolices em risco',
         'policies' => 'apolices',
@@ -444,14 +451,15 @@ class MidaNavigation
         $homepageRole = HomepageController::homepageRole((string) $user->getRoleNames()->first());
         if ($destination === 'leads' && !in_array($homepageRole, self::LEAD_CENTRE_ROLES, true)) {
             // A recusa tem de ser VERDADE: ao contrário de /processes e
-            // /proposta/revisao, a rota /leads só exige email confirmado — quem
-            // colar o URL na barra entra. O que não existe é o ecrã no perfil
+            // /proposta/revisao, a rota /leads só exige sessão — quem colar o
+            // URL na barra entra. O que não existe é o ecrã no perfil
             // dele, e é isso que a frase diz.
             return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
-        if ($destination === 'leads' && !$user->hasVerifiedEmail()) {
-            return $this->failure('Confirme o seu endereço de email antes de abrir esta página.');
-        }
+        // Sem verificação de email: o `verified` de /leads e /simulador-credito
+        // não trava ninguém (User não implementa MustVerifyEmail), e recusar aqui
+        // era dizer a quase todos que confirmassem um email que a plataforma
+        // nunca pede (MidaPlatformMapTest).
         if (in_array($destination, ['documents', 'calendar'], true)
             && !isset(self::ACADEMY_DESTINATIONS[$homepageRole])
             && !HomepageNavigationAccess::genericDocumentsCalendar($user)) {
