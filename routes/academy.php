@@ -90,9 +90,9 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin'])->prefix('acad
     Route::delete('/rascunhos/{id}', [AcademyQuizDraftsController::class, 'destroy'])->name('academy.drafts.destroy');
     Route::post('/rascunhos/{id}/finalizar', [AcademyQuizDraftsController::class, 'complete'])->name('academy.drafts.complete');
 
-    // Quiz Attempts - management
-    Route::post('/quizzes/{quizId}/iniciar', [AcademyQuizAttemptsController::class, 'start'])->name('academy.quizzes.start');
-    Route::post('/tentativas/{attemptId}/submeter', [AcademyQuizAttemptsController::class, 'submit'])->name('academy.quiz-attempts.submit');
+    // Quiz Attempts - management. LF-100435 — iniciar/submeter são só do formando
+    // (grupo role:Trainee mais abaixo): as rotas com o mesmo método e URI que aqui
+    // estavam eram substituídas por essas, e os nomes não existiam em runtime.
     Route::post('/tentativas/{attemptId}/avaliar', [AcademyQuizAttemptsController::class, 'grade'])->name('academy.quiz-attempts.grade');
 
     // Module Evaluations - management

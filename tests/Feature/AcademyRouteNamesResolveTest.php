@@ -48,4 +48,21 @@ class AcademyRouteNamesResolveTest extends TestCase
         }
         $this->assertSame([], $missing, 'Nomes de rota da Academia que não existem');
     }
+
+    /**
+     * O mesmo defeito visto do lado da definição: um nome declarado em
+     * routes/academy.php que não existe em runtime é uma rota substituída por
+     * outra com o mesmo método e URI registada depois.
+     */
+    public function test_every_route_name_declared_in_the_academy_routes_file_exists(): void
+    {
+        preg_match_all("/->name\\(\\s*'([a-z0-9_.\\-]+)'/i", file_get_contents(base_path('routes/academy.php')), $m);
+
+        // Âncora positiva: o ficheiro declara dezenas de nomes, incluindo o da direção.
+        $this->assertGreaterThan(50, count($m[1]));
+        $this->assertContains('academy.trainer.quiz-attempts.show', $m[1]);
+
+        $shadowed = array_values(array_filter($m[1], fn ($name) => ! Route::has($name)));
+        $this->assertSame([], $shadowed, 'Nomes declarados em routes/academy.php que não existem em runtime');
+    }
 }
