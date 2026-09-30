@@ -37,8 +37,10 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirect
     Route::get('/quizzes', [AcademyQuizzesController::class, 'index'])->name('academy.quizzes.index');
     Route::get('/quizzes/{id}', [AcademyQuizzesController::class, 'show'])->where('id', '[0-9]+')->name('academy.quizzes.show');
 
-    // Quiz Attempts - view only
-    Route::get('/tentativas/{attemptId}', [AcademyQuizAttemptsController::class, 'show'])->name('academy.quiz-attempts.show');
+    // Quiz Attempts - view only: a direção vê-as em /academia/formador/tentativas/{id}
+    // (academy.trainer.quiz-attempts.show). LF-100435 — a rota que aqui estava
+    // tinha o mesmo URI da do formando (mais abaixo), que a substituía: o nome
+    // academy.quiz-attempts.show não existia em runtime.
 
     // Documents - view/download only
     Route::get('/documentos', [AcademyDocumentsController::class, 'index'])->name('academy.documents.index');
