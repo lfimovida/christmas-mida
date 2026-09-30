@@ -50,6 +50,12 @@ class AcademyQuizAttemptAccessTest extends TestCase
 
     private AcademyQuizAttempt $attempt;
 
+    private AcademyClassEnrollment $enrollment;
+
+    private AcademyClass $otherClass;
+
+    private int $answerId;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -64,12 +70,12 @@ class AcademyQuizAttemptAccessTest extends TestCase
 
         $class = $this->makeClass($this->mainTrainer->id);
         $class->additionalTrainers()->sync([$this->extraTrainer->id]);
-        $otherClass = $this->makeClass($this->otherTrainer->id);
+        $otherClass = $this->otherClass = $this->makeClass($this->otherTrainer->id);
 
         $this->owner = $this->trainee('Olga Dona');
         $this->classmate = $this->trainee('Carla Colega');
         $this->outsider = $this->trainee('Filipe Fora');
-        $enrollment = $this->enroll($class, $this->owner);
+        $enrollment = $this->enrollment = $this->enroll($class, $this->owner);
         $this->enroll($class, $this->classmate);
         $this->enroll($otherClass, $this->outsider);
 
@@ -99,12 +105,12 @@ class AcademyQuizAttemptAccessTest extends TestCase
             'score' => 0,
             'status' => 'completed',
         ]);
-        $this->attempt->answers()->create([
+        $this->answerId = $this->attempt->answers()->create([
             'question_id' => $question->id,
             'selected_option_id' => $wrong->id,
             'is_correct' => false,
             'pontuacao_obtida' => 0,
-        ]);
+        ])->id;
     }
 
     private function userWithRole(string $role, array $attributes = []): User
@@ -188,8 +194,12 @@ class AcademyQuizAttemptAccessTest extends TestCase
 
     public function test_trainee_cannot_open_a_classmates_attempt(): void
     {
-        // Âncora positiva: a mesma rota abre para a dona (teste acima); para a
-        // colega da mesma turma é recusada sem página nenhuma.
+        // Âncora positiva: a mesma rota abre para a dona.
+        $this->actingAs($this->owner->user)
+            ->get(route('academy.trainee.quiz-attempts.show', $this->attempt->id))
+            ->assertOk();
+
+        // A colega da mesma turma é recusada sem página nenhuma.
         $response = $this->actingAs($this->classmate->user)
             ->get(route('academy.trainee.quiz-attempts.show', $this->attempt->id));
 
@@ -236,7 +246,82 @@ class AcademyQuizAttemptAccessTest extends TestCase
 
     public function test_trainer_role_without_trainer_record_is_refused(): void
     {
+        // Âncora positiva: a mesma rota abre para o formador da turma.
+        $this->actingAs($this->mainTrainer->user)
+            ->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))
+            ->assertOk();
+
         $this->actingAs($this->userWithRole('Trainer'))
+            ->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))
+            ->assertForbidden();
+    }
+
+    // ---- Turma da própria inscrição da tentativa (show e grade) -------------------
+
+    private function gradeAs(User $user)
+    {
+        return $this->actingAs($user)->post(route('academy.trainer.quiz-attempts.grade', $this->attempt->id), [
+            'answers' => [['answer_id' => $this->answerId, 'pontuacao_obtida' => 10]],
+            'final_score' => 10,
+        ]);
+    }
+
+    public function test_trainer_of_another_class_of_the_same_trainee_cannot_see_or_grade_this_attempt(): void
+    {
+        // A formanda está também na turma do outro formador, mas a tentativa foi
+        // feita pela inscrição na turma do formador principal.
+        $this->enroll($this->otherClass, $this->owner);
+
+        $this->actingAs($this->otherTrainer->user)
+            ->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))
+            ->assertForbidden();
+        $this->gradeAs($this->otherTrainer->user)->assertForbidden();
+        $this->assertSame('completed', $this->attempt->fresh()->status);
+
+        // Âncora positiva: o formador da turma da tentativa vê e avalia.
+        $this->actingAs($this->mainTrainer->user)
+            ->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))
+            ->assertOk();
+        $this->gradeAs($this->mainTrainer->user)->assertSessionHasNoErrors();
+        $this->assertSame('graded', $this->attempt->fresh()->status);
+    }
+
+    public function test_a_dropped_enrollment_closes_the_attempt_to_the_trainer_but_a_completed_one_does_not(): void
+    {
+        // Âncora positiva: com a inscrição ativa, o formador da turma vê.
+        $this->actingAs($this->mainTrainer->user)
+            ->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))
+            ->assertOk();
+
+        $this->enrollment->update(['status' => 'completed']);
+        $this->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))->assertOk();
+
+        $this->enrollment->update(['status' => 'dropped']);
+        $this->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))->assertForbidden();
+        $this->gradeAs($this->mainTrainer->user)->assertForbidden();
+        $this->assertSame('completed', $this->attempt->fresh()->status);
+
+        // A direção continua a ver.
+        $this->actingAs($this->userWithRole('AcademyDirector'))
+            ->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))
+            ->assertOk();
+    }
+
+    public function test_attempt_without_enrollment_is_seen_by_the_trainer_of_an_active_class_only(): void
+    {
+        $this->attempt->update(['enrollment_id' => null]);
+
+        // Âncora positiva: a formanda está inscrita (ativa) na turma do principal.
+        $this->actingAs($this->mainTrainer->user)
+            ->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))
+            ->assertOk();
+        $this->actingAs($this->otherTrainer->user)
+            ->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))
+            ->assertForbidden();
+
+        // Anulada essa inscrição, já nenhum formador a cobre.
+        $this->enrollment->update(['status' => 'dropped']);
+        $this->actingAs($this->mainTrainer->user)
             ->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))
             ->assertForbidden();
     }

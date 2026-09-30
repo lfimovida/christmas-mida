@@ -305,13 +305,29 @@ class AcademyQuizAttemptsController extends Controller
         }
 
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
-        if (!$trainer) {
-            return false;
+
+        return $trainer && $this->trainerCoversAttempt($trainer, $attempt);
+    }
+
+    /**
+     * LF-100422 — um formador cobre a tentativa quando é formador (principal ou
+     * adicional) da turma da PRÓPRIA inscrição da tentativa e essa inscrição não
+     * foi anulada (`dropped`); `completed` conta, para rever a turma já acabada.
+     * Uma tentativa sem inscrição (teste atribuído diretamente, sem turma ativa
+     * ao iniciar) cai numa inscrição não anulada do formando numa turma dele.
+     * Usado pela leitura (show) e pela avaliação (grade).
+     */
+    private function trainerCoversAttempt(AcademyTrainer $trainer, AcademyQuizAttempt $attempt): bool
+    {
+        $query = AcademyClassEnrollment::where('trainee_id', $attempt->trainee_id)
+            ->where('status', '!=', 'dropped')
+            ->whereIn('class_id', AcademyClass::forTrainer($trainer->id)->select('id'));
+
+        if ($attempt->enrollment_id) {
+            $query->whereKey($attempt->enrollment_id);
         }
 
-        return AcademyClassEnrollment::where('trainee_id', $attempt->trainee_id)
-            ->whereIn('class_id', AcademyClass::forTrainer($trainer->id)->select('id'))
-            ->exists();
+        return $query->exists();
     }
 
     public function grade(Request $request, $attemptId)
@@ -330,12 +346,8 @@ class AcademyQuizAttemptsController extends Controller
             }
 
             // Verify this trainer is affiliated with the trainee's class
-            $trainerClassIds = AcademyClass::forTrainer($trainer->id)->pluck('id');
-            $isAffiliated = AcademyClassEnrollment::where('trainee_id', $attempt->trainee_id)
-                ->whereIn('class_id', $trainerClassIds)
-                ->exists();
-
-            if (!$isAffiliated) {
+            // (LF-100422: a turma da inscrição da tentativa, não anulada).
+            if (!$this->trainerCoversAttempt($trainer, $attempt)) {
                 abort(403, 'Apenas o formador da turma do formando pode avaliar este teste de avaliação.');
             }
         }
