@@ -14,7 +14,8 @@ import test from 'node:test';
 import assert from 'node:assert';
 import { build } from 'esbuild';
 import React from 'react';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { render, act } from './reactHarness.mjs';
@@ -34,9 +35,7 @@ globalThis.route = (name, params = {}) => {
     return `/__route__/${name}?${search}`;
 };
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'wallets-orphan-'));
+const dir = bundleDir('wallets-orphan-');
 const inertiaStub = join(dir, 'inertia-stub.js');
 const chartStub = join(dir, 'chart-stub.js');
 writeFileSync(inertiaStub, INERTIA_STUB);
