@@ -31,7 +31,8 @@ import assert from 'node:assert';
 import { build } from 'esbuild';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -65,9 +66,7 @@ const NULL_STUB = `export default function Nothing() { return null; }`;
 globalThis.route = (name) => '/__route__/' + name;
 globalThis.window = { location: { search: '', pathname: '/painel', origin: 'http://localhost' }, history: { state: {}, replaceState() {} } };
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'equipa-pessoal-'));
+const dir = bundleDir('equipa-pessoal-');
 const stubs = {
     inertia: INERTIA_STUB,
     personal: bodyStub('pessoal'),

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { mkdtempSync, mkdirSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import React from 'react';
@@ -10,9 +10,7 @@ import { act, render } from './reactHarness.mjs';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const settle = () => new Promise(resolve => setTimeout(resolve, 10));
 async function loadCache() {
-    const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-    mkdirSync(cache, { recursive: true });
-    const outfile = join(mkdtempSync(join(cache, 'asset-cache-')), 'bundle.mjs');
+    const outfile = join(bundleDir('asset-cache-'), 'bundle.mjs');
     await build({ entryPoints: [join(root, 'resources/js/Components/Mida/Avatar/visualAssetCache.js')], outfile, bundle: true, format: 'esm', platform: 'node', external: ['react'], logLevel: 'silent',
         plugins: [{ name: 'drei', setup(b) {
             b.onResolve({ filter: /^@react-three\/drei$/ }, () => ({ path: 'drei', namespace: 'stub' }));
