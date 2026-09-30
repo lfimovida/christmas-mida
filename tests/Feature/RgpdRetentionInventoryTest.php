@@ -446,6 +446,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'rvs_syncs'                           => self::SEGUROS . ' — execuções da sincronização RVS',
         'houses'                              => 'imóveis do site imobiliário',
         'manual_article_chunks'               => self::SITE,
+        'manual_article_tombstones'           => self::SITE . ' — slugs do manual apagados no admin (LF-100441)',
         'manual_articles'                     => self::SITE,
         'mida_document_chunks'                => self::SITE . ' (documentos de produto RVS)',
         'news'                                => self::SITE,
