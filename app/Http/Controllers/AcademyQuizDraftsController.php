@@ -20,7 +20,7 @@ class AcademyQuizDraftsController extends Controller
         if ($trainer) {
             // Trainers see only their own drafts
             $drafts = AcademyQuizDraft::where('formador_id', $trainer->id)
-                ->with(['module', 'trainer.user', 'questions', 'sections'])
+                ->with(['module', 'trainer.user:id,name', 'questions', 'sections'])
                 ->withCount(['questions', 'sections'])
                 ->orderBy('updated_at', 'desc')
                 ->get()
@@ -31,7 +31,7 @@ class AcademyQuizDraftsController extends Controller
                 });
         } else {
             // AcademyDirector sees all drafts
-            $drafts = AcademyQuizDraft::with(['module', 'trainer.user', 'questions', 'sections'])
+            $drafts = AcademyQuizDraft::with(['module', 'trainer.user:id,name', 'questions', 'sections'])
                 ->withCount(['questions', 'sections'])
                 ->orderBy('updated_at', 'desc')
                 ->get()
@@ -51,7 +51,7 @@ class AcademyQuizDraftsController extends Controller
     public function create()
     {
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
-        $trainers = AcademyTrainer::where('is_active', true)->with('user')->get();
+        $trainers = AcademyTrainer::where('is_active', true)->with('user:id,name')->get();
         $user = Auth::user();
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
 
@@ -215,7 +215,7 @@ class AcademyQuizDraftsController extends Controller
         $draft->is_created_by_current_user = $isAcademyDirector && is_null($draft->formador_id);
 
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
-        $trainers = AcademyTrainer::where('is_active', true)->with('user')->get();
+        $trainers = AcademyTrainer::where('is_active', true)->with('user:id,name')->get();
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
 
         return Inertia::render('Academy/Quizzes/Edit', [
