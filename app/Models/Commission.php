@@ -25,6 +25,16 @@ class Commission extends Model
         'cancellation_debt_deducted' => 'float',
     ];
 
+    /**
+     * As linhas de um mês. LF-100433: é esta forma (year = ? AND month = ?)
+     * que usa o índice commissions_year_month_index — o FOR UPDATE da geração
+     * passa por aqui e o teste de locks também, para não divergirem.
+     */
+    public function scopeForMonth($query, int $year, int $month)
+    {
+        return $query->where('year', $year)->where('month', $month);
+    }
+
     public function policies()
     {
         return $this->hasMany(CommissionPolicy::class);
