@@ -1,6 +1,7 @@
 import NavButton from "@/Components/Dashboard/NavButton";
 import PersonalDashboard from "@/Components/Dashboard/Personal";
 import TeamDashboard from "@/Components/Dashboard/Team";
+import WalletsDashboard from "@/Components/Dashboard/WalletsDashboard";
 
 export default function CoordinatorDashboard({ role, reference, resultados }) {
 
@@ -11,6 +12,7 @@ export default function CoordinatorDashboard({ role, reference, resultados }) {
                     <NavButton label="C's" path="dashboard.cs" active={reference === 'cs'} />
                     <NavButton label="DE's" path="dashboard.des" active={reference === 'des'} />
                     <NavButton label="DDJ's" path="dashboard.ddjs" active={reference === 'ddjs'} />
+                    <NavButton label="Carteiras" path="dashboard.wallets" active={reference === 'wallets'} />
                     <NavButton label="Pessoal" path="dashboard" active={reference === 'people'} />
                 </div>
             </div>
@@ -21,7 +23,9 @@ export default function CoordinatorDashboard({ role, reference, resultados }) {
              * was labelled "Sul/Norte" and fell through to the team component.
              */}
             {reference === "people" && <PersonalDashboard resultados={resultados} />}
-            {reference !== "people" && <TeamDashboard resultados={resultados} />}
+            {/* LF-100408 — carteiras com nomes, só da própria subárvore. */}
+            {reference === "wallets" && <WalletsDashboard resultados={resultados} />}
+            {reference !== "people" && reference !== "wallets" && <TeamDashboard resultados={resultados} />}
         </>
     );
 }
