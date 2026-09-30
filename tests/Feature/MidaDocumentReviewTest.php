@@ -361,7 +361,8 @@ class MidaDocumentReviewTest extends TestCase
             $this->assertSame([$p->id], MidaToolRegistry::proposalsTouched('get_process_documents_status', ['process_number' => $said], $result), $said);
         }
         // O rótulo que a própria plataforma imprime usa o sinal de grau: «Processo N° GC 5011».
-        foreach (['GC ' . $digits->number, 'Processo N° GC ' . $digits->number, 'n.º ' . $digits->number, '#' . $digits->number] as $said) {
+        foreach (['GC ' . $digits->number, 'Processo N° GC ' . $digits->number, 'n.º ' . $digits->number, '#' . $digits->number,
+            'Processo nº: ' . $digits->number] as $said) {
             $this->assertSame($digits->id, $resolved($ask(['process_number' => $said])), $said);
         }
         // O número dito no campo do id (o modelo nem sempre escolhe o campo certo).
@@ -386,6 +387,53 @@ class MidaDocumentReviewTest extends TestCase
         $outside = $this->process();
         $outside->forceFill(['number' => (string) $gcOwn->id])->save();
         $this->assertSame($gcOwn->id, $resolved($ask(['process_number' => (string) $gcOwn->id], $gc)));
+
+        // O mesmo pelo lado do id: um processo fora do âmbito cujo ID é o número
+        // de um processo do âmbito não pode ganhar a pesquisa por id.
+        $gcNumbered = $this->process();
+        $gcNumbered->update(['credit_manager_id' => $gc->id]);
+        $gcNumbered->forceFill(['number' => (string) $outside->id])->save();
+        $this->assertSame($gcNumbered->id, $resolved($ask(['process_id' => $outside->id], $gc)));
+    }
+
+    /**
+     * LF-100271 — o get_process e o get_fine_summary também aceitam o número,
+     * pelo mesmo resolvedor, cada um no âmbito que já tinha.
+     */
+    public function test_get_process_and_fine_summary_also_find_the_process_by_number(): void
+    {
+        $p = $this->process();
+        $p->forceFill(['number' => 'LFS.09.012'])->save();
+        $registry = app(MidaToolRegistry::class);
+
+        foreach (['get_process' => 'id', 'get_fine_summary' => 'process_id'] as $tool => $idField) {
+            // Âncora: pelo id interno continua a funcionar.
+            $this->assertTrue($registry->execute($tool, [$idField => $p->id], $this->manager)['ok'], $tool);
+
+            foreach (['LFS.09.012', 'GC LFS.09.012', 'Processo nº: LFS.09.012'] as $said) {
+                $result = $registry->execute($tool, ['process_number' => $said], $this->manager);
+                $this->assertTrue($result['ok'], "{$tool} {$said}");
+                $this->assertSame($p->id, json_decode($result['content'], true)['process_id'], "{$tool} {$said}");
+                $this->assertSame([$p->id], MidaToolRegistry::proposalsTouched($tool, ['process_number' => $said], $result), "{$tool} {$said}");
+            }
+        }
+
+        // O âmbito do get_fine_summary: os papéis que vêem FINEs vêem todos os
+        // processos de CRÉDITO, e só esses. Um processo de seguros com o mesmo
+        // tipo de número não entra, nem pelo número nem pelo id.
+        BusinessSector::firstOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'seguros']);
+        $insurance = Proposal::create(['business_sector_id' => 1, 'proposal_status_id' => $p->proposal_status_id,
+            'creator_id' => $this->manager->id, 'stage' => 'Novo', 'priority' => 'media']);
+        $insurance->forceFill(['number' => 'LFS.09.099'])->save();
+        $this->assertFalse($registry->execute('get_fine_summary', ['process_number' => 'LFS.09.099'], $this->manager)['ok']);
+        $this->assertFalse($registry->execute('get_fine_summary', ['process_id' => $insurance->id], $this->manager)['ok']);
+
+        // O âmbito de cada ferramenta mantém-se: um Consultor que não criou nem
+        // tem o processo atribuído não o encontra pelo número.
+        $consultant = $this->user('Consultant');
+        $this->assertFalse($registry->execute('get_process', ['process_number' => 'LFS.09.012'], $consultant)['ok']);
+        $p->update(['assigned_id' => $consultant->id]);
+        $this->assertTrue($registry->execute('get_process', ['process_number' => 'LFS.09.012'], $consultant)['ok']);
     }
 
     public function test_document_review_does_not_expand_existing_lookup_pipeline_or_note_scope(): void
