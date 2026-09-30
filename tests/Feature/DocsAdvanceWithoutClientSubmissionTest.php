@@ -608,7 +608,229 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
         $response->assertSessionHasErrors('file');
     }
 
+    // ——— Pedidos públicos do cliente: decidem sobre o processo bloqueado ———
+
+    /**
+     * O cliente apaga o CC no mesmo instante em que a gestora avança: o pedido
+     * dele leu o documento ainda «pendente». Debaixo do bloqueio relê processo e
+     * documento — um CC que a gestora acabou de validar, num processo já
+     * aprovado, não pode desaparecer.
+     */
+    public function test_a_client_delete_racing_the_advance_keeps_the_approved_cc(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('private');
+        \Illuminate\Support\Facades\Storage::fake('local');
+
+        $proposal = $this->makeProcess();
+        $this->giveIdentityCc($proposal); // CC antigo: created_by null, pendente — o cliente pode apagá-lo
+        $this->staffFillsTheRest($proposal);
+        $cc = Document::where('document_type', 'cc')->where('document_side', 'front')->firstOrFail();
+
+        $done = false;
+        Document::retrieved(function (Document $read) use (&$done, $cc, $proposal) {
+            if ($done || $read->id !== $cc->id || ! $this->calledFrom(\App\Http\Controllers\DocumentUploadController::class)) {
+                return;
+            }
+
+            $done = true;
+            $this->assertNull(FundingDocumentRequestService::advanceWithoutClientSubmission(
+                Proposal::findOrFail($proposal->id),
+                $this->creditManager
+            ));
+        });
+
+        $response = $this->delete(route('public.docs.delete', $proposal->docs_request_token), ['document_id' => $cc->id]);
+
+        $this->assertTrue($done, 'a gestora avançou a meio do pedido');
+        $this->assertNotNull($proposal->fresh()->docs_approved_at);
+        $this->assertSame('approved', $cc->fresh()?->review_status, 'o CC validado pela gestora foi apagado de um processo aprovado');
+        $response->assertSessionHasErrors('file');
+    }
+
+    /**
+     * O mesmo com a validação de UM documento (sem aprovar a documentação
+     * toda): o processo continua em aberto, por isso é a releitura do próprio
+     * documento debaixo do bloqueio que recusa.
+     */
+    public function test_a_client_delete_racing_the_validation_of_that_document_is_refused(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('private');
+        \Illuminate\Support\Facades\Storage::fake('local');
+
+        $proposal = $this->makeProcess();
+        $statement = $this->slotUpload($proposal, $this->requirement('Extratos bancários'), createdBy: null);
+
+        $done = false;
+        Document::retrieved(function (Document $read) use (&$done, $statement) {
+            if ($done || $read->id !== $statement->id || ! $this->calledFrom(\App\Http\Controllers\DocumentUploadController::class)) {
+                return;
+            }
+
+            $done = true;
+            \Illuminate\Support\Facades\DB::table('documents')->where('id', $statement->id)->update([
+                'review_status' => 'approved',
+                'reviewed_by'   => $this->creditManager->id,
+                'reviewed_at'   => now(),
+            ]);
+        });
+
+        $response = $this->delete(route('public.docs.delete', $proposal->docs_request_token), ['document_id' => $statement->id]);
+
+        $this->assertTrue($done, 'a gestora validou o extrato a meio do pedido');
+        $this->assertNull($proposal->fresh()->docs_approved_at);
+        $this->assertSame('approved', $statement->fresh()?->review_status, 'o extrato validado foi apagado');
+        $response->assertSessionHasErrors('file');
+    }
+
+    /** Controlo: sem corrida, o cliente apaga o CC pendente que carregou. */
+    public function test_the_client_still_deletes_a_pending_cc(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('private');
+        \Illuminate\Support\Facades\Storage::fake('local');
+
+        $proposal = $this->makeProcess();
+        $this->giveIdentityCc($proposal);
+        $cc = Document::where('document_type', 'cc')->where('document_side', 'front')->firstOrFail();
+
+        $this->delete(route('public.docs.delete', $proposal->docs_request_token), ['document_id' => $cc->id])
+            ->assertSessionHasNoErrors();
+
+        $this->assertNull($cc->fresh());
+        $this->assertSame(1, Document::where('document_type', 'cc')->count(), 'só o lado apagado sai');
+    }
+
+    /**
+     * Re-submissão parcial: já há uma submissão em validação, o cliente junta
+     * mais um ficheiro e volta a carregar em «Submeter». O ficheiro é
+     * publicado, a submissão é re-carimbada e o histórico diz «Cliente
+     * adicionou mais documentos».
+     */
+    public function test_a_partial_resubmission_publishes_the_new_file(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->giveIdentityCc($proposal);
+        $first = $this->slotUpload($proposal, $this->requirement('Extratos bancários'), createdBy: null);
+        $earlier = now()->subDays(2)->startOfSecond();
+        $proposal->forceFill(['docs_submitted_at' => $earlier, 'stage' => 'Documentos em validação'])->save();
+        $added = $this->slotUpload($proposal, $this->requirement('Recibos de vencimento'), createdBy: null, submitted: false);
+
+        $this->post(route('public.docs.submit', $proposal->docs_request_token))
+            ->assertSessionHasNoErrors();
+
+        $this->assertNotNull($added->fresh()->submitted_at, 'o ficheiro novo chegou à equipa');
+        $proposal = $proposal->fresh();
+        $this->assertTrue($proposal->docs_submitted_at->gt($earlier), 'a submissão foi re-carimbada');
+        $this->assertSame('Documentos em validação', $proposal->stage);
+        $history = ProposalStatusHistory::where('proposal_id', $proposal->id)->pluck('description');
+        $this->assertTrue($history->contains(fn ($d) => str_starts_with($d, 'Cliente adicionou mais documentos')));
+        $this->assertFalse($history->contains(fn ($d) => str_starts_with($d, 'Cliente submeteu')), 'não é uma primeira submissão');
+        $this->assertNotNull($first->fresh()->submitted_at);
+    }
+
+    /**
+     * Um 2.º titular é acrescentado a meio do pedido do cliente (ainda sem
+     * RGPD), depois das verificações iniciais: o «Submeter» volta a verificar
+     * debaixo do bloqueio e recusa.
+     */
+    public function test_a_submit_racing_a_new_holder_without_rgpd_is_refused(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->giveIdentityCc($proposal);
+        $pending = $this->slotUpload($proposal, $this->requirement('Extratos bancários'), createdBy: null, submitted: false);
+        $this->holderAddedRightAfterTheClientReads($proposal);
+
+        $response = $this->post(route('public.docs.submit', $proposal->docs_request_token));
+
+        $this->assertTrue($proposal->fresh()->documentsBlockedByPendingRgpd(), 'o 2.º titular entrou a meio do pedido');
+        $this->assertNull($pending->fresh()->submitted_at, 'nada é publicado sem o RGPD da Marta');
+        $proposal = $proposal->fresh();
+        $this->assertNull($proposal->docs_submitted_at);
+        $this->assertSame('Documentos requisitados', $proposal->stage);
+        $response->assertSessionHasErrors(['submit' => 'Ainda falta a assinatura do RGPD de Marta Silva. Assim que estiver assinada, podes submeter a documentação.']);
+    }
+
+    /** O mesmo para um carregamento. */
+    public function test_an_upload_racing_a_new_holder_without_rgpd_is_refused(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('private');
+        \Illuminate\Support\Facades\Storage::fake('local');
+
+        $proposal = $this->makeProcess();
+        $this->giveIdentityCc($proposal);
+        $payslips = $this->requirement('Recibos de vencimento');
+        $this->holderAddedRightAfterTheClientReads($proposal);
+
+        $response = $this->post(route('public.docs.upload', $proposal->docs_request_token), [
+            'required_document_id' => $payslips->id,
+            'account_holder_id'    => $this->holder($proposal)->id,
+            'file'                 => \Illuminate\Http\UploadedFile::fake()->create('recibo-setembro.pdf', 40, 'application/pdf'),
+        ]);
+
+        $this->assertTrue($proposal->fresh()->documentsBlockedByPendingRgpd(), 'o 2.º titular entrou a meio do pedido');
+        $this->assertSame(0, Document::where('proposal_id', $proposal->id)
+            ->where('funding_required_document_id', $payslips->id)->count(), 'nenhum ficheiro entra sem o RGPD da Marta');
+        $response->assertSessionHasErrors(['file' => 'Ainda falta a assinatura do RGPD de Marta Silva. Assim que estiver assinada, podes voltar a carregar documentos.']);
+    }
+
+    /** Controlo dos dois acima: sem o titular novo, o mesmo carregamento entra. */
+    public function test_the_same_upload_without_the_race_is_stored(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('private');
+        \Illuminate\Support\Facades\Storage::fake('local');
+
+        $proposal = $this->makeProcess();
+        $this->giveIdentityCc($proposal);
+        $payslips = $this->requirement('Recibos de vencimento');
+
+        $this->post(route('public.docs.upload', $proposal->docs_request_token), [
+            'required_document_id' => $payslips->id,
+            'account_holder_id'    => $this->holder($proposal)->id,
+            'file'                 => \Illuminate\Http\UploadedFile::fake()->create('recibo-setembro.pdf', 40, 'application/pdf'),
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame(1, Document::where('proposal_id', $proposal->id)
+            ->where('funding_required_document_id', $payslips->id)->count());
+    }
+
     // ——— Helpers das corridas ———
+
+    /**
+     * Um 2.º titular, ainda sem RGPD assinado, entra depois das verificações
+     * do pedido público e antes da escrita: comita mesmo antes de o pedido
+     * obter o bloqueio (o gancho corre na leitura bloqueada, que é quando a
+     * cópia do cliente o passa a ver).
+     */
+    private function holderAddedRightAfterTheClientReads(Proposal $proposal): void
+    {
+        $done = false;
+
+        Proposal::retrieved(function (Proposal $read) use (&$done, $proposal) {
+            $underTheLock = collect(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 80))
+                ->contains(fn ($frame) => ($frame['function'] ?? null) === 'underRgpdLock');
+            if ($done || $read->id !== $proposal->id || ! $underTheLock) {
+                return;
+            }
+
+            $done = true;
+            $holder = new AccountHolder();
+            $holder->forceFill([
+                'funding_proposal_id' => FundingProposal::where('proposal_id', $proposal->id)->value('id'),
+                'name'                => 'Marta Silva',
+                'email'               => 'marta@teste.pt',
+                'phone_number'        => '913456789',
+                'first_holder'        => false,
+            ])->save();
+            (new ProposalRgpdConsent())->forceFill([
+                'proposal_id'       => $proposal->id,
+                'account_holder_id' => $holder->id,
+                'client_email'      => $holder->email,
+                'client_name'       => $holder->name,
+                'token'             => Str::random(48),
+                'sent_at'           => now(),
+            ])->save();
+        });
+    }
+
 
     /** A retirada comita logo a seguir à leitura do controlador (padrão do RgpdWithdrawnProcessLockTest). */
     private function withdrawRightAfterTheControllerReads(Proposal $proposal): void

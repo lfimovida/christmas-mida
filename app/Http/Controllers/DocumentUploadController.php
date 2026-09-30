@@ -386,6 +386,14 @@ class DocumentUploadController extends Controller
             if ($locked->docs_approved_at !== null) {
                 return back()->withErrors(['file' => 'A documentação já foi aprovada. Não é possível alterar.']);
             }
+            // O mesmo para o RGPD: um 2.º titular acrescentado a meio do pedido
+            // ainda não consentiu.
+            if ($locked->documentsBlockedByPendingRgpd()) {
+                return back()->withErrors([
+                    'file' => 'Ainda falta a assinatura do RGPD de ' . self::holderList($locked)
+                        . '. Assim que estiver assinada, podes voltar a carregar documentos.',
+                ]);
+            }
 
             try {
                 FundingDocumentRequestService::storeUploadedDocument(
@@ -450,14 +458,44 @@ class DocumentUploadController extends Controller
             return back()->withErrors(['file' => 'Documento não encontrado.']);
         }
 
+        $refusal = self::deleteRefusal($document);
+        if ($refusal !== null) {
+            return back()->withErrors(['file' => $refusal]);
+        }
+
+        // Relido debaixo do bloqueio do processo — o mesmo que a aprovação e o
+        // «Avançar sem submissão» (LF-100442) tomam: sem isto, um CC que a
+        // gestora validou entre a leitura acima e o apagamento era apagado de
+        // um processo já aprovado, sem ninguém saber.
+        return self::underRgpdLock($proposal, function (Proposal $locked) use ($document) {
+            if ($locked->docs_approved_at !== null) {
+                return back()->withErrors(['file' => 'A documentação já foi aprovada. Não é possível alterar.']);
+            }
+
+            $current = Document::whereKey($document->id)->lockForUpdate()->first();
+            if (!$current) {
+                return back()->withErrors(['file' => 'Documento não encontrado.']);
+            }
+            $refusal = self::deleteRefusal($current);
+            if ($refusal !== null) {
+                return back()->withErrors(['file' => $refusal]);
+            }
+
+            DocumentStorageService::deleteDocument($current);
+
+            return back();
+        });
+    }
+
+    /** Porque é que o cliente não pode apagar este documento, ou null se pode. */
+    private static function deleteRefusal(Document $document): ?string
+    {
         // A document the credit team has already approved is a decision taken on
         // this side: removing it here is a hard delete, the slot would go back to
         // "Não submetido" and nobody would be told. Rejected ones stay removable
         // on purpose — replacing them is exactly what the client was asked to do.
         if ($document->review_status === 'approved') {
-            return back()->withErrors([
-                'file' => 'Este ficheiro já está em análise pela nossa equipa e não pode ser removido. Se precisares de enviar outra versão, usa «Adicionar mais».',
-            ]);
+            return 'Este ficheiro já está em análise pela nossa equipa e não pode ser removido. Se precisares de enviar outra versão, usa «Adicionar mais».';
         }
 
         // Same protection for a file the team filed through "Outros Documentos"
@@ -466,14 +504,10 @@ class DocumentUploadController extends Controller
         // client hard-delete it here would silently undo the team's work and
         // reopen the slot in the reminders.
         if ($document->created_by !== null) {
-            return back()->withErrors([
-                'file' => 'Este ficheiro foi adicionado pela nossa equipa e não pode ser removido aqui. Se não corresponder ao pedido, fala com o teu consultor.',
-            ]);
+            return 'Este ficheiro foi adicionado pela nossa equipa e não pode ser removido aqui. Se não corresponder ao pedido, fala com o teu consultor.';
         }
 
-        DocumentStorageService::deleteDocument($document);
-
-        return back();
+        return null;
     }
 
     /**
@@ -521,6 +555,12 @@ class DocumentUploadController extends Controller
             // gravada, uma linha «Cliente submeteu» e a GC notificada.
             if ($locked->docs_approved_at) {
                 return back()->withErrors(['submit' => 'A documentação já foi aprovada.']);
+            }
+            if ($locked->documentsBlockedByPendingRgpd()) {
+                return back()->withErrors([
+                    'submit' => 'Ainda falta a assinatura do RGPD de ' . self::holderList($locked)
+                        . '. Assim que estiver assinada, podes submeter a documentação.',
+                ]);
             }
 
             FundingDocumentRequestService::submitForReview($locked);
