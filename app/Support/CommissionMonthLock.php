@@ -68,38 +68,87 @@ final class CommissionMonthLock
      */
     public static function deleteOpenCommissionPolicies(string $policyNumber, array $context = []): array
     {
+        [$open, $closed] = self::partitionCommissionPolicies($policyNumber);
+
+        if ($open !== []) {
+            CommissionPolicy::whereIn('id', $open)->delete();
+        }
+
+        if ($closed !== []) {
+            Log::info('Linhas de comissão de meses fechados mantidas ao apagar a apólice (LF-100434)', $context + [
+                'policy_number' => $policyNumber,
+                'kept_ids' => $closed,
+            ]);
+        }
+
+        return ['deleted' => count($open), 'kept' => count($closed)];
+    }
+
+    /**
+     * LF-100434 — renumerar uma apólice (PolicyController::update) reescrevia
+     * o `policy_number` do detalhe de TODOS os meses, pagos incluídos: o PDF
+     * e a lista de um mês pago mostravam depois um número que não era o do
+     * pagamento. Só as linhas dos meses por pagar acompanham o novo número;
+     * as dos meses fechados ficam com o número com que foram pagas.
+     *
+     * @param  array<string, mixed>  $context  quem pediu e por onde (fica no log)
+     * @return array{renamed: int, kept: int}
+     */
+    public static function renameOpenCommissionPolicies(string $oldNumber, string $newNumber, array $context = []): array
+    {
+        [$open, $closed] = self::partitionCommissionPolicies($oldNumber);
+
+        if ($open !== []) {
+            CommissionPolicy::whereIn('id', $open)->update(['policy_number' => $newNumber]);
+        }
+
+        if ($closed !== []) {
+            Log::info('Linhas de comissão de meses fechados mantêm o número antigo ao renumerar a apólice (LF-100434)', $context + [
+                'old_number' => $oldNumber,
+                'new_number' => $newNumber,
+                'kept_ids' => $closed,
+            ]);
+        }
+
+        return ['renamed' => count($open), 'kept' => count($closed)];
+    }
+
+    /** Uma linha de detalhe pertence a um mês fechado? (mês da comissão dela) */
+    public static function isCommissionPolicyLocked(CommissionPolicy $row): bool
+    {
+        $commission = $row->commission;
+
+        return $commission !== null && self::isLocked((int) $commission->year, (int) $commission->month);
+    }
+
+    /**
+     * As linhas de uma apólice, separadas pelo mês da comissão de cada uma.
+     *
+     * @return array{0: list<int>, 1: list<int>}  [ids em meses abertos, ids em meses fechados]
+     */
+    private static function partitionCommissionPolicies(string $policyNumber): array
+    {
         $rows = CommissionPolicy::where('policy_number', $policyNumber)
             ->with('commission:id,year,month')
             ->get(['id', 'commission_id']);
 
         $closedMonths = [];
-        $keep = [];
-        $delete = [];
+        $open = [];
+        $closed = [];
         foreach ($rows as $row) {
             $commission = $row->commission;
             $key = $commission ? "{$commission->year}-{$commission->month}" : null;
-            $closed = $commission
+            $isClosed = $commission
                 && ($closedMonths[$key] ??= self::isLocked((int) $commission->year, (int) $commission->month));
 
-            if ($closed) {
-                $keep[] = $row->id;
+            if ($isClosed) {
+                $closed[] = $row->id;
             } else {
-                $delete[] = $row->id;
+                $open[] = $row->id;
             }
         }
 
-        if ($delete !== []) {
-            CommissionPolicy::whereIn('id', $delete)->delete();
-        }
-
-        if ($keep !== []) {
-            Log::info('Linhas de comissão de meses pagos mantidas ao apagar a apólice (LF-100434)', $context + [
-                'policy_number' => $policyNumber,
-                'kept_ids' => $keep,
-            ]);
-        }
-
-        return ['deleted' => count($delete), 'kept' => count($keep)];
+        return [$open, $closed];
     }
 
     /** Comissões que fecham o mês: estado pago/por pagar, ou recibo anexado. */

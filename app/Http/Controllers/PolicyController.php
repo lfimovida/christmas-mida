@@ -369,7 +369,8 @@ class PolicyController extends Controller
             $policy->number = $newNumber;
             $policy->save();
 
-            CommissionPolicy::where('policy_number', $oldNumber)->update(['policy_number' => $newNumber]);
+            // LF-100434 — o detalhe de meses fechados fica com o número com que foi pago.
+            CommissionMonthLock::renameOpenCommissionPolicies($oldNumber, $newNumber, ['entry' => 'PolicyController::update', 'user_id' => $user->id]);
             DB::table('import_conflicts')->where('policy_number', $oldNumber)->update(['policy_number' => $newNumber]);
 
             DB::table('policy_number_changes')->insert([
