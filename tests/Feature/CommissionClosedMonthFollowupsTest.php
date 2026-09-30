@@ -72,12 +72,12 @@ class CommissionClosedMonthFollowupsTest extends TestCase
         $this->agent->assignRole('Consultant');
     }
 
-    private function commission(int $month, string $slug = 'pending-receipt'): Commission
+    private function commission(int $month, string $slug = 'pending-receipt', int $year = self::YEAR, ?User $user = null): Commission
     {
         return Commission::create([
-            'year' => self::YEAR,
+            'year' => $year,
             'month' => $month,
-            'user_id' => $this->agent->id,
+            'user_id' => ($user ?? $this->agent)->id,
             'commission_status_id' => CommissionStatus::firstWhere('slug', $slug)->id,
             'total_api' => 1000,
             'gross_commission' => 321.87,
@@ -256,6 +256,45 @@ class CommissionClosedMonthFollowupsTest extends TestCase
         $this->assertDetailKept($keep);
     }
 
+    /**
+     * O mês vem de cada linha, com o ano: maio de 2025 pago não fecha maio de
+     * 2026. As duas ordens de inserção, porque uma cache por mês sem o ano
+     * erra conforme a ordem em que os vê.
+     */
+    public function test_the_same_month_of_another_year_is_judged_on_its_own(): void
+    {
+        foreach ([[2025, 2026], [2026, 2025]] as [$first, $second]) {
+            $number = "07/{$first}{$second}";
+            $rows = [];
+            foreach ([$first, $second] as $year) {
+                $commission = $this->commission(self::PAID_MONTH, $year === 2025 ? 'paid' : 'pending-receipt', $year);
+                $rows[$year] = $this->commissionPolicy($commission, $number);
+            }
+
+            $this->assertSame(['deleted' => 1, 'kept' => 1], CommissionMonthLock::deleteOpenCommissionPolicies($number));
+            $this->assertDetailKept($rows[2025]);
+            $this->assertNull(CommissionPolicy::find($rows[2026]->id), "Ordem {$first}→{$second}: o detalhe de 2026 (por pagar) ficou.");
+
+            Commission::query()->delete();
+        }
+    }
+
+    /**
+     * O fecho é do MÊS (definição do LF-100421), não da comissão: a linha de
+     * uma comissão ainda por pagar fica se outra pessoa já foi paga nesse mês.
+     */
+    public function test_a_month_closed_by_someone_elses_payment_keeps_the_detail(): void
+    {
+        $colleague = User::factory()->create();
+        $this->commission(self::PAID_MONTH, 'paid', self::YEAR, $colleague);
+        $keep = $this->commissionPolicy($this->commission(self::PAID_MONTH), '07/654321');
+        $drop = $this->commissionPolicy($this->commission(self::OPEN_MONTH), '07/654321');
+
+        $this->assertSame(['deleted' => 1, 'kept' => 1], CommissionMonthLock::deleteOpenCommissionPolicies('07/654321'));
+        $this->assertDetailKept($keep);
+        $this->assertNull(CommissionPolicy::find($drop->id));
+    }
+
     // ── 1. Comando: mês publicado ───────────────────────────────────────
 
     public function test_command_regenerates_an_unpublished_month(): void
@@ -275,7 +314,9 @@ class CommissionClosedMonthFollowupsTest extends TestCase
         GeneralSetting::publishCommissionMonth(self::YEAR, self::OPEN_MONTH);
         $old = $this->commission(self::OPEN_MONTH);
 
-        $this->artisan('commission:generate-from-files', ['month' => self::OPEN_MONTH, 'year' => self::YEAR])
+        // Um ficheiro que não existe: se a recusa viesse DEPOIS das
+        // importações, o comando dizia «File not found» em vez disto.
+        $this->artisan('commission:generate-from-files', ['month' => self::OPEN_MONTH, 'year' => self::YEAR, '--paid-receipts' => '/nao/existe/ListaDeRecibos.xls'])
             ->expectsOutput(self::PUBLISHED_MESSAGE)
             ->assertExitCode(1);
 
