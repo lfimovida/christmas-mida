@@ -27,7 +27,8 @@ import assert from 'node:assert';
 import { build } from 'esbuild';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { writeFileSync, readFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -62,9 +63,7 @@ globalThis.route = (name, params = {}) => {
 };
 globalThis.window = { location: { search: '', pathname: '/painel/equipa', origin: 'http://localhost' }, history: { state: {}, replaceState() {} } };
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'drilldown-audience-'));
+const dir = bundleDir('drilldown-audience-');
 const inertiaStub = join(dir, 'inertia-stub.js');
 const infoTipStub = join(dir, 'infotip-stub.js');
 writeFileSync(inertiaStub, INERTIA_STUB);

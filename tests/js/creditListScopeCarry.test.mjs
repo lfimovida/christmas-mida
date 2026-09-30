@@ -26,16 +26,15 @@
 import assert from 'node:assert';
 import { test } from 'node:test';
 import { build } from 'esbuild';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
+import { writeFileSync, readFileSync, readdirSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'credit-scope-'));
+const dir = bundleDir('credit-scope-');
 
 // O chip importa o `@inertiajs/react` (o `router`, para recarregar a página ao
 // limpar um filtro), que arrasta o axios e o form-data para dentro do bundle.
