@@ -15,7 +15,8 @@ import assert from 'node:assert';
 import { build } from 'esbuild';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -35,9 +36,7 @@ const CHART_STUB = `export const Bar = () => null; export const Line = () => nul
 globalThis.route = (name, params = {}) => `/__route__/${name}?${new URLSearchParams(params)}`;
 globalThis.window = { location: { search: '', pathname: '/painel/carteiras', origin: 'http://localhost' }, history: { state: {}, replaceState() {} } };
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'coord-wallets-'));
+const dir = bundleDir('coord-wallets-');
 const inertiaStub = join(dir, 'inertia-stub.js');
 const chartStub = join(dir, 'chart-stub.js');
 writeFileSync(inertiaStub, INERTIA_STUB);
