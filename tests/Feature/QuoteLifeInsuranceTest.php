@@ -10,7 +10,9 @@ use App\Models\ProposalStatus;
 use App\Models\User;
 use App\Services\Insurance\RealVidaHabitacaoSimulator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Spatie\Permission\Models\Role;
+use Tests\Feature\Support\FakesRealVida;
 use Tests\TestCase;
 
 /**
@@ -24,6 +26,7 @@ use Tests\TestCase;
 class QuoteLifeInsuranceTest extends TestCase
 {
     use RefreshDatabase;
+    use FakesRealVida;
 
     protected function setUp(): void
     {
@@ -293,6 +296,31 @@ class QuoteLifeInsuranceTest extends TestCase
             $e,
             'quoteLifeInsurance() separa por este tipo: uma RuntimeException põe a mensagem no ecrã da GC.'
         );
+    }
+
+    /**
+     * LF-100406 — sem credenciais da Real Vida a GC lê que o simulador não está
+     * configurado (a frase é nossa: `InsurerNotConfiguredException` é uma
+     * `\RuntimeException` via `InsurerUnavailableException`), e nada sai.
+     */
+    public function test_without_real_vida_credentials_the_gc_is_told_to_fill_it_by_hand_and_nothing_is_sent(): void
+    {
+        $this->fakeRealVida();
+
+        // Âncora: com credenciais o mesmo pedido chega ao SOAP falso.
+        $this->quote($this->makeProposal())->assertStatus(200)->assertJson(['success' => true]);
+        Http::assertSent(fn ($request) => str_contains($request->url(), 'apiSimuladorRH'));
+        $before = Http::recorded()->count();
+
+        config(['services.real_vida.vh.username' => '']);
+
+        $this->quote($this->makeProposal())
+            ->assertStatus(422)
+            ->assertJson([
+                'success' => false,
+                'message' => (new \App\Exceptions\InsurerNotConfiguredException())->getMessage(),
+            ]);
+        $this->assertSame($before, Http::recorded()->count(), 'Sem credenciais saiu um pedido para a Real Vida.');
     }
 
     public function test_a_missing_birth_date_is_a_422_before_any_soap_call(): void
