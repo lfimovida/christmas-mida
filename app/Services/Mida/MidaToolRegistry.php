@@ -367,8 +367,9 @@ class MidaToolRegistry
      */
     private function userMayUse(string $name, array $tool, User $user): bool
     {
-        if (VisualDesignerAccess::restricts($user)) {
-            return VisualDesignerAccess::allowsMidaTool($name);
+        // Para o 3D Designer a lista só estreita, nunca alarga.
+        if (VisualDesignerAccess::restricts($user) && ! VisualDesignerAccess::allowsMidaTool($name)) {
+            return false;
         }
 
         return $tool['roles'] === '*' || in_array($user->getRoleNames()->first(), $tool['roles'], true);

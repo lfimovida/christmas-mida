@@ -43,7 +43,8 @@ class StaffController extends Controller
         'Trainer' => 3,
         // LF-1437 — papel de apoio fora da estrutura comercial (só os modelos 3D
         // da Mida; negado por omissão em VisualDesignerAccess). Ao nível do
-        // Formador: atribuem-no o CEO e as direções. Nunca chefia equipa.
+        // Formador; só o CEO/SuperAdmin o atribui (allowedRoleNamesForCurrentUser).
+        // Nunca chefia equipa.
         '3D Designer' => 3,
         'NorthCoordinator' => 4,
         'SouthCoordinator' => 4,
@@ -90,9 +91,13 @@ class StaffController extends Controller
 
         $currentRank = self::ROLE_RANKS[$currentRole] ?? PHP_INT_MAX;
 
+        // LF-1437 — o 3D Designer publica a Mida que toda a gente vê: só o CEO
+        // e o SuperAdmin (os únicos que gerem os assets sem a permissão) o
+        // atribuem, nunca uma direção pelo nível.
         return array_keys(array_filter(
             self::ROLE_RANKS,
-            fn ($rank) => $rank > $currentRank
+            fn ($rank, $name) => $rank > $currentRank && $name !== VisualDesignerAccess::ROLE,
+            ARRAY_FILTER_USE_BOTH
         ));
     }
 

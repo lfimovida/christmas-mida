@@ -81,10 +81,17 @@ class VisualDesignerAccessTest extends TestCase
         $allowed = [];
         $notRefused = [];
         $checked = 0;
+        $outsideGroups = [];
 
         foreach (Route::getRoutes() as $route) {
             $groups = $route->gatherMiddleware();
             if (! in_array('web', $groups, true) && ! in_array('api', $groups, true)) {
+                // Fora dos grupos o middleware não corre: só o health check e a
+                // debugbar (quando instalada) podem estar aqui.
+                if (! str_starts_with($route->uri(), '_debugbar')) {
+                    $outsideGroups[] = $route->uri();
+                }
+
                 continue;
             }
             foreach (array_diff($route->methods(), ['HEAD']) as $method) {
@@ -110,6 +117,7 @@ class VisualDesignerAccessTest extends TestCase
         // de leads e comissões da api.
         $this->assertGreaterThan(500, $checked);
         $this->assertSame([], $notRefused);
+        $this->assertSame(['up'], $outsideGroups);
 
         $allowed = array_values(array_unique($allowed));
         sort($allowed);
@@ -268,9 +276,13 @@ class VisualDesignerAccessTest extends TestCase
         $this->assertSame('913333337', $designer->fresh()->phone_number);
         $this->assertSame([VisualDesignerAccess::ROLE], $designer->fresh()->getRoleNames()->all());
 
-        // O mesmo nível (Coordenação Nacional, 3) regista pessoas mas não
-        // atribui este cargo: só quem está acima dele (ROLE_RANKS).
-        $this->actingAs($this->userWithRole('NationalCoordinator'))->post(route('staff.store'), [
+        // Só o CEO/SuperAdmin o atribui: uma direção (nível 2) regista
+        // Consultores, mas não Designers 3D.
+        $director = $this->userWithRole('OperationsDirector');
+        $this->actingAs($director)->get(route('staff.create'))->assertOk()
+            ->assertInertia(fn ($page) => $page->where('roles', fn ($roles) => collect($roles)->contains(fn ($role) => $role['name'] === 'Consultant' && ! $role['disabled'])
+                && collect($roles)->contains(fn ($role) => $role['name'] === VisualDesignerAccess::ROLE && $role['disabled'])));
+        $this->actingAs($director)->post(route('staff.store'), [
             'name' => 'Designer Recusada',
             'email' => 'designer-recusada-8@invalid.example',
             'role' => $roleId,
