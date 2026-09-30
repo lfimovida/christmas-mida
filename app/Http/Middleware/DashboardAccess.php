@@ -46,7 +46,8 @@ class DashboardAccess
      *    (resources/js/Components/Dashboard/*Dashboard.jsx), ou seja quem
      *    recebe o link;
      *  - os ramos por papel que já existem dentro do próprio controlador
-     *    (a anonimização para Coordenador em wallets()/production());
+     *    (a anonimização para Coordenador em production(), a rede do
+     *    coordenador em wallets() — LF-100408);
      *  - config('lf.role_reference'), o mapa de "em que separador aterra
      *    cada papel" usado por DashboardController::index().
      *
@@ -96,11 +97,10 @@ class DashboardAccess
         // este painel não tem variante por equipa.
         'dashboard.credit' => ['CEO', 'SuperAdmin', 'CreditManager'],
 
-        // Carteiras e Produção: valores de toda a empresa, com nomes
-        // anonimizados para a família de Coordenador — esse ramo existe no
-        // controlador, portanto esses papéis são audiência intencional.
-        // wallets() e production() anonimizam para os quatro papéis de
-        // coordenação. As listas seguem o que cada método sabe anonimizar.
+        // Carteiras e Produção: a família de Coordenador é audiência
+        // intencional — o controlador tem um ramo para ela. production()
+        // anonimiza para os quatro papéis de coordenação; wallets() mostra-lhes
+        // nomes, mas só da sua rede (LF-100408, abaixo).
         // O AdministrativeCoordinator entra em 'dashboard.production' por
         // decisão do cliente (3 de 20/09/2026, [[LF-1375]] / PR #341), não por
         // anonimização: vê a produção da empresa com nomes, como a Financeira.
@@ -123,8 +123,8 @@ class DashboardAccess
 
     /**
      * LF-100196 (decisão do André, 29/09) — quem vê o valor de carteira de
-     * uma pessoa COM o nome dela: no painel de carteiras (o resto da audiência
-     * da rota vê-o anonimizado) e no /equipa.
+     * toda a gente COM o nome: no painel de carteiras (a coordenação vê-o com
+     * nome só da sua rede, LF-100408) e no /equipa.
      */
     public const NAMED_WALLET_ROLES = ['CEO', 'SuperAdmin', 'FinancialDirector'];
 
