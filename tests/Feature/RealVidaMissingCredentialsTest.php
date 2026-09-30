@@ -139,12 +139,37 @@ class RealVidaMissingCredentialsTest extends TestCase
         $this->assertGreaterThan(0, $before);
 
         config(['services.real_vida.vp.password' => '']);
+        Log::spy();
 
         $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload())
             ->assertStatus(503)
             ->assertJsonPath('error', self::UNAVAILABLE);
         $this->assertSame($before, $this->sentCount());
         Exceptions::assertNothingReported();
+        // O ramo genérico da seguradora em baixo faz Log::error por pedido.
+        Log::shouldHaveReceived('warning')->once();
+        Log::shouldNotHaveReceived('error');
+    }
+
+    /** Um aviso por conjunto: o do vp não pode calar o do vh durante 24 h. */
+    public function test_each_credential_set_warns_on_its_own(): void
+    {
+        $this->fakeRealVida();
+        config([
+            'services.real_vida.vp.username' => '',
+            'services.real_vida.vh.username' => '',
+        ]);
+        Log::spy();
+
+        $this->postJson(route('simulate-personal-accidents-public'), $this->paPayload())->assertStatus(503);
+        $this->postJson(route('simulate-vh-public'), $this->vhPayload())->assertStatus(503);
+
+        foreach (['vp', 'vh'] as $set) {
+            Log::shouldHaveReceived('warning')
+                ->withArgs(fn ($message) => str_contains($message, "Real Vida: credenciais em falta ({$set})"))
+                ->once();
+        }
+        Http::assertNothingSent();
     }
 
     /** O VH é SOAP e não pede token: as credenciais iam no envelope, vazias. */

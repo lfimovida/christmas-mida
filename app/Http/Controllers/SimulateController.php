@@ -800,7 +800,7 @@ class SimulateController extends Controller
         // null under `config:cache` (LF-100177). VP, Saúde e Acidentes Pessoais
         // partilham o conjunto `vp`.
         // LF-100406: sem credenciais, InsurerNotConfiguredException AQUI, antes
-        // do `try` (que a re-embrulharia) e antes de qualquer pedido para fora.
+        // de qualquer pedido para fora (o `try` abaixo só trata do pedido).
         $set = RealVidaCredentials::for($apiType === 'vh' ? 'vh' : 'vp');
 
         $credentials = [
