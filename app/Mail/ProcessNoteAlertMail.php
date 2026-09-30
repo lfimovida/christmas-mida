@@ -34,8 +34,8 @@ class ProcessNoteAlertMail extends Mailable
         // perna sai em nome da GC (ou dos financiamentos, sem GC);
         // internos/parceiro mantêm o remetente default.
         public bool $forClient = false,
-        // Remetente da perna do CLIENTE (Proposal::clientCreditSender): a GC
-        // atribuída ou, sem ela, o endereço dos financiamentos.
+        // Remetente da perna do CLIENTE: passar SEMPRE
+        // Proposal::clientCreditSender() (ver ClientReportMail).
         public ?array $clientSender = null,
     ) {}
 

@@ -143,6 +143,9 @@ class CreditClientGcSenderTest extends TestCase
         $this->assertSame($fallback, $this->makeCreditProposal(null)->clientCreditSender());
         // GC com um email inválido.
         $this->assertSame($fallback, $this->makeCreditProposal($this->makeGc('sem-arroba'))->clientCreditSender());
+        // GC com espaços à volta do email: assina com o endereço aparado, como
+        // o rodapé (From e Reply-To não podem divergir).
+        $this->assertSame('espacos@lfimovida.example', $this->makeCreditProposal($this->makeGc(' espacos@lfimovida.example '))->clientCreditSender()['address']);
         // GC que perdeu o papel (desativada → Inactive).
         $this->assertSame($fallback, $this->makeCreditProposal($this->makeGc('ex.gc@lfimovida.example', 'Inactive'))->clientCreditSender());
     }
@@ -238,7 +241,8 @@ class CreditClientGcSenderTest extends TestCase
                 && $envelope->from?->address === self::GC_EMAIL
                 && $envelope->from?->name === self::GC_NAME
                 && count($envelope->replyTo) === 1
-                && $envelope->replyTo[0]->address === self::GC_EMAIL;
+                && $envelope->replyTo[0]->address === self::GC_EMAIL
+                && $envelope->replyTo[0]->name === self::GC_NAME;
         });
 
         // A cópia interna ao CEO mantém o remetente default e não tem Reply-To.
@@ -294,7 +298,8 @@ class CreditClientGcSenderTest extends TestCase
             return $mail->hasTo('joao@teste.pt')
                 && $envelope->from?->address === self::GC_EMAIL
                 && $envelope->from?->name === self::GC_NAME
-                && $envelope->replyTo[0]->address === self::GC_EMAIL;
+                && $envelope->replyTo[0]->address === self::GC_EMAIL
+                && $envelope->replyTo[0]->name === self::GC_NAME;
         });
     }
 

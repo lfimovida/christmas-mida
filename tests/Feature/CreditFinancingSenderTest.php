@@ -21,7 +21,7 @@ use Tests\TestCase;
  * processo não tem GC atribuída; com GC, saem em nome dela (decisão de 30/09,
  * ver CreditClientGcSenderTest).
  *
- * O âmbito é a mesma audiência da LF-100134: as 12 notificações de cliente
+ * O âmbito é a mesma audiência da LF-100134: as 13 notificações de cliente
  * (BaseNotification::CLIENT_CREDIT_KEYS) e as pernas de CLIENTE de
  * ClientReportMail / ProcessNoteAlertMail. Emails de staff, bancos e seguros
  * mantêm o remetente default.

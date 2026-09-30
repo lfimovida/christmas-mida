@@ -39,9 +39,10 @@ class ClientReportMail extends Mailable
         // LF-1099: o PDF da simulação do Seguro de Vida segue anexado? A caixa
         // "Em anexo" do email só o menciona quando é verdade.
         public bool $withInsurancePdf = false,
-        // Remetente da cópia do CLIENTE (Proposal::clientCreditSender): a GC
-        // atribuída ou, sem ela, o endereço dos financiamentos. null = o
-        // Mailable resolve o recurso sozinho (mail.credit_from).
+        // Remetente da cópia do CLIENTE: passar SEMPRE
+        // Proposal::clientCreditSender() (a GC atribuída ou, sem ela, os
+        // financiamentos). null cai em mail.credit_from — um chamador que se
+        // esqueça dele manda o email dos financiamentos e não da GC.
         public ?array $clientSender = null,
     ) {}
 

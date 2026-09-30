@@ -23,7 +23,7 @@ abstract class BaseNotification extends Notification implements ShouldQueue
      * ATENÇÃO — esta lista é por KEY, não por DESTINATÁRIO. Também é ela que
      * decide o remetente (a GC atribuída, ou os financiamentos sem GC —
      * LF-308 + decisão de 30/09) e o Reply-To, e o
-     * critério é o tipo de email, não quem o recebe. As 12 keys são hoje
+     * critério é o tipo de email, não quem o recebe. As 13 keys são hoje
      * exclusivamente de cliente porque a sua configuração em Definições de
      * Email as manda só ao cliente. Se um administrador puser uma delas em
      * `mixed` ou `roles`, as cópias que forem para staff passam a sair

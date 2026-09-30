@@ -410,8 +410,15 @@ class Proposal extends Model
     public function creditManagerSender(): ?User
     {
         $gc = $this->activeCreditManager();
+        if (!$gc) {
+            return null;
+        }
 
-        return $gc && filter_var($gc->email, FILTER_VALIDATE_EMAIL) ? $gc : null;
+        // Aparado como no footerContact(): um espaço à volta do endereço não
+        // pode pôr o From nos financiamentos e o Reply-To/rodapé na GC.
+        $gc->email = trim((string) $gc->email);
+
+        return filter_var($gc->email, FILTER_VALIDATE_EMAIL) ? $gc : null;
     }
 
     /**
