@@ -326,6 +326,65 @@ class AcademyQuizAttemptAccessTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_trainer_of_the_class_the_quiz_was_assigned_to_keeps_access_when_start_stamps_another_enrollment(): void
+    {
+        // Como no avanço por faltas (LF-261): a formanda fica inscrita na turma
+        // nova sem que a antiga deixe de estar ativa, e o teste é dado SÓ à nova.
+        $this->attempt->answers()->delete();
+        $this->attempt->delete();
+        $this->enroll($this->otherClass, $this->owner);
+        $quiz = \App\Models\AcademyQuiz::firstOrFail();
+        \App\Models\AcademyQuizAssignment::create(['quiz_id' => $quiz->id, 'class_id' => $this->otherClass->id]);
+
+        $this->actingAs($this->owner->user)
+            ->post(route('academy.trainee.quizzes.start', $quiz->id))
+            ->assertRedirect();
+        $attempt = AcademyQuizAttempt::where('trainee_id', $this->owner->id)->sole();
+        $question = $quiz->questions()->firstOrFail();
+        $answerId = $attempt->answers()->create([
+            'question_id' => $question->id,
+            'selected_option_id' => $question->options()->where('is_correct', false)->value('id'),
+            'is_correct' => false,
+            'pontuacao_obtida' => 0,
+        ])->id;
+        $attempt->update(['status' => 'completed', 'completed_at' => now()]);
+
+        // O formador da turma a que o teste foi dado vê e avalia, seja qual for a
+        // inscrição que start() gravou na tentativa.
+        $this->actingAs($this->otherTrainer->user)
+            ->get(route('academy.trainer.quiz-attempts.show', $attempt->id))
+            ->assertOk();
+        $this->actingAs($this->otherTrainer->user)
+            ->post(route('academy.trainer.quiz-attempts.grade', $attempt->id), [
+                'answers' => [['answer_id' => $answerId, 'pontuacao_obtida' => 10]],
+                'final_score' => 10,
+            ])
+            ->assertSessionHasNoErrors();
+        $this->assertSame('graded', $attempt->fresh()->status);
+    }
+
+    public static function directorGradeRoutes(): array
+    {
+        return [
+            'AcademyDirector, rota de gestão' => ['AcademyDirector', 'academy.quiz-attempts.grade'],
+            'CEO, rota do formador' => ['CEO', 'academy.trainer.quiz-attempts.grade'],
+            'SuperAdmin, rota de gestão' => ['SuperAdmin', 'academy.quiz-attempts.grade'],
+        ];
+    }
+
+    /** @dataProvider directorGradeRoutes */
+    public function test_directors_grade_any_attempt(string $role, string $routeName): void
+    {
+        // Sem formador nenhum ligado à direção: só o papel lhe dá a avaliação.
+        $this->actingAs($this->userWithRole($role))
+            ->post(route($routeName, $this->attempt->id), [
+                'answers' => [['answer_id' => $this->answerId, 'pontuacao_obtida' => 10]],
+                'final_score' => 10,
+            ])
+            ->assertSessionHasNoErrors();
+        $this->assertSame('graded', $this->attempt->fresh()->status);
+    }
+
     // ---- Direção -------------------------------------------------------------
 
     public static function directorRoles(): array

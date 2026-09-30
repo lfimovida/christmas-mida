@@ -310,11 +310,17 @@ class AcademyQuizAttemptsController extends Controller
     }
 
     /**
-     * LF-100422 — um formador cobre a tentativa quando é formador (principal ou
-     * adicional) da turma da PRÓPRIA inscrição da tentativa e essa inscrição não
-     * foi anulada (`dropped`); `completed` conta, para rever a turma já acabada.
-     * Uma tentativa sem inscrição (teste atribuído diretamente, sem turma ativa
-     * ao iniciar) cai numa inscrição não anulada do formando numa turma dele.
+     * LF-100422 — um formador cobre a tentativa através de uma inscrição do
+     * formando numa turma sua (principal ou adicional) que não foi anulada
+     * (`dropped`; `completed` conta, para rever uma turma já acabada), desde que
+     * essa inscrição seja:
+     *  - a da própria tentativa; ou
+     *  - numa turma a que este teste foi atribuído. start() grava na tentativa a
+     *    primeira inscrição ativa, que nem sempre é a turma que deu o teste (ex.:
+     *    o avanço por faltas do LF-261 deixa a inscrição antiga ativa); o
+     *    formador da turma do teste não pode ficar de fora; ou
+     *  - qualquer uma, se a tentativa não tem inscrição (teste atribuído
+     *    diretamente, sem turma ativa ao iniciar).
      * Usado pela leitura (show) e pela avaliação (grade).
      */
     private function trainerCoversAttempt(AcademyTrainer $trainer, AcademyQuizAttempt $attempt): bool
@@ -324,7 +330,12 @@ class AcademyQuizAttemptsController extends Controller
             ->whereIn('class_id', AcademyClass::forTrainer($trainer->id)->select('id'));
 
         if ($attempt->enrollment_id) {
-            $query->whereKey($attempt->enrollment_id);
+            $query->where(function ($q) use ($attempt) {
+                $q->whereKey($attempt->enrollment_id)
+                    ->orWhereIn('class_id', \App\Models\AcademyQuizAssignment::where('quiz_id', $attempt->quiz_id)
+                        ->whereNotNull('class_id')
+                        ->select('class_id'));
+            });
         }
 
         return $query->exists();
