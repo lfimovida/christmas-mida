@@ -123,7 +123,7 @@ class AcademyQuizAttemptAccessTest extends TestCase
 
     private function trainerRecord(): AcademyTrainer
     {
-        return AcademyTrainer::create(['user_id' => $this->userWithRole('Trainer')->id, 'is_active' => true]);
+        return AcademyTrainer::firstOrCreate(['user_id' => $this->userWithRole('Trainer')->id], ['is_active' => true]);
     }
 
     private function makeClass(int $formadorId): AcademyClass
