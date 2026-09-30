@@ -51,6 +51,7 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         'updatePriority'       => 'prioridade — dado do processo',
         'addAccountHolder'     => 'delega no SecondHolderService::add(), que relê a etapa debaixo do bloqueio e recusa (SecondHolderTest::test_adding_a_titular_to_a_process_withdrawn_mid_request_is_refused)',
         'removeAccountHolder'  => 'delega no SecondHolderService::remove(), que relê o processo debaixo do bloqueio e nunca o tira de uma etapa fechada; apagar o titular não traz dados novos',
+        'advanceStaffCompletedDocs' => 'delega no FundingDocumentRequestService::advanceWithoutClientSubmission(), que relê o processo com lockForUpdate() e só escreve em «Documentos requisitados» (a retirada deixa-o em «Recusado RGPD»); o email/WhatsApp saem depois do commit, fora do bloqueio (DocsAdvanceWithoutClientSubmissionTest::test_a_withdrawal_landing_mid_request_writes_nothing)',
     ];
 
     protected function setUp(): void

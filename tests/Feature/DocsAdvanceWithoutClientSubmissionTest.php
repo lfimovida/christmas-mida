@@ -51,7 +51,7 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
 
     // ——— Fixtures ———
 
-    private function makeProcess(bool $rgpdSigned = true): Proposal
+    private function makeProcess(bool $rgpdSigned = true, string $financingType = 'Crédito Pessoal', bool $secondHolder = false): Proposal
     {
         $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
         if (!$status) {
@@ -75,49 +75,56 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
 
         $details = FundingProposal::create([
             'proposal_id'       => $proposal->id,
-            'financing_type'    => 'Crédito Pessoal',
+            'financing_type'    => $financingType,
             'requested_capital' => 10000,
         ]);
 
-        $holder = new AccountHolder();
-        $holder->forceFill([
-            'funding_proposal_id' => $details->id,
-            'name'                => 'João Silva',
-            'email'               => 'joao@teste.pt',
-            'phone_number'        => '912345678',
-            'first_holder'        => true,
-        ])->save();
+        $holders = [['João Silva', 'joao@teste.pt', '912345678', true]];
+        if ($secondHolder) {
+            $holders[] = ['Marta Silva', 'marta@teste.pt', '913456789', false];
+        }
 
-        (new ProposalRgpdConsent())->forceFill([
-            'proposal_id'       => $proposal->id,
-            'account_holder_id' => $holder->id,
-            'client_email'      => $holder->email,
-            'client_name'       => $holder->name,
-            'token'             => Str::random(48),
-            'sent_at'           => now()->subDays(4),
-            'signed_at'         => $rgpdSigned ? now()->subDays(4) : null,
-        ])->save();
+        foreach ($holders as [$name, $email, $phone, $first]) {
+            $holder = new AccountHolder();
+            $holder->forceFill([
+                'funding_proposal_id' => $details->id,
+                'name'                => $name,
+                'email'               => $email,
+                'phone_number'        => $phone,
+                'first_holder'        => $first,
+            ])->save();
+
+            (new ProposalRgpdConsent())->forceFill([
+                'proposal_id'       => $proposal->id,
+                'account_holder_id' => $holder->id,
+                'client_email'      => $holder->email,
+                'client_name'       => $holder->name,
+                'token'             => Str::random(48),
+                'sent_at'           => now()->subDays(4),
+                'signed_at'         => $rgpdSigned ? now()->subDays(4) : null,
+            ])->save();
+        }
 
         return $proposal->fresh();
     }
 
-    private function holder(Proposal $proposal): AccountHolder
+    private function holder(Proposal $proposal, bool $second = false): AccountHolder
     {
         $proposal->loadProposalDetails();
 
-        return $proposal->proposalDetails->accountHolders()->firstOrFail();
+        return $proposal->proposalDetails->accountHolders()->where('first_holder', !$second)->firstOrFail();
     }
 
     /**
      * The CC as the back office stores it: an identity document, whoever
      * uploaded it (the consultant at creation, or the credit manager later).
      */
-    private function giveIdentityCc(Proposal $proposal, ?int $createdBy = null, string $reviewStatus = 'pending'): void
+    private function giveIdentityCc(Proposal $proposal, ?int $createdBy = null, string $reviewStatus = 'pending', bool $secondHolder = false): void
     {
         foreach (['front', 'back'] as $side) {
             (new Document())->forceFill([
                 'proposal_id'            => $proposal->id,
-                'account_holder_id'      => $this->holder($proposal)->id,
+                'account_holder_id'      => $this->holder($proposal, $secondHolder)->id,
                 'name'                   => "cc-{$side}.pdf",
                 'path'                   => 'identity/' . uniqid() . '.pdf',
                 'document_type'          => 'cc',
@@ -136,12 +143,13 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
         FundingRequiredDocument $req,
         ?int $createdBy,
         bool $submitted = true,
-        string $reviewStatus = 'pending'
+        string $reviewStatus = 'pending',
+        bool $secondHolder = false
     ): Document {
         $doc = new Document();
         $doc->forceFill([
             'proposal_id'                  => $proposal->id,
-            'account_holder_id'            => $req->is_per_holder ? $this->holder($proposal)->id : null,
+            'account_holder_id'            => $req->is_per_holder ? $this->holder($proposal, $secondHolder)->id : null,
             'funding_required_document_id' => $req->id,
             'name'                         => $req->title . '.pdf',
             'path'                         => 'proposals/' . $proposal->id . '/req/' . uniqid() . '.pdf',
@@ -157,14 +165,18 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
     }
 
     /** Every required document other than the CC, filed by the credit manager. */
-    private function staffFillsTheRest(Proposal $proposal, ?string $skipTitle = null): void
-    {
-        FundingRequiredDocument::where('financing_type', 'Crédito Pessoal')
+    private function staffFillsTheRest(
+        Proposal $proposal,
+        ?string $skipTitle = null,
+        string $financingType = 'Crédito Pessoal',
+        bool $secondHolder = false
+    ): void {
+        FundingRequiredDocument::where('financing_type', $financingType)
             ->where('is_required', true)
             ->where('title', '!=', 'Cartão de Cidadão')
             ->when($skipTitle, fn ($q) => $q->where('title', '!=', $skipTitle))
             ->get()
-            ->each(fn ($req) => $this->slotUpload($proposal, $req, $this->creditManager->id));
+            ->each(fn ($req) => $this->slotUpload($proposal, $req, $this->creditManager->id, secondHolder: $secondHolder));
     }
 
     private function requirement(string $title): FundingRequiredDocument
@@ -412,5 +424,249 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
 
         $this->advance($proposal, $consultant)->assertForbidden();
         $this->assertNull($proposal->fresh()->docs_approved_at);
+    }
+
+    // ——— Revisão pós-merge do #497 (30/09) ———
+
+    public function test_a_second_holder_needs_his_own_documents_too(): void
+    {
+        $proposal = $this->makeProcess(secondHolder: true);
+        $this->giveIdentityCc($proposal);
+        $this->giveIdentityCc($proposal, secondHolder: true);
+        $this->staffFillsTheRest($proposal);
+        // Da 2.ª titular falta só um documento: os recibos de vencimento.
+        $this->staffFillsTheRest($proposal, skipTitle: 'Recibos de vencimento', secondHolder: true);
+
+        $this->assertNull(FundingDocumentRequestService::staffAdvanceState($proposal->fresh()));
+        $this->advance($proposal)->assertSessionHasErrors('docs_validate');
+        $this->assertNull($proposal->fresh()->docs_approved_at);
+
+        // Controlo: é mesmo esse documento — com ele, o processo avança e o CC
+        // de AMBOS os titulares fica validado pela gestora.
+        $this->slotUpload($proposal, $this->requirement('Recibos de vencimento'), $this->creditManager->id, secondHolder: true);
+
+        $this->advance($proposal)->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertSame('Documentos Aprovados', $proposal->fresh()->stage);
+        foreach ([false, true] as $second) {
+            $cc = Document::where('document_type', 'cc')->where('account_holder_id', $this->holder($proposal, $second)->id)->get();
+            $this->assertCount(2, $cc);
+            $this->assertSame(['approved'], $cc->pluck('review_status')->unique()->values()->all());
+        }
+    }
+
+    public function test_another_financing_type_is_checked_against_its_own_list(): void
+    {
+        // «Financiamento a 100%» pede, além da base, as 3 certidões da AT/SS.
+        $type = 'Financiamento a 100%';
+        $proposal = $this->makeProcess(financingType: $type);
+        $this->giveIdentityCc($proposal);
+        $this->staffFillsTheRest($proposal, skipTitle: 'Certidão de Domicílio Fiscal – AT', financingType: $type);
+
+        $this->assertNull(FundingDocumentRequestService::staffAdvanceState($proposal->fresh()));
+        $this->advance($proposal)->assertSessionHasErrors('docs_validate');
+        $this->assertNull($proposal->fresh()->docs_approved_at);
+
+        // Controlo: com a certidão em falta, avança.
+        $certidao = FundingRequiredDocument::where('financing_type', $type)
+            ->where('title', 'Certidão de Domicílio Fiscal – AT')->firstOrFail();
+        $this->slotUpload($proposal, $certidao, $this->creditManager->id);
+
+        $this->advance($proposal)->assertSessionHasNoErrors();
+        $this->assertSame('Documentos Aprovados', $proposal->fresh()->stage);
+    }
+
+    public function test_a_process_withdrawn_from_rgpd_is_refused_with_403(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->giveIdentityCc($proposal);
+        $this->staffFillsTheRest($proposal);
+        $proposal->forceFill(['stage' => 'Recusado RGPD'])->save();
+
+        $this->advance($proposal)
+            ->assertForbidden()
+            ->assertSee('retirou o consentimento RGPD', false);
+
+        $proposal = $proposal->fresh();
+        $this->assertSame('Recusado RGPD', $proposal->stage);
+        $this->assertNull($proposal->docs_approved_at);
+        $this->assertSame(0, ProposalEmailLog::where('proposal_id', $proposal->id)->count());
+    }
+
+    /**
+     * A retirada chega DEPOIS de o controlador ler o processo (o 403 acima já
+     * não a vê). O serviço relê a etapa debaixo do bloqueio e não escreve nada
+     * — é por isso que o advanceStaffCompletedDocs está nas exceções do
+     * RgpdWithdrawnProcessLockTest.
+     */
+    public function test_a_withdrawal_landing_mid_request_writes_nothing(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->giveIdentityCc($proposal);
+        $this->staffFillsTheRest($proposal);
+        $this->withdrawRightAfterTheControllerReads($proposal);
+
+        $this->advance($proposal)->assertSessionHasErrors('docs_validate');
+
+        $proposal = $proposal->fresh();
+        $this->assertSame('Recusado RGPD', $proposal->stage, 'a retirada aterrou a meio do pedido');
+        $this->assertNull($proposal->docs_submitted_at);
+        $this->assertNull($proposal->docs_approved_at);
+        $this->assertSame(0, Document::where('document_type', 'cc')->where('review_status', 'approved')->count());
+        $this->assertSame(0, ProposalStatusHistory::where('proposal_id', $proposal->id)
+            ->where('description', 'like', FundingDocumentRequestService::ADVANCED_BY_TEAM_HISTORY . '%')->count());
+        $this->assertSame(0, ProposalEmailLog::where('proposal_id', $proposal->id)->count());
+    }
+
+    public function test_a_double_click_sends_one_email_and_one_whatsapp(): void
+    {
+        $this->enableWhatsAppFor('funding_documents_approved');
+
+        $proposal = $this->makeProcess();
+        $this->holder($proposal)->forceFill(['whatsapp_opt_in' => true])->save();
+        $this->giveIdentityCc($proposal);
+        $this->staffFillsTheRest($proposal);
+
+        $this->advance($proposal)->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->advance($proposal)->assertSessionHasErrors('docs_validate');
+
+        $this->assertSame(1, ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'funding_documents_approved')->count());
+        $this->assertSame(1, \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
+            ->where('type_key', 'funding_documents_approved')->count());
+        \Illuminate\Support\Facades\Http::assertSentCount(1);
+        $this->assertSame(1, ProposalStatusHistory::where('proposal_id', $proposal->id)
+            ->where('description', 'like', FundingDocumentRequestService::ADVANCED_BY_TEAM_HISTORY . '%')->count());
+    }
+
+    public function test_with_the_email_type_disabled_the_manager_is_told_the_client_was_not_notified(): void
+    {
+        $type = \App\Models\EmailNotificationType::where('key', 'funding_documents_approved')->firstOrFail();
+        \App\Models\EmailNotificationSetting::where('email_notification_type_id', $type->id)->update(['is_enabled' => false]);
+
+        $proposal = $this->makeProcess();
+        $this->giveIdentityCc($proposal);
+        $this->staffFillsTheRest($proposal);
+
+        $this->advance($proposal)
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('warning', fn ($w) => str_contains($w, 'NÃO foi possível enviar o email'))
+            ->assertSessionMissing('success');
+
+        // A aprovação fica; só o aviso muda.
+        $this->assertSame('Documentos Aprovados', $proposal->fresh()->stage);
+        $this->assertSame(0, ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'funding_documents_approved')->count());
+    }
+
+    /**
+     * O cliente carrega em «Submeter» no mesmo instante: o pedido dele leu o
+     * processo antes de a gestora avançar e só apanha o bloqueio depois do
+     * commit. Tem de decidir sobre a cópia bloqueada — com a cópia antiga via
+     * docs_approved_at vazio e punha o processo aprovado de volta em
+     * «Documentos em validação», com uma linha «Cliente submeteu».
+     */
+    public function test_a_client_submeter_racing_the_advance_does_not_reopen_the_approved_documentation(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->giveIdentityCc($proposal);
+        $this->staffFillsTheRest($proposal);
+        $this->staffAdvancesRightAfterTheClientReads($proposal);
+
+        $response = $this->post(route('public.docs.submit', $proposal->docs_request_token));
+
+        $proposal = $proposal->fresh();
+        $this->assertNotNull($proposal->docs_approved_at, 'a gestora avançou mesmo a meio do pedido');
+        $this->assertSame('Documentos Aprovados', $proposal->stage, 'o «Submeter» do cliente reabriu a documentação aprovada');
+        $history = ProposalStatusHistory::where('proposal_id', $proposal->id)->pluck('description');
+        $this->assertTrue($history->contains(fn ($d) => str_starts_with($d, FundingDocumentRequestService::ADVANCED_BY_TEAM_HISTORY)));
+        $this->assertFalse($history->contains(fn ($d) => str_starts_with($d, 'Cliente')));
+        $response->assertSessionHasErrors('submit');
+    }
+
+    /** O mesmo para um carregamento: não entra num processo que acabou de ser aprovado. */
+    public function test_a_client_upload_racing_the_advance_is_refused(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('private');
+        \Illuminate\Support\Facades\Storage::fake('local');
+
+        $proposal = $this->makeProcess();
+        $this->giveIdentityCc($proposal);
+        $this->staffFillsTheRest($proposal);
+        $payslips = $this->requirement('Recibos de vencimento');
+        $this->staffAdvancesRightAfterTheClientReads($proposal);
+
+        $response = $this->post(route('public.docs.upload', $proposal->docs_request_token), [
+            'required_document_id' => $payslips->id,
+            'account_holder_id'    => $this->holder($proposal)->id,
+            'file'                 => \Illuminate\Http\UploadedFile::fake()->create('recibo-setembro.pdf', 40, 'application/pdf'),
+        ]);
+
+        $this->assertSame('Documentos Aprovados', $proposal->fresh()->stage, 'a gestora avançou mesmo a meio do pedido');
+        $this->assertSame(0, Document::where('proposal_id', $proposal->id)
+            ->where('funding_required_document_id', $payslips->id)
+            ->whereNull('created_by')->count(), 'nenhum ficheiro do cliente entra depois da aprovação');
+        $response->assertSessionHasErrors('file');
+    }
+
+    // ——— Helpers das corridas ———
+
+    /** A retirada comita logo a seguir à leitura do controlador (padrão do RgpdWithdrawnProcessLockTest). */
+    private function withdrawRightAfterTheControllerReads(Proposal $proposal): void
+    {
+        $done = false;
+
+        Proposal::retrieved(function (Proposal $read) use (&$done, $proposal) {
+            if ($done || $read->id !== $proposal->id || ! $this->calledFrom(\App\Http\Controllers\ProcessManagementController::class)) {
+                return;
+            }
+
+            $done = true;
+            \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['stage' => 'Recusado RGPD']);
+        });
+    }
+
+    /** A gestora avança logo a seguir à leitura do pedido público do cliente. */
+    private function staffAdvancesRightAfterTheClientReads(Proposal $proposal): void
+    {
+        $done = false;
+
+        Proposal::retrieved(function (Proposal $read) use (&$done, $proposal) {
+            if ($done || $read->id !== $proposal->id || ! $this->calledFrom(\App\Http\Controllers\DocumentUploadController::class)) {
+                return;
+            }
+
+            $done = true;
+            $this->assertNull(FundingDocumentRequestService::advanceWithoutClientSubmission(
+                Proposal::findOrFail($proposal->id),
+                $this->creditManager
+            ));
+        });
+    }
+
+    private function calledFrom(string $class): bool
+    {
+        return collect(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 80))
+            ->contains(fn ($frame) => ($frame['class'] ?? null) === $class);
+    }
+
+    private function enableWhatsAppFor(string $key): void
+    {
+        \App\Models\GeneralSetting::updateOrCreate(
+            ['key' => 'whatsapp_enabled'],
+            ['value' => 'true', 'type' => 'boolean']
+        );
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Http::fake(['graph.facebook.com/*' => \Illuminate\Support\Facades\Http::response(['messages' => [['id' => 'wamid.ADV']]], 200)]);
+        config([
+            'services.whatsapp.phone_number_id' => '109876543210987',
+            'services.whatsapp.token'           => 'EAAtest-access-token',
+            'services.whatsapp.language'        => 'pt_PT',
+        ]);
+
+        $type = \App\Models\EmailNotificationType::where('key', $key)->firstOrFail();
+        \App\Models\EmailNotificationSetting::updateOrCreate(
+            ['email_notification_type_id' => $type->id],
+            ['is_enabled' => true, 'channel' => 'both', 'recipient_type' => 'roles']
+        );
     }
 }
