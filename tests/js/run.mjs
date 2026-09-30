@@ -124,13 +124,22 @@ const isNodeTestFile = (name) =>
 // bundles da outra a meio.
 // O bundleDir regista a pasta para a apagar no `exit` deste processo.
 const runDir = runBundleDir();
-// Ctrl-C / `timeout`: sem isto o Node sai sem emitir `exit`. O ficheiro que
-// estiver a correr morre primeiro — senão ficava órfão a recriar a pasta da
-// corrida depois de ela ter sido apagada (revisão do #478).
+// Ctrl-C / `timeout` / ssh que cai: sem isto o Node sai sem emitir `exit`. O
+// ficheiro que estiver a correr morre primeiro, com o GRUPO de processos dele
+// — há testes que lançam o tailwindcss para dentro da pasta da corrida, e um
+// neto órfão recriava-a depois de apagada (revisões do #478).
 let running = null;
-for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+/** Mata o ficheiro de teste e tudo o que ele lançou (o filho é líder de grupo). */
+const killGroup = (child) => {
+    try {
+        process.kill(-child.pid, 'SIGKILL');
+    } catch {
+        // O grupo já acabou.
+    }
+};
+for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) {
     process.once(signal, () => {
-        running?.kill('SIGKILL');
+        if (running) killGroup(running);
         process.exit(code);
     });
 }
@@ -143,12 +152,14 @@ const runFile = (name) =>
             // que corre dentro do run.mjs e que a pasta da corrida TEM de vir.
             env: { ...process.env, LF_JS_TESTS_RUN_DIR: runDir, LF_JS_TESTS_RUNNER: '1' },
             stdio: ['ignore', 'pipe', 'pipe'],
+            // Grupo de processos próprio, para o killGroup o poder matar inteiro.
+            detached: true,
         });
         running = child;
         let out = '';
         const timer = setTimeout(() => {
             out += `\n[run.mjs] TIMEOUT ao fim de ${TIMEOUT_MS / 1000}s — ficheiro morto.\n`;
-            child.kill('SIGKILL');
+            killGroup(child);
         }, TIMEOUT_MS);
         // O output de cada ficheiro é reemitido tal e qual: as linhas que os
         // scripts imprimem têm de aparecer, senão não se consegue verificar
