@@ -396,6 +396,36 @@ class MidaDocumentReviewTest extends TestCase
         $this->assertSame($gcNumbered->id, $resolved($ask(['process_id' => $outside->id], $gc)));
     }
 
+    /**
+     * LF-100271 — o get_process e o get_fine_summary também aceitam o número,
+     * pelo mesmo resolvedor, cada um no âmbito que já tinha.
+     */
+    public function test_get_process_and_fine_summary_also_find_the_process_by_number(): void
+    {
+        $p = $this->process();
+        $p->forceFill(['number' => 'LFS.09.012'])->save();
+        $registry = app(MidaToolRegistry::class);
+
+        foreach (['get_process' => 'id', 'get_fine_summary' => 'process_id'] as $tool => $idField) {
+            // Âncora: pelo id interno continua a funcionar.
+            $this->assertTrue($registry->execute($tool, [$idField => $p->id], $this->manager)['ok'], $tool);
+
+            foreach (['LFS.09.012', 'GC LFS.09.012', 'Processo nº: LFS.09.012'] as $said) {
+                $result = $registry->execute($tool, ['process_number' => $said], $this->manager);
+                $this->assertTrue($result['ok'], "{$tool} {$said}");
+                $this->assertSame($p->id, json_decode($result['content'], true)['process_id'], "{$tool} {$said}");
+                $this->assertSame([$p->id], MidaToolRegistry::proposalsTouched($tool, ['process_number' => $said], $result), "{$tool} {$said}");
+            }
+        }
+
+        // O âmbito de cada ferramenta mantém-se: um Consultor que não criou nem
+        // tem o processo atribuído não o encontra pelo número.
+        $consultant = $this->user('Consultant');
+        $this->assertFalse($registry->execute('get_process', ['process_number' => 'LFS.09.012'], $consultant)['ok']);
+        $p->update(['assigned_id' => $consultant->id]);
+        $this->assertTrue($registry->execute('get_process', ['process_number' => 'LFS.09.012'], $consultant)['ok']);
+    }
+
     public function test_document_review_does_not_expand_existing_lookup_pipeline_or_note_scope(): void
     {
         // A secondary regional role must not widen the existing TeamDirector tools.

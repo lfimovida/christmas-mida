@@ -613,10 +613,11 @@ class MidaToolRegistry
 
     private function getProcess(array $args, User $user): array
     {
-        $id = (int) ($args['id'] ?? 0);
-        $proposal = $this->processLookupQuery($user)->find($id);
+        $proposal = $this->processFromArgs($args, 'id', fn () => $this->processLookupQuery($user));
         if (! $proposal) {
-            return $this->fail("Processo {$id} não encontrado ou sem acesso.");
+            $said = (string) ($args['process_number'] ?? $args['id'] ?? '');
+
+            return $this->fail("Processo {$said} não encontrado ou sem acesso.");
         }
 
         $notes = ProcessNote::where('proposal_id', $proposal->id)
@@ -630,6 +631,8 @@ class MidaToolRegistry
 
         return $this->ok([
             'id' => $proposal->id,
+            // O processo RESOLVIDO: é por ele que a conversa fica ligada (RGPD).
+            'process_id' => $proposal->id,
             'number' => $proposal->number,
             'stage' => $proposal->stage,
             'priority' => $proposal->priority,
@@ -1268,9 +1271,7 @@ class MidaToolRegistry
         if (!ProcessManagementAccess::offersDocumentReview($user)) {
             return $this->fail('A plataforma não disponibiliza a revisão documental ao seu perfil.');
         }
-        $proposal = isset($args['process_number']) && $args['process_number'] !== ''
-            ? self::findProcessByReference($user, $args['process_number'], byNumberFirst: true)
-            : self::findProcessByReference($user, $args['process_id'] ?? null, byNumberFirst: false);
+        $proposal = $this->processFromArgs($args, 'process_id', fn () => ProcessManagementAccess::proposalsQuery($user));
         if (!$proposal || !ProcessManagementAccess::canViewDocuments($user, $proposal)) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
@@ -1324,15 +1325,24 @@ class MidaToolRegistry
         ]);
     }
 
+    /** O processo pedido por uma ferramenta: `process_number` (o que se diz) ou o campo do id. */
+    private function processFromArgs(array $args, string $idField, callable $scope): ?Proposal
+    {
+        return isset($args['process_number']) && $args['process_number'] !== ''
+            ? self::findProcessByReference($scope, $args['process_number'], byNumberFirst: true)
+            : self::findProcessByReference($scope, $args[$idField] ?? null, byNumberFirst: false);
+    }
+
     /**
      * LF-100271 — as gestoras referem-se ao processo pelo NÚMERO («5011», «GC 5011»,
      * «Processo N° GC 5011», «LFS.09.011»), não pelo id interno. Procura sempre
-     * dentro do âmbito da plataforma (ProcessManagementAccess::proposalsQuery).
+     * dentro do âmbito que a ferramenta já usava ($scope devolve essa query):
+     * aceitar o número nunca alarga quem vê o quê.
      * O campo que o modelo usou diz o que quis: pelo número, o número ganha e o
      * id é o recurso; pelo id, o contrário (o modelo às vezes põe o número dito
      * no campo do id). Nunca há ambiguidade a recusar.
      */
-    public static function findProcessByReference(User $user, mixed $reference, bool $byNumberFirst): ?Proposal
+    public static function findProcessByReference(callable $scope, mixed $reference, bool $byNumberFirst): ?Proposal
     {
         $reference = trim((string) $reference);
         // Prefixos com que se fala do processo: «GC 5011», «processo nº 5011»,
@@ -1344,10 +1354,8 @@ class MidaToolRegistry
             return null;
         }
 
-        $byNumber = fn () => ProcessManagementAccess::proposalsQuery($user)->where('number', $reference)->first();
-        $byId = fn () => ctype_digit($reference)
-            ? ProcessManagementAccess::proposalsQuery($user)->whereKey((int) $reference)->first()
-            : null;
+        $byNumber = fn () => $scope()->where('number', $reference)->first();
+        $byId = fn () => ctype_digit($reference) ? $scope()->whereKey((int) $reference)->first() : null;
 
         return $byNumberFirst ? ($byNumber() ?? $byId()) : ($byId() ?? $byNumber());
     }
@@ -1395,7 +1403,7 @@ class MidaToolRegistry
     /** Summary of the FINE (Ficha de Informação Normalizada) read from a process. */
     private function getFineSummary(array $args, User $user): array
     {
-        $proposal = $this->visibleProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
+        $proposal = $this->processFromArgs($args, 'process_id', fn () => $this->visibleProposalsQuery($user));
         if (! $proposal) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
@@ -1406,6 +1414,7 @@ class MidaToolRegistry
 
         if ($extractions->isEmpty()) {
             return $this->ok([
+                'process_id' => $proposal->id,
                 'process' => $proposal->number ?? $proposal->id,
                 'returned' => 0,
                 'extractions' => [],
@@ -1433,6 +1442,7 @@ class MidaToolRegistry
         })->values();
 
         return $this->ok([
+            'process_id' => $proposal->id,
             'process' => $proposal->number ?? $proposal->id,
             'returned' => $data->count(),
             'extractions' => $data,
@@ -3074,8 +3084,10 @@ class MidaToolRegistry
                     'description' => 'Obtém o detalhe de um processo de crédito (etapa, prioridade, responsável, notas recentes) pelo seu ID.',
                     'parameters' => [
                         'type' => 'object',
-                        'required' => ['id'],
-                        'properties' => ['id' => ['type' => 'integer', 'description' => 'ID do processo.']],
+                        'properties' => [
+                            'process_number' => ['type' => 'string', 'description' => 'Número do processo tal como o utilizador o diz ou aparece na plataforma (ex.: 5011, GC 5011, LFS.09.011). Preferir este.'],
+                            'id' => ['type' => 'integer', 'description' => 'ID interno do processo, só quando vier de outra ferramenta.'],
+                        ],
                     ],
                 ],
             ],
@@ -3318,8 +3330,10 @@ class MidaToolRegistry
                     'description' => 'Resumo das FINE (Fichas de Informação Normalizada) extraídas de um processo de crédito: banco, cenários com montante, prazo, tipo de taxa, spread, TAN e prestação. Os valores são extraídos automaticamente e carecem de confirmação do gestor de crédito.',
                     'parameters' => [
                         'type' => 'object',
-                        'required' => ['process_id'],
-                        'properties' => ['process_id' => ['type' => 'integer', 'description' => 'ID do processo.']],
+                        'properties' => [
+                            'process_number' => ['type' => 'string', 'description' => 'Número do processo tal como o utilizador o diz ou aparece na plataforma (ex.: 5011, GC 5011, LFS.09.011). Preferir este.'],
+                            'process_id' => ['type' => 'integer', 'description' => 'ID interno do processo, só quando vier de outra ferramenta.'],
+                        ],
                     ],
                 ],
             ],
