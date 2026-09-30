@@ -1,6 +1,7 @@
 import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
 import { FaCamera } from "react-icons/fa";
 import { useForm } from "@inertiajs/react";
+import { isVisualDesignerRole } from "@/lib/visualDesignerRole";
 import TextInput from "@/Components/TextInput";
 import DateInput from "@/Components/DateInput";
 import PhoneNumberInput from "@/Components/PhoneNumberInput";
@@ -145,6 +146,10 @@ export default function Create({
         return role.name == "Consultant";
     }
 
+    // LF-100429 — a Designer 3D não é paga pela plataforma: sem dados de
+    // pagamento nem da estrutura comercial (o servidor também não os grava).
+    const isDesigner = isVisualDesignerRole(roles, data.role);
+
     return (
         <GenericResponsibilityLayout
             auth={auth}
@@ -177,15 +182,17 @@ export default function Create({
                                     errorMessage={errors.name && 'Insira o nome' }
                                 />
 
-                                <DateInput
-                                    title="Data de Nascimento"
-                                    name="birth_date"
-                                    value={data.birth_date}
-                                    onChange={(e) =>
-                                        setData("birth_date", e.target.value)
-                                    }
-                                    errorMessage={errors.birth_date && "Insira a data de nascimento"}
-                                />
+                                {!isDesigner && (
+                                    <DateInput
+                                        title="Data de Nascimento"
+                                        name="birth_date"
+                                        value={data.birth_date}
+                                        onChange={(e) =>
+                                            setData("birth_date", e.target.value)
+                                        }
+                                        errorMessage={errors.birth_date && "Insira a data de nascimento"}
+                                    />
+                                )}
 
                                 <TextInput
                                     id="email"
@@ -209,6 +216,7 @@ export default function Create({
                                         setData("phone_number", e.target.value)
                                     }
                                     errorMessage={errors.phone_number && 'Insira o contato telefónico'}
+                                    optional={isDesigner}
 
                                 />
 
@@ -223,56 +231,64 @@ export default function Create({
                                     optional={true}
                                 />
 
-                                <TextInput
-                                    id="iban"
-                                    name="iban"
-                                    title="IBAN"
-                                    value={data.iban}
-                                    className="mt-1 block w-full uppercase"
-                                    onChange={(e) =>
-                                        setData("iban", e.target.value)
-                                    }
-                                    errorMessage={errors.iban && 'Insira o IBAN'}
-                                />
+                                {!isDesigner && (
+                                    <>
+                                        <TextInput
+                                            id="iban"
+                                            name="iban"
+                                            title="IBAN"
+                                            value={data.iban}
+                                            className="mt-1 block w-full uppercase"
+                                            onChange={(e) =>
+                                                setData("iban", e.target.value)
+                                            }
+                                            errorMessage={errors.iban && 'Insira o IBAN'}
+                                        />
 
-                                <NumberInput
-                                    id="taxpayer_number"
-                                    name="taxpayer_number"
-                                    title="NIF"
-                                    value={data.taxpayer_number}
-                                    className="mt-1 block w-full"
-                                    onChange={(e) =>
-                                        setData(
-                                            "taxpayer_number",
-                                            e.target.value
-                                        )
-                                    }
-                                    errorMessage={errors.taxpayer_number && 'Insira o NIF'}
-                                />
+                                        <NumberInput
+                                            id="taxpayer_number"
+                                            name="taxpayer_number"
+                                            title="NIF"
+                                            value={data.taxpayer_number}
+                                            className="mt-1 block w-full"
+                                            onChange={(e) =>
+                                                setData(
+                                                    "taxpayer_number",
+                                                    e.target.value
+                                                )
+                                            }
+                                            errorMessage={errors.taxpayer_number && 'Insira o NIF'}
+                                        />
 
-                                <TextInput
-                                    id="agent_code"
-                                    name="agent_code"
-                                    title="Código de Agente"
-                                    value={data.agent_code}
-                                    className="mt-1 block w-full"
-                                    onChange={(e) =>
-                                        setData("agent_code", e.target.value)
-                                    }
-                                    errorMessage={errors.agent_code && 'Insira o código de agente'}
-                                    optional={true}
-                                />
+                                        <TextInput
+                                            id="agent_code"
+                                            name="agent_code"
+                                            title="Código de Agente"
+                                            value={data.agent_code}
+                                            className="mt-1 block w-full"
+                                            onChange={(e) =>
+                                                setData("agent_code", e.target.value)
+                                            }
+                                            errorMessage={errors.agent_code && 'Insira o código de agente'}
+                                            optional={true}
+                                        />
 
-                                <PersonSelectorInput
-                                    title="Supervisor"
-                                    showRole
-                                    emptyLabel="Sem Supervisor(a) atribuído(a)"
-                                    onChange={(e) =>
-                                        setData("supervisor", e.target.value)
-                                    }
-                                    people={possibleSupervisors}
-                                    optional={true}
-                                />
+                                        <PersonSelectorInput
+                                            title="Supervisor"
+                                            showRole
+                                            emptyLabel="Sem Supervisor(a) atribuído(a)"
+                                            // Controlado: o bloco desmonta-se com o cargo
+                                            // Designer 3D e, ao voltar, tem de mostrar o
+                                            // superior que vai ser gravado (LF-100429).
+                                            value={data.supervisor ?? ""}
+                                            onChange={(e) =>
+                                                setData("supervisor", e.target.value)
+                                            }
+                                            people={possibleSupervisors}
+                                            optional={true}
+                                        />
+                                    </>
+                                )}
 
                                 <PersonSelectorInput
                                     title="Responsável pela entrada"
@@ -297,37 +313,41 @@ export default function Create({
                                     }
                                 />
 
-                                <CheckboxInput
-                                    id="is_interno"
-                                    name="is_interno"
-                                    labelName="Interno (pagamento de salário)"
-                                    checked={data.is_interno || false}
-                                    onChange={(e) => setData("is_interno", e.target.checked)}
-                                />
+                                {!isDesigner && (
+                                    <>
+                                        <CheckboxInput
+                                            id="is_interno"
+                                            name="is_interno"
+                                            labelName="Interno (pagamento de salário)"
+                                            checked={data.is_interno || false}
+                                            onChange={(e) => setData("is_interno", e.target.checked)}
+                                        />
 
-                                <CheckboxInput
-                                    id="can_access_insurance"
-                                    name="can_access_insurance"
-                                    labelName="Acesso a Seguros"
-                                    checked={data.can_access_insurance ?? true}
-                                    onChange={(e) => setData("can_access_insurance", e.target.checked)}
-                                />
+                                        <CheckboxInput
+                                            id="can_access_insurance"
+                                            name="can_access_insurance"
+                                            labelName="Acesso a Seguros"
+                                            checked={data.can_access_insurance ?? true}
+                                            onChange={(e) => setData("can_access_insurance", e.target.checked)}
+                                        />
 
-                                <div>
-                                    <PersonSelectorInput
-                                        title="Gestor(a) de Crédito predefinida"
-                                        showRole
-                                        emptyLabel="Sem Gestor(a) de Crédito atribuído(a)"
-                                        value={data.default_credit_manager}
-                                        onChange={(e) => setData("default_credit_manager", e.target.value)}
-                                        people={possibleCreditManagers}
-                                        optional={true}
-                                        errorMessage={errors.default_credit_manager}
-                                    />
-                                    <p className="text-xs text-gray-500 mt-1">
-                                        Os processos de crédito criados por este agente ficam automaticamente atribuídos a esta Gestor(a) de Crédito. Não altera processos já existentes.
-                                    </p>
-                                </div>
+                                        <div>
+                                            <PersonSelectorInput
+                                                title="Gestor(a) de Crédito predefinida"
+                                                showRole
+                                                emptyLabel="Sem Gestor(a) de Crédito atribuído(a)"
+                                                value={data.default_credit_manager}
+                                                onChange={(e) => setData("default_credit_manager", e.target.value)}
+                                                people={possibleCreditManagers}
+                                                optional={true}
+                                                errorMessage={errors.default_credit_manager}
+                                            />
+                                            <p className="text-xs text-gray-500 mt-1">
+                                                Os processos de crédito criados por este agente ficam automaticamente atribuídos a esta Gestor(a) de Crédito. Não altera processos já existentes.
+                                            </p>
+                                        </div>
+                                    </>
+                                )}
 
                                 <DocumentsUploaderInput
                                     title={"Documentos"}
