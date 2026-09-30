@@ -141,10 +141,29 @@ export function formatAskingPrice(value, fallback = "—") {
 export function formatEuros(value, fallback = "—") {
     if (value === null || value === undefined || value === "" || !Number.isFinite(Number(value))) return fallback;
     const n = Number(value);
-    const [int, dec] = Math.abs(n).toFixed(2).split(".");
+    const [int, dec] = roundCents(Math.abs(n)).split(".");
     const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0");
+    // O sinal decide-se DEPOIS de arredondar: -0.004 é «0,00 €», não «−0,00 €».
+    const negative = n < 0 && /[1-9]/.test(int + dec);
 
-    return `${n < 0 ? "−" : ""}${grouped},${dec}\u00a0€`;
+    return `${negative ? "−" : ""}${grouped},${dec}\u00a0€`;
+}
+
+/**
+ * Arredonda a 2 casas como o PHP (`number_format`) e o Intl: metade para
+ * cima, sobre o número DECIMAL que se lê (1.005 → «1.01», 2.675 → «2.68»).
+ * O `toFixed(2)` sozinho arredonda o valor BINÁRIO exato (1.005 é
+ * 1.00499999…) e dava «1.00» — um cêntimo abaixo do servidor em ~1 % dos
+ * produtos `API × taxa` que o PDF de comissões calcula (LF-100430). O truque
+ * do expoente (`"1.005e2"` → 100.5) desloca a vírgula na representação
+ * decimal, sem multiplicar em binário. Quando o número já se escreve em
+ * notação científica (abaixo de 1e-6 ou a partir de 1e21) o truque não se
+ * aplica e fica o `toFixed`.
+ */
+function roundCents(abs) {
+    const text = String(abs);
+    if (text.includes("e")) return abs.toFixed(2);
+    return (Math.round(Number(`${text}e2`)) / 100).toFixed(2);
 }
 
 /**
