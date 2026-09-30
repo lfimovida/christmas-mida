@@ -305,40 +305,13 @@ class AcademyQuizAttemptsController extends Controller
         }
 
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
-
-        return $trainer && $this->trainerCoversAttempt($trainer, $attempt);
-    }
-
-    /**
-     * LF-100422 — um formador cobre a tentativa através de uma inscrição do
-     * formando numa turma sua (principal ou adicional) que não foi anulada
-     * (`dropped`; `completed` conta, para rever uma turma já acabada), desde que
-     * essa inscrição seja:
-     *  - a da própria tentativa; ou
-     *  - numa turma a que este teste foi atribuído. start() grava na tentativa a
-     *    primeira inscrição ativa, que nem sempre é a turma que deu o teste (ex.:
-     *    o avanço por faltas do LF-261 deixa a inscrição antiga ativa); o
-     *    formador da turma do teste não pode ficar de fora; ou
-     *  - qualquer uma, se a tentativa não tem inscrição (teste atribuído
-     *    diretamente, sem turma ativa ao iniciar).
-     * Usado pela leitura (show) e pela avaliação (grade).
-     */
-    private function trainerCoversAttempt(AcademyTrainer $trainer, AcademyQuizAttempt $attempt): bool
-    {
-        $query = AcademyClassEnrollment::where('trainee_id', $attempt->trainee_id)
-            ->where('status', '!=', 'dropped')
-            ->whereIn('class_id', AcademyClass::forTrainer($trainer->id)->select('id'));
-
-        if ($attempt->enrollment_id) {
-            $query->where(function ($q) use ($attempt) {
-                $q->whereKey($attempt->enrollment_id)
-                    ->orWhereIn('class_id', \App\Models\AcademyQuizAssignment::where('quiz_id', $attempt->quiz_id)
-                        ->whereNotNull('class_id')
-                        ->select('class_id'));
-            });
+        if (!$trainer) {
+            return false;
         }
 
-        return $query->exists();
+        return AcademyClassEnrollment::where('trainee_id', $attempt->trainee_id)
+            ->whereIn('class_id', AcademyClass::forTrainer($trainer->id)->select('id'))
+            ->exists();
     }
 
     public function grade(Request $request, $attemptId)
@@ -357,8 +330,12 @@ class AcademyQuizAttemptsController extends Controller
             }
 
             // Verify this trainer is affiliated with the trainee's class
-            // (LF-100422: a turma da inscrição da tentativa, não anulada).
-            if (!$this->trainerCoversAttempt($trainer, $attempt)) {
+            $trainerClassIds = AcademyClass::forTrainer($trainer->id)->pluck('id');
+            $isAffiliated = AcademyClassEnrollment::where('trainee_id', $attempt->trainee_id)
+                ->whereIn('class_id', $trainerClassIds)
+                ->exists();
+
+            if (!$isAffiliated) {
                 abort(403, 'Apenas o formador da turma do formando pode avaliar este teste de avaliação.');
             }
         }
