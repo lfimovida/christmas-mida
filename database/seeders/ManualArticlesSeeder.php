@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\ManualArticle;
+use App\Models\ManualArticleTombstone;
 use App\Models\Role;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Log;
@@ -35,7 +36,8 @@ class ManualArticlesSeeder extends Seeder
     }
 
     /**
-     * firstOrCreate a stub by slug, then (re)sync its roles. Idempotent:
+     * Find the stub by seed_slug (create it if missing and not tombstoned),
+     * then (re)sync its roles. Idempotent:
      * an existing article keeps its body/title/etc. — only roles are synced,
      * and not even those once the article was edited in /admin/manual.
      */
@@ -43,9 +45,28 @@ class ManualArticlesSeeder extends Seeder
     {
         $isGeneral = (bool) ($entry['is_general'] ?? false);
 
-        $article = ManualArticle::firstOrCreate(
-            ['slug' => $entry['slug']],
+        // LF-100441: o artigo da matriz é o que tem este seed_slug, mesmo que o
+        // admin lhe tenha mudado o slug. Um apagado no admin (lápide) não volta.
+        if (ManualArticleTombstone::where('seed_slug', $entry['slug'])->exists()) {
+            return;
+        }
+
+        $article = ManualArticle::where('seed_slug', $entry['slug'])->first();
+
+        if (! $article && ManualArticle::where('slug', $entry['slug'])->exists()) {
+            // O slug está ocupado por um artigo criado no admin (sem seed_slug):
+            // é da equipa. Criar outro com o mesmo slug seria um duplicado.
+            Log::info('ManualArticlesSeeder: slug ocupado por um artigo do admin, não se cria o stub', [
+                'slug' => $entry['slug'],
+            ]);
+
+            return;
+        }
+
+        $article ??= ManualArticle::create(
             [
+                'slug' => $entry['slug'],
+                'seed_slug' => $entry['slug'],
                 'title' => $entry['title'],
                 'category' => $entry['category'],
                 'feature_key' => $entry['feature_key'] ?? null,

@@ -33,7 +33,8 @@ class ManualArticlesContentSeeder extends Seeder
                 continue;
             }
 
-            $article = ManualArticle::where('slug', $slug)->first();
+            // LF-100441: pelo slug do seed, que um rename no admin não muda.
+            $article = ManualArticle::where('seed_slug', $slug)->first();
             if (!$article) {
                 continue; // stub not present (seeder order / renamed card)
             }
