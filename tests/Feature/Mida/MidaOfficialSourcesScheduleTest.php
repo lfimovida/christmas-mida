@@ -209,7 +209,7 @@ class MidaOfficialSourcesScheduleTest extends TestCase
 
     /**
      * Em segundo plano a saída iria para /dev/null: fica num ficheiro, e uma
-     * saída ≠ 0 deixa um aviso no log da app.
+     * saída ≠ 0 deixa um Log::error — o nível que chega ao GlitchTip.
      * finish() é o que o schedule:finish chama quando o processo em segundo
      * plano acaba, com o código de saída dele.
      */
@@ -220,11 +220,11 @@ class MidaOfficialSourcesScheduleTest extends TestCase
 
         Log::spy();
         $event->finish($this->app, 1);
-        Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message) => str_contains($message, $command));
+        Log::shouldHaveReceived('error')->once()->withArgs(fn (string $message) => str_contains($message, $command));
 
-        // Sucesso: nenhum aviso novo (o spy acumula — continua a ser só um).
+        // Sucesso: nenhum erro novo (o spy acumula — continua a ser só um).
         $event->finish($this->app, 0);
-        Log::shouldHaveReceived('warning')->once();
+        Log::shouldHaveReceived('error')->once();
     }
 
     private function scheduledEvent(string $command): Event

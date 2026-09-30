@@ -159,7 +159,8 @@ Schedule::command('reminders:real-estate-owner')
 // sobreposição expira ao fim de 60 min, não das 24 h por omissão.
 // Em segundo plano a saída iria para /dev/null e as falhas (feed em baixo,
 // embeddings sem chave, PDF sem texto) ficariam invisíveis: a saída fica em
-// storage/logs/mida-sync.log e uma saída ≠ 0 deixa um aviso no log da app.
+// storage/logs/mida-sync.log e uma saída ≠ 0 deixa um Log::error (o nível
+// que o LOG_STACK reencaminha para o GlitchTip; um warning ninguém lê).
 // ASF e Banco de Portugal ficam de fora: estão bloqueados por proteções
 // anti-automação (ver config/services.php) e falhariam todos os dias.
 Schedule::command('mida:sync-dre --limit=20')
@@ -170,7 +171,7 @@ Schedule::command('mida:sync-dre --limit=20')
     ->withoutOverlapping(60)
     ->runInBackground()
     ->appendOutputTo(storage_path('logs/mida-sync.log'))
-    ->onFailure(fn () => Log::warning('Mida: mida:sync-dre terminou com falhas — ver storage/logs/mida-sync.log.'));
+    ->onFailure(fn () => Log::error('Mida: mida:sync-dre terminou com falhas — ver storage/logs/mida-sync.log.'));
 
 Schedule::command('mida:sync-impic --limit=5')
     ->weeklyOn(1, '05:45')
@@ -180,4 +181,4 @@ Schedule::command('mida:sync-impic --limit=5')
     ->withoutOverlapping(60)
     ->runInBackground()
     ->appendOutputTo(storage_path('logs/mida-sync.log'))
-    ->onFailure(fn () => Log::warning('Mida: mida:sync-impic terminou com falhas — ver storage/logs/mida-sync.log.'));
+    ->onFailure(fn () => Log::error('Mida: mida:sync-impic terminou com falhas — ver storage/logs/mida-sync.log.'));
