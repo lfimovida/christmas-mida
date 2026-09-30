@@ -2,7 +2,10 @@
 
 namespace App\Services\Mida;
 
+use App\Http\Controllers\HomepageController;
 use App\Models\User;
+use App\Support\HomepageNavigationAccess;
+use App\Support\ProcessManagementAccess;
 use App\Support\ReviewProposalsAccess;
 use App\Support\VisualDesignerAccess;
 use Illuminate\Support\Facades\Route;
@@ -13,6 +16,8 @@ use Illuminate\Support\Str;
 class MidaNavigation
 {
     public const DESTINATIONS = [
+        // Personal commissions by default; CEO/FinancialDirector resolve to the
+        // financial card's route below.
         'monthly_receipts' => ['comissoes', 'os recibos do mês'],
         'commissions' => ['comissoes', 'as comissões'],
         'processes' => ['processes', 'os processos de crédito'],
@@ -35,7 +40,8 @@ class MidaNavigation
      * decisão de produto.
      *
      * A audiência do cartão vive nos imports JSX das homepages, não numa lista
-     * partilhada; não há fonte única de onde derivar isto em PHP. Para a lista
+     * partilhada; não há fonte única de onde derivar isto em PHP. SuperAdmin
+     * usa a homepage CEO através de HomepageController::homepageRole(). Para a lista
      * não voltar a divergir, MidaLeadCentreAudienceTest recalcula-a a partir da
      * árvore de componentes (Pages/Homepage/<Role>.jsx → … → LeadCenter) e falha
      * se deixar de coincidir com esta constante. A decisão de produto está
@@ -44,6 +50,13 @@ class MidaNavigation
     public const LEAD_CENTRE_ROLES = [
         'CEO', 'Consultant', 'Coordinator', 'JuniorDistrictDirector',
         'NationalCoordinator', 'OperationsDirector', 'TeamDirector',
+    ];
+
+    /** The Academy cards use their own pages rather than the generic library/calendar. */
+    private const ACADEMY_DESTINATIONS = [
+        'AcademyDirector' => ['documents' => 'academy.documents.index', 'calendar' => 'academy.schedule.index'],
+        'Trainer' => ['documents' => 'academy.trainer.documents.index', 'calendar' => 'academy.trainer.schedule.index'],
+        'Trainee' => ['documents' => 'academy.trainee.documents', 'calendar' => 'academy.trainee.schedule'],
     ];
 
     /**
@@ -409,12 +422,7 @@ class MidaNavigation
         if (!is_string($destination) || !isset(self::DESTINATIONS[$destination])) {
             return $this->failure('Não reconheço essa página. Indique qual pretende abrir.');
         }
-        // Match ProcessManagementController::checkAccess, including its training view.
-        if ($destination === 'processes' && !in_array($user->getRoleNames()->first(), [
-            'CreditManager', 'CreditTeamManager', 'CEO', 'Consultant', 'TeamDirector',
-            'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator',
-            'AdministrativeCoordinator', 'OperationsDirector', 'FinancialDirector', 'Trainee',
-        ], true)) {
+        if ($destination === 'processes' && !ProcessManagementAccess::allows($user)) {
             return $this->failure('Não tem acesso a esta página com o seu perfil.');
         }
         if (in_array($destination, ['policies', 'at_risk_policies'], true) && !$user->can_access_insurance) {
@@ -427,10 +435,14 @@ class MidaNavigation
         if ($destination === 'policies' && !ReviewProposalsAccess::allows($user)) {
             return $this->failure('Não tem acesso a esta página com o seu perfil.');
         }
+        if ($destination === 'at_risk_policies' && !HomepageNavigationAccess::atRiskPolicies($user)) {
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
+        }
         // A rota exige email confirmado; o produto restringe ainda mais quem vê
         // o Centro de Leads (ver LEAD_CENTRE_ROLES). A Mida segue a plataforma,
         // não o middleware em bruto.
-        if ($destination === 'leads' && !in_array($user->getRoleNames()->first(), self::LEAD_CENTRE_ROLES, true)) {
+        $homepageRole = HomepageController::homepageRole((string) $user->getRoleNames()->first());
+        if ($destination === 'leads' && !in_array($homepageRole, self::LEAD_CENTRE_ROLES, true)) {
             // A recusa tem de ser VERDADE: ao contrário de /processes e
             // /proposta/revisao, a rota /leads só exige email confirmado — quem
             // colar o URL na barra entra. O que não existe é o ecrã no perfil
@@ -440,8 +452,23 @@ class MidaNavigation
         if ($destination === 'leads' && !$user->hasVerifiedEmail()) {
             return $this->failure('Confirme o seu endereço de email antes de abrir esta página.');
         }
+        if (in_array($destination, ['documents', 'calendar'], true)
+            && !isset(self::ACADEMY_DESTINATIONS[$homepageRole])
+            && !HomepageNavigationAccess::genericDocumentsCalendar($user)) {
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
+        }
 
         [$routeName, $label] = self::DESTINATIONS[$destination];
+        if (in_array($destination, ['documents', 'calendar'], true)) {
+            $routeName = self::ACADEMY_DESTINATIONS[$homepageRole][$destination] ?? $routeName;
+        }
+        if (in_array($destination, ['monthly_receipts', 'commissions'], true)) {
+            if (HomepageNavigationAccess::financialCommissions($user)) {
+                $routeName = 'commissions.financial';
+            } elseif (!HomepageNavigationAccess::personalCommissions($user)) {
+                return $this->failure('Esse ecrã não faz parte do seu perfil.');
+            }
+        }
         if (!Route::has($routeName)) {
             return $this->failure('Esta página não está disponível neste ambiente.');
         }
@@ -466,6 +493,10 @@ class MidaNavigation
             // O destino é um inteiro; passa a sê-lo aqui, depois de validado.
             $parameters = ['month' => (int) $parameters['month'], 'year' => (int) $parameters['year']];
             $label .= sprintf(' (%02d/%04d)', $parameters['month'], $parameters['year']);
+            if ($routeName === 'commissions.financial') {
+                $start = sprintf('%04d-%02d-01', $parameters['year'], $parameters['month']);
+                $parameters = ['start_date' => $start, 'end_date' => date('Y-m-t', strtotime($start))];
+            }
         }
         $action = ['url' => route($routeName, $parameters, false), 'label' => $label];
 

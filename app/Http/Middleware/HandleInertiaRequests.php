@@ -99,6 +99,12 @@ class HandleInertiaRequests extends Middleware
                 'paymentsInternal' => RouteRoleGate::allows($user, 'payments.internal'),
                 'paymentsConsultant' => RouteRoleGate::allows($user, 'payments.consultant'),
             ]),
+            // Card audiences narrower than their routes. Mida navigation reads
+            // these same decisions; they are not authorization for the routes.
+            'homepageNavigation' => [
+                'atRiskPolicies' => \App\Support\HomepageNavigationAccess::atRiskPolicies($user),
+                'personalCommissions' => \App\Support\HomepageNavigationAccess::personalCommissions($user),
+            ],
             // LF-100308 — desenha o cartão «Registos Internos» e o botão «Criar
             // user». A MESMA função que guarda /equipa/criar, para o botão nunca
             // aparecer a quem a rota recusa. Fora de `auth` porque há páginas
