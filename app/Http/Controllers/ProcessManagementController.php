@@ -10730,10 +10730,26 @@ class ProcessManagementController extends Controller
 
         $birth = fn ($holder) => ($holder && ! empty($holder->birth_date)) ? (string) $holder->birth_date : null;
 
+        // LF-100418 — a mensagem diz QUEM não tem a data e onde se preenche.
+        // Era «O processo não tem a data de nascimento do titular», sem nome:
+        // num processo de dois titulares a GC não sabia qual abrir. Se o 2.º
+        // também não a tiver, diz-se já, para não haver uma segunda volta.
         if (! $birth($first)) {
+            $who = fn ($holder, string $ordinal) => trim((string) ($holder->name ?? '')) !== ''
+                ? "do {$ordinal} titular (".trim((string) $holder->name).')'
+                : "do {$ordinal} titular";
+            $missing = [$who($first, '1.º')];
+            if ($second && ! $birth($second)) {
+                $missing[] = $who($second, '2.º');
+            }
+
+            $message = count($missing) === 1
+                ? 'Falta a data de nascimento '.$missing[0].'. Preencha-a em «Editar» no cartão do titular'
+                : 'Faltam as datas de nascimento '.implode(' e ', $missing).'. Preencha-as em «Editar» no cartão de cada titular';
+
             return response()->json([
                 'success' => false,
-                'message' => 'O processo não tem a data de nascimento do titular — o seguro de vida tem de ser preenchido à mão.',
+                'message' => $message.' e simule de novo, ou preencha o seguro de vida à mão.',
             ], 422);
         }
 
