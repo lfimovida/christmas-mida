@@ -340,6 +340,8 @@ class AcademyQuizAttemptAccessTest extends TestCase
             ->post(route('academy.trainee.quizzes.start', $quiz->id))
             ->assertRedirect();
         $attempt = AcademyQuizAttempt::where('trainee_id', $this->owner->id)->sole();
+        // O cenário só prova algo se start() gravou a inscrição ANTIGA (turma A).
+        $this->assertSame($this->enrollment->id, $attempt->enrollment_id);
         $question = $quiz->questions()->firstOrFail();
         $answerId = $attempt->answers()->create([
             'question_id' => $question->id,
@@ -361,6 +363,23 @@ class AcademyQuizAttemptAccessTest extends TestCase
             ])
             ->assertSessionHasNoErrors();
         $this->assertSame('graded', $attempt->fresh()->status);
+    }
+
+    public function test_a_different_quiz_assigned_to_the_other_class_does_not_open_this_attempt(): void
+    {
+        $this->enroll($this->otherClass, $this->owner);
+        $quiz = \App\Models\AcademyQuiz::firstOrFail();
+        $otherQuiz = \App\Models\AcademyQuiz::create(['module_id' => $quiz->module_id, 'titulo' => 'Outro teste', 'pontuacao_maxima' => 10, 'is_active' => true]);
+        \App\Models\AcademyQuizAssignment::create(['quiz_id' => $otherQuiz->id, 'class_id' => $this->otherClass->id]);
+
+        $this->actingAs($this->otherTrainer->user)
+            ->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))
+            ->assertForbidden();
+
+        // Âncora positiva: com ESTE teste atribuído à turma, o formador dela cobre.
+        \App\Models\AcademyQuizAssignment::create(['quiz_id' => $quiz->id, 'class_id' => $this->otherClass->id]);
+        $this->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))
+            ->assertOk();
     }
 
     public static function directorGradeRoutes(): array
