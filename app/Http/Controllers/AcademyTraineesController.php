@@ -68,15 +68,6 @@ class AcademyTraineesController extends Controller
         $user = Auth::user();
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
 
-        // Auto-create AcademyTrainer record if user has Trainer role but no record exists
-        $userRole = $user->roles->first()?->name;
-        if (!$trainer && $userRole === 'Trainer') {
-            $trainer = AcademyTrainer::create([
-                'user_id' => $user->id,
-                'is_active' => true,
-            ]);
-        }
-
         if (!$trainer) {
             return redirect()->route('homepage')->with('error', 'Não é formador.');
         }
