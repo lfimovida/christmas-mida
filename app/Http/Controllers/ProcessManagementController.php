@@ -1569,7 +1569,14 @@ class ProcessManagementController extends Controller
         $documents = Document::where('proposal_id', $proposal->id)
             ->whereIn('id', $ids)
             ->with('fundingRequiredDocument')
-            ->get();
+            ->get()
+            // LF-100415: o Cartão de Cidadão do cliente tem UMA regra, a de
+            // IdentityDocumentAccess, em todas as portas que o servem — também
+            // neste ZIP. Sem isto um interno que vê o processo (o Diretor de
+            // Operações, uma GC da estrutura) levava aqui o CC que
+            // /documentos/cc/{id} e /documentos/{id}/ver lhe recusam.
+            ->reject(fn (Document $doc) => \App\Support\IdentityDocumentAccess::isIdentityDocument($doc)
+                && !\App\Support\IdentityDocumentAccess::allows(Auth::user(), $proposal));
         if ($documents->isEmpty()) {
             abort(404, 'Documentos não encontrados.');
         }
@@ -6179,6 +6186,15 @@ class ProcessManagementController extends Controller
         // Check if user can delete documents (Consultants cannot delete)
         if (!$this->canEditProposal($proposal, 'delete_document')) {
             abort(403, 'You do not have permission to delete documents');
+        }
+
+        // LF-100415: apagar o Cartão de Cidadão do cliente segue a regra de
+        // IdentityDocumentAccess, como em /propostas/…/cc-documents. Sem isto
+        // um TeamDirector interno apagava aqui, no processo da sua equipa, o CC
+        // de crédito que as duas portas lhe recusam.
+        if (\App\Support\IdentityDocumentAccess::isIdentityDocument($document)
+            && !\App\Support\IdentityDocumentAccess::allows(Auth::user(), $proposal)) {
+            abort(403, 'Não tem permissão para apagar este documento.');
         }
 
         // LF-100101: deleting a document the credit team had ALREADY validated
