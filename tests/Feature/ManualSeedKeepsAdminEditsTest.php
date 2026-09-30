@@ -81,10 +81,14 @@ class ManualSeedKeepsAdminEditsTest extends TestCase
         $untouched = ManualArticle::where('slug', 'dashboard')->firstOrFail();
         $untouchedFile = file_get_contents(database_path('seeders/manual/dashboard.md'));
         ManualArticle::whereKey($untouched->id)->update(['body' => 'desatualizado']);
+        $untouchedRoles = $this->roleNames($untouched);
+        $this->assertGreaterThan(1, count($untouchedRoles));
+        $untouched->roles()->sync([$consultant->id]);
 
         $this->deploySeed();
 
         $this->assertSame($untouchedFile, $untouched->fresh()->body, 'o seed repõe o que ninguém editou');
+        $this->assertSame($untouchedRoles, $this->roleNames($untouched), 'o seed repõe os papéis de quem ninguém editou');
         $this->assertSame($edited, $article->fresh()->body, 'o seed não reescreve o texto editado no admin');
         $this->assertSame('draft', $article->fresh()->status, 'o seed não republica o que o admin pôs em rascunho');
         $this->assertSame(['Consultant'], $this->roleNames($article), 'o seed não reescreve os papéis escolhidos no admin');
@@ -96,6 +100,36 @@ class ManualSeedKeepsAdminEditsTest extends TestCase
         $this->deploySeed();
         $this->assertSame($edited, $article->fresh()->body, 'o artigo continua da L&F depois de o editor ser apagado');
         $this->assertSame(['Consultant'], $this->roleNames($article));
+    }
+
+    public function test_an_article_recreated_in_admin_with_a_seed_slug_survives_the_next_deploy_seed(): void
+    {
+        $this->withoutVite();
+        $this->seed(RolesSeeder::class);
+        $this->deploySeed();
+
+        // A equipa apagou o artigo e voltou a criá-lo no admin com o mesmo slug.
+        ManualArticle::where('slug', 'documentos')->firstOrFail()->delete();
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+        $this->actingAs($ceo)
+            ->post(route('admin.manual.store'), [
+                'title' => 'Documentos',
+                'slug' => 'documentos',
+                'category' => 'Geral',
+                'body' => 'Versão da equipa.',
+                'is_general' => true,
+                'include_in_mida' => true,
+                'status' => 'draft',
+            ])
+            ->assertSessionHasNoErrors();
+        $article = ManualArticle::where('slug', 'documentos')->firstOrFail();
+        $this->assertSame('Versão da equipa.', $article->body);
+
+        $this->deploySeed();
+
+        $this->assertSame('Versão da equipa.', $article->fresh()->body);
+        $this->assertSame('draft', $article->fresh()->status);
     }
 
     public function test_publishing_or_unpublishing_in_admin_survives_the_next_deploy_seed(): void
@@ -139,20 +173,27 @@ class ManualSeedKeepsAdminEditsTest extends TestCase
         $edited = ManualArticle::where('slug', 'rever-propostas')->firstOrFail();
         $sameAsSeed = ManualArticle::where('slug', 'dashboard')->firstOrFail();
         $noEditor = ManualArticle::where('slug', 'documentos')->firstOrFail();
-        $this->assertTrue($withMd('rever-propostas') && $withMd('dashboard') && $withMd('documentos'));
+        // Só o estado mudou (despublicado no admin), o corpo é o do seed.
+        $statusOnly = ManualArticle::where('slug', 'simular')->firstOrFail();
+        $this->assertTrue($withMd('rever-propostas') && $withMd('dashboard') && $withMd('documentos') && $withMd('simular'));
+        $this->assertSame('published', $statusOnly->status, 'simular tem imagem: o seed publica-o');
 
         ManualArticle::whereKey($edited->id)->update(['updated_by' => $editor->id, 'body' => 'Editado depois do último arranque.']);
         ManualArticle::whereKey($sameAsSeed->id)->update(['updated_by' => $editor->id]);
         ManualArticle::whereKey($noMd->id)->update(['updated_by' => $editor->id]);
         ManualArticle::whereKey($noEditor->id)->update(['body' => 'Mexido sem editor.']);
+        ManualArticle::whereKey($statusOnly->id)->update(['updated_by' => $editor->id, 'status' => 'draft']);
 
+        // Só o preenchimento, sem o DDL do up(): um ALTER TABLE faria commit da
+        // transação do RefreshDatabase e deixava estas linhas na BD de testes.
+        ManualArticle::query()->update(['admin_edited_at' => null]);
         $migration = require database_path('migrations/2026_09_30_080000_add_admin_edited_at_to_manual_articles.php');
-        $migration->down();
-        $migration->up();
+        $migration->backfill();
 
         $this->assertNotNull($edited->fresh()->admin_edited_at, 'editado e diferente do seed: tranca');
         $this->assertNotNull($noMd->fresh()->admin_edited_at, 'sem .md e com editor: tranca');
         $this->assertNull($sameAsSeed->fresh()->admin_edited_at, 'igual ao seed: a edição já se tinha perdido');
         $this->assertNull($noEditor->fresh()->admin_edited_at, 'sem editor: não é do admin');
+        $this->assertNotNull($statusOnly->fresh()->admin_edited_at, 'só o estado mudou no admin: tranca');
     }
 }

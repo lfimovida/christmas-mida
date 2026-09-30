@@ -27,10 +27,20 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('manual_articles', function (Blueprint $table) {
-            $table->timestamp('admin_edited_at')->nullable()->after('updated_by');
-        });
+        // Re-executável: o DDL do MySQL não é transacional, e um preenchimento
+        // que falhasse a meio deixava a coluna criada sem a migração registada.
+        if (! Schema::hasColumn('manual_articles', 'admin_edited_at')) {
+            Schema::table('manual_articles', function (Blueprint $table) {
+                $table->timestamp('admin_edited_at')->nullable()->after('updated_by');
+            });
+        }
 
+        $this->backfill();
+    }
+
+    /** Público para o teste o exercitar sem DDL (que faria commit da transação do teste). */
+    public function backfill(): void
+    {
         DB::table('manual_articles')
             ->whereNotNull('updated_by')
             ->orderBy('id')
