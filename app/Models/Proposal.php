@@ -1008,6 +1008,99 @@ class Proposal extends Model
         return ['filled' => $filled, 'total' => $total];
     }
 
+    /** Published checklist metadata, using the panel's category and staff-upload rules. */
+    public function fundingDocumentReview(): array
+    {
+        $details = $this->proposalDetails;
+        if (!($details instanceof FundingProposal)) {
+            return ['checklist' => [], 'other_documents_count' => 0];
+        }
+        $requirements = FundingRequiredDocument::forType((string) $details->financing_type)->get();
+        if ($requirements->isEmpty()) {
+            $requirements = FundingRequiredDocument::forType('Crédito Pessoal')->get();
+        }
+        $holders = $details->accountHolders()->orderByDesc('first_holder')->orderBy('id')->get();
+        $holderIds = $holders->pluck('id');
+        // One batch also covers legacy holder-bound attachments/identification.
+        $documents = Document::whereNull('purged_at')->where(function ($q) use ($holderIds) {
+            $q->where('proposal_id', $this->id)->orWhereIn('account_holder_id', $holderIds);
+        })->get();
+        $slots = $documents->filter(fn ($doc) => (int) $doc->proposal_id === (int) $this->id
+            && $doc->funding_required_document_id !== null && $doc->submitted_at !== null)
+            ->groupBy(fn ($doc) => $doc->funding_required_document_id . ':' . ($doc->account_holder_id ?? 'null'));
+        $identities = $documents->filter(fn ($doc) => $holderIds->contains($doc->account_holder_id)
+            && $doc->document_type === 'cc' && $doc->is_sensitive
+            && (!$doc->identity_document_type || $doc->identity_document_type === 'cc'))->groupBy('account_holder_id');
+        $rows = [];
+        $staffIds = [];
+        foreach ($requirements as $req) {
+            foreach ($req->is_per_holder ? $holders : [null] as $holder) {
+                $holderId = $holder?->id;
+                $files = [];
+                if ($req->title === 'Cartão de Cidadão' && $holderId) {
+                    foreach ($identities->get($holderId, collect()) as $doc) {
+                        $files[] = ['id' => $doc->id, 'label' => $doc->identityLabel(),
+                            'review_status' => $doc->review_status ?: 'pending', 'outside_cycle' => false];
+                    }
+                }
+                foreach ($slots->get($req->id . ':' . ($holderId ?? 'null'), collect()) as $doc) {
+                    $doc->setRelation('fundingRequiredDocument', $req);
+                    $files[] = ['id' => $doc->id, 'label' => $doc->fieldLabel() ?: $doc->name,
+                        'review_status' => $doc->review_status ?: 'pending', 'outside_cycle' => $doc->created_by !== null];
+                    if ($doc->created_by !== null) {
+                        $staffIds[$doc->id] = true;
+                    }
+                }
+                $rows[] = [
+                    'required_document_id' => $req->id, 'title' => $req->title,
+                    'account_holder_id' => $holderId, 'holder_name' => $holder?->name,
+                    'is_required' => (bool) $req->is_required,
+                    'category_status' => Document::checklistCategoryStatus($files),
+                    // Aggregate both panel entries before deduplicating a legacy CC linked to a slot.
+                    'files' => collect($files)->unique('id')->map(fn ($file) => [
+                        'id' => $file['id'], 'label' => $file['label'],
+                        'status' => Document::checklistFileStatus($file),
+                        'status_origin' => $file['outside_cycle'] ? 'internal_upload' : 'platform_review',
+                    ])->values()->all(),
+                ];
+            }
+        }
+        // Same list as Detail.jsx: holder attachments + staff files in checklist slots, deduplicated.
+        $requirementIds = $requirements->pluck('id');
+        foreach ($documents as $doc) {
+            if ($holderIds->contains($doc->account_holder_id) && $doc->document_type !== 'cc'
+                && ($doc->funding_required_document_id === null
+                    || ($this->docs_submitted_at !== null && $doc->submitted_at !== null
+                        && !$requirementIds->contains($doc->funding_required_document_id)))) {
+                $staffIds[$doc->id] = true;
+            }
+        }
+
+        return ['checklist' => $rows, 'other_documents_count' => count($staffIds)];
+    }
+
+    public function showsOtherDocuments(): bool
+    {
+        return array_key_exists($this->stage, self::STAGE_TO_PENDING_SIDE)
+            && !in_array($this->stage, self::RGPD_PENDING_STAGES, true);
+    }
+
+    /** Same visibility window as the platform's simulation map / submitted FINEs card. */
+    public function showsSimulationMap(): bool
+    {
+        $order = array_keys(self::STAGE_TO_PENDING_SIDE);
+        $index = array_search($this->stage, $order, true);
+        if ($index !== false && self::STAGE_TO_PENDING_SIDE[$this->stage] !== null) {
+            return $index >= array_search('Documentos Aprovados', $order, true);
+        }
+
+        return FundingSimulationMap::where('proposal_id', $this->id)->where(function ($q) {
+            foreach (['mensalidade', 'prestacao', 'spread', 'duracao', 'euribor'] as $column) {
+                $q->orWhereNotNull($column);
+            }
+        })->exists();
+    }
+
     /**
      * The required-document slots still empty, in the order the checklist shows
      * them. Same traversal as fundingDocumentSlotSummary() — see

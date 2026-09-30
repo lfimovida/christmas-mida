@@ -4,6 +4,7 @@ namespace App\Services\Reminders;
 
 use App\Models\PolicyRiskAlert;
 use App\Models\RvsSnapshotReceipt;
+use App\Models\RvsSync;
 use App\Models\User;
 use App\Notifications\PolicyPaymentAtRiskNotification;
 use App\Support\VisualDesignerAccess;
@@ -180,6 +181,26 @@ class AtRiskAlertService
         Log::info('LF-100307: avisos de apólices em risco após a sincronização RVS', $summary + [
             'rvs_sync_id' => $syncId,
         ]);
+
+        // LF-100416: a contagem fica na própria sincronização. Desde que os
+        // avisos passaram para depois da resposta (LF-100329) ninguém escrevia
+        // rvs_syncs.at_risk_notified e a coluna ficava a 0 com consultores
+        // avisados. Conta os utilizadores avisados (dono da carteira), como o
+        // resumo acima; melhor esforço, porque os avisos já saíram. Uma segunda
+        // passagem para a mesma sincronização (um «terminating» repetido) não
+        // encontra ninguém por avisar: com 0 não se escreve nada (sem a guarda
+        // um update apagava a contagem real — viu-se no teste), e se encontrar
+        // alguém soma-se, em vez de substituir a contagem da primeira.
+        if ($syncId !== null && $notifiedUsers > 0) {
+            try {
+                RvsSync::whereKey($syncId)->increment('at_risk_notified', $notifiedUsers);
+            } catch (\Throwable $e) {
+                Log::warning('LF-100416: contagem de avisos não ficou na sincronização RVS', [
+                    'rvs_sync_id' => $syncId,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
 
         return $summary;
     }
