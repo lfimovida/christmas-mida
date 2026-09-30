@@ -40,7 +40,8 @@
 // Correr: `node tests/js/healthTotalCabeEmTelemovel.test.mjs`
 import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -60,9 +61,7 @@ try {
     process.exit(1);
 }
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'health-total-mobile-'));
+const dir = bundleDir('health-total-mobile-');
 
 // 1. O CSS do projeto, pelo Tailwind com a configuração real: é o `content`
 //    dela que decide se as classes do componente existem no CSS.

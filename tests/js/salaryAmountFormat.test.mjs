@@ -20,7 +20,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { build } from 'esbuild';
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { act, render } from './reactHarness.mjs';
@@ -45,9 +45,7 @@ export const DialogContent = pass, DialogHeader = pass, DialogTitle = pass, Dial
 };
 
 async function load(rel) {
-    const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-    mkdirSync(cache, { recursive: true });
-    const dir = mkdtempSync(join(cache, 'salary-'));
+    const dir = bundleDir('salary-');
     const out = join(dir, 'entry.mjs');
     await build({
         entryPoints: [join(jsRoot, rel)],

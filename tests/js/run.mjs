@@ -34,6 +34,7 @@ import { spawn } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BUNDLE_CACHE, runBundleDir } from './bundleDir.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -48,6 +49,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const HELPERS = new Set([
     'run.mjs',        // este corredor
     'renderPage.mjs', // harness de render SSR partilhado pelos testes de página
+    // LF-100431 — a pasta temporária de cada bundle esbuild, apagada à saída
+    // do processo do teste.
+    'bundleDir.mjs',
     // LF-100276 — renderizador React mínimo (sobre o react-reconciler), para os
     // testes que precisam de ver o que acontece ENTRE dois renders: o
     // `renderPage.mjs` dá HTML estático e não consegue responder a «os props
@@ -109,10 +113,25 @@ if (testFiles.length === 0) {
 const isNodeTestFile = (name) =>
     /from\s+['"]node:test['"]/.test(readFileSync(join(here, name), 'utf8'));
 
+// LF-100431 — cada corrida tem a SUA pasta de bundles dentro da cache, e
+// apaga-a no fim. O bundleDir.mjs já apaga as pastas de cada ficheiro quando o
+// processo dele termina, mas um ficheiro morto pelo SIGKILL do timeout não
+// chega ao evento `exit`: sem isto, as pastas dele ficavam para sempre (foi
+// assim, e pela falta de qualquer limpeza, que a cache chegou a 14 GB). Pasta
+// POR CORRIDA e não «apagar o que for novo na cache»: o node_modules dos
+// worktrees é um symlink para o do checkout principal, por isso várias
+// corridas partilham a mesma cache ao mesmo tempo e uma não pode apagar os
+// bundles da outra a meio.
+// O bundleDir regista a pasta para a apagar no `exit` deste processo.
+const runDir = runBundleDir();
+// Ctrl-C / `timeout`: sem isto o Node sai sem emitir `exit`.
+for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) process.once(signal, () => process.exit(code));
+
 const runFile = (name) =>
     new Promise((resolve) => {
         const child = spawn(process.execPath, [join(here, name)], {
             cwd: join(here, '..', '..'),
+            env: { ...process.env, LF_JS_TESTS_RUN_DIR: runDir },
             stdio: ['ignore', 'pipe', 'pipe'],
         });
         let out = '';
@@ -188,6 +207,16 @@ if (strays.length > 0) {
     console.error('\n✗ ficheiros em tests/js/ que NINGUÉM corre (nem terminam em .test.mjs nem estão declarados como auxiliares):');
     for (const s of strays) console.error(`    ${s}`);
     console.error('  Ou lhes dás o sufixo .test.mjs (e passam a correr), ou os declaras em HELPERS aqui.');
+}
+
+// O que sobra na cache depois desta corrida é de outras corridas (a decorrer
+// agora, ou restos de antes do LF-100431). Só se avisa: apagar aqui podia levar
+// os bundles de uma corrida paralela noutro worktree.
+const LEFTOVER_WARN = 200;
+const leftover = readdirSync(BUNDLE_CACHE).filter((n) => join(BUNDLE_CACHE, n) !== runDir).length;
+if (leftover > LEFTOVER_WARN) {
+    console.error(`\n⚠ ${BUNDLE_CACHE} tem ${leftover} entradas (limite de aviso: ${LEFTOVER_WARN}). `
+        + 'Esta corrida limpou as suas; o resto são restos antigos ou corridas paralelas (LF-100431).');
 }
 
 if (broken.length > 0 || strays.length > 0 || silent.length > 0) process.exit(1);

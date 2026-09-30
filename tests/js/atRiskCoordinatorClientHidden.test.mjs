@@ -16,7 +16,8 @@ import { test } from 'node:test';
 import { build } from 'esbuild';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { plain } from './renderPage.mjs';
@@ -26,9 +27,7 @@ const root = resolve(here, '..', '..');
 
 globalThis.route = (name) => `/__route__/${name}`;
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'atrisk-coord-'));
+const dir = bundleDir('atrisk-coord-');
 const inertiaStub = join(dir, 'inertia-stub.js');
 writeFileSync(inertiaStub, `
 import React from 'react';
