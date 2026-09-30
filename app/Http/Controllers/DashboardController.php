@@ -151,6 +151,16 @@ class DashboardController extends Controller
             : null;
     }
 
+    /**
+     * First day of the 12 rolling months the funding target is measured over
+     * (LF-1390): the day after this date one year ago. NoOverflow so that
+     * 29/02 counts from 01/03 of the year before, not from 02/03.
+     */
+    public static function fundingTargetWindowStart(): Carbon
+    {
+        return now()->startOfDay()->subYearNoOverflow()->addDay();
+    }
+
     public function index()
     {
         $user = Auth::user();
@@ -205,15 +215,20 @@ class DashboardController extends Controller
 
         // Get Funding values
         //
-        // Scoped to the calendar year because the target it is measured against
-        // is ANNUAL (commission_settings funding_target / annual_amount,
-        // resolved by getFundingAnnualTarget). Unbounded, the bar would have
-        // started adding last year's deeds to a one-year target from January
-        // 2027 — no deed in the database predates 2026, so today the figure is
-        // identical either way (LF-1390). Deeds only exist once the Direção
-        // Financeira registers them, so "por registar" processes do not count.
+        // Measured over the last 12 rolling months, not the calendar year
+        // (André's decision of 21/09/2026, LF-1390): a deed counts for exactly
+        // one year after its date, so in September the deeds of last November
+        // still count and the bar does not drop to zero every 1 January. The
+        // window is [today minus one year, exclusive; open-ended]: 29/09/2026
+        // counts from 30/09/2025. The target it is measured against is the
+        // same 12-month amount (commission_settings funding_target /
+        // annual_amount, resolved by getFundingAnnualTarget). Deeds only exist
+        // once the Direção Financeira registers them, so "por registar"
+        // processes do not count. This bar is the Pessoal tab of every role
+        // that is not redirected above (role_reference 'people', '' or absent).
+        $fundingTargetFrom = self::fundingTargetWindowStart();
         $currentValueFunding = $user->fundings()
-            ->whereYear('deed_date', now()->year)
+            ->where('deed_date', '>=', $fundingTargetFrom->toDateString())
             ->sum('deed_amount');
         $maxValueFunding = CommissionSetting::getFundingAnnualTarget($user_role);
 
@@ -487,7 +502,9 @@ class DashboardController extends Controller
             ],
             'funding' => [
                 'current' => round($currentValueFunding, 2),
-                'max' => $maxValueFunding
+                'max' => $maxValueFunding,
+                // First day of the 12-month window, so the ⓘ can name it.
+                'from' => $fundingTargetFrom->toDateString(),
             ],
             // The lists these counters open show a director their whole team by
             // default, so a personal count of 5 landed on a list of 6. Passing

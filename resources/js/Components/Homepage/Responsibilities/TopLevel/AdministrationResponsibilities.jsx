@@ -11,8 +11,12 @@ import HomepageContentCard from "../../ResponsibilityCards/HomepageContent";
 import RequiredDocumentsCard from "../../ResponsibilityCards/RequiredDocuments";
 import PostTrainingFollowupCard from "../../ResponsibilityCards/PostTrainingFollowup";
 import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
+import ResponsibilityCard from "../../ResponsibilityCard";
+import { FaCube } from "react-icons/fa";
+import { usePage } from "@inertiajs/react";
 
 export default function AdministrationResponsibilities({ isOpen, user, userRole }) {
+    const { canManageMidaVisualAssets = false } = usePage().props;
     const getAdministrationDashboardTile = () => (
         <>
             Dashboard<br></br>Administrativa
@@ -49,6 +53,7 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
             {canManageHomepageContent && <MarketingConsentsCard />}
             {canManageHomepageContent && <HomepageContentCard />}
             {isCEO && <GeneralSettingsCard />}
+            {canManageMidaVisualAssets && <ResponsibilityCard Icon={FaCube} title="Assets visuais da Mida" onClick={route("admin.mida-assets.index")} />}
             {isCEO && <CreditSimulatorSettingsCard />}
             {/* Stays here, and not under Gestão Imobiliário, because the screen
                 governs BOTH checklists — the property one and the funding one.

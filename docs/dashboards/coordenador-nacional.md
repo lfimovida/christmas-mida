@@ -117,7 +117,7 @@ mesmos contadores, mesmos tooltips. Diferenças para um coordenador:
 | Cartão | Para o Coordenador Nacional |
 |---|---|
 | Carteira pessoal (barra API) | Mesmo limiar da linha Consultant (20 000 API, ou valor individual). Mas `WalletUnlockVerifier::supportsRole()` só conhece Consultant e TeamDirector: a flag `wallet_unlocked` de um coordenador **nunca é escrita automaticamente** — a barra pode encher e dizer sempre «por desbloquear». Ver perguntas. |
-| Meta de financiamentos | `getFundingAnnualTarget('NationalCoordinator')` → 375 000 € por defeito (não há linha própria em `commission_settings`). Ver perguntas. |
+| Meta de financiamentos | Escrituras próprias dos **últimos 12 meses móveis** (mesmo cálculo do consultor, LF-1390) contra `getFundingAnnualTarget('NationalCoordinator')` → 375 000 € por defeito (não há linha própria em `commission_settings`). Ver perguntas. |
 | Top 3 Seguros / Financiamentos | Grupo «Toda a rede comercial» (DDJ + DE + consultores, mês anterior). O coordenador lê o pódio mas nunca aparece nele. |
 
 ## «Mais >>» — as listas que cada contador abre
@@ -313,6 +313,7 @@ quiser coordenadores a reatribuir, volta em card próprio.
    próprio do papel — o mesmo que faziam antes.
 7. **Reatribuição pelo coordenador** — retirada (ver acima). Se era
    intencional, é um card próprio para a repor.
-7. As perguntas do LF-1390 (ano civil vs 12 meses, carteira sem janela,
-   propostas «Cancelada», funil de propostas, produção líquida) aplicam-se
-   igualmente.
+7. As perguntas do LF-1390 (carteira sem janela, propostas «Cancelada»,
+   funil de propostas, produção líquida) aplicam-se igualmente. A de «ano
+   civil vs 12 meses» foi decidida pelo André a 21/09/2026: 12 meses móveis,
+   já aplicado a este Pessoal.

@@ -29,7 +29,7 @@ const StyledDatePicker = styled(DatePicker)`
   }
 `;
 
-export default function GenerateCommissions({ auth, publishedMonths = [] }) {
+export default function GenerateCommissions({ auth, publishedMonths = [], paidMonths = [] }) {
     const previousMonth = new Date();
     previousMonth.setMonth(previousMonth.getMonth() - 1);
     const [isProcessing, setIsProcessing] = useState(false);
@@ -140,8 +140,25 @@ export default function GenerateCommissions({ auth, publishedMonths = [] }) {
         ),
     );
 
+    // LF-100421 — mês com comissões pagas ou recibos: nunca se regenera, e ao
+    // contrário do «publicado» não há saída. O servidor recusa na mesma.
+    const selectedMonthIsPaid = Boolean(
+        selectedMonthNumber && selectedYearNumber && (paidMonths || []).some(
+            (p) => Number(p.year) === selectedYearNumber && Number(p.month) === selectedMonthNumber,
+        ),
+    );
+
     const handleSubmit = async (event) => {
         event.preventDefault();
+
+        if (selectedMonthIsPaid) {
+            handleToast({
+                type: 'error',
+                message: 'Mês pago — não pode ser regenerado',
+                description: 'Este mês já tem comissões pagas ou recibos carregados. Regenerar repunha-as em «Pendente de Recibo» e apagava os recibos.',
+            });
+            return;
+        }
 
         if (selectedMonthIsPublished) {
             handleToast({
@@ -405,7 +422,14 @@ export default function GenerateCommissions({ auth, publishedMonths = [] }) {
                 )}
 
                 <div className="flex flex-col space-y-8">
-                    {selectedMonthIsPublished && (
+                    {selectedMonthIsPaid ? (
+                        <div className="bg-red-50 border border-red-300 rounded-lg p-4">
+                            <p className="text-red-900 font-semibold">Este mês já foi pago.</p>
+                            <p className="text-sm text-red-800 mt-1">
+                                Tem comissões pagas ou recibos carregados, por isso não pode ser regenerado. Regenerar repunha as comissões em «Pendente de Recibo» e apagava os recibos dos agentes.
+                            </p>
+                        </div>
+                    ) : selectedMonthIsPublished && (
                         <div className="bg-amber-50 border border-amber-300 rounded-lg p-4">
                             <p className="text-amber-900 font-semibold">Este mês já está publicado.</p>
                             <p className="text-sm text-amber-800 mt-1">
@@ -550,7 +574,7 @@ export default function GenerateCommissions({ auth, publishedMonths = [] }) {
 
                     {/* Submit Button */}
                     <div className="flex justify-end">
-                        <PrimaryButton type="submit" disabled={isProcessing || selectedMonthIsPublished}>
+                        <PrimaryButton type="submit" disabled={isProcessing || selectedMonthIsPaid || selectedMonthIsPublished}>
                             {isProcessing ? (
                                 <span className="flex items-center space-x-2">
                                     <svg className="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
@@ -559,6 +583,8 @@ export default function GenerateCommissions({ auth, publishedMonths = [] }) {
                                     </svg>
                                     <span>A processar...</span>
                                 </span>
+                            ) : selectedMonthIsPaid ? (
+                                "Mês pago — não pode ser regenerado"
                             ) : selectedMonthIsPublished ? (
                                 "Mês publicado — despublicar primeiro"
                             ) : (

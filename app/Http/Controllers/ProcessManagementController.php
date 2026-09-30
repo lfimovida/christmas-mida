@@ -71,7 +71,7 @@ class ProcessManagementController extends Controller
      * CreditDrilldownScopeTest, which both read this constant through
      * networkNarrowingOutrunsScope().
      */
-    private const SEES_EVERY_PROCESS_ROLES = ['CreditManager', 'CEO', 'OperationsDirector', 'FinancialDirector'];
+    private const SEES_EVERY_PROCESS_ROLES = ProcessManagementAccess::SEES_EVERY_PROCESS_ROLES;
 
 
     /**
@@ -191,53 +191,7 @@ class ProcessManagementController extends Controller
      */
     private function getFilteredProposalsQuery()
     {
-        $user = Auth::user();
-        $user_role = $user->getRoleNames()->first();
-
-        $baseQuery = Proposal::where('business_sector_id', 2);
-
-        // Trainee users in mock mode - they'll see mock processes from session, not database
-        if ($user_role == 'Trainee' && MockModeService::isMockModeEnabled()) {
-            // Return empty query since mock processes are in session
-            return $baseQuery->whereRaw('1 = 0'); // Return empty result set
-        }
-
-        // CreditManager, CEO, OperationsDirector and FinancialDirector see everything
-        if (in_array($user_role, self::SEES_EVERY_PROCESS_ROLES, true)) {
-            return $baseQuery;
-        }
-
-        // Consultant and AdministrativeCoordinator see only their own processos
-        // (created by them OR assigned to them)
-        if (in_array($user_role, ['Consultant', 'AdministrativeCoordinator'])) {
-            return $baseQuery->where(function ($q) use ($user) {
-                $q->where('creator_id', $user->id)
-                  ->orWhere('assigned_id', $user->id);
-            });
-        }
-
-        // Gestor(a) de Crédito (LF-148, assignment-based model): she sees the
-        // processes assigned to her as case manager (credit_manager_id) plus
-        // her own created/assigned ones. No supervisor-chain visibility — the
-        // old structure-subtree model was retired in favour of per-process
-        // assignment by DDJ/CreditManager/CEO.
-        if ($user_role === 'CreditTeamManager') {
-            return $baseQuery->where(function ($q) use ($user) {
-                $q->where('credit_manager_id', $user->id)
-                  ->orWhere('creator_id', $user->id)
-                  ->orWhere('assigned_id', $user->id);
-            });
-        }
-
-        // Other roles (DE, DDJ, Coordinator, etc.) see their own + team's processos.
-        // LF-100326 — os regionais: a sua estrutura, como o Coordenador.
-        $teamMemberIds = \App\Support\RegionalCoordinators::teamMembers($user)->pluck('id')->toArray();
-        $teamMemberIds[] = $user->id; // Include themselves
-
-        return $baseQuery->where(function ($q) use ($teamMemberIds) {
-            $q->whereIn('creator_id', $teamMemberIds)
-              ->orWhereIn('assigned_id', $teamMemberIds);
-        });
+        return ProcessManagementAccess::proposalsQuery(Auth::user());
     }
 
     /**
@@ -1987,63 +1941,12 @@ class ProcessManagementController extends Controller
      */
     private function proposalAssignedToGc($proposal, User $gc): bool
     {
-        return (int) $proposal->credit_manager_id === (int) $gc->id
-            || (int) $proposal->creator_id === (int) $gc->id
-            || ($proposal->assigned_id && (int) $proposal->assigned_id === (int) $gc->id);
+        return ProcessManagementAccess::proposalAssignedToGc($proposal, $gc);
     }
 
     private function canViewProposalDocuments($proposal): bool
     {
-        $user = Auth::user();
-        $user_role = $user->getRoleNames()->first();
-
-        if (in_array($user_role, ['CreditManager', 'CEO'])) {
-            return true;
-        }
-
-        // Gestor(a) de Crédito manages her assigned processes end-to-end —
-        // she needs the client documents without depending on the Super
-        // Gestor(a). Scoped strictly to processes assigned to her (or her
-        // own); outside that she falls back to the generic internal/external rule.
-        if ($user_role === 'CreditTeamManager' && $this->proposalAssignedToGc($proposal, $user)) {
-            return true;
-        }
-
-        // LF-253: o Consultor NÃO vê os documentos do processo (nem os do seu
-        // próprio processo) — a listagem, o download e o painel de validação
-        // ficam-lhe escondidos. Continua, no entanto, a poder SUBMETER
-        // documentos: o upload é gerido à parte por canEditProposal(..,
-        // 'upload_document') e o andaime mínimo de submissão é montado em show()
-        // mesmo quando a visualização está vedada.
-        if ($user_role === 'Consultant') {
-            return false;
-        }
-
-        // Interno, MAS só nos processos que este utilizador já vê.
-        //
-        // Isto era `return (bool) $user->is_interno;` — um sim/não de utilizador,
-        // sem qualquer relação com O PROCESSO pedido. Como
-        // downloadSelectedDocs() carrega a proposta sem scope
-        // (Proposal::where('business_sector_id', 2)->findOrFail($proposalId)),
-        // bastava a um TeamDirector/Coordinator/NationalCoordinator marcado como
-        // interno — cargos que todo o resto deste ficheiro confina à sua equipa —
-        // trocar o id no URL de GET processos/{id}/docs/download-selected para
-        // levar o dossiê completo (CC, recibos de vencimento, extratos) de
-        // QUALQUER processo.
-        //
-        // O scope usado é o mesmo de getFilteredProposalsQuery(), a definição de
-        // "processos que este utilizador vê" partilhada com a listagem e com
-        // canEditProposal(): OperationsDirector/FinancialDirector continuam a ver
-        // tudo, AdministrativeCoordinator os seus, os cargos de rede comercial os
-        // da sua equipa. Assim os documentos nunca são mais visíveis do que o
-        // próprio processo.
-        //
-        // NOTA PARA REVISÃO (André): se a intenção do `is_interno` era mesmo dar
-        // a qualquer interno o dossiê de qualquer processo, isto é um aperto e
-        // reverte-se numa linha. Apertar é a direção segura para cartões de
-        // cidadão e recibos de vencimento, por isso fica assim até confirmação.
-        return (bool) $user->is_interno
-            && $this->getFilteredProposalsQuery()->whereKey($proposal->id)->exists();
+        return ProcessManagementAccess::canViewDocuments(Auth::user(), $proposal);
     }
 
     /**
@@ -3516,20 +3419,7 @@ class ProcessManagementController extends Controller
                     $files,
                     fn ($f) => empty($f['purged']) && empty($f['identity_only'])
                 ));
-                $catStatus = 'nao_submetido';
-                if (!empty($active)) {
-                    $statuses = array_map(
-                        fn ($f) => !empty($f['outside_cycle']) ? 'approved' : $f['review_status'],
-                        $active
-                    );
-                    if (in_array('rejected', $statuses, true)) {
-                        $catStatus = 'rejected';
-                    } elseif (!in_array('pending', $statuses, true)) {
-                        $catStatus = 'approved';
-                    } else {
-                        $catStatus = 'pending';
-                    }
-                }
+                $catStatus = Document::checklistCategoryStatus($files);
 
                 return [
                     'required_document_id' => $req->id,
@@ -3771,7 +3661,7 @@ class ProcessManagementController extends Controller
 
         // Don't anonymize creator/supervisor - only anonymize account holders (titulares)
         $user_role = Auth::user()->getRoleNames()->first();
-        $isCoordinator = in_array($user_role, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
+        $isCoordinator = ProcessManagementAccess::hidesDocumentPanels($user);
 
         // LF-100125: a credit process may have NO funding_proposals row (import,
         // failed creation, deleted detail). Resolve the detail ONCE, typed, and
@@ -4746,8 +4636,7 @@ class ProcessManagementController extends Controller
         $stageIndex = array_search($proposal->stage, $stageOrder, true);
         $stageIsTerminal = $stageIndex === false
             || Proposal::STAGE_TO_PENDING_SIDE[$proposal->stage] === null;
-        $showOtherDocuments = $stageIndex !== false
-            && !in_array($proposal->stage, Proposal::RGPD_PENDING_STAGES, true);
+        $showOtherDocuments = $proposal->showsOtherDocuments();
 
         // "The process is inside the bank-negotiation phase": the documentation
         // is approved and the process is still open. Shared by the simulation
@@ -4762,14 +4651,7 @@ class ProcessManagementController extends Controller
         // got (a Descontinuado may have been negotiated, a Recusado RGPD never
         // was), so there we go by whether a map was actually filled in — it is a
         // record worth keeping visible, unlike an action.
-        $showSimulationMap = $stageIsTerminal
-            ? \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
-                ->where(function ($q) {
-                    foreach (['mensalidade', 'prestacao', 'spread', 'duracao', 'euribor'] as $col) {
-                        $q->orWhereNotNull($col);
-                    }
-                })->exists()
-            : $stageIsInBankPhase;
+        $showSimulationMap = $proposal->showsSimulationMap();
 
         return Inertia::render('ProcessManagement/Detail', [
             'processId' => $processId,
@@ -5249,6 +5131,14 @@ class ProcessManagementController extends Controller
             $this->handleRgpdResendOnStageChange($proposal, $request);
         }
 
+        // LF-100416: gravar a etapa que o processo já tem não é uma mudança de
+        // etapa — não grava, não notifica. Antes reenviava o
+        // funding_stage_changed à equipa inteira (8 destinatários na validação)
+        // de cada vez que alguém carregava em Guardar sem mexer na etapa.
+        if ($oldStage === $newStage) {
+            return $this->unchangedStageResponse($request, $proposal, jsonForApi: true);
+        }
+
         // Auto-assign process number if leaving "Novo" stage and number is null
         if ($oldStage === 'Novo' && $newStage !== 'Novo' && !$proposal->number) {
             $proposal->number = $this->generateProposalNumber();
@@ -5268,6 +5158,7 @@ class ProcessManagementController extends Controller
         });
 
         // Send email notification
+        $clientEmailTypes = [];
         try {
             $proposal->loadProposalDetails();
             $holders = $proposal->proposalDetails?->accountHolders;
@@ -5301,6 +5192,7 @@ class ProcessManagementController extends Controller
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_cancelled_client', $cancelData, $proposal, $firstHolder->email);
+                    $clientEmailTypes[] = 'funding_cancelled_client';
                 }
             }
 
@@ -5327,6 +5219,7 @@ class ProcessManagementController extends Controller
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_approved_client', $approvedData, $proposal, $firstHolder->email);
+                    $clientEmailTypes[] = 'funding_approved_client';
                 }
             }
 
@@ -5346,6 +5239,7 @@ class ProcessManagementController extends Controller
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_deeded_client', $deededData, $proposal, $firstHolder->email);
+                    $clientEmailTypes[] = 'funding_deeded_client';
                 }
             }
 
@@ -5361,9 +5255,7 @@ class ProcessManagementController extends Controller
         // LF-1133: a etapa mudou, mas se o email ao cliente que essa mudança
         // dispara (aprovado / escriturado / cancelado) não saiu, quem gravou
         // tem de o saber agora — não só no histórico.
-        $clientEmailWarning = \App\Models\ProposalEmailLog::failureWarning(
-            \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
-        );
+        $clientEmailWarning = $this->stageClientEmailWarning($proposal, $clientEmailTypes);
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
@@ -5449,6 +5341,14 @@ class ProcessManagementController extends Controller
             $this->handleRgpdResendOnStageChange($proposal, $request);
         }
 
+        // LF-100416: gravar a etapa que o processo já tem não é uma mudança de
+        // etapa — não grava, não notifica. Antes reenviava o
+        // funding_stage_changed à equipa inteira (8 destinatários na validação)
+        // de cada vez que alguém carregava em Guardar sem mexer na etapa.
+        if ($oldStage === $newStage) {
+            return $this->unchangedStageResponse($request, $proposal, jsonForApi: false);
+        }
+
         // Auto-assign process number if leaving "Novo" stage and number is null
         if ($oldStage === 'Novo' && $newStage !== 'Novo' && !$proposal->number) {
             $proposal->number = $this->generateProposalNumber();
@@ -5468,6 +5368,7 @@ class ProcessManagementController extends Controller
         });
 
         // Send email notification
+        $clientEmailTypes = [];
         try {
             $proposal->loadProposalDetails();
             $holders = $proposal->proposalDetails?->accountHolders;
@@ -5501,6 +5402,7 @@ class ProcessManagementController extends Controller
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_cancelled_client', $cancelData, $proposal, $firstHolder->email);
+                    $clientEmailTypes[] = 'funding_cancelled_client';
                 }
             }
 
@@ -5527,6 +5429,7 @@ class ProcessManagementController extends Controller
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_approved_client', $approvedData, $proposal, $firstHolder->email);
+                    $clientEmailTypes[] = 'funding_approved_client';
                 }
             }
 
@@ -5546,6 +5449,7 @@ class ProcessManagementController extends Controller
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
                     \App\Services\EmailNotificationService::send('funding_deeded_client', $deededData, $proposal, $firstHolder->email);
+                    $clientEmailTypes[] = 'funding_deeded_client';
                 }
             }
 
@@ -5562,14 +5466,79 @@ class ProcessManagementController extends Controller
         // dispara (aprovado / escriturado / cancelado) não saiu, quem gravou
         // tem de o saber agora — não só no histórico. 'warning' e não 'error':
         // a gravação aconteceu; foi a notificação que falhou.
-        $clientEmailWarning = \App\Models\ProposalEmailLog::failureWarning(
-            \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
-        );
+        $clientEmailWarning = $this->stageClientEmailWarning($proposal, $clientEmailTypes);
         if ($clientEmailWarning) {
             return redirect()->back()->with('warning', $clientEmailWarning);
         }
 
         return redirect()->back()->with('success', 'Stage updated successfully');
+    }
+
+    /**
+     * LF-100416 — resposta a uma «mudança» de etapa para a etapa que o processo
+     * já tem: nada gravado, nada notificado. A única coisa que pode ter saído é
+     * o reenvio do pedido de RGPD («RGPD enviado» → «RGPD enviado» com
+     * confirmação, handleRgpdResendOnStageChange), e se esse falhou para o
+     * cliente a GC tem de o saber, como numa mudança a sério.
+     */
+    private function unchangedStageResponse(Request $request, Proposal $proposal, bool $jsonForApi)
+    {
+        $warning = \App\Models\ProposalEmailLog::failureWarning(
+            \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+        );
+
+        // Não se diz «ninguém foi notificado»: o reenvio do RGPD pode ter saído.
+        $unchanged = 'O processo já estava em «' . $proposal->stage . '»: a etapa não mudou.';
+
+        if ($jsonForApi && ! $request->header('X-Inertia')) {
+            return response()->json([
+                'success'   => true,
+                'unchanged' => true,
+                'warning'   => $warning,
+                'message'   => $unchanged,
+                'number'    => $proposal->number,
+            ]);
+        }
+
+        if ($warning) {
+            return redirect()->back()->with('warning', $warning);
+        }
+
+        // O kanban (flashToastPayload) mostra este texto em vez de «Processo
+        // movido para …»; o detalhe mantém o seu «Processo guardado».
+        return $jsonForApi
+            ? redirect()->back()->with('success', $unchanged)
+            : redirect()->back();
+    }
+
+    /**
+     * O aviso de uma mudança de etapa sobre os emails AO CLIENTE que ela
+     * dispara: os que falharam no envio (LF-1133) e — LF-100416 — os que nem
+     * foram tentados porque o tipo está desligado em Admin → Definições de
+     * Email. Sem a segunda parte a resposta dizia «Stage updated successfully»
+     * e a GC ficava convencida de que o cliente tinha sido avisado. Mesmo
+     * texto que a rota das notas usa para o tipo desligado.
+     *
+     * @param string[] $clientEmailTypes tipos de cliente que a mudança pediu
+     */
+    private function stageClientEmailWarning(Proposal $proposal, array $clientEmailTypes): ?string
+    {
+        $parts = [\App\Models\ProposalEmailLog::failureWarning(
+            \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+        )];
+
+        foreach (array_unique($clientEmailTypes) as $typeKey) {
+            if (\App\Services\EmailNotificationService::isEnabled($typeKey)) {
+                continue;
+            }
+            $parts[] = 'A etapa foi guardada, mas o email ao cliente NÃO foi enviado: o tipo "'
+                . \App\Models\ProposalEmailLog::attemptedTypeName($typeKey)
+                . '" está desligado em Admin → Definições de Email.';
+        }
+
+        $parts = array_filter($parts);
+
+        return $parts ? implode(' ', $parts) : null;
     }
 
     /**
@@ -10761,10 +10730,26 @@ class ProcessManagementController extends Controller
 
         $birth = fn ($holder) => ($holder && ! empty($holder->birth_date)) ? (string) $holder->birth_date : null;
 
+        // LF-100418 — a mensagem diz QUEM não tem a data e onde se preenche.
+        // Era «O processo não tem a data de nascimento do titular», sem nome:
+        // num processo de dois titulares a GC não sabia qual abrir. Se o 2.º
+        // também não a tiver, diz-se já, para não haver uma segunda volta.
         if (! $birth($first)) {
+            $who = fn ($holder, string $ordinal) => trim((string) ($holder->name ?? '')) !== ''
+                ? "do {$ordinal} titular (".trim((string) $holder->name).')'
+                : "do {$ordinal} titular";
+            $missing = [$who($first, '1.º')];
+            if ($second && ! $birth($second)) {
+                $missing[] = $who($second, '2.º');
+            }
+
+            $message = count($missing) === 1
+                ? 'Falta a data de nascimento '.$missing[0].'. Preencha-a em «Editar» no cartão do titular'
+                : 'Faltam as datas de nascimento '.implode(' e ', $missing).'. Preencha-as em «Editar» no cartão de cada titular';
+
             return response()->json([
                 'success' => false,
-                'message' => 'O processo não tem a data de nascimento do titular — o seguro de vida tem de ser preenchido à mão.',
+                'message' => $message.' e simule de novo, ou preencha o seguro de vida à mão.',
             ], 422);
         }
 
