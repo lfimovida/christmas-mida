@@ -3031,102 +3031,102 @@ class DashboardController extends Controller
         return Inertia::render('Dashboard/Index', $props);
     }
 
+    /**
+     * LF-100408 — de quem é que este utilizador vê a carteira em /painel/carteiras.
+     *
+     * A audiência nomeada (CEO, SuperAdmin, Direção Financeira) vê toda a gente:
+     * null. O Coordenador Nacional vê a rede de produção da empresa inteira — os
+     * mesmos papéis dos seus separadores C's/DE's/DDJ's (NETWORK_MARKER_ROLES,
+     * readsWholeNetwork) — e ele próprio; não o CEO, outro coordenador ou a
+     * direção, que não são rede. Qualquer outro papel que chegue à rota
+     * (Coordenador, Coordenador Norte/Sul) vê só a própria subárvore por
+     * supervisor_id, com o limite de profundidade e a guarda contra ciclos de
+     * subtreeByRoot().
+     *
+     * @return list<int>|null
+     */
+    private function walletScopeIds(User $viewer): ?array
+    {
+        if ($viewer->hasAnyRole(DashboardAccess::NAMED_WALLET_ROLES)) {
+            return null;
+        }
+
+        if (self::readsWholeNetwork($viewer)) {
+            return User::role(self::NETWORK_MARKER_ROLES)->pluck('id')
+                ->push($viewer->id)->map(fn ($id) => (int) $id)->unique()->values()->all();
+        }
+
+        return array_map('intval', $this->subtreeByRoot([$viewer->id])[$viewer->id]);
+    }
+
     public function wallets()
     {
         $user_role = Auth::user()->getRoleNames()->first();
         $user_role = str_replace(' ', '', $user_role);
-        // LF-100196 — nomes só para a audiência nomeada (a mesma do /equipa);
-        // o resto da audiência da rota (a coordenação) vê anonimizado.
-        $isCoordinator = ! Auth::user()->hasAnyRole(DashboardAccess::NAMED_WALLET_ROLES);
-
-        // LF-100403 — nas linhas anonimizadas o id real do utilizador dava para
-        // reidentificar a pessoa (o /equipa mostra id e nome). Troca-se por um
-        // identificador opaco, aleatório e válido só neste pedido; é o mesmo
-        // nas três listas, que o ecrã junta por ele.
-        $opaqueIds = [];
-        $rowId = function ($userId) use ($isCoordinator, &$opaqueIds) {
-            if (! $isCoordinator) {
-                return $userId;
-            }
-
-            return $opaqueIds[$userId] ??= 'anon-'.bin2hex(random_bytes(8));
-        };
+        // LF-100408 (decisão do André, 29/09) — a coordenação vê as carteiras
+        // COM nomes, como a audiência nomeada, mas só da sua rede: substitui a
+        // anonimização do LF-100196/LF-100403. null = sem restrição.
+        $scopeIds = $this->walletScopeIds(Auth::user());
+        $inScope = fn ($query, string $column = 'user_id') => $query
+            ->when($scopeIds !== null, fn ($q) => $q->whereIn($column, $scopeIds));
 
         // Get user_id from request (for linking from policies page)
-        // LF-100403 — anonimizado, um id real no URL não seleciona ninguém.
-        $selectedUserId = $isCoordinator ? null : request()->get('user_id');
+        // LF-100408 — fora da rede do utilizador, o id não seleciona ninguém.
+        $selectedUserId = request()->get('user_id');
+        if ($scopeIds !== null && ! in_array((int) $selectedUserId, $scopeIds, true)) {
+            $selectedUserId = null;
+        }
 
         // Get active status for policies
         $activeStatus = PolicyStatus::where('slug', 'active')->first();
 
         // Get global wallet value - all active non-cancelled policies
-        $globalWalletValue = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+        $globalWalletValue = $inScope(Policy::where('policy_status_id', $activeStatus->id ?? 0))
             ->whereNull('cancel_date')
             ->get()
             ->sum(fn($policy) => $policy->getValorCarteira());
 
         // Total portfolio value (same as wallet — all active policies)
-        $globalPortfolioValue = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+        $globalPortfolioValue = $inScope(Policy::where('policy_status_id', $activeStatus->id ?? 0))
             ->whereNull('cancel_date')
             ->sum(DB::raw('COALESCE(base_api, 0) + COALESCE(complementary_api, 0)'));
 
         // "Em dia" value - only policies with all payments current
-        $globalPaidValue = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+        $globalPaidValue = $inScope(Policy::where('policy_status_id', $activeStatus->id ?? 0))
             ->whereNull('cancel_date')
             ->where('current_payment_status', 'all_paid')
             ->sum(DB::raw('COALESCE(base_api, 0) + COALESCE(complementary_api, 0)'));
 
         // Get wallet value per user with unlock information
-        $walletByUser = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+        $walletByUser = $inScope(Policy::where('policy_status_id', $activeStatus->id ?? 0))
             ->whereNull('cancel_date')
             ->with('user.roles')
             ->get()
             ->groupBy('user_id')
-            ->map(function($policies, $userId) use ($isCoordinator, $rowId) {
+            ->map(function($policies, $userId) {
+                // LF-100407 — $user é null quando a apólice não tem dono: user_id
+                // nulo (a FK é ON DELETE SET NULL) ou um id que já não existe.
+                // A linha fica («N/A»), para os totais continuarem a bater certo;
+                // antes, ler-lhe as propriedades dava 500 à página inteira.
                 $user = $policies->first()->user;
                 $walletValue = $policies->sum(fn($policy) => $policy->getValorCarteira());
                 $policyCount = $policies->count();
 
                 // Get wallet unlock information
-                $walletUnlocked = $user->wallet_unlocked ?? false;
-                $unlockStartDate = $user->unlock_start_date ? Carbon::parse($user->unlock_start_date)->format('Y-m-d') : null;
+                $walletUnlocked = $user?->wallet_unlocked ?? false;
+                $unlockStartDate = $user?->unlock_start_date ? Carbon::parse($user->unlock_start_date)->format('Y-m-d') : null;
 
                 // Calculate current API from the policies in wallet (all_paid policies)
                 // API is base_api + complementary_api from the same policies that are in the wallet
                 $currentAPI = $policies->sum(fn($policy) => $policy->totalApi());
 
                 // Get required API based on user role
-                $userRole = $user->roles->first()?->name ?? '';
+                $userRole = $user?->roles->first()?->name ?? '';
                 $walletSupported = \App\Services\WalletUnlock\WalletUnlockVerifier::supportsRole($userRole);
                 // Same as the personal bar: honour a per-user threshold override.
                 $requiredAPI = $walletSupported ? CommissionSetting::getWalletUnlockThreshold($userRole, null, $user) : 0;
 
-                $registerDate = $user->register_date ? Carbon::parse($user->register_date)->format('Y-m-d') : null;
-
-                // Anonymize data for Coordinator
-                if ($isCoordinator) {
-                    $nameParts = explode(' ', $user->name ?? '');
-                    $firstName = $nameParts[0] ?? 'N/A';
-                    return [
-                        'id' => $rowId($userId),
-                        'name' => $firstName,
-                        'email' => null, // Hide email
-                        'wallet_value' => round($walletValue, 2),
-                        'policy_count' => $policyCount,
-                        'avatar' => null, // Hide avatar
-                        'wallet_unlocked' => $walletUnlocked,
-                        'wallet_supported' => $walletSupported,
-                        // LF-100403 — datas exactas da pessoa: cruzáveis com a
-                        // ficha de colaborador, ficam de fora.
-                        'register_date' => null,
-                        'unlock_start_date' => null,
-                        'current_api' => round($currentAPI, 2),
-                        // O limiar pode ser individual (wallet_personal_unlock_threshold,
-                        // que o /equipa mostra) e a percentagem devolve-o.
-                        'required_api' => null,
-                        'api_percentage' => null,
-                    ];
-                }
+                $registerDate = $user?->register_date ? Carbon::parse($user->register_date)->format('Y-m-d') : null;
 
                 return [
                     'id' => $userId,
@@ -3157,15 +3157,15 @@ class DashboardController extends Controller
         $pendingReceiptStatus = CommissionStatus::where('slug', 'pending-receipt')->first();
 
         // Get total expected wallet payments (all time)
-        $totalExpectedWalletPayments = CommissionPolicy::whereIn('type', ['WP', 'WT'])
+        $totalExpectedWalletPayments = $inScope(CommissionPolicy::whereIn('type', ['WP', 'WT']))
             ->sum('total_commission');
 
         // Get wallet payments by user
-        $walletPaymentsByUser = CommissionPolicy::whereIn('type', ['WP', 'WT'])
+        $walletPaymentsByUser = $inScope(CommissionPolicy::whereIn('type', ['WP', 'WT']))
             ->with(['user', 'commission'])
             ->get()
             ->groupBy('user_id')
-            ->map(function($policies, $userId) use ($isCoordinator, $rowId) {
+            ->map(function($policies, $userId) {
                 $user = $policies->first()->user;
                 $totalExpected = $policies->sum('total_commission');
 
@@ -3176,20 +3176,6 @@ class DashboardController extends Controller
                            $commission->year == now()->year &&
                            $commission->month == now()->month;
                 })->sum('total_commission');
-
-                // Anonymize data for Coordinator
-                if ($isCoordinator) {
-                    $nameParts = explode(' ', $user->name ?? '');
-                    $firstName = $nameParts[0] ?? 'N/A';
-                    return [
-                        'id' => $rowId($userId),
-                        'name' => $firstName,
-                        'email' => null, // Hide email
-                        'total_expected' => round($totalExpected, 2),
-                        'current_month_expected' => round($currentMonthExpected, 2),
-                        'avatar' => null // Hide avatar
-                    ];
-                }
 
                 return [
                     'id' => $userId,
@@ -3205,7 +3191,7 @@ class DashboardController extends Controller
             ->toArray();
 
         // Get wallet payments by month for current year
-        $walletPaymentsByMonth = CommissionPolicy::whereIn('type', ['WP', 'WT'])
+        $walletPaymentsByMonth = $inScope(CommissionPolicy::whereIn('type', ['WP', 'WT']), 'commission_policies.user_id')
             ->whereHas('commission', function($query) use ($currentYear) {
                 $query->where('year', $currentYear);
             })
@@ -3221,7 +3207,7 @@ class DashboardController extends Controller
             $walletPaymentsArray[] = round($walletPaymentsByMonth[$i] ?? 0, 2);
         }
 
-        // Get selected user data (só a audiência nomeada chega aqui com um id)
+        // Get selected user data (LF-100408: só um id dentro da rede chega aqui)
         $selectedUserData = null;
         if ($selectedUserId) {
             $selectedUser = User::find($selectedUserId);
@@ -3238,20 +3224,17 @@ class DashboardController extends Controller
         // Cancelled wallet policies per user — so consultants/TDs can see which of their
         // carteira policies were cancelled. Scoped to the current calendar year.
         $currentYear = Carbon::now()->year;
-        $cancelledWalletByUser = Policy::whereNotNull('cancel_date')
+        $cancelledWalletByUser = $inScope(Policy::whereNotNull('cancel_date'))
             ->whereYear('cancel_date', $currentYear)
             ->whereNotNull('user_id')
             ->with('insuranceType:id,slug,name')
             ->get()
             ->groupBy('user_id')
-            // LF-100403 — chave opaca quando anonimizado, e sem a lista das
-            // apólices: número, datas e ramo de cada uma encontram-se na
-            // listagem de apólices, que mostra o titular da carteira.
-            ->mapWithKeys(function ($policies, $userId) use ($isCoordinator, $rowId) {
-                return [$rowId($userId) => [
+            ->mapWithKeys(function ($policies, $userId) {
+                return [$userId => [
                     'count' => $policies->count(),
                     'total_wallet_value' => round($policies->sum(fn($p) => $p->getValorCarteira()), 2),
-                    'policies' => $isCoordinator ? [] : $policies->map(fn($p) => [
+                    'policies' => $policies->map(fn($p) => [
                         'number' => $p->number,
                         'cancel_date' => $p->cancel_date,
                         'start_date' => $p->start_date,
@@ -3279,7 +3262,6 @@ class DashboardController extends Controller
             ],
             'selected_user_id' => $selectedUserId ? (int)$selectedUserId : null,
             'selected_user' => $selectedUserData,
-            'is_anonymized' => $isCoordinator
         ];
 
         $props = [

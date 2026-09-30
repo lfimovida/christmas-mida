@@ -332,6 +332,18 @@ class CommissionReceiptController extends Controller
             abort(403, 'Unauthorized access to this commission');
         }
 
+        // LF-100421 — o recibo de uma comissão paga não se apaga: apagar
+        // repunha «Pendente de Recibo» e, tirado o último recibo pago, o mês
+        // deixava de estar fechado e podia ser regenerado. Mesma regra do
+        // upload(). Para desfazer um pagamento há «Marcar como não paga»
+        // (volta a «Pendente de Pagamento», com o recibo).
+        if ($commission->isPaid()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Não é possível apagar o recibo de uma comissão já paga.',
+            ], 400);
+        }
+
         $receipt = $commission->receipt;
         if (!$receipt) {
             return response()->json([

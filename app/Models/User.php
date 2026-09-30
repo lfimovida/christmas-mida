@@ -13,6 +13,7 @@ use Spatie\Permission\Traits\HasRoles;
 use App\Notifications\CustomResetPasswordNotification;
 use App\Casts\PasswordCast;
 use App\Models\Supervision;
+use App\Support\AccountDeletionGuard;
 
 
 class User extends Authenticatable
@@ -332,6 +333,12 @@ class User extends Authenticatable
     protected static function boot()
     {
         parent::boot();
+
+        // LF-100432 — `users` é pai, em cascata, de comissões, recibos,
+        // pagamentos e processos. Nenhum caminho apaga uma conta que os tenha.
+        static::deleting(function ($user) {
+            AccountDeletionGuard::assertDeletable($user, ['via' => 'User::deleting']);
+        });
 
         // AGGRESSIVELY prevent password rehashing - this is critical
         static::saving(function ($user) {

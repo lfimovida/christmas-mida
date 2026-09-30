@@ -36,7 +36,8 @@ class ManualArticlesSeeder extends Seeder
 
     /**
      * firstOrCreate a stub by slug, then (re)sync its roles. Idempotent:
-     * an existing article keeps its body/title/etc. — only roles are synced.
+     * an existing article keeps its body/title/etc. — only roles are synced,
+     * and not even those once the article was edited in /admin/manual.
      */
     private function seedArticle(array $entry): void
     {
@@ -56,6 +57,13 @@ class ManualArticlesSeeder extends Seeder
                 'order' => $entry['order'] ?? 0,
             ]
         );
+
+        // LF-100437: corre em CADA arranque (docker/entrypoint.sh). Os papéis
+        // de um artigo editado em /admin/manual (admin_edited_at, que só o
+        // controlador grava) são os que a L&F escolheu — não se reescrevem.
+        if ($article->admin_edited_at !== null) {
+            return;
+        }
 
         // Resolve role names to ids; skip any that do not exist.
         $roleIds = [];
@@ -92,7 +100,7 @@ class ManualArticlesSeeder extends Seeder
             ['feature_key' => 'DashboardCard', 'title' => 'Dashboard', 'category' => 'Gestão', 'slug' => 'dashboard', 'roles' => ['AdministrativeCoordinator', 'Consultant', 'CreditManager', 'CreditTeamManager', 'FinancialDirector', 'JuniorDistrictDirector', 'MarketingDirector', 'TeamDirector', 'Trainee', 'CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Painel de indicadores com uma visão geral da atividade consoante a área do utilizador.'],
             ['feature_key' => 'DocumentsCard', 'title' => 'Documentos', 'category' => 'Geral', 'slug' => 'documentos', 'roles' => ['AdministrativeCoordinator', 'Consultant', 'CreditManager', 'CreditTeamManager', 'FinancialDirector', 'JuniorDistrictDirector', 'MarketingDirector', 'TeamDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Acesso aos documentos pessoais e ficheiros partilhados na aplicação.'],
             ['feature_key' => 'CalendarCard', 'title' => 'Calendário', 'category' => 'Geral', 'slug' => 'calendario', 'roles' => ['AdministrativeCoordinator', 'Consultant', 'CreditManager', 'CreditTeamManager', 'FinancialDirector', 'JuniorDistrictDirector', 'MarketingDirector', 'TeamDirector', 'Trainee', 'CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Calendário pessoal para consultar e gerir eventos e compromissos.'],
-            ['feature_key' => 'ReviewProposalsCard', 'title' => 'Rever Propostas', 'category' => 'Seguros', 'slug' => 'rever-propostas', 'roles' => ['AdministrativeCoordinator', 'Consultant', 'CreditTeamManager', 'FinancialDirector', 'JuniorDistrictDirector', 'TeamDirector', 'Trainee', 'CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Análise e revisão das propostas de seguro submetidas.'],
+            ['feature_key' => 'ReviewProposalsCard', 'title' => 'Rever Propostas', 'category' => 'Seguros', 'slug' => 'rever-propostas', 'roles' => ['AdministrativeCoordinator', 'Consultant', 'CreditTeamManager', 'FinancialDirector', 'JuniorDistrictDirector', 'TeamDirector', 'Trainee', 'CEO', 'Coordinator'], 'summary' => 'Análise e revisão das propostas de seguro submetidas.'],
             ['feature_key' => 'StaffRegistrationsCard', 'title' => 'Registos Internos', 'category' => 'Comercial', 'slug' => 'registos-internos', 'roles' => ['AdministrativeCoordinator', 'FinancialDirector', 'JuniorDistrictDirector', 'MarketingDirector', 'TeamDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator'], 'summary' => 'Registo e gestão dos colaboradores internos da estrutura comercial.'],
             ['feature_key' => 'DocumentsManagementCard', 'title' => 'Gerir Documentos', 'category' => 'Administração', 'slug' => 'gerir-documentos', 'roles' => ['AdministrativeCoordinator', 'CEO', 'SuperAdmin', 'OperationsDirector'], 'summary' => 'Gestão dos documentos disponibilizados aos utilizadores da aplicação.'],
             ['feature_key' => 'SimulateCard', 'title' => 'Simular', 'category' => 'Seguros', 'slug' => 'simular', 'roles' => ['AdministrativeCoordinator', 'Consultant', 'CreditTeamManager', 'JuniorDistrictDirector', 'TeamDirector', 'Trainee', 'CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Criação de novas simulações de seguro para os clientes.'],

@@ -130,57 +130,31 @@ class TeamDirectorCommission implements CommissionInterface
 
         $totalAPICancelled = 0;
         $totalCancelledCharged = 0;
-        $totalCommissionRefund = 0;
 
         foreach ($policies as $policy) {
-            // Cancellation cycle (when we processed it) drives the deduction month,
-            // not the actual cancel_date set by Real Vida.
-            $cancelledThisMonth = $policy->cancellation_cycle_year == $this->date->year &&
-                $policy->cancellation_cycle_month == $this->date->month;
-
-            // "Was in wallet" measured at the cancel date (not at target month).
-            $startDate = Carbon::parse($policy->start_date);
+            // Team carteira cancellations are NOT clawed back either (LF-100419,
+            // André 29/09: "team wallet should also never force payment back").
+            // Same rule as the personal carteira since LF-179: a 12+ month policy
+            // already earned its team wallet commission as it was charged, so when
+            // it cancels the director simply STOPS receiving on it — nothing already
+            // paid is returned. (First-year team cancellations ARE still clawed back
+            // proportionally, in calculateTotalCancelledInMonth.)
+            // We still record the cancelled policy for visibility, with zero impact.
             $cancelDate = $policy->cancel_date ? Carbon::parse($policy->cancel_date) : $this->date;
-            $wasInWallet = $startDate->diffInMonths($cancelDate) >= 12;
-
-            $commissionRefund = 0;
-            $baseRate = 0;
-            $complementaryRate = 0;
             $apiAt = $policy->apiAt($cancelDate);
-
-            if ($cancelledThisMonth && $wasInWallet && $this->teamDirector->team_wallet_unlocked) {
-                // Use the wallet rate in force at the policy's start_date so the refund
-                // matches the historical team wallet rate that was actually paid.
-                $commissionRates = $this->getWalletCommissionRatesForPolicy($policy, $startDate);
-                $baseRate = $commissionRates['base'];
-                $complementaryRate = $commissionRates['complementary'];
-                $extraBaseRate = $commissionRates['extra_base'];
-                $extraComplementaryRate = $commissionRates['extra_complementary'];
-
-                $consultantWalletIsNotUnlocked = !$policy->user->wallet_unlocked &&
-                    Carbon::parse($policy->start_date)->isBefore(Carbon::parse($policy->user->unlock_start_date));
-
-                $totalBaseRate = $consultantWalletIsNotUnlocked ? $baseRate + $extraBaseRate : $baseRate;
-                $totalComplementaryRate = $consultantWalletIsNotUnlocked ? $complementaryRate + $extraComplementaryRate : $complementaryRate;
-
-                $commissionRefund = $policy->getWalletTotalCommissionAt($cancelDate, $totalBaseRate, $totalComplementaryRate);
-                $totalCommissionRefund += $commissionRefund;
-
-                Log::info("Team wallet refund for cancelled policy {$policy->number}: €{$commissionRefund}");
-            }
 
             $policySummary = [
                 'policy' => $policy,
                 'total_api' => $policy->totalApiAt($cancelDate),
-                'total_commission' => $commissionRefund,
+                'total_commission' => 0,
                 'charged_base_ammount' => $policy->getChargedBaseAmountAt($cancelDate),
                 'base_api' => $apiAt['base_api'],
-                'base_rate' => $baseRate,
-                'base_commission' => $cancelledThisMonth && $wasInWallet ? $policy->getWalletBaseCommissionAt($cancelDate, $baseRate) : 0,
+                'base_rate' => 0,
+                'base_commission' => 0,
                 'charged_complementary_ammount' => $policy->getChargedComplementaryAmountAt($cancelDate),
                 'complementary_api' => $apiAt['complementary_api'],
-                'complementary_rate' => $complementaryRate,
-                'complementary_commission' => $cancelledThisMonth && $wasInWallet ? $policy->getWalletComplementaryCommissionAt($cancelDate, $complementaryRate) : 0,
+                'complementary_rate' => 0,
+                'complementary_commission' => 0,
             ];
             $teamWallet->addCancelledPolicy($policySummary);
             $totalAPICancelled += $policy->totalApiAt($cancelDate);
@@ -189,7 +163,7 @@ class TeamDirectorCommission implements CommissionInterface
 
         $teamWallet->cancelled_api = $totalAPICancelled;
         $teamWallet->cancelled_charged = $totalCancelledCharged;
-        $teamWallet->commission_refund = $totalCommissionRefund;
+        $teamWallet->commission_refund = 0;
 
         return [$policies->count(), $totalAPICancelled];
     }

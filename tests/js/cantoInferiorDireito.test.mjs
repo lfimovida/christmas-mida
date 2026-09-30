@@ -15,7 +15,8 @@
 import assert from 'node:assert';
 import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,9 +33,7 @@ try {
     process.exit(1);
 }
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'canto-inferior-'));
+const dir = bundleDir('canto-inferior-');
 
 // O CSS do projeto, compilado com a configuração REAL do Tailwind: é lá que
 // vivem as regras que aqui se medem (resources/css/app.css).
