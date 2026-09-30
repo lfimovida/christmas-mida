@@ -27,6 +27,20 @@ test('valores pequenos e zero', () => {
     assert.equal(formatarCurrency(0.005), `0,01${NB}€`);
 });
 
+test('arredonda como o servidor (number_format): metade para cima sobre o decimal', () => {
+    // Âncora: um valor que não depende do arredondamento.
+    assert.equal(formatarCurrency(1.25), `1,25${NB}€`);
+    // O toFixed(2) sozinho arredonda o binário exato e dava 1,00 / 2,67 / 0,36
+    // — um cêntimo abaixo do PHP e do Intl de antes (revisão do #483).
+    assert.equal(formatarCurrency(1.005), `1,01${NB}€`);
+    assert.equal(formatarCurrency(2.675), `2,68${NB}€`);
+    assert.equal(formatarCurrency(7.3 * 0.05), `0,37${NB}€`); // um produto API × taxa, como o PDF calcula
+    assert.equal(formatarCurrency(1234.565), `1${NB}234,57${NB}€`);
+    assert.equal(formatarCurrency(-1.005), `-1,01${NB}€`);
+    // Um negativo que arredonda para zero não leva sinal.
+    assert.equal(formatarCurrency(-0.004), `0,00${NB}€`);
+});
+
 test('negativos: hífen «-», agrupado (o PDF usa a Helvetica WinAnsi, sem U+2212)', () => {
     assert.equal(formatarCurrency(-1500), `-1${NB}500,00${NB}€`);
     assert.equal(formatarCurrency(-125000.5), `-125${NB}000,50${NB}€`);
