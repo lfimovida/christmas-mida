@@ -470,21 +470,57 @@ class DocsInvalidateValidatedDocTest extends TestCase
      * O reverso da mesma moeda: a invalidação a partir de "Documentos
      * Aprovados" NÃO desliga o cancelamento automático. O processo continua
      * legitimamente dentro da fase documental e nada foi ganho ao funil.
+     *
+     * O relógio é fixado (LF-100415, seguimento). O teste fazia
+     * travel(31)->days() a partir de "agora": 31 × 24 h. A janela conta dias
+     * de CALENDÁRIO em Lisboa (Proposal::docsWindowDay), e quando esses 31 dias
+     * atravessam o fim da hora de verão (25/10/2026) a partir da primeira hora
+     * do dia em Lisboa, 31 × 24 h acabam às 23h do dia 30 — ainda dentro do
+     * prazo. Foi o que o pôs vermelho em main a 01/10 perto da meia-noite. A
+     * regra está certa (o cliente tem 30 dias de calendário); a aritmética do
+     * teste é que não. Por isso: dois arranques fixos, um deles exatamente o
+     * caso que falhou, e a viagem é em dias de calendário de Lisboa.
+     *
+     * @dataProvider fixedStarts
      */
-    public function test_an_invalidation_from_the_docs_phase_still_expires_normally(): void
+    public function test_an_invalidation_from_the_docs_phase_still_expires_normally(string $start): void
     {
+        $tz = \App\Models\Proposal::DOCS_WINDOW_TIMEZONE;
+        // Os instantes são ditos em Lisboa, mas o relógio do teste tem de
+        // correr no fuso da aplicação: com um testNow em Lisboa, o Carbon lê
+        // os datetime da base (gravados no fuso da aplicação) como se fossem
+        // de Lisboa, e desloca-os uma hora.
+        $at = fn (\Illuminate\Support\Carbon $lisbon) => $lisbon->copy()->setTimezone(config('app.timezone'));
+        $t0 = \Illuminate\Support\Carbon::parse($start, $tz);
+        $this->travelTo($at($t0));
+
         $proposal = $this->makeApprovedProcess('Documentos Aprovados');
         $this->invalidate($proposal, $this->anyApprovedDoc($proposal))->assertSessionHasNoErrors();
 
         $proposal = $proposal->fresh();
         $this->assertNull($proposal->docs_stage_before_invalidation);
 
-        $this->travel(31)->days();
+        // Âncora: no último dia do prazo (dia 30) ainda não se cancela.
+        $this->travelTo($at($t0->copy()->addDays(30)));
         $this->artisan('docs:check-expired')->assertExitCode(0);
+        $this->assertSame('Documentos requisitados', $proposal->fresh()->stage);
 
+        // No dia seguinte (dia 31 de calendário em Lisboa), cancela.
+        $this->travelTo($at($t0->copy()->addDays(31)));
+        $this->artisan('docs:check-expired')->assertExitCode(0);
         $this->assertSame('Cancelado', $proposal->fresh()->stage);
 
         $this->travelBack();
+    }
+
+    public static function fixedStarts(): array
+    {
+        return [
+            'meio do dia, sem mudança de hora' => ['2026-06-10 12:00'],
+            // O caso que falhou: 00:30 de 01/10 em Lisboa, e o prazo atravessa
+            // o fim da hora de verão (25/10).
+            'meia-noite e meia, atravessa a hora de inverno' => ['2026-10-01 00:30'],
+        ];
     }
 
     /** A etapa descartada é reposta quando a documentação corrigida é aprovada. */
