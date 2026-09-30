@@ -38,7 +38,9 @@ class GcSenderFallbackTest extends TestCase
 
     private const GC_EMAIL = 'ana.sa@lfimovida.example';
     private const GC_NAME = 'Ana Sá';
-    private const FINANCING = 'financiamento@lfimovida.pt';
+    // Distinto de mail.footer_contacts (financiamento@): assim o rodapé com o
+    // recurso é visível e não se confunde com o contacto genérico da empresa.
+    private const FINANCING = 'recurso.credito@lfimovida.example';
     private const CLIENT = 'joao@teste.pt';
     private const PAYLOAD = [
         'client_name'     => 'João Silva',
@@ -124,13 +126,21 @@ class GcSenderFallbackTest extends TestCase
         return array_map(fn ($a) => $a->getAddress(), $email->getReplyTo());
     }
 
-    private function assertWarnedAboutTheGc(): void
+    private function assertReportedTheGc(): void
     {
-        Log::shouldHaveReceived('warning')
+        Log::shouldHaveReceived('error')
             ->withArgs(fn ($message, $context = []) => str_contains($message, 'Gestora de Crédito')
                 && ($context['gc_email'] ?? null) === self::GC_EMAIL
                 && ($context['gc_name'] ?? null) === self::GC_NAME)
             ->once();
+    }
+
+    /** O rodapé mostra o endereço que de facto enviou, não a mailbox recusada. */
+    private function assertFooterShowsTheAddressUsed(Email $email): void
+    {
+        $html = (string) $email->getHtmlBody();
+        $this->assertStringContainsString(self::FINANCING, $html, 'O rodapé mostra o endereço que enviou.');
+        $this->assertStringNotContainsString(self::GC_EMAIL, $html, 'O rodapé não manda o cliente escrever à mailbox recusada.');
     }
 
     // ——— O critério de recusa ———
@@ -143,6 +153,11 @@ class GcSenderFallbackTest extends TestCase
         // O mesmo texto sobre o DESTINATÁRIO não é culpa da mailbox da GC.
         $recipient = new TransportException('550 Verification failed for <gestor@bpi.pt> 550 Sender verify failed');
         $this->assertFalse(GcSenderFallback::isSenderRejection($recipient, self::GC_EMAIL));
+
+        // Correspondência EXACTA: a GC ana@ não é culpada por uma recusa de joana@.
+        $other = new TransportException('550-Verification failed for <joana.sa@lfimovida.example> 550 Sender verify failed');
+        $this->assertFalse(GcSenderFallback::isSenderRejection($other, 'na.sa@lfimovida.example'));
+        $this->assertTrue(GcSenderFallback::isSenderRejection($other, 'joana.sa@lfimovida.example'));
 
         $timeout = new TransportException('Connection to "smtp:587" timed out.');
         $this->assertFalse(GcSenderFallback::isSenderRejection($timeout, self::GC_EMAIL));
@@ -185,7 +200,8 @@ class GcSenderFallbackTest extends TestCase
         $this->assertCount(1, $delivered);
         $this->assertSame(self::FINANCING, self::fromOf($delivered[0]));
         $this->assertSame([self::FINANCING], self::replyTo($delivered[0]), 'Responder à mailbox recusada devolvia o email.');
-        $this->assertWarnedAboutTheGc();
+        $this->assertFooterShowsTheAddressUsed($delivered[0]);
+        $this->assertReportedTheGc();
     }
 
     public function test_a_client_notification_whose_gc_is_accepted_goes_out_from_her_once(): void
@@ -202,7 +218,8 @@ class GcSenderFallbackTest extends TestCase
         $delivered = $transport->deliveredTo(self::CLIENT);
         $this->assertCount(1, $delivered);
         $this->assertSame(self::GC_EMAIL, self::fromOf($delivered[0]));
-        Log::shouldNotHaveReceived('warning', fn ($message, $context = []) => isset($context['gc_email']));
+        $this->assertStringContainsString(self::GC_EMAIL, $delivered[0]->getHtmlBody(), 'Aceite, o rodapé mostra a GC.');
+        Log::shouldNotHaveReceived('error', fn ($message, $context = []) => isset($context['gc_email']));
     }
 
     public function test_a_staff_notification_is_not_touched(): void
@@ -253,6 +270,7 @@ class GcSenderFallbackTest extends TestCase
         $this->assertCount(1, $toClient, 'O cliente recebe o relatório uma vez.');
         $this->assertSame(self::FINANCING, self::fromOf($toClient[0]));
         $this->assertSame([self::FINANCING], self::replyTo($toClient[0]));
+        $this->assertFooterShowsTheAddressUsed($toClient[0]);
 
         // A cópia interna nunca saiu da GC: segue uma vez, do remetente default.
         $toCeo = $transport->deliveredTo('ceo.copia@example.invalid');
@@ -260,7 +278,7 @@ class GcSenderFallbackTest extends TestCase
         $this->assertSame([self::GC_EMAIL], $transport->rejected);
 
         $this->assertSame('Simulação de Bancos Enviada', $proposal->fresh()->stage);
-        $this->assertWarnedAboutTheGc();
+        $this->assertReportedTheGc();
     }
 
     // ——— Alerta de nota ao cliente (rota real) ———
@@ -284,7 +302,9 @@ class GcSenderFallbackTest extends TestCase
         $delivered = $transport->deliveredTo(self::CLIENT);
         $this->assertCount(1, $delivered);
         $this->assertSame(self::FINANCING, self::fromOf($delivered[0]));
+        $this->assertSame([self::FINANCING], self::replyTo($delivered[0]));
+        $this->assertFooterShowsTheAddressUsed($delivered[0]);
         $this->assertSame([self::GC_EMAIL], $transport->rejected);
-        $this->assertWarnedAboutTheGc();
+        $this->assertReportedTheGc();
     }
 }

@@ -3157,7 +3157,7 @@ class BankCommunicationTest extends TestCase
         $this->assertSame(0, DB::table('proposal_email_logs')
             ->where('proposal_id', $proposal->id)->where('email_type_key', 'bank_email_failed')->count());
 
-        Log::shouldHaveReceived('warning')
+        Log::shouldHaveReceived('error')
             ->withArgs(fn ($message, $context = []) => ($context['gc_email'] ?? null) === 'gc2@lfimovida.pt'
                 && ($context['bank'] ?? null) === 'BPI')
             ->once();
@@ -3191,7 +3191,7 @@ class BankCommunicationTest extends TestCase
         $this->assertSame('financiamento@lfimovida.pt', $delivered[0]->getFrom()[0]->getAddress());
         $this->assertSame(0, DB::table('proposal_email_logs')
             ->where('proposal_id', $proposal->id)->where('email_type_key', 'bank_email_failed')->count());
-        Log::shouldHaveReceived('warning')
+        Log::shouldHaveReceived('error')
             ->withArgs(fn ($message, $context = []) => ($context['gc_email'] ?? null) === 'gc2@lfimovida.pt')
             ->once();
 
