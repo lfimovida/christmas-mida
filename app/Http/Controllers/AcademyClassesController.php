@@ -164,7 +164,7 @@ class AcademyClassesController extends Controller
     public function trainerCreate()
     {
         $user = Auth::user();
-        $trainer = AcademyTrainer::with('user')->where('user_id', $user->id)->first();
+        $trainer = AcademyTrainer::with('user:id,name')->where('user_id', $user->id)->first();
 
         // Auto-create record if needed for a Trainer role
         $userRole = $user->roles->first()?->name;
@@ -172,7 +172,7 @@ class AcademyClassesController extends Controller
             $trainer = AcademyTrainer::create([
                 'user_id' => $user->id,
                 'is_active' => true,
-            ])->load('user');
+            ])->load('user:id,name');
         }
 
         if (!$trainer) {
