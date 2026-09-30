@@ -158,9 +158,10 @@ return [
     |
     | Remetente (From) dos emails de CLIENTE do processo de crédito: em vez do
     | noreply genérico (mail.from), o cliente vê o endereço dos financiamentos.
-    | Aplica-se às 12 notificações de cliente (BaseNotification::
-    | CLIENT_CREDIT_KEYS) e às pernas de cliente de ClientReportMail /
-    | ProcessNoteAlertMail. Emails de staff, bancos e seguros mantêm o default.
+    | Desde 30/09 é só o RECURSO: com Gestor(a) de Crédito atribuída o email
+    | sai em nome dela (Proposal::clientCreditSender). Aplica-se às 13
+    | notificações de cliente (BaseNotification::CLIENT_CREDIT_KEYS) e às
+    | pernas de cliente de ClientReportMail / ProcessNoteAlertMail. Emails de staff, bancos e seguros mantêm o default.
     |
     | Override por ambiente com MAIL_CREDIT_FROM_ADDRESS / MAIL_CREDIT_FROM_NAME
     | (as duas estão enumeradas no docker-compose.yml, nos serviços `app` e

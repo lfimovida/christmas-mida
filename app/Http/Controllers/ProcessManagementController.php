@@ -6485,6 +6485,7 @@ class ProcessManagementController extends Controller
                 }
 
                 $clientFooterContact = $proposal->footerContact();
+                $clientSender = $proposal->clientCreditSender();
                 $subject = "Nova nota no seu processo de crédito {$processNumber}";
                 // Um destinatário de cada vez: a falha de um não pode calar os
                 // outros — com o try a envolver o ciclo inteiro, um endereço
@@ -6506,9 +6507,11 @@ class ProcessManagementController extends Controller
                             authorLabel: $authorLabel,
                             authorPreposition: $authorPreposition,
                             footerContact: $isClient ? $clientFooterContact : null,
-                            // LF-308: só a perna do cliente sai do endereço dos
-                            // financiamentos; internos/parceiro mantêm o default.
+                            // LF-308 + decisão de 30/09: só a perna do cliente
+                            // sai em nome da GC atribuída (ou dos financiamentos,
+                            // sem GC); internos/parceiro mantêm o default.
                             forClient: $isClient,
+                            clientSender: $isClient ? $clientSender : null,
                         ));
                         $emailWentOut = true;
 
@@ -7318,8 +7321,8 @@ class ProcessManagementController extends Controller
         // bank's reply lands in her inbox — that is how she learns a bank
         // answered and marks it. Falls back to the app-wide sender when the
         // process has no GC assigned.
-        $gc = $proposal->creditManager;
-        $senderEmail = ($gc && filter_var($gc->email, FILTER_VALIDATE_EMAIL)) ? $gc->email : null;
+        $gc = $proposal->creditManagerSender();
+        $senderEmail = $gc?->email;
 
         $sent = [];
         $failed = [];
@@ -9641,6 +9644,9 @@ class ProcessManagementController extends Controller
         // LF-100134: a cópia do CLIENTE mostra os contactos da GC atribuída
         // no rodapé; as cópias internas mantêm os contactos da empresa.
         $clientFooterContact = $proposal->footerContact();
+        // A cópia do CLIENTE sai em nome da GC atribuída (decisão de 30/09),
+        // ou dos financiamentos quando não há GC; as internas, do default.
+        $clientSender = $proposal->clientCreditSender();
         $reportSubject = "Relatório do seu processo de crédito {$processNumber}";
         // Cópias internas que não saíram — o cliente recebeu, o relatório
         // conta como enviado, mas quem enviou tem de saber quem ficou de fora.
@@ -9661,6 +9667,7 @@ class ProcessManagementController extends Controller
                     // A caixa "Em anexo" do email só menciona a simulação do
                     // Seguro de Vida quando ela segue mesmo anexada.
                     withInsurancePdf: $withInsurancePdf,
+                    clientSender: $r['audience'] === 'client' ? $clientSender : null,
                 ));
             } catch (\Throwable $e) {
                 Log::error('Falha ao enviar relatório ao cliente', [
