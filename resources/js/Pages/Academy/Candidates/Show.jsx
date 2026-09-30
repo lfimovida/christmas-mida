@@ -33,7 +33,7 @@ const RECRUITMENT_STAGE_LABELS = {
     pronto: 'Pronto',
 };
 
-export default function Show({ auth, candidate, notes: initialNotes = [], teamDirectors = [], juniorDistrictDirectors = [], coordinators = [], allUsers = [], isAdmin = false, isReadOnly = false, recruitmentStage = null, recruitmentStages = [], canAdvanceStage = false, allowedTargetRoles = [] }) {
+export default function Show({ auth, candidate, notes: initialNotes = [], teamDirectors = [], juniorDistrictDirectors = [], coordinators = [], allUsers = [], isAdmin = false, isReadOnly = false, recruitmentStage = null, recruitmentStages = [], canAdvanceStage = false, allowedTargetRoles = [], canViewDocuments = false }) {
     const [isEditing, setIsEditing] = useState(false);
     const [uploadingDoc, setUploadingDoc] = useState(null);
     const [uploadProgress, setUploadProgress] = useState({});
@@ -947,7 +947,8 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                 </div>
                             )}
 
-                            {/* Documents Upload Section */}
+                            {/* Documents Upload Section — só para quem pode ver os documentos (LF-100436) */}
+                            {canViewDocuments && (
                             <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6">
                                 <h3 className="text-lg font-semibold mb-4">Documentos</h3>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1056,6 +1057,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                     </div>
                                 )}
                             </div>
+                            )}
 
                             {/* Notes Section */}
                             <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mt-6">
