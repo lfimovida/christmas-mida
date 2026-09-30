@@ -201,12 +201,7 @@ class FineReportWriter
         // desta coluna (como no finesForScenario).
         $liveFines = BankFine::where('proposal_id', $proposal->id)->whereNull('purged_at')->get(['id', 'bank_name', 'offer_label'])->keyBy('id');
         $banks = array_values(array_filter($banks, function (array $bank) use ($liveFines, &$excludedBanks) {
-            $sourceId = $bank['source_bank_fine_id'] ?? null;
-            if ($sourceId === null || $sourceId === '') {
-                return true; // nunca teve FINE rastreada (mapa preenchido à mão) — não é um órfão
-            }
-            $source = $liveFines->get((int) $sourceId);
-            if ($source && SimulationMapService::fineBelongsToColumn($source, (string) ($bank['bank_name'] ?? ''))) {
+            if (SimulationMapService::hasLiveSourceFine($bank, $liveFines)) {
                 return true;
             }
             $excludedBanks[] = (string) ($bank['bank_name'] ?? '');
@@ -317,7 +312,7 @@ class FineReportWriter
      * LF-100211 (B1) — a column is an offer when at least one offer cell holds
      * something other than blank or zero (the editor saves empty totals as 0).
      */
-    private function hasOffer(array $bank): bool
+    public function hasOffer(array $bank): bool
     {
         foreach (self::OFFER_FIELDS as $field) {
             $raw = $bank[$field] ?? null;

@@ -14,6 +14,26 @@ const SIZE_ERROR_MESSAGE = "O ficheiro não foi carregado corretamente. Verifiqu
 // portals, keyed by the exact required-document title (see the seeder). Add
 // entries here to give step-by-step help + links for other documents too.
 const DOC_INSTRUCTIONS = {
+    // LF-100418 (LF-205) — as Notas do Crédito Pessoal dão o link do formulário
+    // do Banco de Portugal e dizem que se entra com as credenciais do Portal
+    // das Finanças; o subtítulo («No portal do Banco de Portugal.») não levava
+    // o cliente lá. O documento é o mesmo em todos os tipos de financiamento.
+    "Mapa de Responsabilidades do Banco de Portugal": {
+        links: [{ url: "https://www.bportugal.pt/area-cidadao/formulario/227", label: "Banco de Portugal — Mapa de Responsabilidades" }],
+        steps: [
+            "Abre o formulário do Mapa de Responsabilidades no site do Banco de Portugal (ligação abaixo).",
+            "Entra com as tuas credenciais do Portal das Finanças (NIF + senha de acesso).",
+            "Descarrega o mapa em PDF e carrega-o aqui no campo do titular.",
+        ],
+    },
+    "Declaração de IRS + Nota de Liquidação": {
+        links: [{ url: "https://www.portaldasfinancas.gov.pt", label: "Portal das Finanças" }],
+        steps: [
+            "Entra no Portal das Finanças e autentica-te (NIF + senha de acesso ou Chave Móvel Digital).",
+            "Descarrega a última declaração de IRS entregue e a respetiva Nota de Liquidação, em PDF.",
+            "Carrega aqui os dois documentos — podes adicionar vários ficheiros no mesmo campo.",
+        ],
+    },
     "Certidão Predial Negativa – AT": {
         links: [{ url: "https://www.portaldasfinancas.gov.pt", label: "Portal das Finanças" }],
         steps: [

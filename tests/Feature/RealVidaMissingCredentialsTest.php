@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Exceptions\InsurerNotConfiguredException;
 use App\Services\Insurance\RealVidaHabitacaoSimulator;
+use Illuminate\Cache\ArrayStore;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Exceptions;
@@ -210,6 +211,33 @@ class RealVidaMissingCredentialsTest extends TestCase
         $this->assertSame($before, $this->sentCount());
     }
 
+    /** Sem cache não se sabe se já se avisou: avisa-se (e continua a não sair nada). */
+    public function test_a_failing_cache_still_warns_and_still_refuses(): void
+    {
+        $this->fakeWithLookups();
+        config(['services.real_vida.vp.username' => '']);
+        Log::spy();
+        // Só o add() falha; o resto da cache (lista de profissões) funciona.
+        Cache::extend('rv-add-falha', fn () => Cache::repository(new class extends ArrayStore
+        {
+            public function add($key, $value, $seconds)
+            {
+                throw new \RuntimeException('cache em baixo');
+            }
+        }));
+        config(['cache.stores.rv-add-falha' => ['driver' => 'rv-add-falha'], 'cache.default' => 'rv-add-falha']);
+        Cache::forgetDriver('rv-add-falha');
+
+        $this->getJson(route('simulate-personal-accidents-professions'))
+            ->assertStatus(503)
+            ->assertJsonPath('error', self::UNAVAILABLE);
+
+        Log::shouldHaveReceived('warning')
+            ->withArgs(fn ($message) => str_contains($message, 'Real Vida: credenciais em falta (vp)'))
+            ->once();
+        Http::assertNothingSent();
+    }
+
     // ------------------------------------------------------------ config/
 
     /**
@@ -218,18 +246,58 @@ class RealVidaMissingCredentialsTest extends TestCase
      */
     public function test_an_empty_specific_variable_falls_back_to_the_general_one(): void
     {
-        // Âncora: a específica, quando existe, ganha à geral.
-        $this->setEnv('RV_USERNAME_VP', 'utilizador-vp');
+        // Âncora: cada chave lê a SUA variável — quatro valores distintos,
+        // para uma troca vp/vh ou username/password ficar à vista.
+        $keys = [
+            'RV_USERNAME_VP' => ['vp', 'username'],
+            'RV_PASSWORD_VP' => ['vp', 'password'],
+            'RV_USERNAME_VH' => ['vh', 'username'],
+            'RV_PASSWORD_VH' => ['vh', 'password'],
+        ];
+        foreach (array_keys($keys) as $var) {
+            $this->setEnv($var, "valor-{$var}");
+        }
         $this->setEnv('RV_USERNAME', 'utilizador-geral');
-        $this->assertSame('utilizador-vp', $this->freshRealVidaConfig()['vp']['username']);
-
-        $this->setEnv('RV_USERNAME_VP', '');
-        $this->setEnv('RV_PASSWORD_VH', '');
         $this->setEnv('RV_PASSWORD', 'palavra-geral');
 
         $config = $this->freshRealVidaConfig();
-        $this->assertSame('utilizador-geral', $config['vp']['username']);
-        $this->assertSame('palavra-geral', $config['vh']['password']);
+        foreach ($keys as $var => [$set, $field]) {
+            $this->assertSame("valor-{$var}", $config[$set][$field], "{$set}.{$field} não lê {$var}");
+        }
+
+        // Vazia (o que a Coolify entrega) → a geral do mesmo campo.
+        foreach ($keys as $var => [$set, $field]) {
+            $this->setEnv($var, '');
+            $this->assertSame(
+                $field === 'username' ? 'utilizador-geral' : 'palavra-geral',
+                $this->freshRealVidaConfig()[$set][$field],
+                "{$var} vazia não recuou para a geral"
+            );
+            $this->setEnv($var, "valor-{$var}");
+        }
+    }
+
+    /** Um espaço colado na Coolify não pode esconder as credenciais gerais. */
+    public function test_a_whitespace_only_specific_variable_falls_back_to_the_general_one(): void
+    {
+        $this->setEnv('RV_USERNAME', 'utilizador-geral');
+        $this->setEnv('RV_USERNAME_VP', 'utilizador-vp');
+        $this->assertSame('utilizador-vp', $this->freshRealVidaConfig()['vp']['username']);
+
+        $this->setEnv('RV_USERNAME_VP', '   ');
+
+        $this->assertSame('utilizador-geral', $this->freshRealVidaConfig()['vp']['username']);
+    }
+
+    /** Uma credencial é texto: sai tal e qual — sem trim, e "false"/"true" não viram booleanos. */
+    public function test_a_credential_comes_out_exactly_as_written(): void
+    {
+        $this->setEnv('RV_USERNAME', 'utilizador-geral');
+
+        foreach ([' utilizador-vp ', 'false', 'true'] as $written) {
+            $this->setEnv('RV_USERNAME_VP', $written);
+            $this->assertSame($written, $this->freshRealVidaConfig()['vp']['username'], "«{$written}» não saiu tal e qual");
+        }
     }
 
     public function test_all_variables_empty_leaves_no_credentials(): void
