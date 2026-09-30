@@ -66,7 +66,9 @@ class ManualSeedKeepsAdminEditsTest extends TestCase
                 'body' => $edited,
                 'is_general' => false,
                 'include_in_mida' => true,
-                'status' => 'published',
+                // O seed poria «published» (há imagem commitada): «draft» é o
+                // valor em que uma reescrita se vê.
+                'status' => 'draft',
                 'order' => $article->order,
                 'role_ids' => [$consultant->id],
             ])
@@ -84,7 +86,73 @@ class ManualSeedKeepsAdminEditsTest extends TestCase
 
         $this->assertSame($untouchedFile, $untouched->fresh()->body, 'o seed repõe o que ninguém editou');
         $this->assertSame($edited, $article->fresh()->body, 'o seed não reescreve o texto editado no admin');
-        $this->assertSame('published', $article->fresh()->status);
+        $this->assertSame('draft', $article->fresh()->status, 'o seed não republica o que o admin pôs em rascunho');
         $this->assertSame(['Consultant'], $this->roleNames($article), 'o seed não reescreve os papéis escolhidos no admin');
+
+        // Apagar quem editou (DELETE /perfil apaga mesmo) não destranca o
+        // artigo: o updated_by é nullOnDelete, a marca não.
+        $ceo->delete();
+        $this->assertNull($article->fresh()->updated_by);
+        $this->deploySeed();
+        $this->assertSame($edited, $article->fresh()->body, 'o artigo continua da L&F depois de o editor ser apagado');
+        $this->assertSame(['Consultant'], $this->roleNames($article));
+    }
+
+    public function test_publishing_or_unpublishing_in_admin_survives_the_next_deploy_seed(): void
+    {
+        $this->seed(RolesSeeder::class);
+        $this->deploySeed();
+
+        // «dashboard» tem imagem: o seed publica-o. Âncora positiva.
+        $article = ManualArticle::where('slug', 'dashboard')->firstOrFail();
+        $this->assertSame('published', $article->status);
+
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+        $this->actingAs($ceo)
+            ->patch(route('admin.manual.toggle-status', ['id' => $article->id]))
+            ->assertSessionHasNoErrors();
+        $this->assertSame('draft', $article->fresh()->status);
+
+        $this->deploySeed();
+
+        $this->assertSame('draft', $article->fresh()->status, 'o seed não volta a publicar o que o admin retirou');
+    }
+
+    /**
+     * O preenchimento da migração: só tranca o que tem editor E ainda guarda
+     * uma edição (ou não tem .md). Um artigo com editor mas igual ao seed já
+     * tinha perdido a edição no último arranque — continua com o seed, e é por
+     * aí que a correção de papéis da LF-100416 chega a produção.
+     */
+    public function test_the_migration_backfill_locks_only_articles_that_still_carry_an_admin_edit(): void
+    {
+        $this->seed(RolesSeeder::class);
+        $this->deploySeed();
+        $editor = User::factory()->create();
+
+        $withMd = fn (string $slug) => is_file(database_path("seeders/manual/{$slug}.md"));
+        // Um artigo criado no admin, sem .md (todos os da matriz têm um).
+        $noMd = ManualArticle::create(['slug' => 'criado-no-admin', 'title' => 'Criado no admin', 'category' => 'Geral', 'body' => 'Texto da equipa.', 'status' => 'published']);
+        $this->assertFalse($withMd($noMd->slug));
+
+        $edited = ManualArticle::where('slug', 'rever-propostas')->firstOrFail();
+        $sameAsSeed = ManualArticle::where('slug', 'dashboard')->firstOrFail();
+        $noEditor = ManualArticle::where('slug', 'documentos')->firstOrFail();
+        $this->assertTrue($withMd('rever-propostas') && $withMd('dashboard') && $withMd('documentos'));
+
+        ManualArticle::whereKey($edited->id)->update(['updated_by' => $editor->id, 'body' => 'Editado depois do último arranque.']);
+        ManualArticle::whereKey($sameAsSeed->id)->update(['updated_by' => $editor->id]);
+        ManualArticle::whereKey($noMd->id)->update(['updated_by' => $editor->id]);
+        ManualArticle::whereKey($noEditor->id)->update(['body' => 'Mexido sem editor.']);
+
+        $migration = require database_path('migrations/2026_09_30_080000_add_admin_edited_at_to_manual_articles.php');
+        $migration->down();
+        $migration->up();
+
+        $this->assertNotNull($edited->fresh()->admin_edited_at, 'editado e diferente do seed: tranca');
+        $this->assertNotNull($noMd->fresh()->admin_edited_at, 'sem .md e com editor: tranca');
+        $this->assertNull($sameAsSeed->fresh()->admin_edited_at, 'igual ao seed: a edição já se tinha perdido');
+        $this->assertNull($noEditor->fresh()->admin_edited_at, 'sem editor: não é do admin');
     }
 }

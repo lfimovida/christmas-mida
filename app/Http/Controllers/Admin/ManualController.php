@@ -125,6 +125,8 @@ class ManualController extends Controller
             'order' => $validated['order'] ?? 0,
             'created_by' => Auth::id(),
             'updated_by' => Auth::id(),
+            // LF-100437: a marca que os seeders do arranque respeitam.
+            'admin_edited_at' => now(),
         ]);
 
         $article->roles()->sync($request->boolean('is_general') ? [] : ($validated['role_ids'] ?? []));
@@ -205,6 +207,8 @@ class ManualController extends Controller
             'status' => $validated['status'],
             'order' => $validated['order'] ?? 0,
             'updated_by' => Auth::id(),
+            // LF-100437: a marca que os seeders do arranque respeitam.
+            'admin_edited_at' => now(),
         ]);
 
         $article->roles()->sync($request->boolean('is_general') ? [] : ($validated['role_ids'] ?? []));
@@ -244,6 +248,7 @@ class ManualController extends Controller
         $article = ManualArticle::findOrFail($id);
         $article->status = $article->status === 'published' ? 'draft' : 'published';
         $article->updated_by = Auth::id();
+        $article->admin_edited_at = now(); // LF-100437
         $article->save();
 
         $this->reindex($article);

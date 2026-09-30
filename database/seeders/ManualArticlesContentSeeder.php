@@ -14,7 +14,7 @@ use Illuminate\Database\Seeder;
  *
  * Idempotent: safe to run repeatedly (updates body/status, re-syncs the
  * primary image). Runs after ManualArticlesSeeder, which creates the stubs.
- * Never touches an article edited in /admin/manual (updated_by set) —
+ * Never touches an article edited in /admin/manual (admin_edited_at) —
  * LF-100437.
  */
 class ManualArticlesContentSeeder extends Seeder
@@ -39,11 +39,11 @@ class ManualArticlesContentSeeder extends Seeder
             }
 
             // LF-100437: este seeder corre em CADA arranque (docker/entrypoint.sh).
-            // Um artigo editado em /admin/manual (o controlador grava sempre
-            // updated_by; os seeders nunca) é da L&F a partir daí: reescrevê-lo
-            // com o .md apagava em silêncio, a cada deploy, o que a equipa
-            // escreveu em produção.
-            if ($article->updated_by !== null) {
+            // Um artigo editado em /admin/manual (admin_edited_at, que só o
+            // controlador grava) é da L&F a partir daí: reescrevê-lo com o .md
+            // apagava em silêncio, a cada deploy, o que a equipa escreveu em
+            // produção.
+            if ($article->admin_edited_at !== null) {
                 continue;
             }
 

@@ -59,9 +59,9 @@ class ManualArticlesSeeder extends Seeder
         );
 
         // LF-100437: corre em CADA arranque (docker/entrypoint.sh). Os papéis
-        // de um artigo editado em /admin/manual (updated_by, que só o
+        // de um artigo editado em /admin/manual (admin_edited_at, que só o
         // controlador grava) são os que a L&F escolheu — não se reescrevem.
-        if (! $article->wasRecentlyCreated && $article->updated_by !== null) {
+        if ($article->admin_edited_at !== null) {
             return;
         }
 
