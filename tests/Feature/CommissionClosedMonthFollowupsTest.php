@@ -295,6 +295,87 @@ class CommissionClosedMonthFollowupsTest extends TestCase
         $this->assertNull(CommissionPolicy::find($drop->id));
     }
 
+    // ── 3. Renumerar a apólice ──────────────────────────────────────────
+
+    /**
+     * Decisão contrária ao follow-up inicial (revisões A/B do #494): o
+     * detalhe de TODOS os meses segue o novo número. `policy_number` é o único
+     * elo para o histórico — as devoluções da reactivação (LF-150) somam as
+     * linhas 'C' de meses anteriores (pagos) pelo número ACTUAL; deixá-las no
+     * número antigo perdia o dinheiro devido ao agente.
+     */
+    public function test_renaming_a_policy_moves_the_whole_detail_history_including_paid_months(): void
+    {
+        $policy = $this->policy();
+        [$paidRow, $openRow, $otherPolicy] = $this->detailRows($policy);
+
+        $this->actingAs($this->ceo)
+            ->patch(route('policy.update', $policy->id), ['number' => '07/777777'])
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('07/777777', $policy->fresh()->number);
+        $this->assertSame('07/777777', $openRow->fresh()->policy_number);
+        $this->assertSame('07/777777', $paidRow->fresh()->policy_number, 'O histórico do mês pago ficou no número antigo.');
+        $this->assertSame('07/000001', $otherPolicy->fresh()->policy_number);
+    }
+
+    // ── 4. Excluir / repor uma linha de detalhe ─────────────────────────
+
+    private function exclude(CommissionPolicy $row)
+    {
+        return $this->actingAs($this->ceo)->postJson("/web-api/commission-policy/{$row->id}/exclude", ['reason' => 'teste']);
+    }
+
+    private function restore(CommissionPolicy $row)
+    {
+        return $this->actingAs($this->ceo)->postJson("/web-api/commission-policy/{$row->id}/restore");
+    }
+
+    /**
+     * Antes só se olhava para o estado da PRÓPRIA comissão («Pago»). Um mês
+     * fechado pelo pagamento de outra pessoa, ou por um recibo, deixava
+     * excluir e repor linhas — e isso muda o PDF e a lista de um mês pago.
+     */
+    public function test_exclude_follows_the_closed_month_not_only_the_rows_own_status(): void
+    {
+        // Âncora: num mês por pagar, excluir funciona.
+        $open = $this->commissionPolicy($this->commission(self::OPEN_MONTH), '07/111111');
+        $this->exclude($open)->assertOk();
+        $this->assertNotNull($open->fresh()->excluded_at);
+
+        // Maio fechado pelo pagamento de OUTRA pessoa; a linha é de uma comissão por pagar.
+        $colleague = User::factory()->create();
+        $this->commission(self::PAID_MONTH, 'paid', self::YEAR, $colleague);
+        $closed = $this->commissionPolicy($this->commission(self::PAID_MONTH), '07/222222');
+        $this->exclude($closed)->assertStatus(400);
+        $this->assertNull($closed->fresh()->excluded_at);
+
+        // Março fechado só por um recibo (sem «Pago»).
+        $withReceipt = $this->commission(3);
+        $this->receipt($withReceipt);
+        $byReceipt = $this->commissionPolicy($withReceipt, '07/333333');
+        $this->exclude($byReceipt)->assertStatus(400);
+        $this->assertNull($byReceipt->fresh()->excluded_at);
+    }
+
+    public function test_restore_follows_the_closed_month_too(): void
+    {
+        $excluded = ['excluded_at' => now(), 'excluded_by' => $this->ceo->id, 'exclusion_reason' => 'antes do pagamento'];
+
+        // Âncora: num mês por pagar, repor funciona.
+        $open = $this->commissionPolicy($this->commission(self::OPEN_MONTH), '07/444444');
+        $open->forceFill($excluded)->save();
+        $this->restore($open)->assertOk();
+        $this->assertNull($open->fresh()->excluded_at);
+
+        $colleague = User::factory()->create();
+        $this->commission(self::PAID_MONTH, 'paid', self::YEAR, $colleague);
+        $closed = $this->commissionPolicy($this->commission(self::PAID_MONTH), '07/555555');
+        $closed->forceFill($excluded)->save();
+        $this->restore($closed)->assertStatus(400);
+        $this->assertNotNull($closed->fresh()->excluded_at, 'Uma linha excluída de um mês fechado foi reposta.');
+    }
+
     // ── 1. Comando: mês publicado ───────────────────────────────────────
 
     public function test_command_regenerates_an_unpublished_month(): void
