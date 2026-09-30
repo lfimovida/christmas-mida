@@ -25,6 +25,7 @@ const root = resolve(here, '..', '..');
 const INERTIA_STUB = `
 import React from 'react';
 export const Link = ({ href, children }) => React.createElement('a', { href }, children);
+export const usePage = () => ({ props: { routeAccess: { reviewProposals: true } } });
 `;
 const CHART_STUB = `export const Bar = () => null;`;
 

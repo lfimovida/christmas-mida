@@ -3017,19 +3017,26 @@ class DashboardController extends Controller
     /**
      * LF-100408 — de quem é que este utilizador vê a carteira em /painel/carteiras.
      *
-     * A audiência nomeada (CEO, SuperAdmin, Direção Financeira) e o Coordenador
-     * Nacional, cuja rede é a empresa inteira (readsWholeNetwork, a mesma regra
-     * dos separadores C's/DE's/DDJ's), veem toda a gente: null. Qualquer outro
-     * papel que chegue à rota (Coordenador, Coordenador Norte/Sul) vê só a
-     * própria subárvore por supervisor_id, com o limite de profundidade e a
-     * guarda contra ciclos de subtreeByRoot().
+     * A audiência nomeada (CEO, SuperAdmin, Direção Financeira) vê toda a gente:
+     * null. O Coordenador Nacional vê a rede de produção da empresa inteira — os
+     * mesmos papéis dos seus separadores C's/DE's/DDJ's (NETWORK_MARKER_ROLES,
+     * readsWholeNetwork) — e ele próprio; não o CEO, outro coordenador ou a
+     * direção, que não são rede. Qualquer outro papel que chegue à rota
+     * (Coordenador, Coordenador Norte/Sul) vê só a própria subárvore por
+     * supervisor_id, com o limite de profundidade e a guarda contra ciclos de
+     * subtreeByRoot().
      *
      * @return list<int>|null
      */
     private function walletScopeIds(User $viewer): ?array
     {
-        if ($viewer->hasAnyRole(DashboardAccess::NAMED_WALLET_ROLES) || self::readsWholeNetwork($viewer)) {
+        if ($viewer->hasAnyRole(DashboardAccess::NAMED_WALLET_ROLES)) {
             return null;
+        }
+
+        if (self::readsWholeNetwork($viewer)) {
+            return User::role(self::NETWORK_MARKER_ROLES)->pluck('id')
+                ->push($viewer->id)->map(fn ($id) => (int) $id)->unique()->values()->all();
         }
 
         return array_map('intval', $this->subtreeByRoot([$viewer->id])[$viewer->id]);

@@ -112,9 +112,8 @@ class WalletsOrphanPolicyTest extends TestCase
 
     public function test_as_carteiras_abrem_com_apolices_sem_dono(): void
     {
-        // Os dois papéis que leem a empresa inteira: a audiência nomeada e,
-        // desde o LF-100408, o Coordenador Nacional (também com nomes).
-        foreach (['CEO' => 'Ana Com Dono', 'NationalCoordinator' => 'Ana Com Dono'] as $role => $anaName) {
+        // A audiência que lê a empresa inteira, órfãs incluídas.
+        foreach (['CEO' => 'Ana Com Dono', 'FinancialDirector' => 'Ana Com Dono'] as $role => $anaName) {
             $r = $this->actingAs($this->makeUser($role, "Viewer {$role}"))
                 ->get(route('dashboard.wallets'))->assertOk()->viewData('page')['props']['resultados'];
             $rows = $r['by_user']['wallet_values'];
@@ -140,6 +139,16 @@ class WalletsOrphanPolicyTest extends TestCase
             $this->assertEqualsWithDelta(1234.56 + 987654.32 + 4321.09, $r['global']['wallet_value'], 0.001, $role);
             $this->assertEqualsWithDelta($r['global']['wallet_value'], array_sum(array_column($rows, 'wallet_value')), 0.001, $role);
         }
+
+        // LF-100408 — o Coordenador Nacional vê a rede de produção: as órfãs
+        // não têm dono, portanto não são rede. A página abre na mesma e os
+        // totais continuam a bater com as linhas.
+        $r = $this->actingAs($this->makeUser('NationalCoordinator', 'Viewer Nacional'))
+            ->get(route('dashboard.wallets'))->assertOk()->viewData('page')['props']['resultados'];
+        $rows = $r['by_user']['wallet_values'];
+        $this->assertSame('Ana Com Dono', $this->row($rows, 1234.56)['name'] ?? null);
+        $this->assertSame(['Ana Com Dono'], array_column($rows, 'name'));
+        $this->assertEqualsWithDelta(1234.56, $r['global']['wallet_value'], 0.001);
     }
 
     public function test_contratos_e_pagamentos_abrem_com_donos_em_falta(): void

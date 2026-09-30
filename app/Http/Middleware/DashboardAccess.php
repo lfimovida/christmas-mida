@@ -111,7 +111,7 @@ class DashboardAccess
         // 29/09).
         // LF-100408 (André, 29/09): as carteiras deixaram de anonimizar. A
         // coordenação também vê nomes, mas só da sua rede — o Coordenador
-        // Nacional a empresa inteira, os outros três a própria subárvore
+        // Nacional a rede de produção (consultores, DE, DDJ), os outros três a subárvore
         // (DashboardController::walletScopeIds). A produção continua anonimizada.
         'dashboard.wallets' => [...self::NAMED_WALLET_ROLES, 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'],
         //

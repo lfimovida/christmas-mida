@@ -24,8 +24,9 @@ use Tests\TestCase;
  * NOMES REAIS, mas só da sua rede. Substitui o primeiro nome e os ids opacos
  * do LF-100196/LF-100403.
  *
- * Rede: o Coordenador Nacional lê a empresa inteira (a mesma regra dos
- * separadores C's/DE's/DDJ's, DashboardController::readsWholeNetwork); o
+ * Rede: o Coordenador Nacional lê a rede de produção da empresa inteira —
+ * consultores, DE e DDJ, os papéis dos seus separadores C's/DE's/DDJ's — e não
+ * o CEO, outro coordenador ou a direção; o
  * Coordenador e os Coordenadores Norte/Sul leem só a própria subárvore por
  * supervisor_id. Quem está fora da rede não aparece em nenhuma das três
  * listas, nem nos totais, nem pelo ?user_id=.
@@ -66,8 +67,14 @@ class WalletsCoordinatorNetworkTest extends TestCase
         $this->policy($this->ana, 1234.56, 'AP-ANA-ATIVA');
         $this->policy($this->ana, 777.77, 'AP-ANA-CANCELADA', cancelled: true);
         $this->walletPayment($this->ana, 50.25);
-        // Bruno: carteira de 6 dígitos, sem pagamentos esperados.
+        // Bruno: carteira de 6 dígitos, e também pagamentos esperados e uma
+        // cancelada este ano — para cada lista e cada total ter com que falhar
+        // se deixar de respeitar a rede.
         $this->policy($this->bruno, 987654.32, 'AP-BRUNO-ATIVA');
+        $this->policy($this->bruno, 333.33, 'AP-BRUNO-CANCELADA', cancelled: true);
+        $this->walletPayment($this->bruno, 70.07);
+        // «Em dia» (paid_value) conta só as apólices com os pagamentos todos feitos.
+        Policy::whereIn('number', ['AP-ANA-ATIVA', 'AP-BRUNO-ATIVA'])->update(['current_payment_status' => 'all_paid']);
     }
 
     private function makeUser(string $role, string $name, array $attributes = []): User
@@ -133,13 +140,22 @@ class WalletsCoordinatorNetworkTest extends TestCase
         return collect($rows)->firstWhere('id', $id);
     }
 
-    public function test_o_coordenador_nacional_ve_a_empresa_inteira_com_nomes(): void
+    public function test_o_coordenador_nacional_ve_a_rede_inteira_com_nomes(): void
     {
         $viewer = $this->makeUser('NationalCoordinator', 'Viewer Nacional');
+
+        // Fora da rede de produção, mesmo com carteira: o CEO, o outro
+        // Coordenador Nacional e a Coordenadora Administrativa.
+        $outside = [];
+        foreach (['CEO' => 111.11, 'NationalCoordinator' => 222.22, 'AdministrativeCoordinator' => 444.44] as $role => $api) {
+            $outside[] = $person = $this->makeUser($role, "Fora {$role}");
+            $this->policy($person, $api, "AP-FORA-{$role}");
+        }
+
         $r = $this->wallets($viewer, ['user_id' => $this->ana->id]);
         $byUser = $r['by_user'];
 
-        // As duas pessoas, com o nome completo e o id real, sem ninguém debaixo do viewer.
+        // As duas pessoas da rede, com o nome completo e o id real, sem ninguém debaixo do viewer.
         $anaRow = $this->rowById($byUser['wallet_values'], $this->ana->id);
         $brunoRow = $this->rowById($byUser['wallet_values'], $this->bruno->id);
         $this->assertSame('Ana Carteira Silvestre', $anaRow['name'] ?? null);
@@ -159,8 +175,23 @@ class WalletsCoordinatorNetworkTest extends TestCase
         $this->assertSame($this->ana->id, $r['selected_user_id']);
         $this->assertSame($this->ana->id, $r['selected_user']['id'] ?? null);
 
-        // Totais da empresa.
+        // O Bruno também está em todas as listas (âncora das asserções da subárvore).
+        $this->assertSame($this->bruno->id, $this->rowFor($byUser['expected_payments'], 'total_expected', 70.07)['id'] ?? null);
+        $this->assertSame(1, $byUser['cancelled_wallet'][$this->bruno->id]['count'] ?? null);
+
+        // Quem não é rede não aparece, nem pelo ?user_id=.
+        foreach ($outside as $person) {
+            $this->assertNull($this->rowById($byUser['wallet_values'], $person->id), $person->name);
+            $this->assertStringNotContainsString($person->name, json_encode($r));
+            $this->assertNull($this->wallets($viewer, ['user_id' => $person->id])['selected_user_id'], $person->name);
+        }
+
+        // Totais da rede: Ana + Bruno, sem o CEO, o colega nem a administrativa.
         $this->assertEqualsWithDelta(1234.56 + 987654.32, $r['global']['wallet_value'], 0.001);
+        $this->assertEqualsWithDelta(1234.56 + 987654.32, $r['global']['portfolio_value'], 0.001);
+        $this->assertEqualsWithDelta(1234.56 + 987654.32, $r['global']['paid_value'], 0.001);
+        $this->assertEqualsWithDelta(50.25 + 70.07, $r['global']['total_expected_payments'], 0.001);
+        $this->assertEqualsWithDelta(50.25 + 70.07, array_sum($r['chart']['data']), 0.001);
     }
 
     public function test_os_outros_coordenadores_veem_so_a_propria_subarvore(): void
@@ -190,7 +221,9 @@ class WalletsCoordinatorNetworkTest extends TestCase
             $this->assertStringNotContainsString('Bruno', json_encode($r), $role);
             $this->assertEqualsWithDelta(1234.56, $r['global']['wallet_value'], 0.001, $role);
             $this->assertEqualsWithDelta(1234.56, $r['global']['portfolio_value'], 0.001, $role);
+            $this->assertEqualsWithDelta(1234.56, $r['global']['paid_value'], 0.001, $role);
             $this->assertEqualsWithDelta(50.25, $r['global']['total_expected_payments'], 0.001, $role);
+            $this->assertEqualsWithDelta(50.25, array_sum($r['chart']['data']), 0.001, $role);
 
             // Nem pelo URL: o id do Bruno não escolhe ninguém.
             $out = $this->wallets($viewer, ['user_id' => $this->bruno->id]);
