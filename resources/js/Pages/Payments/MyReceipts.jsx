@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import PaymentsLayout from '@/Layouts/PaymentsLayout';
 import { Card, CardContent } from '@/Components/ui/card';
 import { Button } from '@/Components/ui/button';
-import { formatarCurrency } from '@/lib/format-currency';
+import { formatEuros } from '@/lib/realEstateProcess';
 import { Download, CheckCircle2, Clock } from 'lucide-react';
 import { apiUrl } from '@/Utils/apiUrl';
 
@@ -63,7 +63,7 @@ export default function MyReceipts({ auth }) {
                                         {MONTHS[p.month] || p.month} {p.year}
                                     </p>
                                     <p className="text-sm text-muted-foreground">
-                                        {formatarCurrency(p.amount)}
+                                        {formatEuros(p.amount)}
                                     </p>
                                 </div>
 
