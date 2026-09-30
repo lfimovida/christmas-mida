@@ -1072,6 +1072,14 @@ Route::middleware('auth')->group(function () {
         Route::get('/export-receipts', [\App\Http\Controllers\SalaryPaymentController::class, 'exportReceipts']);
     });
 
+    // LF-286 — o utilizador interno vê os seus pagamentos de salário e descarrega
+    // os seus recibos. Só leitura e só do próprio (o controlador filtra por
+    // user_id = utilizador autenticado); as rotas da DF acima não mudam.
+    Route::get('/pagamentos/meus-recibos', [PaymentsController::class, 'myReceipts'])->name('payments.my-receipts');
+    Route::get('/api/my-salaries', [\App\Http\Controllers\SalaryPaymentController::class, 'myPayments'])->name('salaries.mine');
+    Route::get('/api/my-salaries/{salary}/receipt/download', [\App\Http\Controllers\SalaryPaymentController::class, 'downloadOwnReceipt'])
+        ->where('salary', '[0-9]+')->name('salaries.mine.download');
+
     // LF-100197 — audiência decidida pelo André (29/09): CEO, SuperAdmin,
     // Direção Financeira e Coordenação Administrativa. Antes só havia `auth`:
     // qualquer papel via a lista de internos e de consultores. O cartão da
