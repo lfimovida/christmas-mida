@@ -364,8 +364,9 @@ class EmailNotificationService
                 // apólices e leads) nunca recebe por email um registo de negócio,
                 // mesmo que ainda esteja em seu nome (creator_id, user_id,
                 // assigned_id…) ou que um admin lhe junte o papel. Só os emails
-                // sobre ela própria (modelo relacionado = User) lhe chegam.
-                if (!$relatedModel instanceof User && VisualDesignerAccess::restricts($recipient)) {
+                // sobre ela própria (o modelo relacionado é ela) lhe chegam.
+                if (VisualDesignerAccess::restricts($recipient)
+                    && !($relatedModel instanceof User && $relatedModel->is($recipient))) {
                     continue;
                 }
                 if (!in_array($recipient->email, $seenEmails)) {

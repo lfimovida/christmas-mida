@@ -145,6 +145,17 @@ class VisualDesignerStaffFollowUpTest extends TestCase
         $this->assertNull($full->supervisor_id);
         $this->assertNull($full->default_credit_manager_id);
         $this->assertFalse(Supervision::where('user_id', $full->id)->exists(), 'fora da estrutura comercial: sem registo interno de supervisão');
+
+        // Um código de agente repetido (escrito antes de mudar o cargo, agora
+        // escondido) não trava o registo: não se valida o que não se grava.
+        $this->userWithRole('Consultant', ['agent_code' => 'AG-REPETIDO-7']);
+        $this->actingAs($this->ceo)->post(route('staff.store'), [
+            'name' => 'Designer Codigo Repetido',
+            'email' => 'designer-codigo-7@invalid.example',
+            'role' => $this->roleId(VisualDesignerAccess::ROLE),
+            'agent_code' => 'AG-REPETIDO-7',
+        ])->assertSessionHasNoErrors();
+        $this->assertNull(User::where('email', 'designer-codigo-7@invalid.example')->value('agent_code'));
     }
 
     public function test_the_other_roles_keep_the_payroll_fields_required_on_register_and_edit(): void
@@ -192,7 +203,15 @@ class VisualDesignerStaffFollowUpTest extends TestCase
         ])->assertSessionHasErrors('role_change');
         $this->assertSame(['Consultant'], $owner->fresh()->getRoleNames()->all());
 
-        // Histórico de papéis: recusado, e a linha não fica escrita.
+        // Histórico de papéis: recusado ANTES de escrever. role_history é MyISAM
+        // em dev/prod (ignora o ROLLBACK), por isso conta-se o que chega à BD,
+        // não só o estado final (que a transação dos testes InnoDB repõe).
+        $historyWrites = [];
+        \Illuminate\Support\Facades\DB::listen(function ($query) use (&$historyWrites) {
+            if (preg_match('/^\s*(insert|update|delete)\b.*`role_history`/is', $query->sql)) {
+                $historyWrites[] = $query->sql;
+            }
+        });
         $open = RoleHistory::create(['user_id' => $owner->id, 'role_name' => 'Consultant', 'start_date' => now()->subYear()->toDateString(), 'end_date' => null, 'changed_by_user_id' => $this->ceo->id]);
         $rows = RoleHistory::where('user_id', $owner->id)->count();
         $this->actingAs($this->ceo)->post(route('staff.role-history.store', $owner->id), [
@@ -210,6 +229,10 @@ class VisualDesignerStaffFollowUpTest extends TestCase
         ])->assertSessionHasErrors('role_change');
         $this->assertSame(['Consultant'], $owner->fresh()->getRoleNames()->all());
         $this->assertSame('Consultant', $open->fresh()->role_name);
+        // Âncora do escutador: a criação da linha aberta foi vista; depois
+        // dela, as duas recusas não escreveram nada.
+        $this->assertCount(1, $historyWrites, implode("\n", $historyWrites));
+        $this->assertMatchesRegularExpression('/^\s*insert/i', $historyWrites[0]);
     }
 
     public function test_once_the_policies_are_cancelled_or_reassigned_the_change_goes_through(): void
@@ -291,6 +314,9 @@ class VisualDesignerStaffFollowUpTest extends TestCase
         $setting->user_related_field = 'id';
         $setting->recipient_roles = [];
         $this->assertSame([$designer->id], $recipientIds($designer));
+        // Sobre OUTRA pessoa, com o papel escolhido por um admin: não chega.
+        $setting->recipient_roles = [VisualDesignerAccess::ROLE];
+        $this->assertSame([$consultant->id], $recipientIds($consultant));
     }
 
     // ── 3. Histórico de papéis desfaz a equipa, como o Registo interno ───────

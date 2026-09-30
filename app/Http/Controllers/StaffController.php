@@ -812,9 +812,17 @@ class StaffController extends Controller
         $isDesigner = $this->requestedRoleIsDesigner($request);
 
         // LF-100429: para a Designer 3D chegam o nome e o email; sem data de
-        // entrada, conta a de hoje (o histórico de cargos precisa de uma).
-        if ($isDesigner && !$request->filled('register_date')) {
-            $request->merge(['register_date' => Carbon::now()->format('Y-m-d')]);
+        // entrada, conta a de hoje (o histórico de cargos precisa de uma). Os
+        // campos que não se gravam também não se validam: um código de agente
+        // repetido, escrito antes de mudar o cargo e agora escondido, não pode
+        // travar o registo.
+        if ($isDesigner) {
+            $request->merge([
+                'register_date' => $request->filled('register_date') ? $request->register_date : Carbon::now()->format('Y-m-d'),
+                'agent_code' => null,
+                'supervisor' => null,
+                'default_credit_manager' => null,
+            ]);
         }
 
         $request->validate([
@@ -1481,8 +1489,13 @@ class StaffController extends Controller
             'notes' => 'nullable|string|max:1000',
         ]);
 
-        // LF-100429: numa transação, para a recusa do syncUserRoleFromHistory
-        // (Designer 3D com apólices ativas) não deixar a linha escrita.
+        // LF-100429: uma linha aberta passa a ser o cargo atual. Recusa ANTES de
+        // escrever: role_history é MyISAM em dev/prod (dump de prod) e ignora o
+        // ROLLBACK, por isso a transação abaixo é só uma segunda rede (InnoDB).
+        if (!$request->end_date) {
+            $this->assertNoActivePoliciesForDesigner($user, $request->role_name);
+        }
+
         DB::transaction(function () use ($request, $user) {
             // If new entry has no end_date, close the current open entry
             if (!$request->end_date) {
@@ -1523,7 +1536,14 @@ class StaffController extends Controller
             'notes' => 'nullable|string|max:1000',
         ]);
 
-        // LF-100429: numa transação, como no storeRoleHistory.
+        // LF-100429: recusa antes de escrever, como no storeRoleHistory (MyISAM).
+        // Uma linha que fica aberta pode passar a ser o cargo atual; se houver
+        // outra aberta mais recente a verificação é mais estrita do que o
+        // necessário, o que é o lado seguro.
+        if (!$request->end_date) {
+            $this->assertNoActivePoliciesForDesigner($user, $request->role_name);
+        }
+
         DB::transaction(function () use ($request, $user, $roleHistory) {
             $roleHistory->update([
                 'role_name' => $request->role_name,

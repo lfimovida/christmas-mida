@@ -870,6 +870,9 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                 handleToast({ message: 'Cargo e supervisor atualizados com sucesso!', type: 'success' });
             },
             onError: (errs) => {
+                // Recusado (ex.: Designer 3D com apólices ativas, LF-100429): o
+                // cargo no ecrã volta ao que ficou gravado.
+                setData("role", previousRole);
                 handleToast({ message: errs?.role_change ?? 'Ocorreu um erro ao atualizar o supervisor.', type: 'error' });
             },
         });
