@@ -24,6 +24,7 @@ const ROLE_LABELS = {
     SouthCoordinator: "Coord. Sul",
     RealEstateManager: "Gestor Imob.",
     RealEstateAgent: "Agente Imob.",
+    "3D Designer": "Designer 3D",
     SuperAdmin: "Super Admin",
 };
 

@@ -79,7 +79,7 @@ class HomepageController extends Controller
     public static function pageFor(string $role): string
     {
         if ($role !== ''
-            && preg_match('/^[A-Za-z]+$/', $role)
+            && preg_match('/^[A-Za-z0-9]+$/', $role)
             && file_exists(resource_path("js/Pages/Homepage/{$role}.jsx"))) {
             return $role;
         }

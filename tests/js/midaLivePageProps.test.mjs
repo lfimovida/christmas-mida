@@ -45,11 +45,11 @@ export function listenerCount(type) { return (handlers[type] || []).length; }
 // COM QUE PROPS ele é chamado e QUANTAS VEZES é montado.
 const WIDGET_STUB = `
 import React from 'react';
-export const probe = { mounts: 0, renders: 0, props: null, capabilityRuns: 0, identityRuns: 0 };
+export const probe = { mounts: 0, unmounts: 0, renders: 0, props: null, capabilityRuns: 0, identityRuns: 0 };
 export default function MidaWidget(props) {
     probe.renders += 1;
     probe.props = props;
-    React.useEffect(() => { probe.mounts += 1; }, []);
+    React.useEffect(() => { probe.mounts += 1; return () => { probe.unmounts += 1; }; }, []);
     // As MESMAS listas de dependências dos dois efeitos do widget verdadeiro
     // (ver MidaWidget.jsx). Não replicam o que os efeitos FAZEM — isso está
     // preso ao código-fonte em midaSpeechQueue.test.mjs — replicam QUANDO o
@@ -138,6 +138,7 @@ const CEO_OUTRA_PAGINA = { ...CEO, url: '/processos', component: 'Outra' };
 function mount(initialPage) {
     mod.resetLivePageProps();
     mod.probe.mounts = 0;
+    mod.probe.unmounts = 0;
     mod.probe.renders = 0;
     mod.probe.props = null;
     mod.probe.capabilityRuns = 0;
@@ -150,7 +151,7 @@ function mount(initialPage) {
     // não for o que a renderização tocou (duas cópias no bundle), os
     // contadores ficam a zero e as comparações entre eles passam sem nada ter
     // acontecido. Isto transforma esse caso num vermelho, aqui, com uma frase.
-    assert.equal(mod.probe.mounts, 1, 'o widget tem de ter montado — a zero, o teste está a ler outra cópia do stub');
+    assert.equal(mod.probe.mounts, initialPage.props?.suppressMidaMount ? 0 : 1, 'montagem acompanha apenas a exclusão explícita do preview');
 
     return tree;
 }
@@ -170,6 +171,21 @@ const caps = (tree) => {
 
 /** Quem a Mida pensa que está autenticado NESTE momento. */
 const whoami = (tree) => find(tree, 'mida').props.userId;
+
+test('a release visual segue a página atual sem remontar e limpa ao sair', () => {
+    const assets = { bust: '/mida/visual-assets/1/bust/a.glb', full: '/mida/visual-assets/1/full/b.glb' };
+    const tree = mount(page({ ...CEO.props, midaVisualAssetsEnabled: true, midaVisualAssets: assets }));
+    assert.deepEqual(find(tree, 'mida').props.visualAssets, assets);
+    assert.equal(find(tree, 'mida').props.visualAssetsEnabled, true);
+
+    const newer = { bust: '/mida/visual-assets/2/bust/c.glb', full: '/mida/visual-assets/2/full/d.glb' };
+    act(() => mod.emit('navigate', page({ ...CEO.props, midaVisualAssetsEnabled: true, midaVisualAssets: newer })));
+    assert.deepEqual(find(tree, 'mida').props.visualAssets, newer);
+    assert.equal(mod.probe.mounts, 1);
+
+    act(() => mod.emit('navigate', LOGIN));
+    assert.equal(find(tree, 'mida').props.visualAssets, null);
+});
 
 test('sem navegação nenhuma, valem os props da página carregada', () => {
     const tree = mount(LOGIN);
@@ -433,12 +449,51 @@ test('a Mida continua a ser IRMÃ do <App>, não filha dele', () => {
     assert.ok(app !== -1 && mida !== -1 && mida > app, 'a Mida é irmã do <App>, a seguir a ele');
 });
 
-test('o ponto de montagem não pode remontar a Mida por construção', () => {
+test('o ponto de montagem só suspende o widget no preview visual explícito', () => {
     const src = readFileSync(join(root, 'resources/js/Components/Mida/MidaMount.jsx'), 'utf8');
 
     // Uma `key` dependente da página, ou um ramo que devolva `null` antes do
     // widget, são as duas formas fáceis de voltar a remontá-la sem dar por isso.
     assert.doesNotMatch(src, /key=\{/, 'uma key por página remontava a Mida');
     assert.doesNotMatch(src, /return null/, 'devolver null antes do widget desmontava-a');
-    assert.equal((src.match(/return </g) || []).length, 1, 'um único return: sem ramos condicionais');
+    assert.match(src, /return suppress \? null : <MidaWidget/);
+    assert.match(src, /const suppress = useLivePageFlag\("suppressMidaMount"\)/);
+});
+
+test('preview unmounts global effects; ordinary navigation preserves the widget', () => {
+    const tree = mount(CEO);
+    act(() => mod.emit('navigate', CEO_OUTRA_PAGINA));
+    assert.equal(mod.probe.mounts, 1);
+    assert.equal(mod.probe.unmounts, 0);
+    act(() => mod.emit('navigate', page({ ...CEO.props, suppressMidaMount: true })));
+    assert.equal(find(tree, 'mida'), null);
+    assert.equal(mod.probe.unmounts, 1);
+    act(() => mod.emit('navigate', CEO));
+    assert.ok(find(tree, 'mida'));
+    assert.equal(mod.probe.mounts, 2);
+});
+
+test('direct preview entry never mounts the global widget', () => {
+    const tree = mount(page({ ...CEO.props, suppressMidaMount: true }));
+    assert.equal(find(tree, 'mida'), null);
+    assert.equal(mod.probe.mounts, 0);
+    assert.equal(mod.probe.capabilityRuns, 0);
+});
+
+test('widget unmount invalidates pending turns, aborts streaming and releases voice', () => {
+    const src = readFileSync(join(root, 'resources/js/Components/Mida/MidaWidget.jsx'), 'utf8');
+    const cleanup = src.match(/useEffect\(\(\) => \(\) => \{([\s\S]*?)\}, \[releaseVoice\]\);/);
+    assert.ok(cleanup);
+    const generation = { current: 7 };
+    let aborted = false;
+    let voiceReleased = false;
+    new Function('turnGenRef', 'streamAbortRef', 'releaseVoice', cleanup[1])(
+        generation, { current: { abort: () => { aborted = true; } } }, () => { voiceReleased = true; }
+    );
+    assert.equal(generation.current, 8);
+    assert.equal(aborted, true);
+    assert.equal(voiceReleased, true);
+    assert.match(src, /signal: controller\.signal/);
+    assert.match(src, /await sendStreaming\(id, text, gen\);\s*if \(gen !== turnGenRef\.current\) return;\s*if \(!streamed\)/,
+        'an unmounted stream must not send a second message through the fallback');
 });

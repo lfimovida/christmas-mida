@@ -78,6 +78,7 @@ return [
     // the widget never renders in environments that aren't wired up.
     'mida' => [
         'enabled' => EnvDefault::get('MIDA_ENABLED', false),
+        'visual_assets_enabled' => EnvDefault::get('MIDA_VISUAL_ASSETS_ENABLED', false),
         'provider' => EnvDefault::get('MIDA_PROVIDER', 'azure'),
         // When on, Mida knows her own origin story (created by Francisco with
         // his daughter Luana's help) and tells it when asked where she came
@@ -93,7 +94,7 @@ return [
         // definida como "", e o default do env() só vale para chave AUSENTE —
         // sem isto um deploy sem a variável deixava toda a gente sem avatar/voz.
         // Valor literal `none` = ninguém (a única forma de desligar de todo).
-        'avatar_roles' => env('MIDA_AVATAR_ROLES') ?: 'CEO,MarketingDirector',
+        'avatar_roles' => env('MIDA_AVATAR_ROLES') ?: 'CEO,MarketingDirector,3D Designer',
         'voice_roles' => env('MIDA_VOICE_ROLES') ?: 'CEO,MarketingDirector',
 
         // Azure Speech (wave 2): neural pt-PT voice + cloud recognition for the
