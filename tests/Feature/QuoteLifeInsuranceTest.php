@@ -10,7 +10,9 @@ use App\Models\ProposalStatus;
 use App\Models\User;
 use App\Services\Insurance\RealVidaHabitacaoSimulator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Spatie\Permission\Models\Role;
+use Tests\Feature\Support\FakesRealVida;
 use Tests\TestCase;
 
 /**
@@ -24,6 +26,7 @@ use Tests\TestCase;
 class QuoteLifeInsuranceTest extends TestCase
 {
     use RefreshDatabase;
+    use FakesRealVida;
 
     protected function setUp(): void
     {
@@ -295,6 +298,31 @@ class QuoteLifeInsuranceTest extends TestCase
         );
     }
 
+    /**
+     * LF-100406 — sem credenciais da Real Vida a GC lê que o simulador não está
+     * configurado (a frase é nossa: `InsurerNotConfiguredException` é uma
+     * `\RuntimeException` via `InsurerUnavailableException`), e nada sai.
+     */
+    public function test_without_real_vida_credentials_the_gc_is_told_to_fill_it_by_hand_and_nothing_is_sent(): void
+    {
+        $this->fakeRealVida();
+
+        // Âncora: com credenciais o mesmo pedido chega ao SOAP falso.
+        $this->quote($this->makeProposal())->assertStatus(200)->assertJson(['success' => true]);
+        Http::assertSent(fn ($request) => str_contains($request->url(), 'apiSimuladorRH'));
+        $before = Http::recorded()->count();
+
+        config(['services.real_vida.vh.username' => '']);
+
+        $this->quote($this->makeProposal())
+            ->assertStatus(422)
+            ->assertJson([
+                'success' => false,
+                'message' => (new \App\Exceptions\InsurerNotConfiguredException())->getMessage(),
+            ]);
+        $this->assertSame($before, Http::recorded()->count(), 'Sem credenciais saiu um pedido para a Real Vida.');
+    }
+
     public function test_a_missing_birth_date_is_a_422_before_any_soap_call(): void
     {
         $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
@@ -304,6 +332,42 @@ class QuoteLifeInsuranceTest extends TestCase
         $this->quote($this->makeProposal(withBirthDate: false))
             ->assertStatus(422)
             ->assertJson(['success' => false]);
+    }
+
+    /**
+     * LF-100418 — o 422 diz QUE titular não tem a data e onde se preenche. Os
+     * nomes acabam em letras diferentes («Silva» / «Costa») para que um nome
+     * cortado ou trocado de titular se veja.
+     */
+    public function test_a_missing_birth_date_names_the_holder_who_needs_it(): void
+    {
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
+            $mock->shouldReceive('quoteMonthly')->never();
+        });
+
+        $proposal = $this->makeProposal(withBirthDate: false);
+
+        $message = $this->quote($proposal)->assertStatus(422)->json('message');
+        $this->assertSame(
+            'Falta a data de nascimento do 1.º titular (João Silva). Preencha-a em «Editar» no cartão do titular e simule de novo, ou preencha o seguro de vida à mão.',
+            $message
+        );
+
+        // Com um 2.º titular também sem data, a mensagem nomeia os dois.
+        (new AccountHolder())->forceFill([
+            'funding_proposal_id' => FundingProposal::where('proposal_id', $proposal->id)->value('id'),
+            'name'                => 'Maria Costa',
+            'email'               => 'maria@teste.pt',
+            'phone_number'        => '912345679',
+            'first_holder'        => false,
+            'birth_date'          => null,
+        ])->save();
+
+        $message = $this->quote($proposal->fresh())->assertStatus(422)->json('message');
+        $this->assertSame(
+            'Faltam as datas de nascimento do 1.º titular (João Silva) e do 2.º titular (Maria Costa). Preencha-as em «Editar» no cartão de cada titular e simule de novo, ou preencha o seguro de vida à mão.',
+            $message
+        );
     }
 
     public function test_a_consultant_cannot_quote(): void
