@@ -7,7 +7,7 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
 import { useForm } from '@inertiajs/react';
 
-export default function DeleteUserForm({ className = '' }) {
+export default function DeleteUserForm({ className = '', blockedReason = null }) {
     const [confirmingUserDeletion, setConfirmingUserDeletion] = useState(false);
     const passwordInput = useRef();
 
@@ -42,6 +42,18 @@ export default function DeleteUserForm({ className = '' }) {
 
         reset();
     };
+
+    if (blockedReason) {
+        return (
+            <section className={`space-y-6 ${className}`} data-testid="delete-account-blocked">
+                <header>
+                    <h2 className="text-lg font-medium text-gray-900">Eliminar Conta</h2>
+
+                    <p className="mt-1 text-sm text-gray-600">{blockedReason}</p>
+                </header>
+            </section>
+        );
+    }
 
     return (
         <section className={`space-y-6 ${className}`}>
@@ -83,6 +95,7 @@ export default function DeleteUserForm({ className = '' }) {
                         />
 
                         <InputError message={errors.password} className="mt-2" />
+                        <InputError message={errors.account} className="mt-2" />
                     </div>
 
                     <div className="mt-6 flex justify-end">
