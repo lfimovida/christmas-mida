@@ -40,17 +40,20 @@ return [
      * incomparável que este PR corrige (H1), mas em todos os processos ao mesmo
      * tempo. É uma mina, não uma questão de estilo.
      *
-     * Os pares _VH/_VP recuam para as credenciais gerais quando não existem,
-     * exatamente como sempre fizeram.
+     * Os pares _VH/_VP recuam para as credenciais gerais quando não existem.
+     * LF-100406: por EnvDefault, porque o docker-compose passa os quatro
+     * _VH/_VP como string VAZIA quando não estão definidos na Coolify — com
+     * env() o recuo nunca acontecia e as cotações saíam com credenciais vazias.
+     * Sem nenhuma das duas, fica null e o RealVidaCredentials recusa ir lá fora.
      */
     'real_vida' => [
         'vh' => [
-            'username' => env('RV_USERNAME_VH', env('RV_USERNAME')),
-            'password' => env('RV_PASSWORD_VH', env('RV_PASSWORD')),
+            'username' => EnvDefault::get('RV_USERNAME_VH', fn () => EnvDefault::get('RV_USERNAME')),
+            'password' => EnvDefault::get('RV_PASSWORD_VH', fn () => EnvDefault::get('RV_PASSWORD')),
         ],
         'vp' => [
-            'username' => env('RV_USERNAME_VP', env('RV_USERNAME')),
-            'password' => env('RV_PASSWORD_VP', env('RV_PASSWORD')),
+            'username' => EnvDefault::get('RV_USERNAME_VP', fn () => EnvDefault::get('RV_USERNAME')),
+            'password' => EnvDefault::get('RV_PASSWORD_VP', fn () => EnvDefault::get('RV_PASSWORD')),
         ],
     ],
 

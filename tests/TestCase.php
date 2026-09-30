@@ -15,6 +15,17 @@ abstract class TestCase extends BaseTestCase
 
         $this->guardTestingDatabase($app);
 
+        // LF-100406: sem credenciais o simulador já não chama a Real Vida. Os
+        // testes que fingem a seguradora (Http::fake) precisam de credenciais
+        // quaisquer; estas nunca saem daqui, porque nenhum teste fala com a
+        // Real Vida a sério. Quem testa a falta delas põe-nas vazias.
+        foreach (['vh', 'vp'] as $set) {
+            $app['config']->set([
+                "services.real_vida.{$set}.username" => 'rv-teste',
+                "services.real_vida.{$set}.password" => 'rv-teste-pass',
+            ]);
+        }
+
         return $app;
     }
 
