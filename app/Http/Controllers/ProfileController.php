@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\AccountHasRetainedRecordsException;
 use App\Http\Requests\ProfileUpdateRequest;
+use App\Support\AccountDeletionGuard;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -25,6 +27,11 @@ class ProfileController extends Controller
             // LF-100331 — o link do microsite vem do helper (hasLiveMicrosite),
             // não do slug cru: um slug antigo de quem saiu da venda abria 404.
             'micrositeUrl' => $request->user()->micrositeUrl(),
+            // LF-100432 — quem tem comissões/recibos/pagamentos/processos lê
+            // porquê em vez do botão «Eliminar Conta»; o destroy recusa na mesma.
+            'accountDeletionBlocked' => AccountDeletionGuard::canDelete($request->user())
+                ? null
+                : AccountHasRetainedRecordsException::MESSAGE,
         ]);
     }
 
@@ -67,6 +74,15 @@ class ProfileController extends Controller
         ]);
 
         $user = $request->user();
+
+        // LF-100432 — a cascata a partir de `users` apagava comissões pagas,
+        // recibos e processos. Recusa ANTES do logout, para a pessoa ficar no
+        // perfil a ler porquê.
+        try {
+            AccountDeletionGuard::assertDeletable($user, ['via' => 'profile.destroy']);
+        } catch (AccountHasRetainedRecordsException $e) {
+            return Redirect::route('profile.edit')->withErrors(['account' => $e->getMessage()]);
+        }
 
         Auth::logout();
 
