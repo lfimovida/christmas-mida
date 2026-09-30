@@ -444,7 +444,7 @@ class FundingDocumentRequestService
     }
 
     /** History line, email and WhatsApp for an approval already committed. */
-    private static function announceApproval(Proposal $proposal, ?\App\Models\User $approver, string $description, ?bool &$clientNotified): void
+    private static function announceApproval(Proposal $proposal, ?\App\Models\User $approver, string $description, ?bool &$clientNotified, bool $advancedByTeam = false): void
     {
         $clientNotified = false;
 
@@ -481,6 +481,8 @@ class FundingDocumentRequestService
                         'proposal_number'       => $proposal->number,
                         'financing_type'        => $details?->financing_type,
                         'approved_at_formatted' => $proposal->docs_approved_at?->format('d-m-Y H:i'),
+                        // LF-100442 — the email must not say "que submeteste".
+                        'advanced_by_team'      => $advancedByTeam,
                         'rgpd_withdraw_url'     => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
                     ],
                     $proposal,
@@ -618,6 +620,25 @@ class FundingDocumentRequestService
     }
 
     /**
+     * LF-100442 — prefix of the history row the action writes. The detail page
+     * reads it to stop presenting the documentation as submitted by the client.
+     */
+    public const ADVANCED_BY_TEAM_HISTORY = 'Documentação completa carregada pela equipa de crédito';
+
+    /**
+     * Whether the current submission on file was stamped by the credit team
+     * (advanceWithoutClientSubmission) rather than by the client's "Submeter".
+     */
+    public static function advancedByTeam(Proposal $proposal): bool
+    {
+        return $proposal->docs_submitted_at !== null
+            && \App\Models\ProposalStatusHistory::where('proposal_id', $proposal->id)
+                ->where('description', 'like', self::ADVANCED_BY_TEAM_HISTORY . '%')
+                ->where('created_at', '>=', $proposal->docs_submitted_at)
+                ->exists();
+    }
+
+    /**
      * LF-100442 — the credit manager closes the documentation phase herself:
      * the submission and the approval are recorded in one step, with the same
      * approval approve() applies when she validates a client's submission
@@ -671,7 +692,7 @@ class FundingDocumentRequestService
                 'proposal_id'        => $locked->id,
                 'proposal_status_id' => $locked->proposal_status_id,
                 'user_id'            => $manager->id,
-                'description'        => 'Documentação completa carregada pela equipa de crédito — '
+                'description'        => self::ADVANCED_BY_TEAM_HISTORY . ' — '
                     . $manager->name . ' avançou sem submissão do cliente.',
             ]);
 
@@ -685,7 +706,7 @@ class FundingDocumentRequestService
         }
 
         // Outside the lock: no row held during the SMTP / WhatsApp calls.
-        self::announceApproval($proposal->fresh(), $manager, $description, $clientNotified);
+        self::announceApproval($proposal->fresh(), $manager, $description, $clientNotified, advancedByTeam: true);
 
         return null;
     }

@@ -334,6 +334,7 @@ export default function DocumentsRequest({
     ccMissing,
     submittedAtFormatted,
     approvedAtFormatted,
+    advancedByTeam = false,
     rejectionNote,
     rejectedAtFormatted,
     firstHolder,
@@ -496,7 +497,9 @@ export default function DocumentsRequest({
                             Documentação validada
                         </h3>
                         <p className="text-green-700">
-                            A nossa equipa validou a documentação que submeteste em
+                            {advancedByTeam
+                                ? <>A nossa equipa validou a tua documentação em</>
+                                : <>A nossa equipa validou a documentação que submeteste em</>}
                             {' '}<strong>{approvedAtFormatted}</strong>. O teu processo está em análise.
                         </p>
                     </div>

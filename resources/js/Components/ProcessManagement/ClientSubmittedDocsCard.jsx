@@ -940,7 +940,7 @@ export default function ClientSubmittedDocsCard({
         </button>
     );
     const staffAdvanceNote = staffAdvance && (
-        <p className={`mt-2 text-xs sm:text-right ${staffAdvance.blocker ? 'text-amber-700' : 'text-gray-500'}`}>
+        <p className={`mt-2 text-xs text-right ${staffAdvance.blocker ? 'text-amber-700' : 'text-gray-500'}`}>
             {staffAdvance.blocker || 'Todos os documentos obrigatórios estão carregados — não é preciso esperar pela submissão do cliente.'}
         </p>
     );
@@ -1109,8 +1109,8 @@ export default function ClientSubmittedDocsCard({
                         )}
                     </div>
                 ) : staffAdvance ? (
-                    <div className="sm:text-right sm:max-w-xs">
-                        <div className="flex flex-wrap gap-2 sm:justify-end">
+                    <div className="ml-auto max-w-lg text-right">
+                        <div className="flex flex-wrap gap-2 justify-end">
                             {hapiPortalLink}
                             {staffAdvanceButton}
                         </div>

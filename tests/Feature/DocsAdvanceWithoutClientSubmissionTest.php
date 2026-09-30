@@ -210,6 +210,8 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
         $history = ProposalStatusHistory::where('proposal_id', $proposal->id)->pluck('description');
         $this->assertTrue($history->contains(fn ($d) => str_contains($d, 'Liliana Meireles avançou sem submissão do cliente')));
         $this->assertFalse($history->contains(fn ($d) => str_starts_with($d, 'Cliente submeteu')));
+        // …and the detail page stops calling it "submitted by the client".
+        $this->assertTrue(FundingDocumentRequestService::advancedByTeam($proposal));
 
         // The client gets the usual "documentação validada" email.
         $this->assertSame(
@@ -299,6 +301,7 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
         $proposal->forceFill(['docs_submitted_at' => now(), 'stage' => 'Documentos em validação'])->save();
 
         $this->assertNull(FundingDocumentRequestService::staffAdvanceState($proposal->fresh()));
+        $this->assertFalse(FundingDocumentRequestService::advancedByTeam($proposal->fresh()));
 
         $this->advance($proposal)->assertSessionHasErrors('docs_validate');
         $this->assertNull($proposal->fresh()->docs_approved_at);

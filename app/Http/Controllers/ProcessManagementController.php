@@ -4239,6 +4239,7 @@ class ProcessManagementController extends Controller
                     'stage_after_approval'        => \App\Services\FundingDocumentRequestService::stageAfterApproval($proposal),
                     // LF-100442 — null when the "advance without the client"
                     // action is not on offer; otherwise its blocker (null = ready).
+                    'advanced_by_team'            => \App\Services\FundingDocumentRequestService::advancedByTeam($proposal),
                     'staff_advance'               => $this->canManageDocsValidation($proposal)
                         ? \App\Services\FundingDocumentRequestService::staffAdvanceState($proposal)
                         : null,

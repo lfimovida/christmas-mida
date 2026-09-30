@@ -31,7 +31,11 @@
                     <td align="center" style="padding: 26px 28px;">
                         <p style="margin: 0 0 12px; color: #000000; font-size: 17px; font-weight: bold;">Obrigado{{ !empty($data['client_name']) ? ', ' . $data['client_name'] : '' }}!</p>
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
+                            @if (!empty($data['advanced_by_team']))
+                            A tua documentação foi validada com sucesso pela nossa equipa. O teu processo avançou para a próxima fase de análise.
+                            @else
                             A documentação que submeteste foi validada com sucesso pela nossa equipa. O teu processo avançou para a próxima fase de análise.
+                            @endif
                         </p>
                     </td>
                 </tr>
