@@ -62,6 +62,8 @@ class AcademyCandidateShowPrivacyTest extends TestCase
             'AcademyDirector' => ['AcademyDirector'],
             'CEO' => ['CEO'],
             'SuperAdmin' => ['SuperAdmin'],
+            // Escalão de diretores: o Diretor de Equipa dono do candidato (policy view).
+            'TeamDirector dono' => ['owner'],
         ];
     }
 
@@ -94,7 +96,9 @@ class AcademyCandidateShowPrivacyTest extends TestCase
             'sent_by' => $sender->id,
         ]);
 
-        $props = $this->actingAs($this->userWithRole($role))
+        $viewer = $role === 'owner' ? $owner : $this->userWithRole($role);
+
+        $props = $this->actingAs($viewer)
             ->get(route('academy.candidates.show', $candidate->id))
             ->assertOk()
             ->assertInertia(fn ($page) => $page->component('Academy/Candidates/Show'))
@@ -113,6 +117,7 @@ class AcademyCandidateShowPrivacyTest extends TestCase
         // Nenhum dado pessoal das quatro pessoas, em nenhuma chave. `auth.user`
         // é quem está a ver (HandleInertiaRequests): não é dado de terceiros.
         $json = json_encode(array_diff_key($props, ['auth' => true]), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        // O dono, quando é ele a ver, só aparece em `auth` (fora do JSON).
         foreach (['f', 'r', 'o', 's'] as $suffix) {
             foreach (self::SECRETS as $field => $value) {
                 $this->assertStringNotContainsString($value.$suffix, $json, "{$field} ({$suffix}) saiu nas props");
