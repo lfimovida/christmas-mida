@@ -161,7 +161,8 @@ class EquipaWalletValueAudienceTest extends TestCase
     /**
      * Uma constante só: a audiência nomeada é também a que vê o painel de
      * carteiras inteiro. LF-100408: a coordenação também vê nomes, mas só da
-     * sua rede — o Coordenador Nacional a empresa, os outros a subárvore.
+     * sua rede — o Coordenador Nacional a rede de produção (consultores, DE,
+     * DDJ), os outros a subárvore.
      */
     public function test_a_audiencia_nomeada_e_a_do_painel_de_carteiras(): void
     {

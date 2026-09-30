@@ -143,6 +143,8 @@ class WalletsCoordinatorNetworkTest extends TestCase
     public function test_o_coordenador_nacional_ve_a_rede_inteira_com_nomes(): void
     {
         $viewer = $this->makeUser('NationalCoordinator', 'Viewer Nacional');
+        // A carteira do próprio coordenador (em dev o CN tem apólices suas).
+        $this->policy($viewer, 55.55, 'AP-VIEWER-NACIONAL');
 
         // Fora da rede de produção, mesmo com carteira: o CEO, o outro
         // Coordenador Nacional e a Coordenadora Administrativa.
@@ -162,6 +164,7 @@ class WalletsCoordinatorNetworkTest extends TestCase
         $this->assertEquals(1234.56, $anaRow['wallet_value']);
         $this->assertSame('Bruno Valor Quaresma', $brunoRow['name'] ?? null);
         $this->assertEquals(987654.32, $brunoRow['wallet_value']);
+        $this->assertEquals(55.55, $this->rowById($byUser['wallet_values'], $viewer->id)['wallet_value'] ?? null, 'a própria carteira');
 
         // A mesma linha que a audiência nomeada recebe.
         $this->assertSame($this->ana->email, $anaRow['email']);
@@ -186,10 +189,10 @@ class WalletsCoordinatorNetworkTest extends TestCase
             $this->assertNull($this->wallets($viewer, ['user_id' => $person->id])['selected_user_id'], $person->name);
         }
 
-        // Totais da rede: Ana + Bruno, sem o CEO, o colega nem a administrativa.
-        $this->assertEqualsWithDelta(1234.56 + 987654.32, $r['global']['wallet_value'], 0.001);
-        $this->assertEqualsWithDelta(1234.56 + 987654.32, $r['global']['portfolio_value'], 0.001);
-        $this->assertEqualsWithDelta(1234.56 + 987654.32, $r['global']['paid_value'], 0.001);
+        // Totais da rede: Ana + Bruno + o próprio, sem o CEO, o colega nem a administrativa.
+        $this->assertEqualsWithDelta(1234.56 + 987654.32 + 55.55, $r['global']['wallet_value'], 0.001);
+        $this->assertEqualsWithDelta(1234.56 + 987654.32 + 55.55, $r['global']['portfolio_value'], 0.001);
+        $this->assertEqualsWithDelta(1234.56 + 987654.32 + 55.55, $r['global']['paid_value'], 0.001);
         $this->assertEqualsWithDelta(50.25 + 70.07, $r['global']['total_expected_payments'], 0.001);
         $this->assertEqualsWithDelta(50.25 + 70.07, array_sum($r['chart']['data']), 0.001);
     }
@@ -198,7 +201,12 @@ class WalletsCoordinatorNetworkTest extends TestCase
     {
         foreach (self::SUBTREE_COORDINATION as $role) {
             // A Ana fica dois níveis abaixo do viewer (viewer → DE → Ana); o Bruno fora.
+            // O viewer tem um superior com outro subordinado (o Bruno): a rede
+            // é a subárvore do viewer, não a do superior.
+            $boss = $this->makeUser('NationalCoordinator', "Superior de {$role}");
             $viewer = $this->makeUser($role, "Viewer {$role}");
+            $viewer->forceFill(['supervisor_id' => $boss->id])->save();
+            $this->bruno->forceFill(['supervisor_id' => $boss->id])->save();
             $director = $this->makeUser('TeamDirector', "Diretor de {$role}");
             $director->forceFill(['supervisor_id' => $viewer->id])->save();
             $this->ana->forceFill(['supervisor_id' => $director->id])->save();
