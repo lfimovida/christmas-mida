@@ -6,6 +6,7 @@ import {
     simScenarioFromBackend,
     simScenarioLabels,
 } from "@/lib/simulationMap";
+import { formatEuros } from "@/lib/realEstateProcess";
 
 // LF-264 — tabelas de resultados do simulador de crédito, partilhadas entre a
 // página pública e a interna. Renderiza os cenários EXATAMENTE com a
@@ -59,6 +60,97 @@ export function simulatorExpenseRowLabel(label, acquisitionTaxesIncluded) {
         : label;
 }
 
+// LF-100420 — os totais que esta página PODE mostrar, e o que lhes falta.
+//
+// O Multirriscos nunca é pedido nem cotado aqui (o simulador não conhece o
+// imóvel), e pela regra do Mapa «branco ≠ 0» qualquer total que o inclua sai
+// suprimido: «Despesas Totais», «Despesas recorrentes» e «Custo total da
+// operação» ficavam SEMPRE vazios, e com o custo total ligado no backoffice
+// aparecia uma linha escura sem valor em todas as simulações.
+//
+// Pôr o Multirriscos a 0 resolvia o vazio subestimando o custo em silêncio.
+// Em vez disso o total passa a ser calculado SEM essas linhas e o rótulo diz
+// quais ficaram de fora («Custo total da operação (sem multirriscos)») — a
+// nota do rodapé já diz porquê. O mesmo para o Seguro de Vida quando a cotação
+// falha: a nota abaixo da tabela sempre prometeu «os totais apresentados não
+// incluem o seguro de vida», e agora é verdade em vez de o total desaparecer.
+//
+// Se mesmo assim um total não for calculável (ex.: sem prazo), a linha não se
+// desenha: um total vazio lê-se como uma avaria, nunca como «não se sabe».
+const EXCLUDED_TOTAL_NAMES = { multirriscos: "multirriscos", seguroVida: "seguro de vida" };
+
+// Aquisição sem valor de aquisição (o campo é opcional): os impostos de
+// escritura são só o Selo do crédito, e o IMT e o Selo da compra — devidos —
+// não estão em total nenhum. O total que os inclui di-lo também no rótulo.
+export const SEM_IMPOSTOS_DA_COMPRA = "IMT e Imposto do Selo da compra";
+
+export function simulatorTotalsExclusions(lifeMissing) {
+    return lifeMissing ? ["seguroVida", "multirriscos"] : ["multirriscos"];
+}
+
+/**
+ * «Custo total da operação» → «Custo total da operação (sem multirriscos)».
+ * `extraMissing` — o que falta ao total por outra via que não uma linha
+ * excluída (ex.: SEM_IMPOSTOS_DA_COMPRA).
+ */
+export function simulatorTotalRowLabel(label, excludedLabels = [], extraMissing = []) {
+    const names = [
+        ...SIM_EXPENSE_ROWS.filter((r) => excludedLabels.includes(r.label)).map(
+            (r) => EXCLUDED_TOTAL_NAMES[r.key] ?? r.label.toLowerCase()
+        ),
+        ...extraMissing,
+    ];
+    if (names.length === 0) return label;
+    const sem = `sem ${names.join(" nem ")}`;
+    // «Despesas recorrentes (período completo)» não leva um segundo parêntese.
+    return label.endsWith(")") ? `${label.slice(0, -1)}, ${sem})` : `${label} (${sem})`;
+}
+
+// LF-100420 — a linha da prestação chama-se «Mensalidade (período inicial)»,
+// e nas vistas Anual e Até fim o número ao lado dela é a mensalidade × 12 e
+// × 12 × prazo (296 434,80 € num crédito de 180 000 €). O rótulo tem de
+// nomear o número que está ao lado. Fica NESTE componente, como o rótulo dos
+// impostos acima: o Mapa da GC, o PDF e a Escolha do Banco não mudam.
+const PRESTACAO_LABEL = SIM_EXPENSE_ROWS.find((r) => r.key === "prestacao")?.label ?? "";
+const PRESTACAO_VIEW_LABELS = {
+    anual: "Soma das mensalidades de um ano (ao valor do período inicial)",
+    final: "Soma das mensalidades até ao fim do prazo (ao valor do período inicial)",
+};
+
+export function simulatorPrestacaoRowLabel(label, viewKey) {
+    return label === PRESTACAO_LABEL && PRESTACAO_VIEW_LABELS[viewKey] ? PRESTACAO_VIEW_LABELS[viewKey] : label;
+}
+
+// LF-100420 — o dinheiro da tabela com a MESMA grafia do resumo da página
+// («200 000,00 €»), e não «200000,00€» do formatador do Mapa (esse texto é o
+// que o editor da GC grava nas células, por isso não muda lá).
+const fmtMoneyPt = (n) => formatEuros(n, "");
+
+/**
+ * Uma linha rótulo/valor. No telemóvel empilha (rótulo por cima, valor por
+ * baixo, os dois à largura toda); a partir de `sm` fica lado a lado, 2/3 + 1/3.
+ * Era uma <table> com `min-w-[420px]` dentro de um `overflow-x-auto`: a 390 px
+ * a coluna dos valores ficava fora do ecrã e o cliente via rótulos ao lado de
+ * caixas vazias, sem nada que dissesse que a tabela deslizava (LF-100420).
+ */
+function ResultRow({ label, value, labelClassName, valueClassName, valueTestId }) {
+    return (
+        <div data-testid="sim-row" className="grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-1.5">
+            <dt className={`sm:col-span-2 rounded-lg px-4 py-2 text-sm break-words ${labelClassName}`}>{label}</dt>
+            <dd
+                data-testid={valueTestId}
+                className={`rounded-lg px-4 py-2 text-sm text-left sm:text-right break-words ${valueClassName}`}
+            >
+                {value}
+            </dd>
+        </div>
+    );
+}
+
+const LABEL_PLAIN = "bg-secondary font-medium text-neutral-900";
+const LABEL_BOLD = "bg-secondary font-bold text-neutral-900";
+const VALUE_PLAIN = "bg-white border border-neutral-200 text-neutral-900";
+
 // LF-264 (A3) — a vista "Até fim do empréstimo" é a que traz a linha "Custo
 // total da operação". Escondê-la na página pública é uma decisão de produto
 // (Francisco, 29/08), configurável no backoffice; o simulador interno mostra-a
@@ -81,6 +173,9 @@ export default function SimulationResults({
     insuranceUnavailable = false,
     copyButton = false,
     display = {},
+    // Vista aberta ao entrar. As páginas não o passam; existe para os testes
+    // poderem desenhar as vistas que só se abrem com um clique.
+    initialView = "mensal",
 }) {
     const {
         taegEnabled = true,
@@ -97,7 +192,7 @@ export default function SimulationResults({
     );
 
     const [scenarioIdx, setScenarioIdx] = useState(0);
-    const [view, setView] = useState("mensal");
+    const [view, setView] = useState(initialView);
     const [copied, setCopied] = useState(false);
 
     const mapped = useMemo(
@@ -110,7 +205,20 @@ export default function SimulationResults({
     // Com a vista escondida, nunca a construímos — nem que o estado a tenha
     // guardada de antes de a definição mudar.
     const safeView = views.some((v) => v.key === view) ? view : "mensal";
-    const table = useMemo(() => (scenario ? simBuildView(scenario, safeView) : null), [scenario, safeView]);
+
+    const lifeMissing =
+        insuranceUnavailable || !String(scenarios[scenarioIdx]?.banks?.[0]?.seguro_vida ?? "").trim();
+
+    const table = useMemo(
+        () =>
+            scenario
+                ? simBuildView(scenario, safeView, {
+                      excludeFromTotals: simulatorTotalsExclusions(lifeMissing),
+                      formatMoney: fmtMoneyPt,
+                  })
+                : null,
+        [scenario, safeView, lifeMissing]
+    );
 
     // LF-14 — taxa de esforço deste cenário (só existe no simulador interno,
     // onde se pede rendimento). Acima do limite mostra-se na mesma, a vermelho.
@@ -174,9 +282,6 @@ export default function SimulationResults({
 
     if (!table) return null;
 
-    const lifeMissing =
-        insuranceUnavailable || !String(scenarios[scenarioIdx]?.banks?.[0]?.seguro_vida ?? "").trim();
-
     const displayValue = (row, value) => {
         if (lifeMissing && row.label === SEGURO_VIDA_LABEL) {
             return "indicativo indisponível";
@@ -199,18 +304,36 @@ export default function SimulationResults({
                 !(acquisitionMissing && row.label === VALOR_AQUISICAO_LABEL)
         )
         // LF-100280 — sem impostos da compra, a linha não os pode nomear.
-        .map((row) => ({ ...row, label: simulatorExpenseRowLabel(row.label, acquisitionTaxesIncluded) }));
+        .map((row) => ({
+            ...row,
+            label: simulatorPrestacaoRowLabel(simulatorExpenseRowLabel(row.label, acquisitionTaxesIncluded), safeView),
+        }));
+
+    // LF-100420 — cada total diz o que lhe ficou de fora; o que não é
+    // calculável nem assim não se desenha (nunca uma linha vazia).
+    const totalRows = table.totalRows
+        .filter((row) => String(row.values[0] ?? "").trim() !== "")
+        .map((row) => ({
+            ...row,
+            label: simulatorTotalRowLabel(
+                row.label,
+                row.excluded,
+                acquisitionValueMissing && row.keys?.includes("impostosEscritura") ? [SEM_IMPOSTOS_DA_COMPRA] : []
+            ),
+        }));
 
     const copyValues = async () => {
         const lines = [
             `Simulação de crédito — ${labels[scenarioIdx]} (${table.title})`,
             ...expenseRows.map((row) => `${row.label}: ${displayValue(row, row.values[0])}`),
-            ...table.totalRows.map((row) => `${row.label}: ${row.values[0]}`),
+            ...totalRows.map((row) => `${row.label}: ${row.values[0]}`),
             ...table.rateRows.map((row) => `${row.label}: ${row.values[0]}`),
             ...(taegEnabled && taeg ? [`TAEG: ${taeg}`] : []),
         ];
         try {
-            await navigator.clipboard.writeText(lines.join("\n"));
+            // O espaço inquebrável dos valores vira espaço normal: colado numa
+            // folha de cálculo, "200 000,00 €" com U+00A0 não se lê como número.
+            await navigator.clipboard.writeText(lines.join("\n").replace(/\u00a0/g, " "));
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
         } catch {
@@ -258,119 +381,78 @@ export default function SimulationResults({
 
             {table.title && <p className="text-sm font-bold text-neutral-700">{table.title}</p>}
 
-            <div className="overflow-x-auto">
-                <table className="w-full border-separate min-w-[420px]" style={{ borderSpacing: "6px 6px" }}>
-                    <tbody>
-                        {expenseRows.map((row, i) => (
-                            <tr key={`e-${i}`}>
-                                <td className="bg-secondary rounded-lg px-4 py-2 text-sm font-medium text-neutral-900 w-2/3">
-                                    {row.label}
-                                </td>
-                                <td className="bg-white border border-neutral-200 rounded-lg px-4 py-2 text-sm text-right text-neutral-900">
-                                    {displayValue(row, row.values[0])}
-                                </td>
-                            </tr>
-                        ))}
-                        {table.totalRows.map((row, i) => (
-                            <tr key={`t-${i}`}>
-                                <td
-                                    className={`rounded-lg px-4 py-2 text-sm font-bold ${
-                                        row.highlight ? "bg-primary text-white" : "bg-secondary text-neutral-900"
-                                    }`}
-                                >
-                                    {row.label}
-                                </td>
-                                <td
-                                    className={`rounded-lg px-4 py-2 text-sm text-right font-bold ${
-                                        row.highlight
-                                            ? "bg-primary text-white"
-                                            : "bg-white border border-neutral-200 text-neutral-900"
-                                    }`}
-                                >
-                                    {row.values[0]}
-                                </td>
-                            </tr>
-                        ))}
-                        {table.rateRows.map((row, i) => (
-                            <tr key={`r-${i}`}>
-                                <td className="bg-secondary rounded-lg px-4 py-2 text-sm font-medium text-neutral-900">
-                                    {row.label}
-                                </td>
-                                <td className="bg-white border border-neutral-200 rounded-lg px-4 py-2 text-sm text-right text-neutral-900">
-                                    {row.values[0]}
-                                </td>
-                            </tr>
-                        ))}
-                        {/* LF-264 (A3) — a TAEG é CALCULADA no servidor (taxa
-                            interna de rendibilidade dos fluxos deste cenário),
-                            nunca escrita à mão. Sem valor calculável a linha
-                            não aparece, em vez de mostrar 0%. */}
-                        {taegEnabled && taeg && (
-                            <tr>
-                                <td className="bg-secondary rounded-lg px-4 py-2 text-sm font-bold text-neutral-900">
-                                    TAEG
-                                </td>
-                                <td className="bg-white border border-neutral-200 rounded-lg px-4 py-2 text-sm text-right font-bold text-neutral-900">
-                                    {taeg}
-                                </td>
-                            </tr>
-                        )}
-                        {/* M-D — sem TAEG calculável, a explicação ocupa o
-                            lugar da linha. Antes a linha simplesmente não
-                            aparecia, e o leitor não tinha como saber se a TAEG
-                            estava escondida, era zero, ou tinha falhado. */}
-                        {taegEnabled && !taeg && taegNote && (
-                            <tr>
-                                <td className="bg-secondary rounded-lg px-4 py-2 text-sm font-bold text-neutral-900">
-                                    TAEG
-                                </td>
-                                <td className="bg-white border border-neutral-200 rounded-lg px-4 py-2 text-sm text-right text-neutral-600">
-                                    não aplicável
-                                </td>
-                            </tr>
-                        )}
-                        {/* LF-100235 — rendimento escrito a 0: sem taxa de
-                            esforço, mas com a razão à vista. Antes a linha
-                            desaparecia em silêncio. */}
-                        {effortLabel === null && effortNote !== null && (
-                            <tr>
-                                <td className="rounded-lg px-4 py-2 text-sm font-bold bg-secondary text-neutral-900">
-                                    Taxa de esforço
-                                </td>
-                                <td
-                                    data-testid="effort-note"
-                                    className="rounded-lg px-4 py-2 text-sm text-right bg-white border border-neutral-200 text-neutral-600"
-                                >
-                                    {effortNote}
-                                </td>
-                            </tr>
-                        )}
-                        {/* LF-14 — taxa de esforço (só no interno, quando há
-                            rendimento). Acima do limite fica a vermelho, mas
-                            aparece na mesma: é uma estimativa, não um bloqueio. */}
-                        {effortLabel !== null && (
-                            <tr>
-                                <td
-                                    className={`rounded-lg px-4 py-2 text-sm font-bold ${
-                                        effortExceeds ? "bg-red-600 text-white" : "bg-secondary text-neutral-900"
-                                    }`}
-                                >
-                                    Taxa de esforço
-                                </td>
-                                <td
-                                    className={`rounded-lg px-4 py-2 text-sm text-right font-bold ${
-                                        effortExceeds
-                                            ? "bg-red-600 text-white"
-                                            : "bg-white border border-neutral-200 text-neutral-900"
-                                    }`}
-                                >
-                                    {effortLabel}
-                                </td>
-                            </tr>
-                        )}
-                    </tbody>
-                </table>
-            </div>
+            <dl className="space-y-3 sm:space-y-1.5">
+                {expenseRows.map((row, i) => (
+                    <ResultRow
+                        key={`e-${i}`}
+                        label={row.label}
+                        value={displayValue(row, row.values[0])}
+                        labelClassName={LABEL_PLAIN}
+                        valueClassName={VALUE_PLAIN}
+                    />
+                ))}
+                {totalRows.map((row, i) => (
+                    <ResultRow
+                        key={`t-${i}`}
+                        label={row.label}
+                        value={row.values[0]}
+                        labelClassName={`font-bold ${row.highlight ? "bg-primary text-white" : "bg-secondary text-neutral-900"}`}
+                        valueClassName={`font-bold ${row.highlight ? "bg-primary text-white" : VALUE_PLAIN}`}
+                        valueTestId="sim-total"
+                    />
+                ))}
+                {table.rateRows.map((row, i) => (
+                    <ResultRow
+                        key={`r-${i}`}
+                        label={row.label}
+                        value={row.values[0]}
+                        labelClassName={LABEL_PLAIN}
+                        valueClassName={VALUE_PLAIN}
+                    />
+                ))}
+                {/* LF-264 (A3) — a TAEG é CALCULADA no servidor (taxa
+                    interna de rendibilidade dos fluxos deste cenário),
+                    nunca escrita à mão. Sem valor calculável a linha
+                    não aparece, em vez de mostrar 0%. */}
+                {taegEnabled && taeg && (
+                    <ResultRow label="TAEG" value={taeg} labelClassName={LABEL_BOLD} valueClassName={`font-bold ${VALUE_PLAIN}`} />
+                )}
+                {/* M-D — sem TAEG calculável, a explicação ocupa o
+                    lugar da linha. Antes a linha simplesmente não
+                    aparecia, e o leitor não tinha como saber se a TAEG
+                    estava escondida, era zero, ou tinha falhado. */}
+                {taegEnabled && !taeg && taegNote && (
+                    <ResultRow
+                        label="TAEG"
+                        value="não aplicável"
+                        labelClassName={LABEL_BOLD}
+                        valueClassName="bg-white border border-neutral-200 text-neutral-600"
+                    />
+                )}
+                {/* LF-100235 — rendimento escrito a 0: sem taxa de
+                    esforço, mas com a razão à vista. Antes a linha
+                    desaparecia em silêncio. */}
+                {effortLabel === null && effortNote !== null && (
+                    <ResultRow
+                        label="Taxa de esforço"
+                        value={effortNote}
+                        labelClassName={LABEL_BOLD}
+                        valueClassName="bg-white border border-neutral-200 text-neutral-600"
+                        valueTestId="effort-note"
+                    />
+                )}
+                {/* LF-14 — taxa de esforço (só no interno, quando há
+                    rendimento). Acima do limite fica a vermelho, mas
+                    aparece na mesma: é uma estimativa, não um bloqueio. */}
+                {effortLabel !== null && (
+                    <ResultRow
+                        label="Taxa de esforço"
+                        value={effortLabel}
+                        labelClassName={`font-bold ${effortExceeds ? "bg-red-600 text-white" : "bg-secondary text-neutral-900"}`}
+                        valueClassName={`font-bold ${effortExceeds ? "bg-red-600 text-white" : VALUE_PLAIN}`}
+                    />
+                )}
+            </dl>
 
             {/* Regra D2: a ressalva da vista "Até fim do empréstimo" vem da
                 biblioteca partilhada — nunca projetamos prestação futura de

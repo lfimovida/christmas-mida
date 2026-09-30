@@ -4,6 +4,7 @@ namespace App\Services\Mida;
 
 use App\Models\User;
 use App\Support\ProcessManagementAccess;
+use App\Support\ReviewProposalsAccess;
 use Illuminate\Support\Carbon;
 
 /**
@@ -74,9 +75,11 @@ class MidaSystemPrompt
             . 'FORMATAÇÃO: Apresente listas como tabelas markdown. Ao listar itens, comece com um resumo da contagem (ex.: "Encontrei 5 processos:"). '
             . 'Valores monetários em euros (€). Datas no formato DD/MM/AAAA. '
             . 'Quando fizer sentido, transforme o número do processo/apólice numa ligação markdown para a página de detalhe. '
-            . 'Padrões de URL: Processos: /processos/detalhe/{id}. Apólices: /apolices. '
+            . 'Padrões de URL: Processos: /processos/detalhe/{id}. '
+            // /apolices redirige para «Rever Propostas»: só para quem lá entra.
+            . (ReviewProposalsAccess::allows($user) ? 'Apólices: /apolices. ' : '')
             . self::RULES
-            . self::PLATFORM_MAP
+            . self::platformMap($user)
             . 'Seja conciso, profissional e útil.';
     }
 
@@ -184,17 +187,30 @@ class MidaSystemPrompt
      * A coarse map of the platform, so Mida can point people at the right screen
      * even where she has no tool. Deliberately short — it is a signpost, not
      * documentation; para "como se faz" existe o search_user_manual.
+     *
+     * Cada caminho tem de existir como rota GET (MidaPlatformMapTest). «Rever
+     * Propostas» só entra para quem a rota deixa entrar (ReviewProposalsAccess):
+     * o mapa indicava /propostas/rever, que não existe, a todos os perfis. O
+     * /apolices é o mesmo ecrã (PolicyController redirige), por isso vai junto.
      */
-    private const PLATFORM_MAP =
+    public const PLATFORM_MAP =
         'MAPA DA PLATAFORMA (para encaminhar quando não tiver ferramenta; use search_user_manual para os passos): '
         .'Comissões → /comissoes (resumos mensais, recibos, detalhe por apólice); dívida de cancelados e fundo de retenção na mesma área. '
-        .'Carteira/wallet → /carteiras e o painel pessoal (/painel): valor da carteira e desbloqueio. '
-        .'Apólices e propostas de seguro → /propostas/rever (rever propostas e apólices), /simular e /simulacoes (simuladores Vida Pleno, Vida Habitação, Saúde, Acidentes Pessoais). '
-        .'Carteira Real Vida / cobranças → /apolices-em-risco (apólices em cobrança, com atraso e em processo de anulação). '
-        .'Gestão de crédito → /processos (pipeline de processos), /processos/detalhe/{id} (detalhe, documentos, RGPD, bancos), /simulador-credito. '
+        .'Carteira/wallet → /painel/carteiras e o painel pessoal (/painel): valor da carteira e desbloqueio. '
+        .'Seguros → /simular e /simulacoes (simuladores Vida Pleno, Vida Habitação, Saúde, Acidentes Pessoais). '
+        .'Carteira Real Vida / cobranças → /lembretes/apolices-em-risco (apólices em cobrança, com atraso e em processo de anulação). '
+        .'Gestão de crédito → /processos (pipeline de processos), /processos/detalhe/{id} (detalhe, documentos, RGPD, bancos), /simulador-credito (simulador de crédito habitação). '
         .'Leads → /leads (funil e Centro de Leads da L&F), /leads/relatorio (indicadores). '
         .'Academia → /academia (turmas, módulos, vídeos, questionários, calendário de formações). '
         .'Equipa → /organograma (estrutura), /equipa e /painel/equipa (indicadores da equipa), /ranking. '
-        .'Documentos → /documentos. Notificações → /notificacoes. Calendário → /calendario. Pagamentos → /pagamentos. '
-        .'Nem todas as áreas estão disponíveis para todas as funções — se o utilizador não vir um ecrã, é por causa do perfil dele. ';
+        .'Documentos → /documentos. Notificações → /notificacoes. Calendário → /calendario. Pagamentos → /painel/pagamentos. ';
+
+    public const REVIEW_PROPOSALS_ENTRY = 'Rever propostas e apólices → /proposta/revisao (também /apolices). ';
+
+    private static function platformMap(User $user): string
+    {
+        return self::PLATFORM_MAP
+            . (ReviewProposalsAccess::allows($user) ? self::REVIEW_PROPOSALS_ENTRY : '')
+            . 'Nem todas as áreas estão disponíveis para todas as funções — se o utilizador não vir um ecrã, é por causa do perfil dele. ';
+    }
 }

@@ -9,6 +9,7 @@ use App\Models\Policyholder;
 use App\Models\InsuredPerson;
 use App\Services\DocumentStorageService;
 use App\Services\MockModeService;
+use App\Support\IdentityDocumentAccess;
 use App\Enums\IdentityDocumentTypeEnum;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -456,7 +457,6 @@ class CCDocumentController extends Controller
 
             // Check access
             $this->checkProposalAccess($proposal);
-            $this->checkCreditDocumentsAccess($proposal);
 
             // Get titular
             $titular = $this->getTitularFromDatabase($validated['titular_type'], $validated['titular_id'], $proposal);
@@ -532,7 +532,7 @@ class CCDocumentController extends Controller
             ]);
 
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
-            // Deixa passar 403/404 genuínos (ex.: checkCreditDocumentsAccess) em
+            // Deixa passar 403/404 genuínos (ex.: checkProposalAccess) em
             // vez de os mascarar como 500 (e evita ruído no GlitchTip). Mesmo
             // padrão do DocumentsController::view.
             throw $e;
@@ -563,7 +563,6 @@ class CCDocumentController extends Controller
 
             // Check access
             $this->checkProposalAccess($document->proposal);
-            $this->checkCreditDocumentsAccess($document->proposal);
 
             // Only allow deletion of identity documents (cc or other identity types)
             $isIdentityDoc = ($document->document_type === 'cc' || 
@@ -732,7 +731,6 @@ class CCDocumentController extends Controller
 
             // Check access
             $this->checkProposalAccess($document->proposal);
-            $this->checkCreditDocumentsAccess($document->proposal);
 
             // Only allow viewing identity documents
             $isIdentityDoc = ($document->document_type === 'cc' ||
@@ -798,7 +796,6 @@ class CCDocumentController extends Controller
 
             // Check access
             $this->checkProposalAccess($document->proposal);
-            $this->checkCreditDocumentsAccess($document->proposal);
 
             // Only allow downloading identity documents
             $isIdentityDoc = ($document->document_type === 'cc' || 
@@ -896,178 +893,24 @@ class CCDocumentController extends Controller
     }
 
     /**
-     * Check if user has access to the proposal.
+     * Quem pode carregar, ver, descarregar e apagar o documento de identidade
+     * de uma proposta. A regra vive em App\Support\IdentityDocumentAccess
+     * desde a LF-100415 (decisão do André de 29/09/2026): é a MESMA que o
+     * DocumentsController aplica ao mesmo ficheiro em /documentos/{id}/ver, e
+     * mudá-la aqui sem a mudar lá voltava a abrir duas portas com duas regras.
      *
-     * ESTA função é uma allow-list, não uma lista de exceções. Antes terminava
-     * sem qualquer abort(): três `if`, e um cargo que não caísse em nenhum deles
-     * saía por baixo — autorizado. Como checkCreditDocumentsAccess() abaixo é um
-     * no-op para business_sector_id != 2, isto era, nos processos de SEGUROS, a
-     * decisão de acesso completa: qualquer utilizador autenticado com um cargo
-     * fora das três listas (OperationsDirector, MarketingDirector,
-     * RealEstateAgent, Trainee, ...) podia carregar — e
-     * APAGAR — o Cartão de Cidadão de qualquer proposta, por id, através de
-     * proposals.cc-documents.upload / .delete (rotas só com `web` +
-     * Authenticate, e o alvo é lido sem scope com findOrFail).
-     *
-     * Passa a fechar por omissão com abort(404), como
-     * ProcessManagementController::checkAccess(): a um cargo sem nada que fazer
-     * aqui não se confirma sequer que o recurso existe.
-     *
-     * LF-100123: o abort(404) do fim é a decisão, não um resto. Quem lhe mexer
-     * corre tests/Feature/CcDocumentAccessMatrixTest — a matriz cobre os QUATRO
-     * chamadores (upload, delete, view, download), nos dois setores, e inclui o
-     * utilizador sem cargo nenhum (getRoleNames()->first() === null, que não é
-     * apanhado por nenhum in_array()/=== acima). Removê-lo faz cair 39 casos.
-     *
-     * LF-100123 / LF-100191, decisão do André de 05/09/2026: a pergunta que o
-     * default-deny deixou em aberto era se algum cargo legítimo tinha perdido
-     * acesso. Resposta: sim — FinancialDirector e CreditTeamManager DEVEM ver
-     * os Cartões de Cidadão, e o acesso transversal da direção financeira e da
-     * equipa de crédito é intencional. Estão agora na allow-list de topo,
-     * explicitamente e com o mesmo alcance do CEO. Nenhum outro cargo foi
-     * alargado: OperationsDirector, MarketingDirector, AcademyDirector,
-     * Trainer, NorthCoordinator, SouthCoordinator, RealEstateAgent e Trainee
-     * continuam recusados, e quem quiser acrescentar um cargo acrescenta-o
-     * aqui e na matriz — não por omissão.
-     *
-     * LF-100123, revisão adversarial de 06/09/2026: o parâmetro é ?Proposal e
-     * não Proposal. Os chamadores de leitura e de apagar passam
-     * $document->proposal, que é null num Document que não pertence a nenhuma
-     * proposta — o CC de um candidato da Academia (candidate_id), um documento
-     * de um imóvel, uma peça da biblioteca. Com o tipo não-nulável isso era um
-     * TypeError, que não é uma Exception e escapava ao catch(\Exception) dos
-     * chamadores: saía 500, os guards nunca corriam e o 500 distinguia «id
-     * existe mas não é de proposta» de «id não existe» — exatamente o oráculo
-     * de existência que o 404 do default-deny se dá ao trabalho de não dar.
+     * Continua a ser uma allow-list que fecha por omissão com 404 (LF-100123):
+     * o cargo não listado, o utilizador sem cargo e o Document sem proposta
+     * (o CC de um candidato da Academia, um documento de um imóvel) nunca
+     * passam. A matriz está em tests/Feature/CcDocumentAccessMatrixTest e em
+     * tests/Feature/IdentityDocumentOneRuleTest.
      */
     private function checkProposalAccess(?Proposal $proposal): void
     {
-        // Sem proposta não há nada aqui para autorizar: estas rotas servem
-        // documentos de identidade DE PROPOSTAS. Mesma recusa por omissão do
-        // fim da função.
-        if (!$proposal) {
-            abort(404);
-        }
+        $refusal = IdentityDocumentAccess::refusal(Auth::user(), $proposal);
 
-        $user = Auth::user();
-        $userRole = $user->getRoleNames()->first();
-
-        // CEO and managers can access all proposals. SuperAdmin sees everything
-        // everywhere else in the app; the first default-deny version of this
-        // list silently locked it out.
-        //
-        // FinancialDirector e CreditTeamManager entraram aqui por decisão do
-        // André (05/09/2026, LF-100191): a direção financeira e a equipa de
-        // crédito veem os documentos de identidade de forma transversal, em
-        // qualquer setor. É o mesmo alcance que DocumentsController
-        // ::userCanSeeProposal() já dá ao FinancialDirector; a GC é ali mais
-        // estreita (só os processos dela) e aqui não é — a diferença é
-        // deliberada e está registada no LF-100123.
-        //
-        // No crédito o checkCreditDocumentsAccess() corre a seguir e continua a
-        // aplicar o seu próprio scope (atribuição da GC, interno/externo); esta
-        // lista não o dispensa.
-        if (in_array($userRole, [
-            'SuperAdmin',
-            'CEO',
-            'CreditManager',
-            'AdministrativeCoordinator',
-            'FinancialDirector',
-            'CreditTeamManager',
-        ])) {
-            return;
-        }
-
-        // Consultant can only access their own proposals (created or assigned)
-        // Use loose comparison (!=) instead of strict (!==) to handle type differences (string vs integer)
-        if ($userRole === 'Consultant') {
-            if ($proposal->creator_id != $user->id && $proposal->assigned_id != $user->id) {
-                abort(403, 'You can only access your own proposals');
-            }
-
-            return;
-        }
-
-        // Team roles can access their team's proposals
-        if (in_array($userRole, ['TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator'])) {
-            $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
-            $teamMemberIds[] = $user->id;
-
-            if (!in_array($proposal->creator_id, $teamMemberIds) && !in_array($proposal->assigned_id, $teamMemberIds)) {
-                abort(403, 'You can only access proposals from your team');
-            }
-
-            return;
-        }
-
-        // Default-deny: nenhum cargo não listado acima tem que ver, carregar ou
-        // apagar documentos de identidade de clientes.
-        abort(404);
-    }
-
-    /**
-     * For credit proposals (business_sector_id = 2), block CC document access for
-     * external users (rede comercial). Only CEO/CreditManager/FinancialDirector
-     * or internal users (is_interno) may view/manage client identity documents.
-     * No-op for non-credit proposals to preserve insurance-side behavior.
-     *
-     * LF-100191: o ramo da CreditTeamManager fica como está. Atribuída ao
-     * processo passa pelo scope da LF-148; fora da atribuição passa pelo
-     * fallback genérico is_interno — que o André confirmou em 05/09 como
-     * deliberado (o que ficou por decidir ali é só o registo de auditoria).
-     * Não a pusemos à frente do portão is_interno como o FinancialDirector
-     * porque isso daria a uma GC marcada como EXTERNA o CC de qualquer
-     * processo de crédito, e isso ninguém pediu.
-     */
-    private function checkCreditDocumentsAccess(?Proposal $proposal): void
-    {
-        // Ver checkProposalAccess(): um Document sem proposta não chega aqui
-        // autorizado por omissão.
-        if (!$proposal) {
-            abort(404);
-        }
-
-        if ((int) $proposal->business_sector_id !== 2) {
-            return;
-        }
-
-        $user = Auth::user();
-        $userRole = $user->getRoleNames()->first();
-
-        // FinancialDirector à frente do portão is_interno de propósito, pelo
-        // mesmo motivo que DocumentsController::userCanSeeProposal() a põe lá:
-        // is_interno entrou com ->default(false) e nunca foi preenchido para
-        // trás, por isso uma direção financeira a quem a caixa nunca foi
-        // ticada perderia o acesso que o André acabou de confirmar (LF-100191).
-        // Este cargo é interno por definição; não depende de uma coluna que
-        // ninguém manteve.
-        // SuperAdmin acrescentado na revisão adversarial de 06/09/2026, pelo
-        // mesmo argumento e pela mesma razão: está na allow-list de topo do
-        // checkProposalAccess() («SuperAdmin sees everything everywhere else in
-        // the app»), mas aqui não estava — e com is_interno por ticar, que é o
-        // estado real das linhas antigas, levava abort(403) em qualquer CC de
-        // um processo de crédito. A matriz não o apanhava porque o helper de
-        // teste cria os utilizadores com is_interno = true, distribuição que
-        // produção não tem. Coberto por
-        // test_cross_sector_role_reads_a_credit_cc_with_the_production_default_of_is_interno.
-        if (in_array($userRole, ['SuperAdmin', 'CEO', 'CreditManager', 'FinancialDirector'])) {
-            return;
-        }
-
-        // Gestor(a) de Crédito manages her assigned processes end-to-end —
-        // identity documents included (same assignment-based scoping as the GC
-        // branches in ProcessManagementController, LF-148). Outside her
-        // assignments she falls back to the generic internal/external rule.
-        if ($userRole === 'CreditTeamManager') {
-            if ((int) $proposal->credit_manager_id === (int) $user->id
-                || (int) $proposal->creator_id === (int) $user->id
-                || ($proposal->assigned_id && (int) $proposal->assigned_id === (int) $user->id)) {
-                return;
-            }
-        }
-
-        if (!$user->is_interno) {
-            abort(403);
+        if ($refusal !== null) {
+            abort($refusal);
         }
     }
 }
