@@ -26,16 +26,6 @@ class AccountDeletionRetentionTest extends TestCase
 {
     use RefreshDatabase;
 
-    /**
-     * FKs em cascata para `users` em tabelas com nome financeiro/processo que
-     * ficam DE FORA da guarda, com a razão. Tudo o resto tem de estar em
-     * AccountDeletionGuard::RETAINED.
-     */
-    private const NOT_RETAINED = [
-        'commission_settings.user_id' => 'regras de comissão próprias do utilizador: configuração, não registo de pagamento',
-        'policy_risk_alerts.user_id' => 'avisos de risco mostrados ao utilizador (pop-up), não registo financeiro',
-    ];
-
     private function commission(User $user, string $slug): Commission
     {
         $status = CommissionStatus::firstWhere('slug', $slug)
@@ -162,6 +152,55 @@ class AccountDeletionRetentionTest extends TestCase
         $this->assertNotNull(Commission::find($paid->id));
     }
 
+    /**
+     * Revisão (A/B): uma dívida de estornos importada existe SEM comissão
+     * nenhuma — a conta passava a guarda e a dívida ia em cascata.
+     */
+    public function test_an_imported_cancellation_debt_alone_blocks_self_delete_and_survives(): void
+    {
+        $agent = User::factory()->create();
+        $debtId = DB::table('cancellation_debt_balances')->insertGetId([
+            'user_id' => $agent->id,
+            'entry_type' => 'imported',
+            'amount' => 850,
+            'balance_after' => 850,
+            'description' => 'Saldo inicial importado',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->assertSame(['dívidas de estornos'], AccountDeletionGuard::retainedRecords($agent));
+        $this->deleteOwnAccount($agent)->assertSessionHasErrors('account');
+
+        $this->assertNotNull($agent->fresh());
+        $this->assertTrue(DB::table('cancellation_debt_balances')->where('id', $debtId)->exists(), 'A dívida foi apagada.');
+    }
+
+    /**
+     * `commission_adjustments.created_by` é RESTRICT: sem a guarda, o DELETE
+     * falhava com 500 DEPOIS do logout (conta intacta, pessoa fora da sessão).
+     */
+    public function test_an_adjustment_author_is_refused_before_logout_not_with_a_500(): void
+    {
+        $director = User::factory()->create();
+        $agent = User::factory()->create();
+        $commission = $this->commission($agent, 'pending-receipt');
+        DB::table('commission_adjustments')->insert([
+            'commission_id' => $commission->id,
+            'description' => 'Correcção',
+            'amount' => 12.34,
+            'category' => 'correction',
+            'created_by' => $director->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->deleteOwnAccount($director)
+            ->assertRedirect('/perfil')
+            ->assertSessionHasErrors(['account' => AccountHasRetainedRecordsException::MESSAGE]);
+        $this->assertAuthenticatedAs($director);
+    }
+
     public function test_the_profile_page_shows_the_reason_instead_of_the_button(): void
     {
         $clean = User::factory()->create();
@@ -176,16 +215,16 @@ class AccountDeletionRetentionTest extends TestCase
     }
 
     /**
-     * A lista da guarda vem da BD que os testes migram: cada entrada tem de ser
-     * mesmo uma FK em cascata para `users` (uma coluna com o nome errado, ou uma
-     * FK que deixou de ser cascata, fica à vista), e cada FK em cascata para
-     * `users` numa tabela de comissões/pagamentos/recibos/processos tem de
-     * estar na lista ou em NOT_RETAINED com a razão — uma tabela nova desse
-     * género faz este teste falhar até alguém decidir.
+     * A lista vem da BD que os testes migram. TODAS as FKs para `users` que
+     * não são SET NULL (cascata, RESTRICT, NO ACTION) têm de estar em
+     * AccountDeletionGuard::RETAINED ou em ::NOT_RETAINED com a razão: uma FK
+     * nova, com qualquer nome, fica vermelha até alguém decidir. E cada
+     * entrada das duas listas tem de ser mesmo uma dessas FKs (coluna com o
+     * nome errado, ou FK que deixou de existir, fica à vista).
      */
-    public function test_the_retained_list_matches_the_cascading_foreign_keys(): void
+    public function test_every_foreign_key_to_users_is_classified(): void
     {
-        $cascades = collect(DB::select(
+        $fks = collect(DB::select(
             "SELECT k.TABLE_NAME AS t, k.COLUMN_NAME AS c
                FROM information_schema.KEY_COLUMN_USAGE k
                JOIN information_schema.REFERENTIAL_CONSTRAINTS r
@@ -194,21 +233,18 @@ class AccountDeletionRetentionTest extends TestCase
                 AND r.TABLE_NAME = k.TABLE_NAME
               WHERE k.CONSTRAINT_SCHEMA = DATABASE()
                 AND k.REFERENCED_TABLE_NAME = 'users'
-                AND r.DELETE_RULE = 'CASCADE'"
-        ))->map(fn ($row) => "{$row->t}.{$row->c}");
+                AND r.DELETE_RULE <> 'SET NULL'"
+        ))->map(fn ($row) => "{$row->t}.{$row->c}")->unique()->values();
 
-        // Âncora: a FK que deu origem ao cartão está lá.
-        $this->assertContains('commissions.user_id', $cascades->all());
+        // Âncoras: a cascata que deu origem ao cartão e a RESTRICT da revisão.
+        $this->assertContains('commissions.user_id', $fks->all());
+        $this->assertContains('commission_adjustments.created_by', $fks->all());
 
-        $retained = collect(AccountDeletionGuard::RETAINED)->map(fn ($e) => "{$e[0]}.{$e[1]}");
-        foreach ($retained as $entry) {
-            $this->assertContains($entry, $cascades->all(), "{$entry} não é uma FK em cascata para users.");
-        }
+        $retained = collect(AccountDeletionGuard::RETAINED)->map(fn ($e) => "{$e[0]}.{$e[1]}")->unique();
+        $notRetained = collect(array_keys(AccountDeletionGuard::NOT_RETAINED));
 
-        $financial = $cascades
-            ->filter(fn ($fk) => preg_match('/^(commission|salary|retention|receipt|payment|proposal|polic)/', $fk))
-            ->reject(fn ($fk) => array_key_exists($fk, self::NOT_RETAINED))
-            ->values();
-        $this->assertSame([], $financial->diff($retained)->values()->all(), 'FK em cascata para users sem decisão na guarda.');
+        $this->assertSame([], $retained->intersect($notRetained)->values()->all(), 'FK nas duas listas.');
+        $this->assertSame([], $retained->merge($notRetained)->diff($fks)->values()->all(), 'Entrada que não é uma FK (não SET NULL) para users.');
+        $this->assertSame([], $fks->diff($retained)->diff($notRetained)->values()->all(), 'FK para users sem decisão na guarda.');
     }
 }

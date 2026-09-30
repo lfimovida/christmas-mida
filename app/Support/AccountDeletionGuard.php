@@ -14,8 +14,10 @@ use Illuminate\Support\Facades\Log;
  * `commission_policies`, `salary_payments`, `proposals` (creator_id), … Apagar
  * a linha do utilizador (hoje só o «Eliminar Conta» do perfil, DELETE /perfil)
  * levava consigo as comissões PAGAS, os recibos e os processos dos clientes.
- * Esses registos têm obrigação legal de conservação (contabilística/fiscal),
- * que se sobrepõe ao direito ao apagamento (RGPD art. 17.º, n.º 3, al. b)).
+ * Os registos financeiros têm obrigação legal de conservação
+ * (contabilística/fiscal), que se sobrepõe ao direito ao apagamento (RGPD
+ * art. 17.º, n.º 3, al. b)); os de outras pessoas não são da conta de quem
+ * a apaga.
  *
  * Regra: se QUALQUER uma das colunas abaixo apontar para o utilizador, a conta
  * não é apagada — nem pelo próprio, nem por código futuro (o `deleting` do
@@ -29,19 +31,68 @@ use Illuminate\Support\Facades\Log;
 final class AccountDeletionGuard
 {
     /**
-     * [tabela, coluna que aponta para users.id, o que o utilizador lê].
-     * Só entram tabelas cuja FK para `users` é ON DELETE CASCADE.
+     * [tabela, coluna que aponta para users.id, o que o log regista].
+     *
+     * Duas famílias:
+     *  - registos financeiros com obrigação de conservação (comissões,
+     *    recibos, pagamentos, dívidas de estornos, contrato);
+     *  - registos de OUTRAS pessoas que a cascata levava com a conta de quem
+     *    os criou (processos de clientes e as suas notas, a estrutura de
+     *    equipa de que dependem as comissões dos outros, avaliações e
+     *    conteúdos de formação usados por outros).
+     *
+     * `commission_adjustments.*` é RESTRICT, não cascata: sem entrada aqui o
+     * DELETE falhava com 500 DEPOIS do logout.
      */
     public const RETAINED = [
         ['commissions', 'user_id', 'comissões'],
         ['commission_receipts', 'user_id', 'recibos de comissões'],
         ['commission_policies', 'user_id', 'detalhe de comissões'],
         ['commission_fundings', 'user_id', 'comissões de crédito'],
+        ['commission_adjustments', 'created_by', 'ajustes de comissões'],
+        ['commission_adjustments', 'updated_by', 'ajustes de comissões'],
+        ['cancellation_debt_balances', 'user_id', 'dívidas de estornos'],
         ['retention_funds', 'user_id', 'fundos de retenção'],
         ['salary_payments', 'user_id', 'pagamentos'],
         ['salary_payments', 'created_by', 'pagamentos'],
         ['commission_setting_audits', 'changed_by', 'histórico de definições de comissões'],
+        ['consultant_contracts', 'user_id', 'contrato'],
         ['proposals', 'creator_id', 'processos de clientes'],
+        ['process_notes', 'user_id', 'notas em processos de clientes'],
+        ['supervisions', 'supervisor_id', 'estrutura de equipa'],
+        ['academy_module_evaluations', 'evaluated_by', 'registos de formação de outras pessoas'],
+        ['candidate_notes', 'user_id', 'registos de formação de outras pessoas'],
+        ['post_training_form_submissions', 'sent_by', 'registos de formação de outras pessoas'],
+        ['post_training_notes', 'user_id', 'registos de formação de outras pessoas'],
+        ['post_training_question_sets', 'created_by', 'registos de formação de outras pessoas'],
+        ['post_training_question_set_versions', 'created_by', 'registos de formação de outras pessoas'],
+    ];
+
+    /**
+     * As outras FKs para `users` que não são SET NULL: dados da própria
+     * pessoa, sem obrigação de conservação, que podem ir com a conta. A
+     * decisão fica escrita; AccountDeletionRetentionTest falha quando aparece
+     * uma FK nova que não esteja numa das duas listas.
+     */
+    public const NOT_RETAINED = [
+        'academy_trainers.user_id' => 'a ficha de formador da própria pessoa',
+        'academy_video_feedback.user_id' => 'reacções da própria pessoa aos vídeos',
+        'academy_video_notes.user_id' => 'notas pessoais nos vídeos',
+        'academy_video_progress.user_id' => 'progresso pessoal nos vídeos',
+        'academy_video_questions.user_id' => 'perguntas da própria pessoa nos vídeos',
+        'commission_settings.user_id' => 'regras de comissão próprias: configuração, não registo de pagamento',
+        'document_user.user_id' => 'partilha de documentos com a pessoa (o documento fica)',
+        'feature_visits.user_id' => 'telemetria de uso',
+        'mida_conversations.user_id' => 'conversas da própria pessoa com a Mida',
+        'mida_memories.user_id' => 'memórias da Mida sobre a própria pessoa',
+        'notification_preferences.user_id' => 'preferências da própria pessoa',
+        'performance_analyses.user_id' => 'auto-avaliação mensal da própria pessoa',
+        'policy_risk_alerts.user_id' => 'avisos de risco mostrados à pessoa (pop-up)',
+        'post_training_form_submissions.user_id' => 'respostas da própria pessoa ao pós-formação',
+        'role_history.user_id' => 'histórico de cargos da própria pessoa (sem comissões, não é usado)',
+        'supervisions.user_id' => 'quem supervisionava a própria pessoa (sem comissões, não é usado)',
+        'vouchers.user_id' => 'vales entregues à própria pessoa',
+        'wallet_threshold_history.user_id' => 'histórico do limiar de carteira da própria pessoa',
     ];
 
     /**
