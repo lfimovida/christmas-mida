@@ -16,13 +16,14 @@
 //   node --test tests/js/simuladorPublicoTotaisTelemovel.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { writeFileSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { renderToStaticMarkup } from "react-dom/server";
 import React from "react";
 
+import { bundleDir } from "./bundleDir.mjs";
 import { simBuildView, simScenarioFromBackend } from "../../resources/js/lib/simulationMap.js";
 import { formatEuros } from "../../resources/js/lib/realEstateProcess.js";
 
@@ -32,9 +33,7 @@ const FIXTURE = JSON.parse(readFileSync(join(root, "tests/fixtures/credit_simula
 const NBSP = "\u00a0";
 
 async function loadModule(relPath) {
-    const cache = join(root, "node_modules", ".cache", "lf-js-tests");
-    mkdirSync(cache, { recursive: true });
-    const dir = mkdtempSync(join(cache, "simpub-"));
+    const dir = bundleDir("simpub-");
     const stub = join(dir, "inertia-stub.js");
     writeFileSync(
         stub,
