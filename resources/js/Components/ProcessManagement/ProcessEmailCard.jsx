@@ -71,14 +71,14 @@ function AttachmentChip({ attachment, onSave }) {
             {attachment.size_label && <span className="text-gray-400">{attachment.size_label}</span>}
             {attachment.url && (
                 <>
-                    <a href={attachment.url} target="_blank" rel="noopener noreferrer" className="font-bold text-primary hover:underline">Abrir</a>
-                    <a href={attachment.download_url} className="font-bold text-primary hover:underline">Descarregar</a>
+                    <a href={attachment.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-[32px] sm:min-h-0 font-bold text-primary hover:underline">Abrir</a>
+                    <a href={attachment.download_url} className="inline-flex items-center min-h-[32px] sm:min-h-0 font-bold text-primary hover:underline">Descarregar</a>
                 </>
             )}
             {attachment.saved_document_id ? (
                 <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-bold text-emerald-700">Guardado nos documentos</span>
             ) : attachment.can_save ? (
-                <button type="button" onClick={() => onSave(attachment)} className="rounded-full border border-gray-300 px-2 py-0.5 font-bold text-gray-600 hover:bg-gray-50">
+                <button type="button" onClick={() => onSave(attachment)} className="inline-flex items-center min-h-[32px] sm:min-h-0 rounded-full border border-gray-300 px-2 py-0.5 font-bold text-gray-600 hover:bg-gray-50">
                     Guardar como documento
                 </button>
             ) : null}
@@ -141,7 +141,7 @@ function EmailItem({ item, canReply, onReply, onSave, highlighted = false }) {
                         {item.matched_by === "reply" ? "Ligado por ser resposta a um email do processo" : item.matched_by === "token" ? "Ligado pelo token no assunto" : ""}
                     </span>
                     {canReply && item.can_reply && (
-                        <button type="button" onClick={() => onReply(item)} className="inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline">
+                        <button type="button" onClick={() => onReply(item)} className="inline-flex items-center gap-1 min-h-[32px] sm:min-h-0 text-xs font-bold text-primary hover:underline">
                             <FaReply aria-hidden="true" /> Responder
                         </button>
                     )}
@@ -439,12 +439,12 @@ export default function ProcessEmailCard({ proposalId, revision = null, onDocume
                                         ) : (
                                             <> · à espera da primeira leitura · </>
                                         )}
-                                        <a href={route("process-email.inbox")} className="font-bold text-primary hover:underline">gerir</a>
+                                        <a href={route("process-email.inbox")} className="py-2 sm:py-0 font-bold text-primary hover:underline">gerir</a>
                                     </>
                                 ) : (
                                     <>
                                         Ainda não ligaste a tua caixa de email.{" "}
-                                        <a href={route("process-email.inbox")} className="font-bold text-primary hover:underline">Ligar a caixa</a>
+                                        <a href={route("process-email.inbox")} className="py-2 sm:py-0 font-bold text-primary hover:underline">Ligar a caixa</a>
                                     </>
                                 )}
                                 {" "}Aqui entram os emails com <strong>{data.token}</strong> no assunto e as respostas aos emails do processo; o resto da tua caixa não.

@@ -221,7 +221,7 @@ export default function Inbox({ auth, mailbox, days, onlyUnread, aiEnabled, aiNo
 
                         {aiEnabled && (
                             <details className="mb-4 text-xs text-gray-500">
-                                <summary className="inline-flex cursor-pointer select-none items-center gap-1 font-semibold text-gray-600 hover:text-gray-800">ⓘ O que vai para a IA</summary>
+                                <summary className="inline-flex min-h-[32px] sm:min-h-0 cursor-pointer select-none items-center gap-1 font-semibold text-gray-600 hover:text-gray-800">ⓘ O que vai para a IA</summary>
                                 <p className="mt-1">{aiNotice}</p>
                             </details>
                         )}
