@@ -39,22 +39,25 @@ class CommissionYearMonthIndexTest extends TestCase
 
     protected function tearDown(): void
     {
+        // lock_b primeiro: desligar desfaz a transacção que um assert falhado
+        // deixou aberta e solta os locks — senão o DELETE abaixo esperava por
+        // eles, falhava, e as 71 linhas commitadas ficavam para os testes
+        // seguintes (revisão A).
+        DB::purge('lock_b');
         if ($this->committedIds !== []) {
             DB::connection('lock_a')->rollBack(0);
             DB::connection('lock_a')->table('commissions')->whereIn('id', $this->committedIds)->delete();
         }
         DB::purge('lock_a');
-        DB::purge('lock_b');
 
         parent::tearDown();
     }
 
-    /** O mesmo SQL que o conversor corre (sem o `->pluck`). */
+    /** O mesmo scope que o conversor usa (sem o `->pluck`). */
     private function generationLockQuery(?string $connection = null)
     {
         return Commission::on($connection ?? config('database.default'))
-            ->where('year', self::YEAR)
-            ->where('month', self::LOCKED_MONTH)
+            ->forMonth(self::YEAR, self::LOCKED_MONTH)
             ->lockForUpdate();
     }
 
@@ -77,6 +80,7 @@ class CommissionYearMonthIndexTest extends TestCase
 
         $a = DB::connection('lock_a');
         $a->statement('SET SESSION FOREIGN_KEY_CHECKS = 0');
+        $a->statement('SET SESSION innodb_lock_wait_timeout = 5');
 
         $byMonth = [];
         $user = 900000;
