@@ -19,16 +19,15 @@ import assert from 'node:assert';
 import { build } from 'esbuild';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
-import { mkdtempSync, mkdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'vhprint-'));
+const dir = bundleDir('vhprint-');
 const out = join(dir, 'printable.mjs');
 
 await build({

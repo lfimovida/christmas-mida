@@ -9,13 +9,15 @@ import SeoHead from "@/Components/SeoHead";
 import { useEffect, useState } from "react";
 
 export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-secondary" }) {
-    const { unreadNotificationsCount = 0, routeAccess = {}, processEmailUnread = 0 } = usePage().props;
+    // LF-1437 — o 3D Designer é recusado nas notícias e nas notificações
+    // (VisualDesignerAccess): o cabeçalho não lhe oferece essas entradas.
+    const { unreadNotificationsCount = 0, restrictedToVisualAssets = false, routeAccess = {}, processEmailUnread = 0 } = usePage().props;
     // LF-100372 — o envelope só aparece a quem a rota da caixa deixa entrar.
     const showProcessEmail = !!routeAccess?.processEmail;
     const [unreadCount, setUnreadCount] = useState(unreadNotificationsCount || 0);
 
     const isTrainee = user?.roles?.some((r) => (typeof r === 'string' ? r : r?.name) === 'Trainee');
-    const showNews = news && !isTrainee;
+    const showNews = news && !isTrainee && !restrictedToVisualAssets;
 
     useEffect(() => {
         setUnreadCount(unreadNotificationsCount || 0);
@@ -60,12 +62,13 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                 notificação de /notificacoes (o destino do sininho) nascia por
                 baixo do aviso, sem receber o clique. Abaixo dessa altura fica
                 com os 300 px que já tem nos ecrãs pequenos; o herói é só fundo
-                decorativo. */}
+                decorativo. LF-100418: no telemóvel, com o aviso aberto, desce
+                a 180 px (regra `lf-hero-above-cookies` em app.css). */}
             <header
                 style={{
                     backgroundPosition: "bottom"
                 }}
-                className="bg-hero w-full min-h-[300px] pb-6 pt-4 px-4 sm:pb-8 sm:pt-6 sm:px-6 [@media(min-width:1024px)_and_(min-height:801px)]:min-h-[450px] lg:pt-12 lg:px-12 bg-neutral-900"
+                className="lf-hero-above-cookies bg-hero w-full min-h-[300px] pb-6 pt-4 px-4 sm:pb-8 sm:pt-6 sm:px-6 [@media(min-width:1024px)_and_(min-height:801px)]:min-h-[450px] lg:pt-12 lg:px-12 bg-neutral-900"
             >
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-0">
                     {/* Logo and Hamburger - Always aligned in same row */}
@@ -100,6 +103,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                     )}
                                 </Link>
                             )}
+                            {!restrictedToVisualAssets && (
                             <Link
                                 href={route("notifications.index")}
                                 className="relative text-white"
@@ -111,18 +115,26 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                     </span>
                                 )}
                             </Link>
+                            )}
                             <Dropdown>
                                 <Dropdown.Trigger>
                                     <AiOutlineMenu className="w-6 h-6 text-white cursor-pointer" />
                                 </Dropdown.Trigger>
 
                                 <Dropdown.Content>
+                                    {!restrictedToVisualAssets && (
                                     <Dropdown.Link href={route("notifications.index")}>
                                         Notificações {unreadCount > 0 && `(${unreadCount})`}
                                     </Dropdown.Link>
+                                    )}
                                     <Dropdown.Link href={route("profile.edit")}>
                                         Perfil
                                     </Dropdown.Link>
+                                    {user?.is_interno && !restrictedToVisualAssets && (
+                                        <Dropdown.Link href={route("payments.my-receipts")}>
+                                            Os meus recibos
+                                        </Dropdown.Link>
+                                    )}
                                     <Dropdown.Link
                                         href={route("logout")}
                                         method="post"
@@ -166,6 +178,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                 )}
                             </Link>
                         )}
+                        {!restrictedToVisualAssets && (
                         <Link
                             href={route("notifications.index")}
                             className="relative text-white hover:text-primary transition-colors"
@@ -177,18 +190,26 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                 </span>
                             )}
                         </Link>
+                        )}
                         <Dropdown>
                             <Dropdown.Trigger>
                                 <AiOutlineMenu className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white cursor-pointer" />
                             </Dropdown.Trigger>
 
                             <Dropdown.Content>
+                                {!restrictedToVisualAssets && (
                                 <Dropdown.Link href={route("notifications.index")}>
                                     Notificações {unreadCount > 0 && `(${unreadCount})`}
                                 </Dropdown.Link>
+                                )}
                                 <Dropdown.Link href={route("profile.edit")}>
                                     Perfil
                                 </Dropdown.Link>
+                                {user?.is_interno && !restrictedToVisualAssets && (
+                                    <Dropdown.Link href={route("payments.my-receipts")}>
+                                        Os meus recibos
+                                    </Dropdown.Link>
+                                )}
                                 <Dropdown.Link
                                     href={route("logout")}
                                     method="post"

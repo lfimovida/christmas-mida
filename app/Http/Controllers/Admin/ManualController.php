@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\ManualArticle;
+use App\Models\ManualArticleTombstone;
 use App\Models\ManualImage;
 use App\Models\Role;
 use App\Services\Mida\MidaManualService;
@@ -125,6 +126,8 @@ class ManualController extends Controller
             'order' => $validated['order'] ?? 0,
             'created_by' => Auth::id(),
             'updated_by' => Auth::id(),
+            // LF-100437: a marca que os seeders do arranque respeitam.
+            'admin_edited_at' => now(),
         ]);
 
         $article->roles()->sync($request->boolean('is_general') ? [] : ($validated['role_ids'] ?? []));
@@ -205,6 +208,8 @@ class ManualController extends Controller
             'status' => $validated['status'],
             'order' => $validated['order'] ?? 0,
             'updated_by' => Auth::id(),
+            // LF-100437: a marca que os seeders do arranque respeitam.
+            'admin_edited_at' => now(),
         ]);
 
         $article->roles()->sync($request->boolean('is_general') ? [] : ($validated['role_ids'] ?? []));
@@ -231,6 +236,12 @@ class ManualController extends Controller
             report($e);
         }
 
+        // LF-100441: um artigo da matriz apagado aqui não pode voltar no
+        // próximo arranque (o ManualArticlesSeeder respeita a lápide).
+        if ($article->seed_slug !== null) {
+            ManualArticleTombstone::firstOrCreate(['seed_slug' => $article->seed_slug], ['deleted_by' => Auth::id()]);
+        }
+
         $article->delete();
 
         return redirect()->route('admin.manual.index')->with('success', 'Artigo eliminado com sucesso.');
@@ -244,6 +255,7 @@ class ManualController extends Controller
         $article = ManualArticle::findOrFail($id);
         $article->status = $article->status === 'published' ? 'draft' : 'published';
         $article->updated_by = Auth::id();
+        $article->admin_edited_at = now(); // LF-100437
         $article->save();
 
         $this->reindex($article);

@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redirect;
 use Carbon\Carbon;
+use App\Support\CommissionMonthLock;
 
 class PolicyController extends Controller
 {
@@ -71,8 +72,9 @@ class PolicyController extends Controller
                 \App\Models\PolicyPayment::where('policy_id', $policy->id)->delete();
             }
 
-            // Delete commission policies if they exist
-            \App\Models\CommissionPolicy::where('policy_number', $policyNumber)->delete();
+            // Delete commission policies if they exist — excepto as de meses
+            // pagos, que são o histórico do que foi pago (LF-100434).
+            CommissionMonthLock::deleteOpenCommissionPolicies((string) $policyNumber, ['entry' => 'PolicyController::delete', 'user_id' => $user->id]);
 
             // Delete the policy
             $policy->delete();
@@ -367,6 +369,12 @@ class PolicyController extends Controller
             $policy->number = $newNumber;
             $policy->save();
 
+            // Renumera o detalhe de TODOS os meses, pagos incluídos, de propósito
+            // (LF-100434): `policy_number` é o único elo entre a apólice e o
+            // histórico de comissões — as devoluções da reactivação (LF-150,
+            // BaseCommissionCalculator::reversalsForReactivatedPolicies) e o
+            // PolicyReactivationService procuram pelo número ACTUAL. Deixar os
+            // meses pagos no número antigo perdia o dinheiro devido ao agente.
             CommissionPolicy::where('policy_number', $oldNumber)->update(['policy_number' => $newNumber]);
             DB::table('import_conflicts')->where('policy_number', $oldNumber)->update(['policy_number' => $newNumber]);
 

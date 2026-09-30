@@ -234,8 +234,8 @@ class SendDailyBankReminders extends Command
 
         // Sender: the process's credit manager, so bank replies land in her
         // inbox (falls back to the app-wide sender when unassigned).
-        $gc = $proposal->creditManager;
-        $senderEmail = ($gc && filter_var($gc->email, FILTER_VALIDATE_EMAIL)) ? $gc->email : null;
+        $gc = $proposal->creditManagerSender();
+        $senderEmail = $gc?->email;
 
         $proposal->loadProposalDetails();
         $holders = $proposal->proposalDetails?->accountHolders;

@@ -158,7 +158,12 @@ class EquipaWalletValueAudienceTest extends TestCase
         }
     }
 
-    /** Uma constante só: a audiência nomeada é também a que vê nomes no painel de carteiras. */
+    /**
+     * Uma constante só: a audiência nomeada é também a que vê o painel de
+     * carteiras inteiro. LF-100408: a coordenação também vê nomes, mas só da
+     * sua rede — o Coordenador Nacional a rede de produção (consultores, DE,
+     * DDJ), os outros a subárvore.
+     */
     public function test_a_audiencia_nomeada_e_a_do_painel_de_carteiras(): void
     {
         $this->assertSame(['CEO', 'SuperAdmin', 'FinancialDirector'], DashboardAccess::NAMED_WALLET_ROLES);
@@ -175,12 +180,13 @@ class EquipaWalletValueAudienceTest extends TestCase
             return collect($props['resultados']['by_user']['wallet_values'])->firstWhere('id', $member->id)['name'] ?? null;
         };
 
-        // Cada papel que a rota admite: nome completo se está na audiência
-        // nomeada, só o primeiro nome se não está (a coordenação).
+        // Cada papel que a rota admite: nome completo para quem vê a empresa
+        // inteira; nada para quem só vê a própria subárvore (a consultora não
+        // está debaixo de ninguém).
         $this->assertSame('Consultora Com Apelido', $nameFor('FinancialDirector'));
         foreach (DashboardAccess::ROUTE_ROLES['dashboard.wallets'] as $role) {
-            $expected = in_array($role, DashboardAccess::NAMED_WALLET_ROLES, true) ? 'Consultora Com Apelido' : 'Consultora';
-            $this->assertSame($expected, $nameFor($role), $role);
+            $wholeCompany = in_array($role, [...DashboardAccess::NAMED_WALLET_ROLES, 'NationalCoordinator'], true);
+            $this->assertSame($wholeCompany ? 'Consultora Com Apelido' : null, $nameFor($role), $role);
         }
         $this->assertCount(7, DashboardAccess::ROUTE_ROLES['dashboard.wallets']);
     }

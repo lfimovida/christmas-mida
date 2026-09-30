@@ -4,7 +4,9 @@ namespace App\Http\Middleware;
 
 use App\Support\Features;
 use App\Support\MidaAccess;
+use App\Support\MidaVisualAssets;
 use App\Support\RouteRoleGate;
+use App\Support\VisualDesignerAccess;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -20,7 +22,7 @@ class HandleInertiaRequests extends Middleware
     /**
      * Determine the current asset version.
      */
-    public function version(Request $request): string|null
+    public function version(Request $request): ?string
     {
         return parent::version($request);
     }
@@ -43,6 +45,7 @@ class HandleInertiaRequests extends Middleware
         // capabilities from the environment (MIDA_AVATAR_ROLES / MIDA_VOICE_ROLES).
         // Both are false whenever $midaEnabled is — a capability never opens the door.
         $midaAvatar = $midaEnabled && MidaAccess::avatarForUser($user, $request);
+        $designer = VisualDesignerAccess::restricts($user);
         $midaVoice = $midaEnabled && MidaAccess::voiceForUser($user, $request);
 
         return [
@@ -69,7 +72,10 @@ class HandleInertiaRequests extends Middleware
             // HomepageCardRouteCoherenceTest percorre todas as entradas × todos
             // os papéis e faz o GET da rota: uma entrada nova sem rota no mapa
             // do teste pára-o.
-            'routeAccess' => [
+            //
+            // LF-1437 — o 3D Designer é recusado em todas estas rotas
+            // (RestrictVisualDesigner): nenhum cartão lhe é oferecido.
+            'routeAccess' => array_map(fn ($allowed) => $designer ? false : $allowed, [
                 'reviewProposals' => \App\Support\ReviewProposalsAccess::allows($user),
                 // Ranking / Documentos / Calendário / Leads: open to everyone except the
                 // Coordenador Nacional (same answer as their routes' middleware).
@@ -95,6 +101,12 @@ class HandleInertiaRequests extends Middleware
                 // LF-100372 — o envelope do topo (caixa inteligente): a mesma
                 // guarda da rota process-email.inbox.
                 'processEmail' => \App\Support\ProcessEmailAccess::canUseMailbox($user),
+            ]),
+            // Card audiences narrower than their routes. Mida navigation reads
+            // these same decisions; they are not authorization for the routes.
+            'homepageNavigation' => [
+                'atRiskPolicies' => \App\Support\HomepageNavigationAccess::atRiskPolicies($user),
+                'personalCommissions' => \App\Support\HomepageNavigationAccess::personalCommissions($user),
             ],
             // Emails de processo por ler na caixa da própria gestora (o número
             // no envelope). Só se conta para quem tem o envelope.
@@ -107,6 +119,9 @@ class HandleInertiaRequests extends Middleware
             // que substituem esse prop.
             'canRegisterStaff' => StaffManagementAccess::canRegister($user),
             'unreadNotificationsCount' => $user ? $user->unreadNotifications->count() : 0,
+            // LF-1437 — o 3D Designer só chega às rotas de VisualDesignerAccess;
+            // o cabeçalho esconde-lhe as notícias e o sino.
+            'restrictedToVisualAssets' => $designer,
             // LF-100276 (adenda) — QUEM está autenticado, como um escalar estável.
             //
             // Existe para quem vive FORA do <App> e tem de saber que a PESSOA
@@ -130,6 +145,12 @@ class HandleInertiaRequests extends Middleware
             // This user's role gets the 3D avatar (otherwise the widget shows the static portrait
             // and never fetches the three.js chunk).
             'midaAvatar' => $midaAvatar,
+            'midaVisualAssetsEnabled' => (bool) config('services.mida.visual_assets_enabled'),
+            'suppressMidaMount' => $request->routeIs('admin.mida-assets.preview'),
+            'midaVisualAssets' => fn () => $midaAvatar && ! $request->routeIs('admin.mida-assets.preview')
+                ? MidaVisualAssets::activeUrls() : null,
+            'canManageMidaVisualAssets' => (bool) ($user && config('services.mida.visual_assets_enabled')
+                && ($user->hasAnyRole(['CEO', 'SuperAdmin']) || $user->can('manage mida visual assets'))),
             // This user's role gets the voice: microphone + read-aloud controls.
             'midaVoice' => $midaVoice,
             // Azure Speech tier available (key configured) → the voice, where the role has one,

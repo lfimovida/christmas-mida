@@ -21,6 +21,7 @@ use App\Services\DocumentStorageService;
 use App\Services\ProcessAssignmentService;
 use App\Services\Reminders\ClientContactVisibility;
 use App\Support\ClientIdentityScrubber;
+use App\Support\CommissionMonthLock;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -2066,8 +2067,9 @@ class ProposalsController extends Controller
                 } catch (\Exception $e) {
                     \App\Models\PolicyPayment::where('policy_id', $policy->id)->delete();
                 }
-                // Delete commission policies if they exist
-                \App\Models\CommissionPolicy::where('policy_number', $policy->number)->delete();
+                // Delete commission policies if they exist — excepto as de
+                // meses pagos, que são o histórico do que foi pago (LF-100434).
+                CommissionMonthLock::deleteOpenCommissionPolicies((string) $policy->number, ['entry' => 'ProposalsController::deleteInsuranceProposal', 'user_id' => $user->id]);
                 $policy->delete();
             }
 

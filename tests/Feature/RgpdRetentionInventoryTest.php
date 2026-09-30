@@ -430,10 +430,15 @@ class RgpdRetentionInventoryTest extends TestCase
     private const SEGUROS = 'setor Seguros; a retirada de consentimento é do processo de crédito (retenção dos seguros = LF-100135)';
     private const SITE = 'conteúdo editorial do site/manual/base de conhecimento';
     private const IMOBILIARIO = 'setor Imobiliário (proprietário/imóvel, LF-1148); a retirada de consentimento é do processo de crédito — retenção do imobiliário = LF-100135';
+    private const MIDA_VISUAL = 'versões dos modelos 3D da Mida (ficheiros, cena, notas internas), sem titulares (LF-1437)';
     private const REFERENCIA_LEGAL = 'documentos públicos de referência da Mida (DRE, entidades oficiais), sem pessoas';
 
     /** Tabelas com texto livre que não guardam dados de um titular de crédito. */
     private const FREE_TEXT_ALLOWLIST = [
+        // LF-1437 — releases dos modelos 3D da Mida: metadados dos ficheiros GLB,
+        // configuração da cena e notas/motivos da equipa sobre a versão.
+        'mida_visual_releases'                => self::MIDA_VISUAL,
+        'mida_visual_activation_events'       => self::MIDA_VISUAL,
         'academy_module_evaluations'          => self::ACADEMIA,
         'academy_modules'                     => self::ACADEMIA,
         'academy_quiz_attempt_answers'        => self::ACADEMIA,
@@ -469,6 +474,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'rvs_syncs'                           => self::SEGUROS . ' — execuções da sincronização RVS',
         'houses'                              => 'imóveis do site imobiliário',
         'manual_article_chunks'               => self::SITE,
+        'manual_article_tombstones'           => self::SITE . ' — slugs do manual apagados no admin (LF-100441)',
         'manual_articles'                     => self::SITE,
         'mida_document_chunks'                => self::SITE . ' (documentos de produto RVS)',
         'news'                                => self::SITE,

@@ -10,6 +10,7 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Support\Facades\Event;
+use App\Support\MarketingTagsGuard;
 use App\Support\QueueWorkerGuard;
 use Illuminate\Foundation\Console\AboutCommand;
 
@@ -80,6 +81,11 @@ class AppServiceProvider extends ServiceProvider
         // email seja entregue, em silêncio. Isto grita (log `error` → Sentry)
         // em vez de bloquear; ver App\Support\QueueWorkerGuard.
         QueueWorkerGuard::check();
+
+        // LF-1135 — a simétrica: com os valores por omissão do tracking agora
+        // vazios, produção SEM as variáveis definidas fica sem tags nenhumas,
+        // em silêncio. Mesmo desenho (log `error` → Sentry, nunca uma exceção).
+        MarketingTagsGuard::check();
 
         AboutCommand::add('Filas (LF-100160)', fn () => [
             'Worker' => QueueWorkerGuard::aboutLine(),

@@ -15,6 +15,7 @@ import { CollapseMemoryProvider, useCollapseMemory } from "@/lib/collapseMemory"
 import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal";
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
+import SendWithoutFineDialog from "@/Components/ProcessManagement/SendWithoutFineDialog";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
 import ProcessEmailCard from "@/Components/ProcessManagement/ProcessEmailCard";
 import MessageTextarea, { MessagePreview } from "@/Components/ProcessManagement/MessageTextarea";
@@ -69,6 +70,7 @@ import {
     simOrphanedBankNames,
     simRemapSourceFineIds,
     simDraftFineNotice,
+    simSendFineWarnings,
     simDpaCompositionFor,
     simDpaPartsToText,
 } from '@/lib/simulationMap';
@@ -4192,7 +4194,10 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         // can flush the map's autosave before asking the Mida to read it.
         // orphanedBankNames rides along as well, so the "Enviar" card can show
         // the same warning without waiting for a "Gerar rascunho" click.
-        if (onRegisterPdf) onRegisterPdf(getPdfBlob, activeIdx, getInsurancePdfBlob, flushPendingSave, orphanedBankNames);
+        // O último argumento lê, no momento do clique em «Enviar», as colunas
+        // sem FINE válida de TODOS os cenários que seguem no PDF (LF-100233).
+        if (onRegisterPdf) onRegisterPdf(getPdfBlob, activeIdx, getInsurancePdfBlob, flushPendingSave, orphanedBankNames,
+            () => simSendFineWarnings(scenarios, bankFines, scenarioLabels));
     });
 
     // O TEMPLATE não muda: as colunas continuam a repartir o espaço por igual,
@@ -5782,8 +5787,11 @@ function GestorCell({ proposalId, bank, field, placeholder, type = "text", canMa
     );
 }
 
-function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, bankChoice = {}, canManage = false, getMapPdfBlob = null, getActiveScenarioIndex = null, aiEnabled = false, onAnalyzeFine = null, fineAnalyzing = false, getInsurancePdfBlob = null, fineError = null, onRetryFine = null, onDismissFineError = null, flushMapSave = null, orphanedBankNames = [] }) {
+function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, bankChoice = {}, canManage = false, getMapPdfBlob = null, getActiveScenarioIndex = null, aiEnabled = false, onAnalyzeFine = null, fineAnalyzing = false, getInsurancePdfBlob = null, fineError = null, onRetryFine = null, onDismissFineError = null, flushMapSave = null, orphanedBankNames = [], getSendFineWarnings = null }) {
     const [showReport, setShowReport] = useState(false);
+    // LF-100233 — colunas sem FINE válida à espera de confirmação no «Enviar»
+    // (null = diálogo fechado).
+    const [sendFineWarnings, setSendFineWarnings] = useState(null);
     // LF-100233 — `excluded_banks` da última geração NESTA sessão; `null` quando
     // o rascunho mostrado veio da base de dados (não se sabe o que excluiu).
     const [draftExcludedBanks, setDraftExcludedBanks] = useState(null);
@@ -6055,6 +6063,23 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
         if (!aiDraft) return;
         setBody((prev) => (prev && prev.trim() ? prev.trimEnd() + "\n\n" + aiDraft : aiDraft));
         handleToast({ message: 'Rascunho inserido no relatório. Revê antes de enviar.', type: 'success' });
+    };
+
+    // LF-100233 — «Enviar» pede confirmação enquanto algum cenário que segue no
+    // PDF tiver colunas cuja FINE de origem já foi apagada. O aviso é só para a
+    // GC: o PDF anexado ao email do cliente não leva texto nenhum sobre isto.
+    const requestSend = () => {
+        const warnings = getSendFineWarnings ? (getSendFineWarnings() || []) : [];
+        if (warnings.length) {
+            setSendFineWarnings(warnings);
+            return;
+        }
+        saveReport('send');
+    };
+
+    const confirmSendWithoutFine = () => {
+        setSendFineWarnings(null);
+        saveReport('send');
     };
 
     const saveReport = async (action) => {
@@ -6561,13 +6586,18 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                         <div className="flex flex-wrap justify-end gap-2">
                             <button type="button" onClick={() => setShowReport(false)} disabled={busy} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">Cancelar</button>
                             <button type="button" onClick={() => saveReport('draft')} disabled={busy} className="px-5 py-2 rounded-lg border border-accent text-accent font-bold hover:bg-accent/10 disabled:opacity-50">Guardar Rascunho</button>
-                            <button type="button" onClick={() => saveReport('send')} disabled={busy} className="px-6 py-2 rounded-lg bg-accent text-white font-bold hover:bg-accent/90 inline-flex items-center gap-2 disabled:opacity-50">
+                            <button type="button" onClick={requestSend} disabled={busy} className="px-6 py-2 rounded-lg bg-accent text-white font-bold hover:bg-accent/90 inline-flex items-center gap-2 disabled:opacity-50">
                                 {busy ? (<><FaSpinner className="animate-spin" /> A processar…</>) : 'Enviar'}
                             </button>
                         </div>
                     </div>
                 </div>
             )}
+            <SendWithoutFineDialog
+                warnings={sendFineWarnings}
+                onCancel={() => setSendFineWarnings(null)}
+                onConfirm={confirmSendWithoutFine}
+            />
         </div>
     );
 }
@@ -7238,6 +7268,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const insurancePdfBlobRef = useRef(null);
     // LF-100233 — flush do autosave do mapa, exposto pelo SimulationMapCard.
     const mapFlushSaveRef = useRef(null);
+    const sendFineWarningsRef = useRef(null);
     // LF-100233 — nomes dos bancos órfãos (FINE apagada), também expostos pelo
     // SimulationMapCard. Estado (não ref) porque alimenta o aviso âmbar do
     // BanksProcessCard, que precisa de re-renderizar quando isto muda.
@@ -7727,7 +7758,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             onSuccess: (page) => {
                 const warning = page?.props?.flash?.warning;
                 if (warning) {
-                    handleToast({ message: 'Processo guardado, mas o email ao cliente falhou', description: warning, type: 'warning' });
+                    handleToast({ message: 'Processo guardado, mas o email ao cliente não saiu', description: warning, type: 'warning' });
                 } else {
                     handleToast({ message: 'Processo guardado com sucesso!', type: 'success' });
                 }
@@ -8654,8 +8685,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     financingType={fundingProposal.financing_type || ""}
                                     exclusiveBankColumn={exclusiveBankColumn}
                                     defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
-                                    onRegisterPdf={(fn, idx, insuranceFn, flushSaveFn, orphaned) => {
+                                    onRegisterPdf={(fn, idx, insuranceFn, flushSaveFn, orphaned, sendFineWarningsFn) => {
                                         mapPdfBlobRef.current = fn;
+                                        sendFineWarningsRef.current = sendFineWarningsFn || null;
                                         mapScenarioIdxRef.current = idx;
                                         insurancePdfBlobRef.current = insuranceFn || null;
                                         mapFlushSaveRef.current = flushSaveFn || null;
@@ -8687,6 +8719,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         getInsurancePdfBlob={() => (insurancePdfBlobRef.current ? insurancePdfBlobRef.current() : null)}
                                         flushMapSave={() => (mapFlushSaveRef.current ? mapFlushSaveRef.current() : Promise.resolve(true))}
                                         orphanedBankNames={orphanedBankNames}
+                                        getSendFineWarnings={() => (sendFineWarningsRef.current ? sendFineWarningsRef.current() : [])}
                                         bankChoice={bankChoice}
                                         canManage={effectivePermissions.canSendToBanks}
                                         aiEnabled={fineExtractionEnabled}

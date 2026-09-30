@@ -34,6 +34,7 @@ import { spawn } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BUNDLE_CACHE, runBundleDir } from './bundleDir.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -48,6 +49,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const HELPERS = new Set([
     'run.mjs',        // este corredor
     'renderPage.mjs', // harness de render SSR partilhado pelos testes de página
+    // LF-100431 — a pasta temporária de cada bundle esbuild, apagada à saída
+    // do processo do teste.
+    'bundleDir.mjs',
     // LF-100276 — renderizador React mínimo (sobre o react-reconciler), para os
     // testes que precisam de ver o que acontece ENTRE dois renders: o
     // `renderPage.mjs` dá HTML estático e não consegue responder a «os props
@@ -60,6 +64,9 @@ const HELPERS = new Set([
     // LF-100298 — idem para os elementos fixos ao fundo (Mida, toasts); quem
     // a corre é o avisoCookiesFixosAoFundo.
     'fixtures/cookieNoticeFixedPage.jsx',
+    // LF-100411 — os casos da regra «esta FINE ainda é desta coluna?», corridos
+    // pelo fineOrphanBelongsToColumn e pelo FineBelongsToColumnParityTest (PHP).
+    'fixtures/fineBelongsToColumn.json',
     // LF-100327 — a página real das notificações com o aviso por cima, e o
     // stub do Inertia para páginas montadas no browser; quem as corre é o
     // sininhoAvisoCookies.
@@ -106,16 +113,53 @@ if (testFiles.length === 0) {
 const isNodeTestFile = (name) =>
     /from\s+['"]node:test['"]/.test(readFileSync(join(here, name), 'utf8'));
 
+// LF-100431 — cada corrida tem a SUA pasta de bundles dentro da cache, e
+// apaga-a no fim. O bundleDir.mjs já apaga as pastas de cada ficheiro quando o
+// processo dele termina, mas um ficheiro morto pelo SIGKILL do timeout não
+// chega ao evento `exit`: sem isto, as pastas dele ficavam para sempre (foi
+// assim, e pela falta de qualquer limpeza, que a cache chegou a 14 GB). Pasta
+// POR CORRIDA e não «apagar o que for novo na cache»: o node_modules dos
+// worktrees é um symlink para o do checkout principal, por isso várias
+// corridas partilham a mesma cache ao mesmo tempo e uma não pode apagar os
+// bundles da outra a meio.
+// O bundleDir regista a pasta para a apagar no `exit` deste processo.
+const runDir = runBundleDir();
+// Ctrl-C / `timeout` / ssh que cai: sem isto o Node sai sem emitir `exit`. O
+// ficheiro que estiver a correr morre primeiro, com o GRUPO de processos dele
+// — há testes que lançam o tailwindcss para dentro da pasta da corrida, e um
+// neto órfão recriava-a depois de apagada (revisões do #478).
+let running = null;
+/** Mata o ficheiro de teste e tudo o que ele lançou (o filho é líder de grupo). */
+const killGroup = (child) => {
+    try {
+        process.kill(-child.pid, 'SIGKILL');
+    } catch {
+        // O grupo já acabou.
+    }
+};
+for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) {
+    process.once(signal, () => {
+        if (running) killGroup(running);
+        process.exit(code);
+    });
+}
+
 const runFile = (name) =>
     new Promise((resolve) => {
         const child = spawn(process.execPath, [join(here, name)], {
             cwd: join(here, '..', '..'),
+            // LF_JS_TESTS_RUNNER: o bundleDirCleanup.test.mjs usa-o para saber
+            // que corre dentro do run.mjs e que a pasta da corrida TEM de vir.
+            env: { ...process.env, LF_JS_TESTS_RUN_DIR: runDir, LF_JS_TESTS_RUNNER: '1' },
             stdio: ['ignore', 'pipe', 'pipe'],
+            // Grupo de processos próprio, para o killGroup o poder matar inteiro.
+            detached: true,
         });
+        running = child;
         let out = '';
         const timer = setTimeout(() => {
             out += `\n[run.mjs] TIMEOUT ao fim de ${TIMEOUT_MS / 1000}s — ficheiro morto.\n`;
-            child.kill('SIGKILL');
+            killGroup(child);
         }, TIMEOUT_MS);
         // O output de cada ficheiro é reemitido tal e qual: as linhas que os
         // scripts imprimem têm de aparecer, senão não se consegue verificar
@@ -123,6 +167,7 @@ const runFile = (name) =>
         child.stdout.on('data', (d) => { out += d; process.stdout.write(d); });
         child.stderr.on('data', (d) => { out += d; process.stderr.write(d); });
         child.on('close', (code) => {
+            running = null;
             clearTimeout(timer);
             resolve({ code: code ?? 1, out });
         });
@@ -185,6 +230,16 @@ if (strays.length > 0) {
     console.error('\n✗ ficheiros em tests/js/ que NINGUÉM corre (nem terminam em .test.mjs nem estão declarados como auxiliares):');
     for (const s of strays) console.error(`    ${s}`);
     console.error('  Ou lhes dás o sufixo .test.mjs (e passam a correr), ou os declaras em HELPERS aqui.');
+}
+
+// O que sobra na cache depois desta corrida é de outras corridas (a decorrer
+// agora, ou restos de antes do LF-100431). Só se avisa: apagar aqui podia levar
+// os bundles de uma corrida paralela noutro worktree.
+const LEFTOVER_WARN = 200;
+const leftover = readdirSync(BUNDLE_CACHE).filter((n) => join(BUNDLE_CACHE, n) !== runDir).length;
+if (leftover > LEFTOVER_WARN) {
+    console.error(`\n⚠ ${BUNDLE_CACHE} tem ${leftover} entradas (limite de aviso: ${LEFTOVER_WARN}). `
+        + 'Esta corrida limpou as suas; o resto são restos antigos ou corridas paralelas (LF-100431).');
 }
 
 if (broken.length > 0 || strays.length > 0 || silent.length > 0) process.exit(1);

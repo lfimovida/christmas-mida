@@ -1032,6 +1032,13 @@ class CreditSimulatorTest extends TestCase
         $this->assertNotEmpty($roleFiles);
 
         foreach ($roleFiles as $file) {
+            // LF-1437 — o 3D Designer é recusado nos simuladores
+            // (VisualDesignerAccess): a página dele não oferece «Simular».
+            if (basename($file) === '3DDesignerResponsibilities.jsx') {
+                $this->assertStringNotContainsString('<SimulateCard', file_get_contents($file));
+
+                continue;
+            }
             $this->assertStringContainsString(
                 '<SimulateCard',
                 file_get_contents($file),

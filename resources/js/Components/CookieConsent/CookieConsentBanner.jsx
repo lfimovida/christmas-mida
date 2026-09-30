@@ -66,6 +66,20 @@ const COMPACT_WIDE_SHORT_ACTIONS =
 /** Na mesma forma compacta o texto passa a `text-sm` (o tamanho que já tem no telemóvel), para a linha caber ao lado dos botões inteiros. */
 const COMPACT_WIDE_SHORT_TEXT = '[@media(min-width:1024px)_and_(max-height:800px)]:text-sm';
 const NOTICE_HEIGHT_VAR = '--lf-cookie-notice-height';
+/**
+ * LF-100418 (resto da LF-100327) — no telemóvel (< 640 px) o aviso media ~377
+ * px a 390×844 e tapava a 1.ª notificação de /notificacoes, mesmo com o herói
+ * encolhido (ver `lf-hero-above-cookies` em app.css). Enquanto as categorias
+ * estão fechadas, os dois botões de decisão partilham uma linha, numa grelha
+ * de duas colunas iguais: a linha estica os dois à mesma altura, por isso
+ * continuam com o mesmo tamanho e proeminência (DECISION_BUTTON), mesmo que
+ * «Rejeitar não essenciais» parta em duas linhas. «Personalizar» fica por
+ * baixo, a toda a largura. O texto e as ligações não mudam.
+ */
+const COMPACT_PHONE = 'max-sm:gap-3 max-sm:py-4';
+const COMPACT_PHONE_ACTIONS = 'max-sm:grid max-sm:grid-cols-2';
+const COMPACT_PHONE_TERTIARY = 'max-sm:order-last max-sm:col-span-2';
+
 
 /**
  * The non-essential categories, in the order and wording of the published
@@ -210,7 +224,7 @@ export default function CookieConsentBanner() {
             {/* LF-100327 — janelas largas e BAIXAS (portátil a 1366×681):
                 sem as categorias abertas, texto e botões ficam numa linha só
                 e o padding encolhe. Ver COMPACT_WIDE_SHORT. */}
-            <div className={`mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5 sm:px-6 sm:py-6 max-h-[62vh] overflow-y-auto sm:max-h-none sm:overflow-visible ${showDetails ? '' : COMPACT_WIDE_SHORT}`}>
+            <div className={`mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5 sm:px-6 sm:py-6 max-h-[62vh] overflow-y-auto sm:max-h-none sm:overflow-visible ${showDetails ? '' : `${COMPACT_WIDE_SHORT} ${COMPACT_PHONE}`}`}>
                 <div>
                     <p
                         id="cookie-consent-title"
@@ -298,7 +312,7 @@ export default function CookieConsentBanner() {
                     </div>
                 )}
 
-                <div className={`flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-3 ${showDetails ? '' : COMPACT_WIDE_SHORT_ACTIONS}`}>
+                <div className={`flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-3 ${showDetails ? '' : `${COMPACT_WIDE_SHORT_ACTIONS} ${COMPACT_PHONE_ACTIONS}`}`}>
                     {showDetails ? (
                         <button
                             type="button"
@@ -311,7 +325,7 @@ export default function CookieConsentBanner() {
                         <button
                             type="button"
                             onClick={() => setShowDetails(true)}
-                            className={TERTIARY_BUTTON}
+                            className={`${TERTIARY_BUTTON} ${COMPACT_PHONE_TERTIARY}`}
                         >
                             Personalizar
                         </button>
