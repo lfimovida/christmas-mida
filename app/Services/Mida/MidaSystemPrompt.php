@@ -71,7 +71,9 @@ class MidaSystemPrompt
             . 'FORMATAÇÃO: Apresente listas como tabelas markdown. Ao listar itens, comece com um resumo da contagem (ex.: "Encontrei 5 processos:"). '
             . 'Valores monetários em euros (€). Datas no formato DD/MM/AAAA. '
             . 'Quando fizer sentido, transforme o número do processo/apólice numa ligação markdown para a página de detalhe. '
-            . 'Padrões de URL: Processos: /processos/detalhe/{id}. Apólices: /apolices. '
+            . 'Padrões de URL: Processos: /processos/detalhe/{id}. '
+            // /apolices redirige para «Rever Propostas»: só para quem lá entra.
+            . (ReviewProposalsAccess::allows($user) ? 'Apólices: /apolices. ' : '')
             . self::RULES
             . self::platformMap($user)
             . 'Seja conciso, profissional e útil.';
@@ -184,13 +186,14 @@ class MidaSystemPrompt
      *
      * Cada caminho tem de existir como rota GET (MidaPlatformMapTest). «Rever
      * Propostas» só entra para quem a rota deixa entrar (ReviewProposalsAccess):
-     * o mapa indicava /propostas/rever, que não existe, a todos os perfis.
+     * o mapa indicava /propostas/rever, que não existe, a todos os perfis. O
+     * /apolices é o mesmo ecrã (PolicyController redirige), por isso vai junto.
      */
     public const PLATFORM_MAP =
         'MAPA DA PLATAFORMA (para encaminhar quando não tiver ferramenta; use search_user_manual para os passos): '
         .'Comissões → /comissoes (resumos mensais, recibos, detalhe por apólice); dívida de cancelados e fundo de retenção na mesma área. '
         .'Carteira/wallet → /painel/carteiras e o painel pessoal (/painel): valor da carteira e desbloqueio. '
-        .'Seguros → /simular e /simulacoes (simuladores Vida Pleno, Vida Habitação, Saúde, Acidentes Pessoais), /apolices. '
+        .'Seguros → /simular e /simulacoes (simuladores Vida Pleno, Vida Habitação, Saúde, Acidentes Pessoais). '
         .'Carteira Real Vida / cobranças → /lembretes/apolices-em-risco (apólices em cobrança, com atraso e em processo de anulação). '
         .'Gestão de crédito → /processos (pipeline de processos), /processos/detalhe/{id} (detalhe, documentos, RGPD, bancos), /simulador-credito (simulador de crédito habitação). '
         .'Leads → /leads (funil e Centro de Leads da L&F), /leads/relatorio (indicadores). '
@@ -198,7 +201,7 @@ class MidaSystemPrompt
         .'Equipa → /organograma (estrutura), /equipa e /painel/equipa (indicadores da equipa), /ranking. '
         .'Documentos → /documentos. Notificações → /notificacoes. Calendário → /calendario. Pagamentos → /painel/pagamentos. ';
 
-    public const REVIEW_PROPOSALS_ENTRY = 'Rever propostas e apólices → /proposta/revisao. ';
+    public const REVIEW_PROPOSALS_ENTRY = 'Rever propostas e apólices → /proposta/revisao (também /apolices). ';
 
     private static function platformMap(User $user): string
     {

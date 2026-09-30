@@ -63,6 +63,14 @@ class MidaPlatformMapTest extends TestCase
         $this->assertStringNotContainsString('/proposta/revisao', $prompt('OperationsDirector'));
         $this->assertStringNotContainsString('/proposta/revisao', $prompt('Consultant', false));
         $this->assertStringNotContainsString('/propostas/rever', $prompt('Consultant'));
+
+        // /apolices redirige para a mesma página (PolicyController): também não
+        // pode chegar a quem a rota recusa. A âncora é o Consultant.
+        $alias = '#(?<![\w-])/apolices(?![\w/-])#';
+        $this->assertMatchesRegularExpression($alias, $prompt('Consultant'));
+        $this->assertDoesNotMatchRegularExpression($alias, $prompt('NationalCoordinator'));
+        $this->assertDoesNotMatchRegularExpression($alias, $prompt('OperationsDirector'));
+        $this->assertDoesNotMatchRegularExpression($alias, $prompt('Consultant', false));
     }
 
     public function test_the_credit_simulator_is_a_destination_of_its_own(): void
