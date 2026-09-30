@@ -99,6 +99,7 @@ class User extends Authenticatable
         $wasInactive = $this->exists && $this->hasRole('Inactive');
         $result = $this->spatieAssignRole(...$roles);
         $this->ensureMicrositeSlug();
+        $this->ensureAcademyTrainerRecord();
         $this->endSessionsIfNowInactive($wasInactive);
 
         return $result;
@@ -114,6 +115,7 @@ class User extends Authenticatable
             $this->syncingRoles = false;
         }
         $this->ensureMicrositeSlug();
+        $this->ensureAcademyTrainerRecord();
         $this->endSessionsIfNowInactive($wasInactive);
 
         return $result;
@@ -232,6 +234,26 @@ class User extends Authenticatable
 
         // E.164: no máximo 15 dígitos; menos de 10 não é um número completo.
         return strlen($digits) >= 10 && strlen($digits) <= 15 ? $digits : null;
+    }
+
+    /**
+     * LF-100413 — quem passa a Formador fica logo com o registo AcademyTrainer
+     * (formador_id das turmas, testes e calendário aponta para ele). Antes só
+     * nascia num GET, quando o formador abria as suas páginas. Idempotente:
+     * um registo existente não é tocado.
+     */
+    public function ensureAcademyTrainerRecord(): void
+    {
+        if (! $this->exists || ! $this->hasRole('Trainer')) {
+            return;
+        }
+
+        // Migrações antigas atribuem papéis antes de a tabela existir.
+        if (! \Illuminate\Support\Facades\Schema::hasTable('academy_trainers')) {
+            return;
+        }
+
+        AcademyTrainer::ensureRecordFor($this);
     }
 
     /**

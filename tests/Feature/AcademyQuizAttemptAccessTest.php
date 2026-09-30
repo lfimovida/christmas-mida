@@ -123,7 +123,7 @@ class AcademyQuizAttemptAccessTest extends TestCase
 
     private function trainerRecord(): AcademyTrainer
     {
-        return AcademyTrainer::create(['user_id' => $this->userWithRole('Trainer')->id, 'is_active' => true]);
+        return AcademyTrainer::firstOrCreate(['user_id' => $this->userWithRole('Trainer')->id], ['is_active' => true]);
     }
 
     private function makeClass(int $formadorId): AcademyClass
@@ -251,7 +251,12 @@ class AcademyQuizAttemptAccessTest extends TestCase
             ->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))
             ->assertOk();
 
-        $this->actingAs($this->userWithRole('Trainer'))
+        // Desde o LF-100413 o papel cria o registo; tira-se para manter o caso.
+        $withoutRecord = $this->userWithRole('Trainer');
+        AcademyTrainer::where('user_id', $withoutRecord->id)->delete();
+        $this->assertFalse(AcademyTrainer::where('user_id', $withoutRecord->id)->exists());
+
+        $this->actingAs($withoutRecord)
             ->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))
             ->assertForbidden();
     }

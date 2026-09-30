@@ -12,8 +12,10 @@ use Illuminate\Support\Facades\Log;
  *
  * `users` é pai, com ON DELETE CASCADE, de `commissions`, `commission_receipts`,
  * `commission_policies`, `salary_payments`, `proposals` (creator_id), … Apagar
- * a linha do utilizador (hoje só o «Eliminar Conta» do perfil, DELETE /perfil)
- * levava consigo as comissões PAGAS, os recibos e os processos dos clientes.
+ * a linha do utilizador levava consigo as comissões PAGAS, os recibos e os
+ * processos dos clientes. Desde 30/09 (decisão do André) não há apagamento em
+ * self-service: a equipa de desenvolvimento apaga a conta a pedido, pelo
+ * modelo — é esse o caminho que esta guarda protege.
  * Os registos financeiros têm obrigação legal de conservação
  * (contabilística/fiscal), que se sobrepõe ao direito ao apagamento (RGPD
  * art. 17.º, n.º 3, al. b)); os de outras pessoas não são da conta de quem
@@ -22,8 +24,7 @@ use Illuminate\Support\Facades\Log;
  * Regra: se QUALQUER uma das colunas abaixo apontar para o utilizador, a conta
  * não é apagada — nem pelo próprio, nem por código futuro (o `deleting` do
  * modelo `User` chama `assertDeletable`). O caminho para quem sai é o arquivo
- * («Inactive», StaffController::archive), que não apaga nada. Uma anonimização
- * que conserve os registos é decisão por tomar (LF-100432).
+ * («Inactive», StaffController::archive), que não apaga nada.
  *
  * Limite conhecido: um DELETE em SQL cru não passa pelo modelo; as FKs em
  * cascata continuam na BD (mudá-las para RESTRICT é uma migração à parte).
@@ -116,11 +117,6 @@ final class AccountDeletionGuard
         }
 
         return array_keys($found);
-    }
-
-    public static function canDelete(User $user): bool
-    {
-        return self::retainedRecords($user) === [];
     }
 
     /**

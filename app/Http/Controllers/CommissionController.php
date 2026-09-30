@@ -1233,9 +1233,11 @@ class CommissionController extends Controller
             return response()->json(['error' => 'Sem permissão.'], 403);
         }
 
-        $policy = CommissionPolicy::with('commission.commissionStatus')->findOrFail($commissionPolicyId);
-        if ($policy->commission?->commissionStatus?->slug === 'paid') {
-            return response()->json(['error' => 'Não é possível excluir linhas de comissões já pagas.'], 400);
+        // LF-100434 — o mês fechado do LF-100421 (pago, por pagar ou com
+        // recibo, de QUALQUER comissão do mês), não só o estado desta comissão.
+        $policy = CommissionPolicy::with('commission')->findOrFail($commissionPolicyId);
+        if (CommissionMonthLock::isCommissionPolicyLocked($policy)) {
+            return response()->json(['error' => 'Não é possível excluir linhas de um mês de comissões já pago ou com recibos carregados.'], 400);
         }
 
         $request->validate(['reason' => 'nullable|string|max:255']);
@@ -1257,9 +1259,11 @@ class CommissionController extends Controller
             return response()->json(['error' => 'Sem permissão.'], 403);
         }
 
-        $policy = CommissionPolicy::with('commission.commissionStatus')->findOrFail($commissionPolicyId);
-        if ($policy->commission?->commissionStatus?->slug === 'paid') {
-            return response()->json(['error' => 'Não é possível restaurar linhas de comissões já pagas.'], 400);
+        // LF-100434 — o mês fechado do LF-100421 (pago, por pagar ou com
+        // recibo, de QUALQUER comissão do mês), não só o estado desta comissão.
+        $policy = CommissionPolicy::with('commission')->findOrFail($commissionPolicyId);
+        if (CommissionMonthLock::isCommissionPolicyLocked($policy)) {
+            return response()->json(['error' => 'Não é possível restaurar linhas de um mês de comissões já pago ou com recibos carregados.'], 400);
         }
 
         $policy->excluded_at = null;
