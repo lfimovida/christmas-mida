@@ -10,6 +10,25 @@ class Document extends Model
     use HasFactory;
     protected $guarded = [];
 
+    /** The verdict shown by the credit checklist (staff uploads are outside its cycle). */
+    public static function checklistFileStatus(array $file): string
+    {
+        return !empty($file['outside_cycle']) ? 'approved' : ($file['review_status'] ?: 'pending');
+    }
+
+    /** Shared by the process panel and MIDA; presence alone is not approval. */
+    public static function checklistCategoryStatus(array $files): string
+    {
+        $active = array_filter($files, fn ($file) => empty($file['purged']) && empty($file['identity_only']));
+        if (empty($active)) {
+            return 'nao_submetido';
+        }
+        $statuses = array_map([self::class, 'checklistFileStatus'], $active);
+
+        return in_array('rejected', $statuses, true) ? 'rejected'
+            : (in_array('pending', $statuses, true) ? 'pending' : 'approved');
+    }
+
     /**
      * Get the user who created this document
      */
