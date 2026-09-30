@@ -22,14 +22,7 @@ class HomepageController extends Controller
         // sessão ainda aberta já não chega aqui: o middleware EnsureUserIsActive
         // (grupo web) desliga-o antes, com a mesma frase do login.
 
-        $user_role = Auth::user()->roles->first()?->name;
-
-        if ($user_role == 'SuperAdmin') {
-            $user_role = 'CEO';
-        }
-
-        // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will be DiretorDeEquipa
-        $user_role = str_replace(' ', '', (string) $user_role);
+        $user_role = self::homepageRole((string) Auth::user()->roles->first()?->name);
         
         // Get homepage welcome section settings
         $homepageWelcomeSection = [
@@ -69,6 +62,12 @@ class HomepageController extends Controller
 
     /** Página usada quando o papel não tem Homepage/<Papel>.jsx. */
     public const FALLBACK_PAGE = 'Default';
+
+    /** The role whose homepage (and cards) this user actually sees. */
+    public static function homepageRole(string $role): string
+    {
+        return str_replace(' ', '', $role === 'SuperAdmin' ? 'CEO' : $role);
+    }
 
     /**
      * LF-100326 — a página inicial é Homepage/<Papel>.jsx. Um papel sem esse
