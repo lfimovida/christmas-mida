@@ -12,7 +12,8 @@ import assert from 'node:assert';
 import { build } from 'esbuild';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -32,9 +33,7 @@ export const Head = () => null;
 
 globalThis.route = (name) => '/__route__/' + name;
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'atrisk-'));
+const dir = bundleDir('atrisk-');
 const stub = join(dir, 'inertia-stub.js');
 writeFileSync(stub, INERTIA_STUB);
 const out = join(dir, 'popup.mjs');

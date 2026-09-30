@@ -17,7 +17,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { build } from 'esbuild';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { act, find, render } from './reactHarness.mjs';
@@ -62,8 +63,6 @@ export default function MidaWidget(props) {
 `;
 
 async function loadMidaMount() {
-    const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-    mkdirSync(cache, { recursive: true });
     // `realpathSync` NÃO é cosmética. Neste repositório o `node_modules` de cada
     // worktree é uma ligação, e o esbuild resolve os dois caminhos até ao mesmo
     // ficheiro por rotas diferentes: o `import` da entrada passa pelo realpath,
@@ -74,7 +73,7 @@ async function loadMidaMount() {
     // `probe.renders` compara 0 com 0 e PASSA sem nada ter sido renderizado.
     // Um teste que diz que sim sobre um componente que nunca montou é pior do
     // que um teste vermelho.
-    const dir = realpathSync(mkdtempSync(join(cache, 'mida-')));
+    const dir = realpathSync(bundleDir('mida-'));
 
     const inertiaStub = join(dir, 'inertia-stub.js');
     const widgetStub = join(dir, 'widget-stub.js');
