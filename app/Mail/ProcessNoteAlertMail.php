@@ -2,6 +2,7 @@
 
 namespace App\Mail;
 
+use App\Mail\Concerns\SetsOutgoingMessageId;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Content;
@@ -15,7 +16,7 @@ use Illuminate\Queue\SerializesModels;
  */
 class ProcessNoteAlertMail extends Mailable
 {
-    use Queueable, SerializesModels;
+    use Queueable, SerializesModels, SetsOutgoingMessageId;
 
     public function __construct(
         public string $noteText,
@@ -37,6 +38,10 @@ class ProcessNoteAlertMail extends Mailable
         // Remetente da perna do CLIENTE: passar SEMPRE
         // Proposal::clientCreditSender() (ver ClientReportMail).
         public ?array $clientSender = null,
+        // LF-100448: our own Message-ID, also recorded on the email log, so a
+        // client's reply (it lands in the GC's mailbox) comes back to the
+        // process through ProcessEmailMatcher.
+        public ?string $outgoingMessageId = null,
     ) {}
 
     public function envelope(): Envelope

@@ -362,9 +362,37 @@ class ProcessEmailController extends Controller
                 'sort_at'   => $l->sent_at?->toIso8601String(),
                 'day'       => $l->sent_at?->toDateString(),
                 'daily_reminder' => (bool) ($l->context['daily_reminder'] ?? false),
+                'note'      => false,
             ]);
 
-        $all = $items->concat($platform)->sortBy('sort_at')->values();
+        // LF-100448: the emails sent from «Notas sobre o processo» (to the
+        // client, the consultant or the partner) belong in the same
+        // conversation — withParties() puts each one in its recipient's tab.
+        // Only the ones that went out: a failed attempt has its own key and
+        // stays in «Emails enviados». Older notes have no Message-ID and still
+        // show; they just cannot be answered back into the process.
+        $notes = ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', ProcessManagementController::PROCESS_NOTE_EMAIL_TYPE)
+            ->orderByDesc('sent_at')
+            ->limit(50)
+            ->get()
+            ->map(fn (ProposalEmailLog $l) => [
+                'kind'      => 'platform',
+                'id'        => 'log-' . $l->id,
+                'direction' => ProcessEmail::DIRECTION_OUT,
+                'to'        => [$l->recipient_email],
+                'bank_name' => null,
+                'subject'   => $l->subject,
+                'body'      => (string) ($l->context['body_preview'] ?? ''),
+                'sent_at'   => $l->sent_at?->format('d-m-Y H:i'),
+                'sort_at'   => $l->sent_at?->toIso8601String(),
+                'day'       => $l->sent_at?->toDateString(),
+                'daily_reminder'  => false,
+                'note'            => true,
+                'recipient_label' => $l->recipient_name ?: $l->recipient_email,
+            ]);
+
+        $all = $items->concat($platform)->concat($notes)->sortBy('sort_at')->values();
         [$all, $parties] = self::withParties($proposal, $all);
 
         $summaries = ProcessEmailSummary::where('proposal_id', $proposal->id)->get()->mapWithKeys(fn ($s) => [
@@ -748,14 +776,21 @@ class ProcessEmailController extends Controller
                 : array_merge($item['to'] ?? [], $item['cc'] ?? []);
             $addresses = array_values(array_filter(array_map(fn ($a) => mb_strtolower(trim((string) $a)), $addresses)));
 
+            // A bank the row names (stored on the email, or the bank send it
+            // logs) wins; then a bank's domain, but only on addresses that are
+            // not a holder's: a holder's exact address is the client even at a
+            // bank's domain (LF-100448: a client may work at the bank she is
+            // borrowing from), while an email to the bank with her in Cc stays
+            // with the bank.
             $bank = $item['bank_name'] ?? null;
-            foreach ($addresses as $address) {
+            $isHolder = (bool) array_intersect($addresses, $holderEmails->all());
+            foreach (array_diff($addresses, $holderEmails->all()) as $address) {
                 $bank ??= $bankOf($address);
             }
 
             if ($bank) {
                 [$key, $label, $kind] = ['bank:' . $bank, $bank, 'bank'];
-            } elseif (array_intersect($addresses, $holderEmails->all())) {
+            } elseif ($isHolder) {
                 [$key, $label, $kind] = ['client', 'Cliente', 'client'];
             } else {
                 [$key, $label, $kind] = ['other', 'Outros', 'other'];
@@ -765,8 +800,10 @@ class ProcessEmailController extends Controller
             $parties[$key]['count']++;
             $parties[$key]['new'] += ! empty($item['new']) ? 1 : 0;
             // «Novo email» in this tab writes to whoever this conversation is
-            // with: the latest address seen (items come oldest first).
-            if ($addresses !== []) {
+            // with: the latest address seen (items come oldest first). A process
+            // note is not that conversation — a note to the consultant must not
+            // turn «Outros» into an email to him (LF-100448).
+            if ($addresses !== [] && empty($item['note'])) {
                 $parties[$key]['recipient'] = $addresses[0];
             }
             $item['party'] = $key;
