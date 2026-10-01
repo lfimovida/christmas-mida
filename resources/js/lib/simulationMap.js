@@ -929,3 +929,40 @@ export function simAppendBankColumn(scenario, bankName, seeds = null) {
     return scenario.banks.length - 1;
 }
 
+
+/**
+ * LF-100451 — colunas cujo «Valor de Aquisição» já não é o do pedido. O mapa
+ * grava o valor por coluna (herdado do pedido ao nascer, ou escrito por uma
+ * FINE), por isso mudar o valor no pedido depois NÃO chega às colunas já
+ * gravadas. Isto devolve as que divergem, para o mapa as assinalar como
+ * desatualizadas. Células vazias não contam; sem valor no pedido, nada diverge.
+ *
+ * @returns {Array<{scenarioIdx: number, col: number, bank: string, value: string}>}
+ */
+export function simAcquisitionDrift(scenarios = [], acquisition = "") {
+    const process = acquisition ? Math.round(simParseNum(acquisition) * 100) : 0;
+    if (!(process > 0)) return [];
+    const drift = [];
+    scenarios.forEach((scenario, scenarioIdx) => {
+        (scenario?.expenses?.valorAquisicao || []).forEach((value, col) => {
+            if (String(value ?? "").trim() === "") return;
+            if (Math.round(simParseNum(value) * 100) !== process) {
+                drift.push({ scenarioIdx, col, bank: scenario.banks?.[col] || "", value: String(value) });
+            }
+        });
+    });
+    return drift;
+}
+
+/** Repõe o valor do pedido em todas as colunas que divergem (ver simAcquisitionDrift). */
+export function simApplyAcquisition(scenarios = [], acquisition = "") {
+    const drift = simAcquisitionDrift(scenarios, acquisition);
+    if (drift.length === 0) return scenarios;
+    const fmt = simFmtMoney(simParseNum(acquisition));
+    return scenarios.map((scenario, scenarioIdx) => {
+        const cols = drift.filter(d => d.scenarioIdx === scenarioIdx).map(d => d.col);
+        if (cols.length === 0) return scenario;
+        const valorAquisicao = scenario.expenses.valorAquisicao.map((v, i) => (cols.includes(i) ? fmt : v));
+        return { ...scenario, expenses: { ...scenario.expenses, valorAquisicao } };
+    });
+}

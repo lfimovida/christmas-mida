@@ -52,7 +52,7 @@ class SimMapFinePrefillTest extends TestCase
     /** The builder that decides which fields come pre-checked in the dialog. */
     private function buildFieldsBlock(): string
     {
-        return $this->slice('const seededFromProcess = {', 1800);
+        return $this->slice('const seededFromProcess = {', 2600);
     }
 
     /**
@@ -148,7 +148,7 @@ class SimMapFinePrefillTest extends TestCase
     public function test_the_checked_default_consults_the_seed_test(): void
     {
         $this->assertMatchesRegularExpression(
-            '/checked:\s*current === \'\'\s*\|\|\s*current == null\s*\|\|\s*isUntouchedSeed\(key, current\)/',
+            '/checked:\s*!conflict\s*&&\s*\(current === \'\'\s*\|\|\s*current == null\s*\|\|\s*isUntouchedSeed\(key, current\)\)/',
             $this->buildFieldsBlock()
         );
     }

@@ -981,6 +981,7 @@ Estrutura da resposta (UMA FINE):
     "mutuante_nome": { "value": ..., "confidence": ... },
     "moeda": { "value": ..., "confidence": ... },
     "valor_imovel": { "value": ..., "confidence": ... },
+    "valor_avaliacao": { "value": ..., "confidence": ... },
     "finalidade": { "value": ..., "confidence": ... },
     "cenarios": [
       {
@@ -1001,7 +1002,15 @@ escrevas dois objetos seguidos.
 Campos ao nível do documento (iguais para todos os cenários):
 - mutuante_nome: nome do banco/mutuante (Secção 1)
 - moeda: moeda do empréstimo (ex.: EUR)
-- valor_imovel: valor (ou valor presumido) do imóvel (Secção 3), valor numérico
+- valor_imovel: o PREÇO de aquisição do imóvel (Secção 3: «valor de aquisição»,
+  «preço de compra»), valor numérico. NUNCA o valor de avaliação do banco:
+  muitas FINEs trazem os dois («Valor de aquisição 90.000» e «Valor estimado de
+  avaliação 155.000») e o valor_imovel é o primeiro. Só se o documento não tiver
+  preço de aquisição nenhum (p. ex. obras ou crédito sem compra) usas o único
+  valor do imóvel que ele indicar
+- valor_avaliacao: o valor de avaliação / valor estimado de avaliação do imóvel
+  feita pelo banco, valor numérico; null se o documento não o indicar. Nunca
+  repitas aqui o preço de aquisição
 - finalidade: a finalidade do empréstimo tal como o documento a indica, em
   poucas palavras (ex.: "Aquisição de habitação própria permanente", "Aquisição
   e obras", "Construção"); null se o documento não a indicar
