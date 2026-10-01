@@ -372,7 +372,7 @@ class EmailSendResultTest extends TestCase
         // é que o relógio deixa de terminar num cancelamento automático.
         $this->assertSame('Documentos requisitados', $proposal->stage);
 
-        $this->travel(31)->days();
+        $this->travelLisbonDays(31);
         Artisan::call('docs:check-expired', ['--proposal' => $proposal->id]);
 
         $this->assertSame(
@@ -395,9 +395,20 @@ class EmailSendResultTest extends TestCase
 
         $this->assertFalse((bool) $proposal->docs_request_send_failed);
 
-        $this->travel(31)->days();
+        $this->travelLisbonDays(31);
         Artisan::call('docs:check-expired', ['--proposal' => $proposal->id]);
 
         $this->assertSame('Cancelado', $proposal->fresh()->stage);
+    }
+
+    /**
+     * Avança N dias de CALENDÁRIO em Lisboa — o que a janela da documentação
+     * conta (Proposal::docsWindowDay) — e não N × 24 h. Perto da meia-noite,
+     * com o fim da hora de verão pelo meio, travel(31)->days() acabava no dia
+     * 30 de calendário (LF-100415, seguimento).
+     */
+    private function travelLisbonDays(int $days): void
+    {
+        $this->travelTo(now()->setTimezone(Proposal::DOCS_WINDOW_TIMEZONE)->addDays($days)->setTimezone(config('app.timezone')));
     }
 }

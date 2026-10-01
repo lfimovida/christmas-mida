@@ -290,6 +290,7 @@ class MockModeFailSafeTest extends TestCase
             ->assertSuccessful();
         $this->assertDatabaseMissing('documents', ['id' => $doc->id]);
     }
+
     /**
      * Abrir o detalhe de um processo REAL (/processos/detalhe/{id}). Um
      * Formando só tem processos de exercício (mock_process_…); um id real era

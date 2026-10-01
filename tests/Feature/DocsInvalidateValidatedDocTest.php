@@ -451,7 +451,7 @@ class DocsInvalidateValidatedDocTest extends TestCase
         $this->assertSame('Crédito Aprovado', $proposal->docs_stage_before_invalidation);
 
         // Dia 31 da janela reaberta: o cron corre exatamente como em produção.
-        $this->travel(31)->days();
+        $this->travelLisbonDays(31);
         $this->artisan('docs:check-expired')->assertExitCode(0);
 
         $proposal = $proposal->fresh();
@@ -520,6 +520,9 @@ class DocsInvalidateValidatedDocTest extends TestCase
             // O caso que falhou: 00:30 de 01/10 em Lisboa, e o prazo atravessa
             // o fim da hora de verão (25/10).
             'meia-noite e meia, atravessa a hora de inverno' => ['2026-10-01 00:30'],
+            // E a hora de verão (29/03): aqui 31 dias de calendário são 31 × 24 h
+            // menos uma hora — apanha uma regra que contasse períodos de 24 h.
+            'meio do dia, atravessa a hora de verão'         => ['2026-03-10 12:00'],
         ];
     }
 
@@ -828,5 +831,16 @@ class DocsInvalidateValidatedDocTest extends TestCase
             ProposalEmailLog::where('proposal_id', $proposal->id)
                 ->where('email_type_key', 'funding_documents_rejected')->count()
         );
+    }
+
+    /**
+     * Avança N dias de CALENDÁRIO em Lisboa — o que a janela da documentação
+     * conta (Proposal::docsWindowDay) — e não N × 24 h. Perto da meia-noite,
+     * com o fim da hora de verão pelo meio, travel(31)->days() acabava no dia
+     * 30 de calendário (LF-100415, seguimento).
+     */
+    private function travelLisbonDays(int $days): void
+    {
+        $this->travelTo(now()->setTimezone(Proposal::DOCS_WINDOW_TIMEZONE)->addDays($days)->setTimezone(config('app.timezone')));
     }
 }
