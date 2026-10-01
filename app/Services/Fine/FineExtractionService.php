@@ -118,31 +118,23 @@ class FineExtractionService
     private function extractFromImages(string $absolutePath): array
     {
         $images = $this->pdfToImages($absolutePath);
-
-        $content = [[
-            'type' => 'text',
-            'text' => 'O texto deste PDF não se consegue extrair (fontes sem mapa de caracteres ou páginas digitalizadas). '
-                . 'Seguem as ' . count($images) . ' páginas da FINE como imagens, pela ordem do documento. '
-                . 'Lê-as e devolve o JSON com os campos extraídos.',
-        ]];
-        foreach ($images as $jpeg) {
-            $content[] = [
-                'type' => 'image_url',
-                'image_url' => ['url' => 'data:image/jpeg;base64,' . base64_encode($jpeg), 'detail' => 'high'],
-            ];
-        }
+        $parts = $this->visionParts(count($images));
 
         try {
-            return $this->extract([
-                ['role' => 'system', 'content' => $this->systemPrompt()],
-                ['role' => 'user', 'content' => $content],
-            ], ['path' => 'vision', 'pages' => count($images), 'image_bytes' => array_sum(array_map('strlen', $images))]);
+            if (count($parts) === 1) {
+                return $this->extract([
+                    ['role' => 'system', 'content' => $this->systemPrompt()],
+                    ['role' => 'user', 'content' => $this->imageContent($images, 0, count($images))],
+                ], ['path' => 'vision', 'pages' => count($images), 'parts' => 1, 'image_bytes' => array_sum(array_map('strlen', $images))]);
+            }
+
+            return $this->extractInParts($images, $parts);
         } catch (MidaProviderException $e) {
             // Cada página conta ~1250 tokens na quota por minuto do deployment:
             // uma FINE longa pode não caber nela de todo, e «tenta dentro de um
             // minuto» sozinho mandava a GC repetir sem fim.
             if ($e->status === 429) {
-                Log::warning('FINE vision: rate limited', ['pages' => count($images)]);
+                Log::warning('FINE vision: rate limited', ['pages' => count($images), 'parts' => count($parts)]);
                 throw new MidaProviderException(self::VISION_RATE_LIMITED_MESSAGE, 429);
             }
 
@@ -156,11 +148,164 @@ class FineExtractionService
         }
     }
 
+    /** A mensagem de utilizador com as páginas [$from, $to) como imagens. */
+    private function imageContent(array $images, int $from, int $to, ?array $previous = null): array
+    {
+        $count = $to - $from;
+        $intro = 'O texto deste PDF não se consegue extrair (fontes sem mapa de caracteres ou páginas digitalizadas). ';
+        if ($previous === null && $from === 0) {
+            $intro .= 'Seguem as ' . $count . ' páginas da FINE como imagens, pela ordem do documento. '
+                . 'Lê-as e devolve o JSON com os campos extraídos.';
+        } else {
+            $intro .= 'A FINE é lida por partes, porque as páginas todas não cabem num só pedido. '
+                . 'Seguem as páginas ' . ($from + 1) . ' a ' . $to . ' como imagens'
+                . ($from > 0 ? ' (a primeira repete a última da parte anterior, para não cortar uma tabela)' : '') . '.';
+            if ($previous !== null) {
+                $intro .= "\n\nJá foi extraído das páginas anteriores (JSON):\n"
+                    . json_encode(['fields' => $previous], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+                    . "\n\nDevolve o JSON COMPLETO atualizado. Mantém tal e qual todos os valores já extraídos: "
+                    . 'NUNCA substituas nem apagues um valor já encontrado. Preenche apenas os campos que estão a null ou em falta, '
+                    . 'e acrescenta (depois dos existentes, sem reordenar) os cenários que estas páginas descrevam e ainda não estejam no JSON. '
+                    . 'Um campo que estas páginas não mostram fica como está (ou null); não inventes.';
+            }
+        }
+
+        $content = [['type' => 'text', 'text' => $intro]];
+        for ($i = $from; $i < $to; $i++) {
+            $content[] = [
+                'type' => 'image_url',
+                'image_url' => ['url' => 'data:image/jpeg;base64,' . base64_encode($images[$i]), 'detail' => 'high'],
+            ];
+        }
+
+        return $content;
+    }
+
+    /**
+     * Estima os tokens de entrada (páginas + prompt + resposta máxima, que a
+     * quota por minuto do Azure reserva à cabeça) e devolve as partes em que
+     * a FINE se lê: UMA se cabe em FINE_VISION_MAX_INPUT_TOKENS, senão
+     * intervalos [de, até) de páginas que se sobrepõem numa página.
+     *
+     * @return list<array{0:int,1:int}>
+     */
+    private function visionParts(int $pages): array
+    {
+        $perPage = max(1, (int) config('services.fine.vision_tokens_per_page', 1250));
+        $budget = max(1, (int) config('services.fine.vision_max_input_tokens', 36000));
+        $maxTokens = max(0, (int) config('services.fine.max_tokens', 4000));
+        $fixed = (int) ceil(strlen($this->systemPrompt()) / 3) + 400 + $maxTokens;
+
+        if ($pages * $perPage + $fixed <= $budget) {
+            return [[0, $pages]];
+        }
+
+        // Da segunda parte em diante vai também o JSON já extraído (no máximo
+        // uma resposta, ou seja, $maxTokens). Pelo menos 2 páginas por parte,
+        // senão a sobreposição de uma página nunca avançava.
+        $capacity = max(2, intdiv($budget - $fixed - $maxTokens, $perPage));
+
+        $parts = [];
+        for ($start = 0; ; $start = $end - 1) {
+            $end = min($pages, $start + $capacity);
+            $parts[] = [$start, $end];
+            if ($end >= $pages) {
+                return $parts;
+            }
+        }
+    }
+
+    /**
+     * LF-100447 — a FINE em partes: cada uma recebe o JSON da anterior e só
+     * o completa. Em série (a quota por minuto do Azure repõe-se; o 429 já
+     * espera no provider). Qualquer parte que falhe falha a extração toda:
+     * nunca uma FINE meio preenchida.
+     */
+    private function extractInParts(array $images, array $parts): array
+    {
+        $previous = null;
+        $last = null;
+        $tokens = ['prompt_tokens' => 0, 'completion_tokens' => 0];
+
+        foreach ($parts as $index => [$from, $to]) {
+            $last = $this->callModel([
+                ['role' => 'system', 'content' => $this->systemPrompt()],
+                ['role' => 'user', 'content' => $this->imageContent($images, $from, $to, $previous)],
+            ], ['path' => 'vision', 'part' => $index + 1, 'parts' => count($parts), 'pages' => $to - $from]);
+
+            $fields = $last['fields'];
+            if ($previous !== null) {
+                // Rede de segurança do «nunca substituas»: o prompt pede-o, isto garante-o.
+                $fields = self::keepFound($previous, $fields);
+            }
+            $previous = $fields;
+            $tokens['prompt_tokens'] += (int) ($last['response']['prompt_tokens'] ?? 0);
+            $tokens['completion_tokens'] += (int) ($last['response']['completion_tokens'] ?? 0);
+        }
+
+        return $this->finish($previous, json_encode(['fields' => $previous], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $tokens, [
+            'path' => 'vision', 'pages' => count($images), 'parts' => count($parts),
+            'image_bytes' => array_sum(array_map('strlen', $images)),
+        ]);
+    }
+
+    /**
+     * $next com tudo o que $previous já tinha (valor não nulo) reposto: um
+     * campo `{value, confidence}` já encontrado nunca muda; objetos juntam-se
+     * chave a chave; nas listas (cenários) os primeiros elementos ficam e o
+     * que a parte acrescentou vem depois.
+     */
+    private static function keepFound(mixed $previous, mixed $next): mixed
+    {
+        if (! is_array($previous)) {
+            return $previous === null ? $next : $previous;
+        }
+        if (array_key_exists('value', $previous)) {
+            return $previous['value'] !== null ? $previous : (is_array($next) ? $next : $previous);
+        }
+        if (! is_array($next)) {
+            return $previous;
+        }
+
+        if (array_is_list($previous)) {
+            $merged = [];
+            foreach ($previous as $i => $item) {
+                $merged[$i] = self::keepFound($item, $next[$i] ?? null);
+            }
+            foreach (array_slice($next, count($previous)) as $item) {
+                $merged[] = $item;
+            }
+
+            return $merged;
+        }
+
+        foreach ($previous as $key => $value) {
+            $next[$key] = self::keepFound($value, $next[$key] ?? null);
+        }
+
+        return $next;
+    }
+
     /**
      * Uma chamada ao modelo e tudo o que vem depois, igual para o texto e para
      * as imagens. $context vai para o log (contagens, nunca conteúdo).
      */
     private function extract(array $messages, array $context): array
+    {
+        $call = $this->callModel($messages, $context);
+
+        return $this->finish($call['fields'], $call['raw'], [
+            'prompt_tokens' => $call['response']['prompt_tokens'] ?? null,
+            'completion_tokens' => $call['response']['completion_tokens'] ?? null,
+        ], $context);
+    }
+
+    /**
+     * Uma chamada ao modelo: a resposta, cortada ou não, e o JSON descodificado.
+     *
+     * @return array{fields: array, raw: string, response: array}
+     */
+    private function callModel(array $messages, array $context): array
     {
         $response = $this->provider->chat($messages);
 
@@ -177,8 +322,12 @@ class FineExtractionService
             throw new RuntimeException('A resposta do serviço de IA foi cortada antes do fim (a FINE tem mais cenários do que o limite de resposta permite). Avisa a equipa técnica — limite FINE_MAX_TOKENS.');
         }
 
-        $fields = $this->decodeStrictJson($raw);
+        return ['fields' => $this->decodeStrictJson($raw), 'raw' => $raw, 'response' => $response];
+    }
 
+    /** Tudo o que vem depois do modelo: normalizar, exigir uma FINE, registar. */
+    private function finish(array $fields, string $raw, array $tokens, array $context): array
+    {
         $normalized = $this->mapper->normalize($fields);
 
         // LF-100211 (S1): um PDF que não é uma FINE (processo 215, stress test
@@ -189,10 +338,7 @@ class FineExtractionService
             throw new RuntimeException(self::NOT_A_FINE_MESSAGE);
         }
 
-        Log::info('FINE extraction completed', $context + [
-            'prompt_tokens' => $response['prompt_tokens'] ?? null,
-            'completion_tokens' => $response['completion_tokens'] ?? null,
-        ]);
+        Log::info('FINE extraction completed', $context + $tokens);
 
         $normalized['raw_response'] = $raw;
 

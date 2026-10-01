@@ -478,6 +478,13 @@ return [
         'vision_max_pages' => is_numeric(env('FINE_VISION_MAX_PAGES')) ? max(1, (int) env('FINE_VISION_MAX_PAGES')) : 30,
         // Lado maior de cada página, em píxeis (ver FineExtractionService::pdfToImages).
         'vision_scale_to' => is_numeric(env('FINE_VISION_SCALE_TO')) ? max(256, (int) env('FINE_VISION_SCALE_TO')) : 1024,
+        // Tokens de entrada que UM pedido de imagens pode pedir (páginas + prompt +
+        // resposta máxima, que o Azure reserva à cabeça na quota por minuto). Se a
+        // FINE não couber, lê-se em partes sequenciais, cada uma a completar o
+        // JSON da anterior. Medido em dev (01/10): ~900 tokens reais por página a
+        // 1024 px, mas o Azure reserva ~1250.
+        'vision_max_input_tokens' => is_numeric(env('FINE_VISION_MAX_INPUT_TOKENS')) ? max(1000, (int) env('FINE_VISION_MAX_INPUT_TOKENS')) : 36000,
+        'vision_tokens_per_page' => is_numeric(env('FINE_VISION_TOKENS_PER_PAGE')) ? max(1, (int) env('FINE_VISION_TOKENS_PER_PAGE')) : 1250,
         // Tempo máximo de UM pedido ao Azure na FINE (a Mida fica com 60 s): o
         // modelo demora mais a ler 30 imagens do que 100k caracteres de texto.
         'request_timeout_seconds' => is_numeric(env('FINE_REQUEST_TIMEOUT_SECONDS')) ? max(10, (int) env('FINE_REQUEST_TIMEOUT_SECONDS')) : 150,

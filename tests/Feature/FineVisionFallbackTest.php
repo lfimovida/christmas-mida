@@ -7,7 +7,8 @@ use App\Services\Fine\FineFieldMapper;
 use App\Services\Mida\AzureOpenAIProvider;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\MidaProviderException;
-use Illuminate\Support\Facades\Log;
+use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Event;
 use RuntimeException;
 use Tests\Fixtures\FineSyntheticText;
 use Tests\TestCase;
@@ -276,20 +277,28 @@ class FineVisionFallbackTest extends TestCase
     /** O log diz que caminho correu e quantas páginas — nunca o conteúdo. */
     public function test_the_log_names_the_path_without_content(): void
     {
-        Log::spy();
+        $logged = [];
+        Event::listen(MessageLogged::class, function (MessageLogged $event) use (&$logged) {
+            $logged[] = [$event->level, $event->message, $event->context];
+        });
         $scrambled = FineSyntheticText::scrambled(20);
         $pdf = $this->stubPdftotext($scrambled);
         $this->stubPdftoppm(3);
 
         (new FineExtractionService($this->provider(), new FineFieldMapper()))->extractFromPdf($pdf);
 
-        Log::shouldHaveReceived('info')->withArgs(
-            fn ($message, $context = []) => $message === 'FINE extraction completed' && ($context['path'] ?? null) === 'vision' && ($context['pages'] ?? null) === 3
-        )->once();
-        Log::shouldHaveReceived('warning')->withArgs(
-            fn ($message, $context = []) => str_contains($message, 'unreadable text layer') && ($context['reason'] ?? null) === 'not_language'
-        )->once();
-        Log::shouldNotHaveReceived('info', [fn ($message, $context = []) => str_contains(json_encode($context), mb_substr($scrambled, 0, 20))]);
+        $completed = array_values(array_filter($logged, fn ($entry) => $entry[1] === 'FINE extraction completed'));
+        $this->assertCount(1, $completed);
+        $this->assertSame('vision', $completed[0][2]['path']);
+        $this->assertSame(3, $completed[0][2]['pages']);
+        $unreadable = array_values(array_filter($logged, fn ($entry) => str_contains($entry[1], 'unreadable text layer')));
+        $this->assertSame('not_language', $unreadable[0][2]['reason'] ?? null);
+
+        // Nenhum pedaço do texto (dados de cliente) nem das imagens nos logs.
+        $all = json_encode($logged, JSON_UNESCAPED_UNICODE);
+        foreach ([mb_substr($scrambled, 0, 12), mb_substr($scrambled, 5000, 12), base64_encode('jpeg-page-01')] as $needle) {
+            $this->assertStringNotContainsString($needle, $all);
+        }
     }
 
     /**
@@ -317,5 +326,241 @@ class FineVisionFallbackTest extends TestCase
         $this->assertSame(1024, max($width, $height), 'o lado maior é o -scale-to');
         // Os ficheiros temporários das páginas foram apagados.
         $this->assertSame([], glob(sys_get_temp_dir() . '/fine_vision_*') ?: []);
+    }
+
+    // ---- LF-100447: a FINE que não cabe num só pedido lê-se em partes ----
+
+    /** Respostas por ordem de chamada; um RuntimeException é lançado em vez de devolvido. */
+    private function sequence(array $steps): object
+    {
+        return new class($steps) implements MidaProvider {
+            public array $calls = [];
+
+            public function __construct(private array $steps) {}
+
+            public function chat(array $messages, array $tools = []): array
+            {
+                $step = $this->steps[count($this->calls)] ?? end($this->steps);
+                $this->calls[] = $messages;
+                if ($step instanceof \Throwable) {
+                    throw $step;
+                }
+                $finish = 'stop';
+                if (is_array($step)) {
+                    [$step, $finish] = $step;
+                }
+
+                return ['content' => $step, 'tool_calls' => [], 'finish_reason' => $finish, 'prompt_tokens' => 10, 'completion_tokens' => 5, 'total_tokens' => 15];
+            }
+
+            public function name(): string
+            {
+                return 'fake';
+            }
+        };
+    }
+
+    private static function reply(array $fields): string
+    {
+        return json_encode(['fields' => $fields]);
+    }
+
+    /** Orçamento em que cabem exatamente $pagesPerRequest páginas por pedido. */
+    private function fitPages(int $pagesPerRequest): void
+    {
+        $perPage = 10000;
+        $maxTokens = 1000;
+        $prompt = (new \ReflectionMethod(FineExtractionService::class, 'systemPrompt'));
+        $service = new FineExtractionService($this->provider(), new FineFieldMapper());
+        $fixed = (int) ceil(strlen($prompt->invoke($service)) / 3) + 400 + $maxTokens;
+        config([
+            'services.fine.vision_tokens_per_page' => $perPage,
+            'services.fine.max_tokens' => $maxTokens,
+            'services.fine.vision_max_input_tokens' => $fixed + $maxTokens + $pagesPerRequest * $perPage,
+        ]);
+    }
+
+    /** O número de cada página de imagem de um pedido (jpeg-page-NN), pela ordem. */
+    private static function pageNumbers(array $messages): array
+    {
+        return array_map(
+            fn ($part) => (int) substr(base64_decode(substr($part['image_url']['url'], strlen('data:image/jpeg;base64,'))), -2),
+            self::imageParts($messages)
+        );
+    }
+
+    private static function userText(array $messages): string
+    {
+        return $messages[1]['content'][0]['text'];
+    }
+
+    private function extractParts(object $provider, int $pages, int $fit): array
+    {
+        $pdf = $this->stubPdftotext(FineSyntheticText::scrambled(20));
+        $this->stubPdftoppm($pages);
+        $this->fitPages($fit);
+
+        return (new FineExtractionService($provider, new FineFieldMapper()))->extractFromPdf($pdf);
+    }
+
+    public function test_a_fine_that_fits_the_budget_goes_in_one_request(): void
+    {
+        $provider = $this->sequence([self::reply(self::FIELDS)]);
+
+        $this->extractParts($provider, pages: 6, fit: 6);
+
+        $this->assertCount(1, $provider->calls);
+        $this->assertSame([1, 2, 3, 4, 5, 6], self::pageNumbers($provider->calls[0]));
+        $this->assertStringNotContainsString('Já foi extraído', self::userText($provider->calls[0]));
+    }
+
+    public function test_a_fine_over_the_budget_is_read_in_overlapping_parts_chained_by_json(): void
+    {
+        $part1 = self::reply(['mutuante_nome' => ['value' => 'Banco Marcador Um', 'confidence' => 0.9], 'montante_credito' => ['value' => 150000, 'confidence' => 0.9]]);
+        $part2 = self::reply(['mutuante_nome' => ['value' => 'Banco Marcador Um', 'confidence' => 0.9], 'montante_credito' => ['value' => 150000, 'confidence' => 0.9], 'tan' => ['value' => 3.25, 'confidence' => 0.8]]);
+        $part3 = self::reply(['mutuante_nome' => ['value' => 'Banco Marcador Um', 'confidence' => 0.9], 'montante_credito' => ['value' => 150000, 'confidence' => 0.9], 'tan' => ['value' => 3.25, 'confidence' => 0.8], 'prazo_meses' => ['value' => 360, 'confidence' => 0.8]]);
+        $provider = $this->sequence([$part1, $part2, $part3]);
+
+        $result = $this->extractParts($provider, pages: 10, fit: 4);
+
+        $this->assertCount(3, $provider->calls);
+        // Sobreposição de uma página: 1-4, 4-7, 7-10.
+        $this->assertSame([1, 2, 3, 4], self::pageNumbers($provider->calls[0]));
+        $this->assertSame([4, 5, 6, 7], self::pageNumbers($provider->calls[1]));
+        $this->assertSame([7, 8, 9, 10], self::pageNumbers($provider->calls[2]));
+        // A primeira parte não leva JSON; a segunda leva o da primeira; a terceira o da segunda.
+        $this->assertStringNotContainsString('Já foi extraído', self::userText($provider->calls[0]));
+        $this->assertStringContainsString('Banco Marcador Um', self::userText($provider->calls[1]));
+        $this->assertStringNotContainsString('"tan"', self::userText($provider->calls[1]));
+        $this->assertStringContainsString('"tan"', self::userText($provider->calls[2]));
+        // O sistema é o mesmo em todas as partes.
+        $this->assertSame($provider->calls[0][0], $provider->calls[2][0]);
+        // O resultado é o da última parte, tratado como sempre.
+        $this->assertSame(150000.0, (float) $result['extracted']['montante_credito']['value']);
+        $this->assertSame(360.0, (float) $result['extracted']['prazo_meses']['value']);
+        $this->assertSame(3.25, (float) $result['extracted']['tan']['value']);
+    }
+
+    public function test_a_later_part_never_overwrites_a_value_already_found(): void
+    {
+        $provider = $this->sequence([
+            self::reply([
+                'montante_credito' => ['value' => 150000, 'confidence' => 0.9],
+                'prazo_meses' => ['value' => null, 'confidence' => 0],
+                'cenarios' => [['tan' => ['value' => 3.25, 'confidence' => 0.9], 'spread' => ['value' => null, 'confidence' => 0]]],
+            ]),
+            self::reply([
+                'montante_credito' => ['value' => 999999, 'confidence' => 0.99],
+                'prazo_meses' => ['value' => 300, 'confidence' => 0.8],
+                'cenarios' => [
+                    ['tan' => ['value' => 7.77, 'confidence' => 0.99], 'spread' => ['value' => 1.1, 'confidence' => 0.8]],
+                    ['tan' => ['value' => 4.5, 'confidence' => 0.8]],
+                ],
+            ]),
+        ]);
+
+        $result = $this->extractParts($provider, pages: 7, fit: 4);
+
+        $this->assertCount(2, $provider->calls);
+        $fields = json_decode($result['raw_response'], true)['fields'];
+        $this->assertSame(150000, $fields['montante_credito']['value'], 'o valor já encontrado fica');
+        $this->assertSame(0.9, $fields['montante_credito']['confidence']);
+        $this->assertSame(300, $fields['prazo_meses']['value'], 'o que estava a null preenche-se');
+        $this->assertCount(2, $fields['cenarios'], 'o cenário novo acrescenta-se');
+        $this->assertSame(3.25, $fields['cenarios'][0]['tan']['value'], 'o cenário já encontrado fica');
+        $this->assertSame(1.1, $fields['cenarios'][0]['spread']['value'], 'o buraco do cenário preenche-se');
+        $this->assertSame(4.5, $fields['cenarios'][1]['tan']['value']);
+    }
+
+    /** A primeira parte pode ser só capa: sem campos-chave não é «não é uma FINE». */
+    public function test_a_first_part_without_key_fields_is_not_an_error_if_a_later_part_finds_them(): void
+    {
+        $provider = $this->sequence([
+            self::reply(['mutuante_nome' => ['value' => 'Banco Exemplo', 'confidence' => 0.9]]),
+            self::reply(self::FIELDS),
+        ]);
+
+        $result = $this->extractParts($provider, pages: 7, fit: 4);
+
+        $this->assertCount(2, $provider->calls);
+        $this->assertSame(150000.0, (float) $result['extracted']['montante_credito']['value']);
+    }
+
+    public function test_no_key_field_in_any_part_gives_the_unreadable_message(): void
+    {
+        $empty = self::reply(['mutuante_nome' => ['value' => 'Banco Exemplo', 'confidence' => 0.9]]);
+        $provider = $this->sequence([$empty, $empty]);
+
+        $this->expectExceptionMessage(FineExtractionService::UNREADABLE_PDF_MESSAGE);
+        $this->extractParts($provider, pages: 7, fit: 4);
+    }
+
+    public function test_a_failure_in_a_later_part_fails_the_whole_extraction(): void
+    {
+        $first = self::reply(self::FIELDS);
+        $cases = [
+            'json inválido' => ['not json at all', FineExtractionService::UNREADABLE_PDF_MESSAGE],
+            'erro do serviço' => [new MidaProviderException('Falha ao contactar o serviço de IA (HTTP 500).', 500), 'Falha ao contactar o serviço de IA (HTTP 500).'],
+            '429' => [new MidaProviderException(AzureOpenAIProvider::RATE_LIMITED_MESSAGE, 429), FineExtractionService::VISION_RATE_LIMITED_MESSAGE],
+            'resposta cortada' => [[$first, 'length'], 'cortada antes do fim'],
+        ];
+        foreach ($cases as $label => [$step, $message]) {
+            $provider = $this->sequence([$first, $step]);
+            try {
+                $this->extractParts($provider, pages: 7, fit: 4);
+                $this->fail("{$label}: esperava-se um erro, não uma FINE meio preenchida.");
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString($message, $e->getMessage(), $label);
+            }
+            $this->assertCount(2, $provider->calls, $label);
+        }
+    }
+
+    public function test_the_log_says_how_many_parts_without_content(): void
+    {
+        $logged = [];
+        Event::listen(MessageLogged::class, function (MessageLogged $event) use (&$logged) {
+            $logged[] = [$event->level, $event->message, $event->context];
+        });
+        $provider = $this->sequence([self::reply(['mutuante_nome' => ['value' => 'Banco Marcador Dois', 'confidence' => 0.9]]), self::reply(self::FIELDS)]);
+
+        $this->extractParts($provider, pages: 7, fit: 4);
+
+        $completed = array_values(array_filter($logged, fn ($entry) => $entry[1] === 'FINE extraction completed'));
+        $this->assertCount(1, $completed);
+        $this->assertSame(2, $completed[0][2]['parts']);
+        $this->assertSame(7, $completed[0][2]['pages']);
+        $this->assertSame(20, $completed[0][2]['prompt_tokens'], 'soma das partes');
+        $this->assertStringNotContainsString('Banco Marcador Dois', json_encode($logged, JSON_UNESCAPED_UNICODE));
+    }
+
+    /** O texto legível não sabe de imagens nem de partes, caiba ou não o orçamento. */
+    public function test_the_text_path_ignores_the_vision_budget(): void
+    {
+        $pdf = $this->stubPdftotext(FineSyntheticText::readable(20));
+        $this->stubPdftoppm(30);
+        config(['services.fine.vision_max_input_tokens' => 1000]);
+        $provider = $this->sequence([self::reply(self::FIELDS)]);
+
+        (new FineExtractionService($provider, new FineFieldMapper()))->extractFromPdf($pdf);
+
+        $this->assertCount(1, $provider->calls);
+        $this->assertIsString($provider->calls[0][1]['content']);
+        $this->assertFileDoesNotExist($this->dir . '/pdftoppm.args');
+    }
+
+    /** Orçamento absurdamente pequeno: continua a avançar (2 páginas por parte). */
+    public function test_a_tiny_budget_still_terminates_with_two_pages_per_part(): void
+    {
+        $provider = $this->sequence([self::reply(self::FIELDS)]);
+        $pdf = $this->stubPdftotext(FineSyntheticText::scrambled(20));
+        $this->stubPdftoppm(5);
+        config(['services.fine.vision_max_input_tokens' => 1000]);
+
+        (new FineExtractionService($provider, new FineFieldMapper()))->extractFromPdf($pdf);
+
+        $this->assertCount(4, $provider->calls);
+        $this->assertSame([1, 2], self::pageNumbers($provider->calls[0]));
+        $this->assertSame([4, 5], self::pageNumbers($provider->calls[3]));
     }
 }
