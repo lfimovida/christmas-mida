@@ -14,6 +14,7 @@ import { csrfHeaders } from "@/lib/csrfToken";
 import { CollapseMemoryProvider, useCollapseMemory } from "@/lib/collapseMemory";
 import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal";
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
+import ResendDocsRequestModal from "@/Components/ProcessManagement/ResendDocsRequestModal";
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import SendWithoutFineDialog from "@/Components/ProcessManagement/SendWithoutFineDialog";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
@@ -1629,7 +1630,7 @@ function deliveryNote(delivery, forRgpd = false) {
     }
 }
 
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, firstHolderOptIn = false, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, fundingProposal = null, addedAt = null, addedBy = null, onRemove = null, removing = false }) {
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, firstHolderOptIn = false, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, resendAsksStage = false, resendStage = null, fundingProposal = null, addedAt = null, addedBy = null, onRemove = null, removing = false }) {
     const [isEditing, setIsEditing] = useState(false);
     // Uma caixa por titular: a chave leva o id para as duas se lembrarem em
     // separado (LF-1086).
@@ -1663,17 +1664,20 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
     // LF-100332: sem ficha de financiamento a linha verde não se desenha.
     const docsLine = holderDocsStatusLine({ fundingProposal, docsSubmitted, docsMissing });
 
-    const handleResendDocsRequest = () => {
+    // LF-100450: past «Documentos requisitados» o botão pergunta primeiro se o
+    // processo fica onde está (por omissão) ou é devolvido a essa etapa.
+    const [resendChoiceOpen, setResendChoiceOpen] = useState(false);
+    const handleResendDocsRequest = (returnToDocsRequested = false) => {
         if (!proposalId) return;
         setResendingDocs(true);
-        router.post(route('process.docs-request.resend', { proposalId }), {}, {
+        router.post(route('process.docs-request.resend', { proposalId }), { return_to_docs_requested: returnToDocsRequested === true }, {
             preserveScroll: true,
             // resendToast surfaces the flash warning the server sets when the
             // email failed but the WhatsApp went out (LF-152).
             onSuccess: (page) => handleToast(resendToast(page, 'Pedido de documentos reenviado ao cliente')),
             // LF-1133: o servidor diz PORQUÊ (endereço inválido, relay…).
             onError: (errors) => handleToast({ message: 'Não foi possível reenviar o pedido', description: errors?.docs_resend, type: 'error' }),
-            onFinish: () => setResendingDocs(false),
+            onFinish: () => { setResendingDocs(false); setResendChoiceOpen(false); },
         });
     };
 
@@ -2046,7 +2050,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                                 <div className="flex flex-col items-start sm:items-end gap-0.5">
                                     <button
                                         type="button"
-                                        onClick={handleResendDocsRequest}
+                                        onClick={() => (resendAsksStage ? setResendChoiceOpen(true) : handleResendDocsRequest(false))}
                                         disabled={resendingDocs}
                                         className="px-4 py-1.5 rounded-full bg-accent text-white text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
                                     >
@@ -2057,6 +2061,13 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                                             {deliveryNote(docsResendDelivery)}
                                         </span>
                                     )}
+                                    <ResendDocsRequestModal
+                                        open={resendChoiceOpen}
+                                        stage={resendStage}
+                                        sending={resendingDocs}
+                                        onConfirm={handleResendDocsRequest}
+                                        onClose={() => setResendChoiceOpen(false)}
+                                    />
                                 </div>
                             )}
                         </div>
@@ -8371,6 +8382,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             proposalId={proposal?.id}
                                             rgpdResendDelivery={holder1Data.rgpd_resend_delivery}
                                             docsResendDelivery={holder1Data.docs_resend_delivery}
+                                            resendAsksStage={!!docsRequest.resend_asks_stage}
+                                            resendStage={proposal?.stage}
                                             whatsappOptIn={holder1Data.whatsapp_opt_in}
                                             whatsappOptInAt={holder1Data.whatsapp_opt_in_at}
                                             whatsappOptInBy={holder1Data.whatsapp_opt_in_by}

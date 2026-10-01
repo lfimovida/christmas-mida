@@ -618,8 +618,18 @@ class ProcessManagementController extends Controller
             return back()->withErrors(['docs_resend' => 'O RGPD não está aceite por todos os titulares — não é possível enviar o pedido de documentos.']);
         }
 
+        // LF-100450: um reenvio não muda a etapa. Só devolve o processo a
+        // «Documentos requisitados» (e reinicia a janela do cliente) quando a
+        // gestora o pede de forma explícita e o processo está para lá dessa etapa.
+        $validated = $request->validate(['return_to_docs_requested' => 'nullable|boolean']);
+
         $docsWhatsApp = null;
-        $ok = \App\Services\FundingDocumentRequestService::dispatch($proposal, $docsWhatsApp);
+        $ok = \App\Services\FundingDocumentRequestService::dispatch(
+            $proposal,
+            $docsWhatsApp,
+            (bool) ($validated['return_to_docs_requested'] ?? false),
+            Auth::user()
+        );
 
         // dispatch() returns the EMAIL result, and the WhatsApp half is sent
         // outside that guard — so "email failed" never meant "the client got
@@ -689,7 +699,10 @@ class ProcessManagementController extends Controller
         $newType = $proposal->proposalDetails?->financing_type;
 
         // Reopen the upload if the client had already submitted / it was approved.
-        if ($proposal->docs_submitted_at || $proposal->docs_approved_at) {
+        // Reopening is the one case where the process goes back to "Documentos
+        // requisitados" (as reject() does): the documents have to be sent again.
+        $reopened = (bool) ($proposal->docs_submitted_at || $proposal->docs_approved_at);
+        if ($reopened) {
             $proposal->docs_submitted_at = null;
             $proposal->docs_approved_at = null;
             $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal) {
@@ -774,7 +787,11 @@ class ProcessManagementController extends Controller
             ]);
         }
 
-        $ok = \App\Services\FundingDocumentRequestService::dispatch($proposal);
+        $ok = \App\Services\FundingDocumentRequestService::dispatch(
+            $proposal,
+            returnToDocsRequested: $reopened,
+            by: Auth::user()
+        );
 
         if (!$ok) {
             return back()->withErrors(['docs_resend' => 'Não foi possível reenviar o pedido de documentos. Verifica a configuração de email.']);
@@ -4247,6 +4264,9 @@ class ProcessManagementController extends Controller
                     // Whether RGPD is currently accepted by all holders. The UI uses
                     // this to only offer a docs-request resend when consent is live.
                     'rgpd_accepted'               => $proposal->rgpdFullyAccepted(),
+                    // LF-100450: past «Documentos requisitados» the resend asks
+                    // the gestora whether to also send the process back.
+                    'resend_asks_stage'           => Proposal::stageIsPastDocsRequested($proposal->stage),
                     'sent_at_formatted'           => $proposal->docs_request_sent_at?->format('d-m-Y H:i'),
                     'send_failed'                 => (bool) $proposal->docs_request_send_failed,
                     'submitted_at_formatted'      => $proposal->docs_submitted_at?->format('d-m-Y H:i'),

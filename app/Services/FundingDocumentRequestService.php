@@ -17,20 +17,32 @@ use Illuminate\Support\Str;
 class FundingDocumentRequestService
 {
     /**
-     * Dispatch the docs-request email to the 1st holder and transition the
-     * proposal to "Documentos requisitados". Best-effort: a send failure does
-     * NOT block the stage transition — it just sets the `docs_request_send_failed`
-     * flag so the consultant can resend from the proposal detail UI.
-     */
-    /**
+     * Dispatch the docs-request email to the 1st holder. Best-effort: a send
+     * failure does NOT block the stage transition — it just sets the
+     * `docs_request_send_failed` flag so the consultant can resend from the
+     * proposal detail UI.
+     *
+     * LF-100450: only the FIRST send (from Novo / RGPD enviado / RGPD Submetido)
+     * moves the process to "Documentos requisitados" and starts the client's
+     * window. Any later send is a resend: the same link goes out again and
+     * stage, docs_request_sent_at and pending_side stay as they are.
+     * $returnToDocsRequested is the gestora's explicit choice to also pull a
+     * process that is past that stage back to it (restarting the window); it is
+     * ignored for a process that is not past it, or already closed.
+     *
      * @param  \App\Models\WhatsAppMessage|null  $whatsapp  Out-param: the ledger
      *         row when the WhatsApp half was actually attempted, null when a gate
      *         refused it. Optional and by reference so the existing callers are
      *         untouched — only the resend button needs to report which channels
      *         the client was actually written to.
      */
-    public static function dispatch(Proposal $proposal, &$whatsapp = null): bool
+    public static function dispatch(Proposal $proposal, &$whatsapp = null, bool $returnToDocsRequested = false, ?\App\Models\User $by = null): bool
     {
+        $oldStage = $proposal->stage;
+        $isFirstSend = in_array($oldStage, Proposal::BEFORE_DOCS_REQUEST_STAGES, true);
+        $isReturn = $returnToDocsRequested && Proposal::stageIsPastDocsRequested($oldStage);
+        $advances = $isFirstSend || $isReturn;
+
         $proposal->loadProposalDetails();
         $details = $proposal->proposalDetails;
         if (!$details) {
@@ -54,8 +66,13 @@ class FundingDocumentRequestService
         if (empty($proposal->docs_request_token)) {
             $proposal->docs_request_token = self::generateUniqueToken();
         }
-        $proposal->docs_request_sent_at = now();
-        $proposal->stage = 'Documentos requisitados';
+        if ($advances) {
+            $proposal->docs_request_sent_at = now();
+            $proposal->stage = 'Documentos requisitados';
+        } elseif ($proposal->docs_request_sent_at === null) {
+            // Legacy row with a token but no timestamp: record it once.
+            $proposal->docs_request_sent_at = now();
+        }
 
         $documents = FundingRequiredDocument::forType($details->financing_type ?? '')->get();
         // Same fallback as the public page — if the proposal has no
@@ -138,38 +155,51 @@ class FundingDocumentRequestService
                 . " no Grupo L&F, precisamos dos seus documentos. Envie aqui: {$uploadUrl} Obrigado.",
         );
 
-        // Audit the RGPD-complete milestone in ProposalStatusHistory. We
-        // deliberately don't write "RGPD Submetido" to the stage column (it
-        // would be overwritten by the line above), so the history table is the
-        // single source of truth for "all holders accepted RGPD".
-        try {
-            \App\Models\ProposalStatusHistory::create([
-                'proposal_id'        => $proposal->id,
-                'proposal_status_id' => $proposal->proposal_status_id,
-                'user_id'            => $proposal->creator_id,
-                'description'        => 'Todos os titulares aceitaram o RGPD; pedido de documentos enviado.',
-            ]);
-        } catch (\Throwable $e) {
-            Log::warning('Failed to write RGPD-complete history entry', [
-                'proposal_id' => $proposal->id,
-                'error'       => $e->getMessage(),
-            ]);
+        // Audit trail. The first send is also the "RGPD complete" milestone: we
+        // deliberately don't write "RGPD Submetido" to the stage column (it would
+        // be overwritten above), so the history table is the single source of
+        // truth for "all holders accepted RGPD". A resend says so instead — it
+        // must not claim an acceptance that did not just happen.
+        $lines = [$isFirstSend
+            ? 'Todos os titulares aceitaram o RGPD; pedido de documentos enviado.'
+            : 'Pedido de documentos reenviado'];
+        if ($isReturn) {
+            $lines[] = 'Processo devolvido a Documentos requisitados por ' . ($by?->name ?? 'utilizador desconhecido');
+        }
+        foreach ($lines as $line) {
+            try {
+                \App\Models\ProposalStatusHistory::create([
+                    'proposal_id'        => $proposal->id,
+                    'proposal_status_id' => $proposal->proposal_status_id,
+                    'user_id'            => $isFirstSend ? $proposal->creator_id : ($by?->id ?? $proposal->creator_id),
+                    'description'        => $line,
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to write docs-request history entry', [
+                    'proposal_id' => $proposal->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
         }
 
         if (!$emailSent) {
-            Log::warning('Docs request email NOT sent — flag raised, stage still advanced', [
+            Log::warning('Docs request email NOT sent — flag raised', [
                 'proposal_id' => $proposal->id,
             ]);
         }
 
         // Notify creator about the consolidated transition (RGPD Submetido → Documentos requisitados),
-        // collapsing two stage notifications into one for inbox sanity.
+        // collapsing two stage notifications into one for inbox sanity. A resend
+        // that leaves the stage alone has no transition to announce.
+        if (!$advances) {
+            return $emailSent;
+        }
         try {
             // Encaminha pela gestão central de Definições de Email: o serviço
             // resolve o criador (creator_id) e outros destinatários configurados
             // e respeita o toggle is_enabled do tipo 'funding_stage_changed'.
             EmailNotificationService::send('funding_stage_changed', [
-                'old_stage'       => 'RGPD enviado',
+                'old_stage'       => $isReturn ? $oldStage : 'RGPD enviado',
                 'new_stage'       => 'Documentos requisitados',
                 'proposal_id'     => $proposal->id,
                 'proposal_number' => $proposal->number ?? null,
