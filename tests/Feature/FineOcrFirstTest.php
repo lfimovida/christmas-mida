@@ -29,7 +29,7 @@ class FineOcrFirstTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->ocrDirsBefore = glob(sys_get_temp_dir() . '/fine_ocr_*') ?: [];
+        $this->ocrDirsBefore = glob(sys_get_temp_dir() . '/fine_ocrrun_*') ?: [];
         $this->dir = sys_get_temp_dir() . '/fine-ocr-test-' . uniqid();
         mkdir($this->dir, 0700, true);
         config([
@@ -168,7 +168,7 @@ class FineOcrFirstTest extends TestCase
     /** @return list<string> os diretórios de OCR que esta corrida deixou */
     private function ocrDirs(): array
     {
-        return array_values(array_diff(glob(sys_get_temp_dir() . '/fine_ocr_*') ?: [], $this->ocrDirsBefore));
+        return array_values(array_diff(glob(sys_get_temp_dir() . '/fine_ocrrun_*') ?: [], $this->ocrDirsBefore));
     }
 
     public function test_garbage_text_goes_through_ocr_into_one_text_request_without_images(): void
@@ -304,7 +304,7 @@ class FineOcrFirstTest extends TestCase
 
         $dirs = array_unique(array_map(fn ($l) => substr($l, 4), array_filter(explode("\n", (string) file_get_contents($this->dir . '/dirs.calls')))));
         $this->assertCount(1, $dirs, 'um só diretório único por chamada');
-        $this->assertMatchesRegularExpression('#/fine_ocr_[0-9a-f]{16}$#', $dirs[0]);
+        $this->assertMatchesRegularExpression('#/fine_ocrrun_[0-9a-f]{16}$#', $dirs[0]);
         $this->assertDirectoryDoesNotExist($dirs[0]);
         $this->assertSame([], $this->ocrDirs());
     }
@@ -326,8 +326,8 @@ class FineOcrFirstTest extends TestCase
 
     public function test_stale_ocr_dirs_from_a_crash_are_swept_but_fresh_ones_are_not(): void
     {
-        $stale = sys_get_temp_dir() . '/fine_ocr_' . bin2hex(random_bytes(8));
-        $fresh = sys_get_temp_dir() . '/fine_ocr_' . bin2hex(random_bytes(8));
+        $stale = sys_get_temp_dir() . '/fine_ocrrun_' . bin2hex(random_bytes(8));
+        $fresh = sys_get_temp_dir() . '/fine_ocrrun_' . bin2hex(random_bytes(8));
         mkdir($stale, 0700);
         mkdir($fresh, 0700);
         file_put_contents($stale . '/pg-001.png', 'x');

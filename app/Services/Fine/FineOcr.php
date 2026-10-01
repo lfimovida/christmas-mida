@@ -43,7 +43,7 @@ class FineOcr
 
         self::sweepStale();
 
-        $dir = sys_get_temp_dir() . '/fine_ocr_' . bin2hex(random_bytes(8));
+        $dir = sys_get_temp_dir() . '/fine_ocrrun_' . bin2hex(random_bytes(8));
         if (! @mkdir($dir, 0700)) {
             Log::error('FINE OCR: could not create the temp dir');
 
@@ -230,7 +230,7 @@ class FineOcr
     /** Diretórios de OCR/imagem que um crash deixou para trás (RGPD: páginas de clientes). */
     private static function sweepStale(): void
     {
-        foreach (glob(sys_get_temp_dir() . '/fine_{ocr,vision}_*', GLOB_BRACE | GLOB_ONLYDIR) ?: [] as $old) {
+        foreach (glob(sys_get_temp_dir() . '/fine_{ocrrun,vision}_*', GLOB_BRACE | GLOB_ONLYDIR) ?: [] as $old) {
             if (filemtime($old) < time() - self::STALE_AFTER) {
                 foreach (glob($old . '/*') ?: [] as $file) {
                     @unlink($file);
