@@ -209,6 +209,53 @@ class ProcessEmailHttpTest extends TestCase
         $this->assertSame('contabilista@escritorio.test', $parties['other']['recipient']);
     }
 
+    /**
+     * LF-100448 — the emails that go out from «Notas sobre o processo» belong
+     * in the same conversation, in the tab of whoever received them; a note
+     * that failed to go out does not.
+     */
+    public function test_note_emails_appear_in_the_thread_in_the_recipients_tab(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001'); // holder: joana.martins@cliente.test
+        $type = \App\Http\Controllers\ProcessManagementController::PROCESS_NOTE_EMAIL_TYPE;
+        $toClient = \App\Models\ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => $type,
+            'recipient_email' => 'joana.martins@cliente.test', 'recipient_name' => 'Joana Martins',
+            'subject' => 'Nova nota no seu processo de crédito 5001', 'message_id' => 'lf.1.note1@lf.test',
+            'context' => ['body_preview' => 'Falta o recibo de agosto.'], 'sent_at' => now()->subHours(2),
+        ]);
+        // An older note, from before Message-IDs were recorded, still shows.
+        $toConsultant = \App\Models\ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => $type,
+            'recipient_email' => 'consultor@lfimovida.pt', 'recipient_name' => 'Rui Consultor',
+            'subject' => 'Nova nota no seu processo de crédito 5001',
+            'context' => ['body_preview' => 'Liga ao cliente.'], 'sent_at' => now()->subHour(),
+        ]);
+        \App\Models\ProposalEmailLog::create([
+            'proposal_id' => $proposal->id,
+            'email_type_key' => \App\Http\Controllers\ProcessManagementController::PROCESS_NOTE_EMAIL_FAILED_TYPE,
+            'recipient_email' => '—', 'recipient_name' => 'Cliente', 'subject' => 'Nova nota',
+            'context' => ['body_preview' => 'Não saiu.', 'failed' => true], 'sent_at' => now(),
+        ]);
+
+        $json = $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->assertOk()->json();
+
+        $items = collect($json['items'])->keyBy('id');
+        $this->assertCount(2, $items, 'Só as duas notas que saíram; a falhada fica em «Emails enviados».');
+
+        $client = $items['log-' . $toClient->id];
+        $this->assertSame('platform', $client['kind']);
+        $this->assertTrue($client['note']);
+        $this->assertSame('Joana Martins', $client['recipient_label']);
+        $this->assertSame('Falta o recibo de agosto.', $client['body']);
+        $this->assertNull($client['bank_name']);
+        $this->assertSame('client', $client['party']);
+
+        $this->assertSame('other', $items['log-' . $toConsultant->id]['party']);
+        $this->assertSame(['client', 'other'], array_column($json['parties'], 'key'));
+    }
+
     public function test_opening_the_thread_marks_only_her_received_emails_as_read(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');

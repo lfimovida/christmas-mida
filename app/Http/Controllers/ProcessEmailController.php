@@ -362,9 +362,37 @@ class ProcessEmailController extends Controller
                 'sort_at'   => $l->sent_at?->toIso8601String(),
                 'day'       => $l->sent_at?->toDateString(),
                 'daily_reminder' => (bool) ($l->context['daily_reminder'] ?? false),
+                'note'      => false,
             ]);
 
-        $all = $items->concat($platform)->sortBy('sort_at')->values();
+        // LF-100448: the emails sent from «Notas sobre o processo» (to the
+        // client, the consultant or the partner) belong in the same
+        // conversation — withParties() puts each one in its recipient's tab.
+        // Only the ones that went out: a failed attempt has its own key and
+        // stays in «Emails enviados». Older notes have no Message-ID and still
+        // show; they just cannot be answered back into the process.
+        $notes = ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', ProcessManagementController::PROCESS_NOTE_EMAIL_TYPE)
+            ->orderByDesc('sent_at')
+            ->limit(50)
+            ->get()
+            ->map(fn (ProposalEmailLog $l) => [
+                'kind'      => 'platform',
+                'id'        => 'log-' . $l->id,
+                'direction' => ProcessEmail::DIRECTION_OUT,
+                'to'        => [$l->recipient_email],
+                'bank_name' => null,
+                'subject'   => $l->subject,
+                'body'      => (string) ($l->context['body_preview'] ?? ''),
+                'sent_at'   => $l->sent_at?->format('d-m-Y H:i'),
+                'sort_at'   => $l->sent_at?->toIso8601String(),
+                'day'       => $l->sent_at?->toDateString(),
+                'daily_reminder'  => false,
+                'note'            => true,
+                'recipient_label' => $l->recipient_name ?: $l->recipient_email,
+            ]);
+
+        $all = $items->concat($platform)->concat($notes)->sortBy('sort_at')->values();
         [$all, $parties] = self::withParties($proposal, $all);
 
         $summaries = ProcessEmailSummary::where('proposal_id', $proposal->id)->get()->mapWithKeys(fn ($s) => [
