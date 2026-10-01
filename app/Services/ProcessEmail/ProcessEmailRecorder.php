@@ -140,6 +140,14 @@ class ProcessEmailRecorder
         }
 
         try {
+            // Nor is the holder herself, later in the same conversation: her
+            // next reply quotes the GC's answer, not the note, so the guard
+            // above does not see it.
+            if ($this->isHolder($proposal, $email->from_email)) {
+                return;
+            }
+
+
             $bank = $this->matcher->bankFor($proposal, $email->from_email, $repliedTo);
             if ($bank === null) {
                 return;
@@ -180,6 +188,20 @@ class ProcessEmailRecorder
                 'exception'   => get_class($e),
             ]);
         }
+    }
+
+    /** The sender is exactly one of the process's holders (LF-100448). */
+    private function isHolder(Proposal $proposal, ?string $address): bool
+    {
+        $address = mb_strtolower(trim((string) $address));
+        if ($address === '') {
+            return false;
+        }
+
+        $proposal->loadProposalDetails();
+
+        return collect($proposal->proposalDetails?->accountHolders ?? [])
+            ->contains(fn ($h) => mb_strtolower(trim((string) $h->email)) === $address);
     }
 
     /** @param array<int, string> $references */

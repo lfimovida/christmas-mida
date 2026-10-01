@@ -189,13 +189,18 @@ class ProcessNoteClientEmailTest extends TestCase
 
     public function test_a_note_email_that_did_not_go_out_has_no_message_id(): void
     {
-        Mail::fake();
         (new \Database\Seeders\EmailNotificationTypesSeeder())->run();
+        // A real attempt that the mail server refuses: the id was minted for
+        // it, and must not be recorded.
+        Mail::shouldReceive('to')->andThrow(new \RuntimeException('550 relay refused cliente@exemplo.pt'));
 
-        [$proposal] = $this->makeCreditProposal($this->makeUser('Consultant'), holderEmail: null);
+        [$proposal] = $this->makeCreditProposal($this->makeUser('Consultant'));
 
         $this->addClientNote($this->makeUser('CEO'), $proposal, inertia: true);
 
+        $this->assertSame(1, ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE)
+            ->count(), 'O envio ao cliente foi tentado e falhou.');
         $this->assertSame(0, ProposalEmailLog::where('proposal_id', $proposal->id)
             ->whereNotNull('message_id')
             ->count(), 'Uma tentativa que não saiu não pode ter um Message-ID a que alguém responda.');

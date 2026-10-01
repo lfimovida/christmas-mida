@@ -297,6 +297,27 @@ class ProcessEmailHttpTest extends TestCase
         $this->assertSame('contabilista@escritorio.test', $parties['other']['recipient']);
     }
 
+    /** LF-100448 review: the client in Cc of an email to the bank does not pull it out of the bank's tab. */
+    public function test_an_email_to_a_bank_with_the_client_in_cc_stays_in_the_banks_tab(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001'); // holder: joana.martins@cliente.test
+        \App\Models\ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => 'documents_sent_to_bank',
+            'recipient_email' => 'simulacoes@bpi.test', 'recipient_name' => 'BPI', 'subject' => '[LF-5001] Documentação',
+            'message_id' => 'lf.1.bank@lf.test', 'context' => ['bank_name' => 'BPI'], 'sent_at' => now()->subHours(5),
+        ]);
+        $toBank = $this->storeEmail($gc, $proposal, [
+            'direction' => 'out', 'folder' => 'Sent', 'from_email' => 'gc.teste@lfimovida.pt',
+            'to' => [['email' => 'simulacoes@bpi.test', 'name' => null]],
+            'cc' => [['email' => 'joana.martins@cliente.test', 'name' => null]],
+        ]);
+
+        $json = $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->assertOk()->json();
+
+        $this->assertSame('bank:BPI', collect($json['items'])->firstWhere('id', $toBank->id)['party']);
+    }
+
     public function test_opening_the_thread_marks_only_her_received_emails_as_read(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');

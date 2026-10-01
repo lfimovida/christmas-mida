@@ -777,14 +777,15 @@ class ProcessEmailController extends Controller
             $addresses = array_values(array_filter(array_map(fn ($a) => mb_strtolower(trim((string) $a)), $addresses)));
 
             // A bank the row names (stored on the email, or the bank send it
-            // logs) wins; then a holder's exact address beats a bank's domain
-            // (LF-100448: a client may work at the bank she is borrowing from).
+            // logs) wins; then a bank's domain, but only on addresses that are
+            // not a holder's: a holder's exact address is the client even at a
+            // bank's domain (LF-100448: a client may work at the bank she is
+            // borrowing from), while an email to the bank with her in Cc stays
+            // with the bank.
             $bank = $item['bank_name'] ?? null;
             $isHolder = (bool) array_intersect($addresses, $holderEmails->all());
-            if (! $bank && ! $isHolder) {
-                foreach ($addresses as $address) {
-                    $bank ??= $bankOf($address);
-                }
+            foreach (array_diff($addresses, $holderEmails->all()) as $address) {
+                $bank ??= $bankOf($address);
             }
 
             if ($bank) {

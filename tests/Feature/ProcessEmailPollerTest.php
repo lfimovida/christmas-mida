@@ -230,6 +230,45 @@ class ProcessEmailPollerTest extends TestCase
         $this->assertSame(0, ProposalBankResponse::whereNotNull('responded_at')->count());
     }
 
+    /**
+     * LF-100448 review — the same client, one reply later: she now answers the
+     * GC's own email (stored from her mailbox), so the reply quotes no log row.
+     * Being a holder, she still never counts as the bank she works at.
+     */
+    public function test_a_holder_at_a_banks_domain_never_marks_the_bank_later_in_the_conversation(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal, $holder] = $this->creditProcess($gc, '5001');
+        $holder->forceFill(['email' => 'joana@bpi.test'])->save();
+        $mailbox = $this->connectMailbox($gc);
+
+        ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => 'documents_sent_to_bank',
+            'recipient_email' => 'simulacoes@bpi.test', 'recipient_name' => 'BPI', 'subject' => '[LF-5001]',
+            'context' => ['bank_name' => 'BPI'], 'sent_at' => now()->subDays(2),
+        ]);
+        $gcReply = 'resposta.da.gc@lfimovida.pt';
+        ProcessEmail::create([
+            'proposal_id' => $proposal->id, 'user_id' => $gc->id, 'direction' => 'out', 'folder' => 'Sent',
+            'message_id' => $gcReply, 'message_id_hash' => ProcessEmail::hashMessageId($gcReply),
+            'from_email' => 'gc.teste@lfimovida.pt', 'to' => [['email' => 'joana@bpi.test', 'name' => null]],
+            'subject' => 'Re: Nova nota no seu processo de crédito 5001', 'body_text' => 'Obrigada.',
+            'matched_by' => 'reply', 'sent_at' => now()->subHours(3),
+        ]);
+
+        $this->imap->deliver($gc->email, $this->rawEmail([
+            'from' => 'Joana <joana@bpi.test>', 'subject' => 'Re: Re: Nova nota no seu processo de crédito 5001',
+            'body' => 'Mais uma coisa.', 'in_reply_to' => $gcReply,
+        ]));
+
+        $this->poller()->pollMailbox($mailbox->id);
+
+        $email = ProcessEmail::where('direction', 'in')->sole();
+        $this->assertSame($proposal->id, $email->proposal_id);
+        $this->assertNull($email->bank_name);
+        $this->assertSame(0, ProposalBankResponse::whereNotNull('responded_at')->count());
+    }
+
     public function test_a_daily_reminder_after_the_bank_reply_does_not_stop_it_counting(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
