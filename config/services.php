@@ -477,6 +477,32 @@ return [
         // 200k chars is ~50k tokens worst case, well inside gpt-4o's 128k window
         // (~$0.06–0.12/call); the cap only guards against pathological uploads.
         'max_chars' => (int) env('FINE_MAX_CHARS', 200000),
+        // LF-100447 — quando o texto do PDF não se lê (vazio, digitalizado, ou
+        // fontes Type 3 sem ToUnicode que dão letras trocadas), as páginas vão
+        // ao modelo como imagens. pdftoppm é do mesmo poppler-utils que o
+        // pdftotext; `?:` pela mesma razão do pdftotext_bin.
+        'pdftoppm_bin' => trim((string) env('FINE_PDFTOPPM_BIN')) ?: 'pdftoppm',
+        // Páginas enviadas no máximo (as FINEs reais têm 18–29). Cada página A4
+        // a 1024 px ≈ 765 tokens de entrada: 30 páginas ≈ 23k tokens, que contam
+        // para a quota por minuto do deployment como o texto conta.
+        'vision_max_pages' => is_numeric(env('FINE_VISION_MAX_PAGES')) ? max(1, (int) env('FINE_VISION_MAX_PAGES')) : 30,
+        // Lado maior de cada página, em píxeis (ver FineExtractionService::pdfToImages).
+        'vision_scale_to' => is_numeric(env('FINE_VISION_SCALE_TO')) ? max(256, (int) env('FINE_VISION_SCALE_TO')) : 1024,
+        // Tokens de entrada que UM pedido de imagens pode pedir (páginas + prompt +
+        // resposta máxima, que o Azure reserva à cabeça na quota por minuto). Se a
+        // FINE não couber, lê-se em partes sequenciais, cada uma a completar o
+        // JSON da anterior. Medido em dev (01/10): ~900 tokens reais por página a
+        // 1024 px, mas o Azure reserva ~1250.
+        'vision_max_input_tokens' => is_numeric(env('FINE_VISION_MAX_INPUT_TOKENS')) ? max(1000, (int) env('FINE_VISION_MAX_INPUT_TOKENS')) : 36000,
+        'vision_tokens_per_page' => is_numeric(env('FINE_VISION_TOKENS_PER_PAGE')) ? max(1, (int) env('FINE_VISION_TOKENS_PER_PAGE')) : 1250,
+        // Páginas no máximo em CADA pedido de imagens (FINE_VISION_MAX_PAGES_PER_PART):
+        // em dev a 01/10, 20 imagens num só pedido voltaram vazias (chars 0) e 3
+        // páginas leram-se bem — por isso cada parte leva poucas, mesmo que no
+        // orçamento coubessem mais. Mínimo 2, pela sobreposição de uma página.
+        'vision_max_pages_per_part' => is_numeric(env('FINE_VISION_MAX_PAGES_PER_PART')) ? max(2, (int) env('FINE_VISION_MAX_PAGES_PER_PART')) : 6,
+        // Tempo máximo de UM pedido ao Azure na FINE (a Mida fica com 60 s): o
+        // modelo demora mais a ler 30 imagens do que 100k caracteres de texto.
+        'request_timeout_seconds' => is_numeric(env('FINE_REQUEST_TIMEOUT_SECONDS')) ? max(10, (int) env('FINE_REQUEST_TIMEOUT_SECONDS')) : 150,
     ],
 
 ];

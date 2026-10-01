@@ -72,6 +72,9 @@ class AzureOpenAIProvider implements MidaStreamingProvider
      *   do pedido; a FINE usa JSON mode (`{"type": "json_object"}`, suportado
      *   em api-version 2024-10-21 no gpt-4o e no gpt-4.1). Um deployment que o
      *   recuse com 400 leva UMA nova tentativa sem ele, registada no log.
+     * @param int|null $requestTimeoutSeconds LF-100447 — tempo máximo de cada
+     *   pedido sem streaming; null = 60 s (a Mida). A FINE lida como imagens
+     *   (até 30 páginas) demora mais do que um minuto a responder.
      * @param Closure(float): void|null $sleeper Espera em segundos; os testes
      *   injetam um que só regista, para não dormirem de verdade.
      */
@@ -82,6 +85,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
         private readonly ?float $temperature = null,
         private readonly ?array $responseFormat = null,
         ?Closure $sleeper = null,
+        private readonly ?int $requestTimeoutSeconds = null,
     ) {
         $this->sleeper = $sleeper ?? static function (float $seconds): void {
             usleep((int) round(max(0.0, $seconds) * 1_000_000));
@@ -151,7 +155,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
                 if ($streaming) {
                     $request = $request->withOptions(['stream' => true]);
                 }
-                $response = $request->timeout($streaming ? 120 : 60)->post($this->url(), $payload);
+                $response = $request->timeout($streaming ? 120 : ($this->requestTimeoutSeconds ?? 60))->post($this->url(), $payload);
             } catch (ConnectionException $e) {
                 Log::error('Mida Azure OpenAI connection failed', ['error' => $e->getMessage(), 'streaming' => $streaming]);
 
