@@ -123,6 +123,9 @@ class HandleInertiaRequests extends Middleware
             // LF-1437 — o 3D Designer só chega às rotas de VisualDesignerAccess;
             // o cabeçalho esconde-lhe as notícias e o sino.
             'restrictedToVisualAssets' => $designer,
+            // LF-100391 — as categorias do «Novo ticket» da barra de topo (a
+            // janela vive no layout, em todas as páginas autenticadas).
+            'ticketCategories' => $user ? \App\Http\Controllers\SupportTicketController::categoryOptions() : [],
             // LF-100276 (adenda) — QUEM está autenticado, como um escalar estável.
             //
             // Existe para quem vive FORA do <App> e tem de saber que a PESSOA

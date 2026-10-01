@@ -886,6 +886,38 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
 
+            // LF-100391 — caixa de tickets. Os dois desligados por omissão: o
+            // aviso no sino sai sempre, o email só se alguém o ligar aqui. A
+            // mesma entrada vive na migração 2026_09_29_120100 — muda as duas.
+            [
+                'key' => 'support_ticket_created',
+                'name' => 'Tickets — Novo Ticket',
+                'description' => 'Email a quem gere os tickets (SuperAdmin e CEO) quando alguém abre um ticket.',
+                'category' => 'system',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => false,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['SuperAdmin', 'CEO'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
+                'key' => 'support_ticket_updated',
+                'name' => 'Tickets — Resposta ou Mudança de Estado',
+                'description' => 'Email ao autor do ticket quando lhe respondem ou quando o estado do ticket muda.',
+                'category' => 'system',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => false,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'user_id',
+                ],
+            ],
+
             // Public Forms
             [
                 'key' => 'contact_form_submitted',
