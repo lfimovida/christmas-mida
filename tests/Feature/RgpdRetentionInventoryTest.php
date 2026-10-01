@@ -152,6 +152,8 @@ class RgpdRetentionInventoryTest extends TestCase
 
     /** Tabela => porquê não há nada a expurgar (uma linha). */
     private const ALLOWLIST = [
+        // LF-100443: conhecimento interno partilhado, sem documentos de clientes/processos.
+        'mida_internal_documents' => 'PDFs de conhecimento interno partilhado; path privado sem associacao a um processo, nao destinado a documentos de clientes',
         // --- ligadas ao processo, sem dados do titular ---
         'mida_message_proposals'  => 'metadados: mensagem→processo, sem PII; é o que diz ao expurgo que mensagens apagar (o serviço lê-a, não a apaga)',
         'proposal_bank_managers'  => 'contacto profissional do gestor DO BANCO, não do titular',
@@ -435,6 +437,10 @@ class RgpdRetentionInventoryTest extends TestCase
 
     /** Tabelas com texto livre que não guardam dados de um titular de crédito. */
     private const FREE_TEXT_ALLOWLIST = [
+        // LF-100443: configuracao e conhecimento partilhado, nao contexto de processos.
+        'mida_data_sources'                   => 'catalogo e estado operacional das fontes; sem dados de titulares de processos',
+        'mida_data_source_audits'             => 'auditoria administrativa das fontes e autoria por colaborador; sem conteudo dos PDFs ou dados de processos',
+        'mida_internal_document_chunks'      => 'texto e embeddings de conhecimento interno partilhado; nao destinado a documentos de clientes/processos',
         // LF-1437 — releases dos modelos 3D da Mida: metadados dos ficheiros GLB,
         // configuração da cena e notas/motivos da equipa sobre a versão.
         'mida_visual_releases'                => self::MIDA_VISUAL,
