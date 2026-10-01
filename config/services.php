@@ -508,19 +508,37 @@ return [
         // segue pelo caminho de uma FINE legível (um só pedido ao modelo). Só se
         // o OCR falhar, passar o orçamento de tempo ou der texto ilegível é que
         // as páginas vão como imagens. EnvDefault pela mesma razão do `?:` acima.
-        'ocr_enabled' => (bool) EnvDefault::get('FINE_OCR_ENABLED', true),
-        'tesseract_bin' => EnvDefault::get('FINE_TESSERACT_BIN', 'tesseract'),
-        'pdfinfo_bin' => EnvDefault::get('FINE_PDFINFO_BIN', 'pdfinfo'),
-        'pdfunite_bin' => EnvDefault::get('FINE_PDFUNITE_BIN', 'pdfunite'),
-        'ocr_lang' => EnvDefault::get('FINE_OCR_LANG', 'por'),
-        // Resolução da renderização (200 dpi: ~15 s para 27 páginas Type 3).
-        'ocr_dpi' => max(72, (int) EnvDefault::get('FINE_OCR_DPI', 200)),
-        // Processos de render/OCR ao mesmo tempo (cada um usa 1 CPU). O servidor
-        // de dev tem 12 CPUs partilhados com os workers web: 6 deixa metade livre.
-        'ocr_concurrency' => max(1, (int) EnvDefault::get('FINE_OCR_CONCURRENCY', 6)),
+        // "0", "false", "off" e "no" desligam o OCR; qualquer outra coisa deixa-o ligado.
+        'ocr_enabled' => filter_var(EnvDefault::get('FINE_OCR_ENABLED', true), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true,
+        'tesseract_bin' => trim((string) EnvDefault::get('FINE_TESSERACT_BIN')) ?: 'tesseract',
+        'pdfinfo_bin' => trim((string) EnvDefault::get('FINE_PDFINFO_BIN')) ?: 'pdfinfo',
+        'pdfunite_bin' => trim((string) EnvDefault::get('FINE_PDFUNITE_BIN')) ?: 'pdfunite',
+        'ocr_lang' => trim((string) EnvDefault::get('FINE_OCR_LANG')) ?: 'por',
+        // Lado maior da página renderizada, em píxeis (2400 ≈ A4 a 200 dpi, ~15 s
+        // para 27 páginas Type 3). É um limite de píxeis e não uma resolução: uma
+        // página enorme (planta, A0) custava gigabytes de memória a 200 dpi.
+        'ocr_scale_to' => max(600, (int) EnvDefault::get('FINE_OCR_SCALE_TO', 2400)),
+        // Processos de render/OCR ao mesmo tempo NUM pedido (cada um usa 1 CPU):
+        // por omissão metade dos CPUs da máquina, no máximo 6 (dev: 12 CPUs -> 6;
+        // a caixa de produção tem 4 -> 2).
+        'ocr_concurrency' => max(1, (int) EnvDefault::get('FINE_OCR_CONCURRENCY', fn () => max(1, min(6, intdiv(\App\Services\Fine\FineOcr::cpuCount(), 2))))),
+        // OCRs ao mesmo tempo no servidor, entre pedidos. Sem lugar livre em 20 s,
+        // lêem-se as páginas como imagens.
+        'ocr_max_runs' => max(1, (int) EnvDefault::get('FINE_OCR_MAX_RUNS', 2)),
         // Orçamento de tempo de TODO o OCR; passado, lê-se como imagens. Fica bem
         // abaixo dos 300 s do pedido web: o modelo ainda demora a seguir.
-        'ocr_budget_seconds' => max(1, (int) EnvDefault::get('FINE_OCR_BUDGET_SECONDS', 90)),
+        'ocr_budget_seconds' => max(1, (int) EnvDefault::get('FINE_OCR_BUDGET_SECONDS', 75)),
+        // Segundos a esperar por um lugar de OCR (ver ocr_max_runs) antes de desistir.
+        'ocr_slot_wait_seconds' => max(0, (int) EnvDefault::get('FINE_OCR_SLOT_WAIT_SECONDS', 20)),
+        // Tempo máximo de UM passo (render ou OCR de uma página); o orçamento acima
+        // é o de todo o OCR.
+        'ocr_step_timeout_seconds' => max(1, (int) EnvDefault::get('FINE_OCR_STEP_TIMEOUT_SECONDS', 60)),
+        // Depois destes segundos desde o início da extração já não se tenta a leitura
+        // por imagem a seguir a um texto de OCR sem FINE (2–4 min não cabem nos 300 s
+        // do pedido web).
+        'vision_after_ocr_seconds' => max(0, (int) EnvDefault::get('FINE_VISION_AFTER_OCR_SECONDS', 120)),
+        // Diretório do OCR (páginas de clientes, 0700); vazio = o /tmp do sistema.
+        'ocr_tmp_dir' => trim((string) EnvDefault::get('FINE_OCR_TMP_DIR')),
         // `nice` dos processos de OCR (0 = sem nice).
         'ocr_nice' => max(0, min(19, (int) EnvDefault::get('FINE_OCR_NICE', 10))),
     ],

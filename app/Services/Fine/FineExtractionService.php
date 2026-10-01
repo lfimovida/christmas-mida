@@ -58,6 +58,9 @@ class FineExtractionService
      */
     private const AMBIGUOUS_BANK_NAMES = ['caixa'];
 
+    /** Palavras de FINE no texto do OCR a partir das quais um «não é FINE» ainda se confirma pelas imagens. */
+    private const OCR_ANCHORS_TO_RETRY = 3;
+
     public function __construct(
         private readonly MidaProvider $provider,
         private readonly FineFieldMapper $mapper,
@@ -75,6 +78,7 @@ class FineExtractionService
             throw new RuntimeException('Ficheiro FINE não encontrado ou ilegível.');
         }
 
+        $started = microtime(true);
         $text = $this->pdfToText($absolutePath);
 
         // LF-100447 — o texto só serve se se ler. Um PDF digitalizado sem OCR dá
@@ -87,6 +91,9 @@ class FineExtractionService
             Log::warning('FINE extraction: unreadable text layer — trying local OCR', [
                 'text_chars' => mb_strlen($text),
             ] + $layer);
+
+            // Páginas de clientes que um crash deixou em /tmp (OCR e imagens).
+            FineOcr::sweepStale();
 
             // Primeiro o OCR local (rápido, um só pedido ao modelo); só se não
             // der texto que se leia é que as páginas vão como imagens.
@@ -126,13 +133,24 @@ class FineExtractionService
             return $this->extract($messages, ['path' => 'text', 'text_chars' => strlen($text)]);
         }
 
-        // O OCR pode ter lido mal uma FINE verdadeira: sem nenhum número de FINE,
-        // ou sem JSON, ainda se tenta a leitura por imagem antes de desistir.
+        // O OCR pode ter lido mal uma FINE verdadeira: se o modelo não devolveu
+        // JSON, ou o texto tem cara de FINE (3+ palavras de FINE) e mesmo assim
+        // não deu nenhum número, ainda se tentam as páginas como imagem. Um texto
+        // sem palavras de FINE é outro documento: NOT_A_FINE, sem gastar uma
+        // segunda leitura (e sem a mensagem de «ilegível», que seria falsa).
         try {
             return $this->extract($messages, ['path' => 'ocr', 'text_chars' => strlen($text)]);
         } catch (RuntimeException $e) {
-            if (! in_array($e->getMessage(), [self::NOT_A_FINE_MESSAGE, self::INVALID_RESPONSE_MESSAGE], true)) {
+            $retry = $e->getMessage() === self::INVALID_RESPONSE_MESSAGE
+                || ($e->getMessage() === self::NOT_A_FINE_MESSAGE && $layer['anchors'] >= self::OCR_ANCHORS_TO_RETRY);
+            if (! $retry) {
                 throw $e;
+            }
+            // Passados estes segundos já não cabe uma leitura por imagem (2–4 min)
+            // nos 300 s do pedido web.
+            if (microtime(true) - $started > (int) config('services.fine.vision_after_ocr_seconds', 120)) {
+                Log::warning('FINE extraction: OCR text gave no FINE and there is no time left for the images');
+                throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE, 0, $e);
             }
             Log::warning('FINE extraction: OCR text gave no FINE — reading the pages as images');
 
@@ -463,7 +481,8 @@ class FineExtractionService
         try {
             $process->mustRun();
         } catch (ProcessFailedException $e) {
-            Log::error('FINE pdftotext failed', ['error' => $e->getMessage()]);
+            // Só o código de saída: a mensagem da exceção traz o stdout (o texto da FINE).
+            Log::error('FINE pdftotext failed', ['exit_code' => $process->getExitCode()]);
             throw new RuntimeException('Falha ao converter o PDF da FINE em texto. Verifique que o Poppler está instalado no servidor (apt install poppler-utils).');
         }
 

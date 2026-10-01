@@ -4,6 +4,7 @@ namespace App\Services\Fine;
 
 use Closure;
 use Illuminate\Support\Facades\Log;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
 use Throwable;
 
@@ -12,7 +13,7 @@ use Throwable;
  * lê (Type 3 sem ToUnicode, digitalizada), para o texto seguir pelo MESMO
  * caminho de uma FINE legível: um só pedido ao modelo, com o mesmo prompt.
  *
- * Cada página: pdftoppm (PNG cinzento) -> tesseract (PDF pesquisável). Os PDFs
+ * Cada página: pdftoppm (PNG cinzento, lado maior limitado) -> tesseract (PDF pesquisável). Os PDFs
  * das páginas juntam-se com pdfunite e quem chama tira o texto do resultado
  * (pdftotext -layout, o mesmo de sempre). Medido em dev (01/10, 27 páginas): ~25 s
  * no total, contra 2–4 min a ler as páginas como imagens.
@@ -29,6 +30,7 @@ class FineOcr
     /** Diretórios temporários de FINE com mais de isto (segundos) são de um crash. */
     private const STALE_AFTER = 3600;
 
+
     /**
      * O PDF pesquisável de $pdf passado a $toText (que devolve o texto dele);
      * null se o OCR está desligado, falhou, ou passou o orçamento de tempo.
@@ -41,11 +43,19 @@ class FineOcr
             return null;
         }
 
-        self::sweepStale();
+        // Entre pedidos: no máximo FINE_OCR_MAX_RUNS OCRs ao mesmo tempo neste
+        // servidor, senão N uploads seguidos arrancavam N x concorrência processos.
+        $slot = $this->acquireSlot();
+        if ($slot === null) {
+            Log::warning('FINE OCR: all OCR slots busy — skipping the OCR');
 
-        $dir = sys_get_temp_dir() . '/fine_ocrrun_' . bin2hex(random_bytes(8));
+            return null;
+        }
+
+        $dir = self::tmpBase() . '/fine_ocrrun_' . bin2hex(random_bytes(8));
         if (! @mkdir($dir, 0700)) {
             Log::error('FINE OCR: could not create the temp dir');
+            $this->releaseSlot($slot);
 
             return null;
         }
@@ -86,7 +96,43 @@ class FineOcr
                 @unlink($file);
             }
             @rmdir($dir);
+            $this->releaseSlot($slot);
         }
+    }
+
+    /**
+     * Um dos FINE_OCR_MAX_RUNS bloqueios de ficheiro (flock: o sistema solta-o
+     * se o processo morrer), à espera até FINE_OCR_SLOT_WAIT_SECONDS; null se todos
+     * estiverem ocupados — quem chama lê as páginas como imagens.
+     *
+     * @return resource|null
+     */
+    private function acquireSlot()
+    {
+        $slots = max(1, (int) config('services.fine.ocr_max_runs', 2));
+        $until = microtime(true) + max(0, (int) config('services.fine.ocr_slot_wait_seconds', 20));
+
+        do {
+            for ($i = 0; $i < $slots; $i++) {
+                $handle = @fopen(self::tmpBase() . '/fine_ocr_slot_' . $i . '.lock', 'c');
+                if ($handle !== false && flock($handle, LOCK_EX | LOCK_NB)) {
+                    return $handle;
+                }
+                if ($handle !== false) {
+                    fclose($handle);
+                }
+            }
+            usleep(200000);
+        } while (microtime(true) < $until);
+
+        return null;
+    }
+
+    /** @param  resource  $handle */
+    private function releaseSlot($handle): void
+    {
+        flock($handle, LOCK_UN);
+        fclose($handle);
     }
 
     private function pageCount(string $pdf): int
@@ -106,7 +152,7 @@ class FineOcr
     private function recognise(string $pdf, string $dir, int $pages): ?string
     {
         $concurrency = max(1, (int) config('services.fine.ocr_concurrency', 6));
-        $deadline = microtime(true) + max(1, (int) config('services.fine.ocr_budget_seconds', 90));
+        $deadline = microtime(true) + max(1, (int) config('services.fine.ocr_budget_seconds', 75));
 
         /** @var list<array{int, string}> $queue [página, fase] */
         $queue = [];
@@ -119,7 +165,7 @@ class FineOcr
         try {
             while ($queue !== [] || $active !== []) {
                 if (microtime(true) > $deadline) {
-                    Log::warning('FINE OCR: time budget exhausted', ['pages' => $pages, 'budget_seconds' => (int) config('services.fine.ocr_budget_seconds', 90)]);
+                    Log::warning('FINE OCR: time budget exhausted', ['pages' => $pages, 'budget_seconds' => (int) config('services.fine.ocr_budget_seconds', 75)]);
 
                     return null;
                 }
@@ -135,6 +181,15 @@ class FineOcr
 
                 foreach ($active as $key => [$process, $page, $stage]) {
                     if ($process->isRunning()) {
+                        // isRunning() não aplica o setTimeout; um processo preso morre aqui.
+                        try {
+                            $process->checkTimeout();
+                        } catch (ProcessTimedOutException) {
+                            Log::warning('FINE OCR: a page step timed out', ['page' => $page, 'stage' => $stage]);
+
+                            return null;
+                        }
+
                         continue;
                     }
                     unset($active[$key]);
@@ -174,7 +229,9 @@ class FineOcr
         if ($stage === 'render') {
             $argv = [
                 (string) config('services.fine.pdftoppm_bin', 'pdftoppm') ?: 'pdftoppm',
-                '-r', (string) max(72, (int) config('services.fine.ocr_dpi', 200)),
+                // Lado maior em píxeis, não resolução: uma página de 200 x 200 in
+                // a 200 dpi pedia ~3 GB de memória; assim todas as páginas custam o mesmo.
+                '-scale-to', (string) max(600, (int) config('services.fine.ocr_scale_to', 2400)),
                 '-gray', '-png', '-singlefile', '-f', (string) $page, '-l', (string) $page, $pdf, $base,
             ];
         } else {
@@ -191,7 +248,7 @@ class FineOcr
         }
 
         $process = new Process($argv, null, ['OMP_THREAD_LIMIT' => '1']);
-        $process->setTimeout(90);
+        $process->setTimeout(max(1, (int) config('services.fine.ocr_step_timeout_seconds', 60)));
 
         return $process;
     }
@@ -227,16 +284,35 @@ class FineOcr
         return $out;
     }
 
-    /** Diretórios de OCR/imagem que um crash deixou para trás (RGPD: páginas de clientes). */
-    private static function sweepStale(): void
+    /** CPUs da máquina (linhas `processor` de /proc/cpuinfo); 2 se não se conseguir saber. */
+    public static function cpuCount(): int
     {
-        foreach (glob(sys_get_temp_dir() . '/fine_{ocrrun,vision}_*', GLOB_BRACE | GLOB_ONLYDIR) ?: [] as $old) {
-            if (filemtime($old) < time() - self::STALE_AFTER) {
-                foreach (glob($old . '/*') ?: [] as $file) {
-                    @unlink($file);
+        $info = @file_get_contents('/proc/cpuinfo');
+        $count = $info === false ? 0 : preg_match_all('/^processor\s*:/m', $info);
+
+        return $count > 0 ? $count : 2;
+    }
+
+    /** Diretórios de OCR/imagem que um crash deixou para trás (RGPD: páginas de clientes). */
+    public static function sweepStale(): void
+    {
+        foreach (array_unique([sys_get_temp_dir(), self::tmpBase()]) as $base) {
+            foreach (glob($base . '/fine_{ocrrun,vision}_*', GLOB_BRACE | GLOB_ONLYDIR) ?: [] as $old) {
+                if (filemtime($old) < time() - self::STALE_AFTER) {
+                    foreach (glob($old . '/*') ?: [] as $file) {
+                        @unlink($file);
+                    }
+                    @rmdir($old);
                 }
-                @rmdir($old);
             }
         }
+    }
+
+    /** Onde ficam os diretórios e os bloqueios do OCR (FINE_OCR_TMP_DIR; por omissão o /tmp). */
+    private static function tmpBase(): string
+    {
+        $dir = trim((string) config('services.fine.ocr_tmp_dir', ''));
+
+        return $dir !== '' && is_dir($dir) ? rtrim($dir, '/') : sys_get_temp_dir();
     }
 }
