@@ -67,6 +67,8 @@ import {
     simBankMatches,
     simBankNormalize,
     simBankIsCurrentLoan,
+    simAcquisitionDrift,
+    simApplyAcquisition,
     simOrphanedBankNames,
     simRemapSourceFineIds,
     simDraftFineNotice,
@@ -75,7 +77,7 @@ import {
     simDpaPartsToText,
 } from '@/lib/simulationMap';
 import FineSourceWarning from '@/Components/ProcessManagement/FineSourceWarning';
-import { fineBankOptions, fineGroupTargets, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption } from '@/lib/fineReview';
+import { fineAcquisitionConflict, fineBankOptions, fineGroupTargets, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption } from '@/lib/fineReview';
 import { filterPartnerOptions, partnerOptionLabel } from '@/lib/businessPartnerSearch';
 import { flushSimMapSave } from '@/lib/simMapFlush';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
@@ -3105,6 +3107,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     }, [backendScenariosKey, initialMapVersion, initialMapSavedAt]);
 
     const activeScenario = scenarios[activeIdx] || scenarios[0];
+    const acquisitionDrift = simAcquisitionDrift(scenarios, defaultAcquisition);
     const banks = activeScenario.banks;
     const editableInputs = canEdit && view === "mensal";
     // Linhas visíveis dependem da vista (1º mês esconde recorrentes; mensal/anual
@@ -3294,8 +3297,13 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 const meta = FINE_MAP_FIELDS[key] || { label: key, bucket: 'expenses' };
                 const current = (col >= 0 ? targetScenario?.[meta.bucket]?.[key]?.[col] : '') || '';
                 const conf = info.confidence;
+                // LF-100451 — o valor de aquisição do PEDIDO prevalece sobre o da
+                // FINE: se divergem, o campo começa desmarcado e a revisão avisa
+                // (sem bloquear — a GC pode marcá-lo se a FINE é que está certa).
+                const conflict = key === 'valorAquisicao' ? fineAcquisitionConflict(info.value, defaultAcquisition) : null;
                 return {
                     col: key,
+                    conflict,
                     label: meta.label,
                     bucket: meta.bucket,
                     proposed: info.value,
@@ -3306,7 +3314,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     // already typed — those start unchecked so nothing is lost by
                     // accident; empty cells, and cells still holding the process
                     // seed, are pre-checked for convenience.
-                    checked: current === '' || current == null || isUntouchedSeed(key, current),
+                    checked: !conflict && (current === '' || current == null || isUntouchedSeed(key, current)),
                 };
             });
         };
@@ -4366,6 +4374,26 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 o crédito atual do cliente no meio das ofertas, como se fosse mais
                 uma. O aviso só aparece quando a palavra falta: quem já a tem não
                 precisa de o ler. */}
+            {/* LF-100451 — o valor de aquisição fica gravado por coluna: mudar o
+                valor no pedido (ou aplicar uma FINE que leu outro) deixa o mapa
+                com um valor que já não é o do pedido, e ninguém dava por isso. */}
+            {acquisitionDrift.length > 0 && (
+                <div className="mb-3 -mt-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800 sm:text-xs">
+                    <strong>O Valor de Aquisição do mapa está desatualizado.</strong> O pedido tem{' '}
+                    {simFmtMoney(simParseNum(defaultAcquisition))}, mas {acquisitionDrift.length === 1 ? 'uma coluna tem' : `${acquisitionDrift.length} colunas têm`} outro
+                    valor{acquisitionDrift.length === 1 && acquisitionDrift[0].bank ? ` («${acquisitionDrift[0].bank}»: ${acquisitionDrift[0].value})` : ''}.
+                    {canEdit && (
+                        <button
+                            type="button"
+                            onClick={() => setScenarios(prev => simApplyAcquisition(prev, defaultAcquisition))}
+                            className="ml-2 font-semibold underline"
+                        >
+                            Usar o valor do pedido em todas as colunas
+                        </button>
+                    )}
+                </div>
+            )}
+
             {isTransfer && !simBankIsCurrentLoan(scenarios[activeIdx]?.banks?.[0] || '') && (
                 <p className="mb-3 -mt-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800 sm:text-xs">
                     <strong>A 1.ª coluna é o empréstimo que o cliente tem hoje</strong>, não uma proposta.
@@ -4864,6 +4892,12 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                                 <span className="text-gray-400"> (atual: {f.current})</span>
                                             ) : null}
                                         </div>
+                                        {f.conflict && (
+                                            <p className="mt-1 text-[11px] sm:text-xs text-amber-700">
+                                                A FINE indica {f.conflict.fine}; o pedido tem {f.conflict.process} — fica o do pedido.
+                                                Assinale este campo só se a FINE é que está certa.
+                                            </p>
+                                        )}
                                     </div>
                                 </label>
                             ))}

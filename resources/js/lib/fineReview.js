@@ -1,5 +1,5 @@
 // LF-100211 — a revisão de uma FINE no Mapa de Simulações, sem React.
-import { simScenarioIsFilled, simColumnIsFilled, simBankCanonical, simBankIsCurrentLoan, simBankNormalize, simScenarioLike, SIM_BANK_ALIASES } from "./simulationMap.js";
+import { simParseNum, simFmtMoney, simScenarioIsFilled, simColumnIsFilled, simBankCanonical, simBankIsCurrentLoan, simBankNormalize, simScenarioLike, SIM_BANK_ALIASES } from "./simulationMap.js";
 
 /**
  * Revisão O-1 — o separador de destino de cada bloco (cenário) de uma FINE,
@@ -343,4 +343,21 @@ export function fineSourceWarning(source, lowQuality = false) {
         return 'Esta FINE foi lida a partir das imagens das páginas. Confirma os valores com o documento antes de aplicar.';
     }
     return null;
+}
+
+/**
+ * LF-100451 — o valor de aquisição do PEDIDO (definido pela gestora) prevalece
+ * sobre o que a FINE indica. Devolve null quando não há conflito (o pedido não
+ * tem valor, ou a FINE concorda com ele); senão os dois valores já formatados,
+ * para o aviso «A FINE indica X; o pedido tem Y — fica o do pedido» e para
+ * decidir que o campo da FINE começa desmarcado. Nunca bloqueia nada.
+ *
+ * @returns {null | {fine: string, process: string}}
+ */
+export function fineAcquisitionConflict(proposed, processValue) {
+    const process = simParseNum(processValue);
+    if (!(process > 0)) return null;
+    const fine = simParseNum(proposed);
+    if (Math.round(fine * 100) === Math.round(process * 100)) return null;
+    return { fine: simFmtMoney(fine), process: simFmtMoney(process) };
 }
