@@ -96,7 +96,9 @@ function EmailItem({ item, canReply, onReply, onSave, highlighted = false }) {
             <div className="flex justify-end">
                 <div className="max-w-[92%] sm:max-w-[80%] rounded-xl border border-dashed border-gray-300 bg-gray-50 px-3 py-2">
                     <p className="text-[11px] font-bold text-gray-500">
-                        {item.daily_reminder ? "Lembrete automático" : "Enviado pela plataforma"}
+                        {item.note
+                            ? `Nota enviada por email${item.recipient_label ? ` a ${item.recipient_label}` : ""}`
+                            : item.daily_reminder ? "Lembrete automático" : "Enviado pela plataforma"}
                         {item.bank_name ? ` ao ${item.bank_name}` : ""} · {item.sent_at}
                     </p>
                     {item.subject && <p className="text-sm font-semibold text-gray-700 break-words">{item.subject}</p>}

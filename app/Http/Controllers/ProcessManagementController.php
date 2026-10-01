@@ -6581,6 +6581,10 @@ class ProcessManagementController extends Controller
                 // quando uma nota ao parceiro não saía.
                 foreach ($recipients as $r) {
                     $isClient = !empty($r['is_client']);
+                    // LF-100448: minted before the send, like the bank emails,
+                    // so the client's reply (it quotes this id) comes back to
+                    // the process. Every attempt below reuses the same id.
+                    $messageId = \App\Services\BankEmailCorrelation::messageId($proposal);
                     try {
                         // Se o relay recusar o endereço da GC como remetente,
                         // a perna do cliente sai de novo dos financiamentos
@@ -6599,6 +6603,7 @@ class ProcessManagementController extends Controller
                                 // sem GC); internos/parceiro mantêm o default.
                                 forClient: $isClient,
                                 clientSender: $isClient ? ($sender ?? $clientSender) : null,
+                                outgoingMessageId: $messageId,
                             )),
                             ['proposal_id' => $proposal->id, 'email' => self::PROCESS_NOTE_EMAIL_TYPE],
                         );
@@ -6616,7 +6621,8 @@ class ProcessManagementController extends Controller
                             $r['email'],
                             $r['name'] ?? null,
                             $subject,
-                            null
+                            null,
+                            $messageId
                         );
                     } catch (\Throwable $e) {
                         if ($isClient) {
@@ -6933,10 +6939,13 @@ class ProcessManagementController extends Controller
         ?string $email,
         ?string $name,
         string $subject,
-        ?string $failureReason = null
+        ?string $failureReason = null,
+        ?string $messageId = null
     ): void {
+        $log = null;
+
         try {
-            \App\Models\ProposalEmailLog::create([
+            $log = \App\Models\ProposalEmailLog::create([
                 'proposal_id'     => $proposal->id,
                 // Chave distinta para o que não saiu, como já se faz com os
                 // bancos (BANK_EMAIL_FAILED_TYPE): uma tentativa falhada não
@@ -6963,6 +6972,31 @@ class ProcessManagementController extends Controller
         } catch (\Throwable $e) {
             Log::warning('Failed to write process note email log', [
                 'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+
+            return;
+        }
+
+        // LF-100448: only an email that went out can be replied to. A second,
+        // separately guarded write, as in logBankEmail(): losing the id is
+        // cheaper than losing the row.
+        if ($failureReason !== null || !$messageId) {
+            return;
+        }
+
+        // sent_at is written again with its own value: on a server whose column
+        // still has ON UPDATE CURRENT_TIMESTAMP (database clock in UTC), this
+        // UPDATE would otherwise move it an hour back in summer.
+        try {
+            \App\Models\ProposalEmailLog::whereKey($log->id)->update([
+                'message_id' => $messageId,
+                'sent_at'    => $log->sent_at,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Message-ID of the process note email could not be stored — a reply to it will not reach the process', [
+                'proposal_id' => $proposal->id,
+                'log_id'      => $log->id,
                 'error'       => $e->getMessage(),
             ]);
         }
@@ -7686,6 +7720,7 @@ class ProcessManagementController extends Controller
         }
 
         $id = null;
+        $sentAt = now();
 
         try {
             $id = \Illuminate\Support\Facades\DB::table('proposal_email_logs')->insertGetId([
@@ -7695,7 +7730,7 @@ class ProcessManagementController extends Controller
                 'recipient_name'  => $row['recipient_name'] ?? null,
                 'subject'         => $row['subject'] ?? null,
                 'context'         => json_encode($row['context'] ?? []),
-                'sent_at'         => now(),
+                'sent_at'         => $sentAt,
                 'created_at'      => now(),
                 'updated_at'      => now(),
             ]);
@@ -7716,7 +7751,8 @@ class ProcessManagementController extends Controller
         try {
             \Illuminate\Support\Facades\DB::table('proposal_email_logs')
                 ->where('id', $id)
-                ->update(['message_id' => $messageId]);
+                // sent_at again with its own value — see logProcessNoteEmail().
+                ->update(['message_id' => $messageId, 'sent_at' => $sentAt]);
         } catch (\Throwable $e) {
             Log::warning('Message-ID do email ao banco não pôde ser guardado — a resposta deste banco não será associável', [
                 'proposal_id' => $proposal->id,

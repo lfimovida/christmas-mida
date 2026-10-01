@@ -145,6 +145,100 @@ class ProcessNoteClientEmailTest extends TestCase
         $this->assertFalse((bool) $log->context['failed']);
     }
 
+    /**
+     * LF-100448 — the client's reply to a note lands in the GC's mailbox (the
+     * client leg goes out From/Reply-To = her). Without a Message-ID of ours on
+     * the row, that reply quotes an id nothing knows and never reaches the
+     * process.
+     */
+    public function test_a_note_email_records_the_message_id_it_went_out_with(): void
+    {
+        Mail::fake();
+        (new \Database\Seeders\EmailNotificationTypesSeeder())->run();
+
+        [$proposal] = $this->makeCreditProposal($this->makeUser('Consultant'));
+
+        $this->addClientNote($this->makeUser('CEO'), $proposal)->assertSessionHasNoErrors();
+
+        $messageId = ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', ProcessManagementController::PROCESS_NOTE_EMAIL_TYPE)
+            ->value('message_id');
+
+        $this->assertNotNull($messageId, 'O email da nota tem de guardar o Message-ID com que saiu.');
+        Mail::assertSent(ProcessNoteAlertMail::class, fn ($mail) => $mail->outgoingMessageId === $messageId);
+        $this->assertSame($proposal->id, \App\Services\BankEmailCorrelation::proposalIdFromMessageId($messageId));
+    }
+
+    /**
+     * LF-100448, found on dev: there sent_at has ON UPDATE CURRENT_TIMESTAMP and
+     * the database clock runs in UTC, so the write that stores the Message-ID
+     * moved a note sent at 17:37 to 16:37. That write has to carry sent_at
+     * itself — measured on the statement, since the local column has no
+     * ON UPDATE to reproduce it with. A July date, when the hour is lost.
+     */
+    public function test_storing_the_message_id_keeps_the_summer_send_time(): void
+    {
+        Mail::fake();
+        (new \Database\Seeders\EmailNotificationTypesSeeder())->run();
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-07-15 17:37:00', 'Europe/Lisbon'));
+
+        [$proposal] = $this->makeCreditProposal($this->makeUser('Consultant'));
+
+        $updates = [];
+        \Illuminate\Support\Facades\DB::listen(function ($query) use (&$updates) {
+            if (str_starts_with(strtolower($query->sql), 'update') && str_contains($query->sql, 'message_id')) {
+                $updates[] = $query->sql;
+            }
+        });
+
+        $this->addClientNote($this->makeUser('CEO'), $proposal)->assertSessionHasNoErrors();
+
+        $this->assertCount(1, $updates, 'O Message-ID da nota é gravado numa segunda escrita.');
+        $this->assertStringContainsString('sent_at', $updates[0], 'Essa escrita tem de regravar sent_at, ou um servidor com ON UPDATE muda-lhe a hora.');
+
+        $log = ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', ProcessManagementController::PROCESS_NOTE_EMAIL_TYPE)
+            ->first();
+        $this->assertSame('2026-07-15 17:37', $log->sent_at->format('Y-m-d H:i'));
+    }
+
+    /** The id has to be on the wire, not only on the Mailable: it is what the client's mail program quotes. */
+    public function test_the_note_email_leaves_with_our_message_id_header(): void
+    {
+        config(['mail.default' => 'array']);
+
+        Mail::to('cliente@exemplo.pt')->send(new ProcessNoteAlertMail(
+            noteText: 'Falta o recibo.',
+            processNumber: '5001',
+            outgoingMessageId: 'lf.7.abcdefghijklmnopqrstuvwx@lfimovida.pt',
+        ));
+
+        $sent = app('mailer')->getSymfonyTransport()->messages()->last();
+        $this->assertSame(
+            '<lf.7.abcdefghijklmnopqrstuvwx@lfimovida.pt>',
+            $sent->getOriginalMessage()->getHeaders()->get('Message-ID')->getBodyAsString()
+        );
+    }
+
+    public function test_a_note_email_that_did_not_go_out_has_no_message_id(): void
+    {
+        (new \Database\Seeders\EmailNotificationTypesSeeder())->run();
+        // A real attempt that the mail server refuses: the id was minted for
+        // it, and must not be recorded.
+        Mail::shouldReceive('to')->andThrow(new \RuntimeException('550 relay refused cliente@exemplo.pt'));
+
+        [$proposal] = $this->makeCreditProposal($this->makeUser('Consultant'));
+
+        $this->addClientNote($this->makeUser('CEO'), $proposal, inertia: true);
+
+        $this->assertSame(1, ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE)
+            ->count(), 'O envio ao cliente foi tentado e falhou.');
+        $this->assertSame(0, ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->whereNotNull('message_id')
+            ->count(), 'Uma tentativa que não saiu não pode ter um Message-ID a que alguém responda.');
+    }
+
     public function test_a_holder_without_email_warns_the_author_instead_of_failing_silently(): void
     {
         Mail::fake();
