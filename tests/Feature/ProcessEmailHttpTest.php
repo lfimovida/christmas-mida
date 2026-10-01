@@ -256,6 +256,47 @@ class ProcessEmailHttpTest extends TestCase
         $this->assertSame(['client', 'other'], array_column($json['parties'], 'key'));
     }
 
+    /**
+     * LF-100448 review: a client who works at a contacted bank is still the
+     * client, and a note to the consultant does not hijack who «Novo email» in
+     * «Outros» writes to.
+     */
+    public function test_a_holder_at_a_banks_domain_stays_in_the_client_tab_and_notes_do_not_steer_new_email(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal, $holder] = $this->creditProcess($gc, '5001');
+        $holder->forceFill(['email' => 'joana@bpi.test'])->save();
+        $type = \App\Http\Controllers\ProcessManagementController::PROCESS_NOTE_EMAIL_TYPE;
+        \App\Models\ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => 'documents_sent_to_bank',
+            'recipient_email' => 'simulacoes@bpi.test', 'recipient_name' => 'BPI', 'subject' => '[LF-5001] Documentação',
+            'message_id' => 'lf.1.bank@lf.test', 'context' => ['bank_name' => 'BPI'], 'sent_at' => now()->subHours(5),
+        ]);
+        $other = $this->storeEmail($gc, $proposal, ['from_email' => 'contabilista@escritorio.test', 'sent_at' => now()->subHours(4)]);
+        $reply = $this->storeEmail($gc, $proposal, ['from_email' => 'joana@bpi.test', 'sent_at' => now()->subHours(3)]);
+        $note = \App\Models\ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => $type,
+            'recipient_email' => 'joana@bpi.test', 'recipient_name' => 'Joana Martins', 'subject' => 'Nova nota',
+            'message_id' => 'lf.1.note@lf.test', 'context' => ['body_preview' => 'x'], 'sent_at' => now()->subHours(2),
+        ]);
+        \App\Models\ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => $type,
+            'recipient_email' => 'consultor@lfimovida.pt', 'recipient_name' => 'Rui', 'subject' => 'Nova nota',
+            'context' => ['body_preview' => 'y'], 'sent_at' => now()->subHour(),
+        ]);
+
+        $json = $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->assertOk()->json();
+
+        $partyOf = collect($json['items'])->pluck('party', 'id');
+        $this->assertSame('client', $partyOf['log-' . $note->id]);
+        $this->assertSame('client', $partyOf[$reply->id]);
+        $this->assertSame('other', $partyOf[$other->id]);
+
+        $parties = collect($json['parties'])->keyBy('key');
+        $this->assertSame('simulacoes@bpi.test', $parties['bank:BPI']['recipient']);
+        $this->assertSame('contabilista@escritorio.test', $parties['other']['recipient']);
+    }
+
     public function test_opening_the_thread_marks_only_her_received_emails_as_read(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');

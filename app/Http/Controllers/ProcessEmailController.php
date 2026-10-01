@@ -776,14 +776,20 @@ class ProcessEmailController extends Controller
                 : array_merge($item['to'] ?? [], $item['cc'] ?? []);
             $addresses = array_values(array_filter(array_map(fn ($a) => mb_strtolower(trim((string) $a)), $addresses)));
 
+            // A bank the row names (stored on the email, or the bank send it
+            // logs) wins; then a holder's exact address beats a bank's domain
+            // (LF-100448: a client may work at the bank she is borrowing from).
             $bank = $item['bank_name'] ?? null;
-            foreach ($addresses as $address) {
-                $bank ??= $bankOf($address);
+            $isHolder = (bool) array_intersect($addresses, $holderEmails->all());
+            if (! $bank && ! $isHolder) {
+                foreach ($addresses as $address) {
+                    $bank ??= $bankOf($address);
+                }
             }
 
             if ($bank) {
                 [$key, $label, $kind] = ['bank:' . $bank, $bank, 'bank'];
-            } elseif (array_intersect($addresses, $holderEmails->all())) {
+            } elseif ($isHolder) {
                 [$key, $label, $kind] = ['client', 'Cliente', 'client'];
             } else {
                 [$key, $label, $kind] = ['other', 'Outros', 'other'];
@@ -793,8 +799,10 @@ class ProcessEmailController extends Controller
             $parties[$key]['count']++;
             $parties[$key]['new'] += ! empty($item['new']) ? 1 : 0;
             // «Novo email» in this tab writes to whoever this conversation is
-            // with: the latest address seen (items come oldest first).
-            if ($addresses !== []) {
+            // with: the latest address seen (items come oldest first). A process
+            // note is not that conversation — a note to the consultant must not
+            // turn «Outros» into an email to him (LF-100448).
+            if ($addresses !== [] && empty($item['note'])) {
                 $parties[$key]['recipient'] = $addresses[0];
             }
             $item['party'] = $key;
