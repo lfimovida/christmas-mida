@@ -2,8 +2,13 @@
 
 namespace App\Services\Mida;
 
+use App\Http\Controllers\HomepageController;
 use App\Models\User;
+use App\Support\DashboardObjectiveShortcuts;
+use App\Support\HomepageNavigationAccess;
+use App\Support\ProcessManagementAccess;
 use App\Support\ReviewProposalsAccess;
+use App\Support\VisualDesignerAccess;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -12,9 +17,15 @@ use Illuminate\Support\Str;
 class MidaNavigation
 {
     public const DESTINATIONS = [
+        // Personal commissions by default; CEO/FinancialDirector resolve to the
+        // financial card's route below.
         'monthly_receipts' => ['comissoes', 'os recibos do mês'],
         'commissions' => ['comissoes', 'as comissões'],
         'processes' => ['processes', 'os processos de crédito'],
+        // O simulador interno: a página «Simular» (/simular) oferece-o a todos
+        // os perfis autenticados. O `verified` da rota não trava ninguém (User
+        // não implementa MustVerifyEmail), por isso a Mida também não exige.
+        'credit_simulator' => ['credit-simulator.internal', 'o simulador de crédito'],
         'policies' => ['proposal.review', 'as apólices'],
         'at_risk_policies' => ['reminders.at-risk', 'as apólices em risco'],
         'leads' => ['leads.index', 'as leads'],
@@ -34,7 +45,8 @@ class MidaNavigation
      * decisão de produto.
      *
      * A audiência do cartão vive nos imports JSX das homepages, não numa lista
-     * partilhada; não há fonte única de onde derivar isto em PHP. Para a lista
+     * partilhada; não há fonte única de onde derivar isto em PHP. SuperAdmin
+     * usa a homepage CEO através de HomepageController::homepageRole(). Para a lista
      * não voltar a divergir, MidaLeadCentreAudienceTest recalcula-a a partir da
      * árvore de componentes (Pages/Homepage/<Role>.jsx → … → LeadCenter) e falha
      * se deixar de coincidir com esta constante. A decisão de produto está
@@ -43,6 +55,13 @@ class MidaNavigation
     public const LEAD_CENTRE_ROLES = [
         'CEO', 'Consultant', 'Coordinator', 'JuniorDistrictDirector',
         'NationalCoordinator', 'OperationsDirector', 'TeamDirector',
+    ];
+
+    /** The Academy cards use their own pages rather than the generic library/calendar. */
+    public const ACADEMY_DESTINATIONS = [
+        'AcademyDirector' => ['documents' => 'academy.documents.index', 'calendar' => 'academy.schedule.index'],
+        'Trainer' => ['documents' => 'academy.trainer.documents.index', 'calendar' => 'academy.trainer.schedule.index'],
+        'Trainee' => ['documents' => 'academy.trainee.documents', 'calendar' => 'academy.trainee.schedule'],
     ];
 
     /**
@@ -54,6 +73,9 @@ class MidaNavigation
     private const TARGET_NOUNS = [
         'calendar' => 'calendario',
         'notifications' => 'notificacoes',
+        // Antes de «processos de credito»: sem destino próprio, o modelo
+        // mandava «abre o simulador de crédito» para /processos.
+        'credit_simulator' => 'simulador de credito(?: habitacao)?',
         'processes' => 'processos(?: de credito)?',
         'at_risk_policies' => 'apolices em risco',
         'policies' => 'apolices',
@@ -402,18 +424,43 @@ class MidaNavigation
         return null;
     }
 
+    /**
+     * «Apólices em Risco» é oferecida pelo cartão da página inicial OU pelos
+     * atalhos do /painel (DashboardObjectiveShortcuts). A rota exige a área de
+     * seguros, e o atalho do /painel não a verifica: a Mida verifica.
+     */
+    public static function offersAtRisk(User $user): bool
+    {
+        return (bool) $user->can_access_insurance
+            && (HomepageNavigationAccess::atRiskPolicies($user)
+                || DashboardObjectiveShortcuts::offers($user, 'at-risk'));
+    }
+
+    /**
+     * A página de comissões que a plataforma oferece ao papel, ou null: a
+     * financeira (cartão da CEO/Direção Financeira), a pessoal (cartão
+     * «Comissões» ou atalho ganho no /painel).
+     */
+    public static function commissionsRoute(User $user): ?string
+    {
+        if (HomepageNavigationAccess::financialCommissions($user)) {
+            return 'commissions.financial';
+        }
+        if (HomepageNavigationAccess::personalCommissions($user)
+            || DashboardObjectiveShortcuts::offers($user, 'commissions')) {
+            return 'comissoes';
+        }
+
+        return null;
+    }
+
     public function resolve(array $args, User $user): array
     {
         $destination = $args['destination'] ?? null;
         if (!is_string($destination) || !isset(self::DESTINATIONS[$destination])) {
             return $this->failure('Não reconheço essa página. Indique qual pretende abrir.');
         }
-        // Match ProcessManagementController::checkAccess, including its training view.
-        if ($destination === 'processes' && !in_array($user->getRoleNames()->first(), [
-            'CreditManager', 'CreditTeamManager', 'CEO', 'Consultant', 'TeamDirector',
-            'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator',
-            'AdministrativeCoordinator', 'OperationsDirector', 'FinancialDirector', 'Trainee',
-        ], true)) {
+        if ($destination === 'processes' && !ProcessManagementAccess::allows($user)) {
             return $this->failure('Não tem acesso a esta página com o seu perfil.');
         }
         if (in_array($destination, ['policies', 'at_risk_policies'], true) && !$user->can_access_insurance) {
@@ -426,23 +473,48 @@ class MidaNavigation
         if ($destination === 'policies' && !ReviewProposalsAccess::allows($user)) {
             return $this->failure('Não tem acesso a esta página com o seu perfil.');
         }
+        if ($destination === 'at_risk_policies' && !self::offersAtRisk($user)) {
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
+        }
         // A rota exige email confirmado; o produto restringe ainda mais quem vê
         // o Centro de Leads (ver LEAD_CENTRE_ROLES). A Mida segue a plataforma,
         // não o middleware em bruto.
-        if ($destination === 'leads' && !in_array($user->getRoleNames()->first(), self::LEAD_CENTRE_ROLES, true)) {
+        $homepageRole = HomepageController::homepageRole((string) $user->getRoleNames()->first());
+        if ($destination === 'leads' && !in_array($homepageRole, self::LEAD_CENTRE_ROLES, true)) {
             // A recusa tem de ser VERDADE: ao contrário de /processes e
-            // /proposta/revisao, a rota /leads só exige email confirmado — quem
-            // colar o URL na barra entra. O que não existe é o ecrã no perfil
+            // /proposta/revisao, a rota /leads só exige sessão — quem colar o
+            // URL na barra entra. O que não existe é o ecrã no perfil
             // dele, e é isso que a frase diz.
             return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
-        if ($destination === 'leads' && !$user->hasVerifiedEmail()) {
-            return $this->failure('Confirme o seu endereço de email antes de abrir esta página.');
+        // Sem verificação de email: o `verified` de /leads e /simulador-credito
+        // não trava ninguém (User não implementa MustVerifyEmail), e recusar aqui
+        // era dizer a quase todos que confirmassem um email que a plataforma
+        // nunca pede (MidaPlatformMapTest).
+        if (in_array($destination, ['documents', 'calendar'], true)
+            && !isset(self::ACADEMY_DESTINATIONS[$homepageRole])
+            && !HomepageNavigationAccess::genericDocumentsCalendar($user)) {
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
 
         [$routeName, $label] = self::DESTINATIONS[$destination];
+        if (in_array($destination, ['documents', 'calendar'], true)) {
+            $routeName = self::ACADEMY_DESTINATIONS[$homepageRole][$destination] ?? $routeName;
+        }
+        if (in_array($destination, ['monthly_receipts', 'commissions'], true)) {
+            $routeName = self::commissionsRoute($user);
+            if ($routeName === null) {
+                return $this->failure('Esse ecrã não faz parte do seu perfil.');
+            }
+        }
         if (!Route::has($routeName)) {
             return $this->failure('Esta página não está disponível neste ambiente.');
+        }
+        // LF-1437 — o 3D Designer é recusado fora de VisualDesignerAccess: a
+        // Mida não o manda para uma página que lhe devolve 403.
+        if (VisualDesignerAccess::restricts($user)
+            && !VisualDesignerAccess::allowsRoute(Route::getRoutes()->getByName($routeName), 'GET')) {
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
         // /apolices redirects here without selecting the policies tab.
         $parameters = $destination === 'policies' ? ['view' => 'policies'] : [];
@@ -459,6 +531,10 @@ class MidaNavigation
             // O destino é um inteiro; passa a sê-lo aqui, depois de validado.
             $parameters = ['month' => (int) $parameters['month'], 'year' => (int) $parameters['year']];
             $label .= sprintf(' (%02d/%04d)', $parameters['month'], $parameters['year']);
+            if ($routeName === 'commissions.financial') {
+                $start = sprintf('%04d-%02d-01', $parameters['year'], $parameters['month']);
+                $parameters = ['start_date' => $start, 'end_date' => date('Y-m-t', strtotime($start))];
+            }
         }
         $action = ['url' => route($routeName, $parameters, false), 'label' => $label];
 

@@ -11,6 +11,7 @@ class ManualArticle extends Model
 
     protected $fillable = [
         'slug',
+        'seed_slug',
         'title',
         'category',
         'feature_key',
@@ -22,12 +23,14 @@ class ManualArticle extends Model
         'order',
         'created_by',
         'updated_by',
+        'admin_edited_at',
     ];
 
     protected $casts = [
         'is_general' => 'boolean',
         'include_in_mida' => 'boolean',
         'order' => 'integer',
+        'admin_edited_at' => 'datetime',
     ];
 
     public function roles()

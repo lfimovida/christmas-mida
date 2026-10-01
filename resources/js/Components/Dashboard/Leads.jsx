@@ -1,5 +1,5 @@
 import React from "react";
-import { router } from "@inertiajs/react";
+import { router, usePage } from "@inertiajs/react";
 import CardSingle from "@/Components/Dashboard/CardSingle";
 import SegmentedToggle from "@/Components/Dashboard/SegmentedToggle";
 import {
@@ -100,6 +100,7 @@ const SELECT_STYLE = {
 };
 
 export default function LeadsDashboard({ resultados }) {
+    const showLeadCentre = usePage().props?.homepageNavigation?.leadCentre !== false;
     const funnel = resultados?.funnel || [];
     const kpis = resultados?.kpis || {};
     const proposalFunnel = resultados?.proposal_funnel || [];
@@ -222,13 +223,16 @@ export default function LeadsDashboard({ resultados }) {
                     <h3 className="text-primary font-bold text-sm sm:text-base uppercase">
                         Funil de Leads
                     </h3>
-                    <a
-                        href={route("leads.index")}
-                        className="inline-flex items-center gap-1.5 rounded-3xl bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary/90 transition"
-                    >
-                        Abrir Centro de Leads
-                        <IoArrowForward size={16} />
-                    </a>
+                    {/* LF-100271 — só para a audiência do «Centro de Leads» (decisão de 17/09). */}
+                    {showLeadCentre && (
+                        <a
+                            href={route("leads.index")}
+                            className="inline-flex items-center gap-1.5 rounded-3xl bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary/90 transition"
+                        >
+                            Abrir Centro de Leads
+                            <IoArrowForward size={16} />
+                        </a>
+                    )}
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
                     {funnel.map((item) => {

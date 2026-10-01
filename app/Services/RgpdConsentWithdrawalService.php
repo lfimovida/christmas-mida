@@ -158,6 +158,7 @@ class RgpdConsentWithdrawalService
             // numbers are the only link from this proposal to the inbound
             // WhatsApp messages that never matched a process.
             self::anonymiseWhatsAppMessages($proposal);
+            self::purgeProcessEmails($proposal);
             self::anonymiseAccountHolders($proposal);
             self::purgeDocuments($proposal);
             self::purgeFines($proposal);
@@ -476,6 +477,18 @@ class RgpdConsentWithdrawalService
         // one delete covers both tables plus any file whose row is already gone.
         \App\Http\Controllers\ProcessManagementController::purgeFines($proposal);
 
+        // LF-100380: os nomes das ofertas a mais, lidos antes de serem
+        // apagados — para reduzir o banco escolhido pelo cliente, lá em baixo.
+        $offerBanks = \App\Models\BankFine::where('proposal_id', $proposal->id)
+            ->whereNotNull('offer_label')
+            ->get(['bank_name', 'offer_label'])
+            ->mapWithKeys(fn ($f) => [\App\Support\BankNameMatcher::normalize($f->offer_label) => $f->bank_name])
+            ->all();
+        $fineBanks = \App\Models\BankFine::where('proposal_id', $proposal->id)
+            ->pluck('bank_name')
+            ->map(fn ($name) => \App\Support\BankNameMatcher::normalize($name))
+            ->all();
+
         // `whereNull('purged_at')` as in purgeDocuments(): a second withdrawal
         // must not restamp a row that was already expurged.
         \App\Models\BankFine::where('proposal_id', $proposal->id)
@@ -484,6 +497,9 @@ class RgpdConsentWithdrawalService
                 // O nome do ficheiro é escolhido pelo banco ou pela GC e traz,
                 // quase sempre, o nome do cliente.
                 'original_name' => self::PURGED_PLACEHOLDER,
+                // LF-100380: o nome da oferta é texto livre da GC e pode citar
+                // o cliente («CGD – obras da casa da Maria»).
+                'offer_label'   => null,
                 'path'          => null,
                 'size'          => null,
                 'purged_at'     => now(),
@@ -506,6 +522,27 @@ class RgpdConsentWithdrawalService
                 'error_message'     => null,
                 'purged_at'         => now(),
             ]);
+
+        // LF-100380: o banco escolhido pelo cliente é o cabeçalho da coluna, e
+        // o de uma oferta a mais é texto livre da GC («CGD – obras da casa da
+        // Maria»). Fica só o banco — é esse o facto que se guarda: o nome da
+        // FINE dessa oferta, o código de um banco conhecido, ou o marcador.
+        $chosen = trim((string) $proposal->selected_bank_name);
+        if ($chosen !== '' && ! isset(\App\Support\BankNameMatcher::lookup()[\App\Support\BankNameMatcher::normalize($chosen)])) {
+            $norm = \App\Support\BankNameMatcher::normalize($chosen);
+            $offerBank = collect($offerBanks)->first(fn ($bank, $label) => $label === $norm);
+            $code = \App\Support\BankNameMatcher::canonical($chosen);
+            $known = array_key_exists($code, \App\Support\BankNameMatcher::ALIASES);
+            $reduced = $offerBank ?: ($known ? $code : null);
+            // Um banco fora da tabela: fica quando é o nome de um banco de
+            // uma FINE do processo (o cabeçalho era o próprio banco).
+            if ($reduced === null && in_array($norm, $fineBanks, true)) {
+                $reduced = $chosen;
+            }
+            if ($reduced !== $chosen) {
+                Proposal::whereKey($proposal->id)->update(['selected_bank_name' => $reduced ?? self::PURGED_PLACEHOLDER]);
+            }
+        }
     }
 
     /**
@@ -1238,6 +1275,22 @@ class RgpdConsentWithdrawalService
                 'updated_at' => now(),
             ]);
 
+        // Os ficheiros da conversa (LF-100371): as fotografias, os PDFs e as
+        // mensagens de voz que o cliente mandou, e o que a gestora lhe enviou.
+        // A pasta inteira do processo sai do disco — também um ficheiro que uma
+        // descarga tenha escrito sem chegar a gravar a linha. Das colunas sai o
+        // que identifica o ficheiro ou o volta a ir buscar: o caminho, o nome
+        // que o cliente lhe deu, o sha256 (a impressão digital de um documento
+        // pessoal) e o id na Meta, com o qual o nosso token o voltaria a
+        // descarregar durante 30 dias. Fica o facto: que tipo de ficheiro, de
+        // que tamanho, quando. A cópia guardada como documento do processo é
+        // uma linha de `documents` e sai com purgeDocuments().
+        WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
+        DB::table('whatsapp_messages')
+            ->where('proposal_id', $proposal->id)
+            ->whereNotNull('media_type')
+            ->update(WhatsAppMediaService::PURGED_COLUMNS);
+
         // `error` guarda até 2000 caracteres da resposta da Meta, ou a mensagem
         // de uma exceção: texto que não controlamos e que pode citar o número ou
         // os parâmetros do template (nome do cliente). Fica só o código do erro
@@ -1339,6 +1392,7 @@ class RgpdConsentWithdrawalService
     }
 
     /**
+/**
      * `support_tickets` + `support_ticket_comments` (LF-100391).
      *
      * A ticket que o autor ligou a este processo (pelo número) fala, quase
@@ -1385,6 +1439,63 @@ class RgpdConsentWithdrawalService
     }
 
     /**
+     * Os emails do processo lidos nas caixas das gestoras e enviados por elas
+     * (LF-100372), os anexos e os resumos por IA (LF-100393).
+     *
+     * Mesma convenção do anonymiseEmailLogs e do WhatsApp: a linha do email
+     * fica — que houve um email, em que sentido, quando, de que banco —, o
+     * conteúdo não: assunto, texto, destinatários, ids de mensagem e o
+     * remetente de um email recebido (salvo quando é um banco, contacto
+     * profissional; o de um enviado é a própria gestora). Os anexos
+     * saem do disco (a pasta inteira do processo) e as linhas ficam só com o
+     * tipo e o tamanho. Os resumos por IA são texto sobre o cliente e são
+     * apagados. A deduplicação usa o hash do Message-ID, que fica: um email
+     * já expurgado que volte a ser lido não volta a entrar (e o poller também
+     * recusa processos em «Recusado RGPD»).
+     */
+    private static function purgeProcessEmails(?Proposal $proposal): void
+    {
+        if (!$proposal) {
+            return;
+        }
+
+DB::table('process_emails')
+            ->where('proposal_id', $proposal->id)
+            ->update([
+                'subject'     => self::PURGED_PLACEHOLDER,
+                'body_text'   => null,
+                'from_name'   => null,
+                'to'          => null,
+                'cc'          => null,
+                'message_id'  => null,
+                'in_reply_to' => null,
+                'references'  => null,
+                'purged_at'   => now(),
+                'updated_at'  => now(),
+            ]);
+
+        DB::table('process_emails')
+            ->where('proposal_id', $proposal->id)
+            ->where('direction', 'in')
+            ->whereNull('bank_name')
+            ->update(['from_email' => self::PURGED_PLACEHOLDER]);
+
+        \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
+
+        DB::table('process_email_attachments')
+            ->where('proposal_id', $proposal->id)
+            ->update([
+                'original_name' => null,
+                'path'          => null,
+                'sha256'        => null,
+                'status'        => \App\Models\ProcessEmailAttachment::STATUS_PURGED,
+                'updated_at'    => now(),
+            ]);
+
+        DB::table('process_email_summaries')->where('proposal_id', $proposal->id)->delete();
+    }
+
+    /**
      * In-app inbox cleanup: any notification row pointing at this proposal is
      * deleted so the client's name disappears from existing staff inboxes.
      */
@@ -1394,7 +1505,7 @@ class RgpdConsentWithdrawalService
             return;
         }
         // Notifications store data as JSON. Match either the related_model id
-        // or the data->proposal_id payload — both forms exist in the codebase.
+        // or the data->proposal_id payload ÔÇö both forms exist in the codebase.
         DB::table('notifications')
             ->where(function ($q) use ($proposal) {
                 $q->where('data->related_model_id', $proposal->id)

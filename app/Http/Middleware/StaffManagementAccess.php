@@ -9,6 +9,18 @@ use Symfony\Component\HttpFoundation\Response;
 
 class StaffManagementAccess
 {
+    /** Quem entra na gestão de staff (/equipa). Também lido pelo mapa da Mida. */
+    public const ROLES = [
+        'CEO',
+        'OperationsDirector',
+        'NationalCoordinator',
+        'AdministrativeCoordinator',
+        'TeamDirector',
+        'JuniorDistrictDirector',
+        'FinancialDirector',
+        'CreditTeamManager',
+    ];
+
     /**
      * LF-100308 — quem pode REGISTAR utilizadores (GET /equipa/criar e o POST).
      *
@@ -48,20 +60,8 @@ class StaffManagementAccess
             return redirect()->route('login');
         }
 
-        // Define roles that have access to staff management
-        $allowedRoles = [
-            'CEO',
-            'OperationsDirector',
-            'NationalCoordinator',
-            'AdministrativeCoordinator',
-            'TeamDirector',
-            'JuniorDistrictDirector',
-            'FinancialDirector',
-            'CreditTeamManager',
-        ];
-
         // Check if user has any of the allowed roles
-        $hasAccess = $user->hasAnyRole($allowedRoles);
+        $hasAccess = $user->hasAnyRole(self::ROLES);
 
         if (!$hasAccess) {
             // Redirect unauthorized users to dashboard with error message

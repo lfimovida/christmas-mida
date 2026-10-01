@@ -10,10 +10,10 @@ import { queryClient } from './lib/react-query';
 import { Toaster } from 'sonner';
 import MidaMount from '@/Components/Mida/MidaMount';
 import CookieConsentBanner from '@/Components/CookieConsent/CookieConsentBanner';
-import { initTracking } from './lib/tracking';
+import { initTracking, setTrackingAuthenticated } from './lib/tracking';
 import { handleToast } from '@/Components/toast';
 import { makeInertiaExceptionHandler } from './lib/networkError';
-import { initLivePageProps } from '@/lib/livePageProps';
+import { initLivePageProps, getLivePageProps, subscribeLivePageProps } from '@/lib/livePageProps';
 
 // Only initialise Glitchtip outside of local — set VITE_SENTRY_ENVIRONMENT to
 // development|production on the dev/prod servers to opt in.
@@ -39,10 +39,6 @@ window.addEventListener('popstate', (event) => {
         window.location.reload();
     }
 }, true); // capture phase — runs before Inertia's bubble-phase listener
-
-// Loads Google Ads / Meta Pixel only once the visitor has accepted the
-// "marketing" cookie category, and reacts to later changes of mind.
-initTracking();
 
 // LF-100070 — um pedido Inertia que fica SEM resposta (status 0: rede do
 // telemóvel caiu, ligação cortada a meio de um upload) não chama o onError de
@@ -84,6 +80,15 @@ createInertiaApp({
         // cortada a meio de uma navegação) tem de acompanhar a página actual,
         // senão fica preso ao que era verdade quando a aba abriu.
         initLivePageProps(props?.initialPage);
+
+        // Loads Google Ads / Meta Pixel only once the visitor has accepted the
+        // "marketing" cookie category, and reacts to later changes of mind.
+        // Never in a signed-in session (LF-1135) — see lib/tracking.js. Lido
+        // do store da página actual: entrar na sessão pode ser uma visita que
+        // não dispara `navigate` (mesmo URL), e o `success` cobre-a.
+        const signedIn = () => getLivePageProps().authUserId != null;
+        initTracking({ authenticated: signedIn() });
+        subscribeLivePageProps(() => setTrackingAuthenticated(signedIn()));
 
         root.render(
             <QueryClientProvider client={queryClient}>

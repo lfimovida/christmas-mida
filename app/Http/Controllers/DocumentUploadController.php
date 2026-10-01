@@ -44,6 +44,11 @@ class DocumentUploadController extends Controller
      * processo — o withdraw() bloqueia a mesma linha à entrada. Sem isto, um
      * carregamento que leu o processo antes do commit da retirada guardava o
      * documento depois da varredura, sem expurgo nenhum à frente.
+     *
+     * A escrita recebe a cópia BLOQUEADA ($locked) e é sobre ela que decide:
+     * o $proposal do controlador foi lido no início do pedido e pode já estar
+     * desatualizado — ex.: a gestão aprovou a documentação entretanto
+     * (LF-100442, «Avançar sem submissão do cliente»).
      */
     private static function underRgpdLock(Proposal $proposal, callable $write): mixed
     {
@@ -53,7 +58,7 @@ class DocumentUploadController extends Controller
                 abort(404);
             }
 
-            return $write();
+            return $write($locked);
         });
     }
 
@@ -181,7 +186,7 @@ class DocumentUploadController extends Controller
         ])->values()->all();
 
         $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $uploads, $ccIdentityByHolder, $mapUploads, $viewUrl) {
-            $isIdentityReq = $req->title === 'Cartão de Cidadão';
+            $isIdentityReq = $req->isCcSlot();
             $slots = [];
             if ($req->is_per_holder) {
                 foreach ($holders as $holder) {
@@ -254,6 +259,9 @@ class DocumentUploadController extends Controller
             'ccMissing'      => !$ccMet,
             'submittedAtFormatted' => $proposal->docs_submitted_at?->format('d-m-Y H:i'),
             'approvedAtFormatted'  => $proposal->docs_approved_at?->format('d-m-Y H:i'),
+            // LF-100442 — the team closed the documentation without the
+            // client's "Submeter": the page must not tell him he submitted it.
+            'advancedByTeam'       => FundingDocumentRequestService::advancedByTeam($proposal),
             'rejectionNote'        => $proposal->docs_last_rejection_note,
             'rejectedAtFormatted'  => $proposal->docs_last_rejection_at?->format('d-m-Y H:i'),
             'firstHolder'    => $firstHolder ? [
@@ -372,7 +380,21 @@ class DocumentUploadController extends Controller
 
         $requiredDoc = FundingRequiredDocument::findOrFail($validated['required_document_id']);
 
-        return self::underRgpdLock($proposal, function () use ($request, $proposal, $requiredDoc, $validated) {
+        return self::underRgpdLock($proposal, function (Proposal $locked) use ($request, $proposal, $requiredDoc, $validated) {
+            // Relido debaixo do bloqueio: a aprovação pode ter entrado depois
+            // da verificação acima.
+            if ($locked->docs_approved_at !== null) {
+                return back()->withErrors(['file' => 'A documentação já foi aprovada. Não é possível alterar.']);
+            }
+            // O mesmo para o RGPD: um 2.º titular acrescentado a meio do pedido
+            // ainda não consentiu.
+            if ($locked->documentsBlockedByPendingRgpd()) {
+                return back()->withErrors([
+                    'file' => 'Ainda falta a assinatura do RGPD de ' . self::holderList($locked)
+                        . '. Assim que estiver assinada, podes voltar a carregar documentos.',
+                ]);
+            }
+
             try {
                 FundingDocumentRequestService::storeUploadedDocument(
                     $request->file('file'),
@@ -436,14 +458,44 @@ class DocumentUploadController extends Controller
             return back()->withErrors(['file' => 'Documento não encontrado.']);
         }
 
+        $refusal = self::deleteRefusal($document);
+        if ($refusal !== null) {
+            return back()->withErrors(['file' => $refusal]);
+        }
+
+        // Relido debaixo do bloqueio do processo — o mesmo que a aprovação e o
+        // «Avançar sem submissão» (LF-100442) tomam: sem isto, um CC que a
+        // gestora validou entre a leitura acima e o apagamento era apagado de
+        // um processo já aprovado, sem ninguém saber.
+        return self::underRgpdLock($proposal, function (Proposal $locked) use ($document) {
+            if ($locked->docs_approved_at !== null) {
+                return back()->withErrors(['file' => 'A documentação já foi aprovada. Não é possível alterar.']);
+            }
+
+            $current = Document::whereKey($document->id)->lockForUpdate()->first();
+            if (!$current) {
+                return back()->withErrors(['file' => 'Documento não encontrado.']);
+            }
+            $refusal = self::deleteRefusal($current);
+            if ($refusal !== null) {
+                return back()->withErrors(['file' => $refusal]);
+            }
+
+            DocumentStorageService::deleteDocument($current);
+
+            return back();
+        });
+    }
+
+    /** Porque é que o cliente não pode apagar este documento, ou null se pode. */
+    private static function deleteRefusal(Document $document): ?string
+    {
         // A document the credit team has already approved is a decision taken on
         // this side: removing it here is a hard delete, the slot would go back to
         // "Não submetido" and nobody would be told. Rejected ones stay removable
         // on purpose — replacing them is exactly what the client was asked to do.
         if ($document->review_status === 'approved') {
-            return back()->withErrors([
-                'file' => 'Este ficheiro já está em análise pela nossa equipa e não pode ser removido. Se precisares de enviar outra versão, usa «Adicionar mais».',
-            ]);
+            return 'Este ficheiro já está em análise pela nossa equipa e não pode ser removido. Se precisares de enviar outra versão, usa «Adicionar mais».';
         }
 
         // Same protection for a file the team filed through "Outros Documentos"
@@ -452,14 +504,10 @@ class DocumentUploadController extends Controller
         // client hard-delete it here would silently undo the team's work and
         // reopen the slot in the reminders.
         if ($document->created_by !== null) {
-            return back()->withErrors([
-                'file' => 'Este ficheiro foi adicionado pela nossa equipa e não pode ser removido aqui. Se não corresponder ao pedido, fala com o teu consultor.',
-            ]);
+            return 'Este ficheiro foi adicionado pela nossa equipa e não pode ser removido aqui. Se não corresponder ao pedido, fala com o teu consultor.';
         }
 
-        DocumentStorageService::deleteDocument($document);
-
-        return back();
+        return null;
     }
 
     /**
@@ -499,8 +547,23 @@ class DocumentUploadController extends Controller
             return back()->withErrors(['submit' => 'Não há documentos novos para submeter. Carrega pelo menos 1 documento.']);
         }
 
-        return self::underRgpdLock($proposal, function () use ($proposal) {
-            FundingDocumentRequestService::submitForReview($proposal);
+        return self::underRgpdLock($proposal, function (Proposal $locked) {
+            // LF-100442: a gestão pode ter avançado a documentação (aprovando-a)
+            // entre a leitura do início do pedido e este bloqueio. Com a cópia
+            // antiga, o submitForReview() via docs_approved_at vazio e voltava a
+            // pôr o processo em «Documentos em validação», com a aprovação já
+            // gravada, uma linha «Cliente submeteu» e a GC notificada.
+            if ($locked->docs_approved_at) {
+                return back()->withErrors(['submit' => 'A documentação já foi aprovada.']);
+            }
+            if ($locked->documentsBlockedByPendingRgpd()) {
+                return back()->withErrors([
+                    'submit' => 'Ainda falta a assinatura do RGPD de ' . self::holderList($locked)
+                        . '. Assim que estiver assinada, podes submeter a documentação.',
+                ]);
+            }
+
+            FundingDocumentRequestService::submitForReview($locked);
 
             return back();
         });

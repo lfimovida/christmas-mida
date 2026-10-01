@@ -140,15 +140,25 @@ class AcademyCandidatesController extends Controller
     {
         $user = Auth::user();
 
-        $candidate = AcademyCandidate::with(['trainee.user', 'emailHistory.sender', 'referrer', 'owner'])
+        // LF-100423 — só o que a ficha lê: o nome do referenciador e se já há
+        // registo de formando. Antes iam os User inteiros (IBAN, NIF, telefone,
+        // data de nascimento) do formando, do referenciador, do dono e de quem
+        // enviou emails; o histórico de emails e o dono não são mostrados.
+        $candidate = AcademyCandidate::with(['trainee:id,candidate_id,user_id,status', 'referrer:id,name'])
             ->findOrFail($id);
 
         Gate::authorize('view', $candidate);
 
         $isManager = $this->isManager($user);
 
-        // Load documents separately to avoid schema caching issues
-        $documents = Document::where('candidate_id', $id)->get();
+        // Load documents separately to avoid schema caching issues.
+        // LF-100436 — só para quem a policy deixa ver os documentos (viewDocuments:
+        // um diretor com «rede inteira» lê a ficha mas não os documentos), e só as
+        // colunas que a ficha lê (antes: caminhos, URL e dados de identificação).
+        $canViewDocuments = Gate::allows('viewDocuments', $candidate);
+        $documents = $canViewDocuments
+            ? Document::where('candidate_id', $id)->get(['id', 'candidate_id', 'document_type', 'name'])
+            : collect();
         $candidate->setRelation('documents', $documents);
 
         // Load notes
@@ -227,6 +237,7 @@ class AcademyCandidatesController extends Controller
             // LF-1398: cargos que este utilizador pode escolher ao editar (o
             // cargo já guardado inclui-se sempre — ver allowedTargetRoles()).
             'allowedTargetRoles' => $this->allowedTargetRoles($user, $candidate),
+            'canViewDocuments' => $canViewDocuments,
         ]);
     }
 

@@ -593,6 +593,37 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => null,
                 ],
             ],
+            // LF-100372 — email dos processos: o envio a partir da caixa da
+            // gestora e o aviso de caixa que deixou de ligar. Destinatários
+            // resolvidos em código; as linhas existem para o interruptor.
+            [
+                'key' => 'process_email_reply',
+                'name' => 'Email da gestora enviado a partir do processo',
+                'description' => 'Quando a gestora de crédito escreve ou responde a um email no separador de email do processo. Sai da caixa @lfimovida.pt dela, com o token [LF-n] no assunto. Desligado, a plataforma não envia (o fio continua visível).',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
+                'key' => 'mailbox_connection_failed',
+                'name' => 'Caixa de email da gestora deixou de ligar',
+                'description' => 'Avisa a gestora de crédito de que a caixa de email que ligou à plataforma deixou de aceitar a palavra-passe (foi mudada ou expirou) e que os emails dos processos deixaram de ser lidos até ela a voltar a ligar.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
             [
                 'key' => 'process_note_added',
                 'name' => 'Nova Nota em Processo de Financiamento',

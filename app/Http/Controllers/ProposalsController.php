@@ -21,6 +21,7 @@ use App\Services\DocumentStorageService;
 use App\Services\ProcessAssignmentService;
 use App\Services\Reminders\ClientContactVisibility;
 use App\Support\ClientIdentityScrubber;
+use App\Support\CommissionMonthLock;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -2066,8 +2067,9 @@ class ProposalsController extends Controller
                 } catch (\Exception $e) {
                     \App\Models\PolicyPayment::where('policy_id', $policy->id)->delete();
                 }
-                // Delete commission policies if they exist
-                \App\Models\CommissionPolicy::where('policy_number', $policy->number)->delete();
+                // Delete commission policies if they exist — excepto as de
+                // meses pagos, que são o histórico do que foi pago (LF-100434).
+                CommissionMonthLock::deleteOpenCommissionPolicies((string) $policy->number, ['entry' => 'ProposalsController::deleteInsuranceProposal', 'user_id' => $user->id]);
                 $policy->delete();
             }
 
@@ -2256,10 +2258,23 @@ class ProposalsController extends Controller
             // Delete proposal status history
             ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
 
+            // A conversa WhatsApp, como em ProcessManagementController::delete:
+            // a FK é nullOnDelete, e sem isto as linhas ficavam sem processo,
+            // com o telefone, o texto e — desde o LF-100371 — o caminho de um
+            // ficheiro do cliente que nenhum ecrã nem retirada voltaria a alcançar.
+            \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
+
+            // The process emails (LF-100372): no foreign key either.
+            \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
+
             // Delete the proposal
             $proposal->delete();
 
             DB::commit();
+
+            // Os ficheiros da conversa (LF-100371), depois do commit.
+            \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
+            \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
 
             Log::info('Funding proposal deleted by CEO', [
                 'proposal_id' => $id,

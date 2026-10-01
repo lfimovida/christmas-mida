@@ -42,9 +42,9 @@ const STATUS = {
     arquivo:       { label: 'Carregado pela equipa', dot: 'bg-gray-300', badge: 'bg-gray-100 text-gray-600' },
 };
 
-// Title of the checklist slot the identification lands in (see
-// $buildChecklistRow in ProcessManagementController).
-const IDENTITY_CATEGORY = 'Cartão de Cidadão';
+// The checklist slot the identification lands in is flagged `is_cc_slot` by
+// $buildChecklistRow in ProcessManagementController (its kind, not its title,
+// which the admin can edit).
 
 const IDENTITY_TYPE_LABELS = {
     cc: 'Cartão de Cidadão',
@@ -311,8 +311,22 @@ function StatusBadge({ status }) {
  * cycle. Shows the uploader's first name and their role (user request 19/08);
  * legacy rows without an author fall back to the team.
  */
-function ProvenanceBadge({ name, role }) {
+function ProvenanceBadge({ name, role, viaWhatsApp = false }) {
     const first = (name || '').trim().split(/\s+/)[0];
+    // Filed from the WhatsApp conversation (LF-100371): the file came from the
+    // client, so the badge says so first and who filed it second.
+    if (viaWhatsApp) {
+        return (
+            <span
+                className="text-[11px] leading-tight text-gray-400 inline-block"
+                title={`Recebido do cliente por WhatsApp e guardado por ${name || 'alguém da equipa'}${role ? ` (${role})` : ''}`}
+            >
+                Recebido por WhatsApp
+                <br />
+                {first ? `guardado por ${first}` : 'guardado pela equipa'}
+            </span>
+        );
+    }
     const full = name
         ? `Carregado por ${name}${role ? ` (${role})` : ''}`
         : 'Carregado pela equipa';
@@ -325,6 +339,14 @@ function ProvenanceBadge({ name, role }) {
         </span>
     );
 }
+
+// LF-100418 — justificação sugerida no «Invalidar» quando a documentação passou
+// o prazo de 3 meses (LF-299). Vai no email de devolução ao cliente; a GC pode
+// editá-la antes de confirmar. Neutra em número: o email junta numa linha os
+// documentos com a mesma justificação («Recibos, Extratos: …»). Também serve
+// para reconhecer a ronda em curso (refreshRound): mudar o texto faz as rondas
+// já abertas perderem o preenchimento (falha para o lado seguro: vazio).
+export const REFRESH_INVALIDATE_NOTE = 'A documentação foi submetida há mais de 3 meses — é necessário enviar uma versão atualizada.';
 
 export default function ClientSubmittedDocsCard({
     groups: groupsProp = null,
@@ -402,6 +424,10 @@ export default function ClientSubmittedDocsCard({
     // The stage the approval will leave the process in — "Documentos
     // Aprovados", or the stage a post-approval invalidation stored.
     stageAfterApproval = null,
+    // LF-100442 — the team filed every required document: the credit manager
+    // can close the documentation phase without the client's "Submeter".
+    // null = not on offer; { blocker: null } = ready; { blocker: '…' } = why not yet.
+    staffAdvance = null,
 }) {
     const isReturned = !!returnedAt && !showSubmissionChrome;
     // Everything that shows a document's verdict — statuses, dots, column header.
@@ -436,7 +462,7 @@ export default function ClientSubmittedDocsCard({
                 categories: showDocsChrome
                     ? splitIdentityOnly(cats)
                     : cats.filter((c) => c.activeFiles.length > 0
-                        || (c.title === IDENTITY_CATEGORY && canManageIdentity && g.holderId)),
+                        || (c.is_cc_slot && canManageIdentity && g.holderId)),
             };
         }).filter((g) => showDocsChrome || g.categories.length > 0);
     }, [groupsProp, categories, showDocsChrome, canManageIdentity]);
@@ -480,6 +506,14 @@ export default function ClientSubmittedDocsCard({
     // LF-1097 — invalidação de um documento validado (pós-aprovação): o
     // ficheiro alvo, a justificação obrigatória e o estado do pedido.
     const [invalidateTarget, setInvalidateTarget] = useState(null);
+    // LF-100418 — o destino do botão «Ver documentos a invalidar» do aviso LF-299.
+    const docsListRef = useRef(null);
+    // A ronda de renovação continua depois do 1.º Invalidar: esse reabre a
+    // documentação, o prazo perde a âncora e o aviso some (docsRefreshDue
+    // passa a false). Enquanto a devolução em curso levar o motivo do prazo,
+    // os documentos seguintes abrem com a mesma justificação.
+    const refreshRound = docsRefreshDue
+        || (isReturned && (returnedNote || '').includes(REFRESH_INVALIDATE_NOTE));
     const [invalidateNote, setInvalidateNote] = useState('');
     const [invalidating, setInvalidating] = useState(false);
     // Rejection notes, collected in the app's own dialog (native prompt() blocks
@@ -492,6 +526,8 @@ export default function ClientSubmittedDocsCard({
     const [finalizeOpen, setFinalizeOpen] = useState(false);
     const [downloadOpen, setDownloadOpen] = useState(false);
     const [finalizing, setFinalizing] = useState(false);
+    const [advanceOpen, setAdvanceOpen] = useState(false);
+    const [advancing, setAdvancing] = useState(false);
 
     const toggleFile = (id) => setSelected((prev) => {
         const next = new Set(prev);
@@ -718,6 +754,29 @@ export default function ClientSubmittedDocsCard({
         });
     };
 
+    // LF-100442 — same outcome handling as finalizeValidation: whether the
+    // client's email went out is only known server-side, so read the flash.
+    const advanceWithoutClient = () => {
+        setAdvancing(true);
+        router.post(route('process.docs.advance-staff', { proposalId }), {}, {
+            preserveScroll: true,
+            preserveState: false,
+            onSuccess: (page) => {
+                const flash = page?.props?.flash || {};
+                if (flash.warning) {
+                    handleToast({ message: flash.warning, type: 'warning' });
+                } else if (flash.success) {
+                    handleToast({ message: flash.success, type: 'success' });
+                }
+            },
+            onError: (errors) => handleToast({ message: errors?.docs_validate || 'Não foi possível avançar o processo', type: 'error' }),
+            onFinish: () => {
+                setAdvancing(false);
+                setAdvanceOpen(false);
+            },
+        });
+    };
+
     // What the download dialog lists, in the shape the archive will have: one
     // block per titular, so the summary promises exactly what comes out. Built
     // from the same walk as selectedForReject, minus the pending filter — every
@@ -866,6 +925,26 @@ export default function ClientSubmittedDocsCard({
         </a>
     );
 
+    // LF-100442 — tudo carregado pela equipa: a gestora pode fechar a fase
+    // documental sem esperar pelo cliente. Rendido antes da primeira submissão
+    // e também com a documentação devolvida (reject() limpa a submissão), por
+    // isso é definido uma vez, como o atalho do Hapi.
+    const staffAdvanceButton = staffAdvance && (
+        <button
+            type="button"
+            onClick={() => setAdvanceOpen(true)}
+            disabled={!!staffAdvance.blocker}
+            className="rounded-full bg-green-600 px-4 py-2 text-xs font-bold text-white hover:bg-green-700 disabled:bg-gray-300 disabled:cursor-not-allowed transition-colors"
+        >
+            ✓ Avançar para Documentos Aprovados
+        </button>
+    );
+    const staffAdvanceNote = staffAdvance && (
+        <p className={`mt-2 text-xs text-right ${staffAdvance.blocker ? 'text-amber-700' : 'text-gray-500'}`}>
+            {staffAdvance.blocker || 'Todos os documentos obrigatórios estão carregados — não é preciso esperar pela submissão do cliente.'}
+        </p>
+    );
+
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             {/* Cabeçalho */}
@@ -901,14 +980,15 @@ export default function ClientSubmittedDocsCard({
                     )}
                     {/* Before the client submits, this panel holds what the team
                         already filed — the identification collected at creation and
-                        any document uploaded through "Outros Documentos". Nothing
-                        here came from the client; saying so avoids it being read as
-                        a checklist the client failed to fill. */}
+                        any document uploaded through "Outros Documentos" or filed from
+                        the WhatsApp conversation (LF-100371). Saying so avoids it being
+                        read as a checklist the client failed to fill. */}
                     {!showDocsChrome && (
                         <p className="text-sm text-gray-500 mt-1 max-w-xl">
                             Identificação recolhida no registo do processo e documentos carregados
-                            pela equipa em «Outros Documentos» — nada aqui veio do cliente. A
-                            checklist de validação aparece quando ele submeter a documentação.
+                            pela equipa — em «Outros Documentos» ou guardados a partir da conversa
+                            WhatsApp. A checklist de validação aparece quando o cliente submeter a
+                            documentação.
                         </p>
                     )}
                 </div>
@@ -1003,6 +1083,9 @@ export default function ClientSubmittedDocsCard({
                                 sinal nenhum dele. Sem seleção envia o conjunto
                                 todo; marcar documentos restringe o envio a
                                 esses. */}
+                            {/* LF-100442 — devolvida ao cliente, mas a equipa já
+                                substituiu o que ele tinha de corrigir. */}
+                            {staffAdvance && staffAdvanceButton}
                             {canSendToBanks && (
                                 <button
                                     type="button"
@@ -1016,6 +1099,7 @@ export default function ClientSubmittedDocsCard({
                                 </button>
                             )}
                         </div>
+                        {staffAdvance && staffAdvanceNote}
                         {/* Quando saiu o último lembrete — só interessa enquanto o
                             cliente ainda deve documentos. */}
                         {canManage && !isReturned && missingDocuments.length > 0 && lastReminderAt && (
@@ -1023,6 +1107,14 @@ export default function ClientSubmittedDocsCard({
                                 Último lembrete em {lastReminderAt}.
                             </p>
                         )}
+                    </div>
+                ) : staffAdvance ? (
+                    <div className="ml-auto max-w-lg text-right">
+                        <div className="flex flex-wrap gap-2 justify-end">
+                            {hapiPortalLink}
+                            {staffAdvanceButton}
+                        </div>
+                        {staffAdvanceNote}
                     </div>
                 ) : (
                     // Antes da submissão não há bloco de ações — o atalho para o
@@ -1053,16 +1145,47 @@ export default function ClientSubmittedDocsCard({
                 meses. Passado esse prazo, a GC vê este aviso para pedir ao cliente
                 documentos atualizados (recibos, extratos e responsabilidades
                 recentes) antes de seguir com a análise. */}
+            {/* LF-100418 (MEDIUM-1 da revisão do #211) — o aviso só sinalizava.
+                Passa a dar o caminho que já existe para pedir um ficheiro novo:
+                «Invalidar» em cada documento desatualizado (LF-1097), que reabre
+                a documentação e manda ao cliente o email de devolução com o
+                motivo, pelas Definições de Email. O botão leva à lista (não
+                envia nada, daí o nome), e a justificação do Invalidar vem
+                preenchida com o motivo do prazo (editável). Um pedido de renovação em bloco (que documentos,
+                que email) fica para decisão da L&F. */}
             {showDocsChrome && docsRefreshDue && (
                 <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 flex items-start gap-2">
                     <FaExclamationTriangle className="text-amber-500 mt-0.5 shrink-0" />
-                    <p className="text-sm text-amber-900 leading-snug">
-                        <strong>Documentação submetida há mais de 3 meses.</strong>{' '}
-                        Os documentos do cliente têm de ser atualizados de 3 em 3 meses
-                        {docsRefreshDueAt ? <> (por atualizar desde <strong>{docsRefreshDueAt}</strong>)</> : null} —
-                        pede-lhe uma nova submissão (recibos, extratos e mapa de responsabilidades
-                        recentes) antes de avançar.
-                    </p>
+                    <div className="flex-1 min-w-0">
+                        <p className="text-sm text-amber-900 leading-snug">
+                            <strong>Documentação submetida há mais de 3 meses.</strong>{' '}
+                            Os documentos do cliente têm de ser atualizados de 3 em 3 meses
+                            {docsRefreshDueAt ? <> (por atualizar desde <strong>{docsRefreshDueAt}</strong>)</> : null} —
+                            pede-lhe uma nova submissão (recibos, extratos e mapa de responsabilidades
+                            recentes) antes de avançar.
+                        </p>
+                        {canInvalidate && (
+                            <>
+                                <p className="text-sm text-amber-900 leading-snug mt-2">
+                                    Usa <strong>Invalidar</strong> em cada documento desatualizado: o cliente
+                                    recebe o email de devolução com o motivo e a página dele volta a aceitar envios.
+                                    Cada invalidação reenvia esse email com a lista completa do que já foi pedido.
+                                </p>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        // Leva o scroll E o foco à lista: quem usa teclado ou
+                                        // leitor de ecrã continua a partir dali.
+                                        docsListRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+                                        docsListRef.current?.focus?.({ preventScroll: true });
+                                    }}
+                                    className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-amber-500 bg-white px-3 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100"
+                                >
+                                    Ver documentos a invalidar
+                                </button>
+                            </>
+                        )}
+                    </div>
                 </div>
             )}
 
@@ -1117,7 +1240,7 @@ export default function ClientSubmittedDocsCard({
             {/* Cabeçalho de colunas. Selecionar só faz sentido enquanto há algo
                 para validar — devolvida ao cliente, a lista é de leitura. */}
             {showDocsChrome && (
-                <div className={`flex items-center gap-3 px-4 py-3 border-b border-gray-200 ${showBulkBar ? '' : 'rounded-t-xl bg-white'}`}>
+                <div ref={docsListRef} tabIndex={-1} className={`focus:outline-none flex items-center gap-3 px-4 py-3 border-b border-gray-200 ${showBulkBar ? '' : 'rounded-t-xl bg-white'}`}>
                     {selectable && (
                         <input
                             type="checkbox"
@@ -1191,7 +1314,7 @@ export default function ClientSubmittedDocsCard({
                     // Before submission the identification gets its own presentation:
                     // one slot per side, with upload on whichever is missing. Outside
                     // that phase it is a category like any other, so validation works.
-                    if (!showDocsChrome && cat.title === IDENTITY_CATEGORY) {
+                    if (!showDocsChrome && cat.is_cc_slot) {
                         return (
                             <IdentitySlots
                                 key={catKey}
@@ -1278,7 +1401,7 @@ export default function ClientSubmittedDocsCard({
                                                         The provenance also shows pre-submission, where the
                                                         chrome is off but a staff file needs explaining. */}
                                                     {(f.identity_only || f.outside_cycle)
-                                                        ? <ProvenanceBadge name={f.uploaded_by} role={f.uploaded_by_role} />
+                                                        ? <ProvenanceBadge name={f.uploaded_by} role={f.uploaded_by_role} viaWhatsApp={!!f.via_whatsapp} />
                                                         : <StatusBadge status={f.review_status || 'pending'} />}
                                                 </div>
                                             )}
@@ -1301,7 +1424,7 @@ export default function ClientSubmittedDocsCard({
                                                     && !f.outside_cycle && (
                                                     <button
                                                         type="button"
-                                                        onClick={() => { setInvalidateNote(''); setInvalidateTarget(f); }}
+                                                        onClick={() => { setInvalidateNote(refreshRound ? REFRESH_INVALIDATE_NOTE : ''); setInvalidateTarget(f); }}
                                                         title="Invalida este documento: o processo regressa a «Documentos requisitados» e o cliente é notificado"
                                                         className="inline-flex items-center gap-1.5 rounded-full border border-red-600 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-50 shrink-0"
                                                     >
@@ -1663,6 +1786,38 @@ export default function ClientSubmittedDocsCard({
                                 {busy
                                     ? <><FaSpinner className="animate-spin" /> A rejeitar…</>
                                     : `Rejeitar ${selectedForReject.length}`}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* LF-100442 — closing the documentation phase without the client. */}
+            {advanceOpen && staffAdvance && !staffAdvance.blocker && (
+                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !advancing && setAdvanceOpen(false)}>
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
+                        <h3 className="text-lg font-black text-primary mb-3">Avançar sem a submissão do cliente?</h3>
+                        <p className="text-sm text-gray-600 mb-3">
+                            Todos os documentos obrigatórios estão carregados. Ao confirmar, o processo avança para{' '}
+                            <strong>{stageAfterApproval || 'Documentos Aprovados'}</strong> sem esperar que o cliente carregue em
+                            «Submeter documentos».
+                        </p>
+                        <ul className="text-sm text-gray-600 mb-4 list-disc pl-5 space-y-1">
+                            <li>O <strong>Cartão de Cidadão</strong> de cada titular fica validado por ti.</li>
+                            <li>O cliente recebe o aviso de documentação validada e deixa de poder submeter documentos pelo link.</li>
+                            <li>Fica registado no histórico que foste tu a avançar.</li>
+                        </ul>
+                        <div className="flex justify-end gap-2">
+                            <button type="button" onClick={() => setAdvanceOpen(false)} disabled={advancing} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">
+                                Cancelar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={advanceWithoutClient}
+                                disabled={advancing}
+                                className="px-6 py-2 rounded-lg bg-green-600 text-white font-bold inline-flex items-center gap-2 hover:bg-green-700 disabled:opacity-50"
+                            >
+                                {advancing ? <><FaSpinner className="animate-spin" /> A avançar…</> : 'Aprovar e notificar cliente'}
                             </button>
                         </div>
                     </div>

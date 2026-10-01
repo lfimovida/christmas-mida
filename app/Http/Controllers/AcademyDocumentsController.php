@@ -31,6 +31,22 @@ class AcademyDocumentsController extends Controller
         'Diplomas',
     ];
 
+    /**
+     * LF-100412: o autor e os utilizadores atribuídos só com id e nome — é o
+     * que os ecrãs lêem. Sem colunas, o registo inteiro (IBAN, NIF, telefone,
+     * data de nascimento) de formandos e de quem carregou o documento ia nas
+     * props, até para o próprio formando.
+     */
+    private static function listRelations(): array
+    {
+        return ['creator:id,name', 'assignedUsers' => self::assignedUserColumns()];
+    }
+
+    private static function assignedUserColumns(): \Closure
+    {
+        return fn ($query) => $query->select('users.id', 'users.name');
+    }
+
     public function index(Request $request)
     {
         $user = Auth::user();
@@ -38,7 +54,7 @@ class AcademyDocumentsController extends Controller
         // Only list "library" documents; exclude candidate-specific documents (they are shown on the candidate page)
         $query = Document::where('academy_specific', true)
             ->whereNull('candidate_id')
-            ->with(['creator', 'assignedUsers']);
+            ->with(self::listRelations());
 
         // Academy Director (without top management roles) only sees: documents assigned to them + documents of formandos/formadores + "visible to all academy" (assigned_role null)
         $isAcademyDirectorOnly = $user->hasRole('AcademyDirector')
@@ -115,7 +131,7 @@ class AcademyDocumentsController extends Controller
     public function edit($id)
     {
         $user = Auth::user();
-        $document = Document::where('academy_specific', true)->with('assignedUsers')->findOrFail($id);
+        $document = Document::where('academy_specific', true)->with(['assignedUsers' => self::assignedUserColumns()])->findOrFail($id);
 
         // Check permissions: AcademyDirector/top management OR Trainer who created the document
         $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin']);
@@ -586,7 +602,7 @@ class AcademyDocumentsController extends Controller
                         });
                 });
             })
-            ->with(['creator'])
+            ->with('creator:id,name')
             ->orderBy('created_at', 'desc')
             ->get();
 
@@ -628,7 +644,7 @@ class AcademyDocumentsController extends Controller
                 // Or documents visible to "Todos" (assigned_role is NULL)
                 ->orWhereNull('assigned_role');
             })
-            ->with(['creator', 'assignedUsers']);
+            ->with(self::listRelations());
 
         // Filter by category
         if ($request->has('category') && $request->category) {

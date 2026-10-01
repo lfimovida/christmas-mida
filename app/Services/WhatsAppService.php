@@ -556,6 +556,207 @@ class WhatsAppService
     }
 
     /**
+     * Send one PDF or image to the client (staff reply inside the 24h window,
+     * LF-100371). Same gates as sendText — feature flag, RGPD opt-in,
+     * credentials — and the same contract: the caller has already checked the
+     * 24h window (replyStateFor), this is the transport, and it never throws.
+     *
+     * The file is kept on the private disk under the process
+     * (whatsapp/{proposal_id}/, the same folder the client's files use, and the
+     * one the RGPD withdrawal deletes) so the conversation shows what was sent.
+     * Stored inside the same lock-and-reread of the stage as every other write
+     * of client data: a process whose consent was withdrawn gets no new file.
+     *
+     * Meta takes the file in two steps: upload to /{phone-number-id}/media,
+     * which returns a media id, then a `document` or `image` message pointing
+     * at that id. Either step failing leaves the ledger row `failed` with the
+     * reason, exactly like a free-text reply.
+     *
+     * $file must already have passed the caller's validation (type, size,
+     * signature — WhatsAppMediaService::SEND_MIMES / inspectFile).
+     */
+    public static function sendMedia(
+        ?bool $optIn,
+        ?string $rawPhone,
+        \Illuminate\Http\UploadedFile $file,
+        string $mime,
+        Proposal $proposal,
+        ?int $accountHolderId = null,
+        ?int $userId = null
+    ): ?WhatsAppMessage {
+        $storedPath = null;
+        $message = null;
+        try {
+            if (! self::enabled()) {
+                return null;
+            }
+
+            if (! self::optInSatisfied($optIn, $rawPhone)) {
+                Log::debug('WhatsApp media not sent — opt-in/phone gate not satisfied');
+
+                return null;
+            }
+
+            if (! self::configured()) {
+                Log::warning('WhatsApp enabled but credentials missing — media not sent');
+
+                return null;
+            }
+
+            $spec = WhatsAppMediaService::SEND_MIMES[$mime] ?? null;
+            if ($spec === null) {
+                return null;
+            }
+
+            $phone = PhoneNumber::toE164($rawPhone);
+            $displayName = WhatsAppMediaService::safeDisplayName($file->getClientOriginalName())
+                ?? ('documento.' . WhatsAppMediaService::extensionFor($mime));
+            $path = WhatsAppMediaService::DIRECTORY . '/' . (int) $proposal->id . '/'
+                . \Illuminate\Support\Str::uuid() . '.' . WhatsAppMediaService::extensionFor($mime);
+            $size = (int) $file->getSize();
+            $sha = hash_file('sha256', $file->getRealPath());
+
+            $message = \Illuminate\Support\Facades\DB::transaction(function () use ($proposal, $file, $path, $phone, $mime, $size, $sha, $displayName, $spec, $accountHolderId, $userId, &$storedPath) {
+                if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
+                    return null;
+                }
+
+                $disk = \Illuminate\Support\Facades\Storage::disk(DocumentStorageService::DISK);
+                $in = fopen($file->getRealPath(), 'rb');
+                try {
+                    if (! $disk->writeStream($path, $in)) {
+                        throw new \RuntimeException('writeStream falhou');
+                    }
+                } finally {
+                    if (is_resource($in)) {
+                        fclose($in);
+                    }
+                }
+                $storedPath = $path;
+                @chmod($disk->path($path), 0600);
+                WhatsAppMediaService::giveToDiskOwner($path);
+
+                return WhatsAppMessage::create([
+                    'direction'           => 'outbound',
+                    'phone'               => $phone,
+                    'type_key'            => self::MANUAL_REPLY_TYPE,
+                    'template_name'       => null,
+                    'body'                => null,
+                    'status'              => 'queued',
+                    'proposal_id'         => $proposal->id,
+                    'account_holder_id'   => $accountHolderId,
+                    'user_id'             => $userId,
+                    'media_type'          => $spec['type'],
+                    'media_status'        => WhatsAppMediaService::STATUS_STORED,
+                    'media_path'          => $path,
+                    'media_mime'          => $mime,
+                    'media_size'          => $size,
+                    'media_original_name' => $displayName,
+                    'media_sha256'        => $sha,
+                ]);
+            });
+
+            if (! $message) {
+                return null;
+            }
+
+            // Relida antes de o ficheiro sair: uma retirada de consentimento
+            // que tenha acabado entre a gravação e aqui já expurgou a linha e a
+            // pasta, e o ficheiro não segue para o cliente.
+            if (Proposal::whereKey($proposal->id)->value('stage') === 'Recusado RGPD') {
+                return null;
+            }
+
+            $version = config('services.whatsapp.api_version', 'v21.0');
+            $phoneNumberId = config('services.whatsapp.phone_number_id');
+            $token = config('services.whatsapp.token');
+
+            // As escritas daqui para a frente só tocam numa linha que continua
+            // a ter o ficheiro: uma linha expurgada entretanto não recebe de
+            // volta o id da Meta nem o estado.
+            $stillStored = fn () => WhatsAppMessage::whereKey($message->id)
+                ->where('media_status', WhatsAppMediaService::STATUS_STORED);
+
+            $handle = fopen($file->getRealPath(), 'rb');
+            try {
+                $upload = Http::withToken($token)
+                    ->timeout(120)
+                    ->attach('file', $handle, $displayName, ['Content-Type' => $mime])
+                    ->post("https://graph.facebook.com/{$version}/{$phoneNumberId}/media", [
+                        'messaging_product' => 'whatsapp',
+                        'type'              => $mime,
+                    ]);
+            } finally {
+                if (is_resource($handle)) {
+                    fclose($handle);
+                }
+            }
+
+            $mediaId = data_get($upload->json(), 'id');
+            if (! $upload->successful() || ! WhatsAppMediaService::validMediaId(is_scalar($mediaId) ? (string) $mediaId : null)) {
+                $stillStored()->update([
+                    'status' => 'failed',
+                    'error'  => substr($upload->body(), 0, 2000),
+                ]);
+                Log::warning('WhatsApp media upload failed', ['status' => $upload->status()]);
+
+                return $message->fresh();
+            }
+            $mediaId = (string) $mediaId;
+            $stillStored()->update(['media_id' => $mediaId]);
+
+            $object = $spec['type'] === 'document'
+                ? ['id' => $mediaId, 'filename' => $displayName]
+                : ['id' => $mediaId];
+
+            $response = Http::withToken($token)
+                ->timeout(15)
+                ->post("https://graph.facebook.com/{$version}/{$phoneNumberId}/messages", [
+                    'messaging_product' => 'whatsapp',
+                    'recipient_type'    => 'individual',
+                    'to'                => $phone,
+                    'type'              => $spec['type'],
+                    $spec['type']       => $object,
+                ]);
+
+            if ($response->successful()) {
+                $stillStored()->update([
+                    'wa_message_id' => data_get($response->json(), 'messages.0.id'),
+                    'status'        => 'sent',
+                ]);
+            } else {
+                $stillStored()->update([
+                    'status' => 'failed',
+                    'error'  => substr($response->body(), 0, 2000),
+                ]);
+                Log::warning('WhatsApp media send failed', ['status' => $response->status()]);
+            }
+
+            return $message->fresh();
+        } catch (\Throwable $e) {
+            Log::warning('Error sending WhatsApp media: ' . $e->getMessage());
+
+            // The row, once written, keeps its file (it is what the thread
+            // shows) and must not sit on "Em fila" forever: a timeout talking to
+            // Meta is a failed send, and the gestor has to see it as one.
+            if ($message instanceof WhatsAppMessage) {
+                WhatsAppMessage::whereKey($message->id)
+                    ->where('media_status', WhatsAppMediaService::STATUS_STORED)
+                    ->update(['status' => 'failed', 'error' => substr($e->getMessage(), 0, 2000)]);
+
+                return $message->fresh();
+            }
+
+            // A file with no row behind it is removed here, since nothing points to it.
+            if ($storedPath !== null && ! WhatsAppMessage::where('media_path', $storedPath)->exists()) {
+                \Illuminate\Support\Facades\Storage::disk(DocumentStorageService::DISK)->delete($storedPath);
+            }
+
+            return null;
+        }
+    }
+
+    /**
      * The 1-based position of the first body variable that would reach Meta
      * empty, or null when every slot is filled.
      *

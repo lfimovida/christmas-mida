@@ -223,6 +223,25 @@ class ProcessDetailLiveSyncTest extends TestCase
         $this->assertNotSame($before, $this->stateRevision($proposal));
     }
 
+    /** LF-100372: an email read into the process refreshes an open email card. */
+    public function test_the_revision_changes_when_an_email_enters_the_process(): void
+    {
+        $proposal = $this->makeProcess();
+        $before = $this->stateRevision($proposal);
+
+        \App\Models\ProcessEmail::create([
+            'proposal_id'     => $proposal->id,
+            'user_id'         => 1,
+            'direction'       => 'in',
+            'message_id_hash' => sha1('live-sync'),
+            'subject'         => '[LF-1] FINE',
+            'matched_by'      => 'token',
+            'sent_at'         => now(),
+        ]);
+
+        $this->assertNotSame($before, $this->stateRevision($proposal));
+    }
+
     /** O rascunho de envio aos bancos também viaja nas props sincronizadas. */
     public function test_the_revision_changes_when_the_bank_send_draft_moves(): void
     {

@@ -12,9 +12,11 @@ import assert from 'node:assert';
 import { build } from 'esbuild';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+// LF-100431 — a pasta do bundle apaga-se sozinha quando este processo acaba.
+import { bundleDir } from './bundleDir.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
@@ -47,9 +49,7 @@ export default Dropdown;
 globalThis.route = (name, id) => '/__route__/' + name + (id !== undefined ? '/' + id : '');
 globalThis.window = { location: { search: '', pathname: '/', origin: 'http://localhost', href: 'http://localhost/' }, history: { state: {}, replaceState() {} } };
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'ticket-entry-'));
+const dir = bundleDir('ticket-entry-');
 const stub = (name, src) => { const p = join(dir, `${name}.js`); writeFileSync(p, src); return p; };
 const inertia = stub('inertia', INERTIA_STUB);
 const nothing = stub('nothing', NULL_STUB);

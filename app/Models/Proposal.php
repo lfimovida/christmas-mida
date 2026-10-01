@@ -382,6 +382,80 @@ class Proposal extends Model
     }
 
     /**
+     * A Gestor(a) de Crédito ATRIBUÍDA a este processo de crédito, se ainda for
+     * GC. NULL quando o processo não é de crédito, não tem GC, ou a GC
+     * entretanto perdeu o papel — re-verificação no momento do uso (mesmo
+     * padrão de creditManagerOnCreate): trocada para Inactive na desativação,
+     * deixa de assinar e de dar contactos em nome do processo.
+     *
+     * Query explícita (não acesso lazy) porque preventLazyLoading está ativo
+     * fora de produção e o BaseNotification faz unsetRelations() antes da queue.
+     */
+    public function activeCreditManager(): ?User
+    {
+        $gc = (int) $this->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT
+            ? $this->creditManager()->first()
+            : null;
+
+        return $gc && ProcessAssignmentService::isValidCreditManagerTarget($gc) ? $gc : null;
+    }
+
+    /**
+     * Remetente (From + Reply-To) dos emails que saem EM NOME da GC deste
+     * processo: aos bancos (decisão de 18/08) e ao cliente (decisão do André
+     * de 30/09, revendo a LF-308). É a GC atribuída quando tem um email
+     * válido; NULL = cada chamador cai no seu remetente de recurso (bancos: o
+     * default da app; cliente: config mail.credit_from).
+     */
+    public function creditManagerSender(): ?User
+    {
+        $gc = $this->activeCreditManager();
+        if (!$gc) {
+            return null;
+        }
+
+        // Aparado como no footerContact(): um espaço à volta do endereço não
+        // pode pôr o From nos financiamentos e o Reply-To/rodapé na GC.
+        $gc->email = trim((string) $gc->email);
+
+        return filter_var($gc->email, FILTER_VALIDATE_EMAIL) ? $gc : null;
+    }
+
+    /**
+     * Remetente dos emails de CLIENTE do processo de crédito: a GC atribuída
+     * (creditManagerSender) ou, sem ela, o endereço dos financiamentos
+     * (config mail.credit_from). NULL só quando nem esse está configurado — o
+     * email sai então do remetente default (mail.from).
+     *
+     * @return array{address: string, name: ?string, is_gc: bool}|null
+     */
+    public function clientCreditSender(): ?array
+    {
+        $gc = $this->creditManagerSender();
+        if ($gc) {
+            return ['address' => $gc->email, 'name' => $gc->name, 'is_gc' => true];
+        }
+
+        return self::creditFromFallback();
+    }
+
+    /**
+     * O remetente de recurso dos emails de cliente do crédito (LF-308):
+     * config mail.credit_from. NULL quando o endereço está vazio.
+     *
+     * @return array{address: string, name: ?string, is_gc: bool}|null
+     */
+    public static function creditFromFallback(): ?array
+    {
+        $creditFrom = config('mail.credit_from');
+        if (empty($creditFrom['address'])) {
+            return null;
+        }
+
+        return ['address' => $creditFrom['address'], 'name' => $creditFrom['name'] ?? null, 'is_gc' => false];
+    }
+
+    /**
      * Contactos (telefone + email) a mostrar nos emails de CLIENTE deste
      * processo de crédito (LF-100134): os da Gestor(a) de Crédito ATRIBUÍDA
      * (credit_manager_id — nunca o lookup estrutural legado), com fallback POR
@@ -398,17 +472,7 @@ class Proposal extends Model
     {
         $defaults = config('mail.footer_contacts');
 
-        $gc = (int) $this->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT
-            ? $this->creditManager()->first()
-            : null;
-
-        // Re-verificação no momento do uso (mesmo padrão de
-        // creditManagerOnCreate): se a GC atribuída entretanto perdeu o papel
-        // de GC — p.ex. trocado para Inactive na desativação —, os contactos
-        // dela deixam de valer e caímos nos genéricos da empresa.
-        if ($gc && !ProcessAssignmentService::isValidCreditManagerTarget($gc)) {
-            $gc = null;
-        }
+        $gc = $this->activeCreditManager();
 
         $phone = trim((string) ($gc?->phone_number ?? ''));
         $email = trim((string) ($gc?->email ?? ''));
@@ -944,8 +1008,8 @@ class Proposal extends Model
         }
 
         $financingType = $details->financing_type;
-        $ccReq = FundingRequiredDocument::forType($financingType ?? '')->where('title', 'Cartão de Cidadão')->first()
-            ?? FundingRequiredDocument::forType('Crédito Pessoal')->where('title', 'Cartão de Cidadão')->first();
+        $ccReq = FundingRequiredDocument::forType($financingType ?? '')->ccSlot()->first()
+            ?? FundingRequiredDocument::forType('Crédito Pessoal')->ccSlot()->first();
         if (!$ccReq) {
             return true; // financing type doesn't request a CC — nothing to enforce
         }
@@ -1006,6 +1070,99 @@ class Proposal extends Model
         }
 
         return ['filled' => $filled, 'total' => $total];
+    }
+
+    /** Published checklist metadata, using the panel's category and staff-upload rules. */
+    public function fundingDocumentReview(): array
+    {
+        $details = $this->proposalDetails;
+        if (!($details instanceof FundingProposal)) {
+            return ['checklist' => [], 'other_documents_count' => 0];
+        }
+        $requirements = FundingRequiredDocument::forType((string) $details->financing_type)->get();
+        if ($requirements->isEmpty()) {
+            $requirements = FundingRequiredDocument::forType('Crédito Pessoal')->get();
+        }
+        $holders = $details->accountHolders()->orderByDesc('first_holder')->orderBy('id')->get();
+        $holderIds = $holders->pluck('id');
+        // One batch also covers legacy holder-bound attachments/identification.
+        $documents = Document::whereNull('purged_at')->where(function ($q) use ($holderIds) {
+            $q->where('proposal_id', $this->id)->orWhereIn('account_holder_id', $holderIds);
+        })->get();
+        $slots = $documents->filter(fn ($doc) => (int) $doc->proposal_id === (int) $this->id
+            && $doc->funding_required_document_id !== null && $doc->submitted_at !== null)
+            ->groupBy(fn ($doc) => $doc->funding_required_document_id . ':' . ($doc->account_holder_id ?? 'null'));
+        $identities = $documents->filter(fn ($doc) => $holderIds->contains($doc->account_holder_id)
+            && $doc->document_type === 'cc' && $doc->is_sensitive
+            && (!$doc->identity_document_type || $doc->identity_document_type === 'cc'))->groupBy('account_holder_id');
+        $rows = [];
+        $staffIds = [];
+        foreach ($requirements as $req) {
+            foreach ($req->is_per_holder ? $holders : [null] as $holder) {
+                $holderId = $holder?->id;
+                $files = [];
+                if ($req->isCcSlot() && $holderId) {
+                    foreach ($identities->get($holderId, collect()) as $doc) {
+                        $files[] = ['id' => $doc->id, 'label' => $doc->identityLabel(),
+                            'review_status' => $doc->review_status ?: 'pending', 'outside_cycle' => false];
+                    }
+                }
+                foreach ($slots->get($req->id . ':' . ($holderId ?? 'null'), collect()) as $doc) {
+                    $doc->setRelation('fundingRequiredDocument', $req);
+                    $files[] = ['id' => $doc->id, 'label' => $doc->fieldLabel() ?: $doc->name,
+                        'review_status' => $doc->review_status ?: 'pending', 'outside_cycle' => $doc->created_by !== null];
+                    if ($doc->created_by !== null) {
+                        $staffIds[$doc->id] = true;
+                    }
+                }
+                $rows[] = [
+                    'required_document_id' => $req->id, 'title' => $req->title,
+                    'account_holder_id' => $holderId, 'holder_name' => $holder?->name,
+                    'is_required' => (bool) $req->is_required,
+                    'category_status' => Document::checklistCategoryStatus($files),
+                    // Aggregate both panel entries before deduplicating a legacy CC linked to a slot.
+                    'files' => collect($files)->unique('id')->map(fn ($file) => [
+                        'id' => $file['id'], 'label' => $file['label'],
+                        'status' => Document::checklistFileStatus($file),
+                        'status_origin' => $file['outside_cycle'] ? 'internal_upload' : 'platform_review',
+                    ])->values()->all(),
+                ];
+            }
+        }
+        // Same list as Detail.jsx: holder attachments + staff files in checklist slots, deduplicated.
+        $requirementIds = $requirements->pluck('id');
+        foreach ($documents as $doc) {
+            if ($holderIds->contains($doc->account_holder_id) && $doc->document_type !== 'cc'
+                && ($doc->funding_required_document_id === null
+                    || ($this->docs_submitted_at !== null && $doc->submitted_at !== null
+                        && !$requirementIds->contains($doc->funding_required_document_id)))) {
+                $staffIds[$doc->id] = true;
+            }
+        }
+
+        return ['checklist' => $rows, 'other_documents_count' => count($staffIds)];
+    }
+
+    public function showsOtherDocuments(): bool
+    {
+        return array_key_exists($this->stage, self::STAGE_TO_PENDING_SIDE)
+            && !in_array($this->stage, self::RGPD_PENDING_STAGES, true);
+    }
+
+    /** Same visibility window as the platform's simulation map / submitted FINEs card. */
+    public function showsSimulationMap(): bool
+    {
+        $order = array_keys(self::STAGE_TO_PENDING_SIDE);
+        $index = array_search($this->stage, $order, true);
+        if ($index !== false && self::STAGE_TO_PENDING_SIDE[$this->stage] !== null) {
+            return $index >= array_search('Documentos Aprovados', $order, true);
+        }
+
+        return FundingSimulationMap::where('proposal_id', $this->id)->where(function ($q) {
+            foreach (['mensalidade', 'prestacao', 'spread', 'duracao', 'euribor'] as $column) {
+                $q->orWhereNotNull($column);
+            }
+        })->exists();
     }
 
     /**
@@ -1102,7 +1259,7 @@ class Proposal extends Model
 
         foreach ($requiredDocs as $req) {
             $uploadedForReq = $uploaded->get($req->id) ?? collect();
-            $isCC = $req->title === 'Cartão de Cidadão';
+            $isCC = $req->isCcSlot();
 
             // Staff uploads (created_by set, filed through "Outros Documentos")
             // count as filled — the document IS delivered, so reminders stop
@@ -1277,7 +1434,7 @@ class Proposal extends Model
 
         // Identity CC given at creation shows in the CC slot, so it is validated
         // there too. Same condition as the checklist: a per-holder CC slot.
-        $ccReq = $requiredDocs->firstWhere('title', 'Cartão de Cidadão');
+        $ccReq = $requiredDocs->first(fn ($r) => $r->isCcSlot());
         if ($ccReq && $ccReq->is_per_holder && $holderIds->isNotEmpty()) {
             foreach (Document::whereIn('account_holder_id', $holderIds)
                 ->where('document_type', 'cc')

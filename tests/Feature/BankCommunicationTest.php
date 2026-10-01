@@ -1271,6 +1271,41 @@ class BankCommunicationTest extends TestCase
         });
     }
 
+    /**
+     * Mesma resolução dos emails de cliente (Proposal::creditManagerSender):
+     * uma GC que perdeu o papel (desativada → Inactive) deixa de assinar os
+     * emails aos bancos, que saem do remetente default da app.
+     */
+    public function test_a_credit_manager_who_lost_the_role_no_longer_signs_bank_emails(): void
+    {
+        Role::findOrCreate('Inactive', 'web');
+        $former = User::factory()->create(['email' => 'ex.gestora@lfimovida.example']);
+        $former->assignRole('Inactive');
+
+        $proposal = $this->makeProcess();
+        $proposal->forceFill(['credit_manager_id' => $former->id])->save();
+        $this->makeDocument($proposal);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'       => 'Documentação em anexo.',
+                'recipients' => $this->recipients(),
+            ]);
+
+        // Âncora positiva: o email aos bancos SAIU; só o remetente mudou.
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, function ($mail) use ($former) {
+            $addresses = collect($mail->from)->pluck('address')
+                ->merge(collect($mail->replyTo)->pluck('address'));
+
+            return !$addresses->contains($former->email);
+        });
+        Mail::assertNotSent(ProcessDocumentsToBanksMail::class, function ($mail) use ($former) {
+            return collect($mail->from)->pluck('address')->contains($former->email);
+        });
+    }
+
     public function test_the_daily_reminder_skips_weekends(): void
     {
         $proposal = $this->makeProcess();
@@ -3081,5 +3116,85 @@ class BankCommunicationTest extends TestCase
             ->where('proposal_id', $proposal->id)
             ->where('email_type_key', 'bank_email_failed')
             ->count());
+    }
+
+    // -- Sender rejected: one retry from the financing mailbox -------------
+
+    /**
+     * The relay refuses the GC's own address as sender (LF-1118) but accepts
+     * the financing mailbox: the email is not lost any more — it goes out once
+     * from financiamento@, counts as a contact, and a WARNING names the GC
+     * whose mailbox needs fixing. A REAL transport here, not a Mockery double:
+     * the second attempt must actually be accepted.
+     */
+    public function test_a_rejected_gc_sender_is_retried_once_from_the_financing_mailbox(): void
+    {
+        config(['mail.credit_from' => ['address' => 'financiamento@lfimovida.pt', 'name' => 'L&F Financiamentos']]);
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+        $this->assignGc($proposal, 'gc2@lfimovida.pt');
+
+        Log::spy();
+        $transport = \Tests\Concerns\SenderRejectingTransport::install(['gc2@lfimovida.pt']);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->fresh()->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(['gc2@lfimovida.pt'], $transport->rejected);
+        $delivered = $transport->deliveredTo('gestor@bpi-teste.pt');
+        $this->assertCount(1, $delivered, 'the bank gets the email exactly once');
+        $this->assertSame('financiamento@lfimovida.pt', $delivered[0]->getFrom()[0]->getAddress());
+        $this->assertSame(['financiamento@lfimovida.pt'], array_map(fn ($a) => $a->getAddress(), $delivered[0]->getReplyTo()));
+
+        $this->assertSame(1, DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)->where('email_type_key', 'documents_sent_to_bank')->count());
+        $this->assertSame(0, DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)->where('email_type_key', 'bank_email_failed')->count());
+
+        Log::shouldHaveReceived('error')
+            ->withArgs(fn ($message, $context = []) => ($context['gc_email'] ?? null) === 'gc2@lfimovida.pt'
+                && ($context['bank'] ?? null) === 'BPI')
+            ->once();
+    }
+
+    public function test_a_rejected_gc_sender_on_a_daily_reminder_is_retried_from_the_financing_mailbox(): void
+    {
+        config(['mail.credit_from' => ['address' => 'financiamento@lfimovida.pt', 'name' => 'L&F Financiamentos']]);
+        $tuesday = \Illuminate\Support\Carbon::parse('next tuesday');
+
+        $proposal = $this->makeProcess();
+        $proposal->forceFill([
+            'stage'                             => 'Simulação banco',
+            'banks_daily_reminder_time'         => '09:00',
+            'banks_auto_reminders_enabled'      => true,
+            'banks_first_sent_at'               => $tuesday->copy()->subDays(4)->setTime(10, 0),
+            'banks_daily_reminder_last_sent_on' => $tuesday->copy()->subDay()->toDateString(),
+        ])->save();
+        $this->assignGc($proposal, 'gc2@lfimovida.pt');
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt', $tuesday->copy()->subDays(4)->setTime(10, 0));
+
+        \Illuminate\Support\Carbon::setTestNow($tuesday->copy()->setTime(9, 30));
+        Log::spy();
+        $transport = \Tests\Concerns\SenderRejectingTransport::install(['gc2@lfimovida.pt']);
+
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        $this->assertSame(['gc2@lfimovida.pt'], $transport->rejected);
+        $delivered = $transport->deliveredTo('gestor@bpi-teste.pt');
+        $this->assertCount(1, $delivered);
+        $this->assertSame('financiamento@lfimovida.pt', $delivered[0]->getFrom()[0]->getAddress());
+        $this->assertSame(0, DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)->where('email_type_key', 'bank_email_failed')->count());
+        Log::shouldHaveReceived('error')
+            ->withArgs(fn ($message, $context = []) => ($context['gc_email'] ?? null) === 'gc2@lfimovida.pt')
+            ->once();
+
+        \Illuminate\Support\Carbon::setTestNow();
     }
 }

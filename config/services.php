@@ -1,6 +1,25 @@
 <?php
 
 use App\Support\EnvDefault;
+use Illuminate\Support\Env;
+
+/*
+ * LF-100406 — a específica (_VH/_VP) se tiver conteúdo, senão a geral. Vazia OU
+ * só com espaços conta como não definida: um espaço colado na Coolify não pode
+ * esconder as credenciais gerais. Lê-se a string CRUA do ambiente (não o
+ * env()/EnvDefault, que converte "true"/"false"/"null"): uma credencial é
+ * sempre texto e sai tal e qual, sem trim nem conversões.
+ */
+$realVida = static function (string $specific, string $general): ?string {
+    foreach ([$specific, $general] as $var) {
+        $value = Env::getRepository()->get($var);
+        if (filled($value)) {
+            return (string) $value;
+        }
+    }
+
+    return null;
+};
 
 return [
 
@@ -40,17 +59,23 @@ return [
      * incomparável que este PR corrige (H1), mas em todos os processos ao mesmo
      * tempo. É uma mina, não uma questão de estilo.
      *
-     * Os pares _VH/_VP recuam para as credenciais gerais quando não existem,
-     * exatamente como sempre fizeram.
+     * Os pares _VH/_VP recuam para as credenciais gerais quando não existem.
+     * LF-100406: pelo $realVida do topo (vazio conta como não definido), porque o docker-compose passa os quatro
+     * _VH/_VP como string VAZIA quando não estão definidos na Coolify — com
+     * env() o recuo nunca acontecia e as cotações saíam com credenciais vazias.
+     * Sem nenhuma das duas, fica null e o RealVidaCredentials recusa ir lá fora.
+     * ATENÇÃO: o docker-compose.yml só passa os quatro _VH/_VP; RV_USERNAME e
+     * RV_PASSWORD só chegam ao contentor se a Coolify os injectar por outra via
+     * (confirmar com printenv antes de contar com o recuo).
      */
     'real_vida' => [
         'vh' => [
-            'username' => env('RV_USERNAME_VH', env('RV_USERNAME')),
-            'password' => env('RV_PASSWORD_VH', env('RV_PASSWORD')),
+            'username' => $realVida('RV_USERNAME_VH', 'RV_USERNAME'),
+            'password' => $realVida('RV_PASSWORD_VH', 'RV_PASSWORD'),
         ],
         'vp' => [
-            'username' => env('RV_USERNAME_VP', env('RV_USERNAME')),
-            'password' => env('RV_PASSWORD_VP', env('RV_PASSWORD')),
+            'username' => $realVida('RV_USERNAME_VP', 'RV_USERNAME'),
+            'password' => $realVida('RV_PASSWORD_VP', 'RV_PASSWORD'),
         ],
     ],
 
@@ -88,6 +113,7 @@ return [
 
     'mida' => [
         'enabled' => EnvDefault::get('MIDA_ENABLED', false),
+        'visual_assets_enabled' => EnvDefault::get('MIDA_VISUAL_ASSETS_ENABLED', false),
         'provider' => EnvDefault::get('MIDA_PROVIDER', 'azure'),
         // When on, Mida knows her own origin story (created by Francisco with
         // his daughter Luana's help) and tells it when asked where she came
@@ -103,7 +129,7 @@ return [
         // definida como "", e o default do env() só vale para chave AUSENTE —
         // sem isto um deploy sem a variável deixava toda a gente sem avatar/voz.
         // Valor literal `none` = ninguém (a única forma de desligar de todo).
-        'avatar_roles' => env('MIDA_AVATAR_ROLES') ?: 'CEO,MarketingDirector',
+        'avatar_roles' => env('MIDA_AVATAR_ROLES') ?: 'CEO,MarketingDirector,3D Designer',
         'voice_roles' => env('MIDA_VOICE_ROLES') ?: 'CEO,MarketingDirector',
 
         // Azure Speech (wave 2): neural pt-PT voice + cloud recognition for the

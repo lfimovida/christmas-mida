@@ -1,6 +1,7 @@
 import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
 import { FaCamera } from "react-icons/fa";
-import { useForm, router } from "@inertiajs/react";
+import { useForm, router, usePage } from "@inertiajs/react";
+import { isVisualDesignerRole } from "@/lib/visualDesignerRole";
 import { handleToast } from "@/Components/toast";
 import TextInput from "@/Components/TextInput";
 import DateInput from "@/Components/DateInput";
@@ -19,6 +20,10 @@ import { Pencil, Trash2, Check, X, Plus, History } from 'lucide-react';
 
 const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange, currentPhoto, roleHistory, userId, readOnly, allowedRoleNames, canEditRole = false, showInlineSubmit = false, processing = false }) => {
     const roleLocked = readOnly && !canEditRole;
+    // LF-100429: a recusa de passar a Designer 3D com apólices ativas chega
+    // pelo formulário (useForm) ou pelos pedidos do popup/histórico (router).
+    const pageErrors = usePage().props.errors ?? {};
+    const roleChangeError = errors.role_change ?? pageErrors.role_change;
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             {readOnly ? (
@@ -50,6 +55,10 @@ const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoCha
                 disabled={roleLocked}
             />
 
+            {roleChangeError && (
+                <p className="text-sm text-red-600" role="alert">{roleChangeError}</p>
+            )}
+
             {showInlineSubmit && (
                 <div className="flex justify-end">
                     <PrimaryButton disabled={processing}>
@@ -63,7 +72,7 @@ const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoCha
     );
 };
 
-const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, possibleResponsiblePersons, canEditAgentCode, readOnly, canViewProfessional = true, showInlineSubmit = false, processing = false }) => {
+const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, possibleResponsiblePersons, canEditAgentCode, readOnly, canViewProfessional = true, showInlineSubmit = false, processing = false, isDesigner = false }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <div className="flex flex-col">
@@ -92,16 +101,18 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                 disabled={readOnly}
             />
 
-            <DateInput
-                id="birth_date"
-                name="birth_date"
-                title="Data de Nascimento"
-                value={data.birth_date}
-                className="mt-1 block w-full"
-                onChange={(e) => setData("birth_date", e.target.value)}
-                errorMessage={errors.birth_date && 'Insira a data de nascimento'}
-                disabled={readOnly}
-            />
+            {!isDesigner && (
+                <DateInput
+                    id="birth_date"
+                    name="birth_date"
+                    title="Data de Nascimento"
+                    value={data.birth_date}
+                    className="mt-1 block w-full"
+                    onChange={(e) => setData("birth_date", e.target.value)}
+                    errorMessage={errors.birth_date && 'Insira a data de nascimento'}
+                    disabled={readOnly}
+                />
+            )}
 
             <PhoneNumberInput
                 id="phone_number"
@@ -111,6 +122,7 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                 className="mt-1 block w-full"
                 onChange={(e) => setData("phone_number", e.target.value)}
                 errorMessage={errors.phone_number && 'Insira o número de telefone'}
+                optional={isDesigner}
                 disabled={readOnly}
             />
 
@@ -126,21 +138,23 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                 disabled={readOnly}
             />
 
-            <NumberInput
-                id="taxpayer_number"
-                name="taxpayer_number"
-                title="NIF"
-                value={data.taxpayer_number}
-                className="mt-1 block w-full"
-                onChange={(e) =>
-                    setData(
-                        "taxpayer_number",
-                        e.target.value
-                    )
-                }
-                errorMessage={errors.taxpayer_number && 'Insira o NIF'}
-                disabled={readOnly}
-            />
+            {!isDesigner && (
+                <NumberInput
+                    id="taxpayer_number"
+                    name="taxpayer_number"
+                    title="NIF"
+                    value={data.taxpayer_number}
+                    className="mt-1 block w-full"
+                    onChange={(e) =>
+                        setData(
+                            "taxpayer_number",
+                            e.target.value
+                        )
+                    }
+                    errorMessage={errors.taxpayer_number && 'Insira o NIF'}
+                    disabled={readOnly}
+                />
+            )}
 
             {canEditAgentCode && (
                 <TextInput
@@ -365,7 +379,7 @@ const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId, canOverr
     );
 };
 
-const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHistory = [], userId, canOverrideWallet = false, creditGcProcessFee = null, canOverrideCreditGcFee = false, possibleCreditManagers = [], readOnly = false, showInlineSubmit = false, processing = false }) => {
+const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHistory = [], userId, canOverrideWallet = false, creditGcProcessFee = null, canOverrideCreditGcFee = false, possibleCreditManagers = [], readOnly = false, showInlineSubmit = false, processing = false, isDesigner = false }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <div className="flex flex-col">
@@ -427,16 +441,18 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
                 </div>
             )}
 
-            <TextInput
-                id="iban"
-                name="iban"
-                title="IBAN"
-                value={data.iban}
-                className="mt-1 block w-full"
-                onChange={(e) => setData("iban", e.target.value)}
-                errorMessage={errors.iban && 'Insira o IBAN'}
-                disabled={readOnly}
-            />
+            {!isDesigner && (
+                <TextInput
+                    id="iban"
+                    name="iban"
+                    title="IBAN"
+                    value={data.iban}
+                    className="mt-1 block w-full"
+                    onChange={(e) => setData("iban", e.target.value)}
+                    errorMessage={errors.iban && 'Insira o IBAN'}
+                    disabled={readOnly}
+                />
+            )}
 
             <CheckboxInput
                 id="is_interno"
@@ -527,6 +543,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
         'SouthCoordinator': 'Coordenador(a) Sul',
         'RealEstateManager': 'Gestor(a) de Imobiliário',
         'RealEstateAgent': 'Agente Imobiliário',
+        '3D Designer': 'Designer 3D',
     };
 
     const allowedRoleSet = Array.isArray(allowedRoleNames) ? new Set(allowedRoleNames) : null;
@@ -852,8 +869,11 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
             onSuccess: () => {
                 handleToast({ message: 'Cargo e supervisor atualizados com sucesso!', type: 'success' });
             },
-            onError: () => {
-                handleToast({ message: 'Ocorreu um erro ao atualizar o supervisor.', type: 'error' });
+            onError: (errs) => {
+                // Recusado (ex.: Designer 3D com apólices ativas, LF-100429): o
+                // cargo no ecrã volta ao que ficou gravado.
+                setData("role", previousRole);
+                handleToast({ message: errs?.role_change ?? 'Ocorreu um erro ao atualizar o supervisor.', type: 'error' });
             },
         });
     };
@@ -870,8 +890,8 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
             onSuccess: () => {
                 handleToast({ message: 'Utilizador atualizado com sucesso!', type: 'success' });
             },
-            onError: () => {
-                handleToast({ message: 'Ocorreu um erro ao atualizar o utilizador.', type: 'error' });
+            onError: (errs) => {
+                handleToast({ message: errs?.role_change ?? 'Ocorreu um erro ao atualizar o utilizador.', type: 'error' });
             },
         };
 
@@ -913,6 +933,8 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
     const isCEO = auth.user?.roles?.some(role => role.name === 'CEO' || (typeof role === 'string' && role === 'CEO'));
 
     const targetRoleName = roles.find(r => String(r.id) === String(data.role))?.name;
+    // LF-100429 — sem data de nascimento, NIF nem IBAN para a Designer 3D (RGPD).
+    const isDesigner = isVisualDesignerRole(roles, data.role);
     const hasVisibleWalletFields = canOverrideWallet && ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'].includes(targetRoleName);
     // The GC commission field is the only editable field a FinancialDirector sees
     // on a Gestora de Crédito, so it has to bring its own submit button along.
@@ -966,6 +988,7 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                     canViewProfessional={canViewProfessional}
                     showInlineSubmit={readOnly && canEditAgentCode && !hasVisibleOverrideFields}
                     processing={processing}
+                    isDesigner={isDesigner}
                 />
 
                 {canViewProfessional && (
@@ -983,6 +1006,7 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                         readOnly={readOnly}
                         showInlineSubmit={readOnly && hasVisibleOverrideFields}
                         processing={processing}
+                        isDesigner={isDesigner}
                     />
                 )}
 
