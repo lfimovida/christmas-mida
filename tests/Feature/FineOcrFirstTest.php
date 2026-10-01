@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Services\Fine\FineExtractionService;
 use App\Services\Fine\FineFieldMapper;
+use App\Services\Fine\FineOcr;
 use App\Services\Mida\Contracts\MidaProvider;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Event;
@@ -697,5 +698,148 @@ class FineOcrFirstTest extends TestCase
         $this->assertStringContainsString('FINE pdftotext failed', $all, 'âncora: a falha foi registada');
         $this->assertStringNotContainsString('Maria Silva', $all);
         $this->assertStringNotContainsString('150 000', $all);
+    }
+
+    /** @return array<string, array{string, bool}> palavras de FINE no texto do OCR -> volta a tentar pelas imagens? */
+    public static function anchorBoundaries(): array
+    {
+        return [
+            'duas palavras de FINE: é outro documento' => ['taeg euribor', false],
+            'três palavras de FINE: tem cara de FINE' => ['taeg euribor mutuante', true],
+        ];
+    }
+
+    /**
+     * @dataProvider anchorBoundaries
+     */
+    public function test_the_retry_on_the_images_starts_exactly_at_three_fine_words(string $anchors, bool $retries): void
+    {
+        $prose = '';
+        for ($page = 1; $page <= 3; $page++) {
+            $prose .= str_repeat('O cliente deve entregar os documentos que o banco pede para a marcação da visita e não esquecer de levar o cartão. ', 8) . "\n\x0C";
+        }
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), $prose . $anchors . "\n");
+        $provider = $this->provider(json_encode(['fields' => ['mutuante_nome' => ['value' => null, 'confidence' => 0]]]));
+
+        try {
+            $this->run_($pdf, $provider);
+            $this->fail('Esperava-se uma mensagem de erro.');
+        } catch (RuntimeException $e) {
+            $this->assertSame($retries ? FineExtractionService::UNREADABLE_PDF_MESSAGE : FineExtractionService::NOT_A_FINE_MESSAGE, $e->getMessage());
+        }
+
+        $this->assertGreaterThan(0, $this->toolCount('tesseract'), 'âncora: o OCR correu');
+        $this->assertCount($retries ? 2 : 1, $provider->calls);
+    }
+
+    public function test_no_images_are_tried_after_a_slow_ocr_failure_either(): void
+    {
+        config(['services.fine.vision_after_ocr_seconds' => 0]);
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3), ['tesseract' => 'exit 1' . "\n"]);
+        $provider = $this->provider();
+
+        try {
+            $this->run_($pdf, $provider);
+            $this->fail('Esperava-se a mensagem de PDF ilegível.');
+        } catch (RuntimeException $e) {
+            $this->assertSame(FineExtractionService::UNREADABLE_PDF_MESSAGE, $e->getMessage());
+        }
+
+        $this->assertGreaterThan(0, $this->toolCount('tesseract'), 'âncora: o OCR falhou mesmo');
+        $this->assertSame([], $provider->calls, 'nem texto nem imagens foram ao modelo');
+        $this->assertSame([], array_values(array_filter($this->toolCalls(), fn ($l) => str_contains($l, '-jpeg'))));
+    }
+
+    public function test_a_lock_file_that_cannot_be_opened_for_writing_does_not_switch_the_ocr_off(): void
+    {
+        // Um ficheiro de bloqueio de outro utilizador não se abre com 'c'. Aqui um
+        // diretório no seu lugar faz o mesmo (a abertura de escrita falha, a de leitura não).
+        mkdir($this->tmp . '/fine_ocr_slot_0.lock');
+        mkdir($this->tmp . '/fine_ocr_slot_1.lock');
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3));
+        $provider = $this->provider();
+
+        try {
+            $this->run_($pdf, $provider);
+        } finally {
+            @rmdir($this->tmp . '/fine_ocr_slot_0.lock');
+            @rmdir($this->tmp . '/fine_ocr_slot_1.lock');
+        }
+
+        $this->assertSame(3, $this->toolCount('tesseract'));
+        $this->assertSame([], self::imageParts($provider->calls[0]));
+    }
+
+    public function test_an_ocr_failure_logs_only_the_exception_class(): void
+    {
+        $logged = [];
+        Event::listen(MessageLogged::class, function (MessageLogged $e) use (&$logged) {
+            $logged[] = ['m' => $e->message, 'c' => $e->context];
+        });
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3));
+
+        $text = (new FineOcr())->searchableText($pdf, fn () => throw new RuntimeException('Maria Silva 150 000,00'));
+
+        $this->assertNull($text);
+        $all = json_encode($logged, JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString('FINE OCR failed', $all, 'âncora: a falha foi registada');
+        $this->assertStringContainsString('RuntimeException', $all);
+        $this->assertStringNotContainsString('Maria Silva', $all);
+        $this->assertSame([], $this->ocrDirs());
+    }
+
+    /** O que os valores por omissão valem quando a Coolify passa as variáveis vazias (compose). */
+    public function test_the_defaults_survive_empty_environment_variables(): void
+    {
+        $keys = ['FINE_OCR_ENABLED', 'FINE_OCR_CONCURRENCY', 'FINE_OCR_MAX_RUNS', 'FINE_OCR_BUDGET_SECONDS', 'FINE_OCR_SLOT_WAIT_SECONDS',
+            'FINE_OCR_STEP_TIMEOUT_SECONDS', 'FINE_OCR_NICE', 'FINE_OCR_SCALE_TO', 'FINE_OCR_TMP_DIR', 'FINE_VISION_AFTER_OCR_SECONDS',
+            'FINE_TESSERACT_BIN', 'FINE_PDFINFO_BIN', 'FINE_PDFUNITE_BIN', 'FINE_OCR_LANG'];
+        $old = [];
+        foreach ($keys as $key) {
+            $old[$key] = getenv($key);
+            putenv($key . '=');
+        }
+        try {
+            $fine = (require base_path('config/services.php'))['fine'];
+        } finally {
+            foreach ($old as $key => $value) {
+                $value === false ? putenv($key) : putenv($key . '=' . $value);
+            }
+        }
+
+        $this->assertTrue($fine['ocr_enabled'], 'ligado por omissão');
+        $this->assertSame(max(1, min(6, intdiv(FineOcr::cpuCount(), 2))), $fine['ocr_concurrency'], 'metade dos CPUs, no máximo 6');
+        $this->assertLessThanOrEqual(6, $fine['ocr_concurrency']);
+        $this->assertSame(2, $fine['ocr_max_runs']);
+        $this->assertSame(60, $fine['ocr_budget_seconds']);
+        $this->assertSame(10, $fine['ocr_slot_wait_seconds']);
+        $this->assertSame(60, $fine['ocr_step_timeout_seconds']);
+        $this->assertSame(10, $fine['ocr_nice']);
+        $this->assertSame(2400, $fine['ocr_scale_to']);
+        $this->assertSame('', $fine['ocr_tmp_dir']);
+        $this->assertSame(90, $fine['vision_after_ocr_seconds']);
+        $this->assertSame(['tesseract', 'pdfinfo', 'pdfunite', 'por'], [$fine['tesseract_bin'], $fine['pdfinfo_bin'], $fine['pdfunite_bin'], $fine['ocr_lang']]);
+    }
+
+    /** @return array<string, array{string, bool}> */
+    public static function enabledValues(): array
+    {
+        return ['0' => ['0', false], 'false' => ['false', false], 'off' => ['off', false], 'no' => ['no', false], '1' => ['1', true], 'true' => ['true', true], 'vazio' => ['', true]];
+    }
+
+    /**
+     * @dataProvider enabledValues
+     */
+    public function test_the_kill_switch_reads_the_usual_off_words(string $value, bool $expected): void
+    {
+        $old = getenv('FINE_OCR_ENABLED');
+        putenv('FINE_OCR_ENABLED=' . $value);
+        try {
+            $fine = (require base_path('config/services.php'))['fine'];
+        } finally {
+            $old === false ? putenv('FINE_OCR_ENABLED') : putenv('FINE_OCR_ENABLED=' . $old);
+        }
+
+        $this->assertSame($expected, $fine['ocr_enabled']);
     }
 }

@@ -79,6 +79,9 @@ class FineExtractionService
         }
 
         $started = microtime(true);
+        // Páginas de clientes que um crash deixou em /tmp (OCR e imagens): varre-se
+        // a cada extração, não só quando o OCR corre.
+        FineOcr::sweepStale();
         $text = $this->pdfToText($absolutePath);
 
         // LF-100447 — o texto só serve se se ler. Um PDF digitalizado sem OCR dá
@@ -92,9 +95,6 @@ class FineExtractionService
                 'text_chars' => mb_strlen($text),
             ] + $layer);
 
-            // Páginas de clientes que um crash deixou em /tmp (OCR e imagens).
-            FineOcr::sweepStale();
-
             // Primeiro o OCR local (rápido, um só pedido ao modelo); só se não
             // der texto que se leia é que as páginas vão como imagens.
             $ocrText = (new FineOcr())->searchableText($absolutePath, fn (string $ocrPdf) => $this->pdfToText($ocrPdf));
@@ -102,7 +102,9 @@ class FineExtractionService
             if ($ocrLayer === null || ! $ocrLayer['usable']) {
                 Log::warning('FINE extraction: OCR gave no usable text — reading the pages as images', [
                     'ocr' => $ocrLayer === null ? 'failed' : $ocrLayer['reason'],
+                    'seconds' => round(microtime(true) - $started, 1),
                 ]);
+                $this->assertTimeForImages($started);
 
                 return $this->extractFromImages($absolutePath);
             }
@@ -146,15 +148,25 @@ class FineExtractionService
             if (! $retry) {
                 throw $e;
             }
-            // Passados estes segundos já não cabe uma leitura por imagem (2–4 min)
-            // nos 300 s do pedido web.
-            if (microtime(true) - $started > (int) config('services.fine.vision_after_ocr_seconds', 120)) {
-                Log::warning('FINE extraction: OCR text gave no FINE and there is no time left for the images');
-                throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE, 0, $e);
-            }
+            $this->assertTimeForImages($started);
             Log::warning('FINE extraction: OCR text gave no FINE — reading the pages as images');
 
             return $this->extractFromImages($absolutePath);
+        }
+    }
+
+    /**
+     * Passados FINE_VISION_AFTER_OCR_SECONDS desde o início da extração já não
+     * cabe uma leitura por imagem (2–4 min) nos 300 s do pedido web: antes de
+     * esperar por ela, a GC fica com a mensagem que diz o que fazer.
+     */
+    private function assertTimeForImages(float $started): void
+    {
+        $elapsed = microtime(true) - $started;
+        if ($elapsed > (int) config('services.fine.vision_after_ocr_seconds', 90)) {
+            Log::warning('FINE extraction: no time left for the images', ['seconds' => round($elapsed, 1)]);
+
+            throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE);
         }
     }
 
@@ -1149,7 +1161,7 @@ PROMPT;
 
         return "\n\nNota: este texto traz, na lista de impostos e outros custos da transmissão do imóvel, uma linha «Outorga: <valor>». "
             . 'Essa linha é a despesa da escritura (DPA): copia-a como parcela de despesas_escritura. '
-            . 'O IMT e o Imposto do Selo dessa lista vão em impostos_escritura. '
+            . 'Os impostos (IMT, Imposto do Selo) continuam em impostos_escritura, como acima. '
             . 'Uma frase solta sobre emolumentos («reduzidos em X se…») ou uma comissão de estudo, dossier ou avaliação NÃO é parcela de despesas_escritura.';
     }
 }

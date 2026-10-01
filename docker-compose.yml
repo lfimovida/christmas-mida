@@ -129,6 +129,12 @@ services:
       FINE_OCR_CONCURRENCY: ${FINE_OCR_CONCURRENCY}
       FINE_OCR_MAX_RUNS: ${FINE_OCR_MAX_RUNS}
       FINE_OCR_BUDGET_SECONDS: ${FINE_OCR_BUDGET_SECONDS}
+      FINE_OCR_SLOT_WAIT_SECONDS: ${FINE_OCR_SLOT_WAIT_SECONDS}
+      FINE_OCR_STEP_TIMEOUT_SECONDS: ${FINE_OCR_STEP_TIMEOUT_SECONDS}
+      FINE_OCR_NICE: ${FINE_OCR_NICE}
+      FINE_OCR_SCALE_TO: ${FINE_OCR_SCALE_TO}
+      FINE_OCR_TMP_DIR: ${FINE_OCR_TMP_DIR}
+      FINE_VISION_AFTER_OCR_SECONDS: ${FINE_VISION_AFTER_OCR_SECONDS}
       # LF-100081 — data de vigência do cancelamento automático da janela de
       # 30 dias. Sem esta variável o comando cai no guarda das 7 dias de folga,
       # que NÃO chega: um processo exatamente no dia 37 fica dentro da folga e

@@ -102,25 +102,45 @@ class FineOcr
 
     /**
      * Um dos FINE_OCR_MAX_RUNS bloqueios de ficheiro (flock: o sistema solta-o
-     * se o processo morrer), à espera até FINE_OCR_SLOT_WAIT_SECONDS; null se todos
-     * estiverem ocupados — quem chama lê as páginas como imagens.
+     * se o processo morrer), à espera até FINE_OCR_SLOT_WAIT_SECONDS; null se
+     * todos estiverem ocupados — quem chama lê as páginas como imagens.
      *
-     * @return resource|null
+     * Um ficheiro de bloqueio criado por outro utilizador (o root de um
+     * `artisan tinker`, com o Apache em www-data) não se abre para escrita, mas
+     * o flock funciona também num handle só de leitura. Se nem assim se abrir
+     * nenhum, o OCR corre SEM limite entre pedidos (true) e o log diz porquê:
+     * um limite que não se consegue aplicar não pode desligar o OCR em silêncio.
+     *
+     * @return resource|true|null
      */
     private function acquireSlot()
     {
         $slots = max(1, (int) config('services.fine.ocr_max_runs', 2));
-        $until = microtime(true) + max(0, (int) config('services.fine.ocr_slot_wait_seconds', 20));
+        $until = microtime(true) + max(0, (int) config('services.fine.ocr_slot_wait_seconds', 10));
 
         do {
+            $opened = 0;
             for ($i = 0; $i < $slots; $i++) {
-                $handle = @fopen(self::tmpBase() . '/fine_ocr_slot_' . $i . '.lock', 'c');
-                if ($handle !== false && flock($handle, LOCK_EX | LOCK_NB)) {
+                $file = self::tmpBase() . '/fine_ocr_slot_' . $i . '.lock';
+                $handle = @fopen($file, 'c');
+                if ($handle === false) {
+                    $handle = @fopen($file, 'r');
+                } else {
+                    @chmod($file, 0666);
+                }
+                if ($handle === false) {
+                    continue;
+                }
+                $opened++;
+                if (flock($handle, LOCK_EX | LOCK_NB)) {
                     return $handle;
                 }
-                if ($handle !== false) {
-                    fclose($handle);
-                }
+                fclose($handle);
+            }
+            if ($opened === 0) {
+                Log::error('FINE OCR: the slot lock files cannot be opened — running without the host-wide cap');
+
+                return true;
             }
             usleep(200000);
         } while (microtime(true) < $until);
@@ -128,11 +148,13 @@ class FineOcr
         return null;
     }
 
-    /** @param  resource  $handle */
+    /** @param  resource|true  $handle */
     private function releaseSlot($handle): void
     {
-        flock($handle, LOCK_UN);
-        fclose($handle);
+        if (is_resource($handle)) {
+            flock($handle, LOCK_UN);
+            fclose($handle);
+        }
     }
 
     private function pageCount(string $pdf): int

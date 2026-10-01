@@ -522,21 +522,22 @@ return [
         // por omissão metade dos CPUs da máquina, no máximo 6 (dev: 12 CPUs -> 6;
         // a caixa de produção tem 4 -> 2).
         'ocr_concurrency' => max(1, (int) EnvDefault::get('FINE_OCR_CONCURRENCY', fn () => max(1, min(6, intdiv(\App\Services\Fine\FineOcr::cpuCount(), 2))))),
-        // OCRs ao mesmo tempo no servidor, entre pedidos. Sem lugar livre em 20 s,
+        // OCRs ao mesmo tempo no servidor, entre pedidos. Sem lugar livre em 10 s,
         // lêem-se as páginas como imagens.
         'ocr_max_runs' => max(1, (int) EnvDefault::get('FINE_OCR_MAX_RUNS', 2)),
         // Orçamento de tempo de TODO o OCR; passado, lê-se como imagens. Fica bem
         // abaixo dos 300 s do pedido web: o modelo ainda demora a seguir.
-        'ocr_budget_seconds' => max(1, (int) EnvDefault::get('FINE_OCR_BUDGET_SECONDS', 75)),
+        'ocr_budget_seconds' => max(1, (int) EnvDefault::get('FINE_OCR_BUDGET_SECONDS', 60)),
         // Segundos a esperar por um lugar de OCR (ver ocr_max_runs) antes de desistir.
-        'ocr_slot_wait_seconds' => max(0, (int) EnvDefault::get('FINE_OCR_SLOT_WAIT_SECONDS', 20)),
+        'ocr_slot_wait_seconds' => max(0, (int) EnvDefault::get('FINE_OCR_SLOT_WAIT_SECONDS', 10)),
         // Tempo máximo de UM passo (render ou OCR de uma página); o orçamento acima
         // é o de todo o OCR.
         'ocr_step_timeout_seconds' => max(1, (int) EnvDefault::get('FINE_OCR_STEP_TIMEOUT_SECONDS', 60)),
-        // Depois destes segundos desde o início da extração já não se tenta a leitura
-        // por imagem a seguir a um texto de OCR sem FINE (2–4 min não cabem nos 300 s
-        // do pedido web).
-        'vision_after_ocr_seconds' => max(0, (int) EnvDefault::get('FINE_VISION_AFTER_OCR_SECONDS', 120)),
+        // Depois destes segundos desde o início da extração (espera por lugar, OCR e
+        // pedido ao modelo incluídos) já não se tenta a leitura por imagem, depois
+        // de um OCR que falhou ou de um texto de OCR sem FINE: ela leva 2–4 min e
+        // o pedido web tem 300 s. Mais vale a mensagem que diz o que fazer.
+        'vision_after_ocr_seconds' => max(0, (int) EnvDefault::get('FINE_VISION_AFTER_OCR_SECONDS', 90)),
         // Diretório do OCR (páginas de clientes, 0700); vazio = o /tmp do sistema.
         'ocr_tmp_dir' => trim((string) EnvDefault::get('FINE_OCR_TMP_DIR')),
         // `nice` dos processos de OCR (0 = sem nice).
