@@ -414,6 +414,27 @@ class FineVisionFallbackTest extends TestCase
         $this->assertStringNotContainsString('Já foi extraído', self::userText($provider->calls[0]));
     }
 
+    /** A fronteira exata: estimativa == orçamento cabe; um token a menos parte. */
+    public function test_the_budget_boundary_is_inclusive(): void
+    {
+        $this->fitPages(5);
+        $maxTokens = (int) config('services.fine.max_tokens');
+        $perPage = (int) config('services.fine.vision_tokens_per_page');
+        $fixed = (int) config('services.fine.vision_max_input_tokens') - $maxTokens - 5 * $perPage;
+        $exact = 6 * $perPage + $fixed;
+
+        foreach ([[$exact, 1], [$exact - 1, 2]] as [$budget, $calls]) {
+            $provider = $this->sequence([self::reply(self::FIELDS)]);
+            $pdf = $this->stubPdftotext(FineSyntheticText::scrambled(20));
+            $this->stubPdftoppm(6);
+            config(['services.fine.vision_max_input_tokens' => $budget]);
+
+            (new FineExtractionService($provider, new FineFieldMapper()))->extractFromPdf($pdf);
+
+            $this->assertCount($calls, $provider->calls, "orçamento {$budget}");
+        }
+    }
+
     public function test_a_fine_over_the_budget_is_read_in_overlapping_parts_chained_by_json(): void
     {
         $part1 = self::reply(['mutuante_nome' => ['value' => 'Banco Marcador Um', 'confidence' => 0.9], 'montante_credito' => ['value' => 150000, 'confidence' => 0.9]]);
