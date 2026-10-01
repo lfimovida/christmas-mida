@@ -52,7 +52,7 @@ class SimMapFinePrefillTest extends TestCase
     /** The builder that decides which fields come pre-checked in the dialog. */
     private function buildFieldsBlock(): string
     {
-        return $this->slice('const seededFromProcess = {', 1800);
+        return $this->slice('const seededFromProcess = {', 2600);
     }
 
     /**
@@ -148,7 +148,7 @@ class SimMapFinePrefillTest extends TestCase
     public function test_the_checked_default_consults_the_seed_test(): void
     {
         $this->assertMatchesRegularExpression(
-            '/checked:\s*current === \'\'\s*\|\|\s*current == null\s*\|\|\s*isUntouchedSeed\(key, current\)/',
+            '/checked:\s*!conflict\s*&&\s*\(current === \'\'\s*\|\|\s*current == null\s*\|\|\s*isUntouchedSeed\(key, current\)\)/',
             $this->buildFieldsBlock()
         );
     }
@@ -184,5 +184,21 @@ class SimMapFinePrefillTest extends TestCase
             $src,
             'the pre-computed counter is what overcounted; it must not come back'
         );
+    }
+
+    /** LF-100451 — a ligação à UI: o conflito vem do valor do pedido e o aviso do desvio. */
+    public function test_the_acquisition_precedence_and_stale_banner_are_wired(): void
+    {
+        $src = $this->detailSource();
+
+        $this->assertStringContainsString(
+            "key === 'valorAquisicao' ? fineAcquisitionConflict(info.value, defaultAcquisition) : null",
+            $src
+        );
+        $this->assertStringContainsString('f.conflict &&', $src);
+        $this->assertStringContainsString('fica o do pedido', $src);
+        $this->assertStringContainsString('simAcquisitionDrift(scenarios, defaultAcquisition)', $src);
+        $this->assertMatchesRegularExpression('/acquisitionDrift\.length > 0 && \(/', $src);
+        $this->assertStringContainsString('simApplyAcquisition(prev, defaultAcquisition)', $src);
     }
 }
