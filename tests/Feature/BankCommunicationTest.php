@@ -2377,6 +2377,43 @@ class BankCommunicationTest extends TestCase
      * moment of sending, so every send from now on has to record one or that
      * conversation can never be matched to its replies.
      */
+    /**
+     * LF-100448, found on dev: the Message-ID write moved every bank send an
+     * hour back in summer (sent_at with ON UPDATE CURRENT_TIMESTAMP, database
+     * clock in UTC). The write has to carry sent_at itself.
+     */
+    public function test_storing_a_bank_message_id_keeps_the_summer_send_time(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-07-15 17:37:00', 'Europe/Lisbon'));
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+
+        Mail::fake();
+
+        $updates = [];
+        DB::listen(function ($query) use (&$updates) {
+            if (str_starts_with(strtolower($query->sql), 'update') && str_contains($query->sql, 'message_id')) {
+                $updates[] = $query->sql;
+            }
+        });
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Segue a documentação.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+            ]);
+
+        $this->assertNotEmpty($updates);
+        foreach ($updates as $sql) {
+            $this->assertStringContainsString('sent_at', $sql);
+        }
+        $this->assertSame(
+            '2026-07-15 17:37',
+            substr((string) DB::table('proposal_email_logs')->where('proposal_id', $proposal->id)->value('sent_at'), 0, 16)
+        );
+    }
+
     public function test_every_bank_send_records_its_outgoing_message_id(): void
     {
         $proposal = $this->makeProcess();
