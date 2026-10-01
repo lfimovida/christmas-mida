@@ -233,7 +233,7 @@ class FineExtractionService
                 ['role' => 'user', 'content' => $this->imageContent($images, $from, $to, $previous)],
             ], ['path' => 'vision', 'part' => $index + 1, 'parts' => count($parts), 'pages' => $to - $from]);
 
-            $fields = $last['fields'];
+            $fields = self::unifyScenariosKey($last['fields']);
             if ($previous !== null) {
                 // Rede de segurança do «nunca substituas»: o prompt pede-o, isto garante-o.
                 $fields = self::keepFound($previous, $fields);
@@ -249,31 +249,73 @@ class FineExtractionService
         ]);
     }
 
+    /** O mapper aceita `scenarios` como `cenarios`; entre partes tem de ser uma só chave. */
+    private static function unifyScenariosKey(array $fields): array
+    {
+        if (isset($fields['scenarios']) && is_array($fields['scenarios'])) {
+            $existing = isset($fields['cenarios']) && is_array($fields['cenarios']) ? $fields['cenarios'] : [];
+            $fields['cenarios'] = array_merge(array_values($existing), array_values($fields['scenarios']));
+            unset($fields['scenarios']);
+        }
+
+        return $fields;
+    }
+
     /**
-     * $next com tudo o que $previous já tinha (valor não nulo) reposto: um
+     * $next com tudo o que $previous já tinha (valor não vazio) reposto: um
      * campo `{value, confidence}` já encontrado nunca muda; objetos juntam-se
-     * chave a chave; nas listas (cenários) os primeiros elementos ficam e o
-     * que a parte acrescentou vem depois.
+     * chave a chave; nas listas (cenários) cada elemento anterior casa com o
+     * de $next do mesmo `tipo_cenario` (ou, se nenhum tem tipo, da mesma
+     * posição) — nunca só pela posição, que misturava as taxas de ofertas
+     * diferentes quando o modelo reordenava —, e o que a parte acrescentou
+     * vem depois. Um cenário que a parte não repete fica como estava.
      */
     private static function keepFound(mixed $previous, mixed $next): mixed
     {
         if (! is_array($previous)) {
-            return $previous === null ? $next : $previous;
+            return $previous === null || $previous === '' ? $next : $previous;
         }
         if (array_key_exists('value', $previous)) {
-            return $previous['value'] !== null ? $previous : (is_array($next) ? $next : $previous);
+            $found = $previous['value'] !== null && $previous['value'] !== '';
+
+            return $found ? $previous : (is_array($next) ? $next : $previous);
         }
         if (! is_array($next)) {
             return $previous;
         }
 
         if (array_is_list($previous)) {
+            $next = array_is_list($next) ? $next : [];
+            $type = static fn (mixed $item): ?string => is_array($item) && is_scalar($item['tipo_cenario']['value'] ?? null)
+                ? (string) $item['tipo_cenario']['value'] : null;
+
+            $used = [];
             $merged = [];
             foreach ($previous as $i => $item) {
-                $merged[$i] = self::keepFound($item, $next[$i] ?? null);
+                $match = null;
+                foreach ($next as $j => $candidate) {
+                    if (isset($used[$j])) {
+                        continue;
+                    }
+                    $sameType = $type($item) !== null && $type($item) === $type($candidate);
+                    $samePosition = $type($item) === null && $type($candidate) === null && $i === $j;
+                    if ($sameType || $samePosition) {
+                        $match = $j;
+                        break;
+                    }
+                }
+                if ($match === null) {
+                    $merged[] = $item;
+
+                    continue;
+                }
+                $used[$match] = true;
+                $merged[] = self::keepFound($item, $next[$match]);
             }
-            foreach (array_slice($next, count($previous)) as $item) {
-                $merged[] = $item;
+            foreach ($next as $j => $candidate) {
+                if (! isset($used[$j])) {
+                    $merged[] = $candidate;
+                }
             }
 
             return $merged;
@@ -494,13 +536,10 @@ class FineExtractionService
         }
 
         if ($documents === []) {
-            // Início E fim: um JSON que começa bem e não descodifica está quase
-            // sempre cortado — só o fim o mostra.
+            // Só contagens: a resposta do modelo tem dados do cliente (RGPD).
             Log::error('FINE extraction returned non-JSON', [
                 'chars' => strlen($raw),
                 'json_error' => json_last_error_msg(),
-                'head' => mb_substr($raw, 0, 300),
-                'tail' => mb_substr($raw, -300),
             ]);
             throw new RuntimeException(self::INVALID_RESPONSE_MESSAGE);
         }

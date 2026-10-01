@@ -314,6 +314,7 @@ class FineVisionFallbackTest extends TestCase
             }
         }
         config(['services.fine.pdftotext_bin' => 'pdftotext', 'services.fine.pdftoppm_bin' => 'pdftoppm']);
+        $tempBefore = glob(sys_get_temp_dir() . '/fine_vision_*') ?: [];
         $provider = $this->provider();
 
         (new FineExtractionService($provider, new FineFieldMapper()))->extractFromPdf(base_path('tests/fixtures/fine/type3-no-tounicode.pdf'));
@@ -324,8 +325,8 @@ class FineVisionFallbackTest extends TestCase
         $this->assertSame("\xFF\xD8\xFF", substr($jpeg, 0, 3), 'é um JPEG');
         [$width, $height] = getimagesizefromstring($jpeg);
         $this->assertSame(1024, max($width, $height), 'o lado maior é o -scale-to');
-        // Os ficheiros temporários das páginas foram apagados.
-        $this->assertSame([], glob(sys_get_temp_dir() . '/fine_vision_*') ?: []);
+        // Os ficheiros temporários das páginas foram apagados (só os desta chamada).
+        $this->assertSame([], array_values(array_diff(glob(sys_get_temp_dir() . '/fine_vision_*') ?: [], $tempBefore)));
     }
 
     // ---- LF-100447: a FINE que não cabe num só pedido lê-se em partes ----
@@ -366,10 +367,8 @@ class FineVisionFallbackTest extends TestCase
     }
 
     /** Orçamento em que cabem exatamente $pagesPerRequest páginas por pedido. */
-    private function fitPages(int $pagesPerRequest): void
+    private function fitPages(int $pagesPerRequest, int $perPage = 10000, int $maxTokens = 1000): void
     {
-        $perPage = 10000;
-        $maxTokens = 1000;
         $prompt = (new \ReflectionMethod(FineExtractionService::class, 'systemPrompt'));
         $service = new FineExtractionService($this->provider(), new FineFieldMapper());
         $fixed = (int) ceil(strlen($prompt->invoke($service)) / 3) + 400 + $maxTokens;
@@ -412,6 +411,87 @@ class FineVisionFallbackTest extends TestCase
         $this->assertCount(1, $provider->calls);
         $this->assertSame([1, 2, 3, 4, 5, 6], self::pageNumbers($provider->calls[0]));
         $this->assertStringNotContainsString('Já foi extraído', self::userText($provider->calls[0]));
+    }
+
+    /**
+     * Com números de produção (a resposta máxima vale mais do que uma página) a
+     * parte 2 reserva o JSON anterior: 20 páginas por parte onde 23 caberiam
+     * sozinhas — senão a continuação passava do orçamento.
+     */
+    public function test_continuation_parts_reserve_room_for_the_previous_json(): void
+    {
+        $provider = $this->sequence([self::reply(self::FIELDS)]);
+        $pdf = $this->stubPdftotext(FineSyntheticText::scrambled(20));
+        $this->stubPdftoppm(24);
+        // Páginas de 1000 tokens, resposta máxima de 3000 (= 3 páginas de JSON anterior).
+        $this->fitPages(6, perPage: 1000, maxTokens: 3000);
+
+        (new FineExtractionService($provider, new FineFieldMapper()))->extractFromPdf($pdf);
+
+        // Sem reserva o orçamento daria 9 páginas por parte; com ela, 6.
+        $this->assertSame([1, 2, 3, 4, 5, 6], self::pageNumbers($provider->calls[0]));
+        $this->assertSame([6, 7, 8, 9, 10, 11], self::pageNumbers($provider->calls[1]));
+    }
+
+    public function test_scenarios_are_matched_by_type_not_by_position(): void
+    {
+        $scenario = fn (string $type, ?float $fixed, float $tan) => [
+            'tipo_cenario' => ['value' => $type, 'confidence' => 0.9],
+            'taxa_fixa_taxa' => ['value' => $fixed, 'confidence' => 0.9],
+            'tan' => ['value' => $tan, 'confidence' => 0.9],
+        ];
+        $provider = $this->sequence([
+            self::reply(['cenarios' => [$scenario('variavel_6m', null, 3.0)]]),
+            // A parte 2 reordena, sobrepõe um valor e acrescenta uma oferta (chave `scenarios`).
+            self::reply(['scenarios' => [$scenario('mista', 3.9, 3.5), $scenario('variavel_6m', 2.2, 9.9)]]),
+        ]);
+
+        $result = $this->extractParts($provider, pages: 7, fit: 4);
+
+        $fields = json_decode($result['raw_response'], true)['fields'];
+        $this->assertArrayNotHasKey('scenarios', $fields);
+        $this->assertCount(2, $fields['cenarios']);
+        $this->assertSame('variavel_6m', $fields['cenarios'][0]['tipo_cenario']['value']);
+        $this->assertEquals(3.0, $fields['cenarios'][0]['tan']['value'], 'o TAN já encontrado fica');
+        $this->assertSame(2.2, $fields['cenarios'][0]['taxa_fixa_taxa']['value'], 'o buraco da MESMA oferta preenche-se');
+        $this->assertSame('mista', $fields['cenarios'][1]['tipo_cenario']['value']);
+        $this->assertSame(3.9, $fields['cenarios'][1]['taxa_fixa_taxa']['value'], 'a oferta nova não perde as suas taxas');
+        $this->assertSame(3.5, $fields['cenarios'][1]['tan']['value']);
+    }
+
+    /** Uma parte que só devolve o cenário novo não o funde no primeiro. */
+    public function test_a_part_that_returns_only_the_new_scenario_appends_it(): void
+    {
+        $scenario = fn (string $type, float $tan) => [
+            'tipo_cenario' => ['value' => $type, 'confidence' => 0.9],
+            'tan' => ['value' => $tan, 'confidence' => 0.9],
+        ];
+        $provider = $this->sequence([
+            self::reply(['cenarios' => [$scenario('variavel_6m', 3.0)]]),
+            self::reply(['cenarios' => [$scenario('fixa', 4.4)]]),
+        ]);
+
+        $result = $this->extractParts($provider, pages: 7, fit: 4);
+
+        $fields = json_decode($result['raw_response'], true)['fields'];
+        $this->assertSame(['variavel_6m', 'fixa'], array_map(fn ($c) => $c['tipo_cenario']['value'], $fields['cenarios']));
+        $this->assertEquals(3.0, $fields['cenarios'][0]['tan']['value']);
+        $this->assertSame(4.4, $fields['cenarios'][1]['tan']['value']);
+    }
+
+    /** Texto vazio não conta como «encontrado»; zero conta. */
+    public function test_an_empty_string_is_filled_later_but_zero_is_kept(): void
+    {
+        $provider = $this->sequence([
+            self::reply(['finalidade' => ['value' => '', 'confidence' => 0], 'valor_imovel' => ['value' => 0, 'confidence' => 0.5], 'montante_credito' => ['value' => 1, 'confidence' => 0.5]]),
+            self::reply(['finalidade' => ['value' => 'Aquisição de habitação', 'confidence' => 0.9], 'valor_imovel' => ['value' => 200000, 'confidence' => 0.9], 'montante_credito' => ['value' => 1, 'confidence' => 0.5]]),
+        ]);
+
+        $result = $this->extractParts($provider, pages: 7, fit: 4);
+
+        $fields = json_decode($result['raw_response'], true)['fields'];
+        $this->assertSame('Aquisição de habitação', $fields['finalidade']['value']);
+        $this->assertSame(0, $fields['valor_imovel']['value']);
     }
 
     /** A fronteira exata: estimativa == orçamento cabe; um token a menos parte. */
