@@ -3283,6 +3283,15 @@ class ProcessManagementController extends Controller
             ]);
         }
 
+        // Em modo formação (Formando) só existem os processos de exercício
+        // (mock_process_…), tratados acima. Um número ou id real é um processo
+        // que ele não tem: 404, como o processo de exercício que não é dele — e
+        // não o 500 do fail-safe logo abaixo, que continua lá como segunda
+        // defesa. O mesmo que o apagar de documentos (PR #502).
+        if (MockModeService::isMockModeEnabled()) {
+            abort(404);
+        }
+
         // Fail-safe: Ensure we're NOT in mock mode before database operations
         MockModeService::ensureNotMockMode();
 

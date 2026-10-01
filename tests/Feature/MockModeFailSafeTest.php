@@ -290,4 +290,26 @@ class MockModeFailSafeTest extends TestCase
             ->assertSuccessful();
         $this->assertDatabaseMissing('documents', ['id' => $doc->id]);
     }
+
+    /**
+     * Abrir o detalhe de um processo REAL (/processos/detalhe/{id}). Um
+     * Formando só tem processos de exercício (mock_process_…); um id real era
+     * apanhado pelo fail-safe e saía como 500. Passou a ser 404, como o
+     * processo de exercício que não é dele (e como o apagar de documentos).
+     */
+    public function test_a_trainee_opening_a_real_process_detail_gets_a_404_not_a_500(): void
+    {
+        // A página de detalhe resolve nomes de cargos: precisa do conjunto real.
+        $this->seed(\Database\Seeders\RolesSeeder::class);
+        $proposal = $this->makeCreditProposal();
+
+        $this->actingAs($this->makeUser('Trainee'))
+            ->get("/processos/detalhe/{$proposal->id}")
+            ->assertNotFound();
+
+        // Âncora: a mesma página abre a quem a pode ver.
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->get("/processos/detalhe/{$proposal->id}")
+            ->assertOk();
+    }
 }
