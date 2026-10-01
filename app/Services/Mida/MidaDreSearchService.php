@@ -3,6 +3,7 @@
 namespace App\Services\Mida;
 
 use App\Models\MidaDreDocumentChunk;
+use App\Models\MidaDataSource;
 
 class MidaDreSearchService
 {
@@ -10,6 +11,9 @@ class MidaDreSearchService
 
     public function hasDocuments(): bool
     {
+        if (! MidaDataSource::isEnabled('dre')) {
+            return false;
+        }
         return MidaDreDocumentChunk::whereNotNull('embedding')->exists();
     }
 
@@ -21,6 +25,9 @@ class MidaDreSearchService
         ?string $originInstitution = null,
     ): array {
         $query = trim($query);
+        if (! MidaDataSource::isEnabled('dre')) {
+            return [];
+        }
         if ($query === '') {
             return [];
         }
@@ -34,6 +41,9 @@ class MidaDreSearchService
         }
 
         $queryVector = $this->embedder->embedOne($query);
+        if (! MidaDataSource::isEnabled('dre')) {
+            return [];
+        }
         $queryNorm = $this->norm($queryVector);
         if ($queryVector === [] || $queryNorm == 0.0) {
             return [];

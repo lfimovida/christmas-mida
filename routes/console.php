@@ -4,6 +4,7 @@ use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schedule;
+use App\Models\MidaDataSource;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -182,7 +183,7 @@ Schedule::command('reminders:real-estate-owner')
 Schedule::command('mida:sync-dre --limit=20')
     ->cron('30 5,13,21 * * *')
     ->timezone('Europe/Lisbon')
-    ->when(fn () => (bool) config('services.mida.enabled'))
+    ->when(fn () => (bool) config('services.mida.enabled') && MidaDataSource::isEnabled('dre'))
     ->onOneServer()
     ->withoutOverlapping(60)
     ->runInBackground()
@@ -192,7 +193,7 @@ Schedule::command('mida:sync-dre --limit=20')
 Schedule::command('mida:sync-impic --limit=5')
     ->weeklyOn(1, '05:45')
     ->timezone('Europe/Lisbon')
-    ->when(fn () => (bool) config('services.mida.enabled'))
+    ->when(fn () => (bool) config('services.mida.enabled') && MidaDataSource::isEnabled('impic'))
     ->onOneServer()
     ->withoutOverlapping(60)
     ->runInBackground()

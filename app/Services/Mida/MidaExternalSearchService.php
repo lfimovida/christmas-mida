@@ -3,6 +3,7 @@
 namespace App\Services\Mida;
 
 use App\Models\MidaExternalDocumentChunk;
+use App\Models\MidaDataSource;
 
 class MidaExternalSearchService
 {
@@ -10,6 +11,9 @@ class MidaExternalSearchService
 
     public function hasDocuments(string $source): bool
     {
+        if ($source === 'impic' && ! MidaDataSource::isEnabled($source)) {
+            return false;
+        }
         return MidaExternalDocumentChunk::whereHas('document', fn ($query) => $query->where('source', $source))
             ->whereNotNull('embedding')
             ->exists();
@@ -19,11 +23,17 @@ class MidaExternalSearchService
     public function search(string $source, string $query, ?int $topK = null, ?float $minScore = null): array
     {
         $query = trim($query);
+        if ($source === 'impic' && ! MidaDataSource::isEnabled($source)) {
+            return [];
+        }
         if ($query === '') {
             return [];
         }
 
         $queryVector = $this->embedder->embedOne($query);
+        if ($source === 'impic' && ! MidaDataSource::isEnabled($source)) {
+            return [];
+        }
         $queryNorm = $this->norm($queryVector);
         if ($queryVector === [] || $queryNorm == 0.0) {
             return [];
