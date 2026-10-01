@@ -58,6 +58,9 @@ class FineExtractionService
      */
     private const AMBIGUOUS_BANK_NAMES = ['caixa'];
 
+    /** Palavras de FINE no texto do OCR a partir das quais um «não é FINE» ainda se confirma pelas imagens. */
+    private const OCR_ANCHORS_TO_RETRY = 3;
+
     public function __construct(
         private readonly MidaProvider $provider,
         private readonly FineFieldMapper $mapper,
@@ -75,6 +78,10 @@ class FineExtractionService
             throw new RuntimeException('Ficheiro FINE não encontrado ou ilegível.');
         }
 
+        $started = microtime(true);
+        // Páginas de clientes que um crash deixou em /tmp (OCR e imagens): varre-se
+        // a cada extração, não só quando o OCR corre.
+        FineOcr::sweepStale();
         $text = $this->pdfToText($absolutePath);
 
         // LF-100447 — o texto só serve se se ler. Um PDF digitalizado sem OCR dá
@@ -82,12 +89,29 @@ class FineExtractionService
         // Type 3 sem ToUnicode dá letras trocadas. Nos dois casos as páginas
         // leem-se como imagem: vão ao mesmo modelo, com o mesmo contrato JSON.
         $layer = FineTextLayer::assess($text);
+        $path = 'text';
         if (! $layer['usable']) {
-            Log::warning('FINE extraction: unreadable text layer — reading the pages as images', [
+            Log::warning('FINE extraction: unreadable text layer — trying local OCR', [
                 'text_chars' => mb_strlen($text),
             ] + $layer);
 
-            return $this->extractFromImages($absolutePath);
+            // Primeiro o OCR local (rápido, um só pedido ao modelo); só se não
+            // der texto que se leia é que as páginas vão como imagens.
+            $ocrText = (new FineOcr())->searchableText($absolutePath, fn (string $ocrPdf) => $this->pdfToText($ocrPdf));
+            $ocrLayer = $ocrText === null ? null : FineTextLayer::assess($ocrText);
+            if ($ocrLayer === null || ! $ocrLayer['usable']) {
+                Log::warning('FINE extraction: OCR gave no usable text — reading the pages as images', [
+                    'ocr' => $ocrLayer === null ? 'failed' : $ocrLayer['reason'],
+                    'seconds' => round(microtime(true) - $started, 1),
+                ]);
+                $this->assertTimeForImages($started);
+
+                return $this->extractFromImages($absolutePath);
+            }
+
+            $text = $ocrText;
+            $layer = $ocrLayer;
+            $path = 'ocr';
         }
 
         // Real bank FINEs are 18–29 pages / ~50k–125k chars and the offer table,
@@ -100,12 +124,50 @@ class FineExtractionService
             $text = mb_substr($text, 0, $maxChars);
         }
 
-        Log::info('FINE extraction: text path', ['text_chars' => mb_strlen($text)] + $layer);
+        Log::info('FINE extraction: ' . $path . ' path', ['text_chars' => mb_strlen($text)] + $layer);
 
-        return $this->extract([
+        $messages = [
             ['role' => 'system', 'content' => $this->systemPrompt()],
             ['role' => 'user', 'content' => $this->userPrompt($text)],
-        ], ['path' => 'text', 'text_chars' => strlen($text)]);
+        ];
+
+        if ($path === 'text') {
+            return $this->extract($messages, ['path' => 'text', 'text_chars' => strlen($text)]);
+        }
+
+        // O OCR pode ter lido mal uma FINE verdadeira: se o modelo não devolveu
+        // JSON, ou o texto tem cara de FINE (3+ palavras de FINE) e mesmo assim
+        // não deu nenhum número, ainda se tentam as páginas como imagem. Um texto
+        // sem palavras de FINE é outro documento: NOT_A_FINE, sem gastar uma
+        // segunda leitura (e sem a mensagem de «ilegível», que seria falsa).
+        try {
+            return $this->extract($messages, ['path' => 'ocr', 'text_chars' => strlen($text)]);
+        } catch (RuntimeException $e) {
+            $retry = $e->getMessage() === self::INVALID_RESPONSE_MESSAGE
+                || ($e->getMessage() === self::NOT_A_FINE_MESSAGE && $layer['anchors'] >= self::OCR_ANCHORS_TO_RETRY);
+            if (! $retry) {
+                throw $e;
+            }
+            $this->assertTimeForImages($started);
+            Log::warning('FINE extraction: OCR text gave no FINE — reading the pages as images');
+
+            return $this->extractFromImages($absolutePath);
+        }
+    }
+
+    /**
+     * Passados FINE_VISION_AFTER_OCR_SECONDS desde o início da extração já não
+     * cabe uma leitura por imagem (2–4 min) nos 300 s do pedido web: antes de
+     * esperar por ela, a GC fica com a mensagem que diz o que fazer.
+     */
+    private function assertTimeForImages(float $started): void
+    {
+        $elapsed = microtime(true) - $started;
+        if ($elapsed > (int) config('services.fine.vision_after_ocr_seconds', 90)) {
+            Log::warning('FINE extraction: no time left for the images', ['seconds' => round($elapsed, 1)]);
+
+            throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE);
+        }
     }
 
     /**
@@ -431,7 +493,8 @@ class FineExtractionService
         try {
             $process->mustRun();
         } catch (ProcessFailedException $e) {
-            Log::error('FINE pdftotext failed', ['error' => $e->getMessage()]);
+            // Só o código de saída: a mensagem da exceção traz o stdout (o texto da FINE).
+            Log::error('FINE pdftotext failed', ['exit_code' => $process->getExitCode()]);
             throw new RuntimeException('Falha ao converter o PDF da FINE em texto. Verifique que o Poppler está instalado no servidor (apt install poppler-utils).');
         }
 
@@ -1078,6 +1141,27 @@ PROMPT;
 
     private function userPrompt(string $text): string
     {
-        return "Texto integral da FINE:\n\n" . $text . "\n\nDevolve o JSON com os campos extraídos.";
+        return "Texto integral da FINE:\n\n" . $text . self::outorgaNote($text) . "\n\nDevolve o JSON com os campos extraídos.";
+    }
+
+    /**
+     * LF-100447 (seguimento) — as FINEs impressas do portal do novobanco listam,
+     * em «A transmissão do imóvel está sujeita a impostos e outros custos», uma
+     * linha «Outorga: <valor>» que não está em nenhuma secção da FINE. Sem
+     * ajuda o modelo não a punha em despesas_escritura (e, no texto do OCR,
+     * apanhava no lugar uma frase solta sobre emolumentos e a comissão de
+     * estudo). A nota só vai quando o texto TEM essa linha, por isso o prompt
+     * de qualquer outra FINE fica exatamente como estava.
+     */
+    public static function outorgaNote(string $text): string
+    {
+        if (! preg_match('/(?:^|\f)[ \t]*Outorga[ \t]*:[ \t]*\d[\d .]*,\d{2}[ \t]*€/mu', $text)) {
+            return '';
+        }
+
+        return "\n\nNota: este texto traz, na lista de impostos e outros custos da transmissão do imóvel, uma linha «Outorga: <valor>». "
+            . 'Essa linha é a despesa da escritura (DPA): copia-a como parcela de despesas_escritura. '
+            . 'Os impostos (IMT, Imposto do Selo) continuam em impostos_escritura, como acima. '
+            . 'Uma frase solta sobre emolumentos («reduzidos em X se…») ou uma comissão de estudo, dossier ou avaliação NÃO é parcela de despesas_escritura.';
     }
 }
