@@ -373,6 +373,7 @@ class EmailSendResultTest extends TestCase
         $this->assertSame('Documentos requisitados', $proposal->stage);
 
         $this->travelLisbonDays(31);
+        $this->assertSame(31, $proposal->fresh()->docsWindowDay(), 'o teste só diz algo se chegar mesmo ao dia 31');
         Artisan::call('docs:check-expired', ['--proposal' => $proposal->id]);
 
         $this->assertSame(
@@ -396,6 +397,7 @@ class EmailSendResultTest extends TestCase
         $this->assertFalse((bool) $proposal->docs_request_send_failed);
 
         $this->travelLisbonDays(31);
+        $this->assertSame(31, $proposal->fresh()->docsWindowDay(), 'o teste só diz algo se chegar mesmo ao dia 31');
         Artisan::call('docs:check-expired', ['--proposal' => $proposal->id]);
 
         $this->assertSame('Cancelado', $proposal->fresh()->stage);

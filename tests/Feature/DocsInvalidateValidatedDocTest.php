@@ -452,6 +452,7 @@ class DocsInvalidateValidatedDocTest extends TestCase
 
         // Dia 31 da janela reaberta: o cron corre exatamente como em produção.
         $this->travelLisbonDays(31);
+        $this->assertSame(31, $proposal->fresh()->docsWindowDay(), 'o teste só diz algo se chegar mesmo ao dia 31');
         $this->artisan('docs:check-expired')->assertExitCode(0);
 
         $proposal = $proposal->fresh();
