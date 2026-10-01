@@ -82,12 +82,27 @@ class FineExtractionService
         // Type 3 sem ToUnicode dá letras trocadas. Nos dois casos as páginas
         // leem-se como imagem: vão ao mesmo modelo, com o mesmo contrato JSON.
         $layer = FineTextLayer::assess($text);
+        $path = 'text';
         if (! $layer['usable']) {
-            Log::warning('FINE extraction: unreadable text layer — reading the pages as images', [
+            Log::warning('FINE extraction: unreadable text layer — trying local OCR', [
                 'text_chars' => mb_strlen($text),
             ] + $layer);
 
-            return $this->extractFromImages($absolutePath);
+            // Primeiro o OCR local (rápido, um só pedido ao modelo); só se não
+            // der texto que se leia é que as páginas vão como imagens.
+            $ocrText = (new FineOcr())->searchableText($absolutePath, fn (string $ocrPdf) => $this->pdfToText($ocrPdf));
+            $ocrLayer = $ocrText === null ? null : FineTextLayer::assess($ocrText);
+            if ($ocrLayer === null || ! $ocrLayer['usable']) {
+                Log::warning('FINE extraction: OCR gave no usable text — reading the pages as images', [
+                    'ocr' => $ocrLayer === null ? 'failed' : $ocrLayer['reason'],
+                ]);
+
+                return $this->extractFromImages($absolutePath);
+            }
+
+            $text = $ocrText;
+            $layer = $ocrLayer;
+            $path = 'ocr';
         }
 
         // Real bank FINEs are 18–29 pages / ~50k–125k chars and the offer table,
@@ -100,12 +115,29 @@ class FineExtractionService
             $text = mb_substr($text, 0, $maxChars);
         }
 
-        Log::info('FINE extraction: text path', ['text_chars' => mb_strlen($text)] + $layer);
+        Log::info('FINE extraction: ' . $path . ' path', ['text_chars' => mb_strlen($text)] + $layer);
 
-        return $this->extract([
+        $messages = [
             ['role' => 'system', 'content' => $this->systemPrompt()],
             ['role' => 'user', 'content' => $this->userPrompt($text)],
-        ], ['path' => 'text', 'text_chars' => strlen($text)]);
+        ];
+
+        if ($path === 'text') {
+            return $this->extract($messages, ['path' => 'text', 'text_chars' => strlen($text)]);
+        }
+
+        // O OCR pode ter lido mal uma FINE verdadeira: sem nenhum número de FINE,
+        // ou sem JSON, ainda se tenta a leitura por imagem antes de desistir.
+        try {
+            return $this->extract($messages, ['path' => 'ocr', 'text_chars' => strlen($text)]);
+        } catch (RuntimeException $e) {
+            if (! in_array($e->getMessage(), [self::NOT_A_FINE_MESSAGE, self::INVALID_RESPONSE_MESSAGE], true)) {
+                throw $e;
+            }
+            Log::warning('FINE extraction: OCR text gave no FINE — reading the pages as images');
+
+            return $this->extractFromImages($absolutePath);
+        }
     }
 
     /**
@@ -1078,6 +1110,27 @@ PROMPT;
 
     private function userPrompt(string $text): string
     {
-        return "Texto integral da FINE:\n\n" . $text . "\n\nDevolve o JSON com os campos extraídos.";
+        return "Texto integral da FINE:\n\n" . $text . self::outorgaNote($text) . "\n\nDevolve o JSON com os campos extraídos.";
+    }
+
+    /**
+     * LF-100447 (seguimento) — as FINEs impressas do portal do novobanco listam,
+     * em «A transmissão do imóvel está sujeita a impostos e outros custos», uma
+     * linha «Outorga: <valor>» que não está em nenhuma secção da FINE. Sem
+     * ajuda o modelo não a punha em despesas_escritura (e, no texto do OCR,
+     * apanhava no lugar uma frase solta sobre emolumentos e a comissão de
+     * estudo). A nota só vai quando o texto TEM essa linha, por isso o prompt
+     * de qualquer outra FINE fica exatamente como estava.
+     */
+    public static function outorgaNote(string $text): string
+    {
+        if (! preg_match('/(?:^|\f)[ \t]*Outorga[ \t]*:[ \t]*\d[\d .]*,\d{2}[ \t]*€/mu', $text)) {
+            return '';
+        }
+
+        return "\n\nNota: este texto traz, na lista de impostos e outros custos da transmissão do imóvel, uma linha «Outorga: <valor>». "
+            . 'Essa linha é a despesa da escritura (DPA): copia-a como parcela de despesas_escritura. '
+            . 'O IMT e o Imposto do Selo dessa lista vão em impostos_escritura. '
+            . 'Uma frase solta sobre emolumentos («reduzidos em X se…») ou uma comissão de estudo, dossier ou avaliação NÃO é parcela de despesas_escritura.';
     }
 }

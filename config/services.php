@@ -503,6 +503,26 @@ return [
         // Tempo máximo de UM pedido ao Azure na FINE (a Mida fica com 60 s): o
         // modelo demora mais a ler 30 imagens do que 100k caracteres de texto.
         'request_timeout_seconds' => is_numeric(env('FINE_REQUEST_TIMEOUT_SECONDS')) ? max(10, (int) env('FINE_REQUEST_TIMEOUT_SECONDS')) : 150,
+        // LF-100447 (seguimento) — OCR local antes da leitura por imagens: quando
+        // o texto não se lê, as páginas passam por pdftoppm + tesseract e o texto
+        // segue pelo caminho de uma FINE legível (um só pedido ao modelo). Só se
+        // o OCR falhar, passar o orçamento de tempo ou der texto ilegível é que
+        // as páginas vão como imagens. EnvDefault pela mesma razão do `?:` acima.
+        'ocr_enabled' => (bool) EnvDefault::get('FINE_OCR_ENABLED', true),
+        'tesseract_bin' => EnvDefault::get('FINE_TESSERACT_BIN', 'tesseract'),
+        'pdfinfo_bin' => EnvDefault::get('FINE_PDFINFO_BIN', 'pdfinfo'),
+        'pdfunite_bin' => EnvDefault::get('FINE_PDFUNITE_BIN', 'pdfunite'),
+        'ocr_lang' => EnvDefault::get('FINE_OCR_LANG', 'por'),
+        // Resolução da renderização (200 dpi: ~15 s para 27 páginas Type 3).
+        'ocr_dpi' => max(72, (int) EnvDefault::get('FINE_OCR_DPI', 200)),
+        // Processos de render/OCR ao mesmo tempo (cada um usa 1 CPU). O servidor
+        // de dev tem 12 CPUs partilhados com os workers web: 6 deixa metade livre.
+        'ocr_concurrency' => max(1, (int) EnvDefault::get('FINE_OCR_CONCURRENCY', 6)),
+        // Orçamento de tempo de TODO o OCR; passado, lê-se como imagens. Fica bem
+        // abaixo dos 300 s do pedido web: o modelo ainda demora a seguir.
+        'ocr_budget_seconds' => max(1, (int) EnvDefault::get('FINE_OCR_BUDGET_SECONDS', 90)),
+        // `nice` dos processos de OCR (0 = sem nice).
+        'ocr_nice' => max(0, min(19, (int) EnvDefault::get('FINE_OCR_NICE', 10))),
     ],
 
 ];

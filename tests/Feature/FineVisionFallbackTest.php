@@ -26,6 +26,8 @@ class FineVisionFallbackTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // Estes testes cobrem a leitura por imagem; o OCR local tem o seu ficheiro (FineOcrFirstTest).
+        config(['services.fine.ocr_enabled' => false]);
         $this->dir = sys_get_temp_dir() . '/fine-vision-' . uniqid();
         mkdir($this->dir, 0700, true);
     }

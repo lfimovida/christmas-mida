@@ -1,0 +1,500 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Services\Fine\FineExtractionService;
+use App\Services\Fine\FineFieldMapper;
+use App\Services\Mida\Contracts\MidaProvider;
+use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Event;
+use RuntimeException;
+use Tests\Fixtures\FineSyntheticText;
+use Tests\TestCase;
+
+/**
+ * LF-100447 (seguimento) — quando o texto do PDF não se lê, as páginas passam
+ * primeiro por OCR local (pdftoppm + tesseract + pdfunite) e o texto segue pelo
+ * caminho de uma FINE legível: UM pedido ao modelo, sem imagens. Só se o OCR
+ * falhar, passar o orçamento de tempo ou der texto ilegível é que as páginas
+ * vão como imagens. As ferramentas são scripts de faz-de-conta que registam o
+ * que lhes pedem; nada aqui corre poppler nem tesseract a sério.
+ */
+class FineOcrFirstTest extends TestCase
+{
+    private string $dir;
+
+    /** @var list<string> diretórios de OCR que já existiam (de outra corrida) */
+    private array $ocrDirsBefore = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->ocrDirsBefore = glob(sys_get_temp_dir() . '/fine_ocr_*') ?: [];
+        $this->dir = sys_get_temp_dir() . '/fine-ocr-test-' . uniqid();
+        mkdir($this->dir, 0700, true);
+        config([
+            'services.fine.ocr_enabled' => true,
+            'services.fine.ocr_concurrency' => 4,
+            'services.fine.ocr_budget_seconds' => 30,
+            'services.fine.vision_max_pages' => 30,
+            'services.fine.ocr_nice' => 0,
+        ]);
+    }
+
+    protected function tearDown(): void
+    {
+        foreach (glob($this->dir . '/*') ?: [] as $file) {
+            @unlink($file);
+        }
+        @rmdir($this->dir);
+        parent::tearDown();
+    }
+
+    private const FIELDS = [
+        'mutuante_nome' => ['value' => 'Banco Exemplo', 'confidence' => 0.9],
+        'montante_credito' => ['value' => 150000, 'confidence' => 0.9],
+        'prazo_meses' => ['value' => 360, 'confidence' => 0.9],
+        'tan' => ['value' => 3.25, 'confidence' => 0.9],
+        'prestacao' => ['value' => 652.10, 'confidence' => 0.9],
+    ];
+
+    private function script(string $name, string $body): string
+    {
+        $path = $this->dir . '/' . $name;
+        file_put_contents($path, "#!/bin/bash\n" . $body);
+        chmod($path, 0755);
+
+        return $path;
+    }
+
+    /**
+     * Todas as ferramentas. O pdftotext devolve $original para o PDF carregado
+     * e $ocr para o PDF pesquisável (ocr.pdf). $pages é o que o pdfinfo diz.
+     *
+     * @param  array{pages?: int, tesseract?: string, render?: string, pdfunite?: string}  $opts  corpos alternativos
+     */
+    private function stubTools(string $original, string $ocr, array $opts = []): string
+    {
+        $d = escapeshellarg($this->dir);
+        file_put_contents($this->dir . '/original.txt', $original);
+        file_put_contents($this->dir . '/ocr.txt', $ocr);
+        file_put_contents($this->dir . '/input.pdf', '%PDF-1.4 dummy');
+
+        config(['services.fine.pdftotext_bin' => $this->script('pdftotext',
+            'last="${@: -2:1}"' . "\n"
+            . 'if [[ "$last" == *ocr.pdf ]]; then cat ' . $d . '/ocr.txt; else cat ' . $d . '/original.txt; fi' . "\n"
+            . 'echo "$last" >> ' . $d . '/pdftotext.calls' . "\n")]);
+
+        config(['services.fine.pdfinfo_bin' => $this->script('pdfinfo',
+            'echo "pdfinfo" >> ' . $d . '/tools.calls' . "\n"
+            . 'echo "Pages:          ' . ($opts['pages'] ?? 3) . '"' . "\n")]);
+
+        // Regista os argumentos e quantos processos corriam ao mesmo tempo.
+        $track = 'exec 9>' . $d . '/lock; flock 9; n=$(cat ' . $d . '/running 2>/dev/null || echo 0); n=$((n+1)); echo $n > ' . $d . '/running;'
+            . ' m=$(cat ' . $d . '/max 2>/dev/null || echo 0); [ $n -gt $m ] && echo $n > ' . $d . '/max; flock -u 9' . "\n";
+        $untrack = 'flock 9; n=$(cat ' . $d . '/running); echo $((n-1)) > ' . $d . '/running; flock -u 9' . "\n";
+
+        config(['services.fine.pdftoppm_bin' => $this->script('pdftoppm',
+            'echo "pdftoppm $@" >> ' . $d . '/tools.calls' . "\n"
+            . 'prefix="${@: -1}"' . "\n"
+            . 'if [[ " $* " == *" -jpeg "* ]]; then for n in 01 02 03; do printf "jpeg-page-$n" > "$prefix-$n.jpg"; done; exit 0; fi' . "\n"
+            . $track
+            . 'echo "dir $(dirname "$prefix")" >> ' . $d . '/dirs.calls' . "\n"
+            . ($opts['render'] ?? 'sleep 0.2' . "\n")
+            . 'printf png > "$prefix.png"' . "\n"
+            . $untrack)]);
+
+        config(['services.fine.tesseract_bin' => $this->script('tesseract',
+            'echo "tesseract $@" >> ' . $d . '/tools.calls' . "\n"
+            . 'echo "OMP=$OMP_THREAD_LIMIT" >> ' . $d . '/omp.calls' . "\n"
+            . $track
+            . ($opts['tesseract'] ?? 'sleep 0.2' . "\n")
+            . 'printf pdf > "$2.pdf"' . "\n"
+            . $untrack)]);
+
+        config(['services.fine.pdfunite_bin' => $this->script('pdfunite',
+            'echo "pdfunite $@" >> ' . $d . '/tools.calls' . "\n"
+            . ($opts['pdfunite'] ?? 'out="${@: -1}"; printf united > "$out"' . "\n"))]);
+
+        return $this->dir . '/input.pdf';
+    }
+
+    private function provider(?string $reply = null): object
+    {
+        return new class($reply ?? json_encode(['fields' => self::FIELDS])) implements MidaProvider {
+            public array $calls = [];
+
+            public function __construct(private string $reply) {}
+
+            public function chat(array $messages, array $tools = []): array
+            {
+                $this->calls[] = $messages;
+
+                return ['content' => $this->reply, 'tool_calls' => [], 'finish_reason' => 'stop', 'prompt_tokens' => 1, 'completion_tokens' => 1, 'total_tokens' => 2];
+            }
+
+            public function name(): string
+            {
+                return 'fake';
+            }
+        };
+    }
+
+    private function run_(string $pdf, ?object $provider = null): array
+    {
+        return (new FineExtractionService($provider ?? $this->provider(), new FineFieldMapper()))->extractFromPdf($pdf);
+    }
+
+    private static function imageParts(array $messages): array
+    {
+        $content = $messages[1]['content'];
+
+        return is_array($content) ? array_values(array_filter($content, fn ($part) => ($part['type'] ?? null) === 'image_url')) : [];
+    }
+
+    /** @return list<string> as linhas do registo de ferramentas */
+    private function toolCalls(): array
+    {
+        $file = $this->dir . '/tools.calls';
+
+        return is_file($file) ? array_values(array_filter(explode("\n", (string) file_get_contents($file)))) : [];
+    }
+
+    private function toolCount(string $tool): int
+    {
+        return count(array_filter($this->toolCalls(), fn ($l) => str_starts_with($l, $tool . ' ') || $l === $tool));
+    }
+
+    /** @return list<string> os diretórios de OCR que esta corrida deixou */
+    private function ocrDirs(): array
+    {
+        return array_values(array_diff(glob(sys_get_temp_dir() . '/fine_ocr_*') ?: [], $this->ocrDirsBefore));
+    }
+
+    public function test_garbage_text_goes_through_ocr_into_one_text_request_without_images(): void
+    {
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3), ['pages' => 3]);
+        $provider = $this->provider();
+
+        $result = $this->run_($pdf, $provider);
+
+        // Âncora positiva: o OCR correu mesmo, página a página.
+        $this->assertSame(3, $this->toolCount('tesseract'));
+        $this->assertSame(1, $this->toolCount('pdfunite'));
+        // Um só pedido ao modelo, com o texto do OCR e sem imagens.
+        $this->assertCount(1, $provider->calls);
+        $this->assertSame([], self::imageParts($provider->calls[0]));
+        $user = $provider->calls[0][1]['content'];
+        $this->assertIsString($user);
+        $this->assertStringContainsString('Montante do empréstimo a conceder: 150 000,00 EUR', $user);
+        $this->assertStringNotContainsString(mb_substr(FineSyntheticText::scrambled(20), 0, 40), $user, 'o lixo do pdftotext não vai ao modelo');
+        // Nenhuma página foi pedida como JPEG.
+        $this->assertSame([], array_values(array_filter($this->toolCalls(), fn ($l) => str_contains($l, '-jpeg'))));
+        // O que vem depois do modelo é o de sempre.
+        $this->assertSame(150000.0, (float) $result['extracted']['montante_credito']['value']);
+    }
+
+    public function test_the_ocr_text_uses_the_same_system_prompt_as_a_readable_fine(): void
+    {
+        $readable = $this->provider();
+        $pdf = $this->stubTools(FineSyntheticText::readable(20), '');
+        $this->run_($pdf, $readable);
+
+        $ocr = $this->provider();
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3));
+        $this->run_($pdf, $ocr);
+
+        $this->assertSame($readable->calls[0][0], $ocr->calls[0][0]);
+    }
+
+    public function test_a_readable_pdf_never_runs_the_ocr(): void
+    {
+        $pdf = $this->stubTools(FineSyntheticText::readable(20), FineSyntheticText::readable(3));
+        $provider = $this->provider();
+
+        $this->run_($pdf, $provider);
+
+        $this->assertCount(1, $provider->calls);
+        $this->assertStringContainsString('Montante do empréstimo', $provider->calls[0][1]['content']);
+        $this->assertSame([], $this->toolCalls(), 'nem pdfinfo, nem pdftoppm, nem tesseract');
+    }
+
+    public function test_ocr_that_is_also_garbage_falls_back_to_images(): void
+    {
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::scrambled(3, 2));
+        $provider = $this->provider();
+
+        $this->run_($pdf, $provider);
+
+        $this->assertGreaterThan(0, $this->toolCount('tesseract'), 'o OCR tentou-se primeiro');
+        $this->assertCount(1, $provider->calls);
+        $this->assertCount(3, self::imageParts($provider->calls[0]));
+    }
+
+    public function test_a_failing_tesseract_falls_back_to_images(): void
+    {
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3), ['tesseract' => 'exit 1' . "\n"]);
+        $provider = $this->provider();
+
+        $this->run_($pdf, $provider);
+
+        $this->assertGreaterThan(0, $this->toolCount('tesseract'));
+        $this->assertCount(3, self::imageParts($provider->calls[0]));
+        $this->assertSame([], $this->ocrDirs(), 'o diretório do OCR desapareceu mesmo com a falha');
+    }
+
+    public function test_exceeding_the_time_budget_stops_the_tools_and_falls_back_to_images(): void
+    {
+        config(['services.fine.ocr_budget_seconds' => 1]);
+        $d = escapeshellarg($this->dir);
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3), [
+            'tesseract' => 'echo $$ >> ' . $d . '/pids' . "\n" . 'sleep 30' . "\n",
+        ]);
+        $provider = $this->provider();
+
+        $started = microtime(true);
+        $this->run_($pdf, $provider);
+        $elapsed = microtime(true) - $started;
+
+        $this->assertLessThan(10, $elapsed, 'o orçamento de 1 s interrompe o OCR');
+        $this->assertCount(3, self::imageParts($provider->calls[0]));
+        $pids = array_filter(explode("\n", (string) file_get_contents($this->dir . '/pids')));
+        $this->assertNotEmpty($pids, 'o tesseract chegou a arrancar');
+        foreach ($pids as $pid) {
+            $this->assertFalse(file_exists('/proc/' . $pid) && ! str_contains((string) @file_get_contents('/proc/' . $pid . '/stat'), ' Z '), "o processo {$pid} foi morto");
+        }
+        $this->assertSame([], $this->ocrDirs());
+    }
+
+    public function test_ocr_text_with_no_fine_number_still_tries_the_images(): void
+    {
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3));
+        $provider = $this->provider(json_encode(['fields' => ['mutuante_nome' => ['value' => null, 'confidence' => 0]]]));
+
+        try {
+            $this->run_($pdf, $provider);
+            $this->fail('Esperava-se a mensagem de PDF ilegível.');
+        } catch (RuntimeException $e) {
+            $this->assertSame(FineExtractionService::UNREADABLE_PDF_MESSAGE, $e->getMessage());
+        }
+
+        $this->assertCount(2, $provider->calls, 'um pedido com o texto do OCR, outro com as imagens');
+        $this->assertSame([], self::imageParts($provider->calls[0]));
+        $this->assertCount(3, self::imageParts($provider->calls[1]));
+    }
+
+    public function test_ocr_disabled_goes_straight_to_images(): void
+    {
+        config(['services.fine.ocr_enabled' => false]);
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3));
+        $provider = $this->provider();
+
+        $this->run_($pdf, $provider);
+
+        $this->assertSame(0, $this->toolCount('tesseract'));
+        $this->assertSame(0, $this->toolCount('pdfinfo'));
+        $this->assertCount(3, self::imageParts($provider->calls[0]));
+    }
+
+    public function test_the_temp_dir_exists_while_the_tools_run_and_is_gone_afterwards(): void
+    {
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3), ['pages' => 2]);
+
+        $this->run_($pdf);
+
+        $dirs = array_unique(array_map(fn ($l) => substr($l, 4), array_filter(explode("\n", (string) file_get_contents($this->dir . '/dirs.calls')))));
+        $this->assertCount(1, $dirs, 'um só diretório único por chamada');
+        $this->assertMatchesRegularExpression('#/fine_ocr_[0-9a-f]{16}$#', $dirs[0]);
+        $this->assertDirectoryDoesNotExist($dirs[0]);
+        $this->assertSame([], $this->ocrDirs());
+    }
+
+    public function test_the_temp_dir_is_private_and_removed_when_the_text_step_throws(): void
+    {
+        $mode = null;
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3), [
+            'pdfunite' => 'stat -c %a "$(dirname "${@: -1}")" > ' . escapeshellarg($this->dir) . '/mode' . "\n" . 'exit 1' . "\n",
+        ]);
+        $provider = $this->provider();
+
+        $this->run_($pdf, $provider);
+
+        $this->assertSame('700', trim((string) file_get_contents($this->dir . '/mode')), 'só o dono lê as páginas');
+        $this->assertCount(3, self::imageParts($provider->calls[0]), 'pdfunite falhou: imagens');
+        $this->assertSame([], $this->ocrDirs());
+    }
+
+    public function test_stale_ocr_dirs_from_a_crash_are_swept_but_fresh_ones_are_not(): void
+    {
+        $stale = sys_get_temp_dir() . '/fine_ocr_' . bin2hex(random_bytes(8));
+        $fresh = sys_get_temp_dir() . '/fine_ocr_' . bin2hex(random_bytes(8));
+        mkdir($stale, 0700);
+        mkdir($fresh, 0700);
+        file_put_contents($stale . '/pg-001.png', 'x');
+        touch($stale, time() - 7200);
+
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3));
+        try {
+            $this->run_($pdf);
+
+            $this->assertDirectoryDoesNotExist($stale);
+            $this->assertDirectoryExists($fresh, 'o de outra chamada em curso não se toca');
+        } finally {
+            @rmdir($fresh);
+            if (is_dir($stale)) {
+                @unlink($stale . '/pg-001.png');
+                @rmdir($stale);
+            }
+        }
+    }
+
+    public function test_pages_are_rendered_one_process_each_and_never_more_than_the_concurrency(): void
+    {
+        config(['services.fine.ocr_concurrency' => 3]);
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(8), ['pages' => 8]);
+
+        $this->run_($pdf);
+
+        $renders = array_values(array_filter($this->toolCalls(), fn ($l) => str_starts_with($l, 'pdftoppm ')));
+        $this->assertCount(8, $renders);
+        foreach ($renders as $i => $line) {
+            $n = $i + 1;
+            $this->assertStringContainsString("-f {$n} -l {$n} ", $line, 'um processo por página');
+        }
+        $max = (int) file_get_contents($this->dir . '/max');
+        $this->assertGreaterThan(1, $max, 'correram em paralelo');
+        $this->assertLessThanOrEqual(3, $max, 'nunca mais do que a concorrência configurada');
+    }
+
+    public function test_concurrency_one_runs_serially(): void
+    {
+        config(['services.fine.ocr_concurrency' => 1]);
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(4), ['pages' => 4]);
+
+        $this->run_($pdf);
+
+        $this->assertSame(1, (int) file_get_contents($this->dir . '/max'));
+        $this->assertSame(4, $this->toolCount('tesseract'));
+    }
+
+    public function test_tesseract_runs_single_threaded_in_portuguese(): void
+    {
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3), ['pages' => 2]);
+
+        $this->run_($pdf);
+
+        $this->assertSame(['OMP=1', 'OMP=1'], array_values(array_filter(explode("\n", (string) file_get_contents($this->dir . '/omp.calls')))));
+        foreach (array_filter($this->toolCalls(), fn ($l) => str_starts_with($l, 'tesseract ')) as $line) {
+            $this->assertStringContainsString('-l por --psm 4 pdf', $line);
+        }
+    }
+
+    public function test_the_page_cap_applies_to_the_ocr(): void
+    {
+        config(['services.fine.vision_max_pages' => 5]);
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3), ['pages' => 40]);
+
+        $this->run_($pdf);
+
+        $this->assertSame(5, $this->toolCount('pdftoppm'));
+        $this->assertSame(5, $this->toolCount('tesseract'));
+    }
+
+    public function test_the_pages_are_united_in_order(): void
+    {
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3), ['pages' => 12]);
+
+        $this->run_($pdf);
+
+        $line = array_values(array_filter($this->toolCalls(), fn ($l) => str_starts_with($l, 'pdfunite ')))[0];
+        preg_match_all('#pg-(\d{3})\.pdf#', $line, $m);
+        $this->assertSame(range(1, 12), array_map('intval', $m[1]), 'pg-010 depois de pg-009, não depois de pg-001');
+    }
+
+    public function test_a_single_page_pdf_does_not_need_pdfunite(): void
+    {
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3), ['pages' => 1]);
+        $provider = $this->provider();
+
+        $this->run_($pdf, $provider);
+
+        $this->assertSame(0, $this->toolCount('pdfunite'));
+        $this->assertSame([], self::imageParts($provider->calls[0]));
+    }
+
+    public function test_the_log_names_the_path_without_content(): void
+    {
+        $logged = [];
+        Event::listen(MessageLogged::class, function (MessageLogged $e) use (&$logged) {
+            $logged[] = ['m' => $e->message, 'c' => $e->context];
+        });
+        $ocrText = FineSyntheticText::readable(3);
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), $ocrText);
+
+        $this->run_($pdf);
+
+        $all = json_encode($logged, JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString('FINE extraction: ocr path', $all);
+        $this->assertStringContainsString('FINE extraction completed', $all);
+        $this->assertStringContainsString('"path":"ocr"', $all);
+        foreach ([mb_substr($ocrText, 0, 40), mb_substr($ocrText, 200, 30), 'Banco Exemplo'] as $needle) {
+            $this->assertStringNotContainsString(json_encode($needle, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $all, 'nada do conteúdo vai para o log');
+        }
+    }
+
+    public function test_the_ocr_text_obeys_the_character_cap(): void
+    {
+        config(['services.fine.max_chars' => 500]);
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(30));
+        $provider = $this->provider();
+
+        $this->run_($pdf, $provider);
+
+        $this->assertLessThan(800, mb_strlen($provider->calls[0][1]['content']));
+        $this->assertGreaterThan(0, $this->toolCount('tesseract'));
+    }
+
+    /** @return array<string, array{string, bool}> */
+    public static function outorgaLines(): array
+    {
+        return [
+            'linha com 3 dígitos' => ["  Outorga: 563,89€\n  Certifique-se", true],
+            'linha com milhares' => ["Outorga: 1 563,89 €", true],
+            'milhares com ponto' => ["Outorga: 1.563,89€", true],
+            'prosa que menciona outorga' => ['Contratação e recolha de documentação para formalização (outorga, escritura publica ou Casa Pronta).', false],
+            'Outorga sem valor' => ["Outorga: a definir", false],
+            'outra linha de custos' => ["Imposto de Selo sobre Compra e Venda: 1 400,00€", false],
+        ];
+    }
+
+    /**
+     * @dataProvider outorgaLines
+     */
+    public function test_the_outorga_note_is_added_only_when_the_text_has_that_line(string $line, bool $expected): void
+    {
+        $text = FineSyntheticText::readable(3) . $line . "\n";
+        $pdf = $this->stubTools($text, '');
+        $provider = $this->provider();
+
+        $this->run_($pdf, $provider);
+
+        $user = $provider->calls[0][1]['content'];
+        $this->assertStringContainsString('Montante do empréstimo a conceder', $user, 'âncora: o texto da FINE foi mesmo enviado');
+        $this->assertSame($expected, str_contains($user, 'Outorga: <valor>'));
+        if ($expected) {
+            $this->assertStringContainsString('despesas_escritura', $user);
+            $this->assertStringEndsWith("\n\nDevolve o JSON com os campos extraídos.", $user);
+        }
+    }
+
+    public function test_a_fine_without_the_outorga_line_gets_exactly_the_old_user_prompt(): void
+    {
+        $text = FineSyntheticText::readable(3);
+        $pdf = $this->stubTools($text, '');
+        $provider = $this->provider();
+
+        $this->run_($pdf, $provider);
+
+        $this->assertSame("Texto integral da FINE:\n\n" . $text . "\n\nDevolve o JSON com os campos extraídos.", $provider->calls[0][1]['content']);
+    }
+}
