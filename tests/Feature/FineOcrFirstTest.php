@@ -842,4 +842,61 @@ class FineOcrFirstTest extends TestCase
 
         $this->assertSame($expected, $fine['ocr_enabled']);
     }
+
+    public function test_the_result_carries_where_the_text_came_from(): void
+    {
+        $text = $this->provider();
+        $r = $this->run_($this->stubTools(FineSyntheticText::readable(20), ''), $text);
+        $this->assertSame('text', $r['source']);
+        $this->assertArrayNotHasKey('ocr_low_quality', $r);
+
+        $ocr = $this->provider();
+        $r = $this->run_($this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3)), $ocr);
+        $this->assertSame('ocr', $r['source']);
+        $this->assertFalse($r['ocr_low_quality'], 'um OCR limpo como o da FINE de referência não é fraco');
+
+        $vision = $this->provider();
+        $r = $this->run_($this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::scrambled(3, 2)), $vision);
+        $this->assertSame('vision', $r['source']);
+    }
+
+    public function test_the_source_never_changes_what_the_model_is_asked(): void
+    {
+        $a = $this->provider();
+        $this->run_($this->stubTools(FineSyntheticText::readable(20), ''), $a);
+        $this->assertStringNotContainsString('source', json_encode($a->calls[0]));
+        $this->assertStringNotContainsString('ocr_low_quality', json_encode($a->calls[0]));
+    }
+
+    /** @return array<string, array{array{common_share: float, anchors: int}, bool}> */
+    public static function ocrQualities(): array
+    {
+        return [
+            'como a FINE de referência' => [['common_share' => 0.308, 'anchors' => 13], false],
+            'poucas palavras comuns' => [['common_share' => 0.22, 'anchors' => 13], true],
+            'poucas palavras de FINE' => [['common_share' => 0.31, 'anchors' => 4], true],
+            'no limite' => [['common_share' => 0.26, 'anchors' => 6], false],
+        ];
+    }
+
+    /**
+     * @dataProvider ocrQualities
+     */
+    public function test_a_poor_looking_ocr_is_flagged(array $layer, bool $poor): void
+    {
+        $this->assertSame($poor, FineExtractionService::ocrLooksPoor($layer));
+    }
+
+    public function test_a_short_ocr_text_that_is_not_a_fine_is_still_read_as_images(): void
+    {
+        // Menos de 40 palavras: não se consegue julgar o OCR, por isso o «não é FINE» não vale sem as imagens.
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), "O cliente deve entregar os documentos que o banco pede para a visita.\n");
+        $provider = $this->provider([json_encode(['fields' => ['mutuante_nome' => ['value' => null, 'confidence' => 0]]]), json_encode(['fields' => self::FIELDS])]);
+
+        $result = $this->run_($pdf, $provider);
+
+        $this->assertCount(2, $provider->calls);
+        $this->assertCount(3, self::imageParts($provider->calls[1]));
+        $this->assertSame('vision', $result['source']);
+    }
 }

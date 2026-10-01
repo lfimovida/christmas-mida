@@ -10689,6 +10689,10 @@ class ProcessManagementController extends Controller
                 'fine_purpose' => self::finePurpose($result['extracted'] ?? []),
                 'confidence' => $result['confidence'],
                 'extracted' => $result['extracted'],
+                // De onde veio o texto (text|ocr|vision) e, no OCR, se parece fraco:
+                // o diálogo de revisão avisa a GC para confirmar com o documento.
+                'source' => $result['source'] ?? 'text',
+                'ocr_low_quality' => (bool) ($result['ocr_low_quality'] ?? false),
                 'low_confidence_threshold' => (float) config('services.fine.low_confidence_threshold', 0.7),
             ] + $this->fineBankMismatch($result['extracted'] ?? [], $validated['bank_name'] ?? null)
               + $this->fineBankSuggestion($result['extracted'] ?? [], $validated['bank_options'] ?? []));
