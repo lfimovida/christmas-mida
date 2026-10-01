@@ -6985,8 +6985,14 @@ class ProcessManagementController extends Controller
             return;
         }
 
+        // sent_at is written again with its own value: on a server whose column
+        // still has ON UPDATE CURRENT_TIMESTAMP (database clock in UTC), this
+        // UPDATE would otherwise move it an hour back in summer.
         try {
-            $log->forceFill(['message_id' => $messageId])->save();
+            \App\Models\ProposalEmailLog::whereKey($log->id)->update([
+                'message_id' => $messageId,
+                'sent_at'    => $log->sent_at,
+            ]);
         } catch (\Throwable $e) {
             Log::warning('Message-ID of the process note email could not be stored — a reply to it will not reach the process', [
                 'proposal_id' => $proposal->id,
@@ -7714,6 +7720,7 @@ class ProcessManagementController extends Controller
         }
 
         $id = null;
+        $sentAt = now();
 
         try {
             $id = \Illuminate\Support\Facades\DB::table('proposal_email_logs')->insertGetId([
@@ -7723,7 +7730,7 @@ class ProcessManagementController extends Controller
                 'recipient_name'  => $row['recipient_name'] ?? null,
                 'subject'         => $row['subject'] ?? null,
                 'context'         => json_encode($row['context'] ?? []),
-                'sent_at'         => now(),
+                'sent_at'         => $sentAt,
                 'created_at'      => now(),
                 'updated_at'      => now(),
             ]);
@@ -7744,7 +7751,8 @@ class ProcessManagementController extends Controller
         try {
             \Illuminate\Support\Facades\DB::table('proposal_email_logs')
                 ->where('id', $id)
-                ->update(['message_id' => $messageId]);
+                // sent_at again with its own value — see logProcessNoteEmail().
+                ->update(['message_id' => $messageId, 'sent_at' => $sentAt]);
         } catch (\Throwable $e) {
             Log::warning('Message-ID do email ao banco não pôde ser guardado — a resposta deste banco não será associável', [
                 'proposal_id' => $proposal->id,

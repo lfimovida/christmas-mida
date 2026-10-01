@@ -169,6 +169,39 @@ class ProcessNoteClientEmailTest extends TestCase
         $this->assertSame($proposal->id, \App\Services\BankEmailCorrelation::proposalIdFromMessageId($messageId));
     }
 
+    /**
+     * LF-100448, found on dev: there sent_at has ON UPDATE CURRENT_TIMESTAMP and
+     * the database clock runs in UTC, so the write that stores the Message-ID
+     * moved a note sent at 17:37 to 16:37. That write has to carry sent_at
+     * itself — measured on the statement, since the local column has no
+     * ON UPDATE to reproduce it with. A July date, when the hour is lost.
+     */
+    public function test_storing_the_message_id_keeps_the_summer_send_time(): void
+    {
+        Mail::fake();
+        (new \Database\Seeders\EmailNotificationTypesSeeder())->run();
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-07-15 17:37:00', 'Europe/Lisbon'));
+
+        [$proposal] = $this->makeCreditProposal($this->makeUser('Consultant'));
+
+        $updates = [];
+        \Illuminate\Support\Facades\DB::listen(function ($query) use (&$updates) {
+            if (str_starts_with(strtolower($query->sql), 'update') && str_contains($query->sql, 'message_id')) {
+                $updates[] = $query->sql;
+            }
+        });
+
+        $this->addClientNote($this->makeUser('CEO'), $proposal)->assertSessionHasNoErrors();
+
+        $this->assertCount(1, $updates, 'O Message-ID da nota é gravado numa segunda escrita.');
+        $this->assertStringContainsString('sent_at', $updates[0], 'Essa escrita tem de regravar sent_at, ou um servidor com ON UPDATE muda-lhe a hora.');
+
+        $log = ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', ProcessManagementController::PROCESS_NOTE_EMAIL_TYPE)
+            ->first();
+        $this->assertSame('2026-07-15 17:37', $log->sent_at->format('Y-m-d H:i'));
+    }
+
     /** The id has to be on the wire, not only on the Mailable: it is what the client's mail program quotes. */
     public function test_the_note_email_leaves_with_our_message_id_header(): void
     {
