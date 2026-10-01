@@ -946,6 +946,9 @@ export function simAcquisitionDrift(scenarios = [], acquisition = "") {
     scenarios.forEach((scenario, scenarioIdx) => {
         (scenario?.expenses?.valorAquisicao || []).forEach((value, col) => {
             if (String(value ?? "").trim() === "") return;
+            // A coluna ATUAL (Transferência) é o crédito que o cliente já tem: o seu
+            // valor de aquisição pode legitimamente ser outro.
+            if (simBankIsCurrentLoan(scenario.banks?.[col] || "")) return;
             if (Math.round(simParseNum(value) * 100) !== process) {
                 drift.push({ scenarioIdx, col, bank: scenario.banks?.[col] || "", value: String(value) });
             }

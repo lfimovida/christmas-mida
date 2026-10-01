@@ -185,4 +185,20 @@ class SimMapFinePrefillTest extends TestCase
             'the pre-computed counter is what overcounted; it must not come back'
         );
     }
+
+    /** LF-100451 — a ligação à UI: o conflito vem do valor do pedido e o aviso do desvio. */
+    public function test_the_acquisition_precedence_and_stale_banner_are_wired(): void
+    {
+        $src = $this->detailSource();
+
+        $this->assertStringContainsString(
+            "key === 'valorAquisicao' ? fineAcquisitionConflict(info.value, defaultAcquisition) : null",
+            $src
+        );
+        $this->assertStringContainsString('f.conflict &&', $src);
+        $this->assertStringContainsString('fica o do pedido', $src);
+        $this->assertStringContainsString('simAcquisitionDrift(scenarios, defaultAcquisition)', $src);
+        $this->assertMatchesRegularExpression('/acquisitionDrift\.length > 0 && \(/', $src);
+        $this->assertStringContainsString('simApplyAcquisition(prev, defaultAcquisition)', $src);
+    }
 }

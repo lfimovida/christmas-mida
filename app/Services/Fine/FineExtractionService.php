@@ -1005,9 +1005,9 @@ Campos ao nível do documento (iguais para todos os cenários):
 - valor_imovel: o PREÇO de aquisição do imóvel (Secção 3: «valor de aquisição»,
   «preço de compra»), valor numérico. NUNCA o valor de avaliação do banco:
   muitas FINEs trazem os dois («Valor de aquisição 90.000» e «Valor estimado de
-  avaliação 155.000») e o valor_imovel é o primeiro. Só se o documento não tiver
-  preço de aquisição nenhum (p. ex. obras ou crédito sem compra) usas o único
-  valor do imóvel que ele indicar
+  avaliação 155.000») e o valor_imovel é o primeiro. Se o documento só indicar o
+  valor de avaliação e nenhum preço de aquisição, valor_imovel é null (a
+  avaliação vai só para valor_avaliacao)
 - valor_avaliacao: o valor de avaliação / valor estimado de avaliação do imóvel
   feita pelo banco, valor numérico; null se o documento não o indicar. Nunca
   repitas aqui o preço de aquisição

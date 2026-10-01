@@ -40,4 +40,12 @@ assert(fixed[0] === s, "cenário sem desvio mantém a referência");
 assert(fixed[1].expenses.valorAquisicao[1] === "90000,00€", "coluna corrigida fica no formato do mapa");
 assert(stale.expenses.valorAquisicao[1] === "155000,00€", "não muta o original");
 
+const transfer = simBlankScenario(0, "", true, "90000.00");
+transfer.expenses.valorAquisicao[0] = "120000,00€";
+assert(transfer.banks[0].toUpperCase().includes("ATUAL"), "âncora: a 1.ª coluna da Transferência é a ATUAL");
+assert(simAcquisitionDrift([transfer], "90000.00").length === 0, "coluna ATUAL com outro valor não é desvio");
+transfer.expenses.valorAquisicao[1] = "155000,00€";
+assert(simAcquisitionDrift([transfer], "90000.00").length === 1, "outra coluna da Transferência continua a contar");
+assert(simApplyAcquisition([transfer], "90000.00")[0].expenses.valorAquisicao[0] === "120000,00€", "«usar o do pedido» não toca na ATUAL");
+
 if (failures) { console.error(`${failures} falhas`); process.exit(1); }
