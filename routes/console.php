@@ -154,6 +154,15 @@ Schedule::command('reminders:real-estate-owner')
     ->onOneServer()
     ->withoutOverlapping();
 
+// LF-100391 — tickets que não chegaram ao ProjectsTasks (quadro em baixo, rede,
+// segredo trocado): repete o envio. Inerte sem PROJECTSTASKS_TICKETS_URL/SECRET.
+// Corre no serviço `scheduler` (schedule:work), que recebe as mesmas variáveis.
+Schedule::command('tickets:sync-projectstasks')
+    ->everyFifteenMinutes()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10);
+
 // Fontes oficiais da Mida (LF-100285 / LF-100417). Sem estas entradas nada
 // corria as sincronizações: em dev só houve uma corrida manual (23/09), e a
 // produção, que só tem o agendador, nunca teria legislação. Só com a Mida

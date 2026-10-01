@@ -3,9 +3,10 @@ import Dropdown from "@/Components/Dropdown";
 import { Link, usePage } from "@inertiajs/react";
 import { AiOutlineMenu } from "react-icons/ai";
 import { BellIcon } from "@/Components/Icons";
-import { BookOpen, Mail } from "lucide-react";
+import { BookOpen, LifeBuoy, Mail } from "lucide-react";
 import NewsContainer from "@/Components/NewsContainer";
 import SeoHead from "@/Components/SeoHead";
+import NewTicketModal from "@/Components/Tickets/NewTicketModal";
 import { useEffect, useState } from "react";
 
 export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-secondary" }) {
@@ -15,6 +16,8 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
     // LF-100372 — o envelope só aparece a quem a rota da caixa deixa entrar.
     const showProcessEmail = !!routeAccess?.processEmail;
     const [unreadCount, setUnreadCount] = useState(unreadNotificationsCount || 0);
+    // LF-100391 — «Novo ticket» abre por cima da página atual.
+    const [showTicketModal, setShowTicketModal] = useState(false);
 
     const isTrainee = user?.roles?.some((r) => (typeof r === 'string' ? r : r?.name) === 'Trainee');
     const showNews = news && !isTrainee && !restrictedToVisualAssets;
@@ -88,6 +91,15 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                             >
                                 <BookOpen className="w-6 h-6" />
                             </Link>
+                            <button
+                                type="button"
+                                onClick={() => setShowTicketModal(true)}
+                                className="text-white"
+                                title="Novo ticket"
+                                aria-label="Novo ticket"
+                            >
+                                <LifeBuoy className="w-6 h-6" />
+                            </button>
                             {showProcessEmail && (
                                 <Link
                                     href={route("process-email.inbox")}
@@ -123,9 +135,14 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
 
                                 <Dropdown.Content>
                                     {!restrictedToVisualAssets && (
-                                    <Dropdown.Link href={route("notifications.index")}>
-                                        Notificações {unreadCount > 0 && `(${unreadCount})`}
-                                    </Dropdown.Link>
+                                        <>
+                                            <Dropdown.Link href={route("notifications.index")}>
+                                                Notificações {unreadCount > 0 && `(${unreadCount})`}
+                                            </Dropdown.Link>
+                                            <Dropdown.Link href={route("tickets.index")}>
+                                                Os meus tickets
+                                            </Dropdown.Link>
+                                        </>
                                     )}
                                     <Dropdown.Link href={route("profile.edit")}>
                                         Perfil
@@ -163,6 +180,15 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                         >
                             <BookOpen className="w-6 h-6 sm:w-[30px] sm:h-[30px]" />
                         </Link>
+                        <button
+                            type="button"
+                            onClick={() => setShowTicketModal(true)}
+                            className="text-white hover:text-primary transition-colors"
+                            title="Novo ticket"
+                            aria-label="Novo ticket"
+                        >
+                            <LifeBuoy className="w-6 h-6 sm:w-[30px] sm:h-[30px]" />
+                        </button>
                         {showProcessEmail && (
                             <Link
                                 href={route("process-email.inbox")}
@@ -198,9 +224,14 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
 
                             <Dropdown.Content>
                                 {!restrictedToVisualAssets && (
-                                <Dropdown.Link href={route("notifications.index")}>
-                                    Notificações {unreadCount > 0 && `(${unreadCount})`}
-                                </Dropdown.Link>
+                                    <>
+                                        <Dropdown.Link href={route("notifications.index")}>
+                                            Notificações {unreadCount > 0 && `(${unreadCount})`}
+                                        </Dropdown.Link>
+                                        <Dropdown.Link href={route("tickets.index")}>
+                                            Os meus tickets
+                                        </Dropdown.Link>
+                                    </>
                                 )}
                                 <Dropdown.Link href={route("profile.edit")}>
                                     Perfil
@@ -231,6 +262,8 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
             </header>
 
             <main className="overflow-x-clip">{children}</main>
+
+            <NewTicketModal show={showTicketModal} onClose={() => setShowTicketModal(false)} />
 
             <br /><br />
         </div>

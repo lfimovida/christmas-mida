@@ -63,6 +63,8 @@ class AppServiceProvider extends ServiceProvider
                     temperature: (float) config('services.fine.temperature'),
                     // LF-100211 (M1/O1) — JSON mode: nada de `{…},{…}` nem contas no value.
                     responseFormat: ['type' => 'json_object'],
+                    // LF-100447 — a FINE lida como imagens demora mais de 60 s.
+                    requestTimeoutSeconds: (int) config('services.fine.request_timeout_seconds'),
                 ),
             });
 

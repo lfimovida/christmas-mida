@@ -85,6 +85,10 @@ export default function NotificationsIndex({ auth, notifications }) {
             'funding_documents_expired_consultant': 'Processo Cancelado — Documentos Não Recebidos',
             'client_birthday_upcoming': 'Aniversário de Cliente',
             'policy_payment_at_risk': 'Apólice em Risco',
+            // LF-100391 — caixa de tickets
+            'support_ticket_created': 'Novo Ticket',
+            'support_ticket_reply': 'Nova Resposta num Ticket',
+            'support_ticket_status': 'Estado do Ticket Alterado',
         };
         // The backend stores the email subject in data.title (new types always
         // stay readable); the map covers existing types and old notifications,
@@ -133,6 +137,12 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return `Proposta ${data.proposal_number || `#${data.proposal_id || 'N/A'}`} mudou de "${data.old_status || 'N/A'}" para "${data.new_status || 'N/A'}"`;
             case 'funding_stage_changed':
                 return `Financiamento ${data.proposal_number || `#${data.proposal_id || 'N/A'}`} mudou para "${data.new_stage || 'N/A'}"`;
+            case 'support_ticket_created':
+                return `Foi aberto o ticket ${data.reference || ''}`.trim();
+            case 'support_ticket_reply':
+                return `Há uma nova resposta no ticket ${data.reference || ''}`.trim();
+            case 'support_ticket_status':
+                return `O ticket ${data.reference || ''} passou a «${data.status_label || ''}»`;
             case 'process_note_added': {
                 const processRef = data.proposal_number || `#${data.proposal_id || 'N/A'}`;
                 const author = data.author_name ? ` por ${data.author_name}` : '';
@@ -374,6 +384,14 @@ export default function NotificationsIndex({ auth, notifications }) {
                 // Go to simulations page
                 router.visit(route('simulate'));
                 break;
+
+            case 'support_ticket_created':
+            case 'support_ticket_reply':
+            case 'support_ticket_status': {
+                const ticketId = data.ticket_id || notification.data?.related_model_id;
+                router.visit(ticketId ? route('tickets.show', ticketId) : route('tickets.index'));
+                break;
+            }
 
             case 'contact_form_submitted':
                 // Stay on notifications page or go to homepage
