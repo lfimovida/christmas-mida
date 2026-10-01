@@ -9,6 +9,15 @@ class MidaExternalSearchService
 {
     public function __construct(private readonly MidaEmbedder $embedder) {}
 
+    public function availability(string $source): string
+    {
+        if ($source === 'impic' && ! MidaDataSource::isEnabled($source)) {
+            return 'disabled';
+        }
+
+        return $this->hasDocuments($source) ? 'ready' : 'no_corpus';
+    }
+
     public function hasDocuments(string $source): bool
     {
         if ($source === 'impic' && ! MidaDataSource::isEnabled($source)) {

@@ -9,6 +9,23 @@ class MidaInternalSearchService
 {
     public function __construct(private readonly MidaEmbedder $embedder) {}
 
+    /** Availability describes metadata only; disabled content is never searched. */
+    public function availability(): array
+    {
+        $sources = \App\Models\MidaDataSource::where('type', 'internal_document')->get(['name', 'enabled']);
+        $disabled = $sources->where('enabled', false)->pluck('name')->values()->all();
+        $hasEnabled = $sources->contains('enabled', true);
+        $hasCorpus = $hasEnabled && MidaInternalDocumentChunk::whereNotNull('embedding')
+            ->whereHas('document', fn ($q) => $q->where('status', 'success')
+                ->whereHas('source', fn ($s) => $s->where('type', 'internal_document')->where('enabled', true)))
+            ->exists();
+
+        return [
+            'status' => ! $hasEnabled && $disabled !== [] ? 'disabled' : ($hasCorpus ? 'ready' : 'no_corpus'),
+            'disabled_sources' => $disabled,
+        ];
+    }
+
     public function search(string $query, int $limit = 5): array
     {
         if (trim($query) === '' || ! config('services.mida.enabled')) {

@@ -106,7 +106,7 @@ class MidaSourceGatesTest extends TestCase
     {
         MidaDataSource::where('key', 'dre')->update(['enabled' => false]);
         $external = Mockery::mock(MidaExternalSearchService::class);
-        $external->shouldReceive('hasDocuments')->once()->with($tool === 'search_asf' ? 'asf' : 'bdp')->andReturnFalse();
+        $external->shouldReceive('availability')->once()->with($tool === 'search_asf' ? 'asf' : 'bdp')->andReturn('no_corpus');
         $external->shouldNotReceive('search');
         $dreEmbedder = Mockery::mock(MidaEmbedder::class);
         $dreEmbedder->shouldNotReceive('embedOne');
@@ -119,7 +119,11 @@ class MidaSourceGatesTest extends TestCase
         $result = $registry->execute($tool, ['query' => 'seguro', 'limit' => 3], $user);
 
         $this->assertFalse($result['ok']);
-        $this->assertStringContainsString('DRE', $result['content']);
+        $payload = json_decode($result['content'], true);
+        $this->assertSame('unavailable', $payload['direct_source_status']);
+        $this->assertSame('disabled', $payload['fallback_status']);
+        $this->assertStringContainsString('Diário da República', $payload['error']);
+        $this->assertStringContainsString('desativada', $payload['error']);
     }
 
     public static function fallbackSources(): array

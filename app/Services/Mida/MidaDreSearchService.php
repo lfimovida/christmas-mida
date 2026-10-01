@@ -9,6 +9,15 @@ class MidaDreSearchService
 {
     public function __construct(private readonly MidaEmbedder $embedder) {}
 
+    public function availability(): string
+    {
+        if (! MidaDataSource::isEnabled('dre')) {
+            return 'disabled';
+        }
+
+        return $this->hasDocuments() ? 'ready' : 'no_corpus';
+    }
+
     public function hasDocuments(): bool
     {
         if (! MidaDataSource::isEnabled('dre')) {
