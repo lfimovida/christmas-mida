@@ -6581,6 +6581,10 @@ class ProcessManagementController extends Controller
                 // quando uma nota ao parceiro não saía.
                 foreach ($recipients as $r) {
                     $isClient = !empty($r['is_client']);
+                    // LF-100448: minted before the send, like the bank emails,
+                    // so the client's reply (it quotes this id) comes back to
+                    // the process. Every attempt below reuses the same id.
+                    $messageId = \App\Services\BankEmailCorrelation::messageId($proposal);
                     try {
                         // Se o relay recusar o endereço da GC como remetente,
                         // a perna do cliente sai de novo dos financiamentos
@@ -6599,6 +6603,7 @@ class ProcessManagementController extends Controller
                                 // sem GC); internos/parceiro mantêm o default.
                                 forClient: $isClient,
                                 clientSender: $isClient ? ($sender ?? $clientSender) : null,
+                                outgoingMessageId: $messageId,
                             )),
                             ['proposal_id' => $proposal->id, 'email' => self::PROCESS_NOTE_EMAIL_TYPE],
                         );
@@ -6616,7 +6621,8 @@ class ProcessManagementController extends Controller
                             $r['email'],
                             $r['name'] ?? null,
                             $subject,
-                            null
+                            null,
+                            $messageId
                         );
                     } catch (\Throwable $e) {
                         if ($isClient) {
@@ -6933,10 +6939,13 @@ class ProcessManagementController extends Controller
         ?string $email,
         ?string $name,
         string $subject,
-        ?string $failureReason = null
+        ?string $failureReason = null,
+        ?string $messageId = null
     ): void {
+        $log = null;
+
         try {
-            \App\Models\ProposalEmailLog::create([
+            $log = \App\Models\ProposalEmailLog::create([
                 'proposal_id'     => $proposal->id,
                 // Chave distinta para o que não saiu, como já se faz com os
                 // bancos (BANK_EMAIL_FAILED_TYPE): uma tentativa falhada não
@@ -6963,6 +6972,25 @@ class ProcessManagementController extends Controller
         } catch (\Throwable $e) {
             Log::warning('Failed to write process note email log', [
                 'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+
+            return;
+        }
+
+        // LF-100448: only an email that went out can be replied to. A second,
+        // separately guarded write, as in logBankEmail(): losing the id is
+        // cheaper than losing the row.
+        if ($failureReason !== null || !$messageId) {
+            return;
+        }
+
+        try {
+            $log->forceFill(['message_id' => $messageId])->save();
+        } catch (\Throwable $e) {
+            Log::warning('Message-ID of the process note email could not be stored — a reply to it will not reach the process', [
+                'proposal_id' => $proposal->id,
+                'log_id'      => $log->id,
                 'error'       => $e->getMessage(),
             ]);
         }
