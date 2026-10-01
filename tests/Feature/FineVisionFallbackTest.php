@@ -542,6 +542,28 @@ class FineVisionFallbackTest extends TestCase
         $this->assertSame(3.25, (float) $result['extracted']['tan']['value']);
     }
 
+    /**
+     * Nenhuma parte leva mais páginas do que o máximo por parte, mesmo que no
+     * orçamento coubessem mais: em dev a 01/10, 20 imagens num só pedido
+     * voltaram vazias e 3 páginas leram-se bem.
+     */
+    public function test_parts_never_carry_more_pages_than_the_per_part_cap(): void
+    {
+        $provider = $this->sequence([self::reply(self::FIELDS), self::reply(self::FIELDS), self::reply(self::FIELDS)]);
+        $pdf = $this->stubPdftotext(FineSyntheticText::scrambled(20));
+        $this->stubPdftoppm(10);
+        $this->fitPages(10);
+        config(['services.fine.vision_max_pages_per_part' => 4]);
+
+        (new FineExtractionService($provider, new FineFieldMapper()))->extractFromPdf($pdf);
+
+        $this->assertCount(3, $provider->calls);
+        // Sobreposição de uma página: 1-4, 4-7, 7-10.
+        $this->assertSame([1, 2, 3, 4], self::pageNumbers($provider->calls[0]));
+        $this->assertSame([4, 5, 6, 7], self::pageNumbers($provider->calls[1]));
+        $this->assertSame([7, 8, 9, 10], self::pageNumbers($provider->calls[2]));
+    }
+
     public function test_a_later_part_never_overwrites_a_value_already_found(): void
     {
         $provider = $this->sequence([

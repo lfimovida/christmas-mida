@@ -187,6 +187,10 @@ class FineExtractionService
      * a FINE se lê: UMA se cabe em FINE_VISION_MAX_INPUT_TOKENS, senão
      * intervalos [de, até) de páginas que se sobrepõem numa página.
      *
+     * Nenhuma parte leva mais do que FINE_VISION_MAX_PAGES_PER_PART páginas,
+     * mesmo que no orçamento coubessem mais: em dev a 01/10 (novobanco, 27
+     * pp.), 20 imagens num só pedido voltaram vazias e 3 páginas leram-se bem.
+     *
      * @return list<array{0:int,1:int}>
      */
     private function visionParts(int $pages): array
@@ -195,15 +199,17 @@ class FineExtractionService
         $budget = max(1, (int) config('services.fine.vision_max_input_tokens', 36000));
         $maxTokens = max(0, (int) config('services.fine.max_tokens', 4000));
         $fixed = (int) ceil(strlen($this->systemPrompt()) / 3) + 400 + $maxTokens;
+        // Mínimo 2, pela sobreposição de uma página (com 1 a janela nunca avançava).
+        $perPart = max(2, (int) config('services.fine.vision_max_pages_per_part', 6));
 
-        if ($pages * $perPage + $fixed <= $budget) {
+        if ($pages <= $perPart && $pages * $perPage + $fixed <= $budget) {
             return [[0, $pages]];
         }
 
         // Da segunda parte em diante vai também o JSON já extraído (no máximo
         // uma resposta, ou seja, $maxTokens). Pelo menos 2 páginas por parte,
         // senão a sobreposição de uma página nunca avançava.
-        $capacity = max(2, intdiv($budget - $fixed - $maxTokens, $perPage));
+        $capacity = min($perPart, max(2, intdiv($budget - $fixed - $maxTokens, $perPage)));
 
         $parts = [];
         for ($start = 0; ; $start = $end - 1) {

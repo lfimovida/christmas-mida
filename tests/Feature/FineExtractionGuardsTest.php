@@ -150,6 +150,7 @@ class FineExtractionGuardsTest extends TestCase
         $this->assertSame(30, $this->fineConfigWithEmptyEnv('FINE_VISION_MAX_PAGES')['vision_max_pages']);
         $this->assertSame(1024, $this->fineConfigWithEmptyEnv('FINE_VISION_SCALE_TO')['vision_scale_to']);
         $this->assertSame(150, $this->fineConfigWithEmptyEnv('FINE_REQUEST_TIMEOUT_SECONDS')['request_timeout_seconds']);
+        $this->assertSame(6, $this->fineConfigWithEmptyEnv('FINE_VISION_MAX_PAGES_PER_PART')['vision_max_pages_per_part']);
 
         config(['services.fine.request_timeout_seconds' => 137]);
         $service = app(FineExtractionService::class);
