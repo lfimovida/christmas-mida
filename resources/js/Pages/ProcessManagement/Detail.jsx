@@ -1681,6 +1681,8 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
         });
     };
 
+    const onResendClick = () => (resendAsksStage ? setResendChoiceOpen(true) : handleResendDocsRequest(false));
+
     // Update name, email, phone, birth date and the WhatsApp opt-in when props
     // change.
     //
@@ -2050,7 +2052,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                                 <div className="flex flex-col items-start sm:items-end gap-0.5">
                                     <button
                                         type="button"
-                                        onClick={() => (resendAsksStage ? setResendChoiceOpen(true) : handleResendDocsRequest(false))}
+                                        onClick={onResendClick}
                                         disabled={resendingDocs}
                                         className="px-4 py-1.5 rounded-full bg-accent text-white text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
                                     >
@@ -2061,13 +2063,6 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                                             {deliveryNote(docsResendDelivery)}
                                         </span>
                                     )}
-                                    <ResendDocsRequestModal
-                                        open={resendChoiceOpen}
-                                        stage={resendStage}
-                                        sending={resendingDocs}
-                                        onConfirm={handleResendDocsRequest}
-                                        onClose={() => setResendChoiceOpen(false)}
-                                    />
                                 </div>
                             )}
                         </div>
@@ -2242,6 +2237,14 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                     </div>
                 </div>
             )}
+
+            <ResendDocsRequestModal
+                open={resendChoiceOpen}
+                stage={resendStage}
+                sending={resendingDocs}
+                onConfirm={handleResendDocsRequest}
+                onClose={() => setResendChoiceOpen(false)}
+            />
         </div>
     );
 }
