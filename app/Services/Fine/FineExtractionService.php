@@ -3,6 +3,7 @@
 namespace App\Services\Fine;
 
 use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\MidaProviderException;
 use App\Support\BankNameMatcher;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -16,6 +17,11 @@ use Symfony\Component\Process\Process;
  * Pipeline: PDF -> plain text (pdftotext -layout) -> Azure OpenAI (the same
  * deployment Mida uses — no second AI stack) with a strict-JSON prompt built
  * from the canonical FINE schema -> FineFieldMapper normalization + column map.
+ *
+ * LF-100447 — when the text layer is unreadable (FineTextLayer: empty, scanned,
+ * or Type 3 fonts without ToUnicode that come out as scrambled letters) the
+ * pages go to the same deployment as JPEG images instead (pdftoppm), with the
+ * same system prompt and the same JSON contract.
  */
 class FineExtractionService
 {
@@ -24,6 +30,21 @@ class FineExtractionService
 
     /** LF-100211 (S1) — a extração não encontrou nenhum dos números de uma FINE. */
     public const NOT_A_FINE_MESSAGE = 'Este PDF não parece uma FINE — não foi encontrado montante, prazo, taxa nem prestação. Confirma o ficheiro.';
+
+    /** O modelo não devolveu JSON que se leia. */
+    public const INVALID_RESPONSE_MESSAGE = 'O serviço de IA não devolveu um resultado válido para a FINE.';
+
+    /**
+     * LF-100447 — nem o texto nem as imagens das páginas deram uma FINE: o que
+     * a GC pode fazer a seguir.
+     */
+    public const UNREADABLE_PDF_MESSAGE = 'O PDF da FINE não tem texto legível e não foi possível lê-lo como imagem; peça a FINE original ao banco ou preencha o Mapa à mão.';
+
+    /**
+     * LF-100447 — a leitura por imagem esbarrou no limite por minuto do
+     * serviço de IA (as páginas como imagem gastam muito mais do que o texto).
+     */
+    public const VISION_RATE_LIMITED_MESSAGE = 'O PDF da FINE não tem texto legível e a leitura das páginas como imagem esbarrou no limite de utilização do serviço de IA. Tenta novamente dentro de um minuto; se voltar a falhar, peça a FINE original ao banco ou preencha o Mapa à mão.';
 
     /**
      * Os campos sem os quais nenhuma FINE existe: montante, prazo, as taxas
@@ -55,12 +76,18 @@ class FineExtractionService
         }
 
         $text = $this->pdfToText($absolutePath);
-        // pdftotext emits a FORM FEED (\x0C) per page, so a no-text-layer/scanned
-        // PDF yields only \x0C characters. PHP's default trim charlist omits \x0C,
-        // so it must be added explicitly or this "sem OCR" guard never fires and we
-        // bill a gpt-4o call that returns every field blank.
-        if (trim($text, " \t\n\r\0\x0B\x0C") === '') {
-            throw new RuntimeException('Não foi possível extrair texto do PDF da FINE (documento vazio ou digitalizado sem OCR).');
+
+        // LF-100447 — o texto só serve se se ler. Um PDF digitalizado sem OCR dá
+        // só form feeds; um PDF impresso pelo PDFCreator/Ghostscript com fontes
+        // Type 3 sem ToUnicode dá letras trocadas. Nos dois casos as páginas
+        // leem-se como imagem: vão ao mesmo modelo, com o mesmo contrato JSON.
+        $layer = FineTextLayer::assess($text);
+        if (! $layer['usable']) {
+            Log::warning('FINE extraction: unreadable text layer — reading the pages as images', [
+                'text_chars' => mb_strlen($text),
+            ] + $layer);
+
+            return $this->extractFromImages($absolutePath);
         }
 
         // Real bank FINEs are 18–29 pages / ~50k–125k chars and the offer table,
@@ -73,10 +100,69 @@ class FineExtractionService
             $text = mb_substr($text, 0, $maxChars);
         }
 
-        $response = $this->provider->chat([
+        Log::info('FINE extraction: text path', ['text_chars' => mb_strlen($text)] + $layer);
+
+        return $this->extract([
             ['role' => 'system', 'content' => $this->systemPrompt()],
             ['role' => 'user', 'content' => $this->userPrompt($text)],
-        ]);
+        ], ['path' => 'text', 'text_chars' => strlen($text)]);
+    }
+
+    /**
+     * LF-100447 — o caminho por imagem: as páginas em JPEG, como partes de
+     * imagem da mesma mensagem, ao mesmo deployment. Uma falha que seja da
+     * leitura (as páginas não se converteram, o modelo não devolveu JSON ou não
+     * encontrou nenhum número de FINE) dá a mensagem que diz à GC o que fazer;
+     * 429, ligação, resposta cortada e bancos diferentes ficam com a sua.
+     */
+    private function extractFromImages(string $absolutePath): array
+    {
+        $images = $this->pdfToImages($absolutePath);
+
+        $content = [[
+            'type' => 'text',
+            'text' => 'O texto deste PDF não se consegue extrair (fontes sem mapa de caracteres ou páginas digitalizadas). '
+                . 'Seguem as ' . count($images) . ' páginas da FINE como imagens, pela ordem do documento. '
+                . 'Lê-as e devolve o JSON com os campos extraídos.',
+        ]];
+        foreach ($images as $jpeg) {
+            $content[] = [
+                'type' => 'image_url',
+                'image_url' => ['url' => 'data:image/jpeg;base64,' . base64_encode($jpeg), 'detail' => 'high'],
+            ];
+        }
+
+        try {
+            return $this->extract([
+                ['role' => 'system', 'content' => $this->systemPrompt()],
+                ['role' => 'user', 'content' => $content],
+            ], ['path' => 'vision', 'pages' => count($images), 'image_bytes' => array_sum(array_map('strlen', $images))]);
+        } catch (MidaProviderException $e) {
+            // Cada página conta ~1250 tokens na quota por minuto do deployment:
+            // uma FINE longa pode não caber nela de todo, e «tenta dentro de um
+            // minuto» sozinho mandava a GC repetir sem fim.
+            if ($e->status === 429) {
+                Log::warning('FINE vision: rate limited', ['pages' => count($images)]);
+                throw new MidaProviderException(self::VISION_RATE_LIMITED_MESSAGE, 429);
+            }
+
+            throw $e;
+        } catch (RuntimeException $e) {
+            if (in_array($e->getMessage(), [self::NOT_A_FINE_MESSAGE, self::INVALID_RESPONSE_MESSAGE], true)) {
+                throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE, 0, $e);
+            }
+
+            throw $e;
+        }
+    }
+
+    /**
+     * Uma chamada ao modelo e tudo o que vem depois, igual para o texto e para
+     * as imagens. $context vai para o log (contagens, nunca conteúdo).
+     */
+    private function extract(array $messages, array $context): array
+    {
+        $response = $this->provider->chat($messages);
 
         $raw = (string) ($response['content'] ?? '');
 
@@ -87,7 +173,7 @@ class FineExtractionService
             Log::error('FINE extraction truncated by the model output limit', [
                 'completion_tokens' => $response['completion_tokens'] ?? null,
                 'raw_chars' => strlen($raw),
-            ]);
+            ] + $context);
             throw new RuntimeException('A resposta do serviço de IA foi cortada antes do fim (a FINE tem mais cenários do que o limite de resposta permite). Avisa a equipa técnica — limite FINE_MAX_TOKENS.');
         }
 
@@ -99,9 +185,14 @@ class FineExtractionService
         // de 10/09) voltava como SUCESSO com todos os campos vazios, e o diálogo
         // oferecia «Aplicar e submeter FINE» sobre nada.
         if (! self::hasKeyFineField($normalized)) {
-            Log::warning('FINE extraction: no key FINE field found — not a FINE?', ['text_chars' => strlen($text)]);
+            Log::warning('FINE extraction: no key FINE field found — not a FINE?', $context);
             throw new RuntimeException(self::NOT_A_FINE_MESSAGE);
         }
+
+        Log::info('FINE extraction completed', $context + [
+            'prompt_tokens' => $response['prompt_tokens'] ?? null,
+            'completion_tokens' => $response['completion_tokens'] ?? null,
+        ]);
 
         $normalized['raw_response'] = $raw;
 
@@ -151,6 +242,62 @@ class FineExtractionService
         }
 
         return $process->getOutput();
+    }
+
+    /**
+     * LF-100447 — as páginas do PDF em JPEG (pdftoppm, do poppler-utils, como o
+     * pdftotext), no máximo FINE_VISION_MAX_PAGES. `-scale-to` fixa o lado
+     * maior em píxeis, seja qual for o tamanho da página: o gpt-4o reduz uma
+     * imagem «high» até o lado menor ter 768 px, por isso uma A4 a 1024 px
+     * (724 × 1024, 4 blocos de 512 ≈ 765 tokens) já é quase a resolução que o
+     * modelo usa — mais píxeis só gastam quota por minuto.
+     *
+     * @return list<string> o conteúdo de cada JPEG, pela ordem das páginas
+     */
+    private function pdfToImages(string $absolutePath): array
+    {
+        $bin = (string) config('services.fine.pdftoppm_bin', 'pdftoppm') ?: 'pdftoppm';
+        $maxPages = max(1, (int) config('services.fine.vision_max_pages', 30));
+        $scaleTo = max(256, (int) config('services.fine.vision_scale_to', 1024));
+
+        $dir = sys_get_temp_dir() . '/fine_vision_' . bin2hex(random_bytes(8));
+        if (! mkdir($dir, 0700)) {
+            throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE);
+        }
+
+        try {
+            $process = new Process([
+                $bin, '-jpeg', '-jpegopt', 'quality=80', '-scale-to', (string) $scaleTo,
+                '-f', '1', '-l', (string) $maxPages, $absolutePath, $dir . '/p',
+            ]);
+            $process->setTimeout(120);
+
+            try {
+                $process->mustRun();
+            } catch (ProcessFailedException $e) {
+                Log::error('FINE pdftoppm failed', ['exit_code' => $process->getExitCode()]);
+                throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE);
+            }
+
+            $files = glob($dir . '/p-*.jpg') ?: [];
+            sort($files, SORT_NATURAL);
+            $images = array_map(fn (string $file) => (string) file_get_contents($file), $files);
+        } finally {
+            foreach (glob($dir . '/*') ?: [] as $file) {
+                @unlink($file);
+            }
+            @rmdir($dir);
+        }
+
+        if ($images === []) {
+            Log::error('FINE pdftoppm produced no pages');
+            throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE);
+        }
+        if (count($images) >= $maxPages) {
+            Log::warning('FINE vision: page cap reached — later pages not sent', ['max_pages' => $maxPages]);
+        }
+
+        return $images;
     }
 
     /**
@@ -209,7 +356,7 @@ class FineExtractionService
                 'head' => mb_substr($raw, 0, 300),
                 'tail' => mb_substr($raw, -300),
             ]);
-            throw new RuntimeException('O serviço de IA não devolveu um resultado válido para a FINE.');
+            throw new RuntimeException(self::INVALID_RESPONSE_MESSAGE);
         }
 
         if (count($documents) > 1) {

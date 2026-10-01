@@ -467,6 +467,20 @@ return [
         // 200k chars is ~50k tokens worst case, well inside gpt-4o's 128k window
         // (~$0.06–0.12/call); the cap only guards against pathological uploads.
         'max_chars' => (int) env('FINE_MAX_CHARS', 200000),
+        // LF-100447 — quando o texto do PDF não se lê (vazio, digitalizado, ou
+        // fontes Type 3 sem ToUnicode que dão letras trocadas), as páginas vão
+        // ao modelo como imagens. pdftoppm é do mesmo poppler-utils que o
+        // pdftotext; `?:` pela mesma razão do pdftotext_bin.
+        'pdftoppm_bin' => trim((string) env('FINE_PDFTOPPM_BIN')) ?: 'pdftoppm',
+        // Páginas enviadas no máximo (as FINEs reais têm 18–29). Cada página A4
+        // a 1024 px ≈ 765 tokens de entrada: 30 páginas ≈ 23k tokens, que contam
+        // para a quota por minuto do deployment como o texto conta.
+        'vision_max_pages' => is_numeric(env('FINE_VISION_MAX_PAGES')) ? max(1, (int) env('FINE_VISION_MAX_PAGES')) : 30,
+        // Lado maior de cada página, em píxeis (ver FineExtractionService::pdfToImages).
+        'vision_scale_to' => is_numeric(env('FINE_VISION_SCALE_TO')) ? max(256, (int) env('FINE_VISION_SCALE_TO')) : 1024,
+        // Tempo máximo de UM pedido ao Azure na FINE (a Mida fica com 60 s): o
+        // modelo demora mais a ler 30 imagens do que 100k caracteres de texto.
+        'request_timeout_seconds' => is_numeric(env('FINE_REQUEST_TIMEOUT_SECONDS')) ? max(10, (int) env('FINE_REQUEST_TIMEOUT_SECONDS')) : 150,
     ],
 
 ];
