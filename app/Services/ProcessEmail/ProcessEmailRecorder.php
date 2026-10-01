@@ -132,6 +132,13 @@ class ProcessEmailRecorder
      */
     private function markBankResponded(ProcessEmail $email, Proposal $proposal, ?ProposalEmailLog $repliedTo): void
     {
+        // LF-100448: a reply to one of our non-bank emails (a process note to
+        // the client, the consultant or the partner) is never a bank's answer,
+        // whatever the sender's domain — a client may work at the bank.
+        if ($repliedTo !== null && $repliedTo->email_type_key !== 'documents_sent_to_bank') {
+            return;
+        }
+
         try {
             $bank = $this->matcher->bankFor($proposal, $email->from_email, $repliedTo);
             if ($bank === null) {
