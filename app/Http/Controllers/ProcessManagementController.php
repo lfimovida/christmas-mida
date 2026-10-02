@@ -7896,9 +7896,11 @@ class ProcessManagementController extends Controller
             // Was missing, so a subject the GC typed on a SCHEDULED custom
             // email was stripped by validate() and never reached the send.
             'subject' => 'nullable|string|max:255',
-            'scheduled_at' => 'required|date|after:now',
+            // Teto (LF-100468): o ano 9999 passava a validação e dava um 500.
+            'scheduled_at' => ['required', 'date', 'after:now', 'before:' . now()->addYears(2)->toDateTimeString()],
         ], [
             'scheduled_at.after' => 'A data/hora do agendamento tem de ser no futuro.',
+            'scheduled_at.before' => 'A data/hora do agendamento não pode ir além de dois anos.',
             'recipients.min' => 'Selecione pelo menos um banco com email.',
             'attachments.max' => 'No máximo 10 anexos por email.',
             'attachments.*.max' => 'Cada anexo pode ter no máximo 15 MB.',
@@ -10393,32 +10395,65 @@ class ProcessManagementController extends Controller
         // rest of the map. `scenarios.*.banks` is `present|array` (not
         // `required`) so a scenario that momentarily has zero named banks does
         // not 422 the whole auto-save.
+        // Limites (LF-100468): todas as colunas do mapa são varchar(255) (o tipo
+        // de cenário e a fonte do seguro, 32), e uma célula é um valor simples.
+        // Sem isto um texto de 70 mil caracteres ou um array numa célula davam
+        // um 500 no autosave em vez de um 422.
+        $cell = function (string $attribute, mixed $value, \Closure $fail) {
+            if ($value === null || is_bool($value) || is_int($value) || is_float($value)) {
+                return;
+            }
+            if (!is_string($value)) {
+                $fail('Cada valor do mapa de simulações tem de ser um texto ou um número simples.');
+            } elseif (mb_strlen($value) > 255) {
+                $fail('Cada valor do mapa de simulações pode ter no máximo 255 caracteres.');
+            }
+        };
+        $bankRules = fn (string $prefix) => [
+            "{$prefix}.name" => 'required|string|max:255',
+            "{$prefix}.loan_amount" => 'nullable|string|max:255',
+            "{$prefix}.expenses" => 'required|array|max:40',
+            "{$prefix}.expenses.*" => [$cell],
+            "{$prefix}.expenses.seguroVidaFonte" => 'nullable|string|max:32',
+            "{$prefix}.rates" => 'required|array|max:40',
+            "{$prefix}.rates.*" => [$cell],
+        ];
+
         if ($request->has('scenarios')) {
             $validated = $request->validate([
-                'scenarios' => 'required|array',
-                'scenarios.*.name' => 'nullable|string',
+                'scenarios' => 'required|array|max:20',
+                'scenarios.*.name' => 'nullable|string|max:255',
                 // LF-343: one of the five named rate scenarios. NULL keeps a
                 // free "multiopções" scenario (LF-303) or a map filled before.
                 'scenarios.*.type' => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Support\SimulationScenarioType::keys())],
-                'scenarios.*.loan_amount' => 'nullable|string',
+                'scenarios.*.loan_amount' => 'nullable|string|max:255',
                 // LF-1150: IMT + Imposto do Selo são um valor DO CENÁRIO — não
                 // dependem do banco. Vem ao nível do cenário e é aplicado a
                 // todas as colunas que não tenham valor próprio.
-                'scenarios.*.impostos_escritura_comum' => 'nullable|string',
-                'scenarios.*.banks' => 'present|array',
-                'scenarios.*.banks.*.name' => 'required|string',
-                'scenarios.*.banks.*.expenses' => 'required|array',
-                'scenarios.*.banks.*.rates' => 'required|array',
-            ]);
+                'scenarios.*.impostos_escritura_comum' => 'nullable|string|max:255',
+                'scenarios.*.banks' => 'present|array|max:30',
+            ] + $bankRules('scenarios.*.banks.*'));
             $scenarios = $validated['scenarios'];
         } else {
             $validated = $request->validate([
-                'banks' => 'required|array',
-                'banks.*.name' => 'required|string',
-                'banks.*.expenses' => 'required|array',
-                'banks.*.rates' => 'required|array',
-            ]);
+                'banks' => 'required|array|max:30',
+            ] + $bankRules('banks.*'));
             $scenarios = [['name' => null, 'loan_amount' => null, 'banks' => $validated['banks']]];
+        }
+
+        // O mesmo banco duas vezes no mesmo cenário viola o índice único
+        // (processo, cenário, banco) e dava um 500; agora é um 422 que diz qual.
+        foreach ($scenarios as $scenario) {
+            $seen = [];
+            foreach (($scenario['banks'] ?? []) as $bankData) {
+                $key = mb_strtolower(trim((string) $bankData['name']));
+                if (isset($seen[$key])) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'scenarios' => 'O banco «' . $bankData['name'] . '» aparece duas vezes no mesmo cenário. Cada banco só pode ter uma coluna por cenário.',
+                    ]);
+                }
+                $seen[$key] = true;
+            }
         }
 
         // ---- Optimistic concurrency (MED-6) ----
@@ -10430,27 +10465,34 @@ class ProcessManagementController extends Controller
         // longer matches, someone else saved in between → 409, and the client
         // surfaces a conflict instead of clobbering.
         $expectedVersion = $request->has('base_version') ? (int) $request->input('base_version') : null;
-        if ($expectedVersion !== null) {
-            $currentVersion = (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0);
-            if ($currentVersion !== $expectedVersion) {
-                return response()->json([
-                    'success' => false,
-                    'conflict' => true,
-                    'message' => 'O mapa foi alterado por outro utilizador. Recarregue a página para ver a versão mais recente antes de guardar.',
-                    'current_version' => $currentVersion,
-                ], 409);
-            }
+        if ($expectedVersion === null) {
+            // O cliente (Detail.jsx) manda sempre o token; sem ele a gravação
+            // continua a ser aceite (testes, chamadas antigas), mas fica registada.
+            Log::info('Mapa de simulações gravado sem base_version', ['proposal_id' => $proposal->id, 'user_id' => Auth::id()]);
         }
 
         // Replace the whole map for this proposal (all scenarios), atomically
         // (MED-5): the DELETE and the re-INSERTs run in one transaction, so an
         // auto-save that fails mid-way can never leave a half-destroyed map.
-        $newVersion = DB::transaction(function () use ($proposal, $scenarios) {
+        //
+        // LF-100474: a verificação de versão vive DENTRO da transação, depois do
+        // bloqueio da linha do processo. Fora dela, 8 gravações com a mesma
+        // base_version passavam todas a verificação e a última apagava as outras
+        // (200,409,200,200,200,409,409,200). Com o bloqueio, a segunda lê a
+        // versão já escrita pela primeira e leva 409.
+        $outcome = DB::transaction(function () use ($proposal, $scenarios, $expectedVersion) {
             // A etapa relida debaixo do bloqueio da linha, antes de reescrever o
             // mapa: o canEditProposal() acima é uma leitura feita no início do
             // pedido e a retirada pode ter terminado entretanto (LF-100200).
             if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
                 abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
+            }
+
+            if ($expectedVersion !== null) {
+                $currentVersion = (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0);
+                if ($currentVersion !== $expectedVersion) {
+                    return ['conflict' => $currentVersion];
+                }
             }
 
             FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
@@ -10525,8 +10567,18 @@ class ProcessManagementController extends Controller
                 }
             }
 
-            return (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0);
+            return ['version' => (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0)];
         });
+
+        if (isset($outcome['conflict'])) {
+            return response()->json([
+                'success' => false,
+                'conflict' => true,
+                'message' => 'O mapa foi alterado por outro utilizador. Recarregue a página para ver a versão mais recente antes de guardar.',
+                'current_version' => $outcome['conflict'],
+            ], 409);
+        }
+        $newVersion = $outcome['version'];
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
