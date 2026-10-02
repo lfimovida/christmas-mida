@@ -63,6 +63,21 @@ class DocumentUploadController extends Controller
     }
 
     /**
+     * LF-100470: um processo que já terminou não volta à vida por um link antigo.
+     * O submit ressuscitava Cancelado/Descontinuado/Escriturado para «Documentos
+     * em validação» e avisava a gestora. A resposta é a mesma de um pedido já
+     * encerrado: volta à página com um erro, sem mexer na etapa nem mandar emails.
+     */
+    private static function closedRequestRefusal(Proposal $proposal): ?\Illuminate\Http\RedirectResponse
+    {
+        if (in_array($proposal->stage, Proposal::COMPLETED_STAGES, true)) {
+            return back()->withErrors(['submit' => 'Este pedido já foi encerrado. Se precisares de ajuda, fala com o teu consultor.']);
+        }
+
+        return null;
+    }
+
+    /**
      * Public page where the client uploads requested documents.
      * Authenticated by the unique token in the URL.
      */
@@ -520,6 +535,10 @@ class DocumentUploadController extends Controller
         $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
         self::abortIfRgpdWithdrawn($proposal);
 
+        if ($closed = self::closedRequestRefusal($proposal)) {
+            return $closed;
+        }
+
         if ($proposal->docs_approved_at) {
             return back()->withErrors(['submit' => 'A documentação já foi aprovada.']);
         }
@@ -553,6 +572,9 @@ class DocumentUploadController extends Controller
             // antiga, o submitForReview() via docs_approved_at vazio e voltava a
             // pôr o processo em «Documentos em validação», com a aprovação já
             // gravada, uma linha «Cliente submeteu» e a GC notificada.
+            if ($closed = self::closedRequestRefusal($locked)) {
+                return $closed;
+            }
             if ($locked->docs_approved_at) {
                 return back()->withErrors(['submit' => 'A documentação já foi aprovada.']);
             }

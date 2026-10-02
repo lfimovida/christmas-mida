@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\AccountHolder;
 use App\Models\MarketingConsent;
+use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
@@ -426,7 +427,13 @@ class RgpdConsentController extends Controller
             // co-holder email states where the process was when it closed.
             $stageBeforeCancellation = $consent->proposal?->stage;
 
-            DB::transaction(function () use ($consent, $request, $rejectedStatusId, $isLateAddition) {
+            // LF-100470: um processo que já terminou (Cancelado, Descontinuado,
+            // Escriturado, ou já Recusado RGPD) fica como está. A recusa fica
+            // registada no consentimento e no histórico, mas não reescreve a
+            // etapa para «Recusado RGPD» nem manda emails a ninguém.
+            $alreadyClosed = in_array($stageBeforeCancellation, Proposal::COMPLETED_STAGES, true);
+
+            DB::transaction(function () use ($consent, $request, $rejectedStatusId, $isLateAddition, $alreadyClosed) {
                 $consent->update([
                     'rejected_at'         => now(),
                     'rejected_ip'         => $request->ip(),
@@ -435,6 +442,18 @@ class RgpdConsentController extends Controller
 
                 $proposal = $consent->proposal;
                 if (!$proposal) {
+                    return;
+                }
+
+                if ($alreadyClosed) {
+                    ProposalStatusHistory::create([
+                        'proposal_id'        => $proposal->id,
+                        'proposal_status_id' => $proposal->proposal_status_id,
+                        'user_id'            => $consent->consultant_id,
+                        'description'        => 'O cliente recusou o RGPD na página pública (' . $consent->client_name
+                            . ') quando o processo já estava em «' . $proposal->stage . '». A etapa não foi alterada.',
+                    ]);
+
                     return;
                 }
 
@@ -464,6 +483,10 @@ class RgpdConsentController extends Controller
                     ]);
                 }
             });
+
+            if ($alreadyClosed) {
+                return redirect()->route('public.rgpd.show', ['token' => $consent->token]);
+            }
 
             // Notify client (confirmation of rejection)
             try {
