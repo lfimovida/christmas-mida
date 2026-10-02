@@ -464,4 +464,59 @@ class ResendDocsRequestKeepsStageTest extends TestCase
 
         $this->assertNull($proposal->fresh()->docs_stage_before_invalidation);
     }
+
+    private function schedule(Proposal $proposal, User $by): \App\Models\ScheduledBankSend
+    {
+        return \App\Models\ScheduledBankSend::create([
+            'proposal_id' => $proposal->id, 'note' => 'Agendado', 'scheduled_at' => now()->subMinute(),
+            'recipients' => [['bank_name' => 'BPI', 'email' => 'gestor@bpi-teste.pt']],
+            'document_ids' => [], 'status' => 'pending', 'created_by' => $by->id,
+        ]);
+    }
+
+    public function test_a_return_fails_the_pending_bank_sends_and_the_command_sends_nothing(): void
+    {
+        \Illuminate\Support\Facades\Mail::fake();
+        [$proposal, $manager] = $this->makeProcess('Banco Selecionado');
+        $send = $this->schedule($proposal, $manager);
+
+        $this->resend($proposal, $manager, ['return_to_docs_requested' => true])->assertSessionHasNoErrors();
+
+        $fresh = $send->fresh();
+        $this->assertSame('failed', $fresh->status);
+        $this->assertStringContainsString('devolvido a Documentos requisitados', $fresh->error);
+        $this->assertNull($fresh->attachments);
+        $this->assertTrue(collect($this->histories($proposal))->contains(fn ($d) => str_contains($d, 'envio agendado aos bancos foi cancelado')));
+
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+    }
+
+    public function test_resend_only_keeps_the_pending_bank_sends(): void
+    {
+        [$proposal, $manager] = $this->makeProcess('Banco Selecionado');
+        $send = $this->schedule($proposal, $manager);
+
+        $this->resend($proposal, $manager)->assertSessionHasNoErrors();
+
+        $this->assertSame('pending', $send->fresh()->status);
+    }
+
+    /** @dataProvider docsPhaseStages */
+    public function test_the_command_never_sends_a_dossier_while_the_process_is_in_the_docs_phase(string $stage): void
+    {
+        \Illuminate\Support\Facades\Mail::fake();
+        [$proposal, $manager] = $this->makeProcess($stage);
+        $send = $this->schedule($proposal, $manager);
+
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+        $this->assertSame('failed', $send->fresh()->status);
+    }
+
+    public static function docsPhaseStages(): array
+    {
+        return ['Documentos requisitados' => ['Documentos requisitados'], 'Documentos em validação' => ['Documentos em validação'], 'Novo' => ['Novo']];
+    }
 }
