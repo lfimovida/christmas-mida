@@ -6711,6 +6711,12 @@ const LIVE_SYNC_PROPS = [
     'bankFines',
     'clientReport',
     'processBankManagers',
+    // LF-100449: o contacto RESOLVIDO que o cartão «Comunicação com os Bancos»,
+    // o modal de envio e o mapa leem. Sem ele no fio, uma correção feita noutra
+    // sessão (matriz do Mapa) nunca chegava a este cartão: o envio seguinte
+    // mandava para o email antigo e reescrevia-o no override. O campo que a
+    // gestora está a escrever fica protegido por bankContactSync.
+    'bankContacts',
     // Deriva do tipo de financiamento, tal como o processBankManagers logo
     // acima — que agora é filtrado por ele. Se um viesse fresco e o outro não,
     // a matriz do gestor e as colunas do mapa passavam a discordar.
