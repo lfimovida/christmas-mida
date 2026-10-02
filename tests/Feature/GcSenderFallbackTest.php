@@ -93,6 +93,8 @@ class GcSenderFallbackTest extends TestCase
             'creator_id'         => $creator->id,
             'credit_manager_id'  => $gc?->id,
             'stage'              => 'Documentos Aprovados',
+            // Fixture anterior ao fluxo de consentimento (o RGPD tem o seu teste: OutgoingSendGuardsTest).
+            'rgpd_consent_flow_exempt' => true,
             'priority'           => 'media',
             'number'             => 'TST-' . uniqid(),
         ]);
@@ -101,6 +103,13 @@ class GcSenderFallbackTest extends TestCase
             'proposal_id'       => $proposal->id,
             'financing_type'    => 'Crédito Pessoal',
             'requested_capital' => 100000,
+        ]);
+
+        // O relatório recusa um mapa vazio (LF-100465): uma coluna comparável.
+        \App\Models\FundingSimulationMap::create([
+            'proposal_id' => $proposal->id, 'scenario_index' => 0, 'scenario_name' => 'Cenário 1',
+            'bank_name' => 'CGD', 'prestacao' => '750,00€', 'duracao' => '30',
+            'seguro_vida' => '40,00€', 'multirriscos' => '20,00€',
         ]);
 
         (new AccountHolder())->forceFill([
