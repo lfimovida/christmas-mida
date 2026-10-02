@@ -107,6 +107,32 @@ class Proposal extends Model
      */
     public const DOCS_WINDOW_STAGES = ['Documentos requisitados', 'Documentos em validação'];
 
+    /**
+     * LF-100450: etapas anteriores ao pedido de documentos. Só um envio feito
+     * a partir delas faz avançar o processo para «Documentos requisitados»;
+     * qualquer outro envio é um reenvio e não mexe na etapa.
+     */
+    public const BEFORE_DOCS_REQUEST_STAGES = ['Novo', 'RGPD enviado', 'RGPD Submetido'];
+
+    /**
+     * Etapas terminais: nunca se «devolve» um processo daqui a Documentos
+     * requisitados (reanimaria um processo fechado).
+     */
+    public const CLOSED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+
+    /**
+     * LF-100450: o processo está para lá de «Documentos requisitados» (e ainda
+     * aberto) — o reenvio do pedido de documentos pergunta à gestora se quer
+     * deixar a etapa como está ou devolvê-lo.
+     */
+    public static function stageIsPastDocsRequested(?string $stage): bool
+    {
+        return $stage !== null
+            && $stage !== 'Documentos requisitados'
+            && !in_array($stage, self::BEFORE_DOCS_REQUEST_STAGES, true)
+            && !in_array($stage, self::CLOSED_STAGES, true);
+    }
+
     public static function pendingSideForStage(?string $stage): ?string
     {
         return self::STAGE_TO_PENDING_SIDE[$stage] ?? null;
