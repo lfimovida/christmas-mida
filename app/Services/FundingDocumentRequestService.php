@@ -121,6 +121,12 @@ class FundingDocumentRequestService
         $proposal->docs_request_send_failed = !$emailSent;
         $proposal->save();
 
+        // LF-100476: a deliberate return puts the client back on the documents,
+        // so a dossier scheduled for the banks must not leave behind his back.
+        // `failed` (not `cancelled`) is the state the banks box shows the GC,
+        // with the reason; a plain resend never touches the schedule.
+        $cancelledSends = $isReturn ? self::failPendingBankSends($proposal) : 0;
+
         // Also send the docs request via WhatsApp when the channel is enabled +
         // the 1st holder opted in (LF-152). Best-effort, fully gated inside the
         // service — never affects the email flow or the stage transition.
@@ -179,6 +185,11 @@ class FundingDocumentRequestService
             : 'Pedido de documentos reenviado'];
         if ($isReturn) {
             $lines[] = 'Processo devolvido a Documentos requisitados por ' . ($by?->name ?? 'utilizador desconhecido');
+        }
+        if ($cancelledSends > 0) {
+            $lines[] = $cancelledSends === 1
+                ? '1 envio agendado aos bancos foi cancelado porque o processo foi devolvido a Documentos requisitados.'
+                : $cancelledSends . ' envios agendados aos bancos foram cancelados porque o processo foi devolvido a Documentos requisitados.';
         }
         foreach ($lines as $line) {
             try {
@@ -1039,6 +1050,32 @@ class FundingDocumentRequestService
             $holder->name,
             \App\Models\ProposalEmailLog::invalidAddressReason($holder->email)
         );
+    }
+
+    /**
+     * Fails the pending scheduled bank sends of a process sent back to
+     * "Documentos requisitados" and frees their parked attachments.
+     */
+    private static function failPendingBankSends(Proposal $proposal): int
+    {
+        return DB::transaction(function () use ($proposal) {
+            $pending = \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
+                ->where('status', 'pending')
+                ->lockForUpdate()
+                ->get();
+            foreach ($pending as $send) {
+                \App\Http\Controllers\ProcessManagementController::deleteBankEmailAttachments($send->attachments);
+            }
+            if ($pending->isNotEmpty()) {
+                \App\Models\ScheduledBankSend::whereIn('id', $pending->pluck('id'))->update([
+                    'status'      => 'failed',
+                    'attachments' => null,
+                    'error'       => 'Cancelado: o processo foi devolvido a Documentos requisitados.',
+                ]);
+            }
+
+            return $pending->count();
+        });
     }
 
     private static function generateUniqueToken(): string
