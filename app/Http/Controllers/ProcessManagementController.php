@@ -7081,7 +7081,7 @@ class ProcessManagementController extends Controller
 
         $this->assertRecipientsAllowedForFinancingType($proposal, $validated['recipients']);
 
-        // LF-100460: nada sai para um banco de um processo fechado nem sem o
+        // LF-100464: nada sai para um banco de um processo fechado nem sem o
         // consentimento RGPD vivo de TODOS os titulares.
         if ($refusal = $proposal->outgoingSendRefusal()) {
             return redirect()->back()->withErrors(['recipients' => $refusal]);
@@ -7938,24 +7938,23 @@ class ProcessManagementController extends Controller
 
         $this->assertRecipientsAllowedForFinancingType($proposal, $data['recipients']);
 
-        // LF-100460: o mesmo portão do envio imediato (e é repetido à hora de
+        // LF-100464: o mesmo portão do envio imediato (e é repetido à hora de
         // disparar, em banks:send-scheduled).
         if ($refusal = $proposal->outgoingSendRefusal()) {
             return redirect()->back()->withErrors(['recipients' => $refusal]);
         }
 
-        // Duplo clique: o mesmo agendamento a chegar duas vezes não cria dois.
-        $alreadyScheduled = \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
-            ->where('status', 'pending')
-            ->where('created_by', Auth::id())
-            ->where('scheduled_at', \Illuminate\Support\Carbon::parse($data['scheduled_at']))
-            ->where('created_at', '>=', now()->subMinute())
-            ->get()
-            ->contains(fn ($send) => $send->note === $data['note']
-                && $send->subject === ($data['subject'] ?? null)
-                && $send->recipients == $data['recipients']
-                && ($send->document_ids ?? []) == ($data['document_ids'] ?? []));
-        if ($alreadyScheduled) {
+        // Duplo clique: o mesmo agendamento (anexos incluídos) a chegar duas
+        // vezes não cria duas linhas. Reserva atómica, como no envio imediato.
+        $scheduleClaim = 'bank_schedule_claim:' . $proposal->id . ':' . sha1(json_encode([
+            $data['note'],
+            $data['subject'] ?? null,
+            $data['recipients'],
+            $data['document_ids'] ?? [],
+            $data['scheduled_at'],
+            array_map(fn ($f) => [$f->getClientOriginalName(), $f->getSize()], $request->file('attachments', [])),
+        ]));
+        if (!\Illuminate\Support\Facades\Cache::add($scheduleClaim, true, now()->addSeconds(20))) {
             return redirect()->back()->with('success', 'Este agendamento já tinha sido feito: não foi repetido.');
         }
 
@@ -9574,7 +9573,7 @@ class ProcessManagementController extends Controller
             return redirect()->back()->withErrors(['body' => 'Escreve o relatório antes de enviar.']);
         }
 
-        // LF-100460: nem com o processo fechado, nem sem o consentimento RGPD
+        // LF-100464: nem com o processo fechado, nem sem o consentimento RGPD
         // de todos os titulares: o relatório leva o link de escolha de banco.
         if ($refusal = $proposal->outgoingSendRefusal()) {
             return redirect()->back()->withErrors(['body' => $refusal]);
@@ -9610,7 +9609,7 @@ class ProcessManagementController extends Controller
         $scenarioIndex = (int) $request->input('scenario_index', $proposal->bank_choice_scenario_index ?? 0);
         $scenarios = \App\Services\SimulationMapService::scenariosFor($proposal);
         // Mapa vazio: o relatório levava uma página de escolha sem números e o
-        // processo avançava para «Simulação de Bancos Enviada» (LF-100460).
+        // processo avançava para «Simulação de Bancos Enviada» (LF-100464).
         if (empty($scenarios)) {
             return redirect()->back()->withErrors([
                 'body' => 'O mapa de simulações está vazio: preenche pelo menos um cenário antes de enviar o relatório ao cliente.',

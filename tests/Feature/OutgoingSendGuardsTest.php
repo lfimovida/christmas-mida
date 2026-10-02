@@ -14,13 +14,15 @@ use App\Models\ProposalStatus;
 use App\Models\ScheduledBankSend;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * LF-100460 — um processo fechado, ou sem o consentimento RGPD vivo de TODOS os
+ * LF-100464 — um processo fechado, ou sem o consentimento RGPD vivo de TODOS os
  * titulares, não manda nada a bancos nem ao cliente: envio imediato, envio
  * agendado (e o seu disparo) e relatório ao cliente. O envio repetido por duplo
  * clique não duplica o email no banco, e o relatório não avança com o mapa vazio.
@@ -239,8 +241,9 @@ class OutgoingSendGuardsTest extends TestCase
 
         Mail::assertSent(ProcessDocumentsToBanksMail::class, 1);
         $this->assertSame('sent', $rows[$live->id]->fresh()->status);
-        $this->assertSame('cancelled', $rows[$cancelled->id]->fresh()->status);
-        $this->assertSame('cancelled', $rows[$withdrawn->id]->fresh()->status);
+        $this->assertSame('failed', $rows[$cancelled->id]->fresh()->status);
+        $this->assertNotEmpty($rows[$cancelled->id]->fresh()->error);
+        $this->assertSame('failed', $rows[$withdrawn->id]->fresh()->status);
     }
 
     // -- G2: relatório ao cliente -----------------------------------------
@@ -284,5 +287,30 @@ class OutgoingSendGuardsTest extends TestCase
         Mail::assertNothingSent();
         $this->assertSame('Documentos Aprovados', $p->fresh()->stage);
         $this->assertNull($p->fresh()->bank_choice_token);
+    }
+
+    // -- lembretes diários -------------------------------------------------
+
+    public function test_the_daily_reminder_stops_when_a_holder_withdrew_consent(): void
+    {
+        $live = $this->process('Simulação banco');
+        $withdrawn = $this->process('Simulação banco', 'withdrawn');
+        foreach ([$live, $withdrawn] as $p) {
+            $p->forceFill([
+                'banks_daily_reminder_time' => '09:00', 'banks_auto_reminders_enabled' => true,
+                'banks_first_sent_at' => Carbon::parse('next monday')->subDays(3),
+            ])->save();
+            DB::table('proposal_email_logs')->insert([
+                'proposal_id' => $p->id, 'email_type_key' => 'documents_sent_to_bank',
+                'recipient_email' => 'gestor@bpi-teste.pt', 'recipient_name' => 'BPI',
+                'subject' => 'Documentação', 'sent_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+
+        Carbon::setTestNow(Carbon::parse('next monday')->setTime(9, 30));
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+        Carbon::setTestNow();
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, 1);
     }
 }

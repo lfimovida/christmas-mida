@@ -828,7 +828,7 @@ class Proposal extends Model
 
     /**
      * Porque é que NADA pode sair deste processo para o cliente nem para um
-     * banco (LF-100460): o processo já terminou, ou o consentimento RGPD não
+     * banco (LF-100464): o processo já terminou, ou o consentimento RGPD não
      * está vivo em TODOS os titulares. null = pode seguir.
      *
      * Serve os envios que levam dados do cliente a terceiros (dossier aos
