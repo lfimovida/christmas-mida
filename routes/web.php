@@ -312,7 +312,8 @@ Route::group(['prefix' => 'publico'], function () {
 
     // Funding documents upload (token-based, no auth)
     Route::get('/docs/{token}', [\App\Http\Controllers\DocumentUploadController::class, 'show'])->name('public.docs.show');
-    Route::get('/docs/{token}/ver/{documentId}', [\App\Http\Controllers\DocumentUploadController::class, 'viewDocument'])->name('public.docs.view');
+    Route::get('/docs/{token}/ver/{documentId}', [\App\Http\Controllers\DocumentUploadController::class, 'viewDocument'])->name('public.docs.view')
+        ->where('documentId', '[0-9]{1,18}'); // LF-100471: id não numérico/enorme era um 500
     Route::post('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'upload'])->name('public.docs.upload');
     Route::delete('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'deleteUpload'])->name('public.docs.delete');
     Route::post('/docs/{token}/submit', [\App\Http\Controllers\DocumentUploadController::class, 'submit'])->name('public.docs.submit');
@@ -320,7 +321,8 @@ Route::group(['prefix' => 'publico'], function () {
     // Bank choice — "Simulações e Comparações" (token-based, no auth; LF-100065)
     Route::get('/escolha/{token}', [\App\Http\Controllers\BankChoiceController::class, 'show'])->name('public.bank-choice.show');
     Route::post('/escolha/{token}/confirmar', [\App\Http\Controllers\BankChoiceController::class, 'choose'])->name('public.bank-choice.choose');
-    Route::get('/escolha/{token}/fine/{fineId}', [\App\Http\Controllers\BankChoiceController::class, 'viewFine'])->name('public.bank-choice.fine');
+    Route::get('/escolha/{token}/fine/{fineId}', [\App\Http\Controllers\BankChoiceController::class, 'viewFine'])->name('public.bank-choice.fine')
+        ->where('fineId', '[0-9]{1,18}'); // LF-100471
 });
 
 Route::middleware('auth')->group(function () {

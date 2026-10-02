@@ -7,6 +7,7 @@ use App\Services\BankEmailCorrelation;
 use App\Mail\BankRemindersEscalationMail;
 use App\Mail\ProcessDocumentsToBanksMail;
 use App\Models\BankContact;
+use App\Models\ProposalBankManager;
 use App\Models\Proposal;
 use App\Models\ProposalBankResponse;
 use App\Models\ProposalEmailLog;
@@ -162,6 +163,12 @@ class SendDailyBankReminders extends Command
             ->filter(fn ($p) => $p->banks_daily_reminder_time <= $nowHm);
 
         foreach ($due as $proposal) {
+            // LF-100464: com o consentimento retirado/por assinar (a etapa pode
+            // não ter mudado) nem os lembretes seguem para os bancos.
+            if ($proposal->outgoingSendRefusal()) {
+                continue;
+            }
+
             try {
                 $sent = $this->remind($proposal);
                 if ($sent > 0) {
@@ -249,9 +256,12 @@ class SendDailyBankReminders extends Command
 
         $sent = 0;
         foreach ($outstanding as $log) {
-            // Prefer the bank's current registered email; fall back to the
-            // address the documents were originally sent to.
-            $email = BankContact::where('bank_name', $log->recipient_name)->value('email')
+            // This process's own contact for the bank first (LF-100449: the GC's
+            // correction lives in proposal_bank_managers), then the shared
+            // registry; fall back to the address the documents were sent to.
+            $email = ProposalBankManager::where('proposal_id', $proposal->id)
+                    ->where('bank_name', $log->recipient_name)->value('email')
+                ?: BankContact::where('bank_name', $log->recipient_name)->value('email')
                 ?: $log->recipient_email;
             if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 continue;

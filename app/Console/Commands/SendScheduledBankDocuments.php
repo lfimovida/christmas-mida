@@ -44,6 +44,30 @@ class SendScheduledBankDocuments extends Command
                 continue;
             }
 
+            // LF-100464: o que valia quando foi agendado já pode não valer à
+            // hora de sair (processo cancelado/escriturado entretanto, consentimento
+            // retirado). Nada sai, e os ficheiros em espera vão com o agendamento.
+            // LF-100476: um processo de novo na fase documental (devolvido ao
+            // cliente, documento invalidado) não deve mandar o dossier aos bancos.
+            $refusal = in_array($proposal->stage, array_merge(
+                \App\Models\Proposal::BEFORE_DOCS_REQUEST_STAGES,
+                \App\Models\Proposal::DOCS_WINDOW_STAGES
+            ), true)
+                ? 'O processo está em «' . $proposal->stage . '»: o dossier não segue para os bancos.'
+                : $proposal->outgoingSendRefusal();
+            if ($refusal) {
+                self::releaseAttachments($send);
+                $send->update([
+                    // `failed` e não `cancelled`: é o estado que a caixa dos bancos
+                    // mostra à GC, com o motivo; um `cancelled` desaparecia da
+                    // página e ela julgava o dossier entregue.
+                    'status'      => 'failed',
+                    'attachments' => null,
+                    'error'       => $refusal,
+                ]);
+                continue;
+            }
+
             try {
                 [$sent, $failed, $noDocs, $blocked, $failureReasons] = $controller->dispatchBankDocuments(
                     $proposal,
