@@ -1024,6 +1024,10 @@ class ProcessManagementController extends Controller
         if (empty($proposal->docs_request_token)) {
             return back()->withErrors(['docs_reminder' => 'Este processo ainda não tem pedido de documentos enviado.']);
         }
+        // LF-100470: um processo fechado não recebe lembretes de documentos.
+        if (in_array($proposal->stage, Proposal::COMPLETED_STAGES, true)) {
+            return back()->withErrors(['docs_reminder' => 'O processo está fechado (' . $proposal->stage . '): não se enviam lembretes ao cliente.']);
+        }
         if ($proposal->docs_approved_at) {
             return back()->withErrors(['docs_reminder' => 'A documentação já foi aprovada.']);
         }
