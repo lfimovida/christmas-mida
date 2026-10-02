@@ -48,6 +48,9 @@ final class WhatsAppSource extends TimelineSource
             $q->where('whatsapp_messages.user_id', $f->person);
         }
         if ($f->search) {
+            // A classe de caracteres é a de \S do PHP (withoutLinks), escrita por
+            // extenso: [:space:] do MariaDB também apanha o espaço duro e outros
+            // espaços Unicode que o PHP não considera.
             // O texto que se pesquisa é o que se MOSTRA: nas mensagens de saída
             // as ligações (RGPD, carregamento de documentos) saem do ecrã por
             // withoutLinks, e pesquisar o texto cru + a contagem do separador
@@ -56,7 +59,7 @@ final class WhatsAppSource extends TimelineSource
             $q->where(fn ($w) => $w
                 ->where(fn ($in) => $in->where('whatsapp_messages.direction', 'inbound')->where('whatsapp_messages.body', 'like', $like))
                 ->orWhere(fn ($out) => $out->where('whatsapp_messages.direction', '!=', 'inbound')
-                    ->whereRaw("REGEXP_REPLACE(whatsapp_messages.body, 'https?://[^[:space:]]+', '[ligação]') LIKE ?", [$like])));
+                    ->whereRaw("REGEXP_REPLACE(whatsapp_messages.body, 'https?://[^ \t\r\n\f\v]+', '[ligação]') LIKE ?", [$like])));
         }
     }
 

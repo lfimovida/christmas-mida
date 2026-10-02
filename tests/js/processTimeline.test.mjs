@@ -44,6 +44,10 @@ test('os filtros guardam-se por utilizador e a pesquisa nunca', () => {
     assert.strictEqual(mine.source, 'whatsapp');
     assert.strictEqual(mine.direction, 'out');
     assert.strictEqual(mine.q, '');
+    // Um id de pessoa só vale no processo onde foi escolhido.
+    saveFilters(11, { ...DEFAULT_FILTERS, person: '42' }, s);
+    assert.strictEqual(loadFilters(11, s).person, '');
+    saveFilters(11, { ...DEFAULT_FILTERS, source: 'whatsapp', direction: 'out' }, s);
     // Mesmo que alguém grave a pesquisa à mão, ao carregar ela não volta.
     s.setItem('lf:ui:timeline:v1:u11', JSON.stringify({ source: 'note', q: 'antigo' }));
     assert.strictEqual(loadFilters(11, s).q, '');

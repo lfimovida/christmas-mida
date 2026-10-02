@@ -219,7 +219,16 @@ export default function ProcessTimeline({
         return () => clearTimeout(id);
     }, [search]);
 
-    useEffect(() => saveFilters(userId, filters), [userId, filters]);
+    // Numa visita por âncora (#email-<id>) os filtros começam limpos; não se
+    // gravam por cima dos guardados.
+    useEffect(() => { if (!anchorRef.current) saveFilters(userId, filters); }, [userId, filters]);
+
+    // Uma pessoa que não existe NESTE processo não pode ficar a filtrar.
+    useEffect(() => {
+        if (filters.person && data.people.length && !data.people.some((p) => String(p.id) === String(filters.person))) {
+            setFilters((f) => ({ ...f, person: "" }));
+        }
+    }, [data.people]);
 
     const params = useMemo(() => buildParams(filters), [filters]);
     const paramsKey = JSON.stringify(params);
@@ -236,6 +245,8 @@ export default function ProcessTimeline({
 
     // Primeira página: ao abrir e a cada mudança de filtro.
     useEffect(() => {
+        // Recolhida não se lê nada: abrir o fio marca os emails como lidos.
+        if (collapsed) return;
         const id = ++requestRef.current;
         setLoading(true);
         fetchPage()
@@ -246,13 +257,14 @@ export default function ProcessTimeline({
             })
             .catch((e) => id === requestRef.current && setError(errorText(e, "Não foi possível carregar a timeline do processo.")))
             .finally(() => id === requestRef.current && setLoading(false));
-    }, [fetchPage]);
+    }, [fetchPage, collapsed]);
 
     // A sentinela do detalhe trouxe uma revisão nova: algo mudou no servidor.
     const seenRevision = useRef(revision);
     useEffect(() => {
         if (revision === seenRevision.current) return;
         seenRevision.current = revision;
+        if (collapsed) return;
         const id = requestRef.current;
         fetchPage()
             .then((d) => {
@@ -267,28 +279,32 @@ export default function ProcessTimeline({
         const id = requestRef.current;
         try {
             let cursor = data.next;
-            let items = data.items;
+            let fetched = [];
             let pages = 0;
             while (cursor && pages < (all ? 20 : 1)) {
                 const d = await fetchPage(cursor);
                 // O filtro mudou enquanto se carregava: estas páginas são de outro pedido.
                 if (id !== requestRef.current) return;
-                items = appendPage(items, d.items);
+                fetched = fetched.concat(d.items);
                 cursor = d.next_cursor;
                 pages++;
             }
-            setData((prev) => ({ ...prev, items, next: cursor }));
+            // Funde sobre o estado de AGORA: a sondagem pode ter trazido itens novos
+            // enquanto as páginas vinham.
+            setData((prev) => ({ ...prev, items: appendPage(prev.items, fetched), next: cursor }));
         } catch (e) {
+            anchorDone.current = true; // uma falha não pode pôr a procura da âncora em ciclo
             handleToast({ message: errorText(e, "Não foi possível carregar mais."), type: "error" });
         } finally {
             setLoadingMore(false);
         }
-    }, [data.next, data.items, fetchPage]);
+    }, [data.next, fetchPage]);
 
     // O email do #email-<id> pode estar para lá da primeira página: carrega até
     // o encontrar (no máximo 20 páginas), abre-o, desce até ele e destaca-o.
     const [highlight, setHighlight] = useState(null);
     const anchorDone = useRef(false);
+    const anchorTries = useRef(0);
     useEffect(() => {
         const key = anchorRef.current;
         if (!key || anchorDone.current || loading) return;
@@ -298,9 +314,10 @@ export default function ProcessTimeline({
             setHighlight(key);
             requestAnimationFrame(() => document.getElementById(`tl-${key.replace(":", "-")}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
             setTimeout(() => setHighlight(null), 4000);
-        } else if (data.next && !loadingMore) {
+        } else if (data.next && !loadingMore && anchorTries.current < 20) {
+            anchorTries.current += 1;
             loadMore(false);
-        } else if (!data.next) {
+        } else if (!data.next || anchorTries.current >= 20) {
             anchorDone.current = true;
         }
     }, [loading, loadingMore, data.items, data.next]);

@@ -237,6 +237,29 @@ class ProcessTimelineTest extends TestCase
         $this->assertCount(1, $find('IRS hoje')->json('items'));
     }
 
+    public function test_the_people_filter_only_lists_authors_of_sources_the_role_can_see(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        $consultant = $this->staff('Consultant', 'co@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+        $proposal->forceFill(['creator_id' => $consultant->id])->save();
+        $this->populate($proposal, $gc); // a GC escreveu nota E email
+
+        $names = fn (User $u) => array_column($this->tl($u, $proposal)->json('people'), 'name');
+        $emailer = $this->staff('CreditManager', 'sgc@lfimovida.pt');
+        $mail = ProcessEmail::create([
+            'proposal_id' => $proposal->id, 'user_id' => $emailer->id, 'direction' => 'out', 'message_id' => 'z@x.test',
+            'message_id_hash' => ProcessEmail::hashMessageId('z@x.test'), 'from_email' => 'a@b.pt', 'to' => [['email' => 'c@d.pt']],
+            'subject' => 's', 'body_text' => 'b', 'matched_by' => 'platform', 'sent_at' => now(),
+        ]);
+
+        // Âncora: quem vê o email vê o autor do email.
+        $this->assertContains($emailer->name, $names($this->staff('CEO', 'ceo@lfimovida.pt')));
+        // O Consultor não vê a fonte, logo também não o nome de quem só escreveu emails.
+        $this->assertNotContains($emailer->name, $names($consultant));
+        $this->assertNotNull($mail);
+    }
+
     public function test_counts_come_with_the_first_page_only(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');

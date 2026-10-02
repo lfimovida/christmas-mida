@@ -78,6 +78,8 @@ export function loadFilters(userId, storage = globalThis.localStorage) {
         // O texto da pesquisa não se guarda: um termo antigo a esconder o
         // processo à próxima visita parece um processo vazio.
         out.q = "";
+        // Um id de pessoa só significa algo dentro do seu processo.
+        out.person = "";
         return out;
     } catch {
         return { ...DEFAULT_FILTERS };
@@ -86,7 +88,7 @@ export function loadFilters(userId, storage = globalThis.localStorage) {
 
 export function saveFilters(userId, filters, storage = globalThis.localStorage) {
     try {
-        storage?.setItem(storageKey(userId), JSON.stringify({ ...filters, q: "" }));
+        storage?.setItem(storageKey(userId), JSON.stringify({ ...filters, q: "", person: "" }));
     } catch {
         // sem armazenamento (janela privada): a timeline funciona na mesma
     }
