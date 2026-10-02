@@ -618,8 +618,30 @@ class ProcessManagementController extends Controller
             return back()->withErrors(['docs_resend' => 'O RGPD não está aceite por todos os titulares — não é possível enviar o pedido de documentos.']);
         }
 
+        // LF-100450: um reenvio não muda a etapa. Só devolve o processo a
+        // «Documentos requisitados» (e reinicia a janela do cliente) quando a
+        // gestora o pede de forma explícita e o processo está para lá dessa etapa.
+        $validated = $request->validate(['return_to_docs_requested' => 'nullable|boolean']);
+        $returnToDocsRequested = (bool) ($validated['return_to_docs_requested'] ?? false);
+
+        // Devolver muda a etapa: exige o mesmo direito que mudar a etapa à mão
+        // (o Consultor tem 'stage' restrito e não a pode mexer por aqui).
+        if ($returnToDocsRequested && !$this->canEditProposal($proposal, 'stage')) {
+            abort(403, 'Não tens permissão para alterar a etapa deste processo.');
+        }
+
+        // Um processo encerrado não volta a receber o pedido de documentos.
+        if (in_array($proposal->stage, Proposal::CLOSED_STAGES, true)) {
+            return back()->withErrors(['docs_resend' => 'O processo está encerrado — não é possível reenviar o pedido de documentos.']);
+        }
+
         $docsWhatsApp = null;
-        $ok = \App\Services\FundingDocumentRequestService::dispatch($proposal, $docsWhatsApp);
+        $ok = \App\Services\FundingDocumentRequestService::dispatch(
+            $proposal,
+            $docsWhatsApp,
+            $returnToDocsRequested,
+            Auth::user()
+        );
 
         // dispatch() returns the EMAIL result, and the WhatsApp half is sent
         // outside that guard — so "email failed" never meant "the client got
@@ -669,6 +691,10 @@ class ProcessManagementController extends Controller
             abort(403, 'Não tens permissão para esta acção nesta proposta.');
         }
 
+        if (in_array($proposal->stage, Proposal::CLOSED_STAGES, true)) {
+            return back()->withErrors(['docs_resend' => 'O processo está encerrado — não é possível reenviar o pedido de documentos.']);
+        }
+
         // Defensive: nothing to resend if the docs request never went out. In
         // that case the correct list is sent automatically once RGPD is accepted.
         if (empty($proposal->docs_request_token)) {
@@ -689,7 +715,10 @@ class ProcessManagementController extends Controller
         $newType = $proposal->proposalDetails?->financing_type;
 
         // Reopen the upload if the client had already submitted / it was approved.
-        if ($proposal->docs_submitted_at || $proposal->docs_approved_at) {
+        // Reopening is the one case where the process goes back to "Documentos
+        // requisitados" (as reject() does): the documents have to be sent again.
+        $reopened = (bool) ($proposal->docs_submitted_at || $proposal->docs_approved_at);
+        if ($reopened) {
             $proposal->docs_submitted_at = null;
             $proposal->docs_approved_at = null;
             $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal) {
@@ -774,7 +803,12 @@ class ProcessManagementController extends Controller
             ]);
         }
 
-        $ok = \App\Services\FundingDocumentRequestService::dispatch($proposal);
+        $ok = \App\Services\FundingDocumentRequestService::dispatch(
+            $proposal,
+            returnToDocsRequested: $reopened,
+            by: Auth::user(),
+            restartWindow: true
+        );
 
         if (!$ok) {
             return back()->withErrors(['docs_resend' => 'Não foi possível reenviar o pedido de documentos. Verifica a configuração de email.']);
@@ -4247,6 +4281,10 @@ class ProcessManagementController extends Controller
                     // Whether RGPD is currently accepted by all holders. The UI uses
                     // this to only offer a docs-request resend when consent is live.
                     'rgpd_accepted'               => $proposal->rgpdFullyAccepted(),
+                    // LF-100450: past «Documentos requisitados» the resend asks
+                    // the gestora whether to also send the process back.
+                    'resend_asks_stage'           => Proposal::stageIsPastDocsRequested($proposal->stage)
+                        && $this->canEditProposal($proposal, 'stage'),
                     'sent_at_formatted'           => $proposal->docs_request_sent_at?->format('d-m-Y H:i'),
                     'send_failed'                 => (bool) $proposal->docs_request_send_failed,
                     'submitted_at_formatted'      => $proposal->docs_submitted_at?->format('d-m-Y H:i'),
@@ -7081,6 +7119,27 @@ class ProcessManagementController extends Controller
 
         $this->assertRecipientsAllowedForFinancingType($proposal, $validated['recipients']);
 
+        // LF-100464: nada sai para um banco de um processo fechado nem sem o
+        // consentimento RGPD vivo de TODOS os titulares.
+        if ($refusal = $proposal->outgoingSendRefusal()) {
+            return redirect()->back()->withErrors(['recipients' => $refusal]);
+        }
+
+        // Duplo clique / duplo envio: o mesmo pedido a chegar duas vezes em
+        // poucos segundos não pode pôr dois emails iguais no banco. A reserva é
+        // atómica (Cache::add) e é largada se nada tiver saído, para a GC poder
+        // tentar de novo.
+        $sendClaim = 'bank_send_claim:' . $proposal->id . ':' . sha1(json_encode([
+            $validated['note'],
+            $validated['subject'] ?? null,
+            $validated['recipients'],
+            $validated['document_ids'] ?? [],
+            array_map(fn ($f) => [$f->getClientOriginalName(), $f->getSize()], $request->file('attachments', [])),
+        ]));
+        if (!\Illuminate\Support\Facades\Cache::add($sendClaim, true, now()->addSeconds(20))) {
+            return redirect()->back()->with('success', 'Este envio já foi feito há instantes: não foi repetido.');
+        }
+
         // Os anexos só entram no disco debaixo do bloqueio do processo. O envio
         // que se segue já não fica dentro dele (não se prende uma linha durante
         // uma conversa SMTP): uma retirada que termine a meio do envio deixa sair
@@ -7103,7 +7162,13 @@ class ProcessManagementController extends Controller
             // Some of the selected files are unavailable on the server: the
             // send was blocked before anything left (LF-1119). The message
             // names the files and tells the GC what to do.
+            \Illuminate\Support\Facades\Cache::forget($sendClaim);
+
             return redirect()->back()->withErrors(['recipients' => $e->getMessage()]);
+        }
+
+        if (empty($sent)) {
+            \Illuminate\Support\Facades\Cache::forget($sendClaim);
         }
 
         if ($blocked) {
@@ -7912,6 +7977,26 @@ class ProcessManagementController extends Controller
         $this->assertNotRgpdWithdrawn($proposal);
 
         $this->assertRecipientsAllowedForFinancingType($proposal, $data['recipients']);
+
+        // LF-100464: o mesmo portão do envio imediato (e é repetido à hora de
+        // disparar, em banks:send-scheduled).
+        if ($refusal = $proposal->outgoingSendRefusal()) {
+            return redirect()->back()->withErrors(['recipients' => $refusal]);
+        }
+
+        // Duplo clique: o mesmo agendamento (anexos incluídos) a chegar duas
+        // vezes não cria duas linhas. Reserva atómica, como no envio imediato.
+        $scheduleClaim = 'bank_schedule_claim:' . $proposal->id . ':' . sha1(json_encode([
+            $data['note'],
+            $data['subject'] ?? null,
+            $data['recipients'],
+            $data['document_ids'] ?? [],
+            $data['scheduled_at'],
+            array_map(fn ($f) => [$f->getClientOriginalName(), $f->getSize()], $request->file('attachments', [])),
+        ]));
+        if (!\Illuminate\Support\Facades\Cache::add($scheduleClaim, true, now()->addSeconds(20))) {
+            return redirect()->back()->with('success', 'Este agendamento já tinha sido feito: não foi repetido.');
+        }
 
         // Guarda os contactos (email + dados do gestor) para reutilização futura.
         foreach ($data['recipients'] as $r) {
@@ -9528,6 +9613,12 @@ class ProcessManagementController extends Controller
             return redirect()->back()->withErrors(['body' => 'Escreve o relatório antes de enviar.']);
         }
 
+        // LF-100464: nem com o processo fechado, nem sem o consentimento RGPD
+        // de todos os titulares: o relatório leva o link de escolha de banco.
+        if ($refusal = $proposal->outgoingSendRefusal()) {
+            return redirect()->back()->withErrors(['body' => $refusal]);
+        }
+
         // LF-100094: o relatório ao cliente TEM de passar pelo mesmo portão das
         // Definições de Email que todo o resto — nunca um envio invisível ao
         // painel. O tipo "client_report_sent" (Relatório enviado ao cliente)
@@ -9557,6 +9648,13 @@ class ProcessManagementController extends Controller
         // banco abriria numa comparação sem números.
         $scenarioIndex = (int) $request->input('scenario_index', $proposal->bank_choice_scenario_index ?? 0);
         $scenarios = \App\Services\SimulationMapService::scenariosFor($proposal);
+        // Mapa vazio: o relatório levava uma página de escolha sem números e o
+        // processo avançava para «Simulação de Bancos Enviada» (LF-100464).
+        if (empty($scenarios)) {
+            return redirect()->back()->withErrors([
+                'body' => 'O mapa de simulações está vazio: preenche pelo menos um cenário antes de enviar o relatório ao cliente.',
+            ]);
+        }
         if (! empty($scenarios)) {
             $chosen = collect($scenarios)->firstWhere('index', $scenarioIndex) ?? $scenarios[0];
             // scenarioIsPublishable — o MESMO portão que a página do cliente
