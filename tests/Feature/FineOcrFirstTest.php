@@ -842,4 +842,55 @@ class FineOcrFirstTest extends TestCase
 
         $this->assertSame($expected, $fine['ocr_enabled']);
     }
+
+    public function test_the_result_carries_where_the_text_came_from(): void
+    {
+        $text = $this->provider();
+        $r = $this->run_($this->stubTools(FineSyntheticText::readable(20), ''), $text);
+        $this->assertSame('text', $r['source']);
+
+        $ocr = $this->provider();
+        $r = $this->run_($this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3)), $ocr);
+        $this->assertSame('ocr', $r['source']);
+
+        $vision = $this->provider();
+        $r = $this->run_($this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::scrambled(3, 2)), $vision);
+        $this->assertSame('vision', $r['source']);
+    }
+
+    public function test_the_source_never_changes_what_the_model_is_asked(): void
+    {
+        $a = $this->provider();
+        $this->run_($this->stubTools(FineSyntheticText::readable(20), ''), $a);
+        $this->assertStringNotContainsString('source', json_encode($a->calls[0]));
+    }
+
+    /**
+     * Regressão vigiada (LF-100447): um reescrever do prompt (p. ex. o do valor de
+     * aquisição) deixou em dúvida se as despesas e os impostos da escritura
+     * continuavam a ser pedidos. O que tem de se manter são as instruções, não as palavras.
+     */
+    public function test_the_prompt_keeps_asking_for_the_deed_expenses_and_taxes_as_parcels(): void
+    {
+        $text = FineSyntheticText::readable(3)
+            . "A transmissão do imóvel está sujeita a impostos e outros custos, nomeadamente:\n"
+            . "  Imposto Municipal de Transmissão de Imóveis: 2 258,98€ (valor indicativo)\n"
+            . "  Imposto de Selo sobre Compra e Venda: 1 400,00€\n"
+            . "  Outorga: 563,89€\n";
+        $provider = $this->provider();
+
+        $this->run_($this->stubTools($text, ''), $provider);
+
+        $system = $provider->calls[0][0]['content'];
+        $user = $provider->calls[0][1]['content'];
+        foreach (['despesas_escritura', 'impostos_escritura', 'parcelas'] as $needle) {
+            $this->assertStringContainsString($needle, $system, "o prompt de sistema continua a pedir {$needle}");
+        }
+        $this->assertMatchesRegularExpression('/despesas_escritura[^\n]*\n?[^\n]*DPA/u', $system, 'as despesas da escritura são o DPA');
+        // A linha Outorga do texto leva a nota que a manda para as despesas, e o texto segue inteiro.
+        $this->assertStringContainsString('Outorga: <valor>', $user);
+        $this->assertStringContainsString('Imposto Municipal de Transmissão de Imóveis', $user);
+        $this->assertStringContainsString('Outorga: 563,89€', $user);
+        $this->assertStringEndsWith("\n\nDevolve o JSON com os campos extraídos.", $user);
+    }
 }

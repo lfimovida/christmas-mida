@@ -77,6 +77,7 @@ import {
     simDpaCompositionFor,
     simDpaPartsToText,
 } from '@/lib/simulationMap';
+import FineSourceWarning from '@/Components/ProcessManagement/FineSourceWarning';
 import { fineAcquisitionConflict, fineBankOptions, fineGroupTargets, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption } from '@/lib/fineReview';
 import { filterPartnerOptions, partnerOptionLabel } from '@/lib/businessPartnerSearch';
 import { flushSimMapSave } from '@/lib/simMapFlush';
@@ -3521,6 +3522,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 // LF-100380 — a finalidade que a FINE indica, para sugerir o
                 // nome do novo cenário de comparação; e a escolha, por fazer.
                 purpose: data?.fine_purpose || '',
+                // LF-100447 — a FINE lida por OCR/imagens pede confirmação com o documento.
+                source: data?.source || 'text',
                 ...FINE_CHOICE_RESET,
             });
         } catch (err) {
@@ -4757,6 +4760,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             </h4>
                             <button onClick={() => setFineReview(null)} className="text-gray-400 hover:text-gray-700 text-lg leading-none">×</button>
                         </div>
+
+                        <FineSourceWarning source={fineReview.source} />
 
                         {/* LF-1108 — o banco desta FINE. O mais provável (BankNameMatcher
                             sobre o mutuante da Secção 1) vem pré-selecionado; a GC pode

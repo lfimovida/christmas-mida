@@ -328,6 +328,22 @@ export function fineColumnOfferCaption(banks = [], index = 0) {
 }
 
 /**
+ * Aviso (não bloqueante) do diálogo de revisão quando a FINE não foi lida da
+ * camada de texto do PDF (`ocr` = reconhecimento de texto local, `vision` =
+ * páginas lidas como imagem). Uma só mensagem para os dois; null para uma FINE
+ * lida do texto (ou uma resposta antiga sem `source`).
+ */
+export const FINE_SOURCE_WARNING_TITLE = 'Atenção: esta FINE foi lida a partir de imagem e pode ter números errados.';
+export const FINE_SOURCE_WARNING_BODY = 'Confira todos os valores com o documento antes de aplicar. Se houver dúvidas, peça ao banco a FINE original.';
+
+export function fineSourceWarning(source) {
+    if (source === 'ocr' || source === 'vision') {
+        return { title: FINE_SOURCE_WARNING_TITLE, body: FINE_SOURCE_WARNING_BODY };
+    }
+    return null;
+}
+
+/**
  * LF-100451 — o valor de aquisição do PEDIDO (definido pela gestora) prevalece
  * sobre o que a FINE indica. Devolve null quando não há conflito (o pedido não
  * tem valor, ou a FINE concorda com ele); senão os dois valores já formatados,

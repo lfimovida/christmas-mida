@@ -61,6 +61,7 @@ class FineExtractionService
     /** Palavras de FINE no texto do OCR a partir das quais um «não é FINE» ainda se confirma pelas imagens. */
     private const OCR_ANCHORS_TO_RETRY = 3;
 
+
     public function __construct(
         private readonly MidaProvider $provider,
         private readonly FineFieldMapper $mapper,
@@ -451,6 +452,10 @@ class FineExtractionService
         Log::info('FINE extraction completed', $context + $tokens);
 
         $normalized['raw_response'] = $raw;
+        // De onde veio o texto que o modelo leu: text (camada de texto do PDF),
+        // ocr (reconhecimento de texto local) ou vision (páginas como imagem).
+        // Só para o ecrã de revisão avisar a GC; não entra no prompt nem no mapper.
+        $normalized['source'] = $context['path'] ?? 'text';
 
         return $normalized;
     }
