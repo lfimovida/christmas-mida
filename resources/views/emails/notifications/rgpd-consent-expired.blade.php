@@ -6,7 +6,11 @@
     'late_addition_explicit' => 'Titular acrescentado recusou o RGPD',
     default => 'Consentimento RGPD expirado',
 })
-@section('preheader', ($data['reason'] ?? null) === 'late_addition_explicit' ? 'Um titular acrescentado recusou o RGPD; o processo mantém-se.' : 'O consentimento RGPD não foi obtido e a proposta foi recusada.')
+@section('preheader', match ($data['reason'] ?? null) {
+    'late_addition_explicit' => 'Um titular acrescentado recusou o RGPD; o processo mantém-se.',
+    'client_withdrew_post_acceptance' => 'O cliente retirou o consentimento RGPD; os dados foram removidos e a proposta recusada.',
+    default => 'O consentimento RGPD não foi obtido e a proposta foi recusada.',
+})
 
 @section('content')
     @php

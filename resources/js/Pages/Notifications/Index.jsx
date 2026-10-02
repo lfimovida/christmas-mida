@@ -179,6 +179,12 @@ export default function NotificationsIndex({ auth, notifications }) {
                 if (data.reason === 'client_explicit') {
                     return `Cliente recusou o consentimento RGPD na proposta ${ref}${who}. Proposta marcada como recusada.`;
                 }
+                if (data.reason === 'client_withdrew_post_acceptance') {
+                    return `Cliente retirou o consentimento RGPD na proposta ${ref}${who}. Dados removidos e proposta marcada como recusada.`;
+                }
+                if (data.reason === 'late_addition_explicit') {
+                    return `Titular acrescentado a meio recusou o consentimento RGPD na proposta ${ref}${who}. O processo mantém-se.`;
+                }
                 return `Consentimento RGPD não recebido a tempo na proposta ${ref}${who}. Proposta marcada como recusada.`;
             }
             case 'rgpd_consent_confirmed': {

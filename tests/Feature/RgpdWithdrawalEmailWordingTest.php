@@ -20,9 +20,9 @@ class RgpdWithdrawalEmailWordingTest extends TestCase
 
     private const REASONS = ['expired', 'client_explicit', 'late_addition_explicit', 'client_withdrew_post_acceptance'];
 
-    private function render(string $class, string $reason): array
+    private function render(string $class, string $reason, array $extra = []): array
     {
-        $notification = new $class([
+        $notification = new $class($extra + [
             'client_name' => 'Joana Teste', 'client_email' => 'joana@invalid.example', 'proposal_id' => 1,
             'proposal_number' => 'LFS.01.001', 'sent_at' => '2026-10-01 10:00', 'rejected_at' => '2026-10-02 10:00',
             'reason' => $reason === 'expired' ? null : $reason,
@@ -77,5 +77,32 @@ class RgpdWithdrawalEmailWordingTest extends TestCase
 
         $this->assertStringContainsString('não foi encerrado', $body);
         $this->assertStringNotContainsString('7 dias', $body);
+    }
+
+    public function test_the_previews_do_not_contradict_the_subject(): void
+    {
+        [, $expired] = $this->render(RgpdConsentExpiredNotification::class, 'expired');
+        $this->assertStringContainsString('não foi obtido', $expired, 'âncora: o preheader do prazo mantém-se');
+
+        [, $withdrawn] = $this->render(RgpdConsentExpiredNotification::class, 'client_withdrew_post_acceptance');
+        $this->assertStringNotContainsString('não foi obtido', $withdrawn);
+        $this->assertStringContainsString('retirou o consentimento RGPD; os dados foram removidos', $withdrawn);
+
+        [, $late] = $this->render(RgpdConsentRejectedNotification::class, 'late_addition_explicit');
+        $this->assertStringNotContainsString('A tua proposta de financiamento foi recusada.', $late);
+        $this->assertStringContainsString('não serás incluído', $late);
+
+        [, $client] = $this->render(RgpdConsentRejectedNotification::class, 'expired');
+        $this->assertStringContainsString('A tua proposta de financiamento foi recusada.', $client, 'âncora: o preheader do prazo mantém-se');
+    }
+
+    public function test_a_client_whose_simulations_went_to_banks_is_told_banks_may_keep_a_copy(): void
+    {
+        [, $without] = $this->render(RgpdConsentRejectedNotification::class, 'client_withdrew_post_acceptance', ['had_bank_simulations' => false]);
+        [, $with] = $this->render(RgpdConsentRejectedNotification::class, 'client_withdrew_post_acceptance', ['had_bank_simulations' => true]);
+
+        $this->assertStringContainsString('removidos da nossa plataforma', $without);
+        $this->assertStringNotContainsString('podem ter guardado uma cópia', $without);
+        $this->assertStringContainsString('podem ter guardado uma cópia', $with);
     }
 }

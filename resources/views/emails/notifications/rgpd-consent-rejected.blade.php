@@ -1,7 +1,15 @@
 @extends('emails.layouts.gold-email')
 
-@section('title', 'Proposta recusada')
-@section('preheader', ($data['reason'] ?? null) === 'client_withdrew_post_acceptance' ? 'O teu processo de financiamento foi encerrado a pedido teu.' : 'A tua proposta de financiamento foi recusada.')
+@section('title', match ($data['reason'] ?? null) {
+    'client_withdrew_post_acceptance' => 'Processo encerrado',
+    'late_addition_explicit' => 'Consentimento recusado',
+    default => 'Proposta recusada',
+})
+@section('preheader', match ($data['reason'] ?? null) {
+    'client_withdrew_post_acceptance' => 'O teu processo de financiamento foi encerrado a pedido teu.',
+    'late_addition_explicit' => 'Recusaste o consentimento RGPD; não serás incluído neste processo de financiamento.',
+    default => 'A tua proposta de financiamento foi recusada.',
+})
 
 @section('content')
     {{-- ============ TÍTULO ============ --}}
@@ -29,7 +37,10 @@
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
                             @if(($data['reason'] ?? null) === 'client_withdrew_post_acceptance')
                                 {{-- Retirada DEPOIS de aceitar: o prazo de 7 dias não tem nada a ver. --}}
-                                Confirmamos que <strong>retiraste o consentimento RGPD</strong> que tinhas dado. Os teus dados pessoais e documentos foram removidos e o processo de financiamento foi <strong>encerrado</strong>.
+                                Confirmamos que <strong>retiraste o consentimento RGPD</strong> que tinhas dado. Os teus dados pessoais e documentos foram removidos da nossa plataforma e o processo de financiamento foi <strong>encerrado</strong>.
+                                @if(!empty($data['had_bank_simulations']))
+                                    Já tínhamos pedido simulações a bancos: esses bancos podem ter guardado uma cópia da informação que lhes enviámos. Se quiseres que lhes peçamos o apagamento, fala com o teu consultor.
+                                @endif
                             @elseif(($data['reason'] ?? null) === 'late_addition_explicit')
                                 {{-- Titular acrescentado a um processo já a decorrer: a recusa
                                      dele não encerra o processo do 1.º titular, por isso o texto
