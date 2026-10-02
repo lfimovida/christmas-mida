@@ -48,7 +48,9 @@ final class EmailSource extends TimelineSource
             $q->where('process_emails.direction', $f->direction);
         }
         if ($f->person !== null) {
-            $q->where('process_emails.user_id', $f->person);
+            // «Pessoa» é quem ESCREVEU: num email recebido o user_id é só a dona
+            // da caixa onde chegou, e o email de um banco não é dela.
+            $q->where('process_emails.direction', ProcessEmail::DIRECTION_OUT)->where('process_emails.user_id', $f->person);
         }
         if ($f->search) {
             $like = self::like($f->search);
@@ -58,7 +60,8 @@ final class EmailSource extends TimelineSource
 
     public function people(TimelineContext $c): array
     {
-        return $this->base($c)->join('users', 'users.id', '=', 'process_emails.user_id')
+        return $this->base($c)->where('process_emails.direction', ProcessEmail::DIRECTION_OUT)
+            ->join('users', 'users.id', '=', 'process_emails.user_id')
             ->distinct()->pluck('users.name', 'users.id')->all();
     }
 

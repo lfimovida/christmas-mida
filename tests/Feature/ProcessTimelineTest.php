@@ -214,6 +214,42 @@ class ProcessTimelineTest extends TestCase
         $this->assertSame('Bom dia, envio o IRS hoje', $items['in']['body']);
     }
 
+    public function test_search_cannot_be_used_to_guess_the_links_the_screen_hides(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+        $consultant = $this->staff('Consultant', 'co@lfimovida.pt');
+        $proposal->forceFill(['creator_id' => $consultant->id])->save();
+        $this->populate($proposal, $gc);
+
+        $find = fn (string $q) => $this->tl($consultant, $proposal, ['q' => $q, 'sources' => ['whatsapp']])->assertOk();
+
+        // Âncora: o texto visível encontra-se (e a contagem do separador também).
+        $this->assertCount(1, $find('Obrigado')->json('items'));
+        $this->assertSame(1, $find('Obrigado')->json('counts.whatsapp'));
+        // O que está escondido não: nem a ligação, nem o início do seu token.
+        foreach (['rgpd/SEG', 'SEGREDO123', 'https://lf.test'] as $guess) {
+            $r = $find($guess);
+            $this->assertSame([], $r->json('items'), $guess);
+            $this->assertSame(0, $r->json('counts.whatsapp'), $guess);
+        }
+        // O texto recebido do cliente continua pesquisável tal como chegou.
+        $this->assertCount(1, $find('IRS hoje')->json('items'));
+    }
+
+    public function test_counts_come_with_the_first_page_only(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+        $this->populate($proposal, $gc);
+
+        $first = $this->tl($gc, $proposal, ['limit' => 2])->assertOk();
+        $this->assertNotNull($first->json('counts'));
+        $second = $this->tl($gc, $proposal, ['limit' => 2, 'cursor' => $first->json('next_cursor')])->assertOk();
+        $this->assertNull($second->json('counts'));
+        $this->assertNull($second->json('sources'));
+    }
+
     public function test_the_timeline_can_be_switched_off_per_environment(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
@@ -334,7 +370,8 @@ class ProcessTimelineTest extends TestCase
         $this->assertNotContains($k('platform', $rows['log']), $q(['direction' => 'in']));
         // pessoa
         $this->assertSame([$k('note', $ana_note)], $q(['person' => $ana->id]));
-        $this->assertSame([$k('email', $rows['mailOut']), $k('email', $rows['mailIn']), $k('note', $rows['note'])], $q(['person' => $gc->id]));
+        // quem ESCREVEU: o email recebido (do banco) não é da dona da caixa
+        $this->assertSame([$k('email', $rows['mailOut']), $k('note', $rows['note'])], $q(['person' => $gc->id]));
         // período (inclusivo nos dois extremos)
         $this->assertSame([$k('note', $ana_note)], $q(['from' => '2026-09-22', 'to' => '2026-09-22']));
         $this->assertCount(6, $q(['from' => '2026-09-20', 'to' => '2026-09-20']));

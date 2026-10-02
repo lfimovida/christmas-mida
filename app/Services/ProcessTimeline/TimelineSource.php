@@ -86,6 +86,8 @@ abstract class TimelineSource
     {
         $q = $this->base($c);
         $t = $this->timeExpr();
+        // Sem instante não há lugar na ordem nem no cursor.
+        $q->whereRaw("$t IS NOT NULL");
         if ($from = $f->fromBound()) {
             $q->whereRaw("$t >= ?", [$from]);
         }

@@ -3186,7 +3186,11 @@ class ProcessManagementController extends Controller
         if (! config('process_timeline.enabled') || str_starts_with((string) $processId, 'mock_process_')) {
             abort(404);
         }
-        MockModeService::ensureNotMockMode();
+        // Em modo formação só existem processos de exercício: um id real é 404,
+        // como no detalhe (e não o 500 do fail-safe).
+        if (MockModeService::isMockModeEnabled()) {
+            abort(404);
+        }
 
         $user = Auth::user();
         $proposal = $this->getFilteredProposalsQuery()
@@ -3240,13 +3244,13 @@ class ProcessManagementController extends Controller
         $response = [
             'items'       => $result['items'],
             'next_cursor' => $result['next_cursor'],
-            'counts'      => $result['counts'],
             'unread'      => $unread,
         ];
 
-        // O que só a primeira página precisa: as fontes visíveis, as pessoas do
-        // filtro e o contexto do compositor de email.
+        // O que só a primeira página precisa: as contagens, as fontes visíveis,
+        // as pessoas do filtro e o contexto do compositor de email.
         if ($cursor === null) {
+            $response['counts'] = $result['counts'];
             $allowed = \App\Services\ProcessTimeline\ProcessTimeline::allowedSources($context);
             $response['sources'] = array_map(fn ($s) => ['key' => $s->key(), 'label' => $s->label()], $allowed);
             $response['people'] = \App\Services\ProcessTimeline\ProcessTimeline::people($context);

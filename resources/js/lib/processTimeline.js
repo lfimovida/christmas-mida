@@ -102,7 +102,7 @@ export function mergeFresh(existing, fresh, freshHasMore) {
     if (!freshHasMore) return fresh;
     const boundary = fresh.length ? Date.parse(fresh[fresh.length - 1].at) : null;
     const freshKeys = new Set(fresh.map((i) => i.key));
-    const older = existing.filter((i) => !freshKeys.has(i.key) && boundary !== null && Date.parse(i.at) < boundary);
+    const older = existing.filter((i) => !freshKeys.has(i.key) && boundary !== null && Date.parse(i.at) <= boundary);
     return [...fresh, ...older];
 }
 

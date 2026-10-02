@@ -44,6 +44,9 @@ test('os filtros guardam-se por utilizador e a pesquisa nunca', () => {
     assert.strictEqual(mine.source, 'whatsapp');
     assert.strictEqual(mine.direction, 'out');
     assert.strictEqual(mine.q, '');
+    // Mesmo que alguém grave a pesquisa à mão, ao carregar ela não volta.
+    s.setItem('lf:ui:timeline:v1:u11', JSON.stringify({ source: 'note', q: 'antigo' }));
+    assert.strictEqual(loadFilters(11, s).q, '');
     assert.deepStrictEqual(loadFilters(12, s), DEFAULT_FILTERS, 'outro utilizador, outro estado');
 });
 
@@ -60,10 +63,16 @@ const item = (key, at) => ({ key, at });
 test('a sondagem substitui o que cobre e mantém as páginas mais antigas já carregadas', () => {
     const existing = [item('a', '2026-10-02T10:00:00+01:00'), item('b', '2026-10-02T09:00:00+01:00'), item('c', '2026-10-01T09:00:00+01:00'), item('d', '2026-09-30T09:00:00+01:00')];
     const fresh = [item('n', '2026-10-02T11:00:00+01:00'), item('a', '2026-10-02T10:00:00+01:00')];
-    // b desapareceu do servidor (apagado) mas está dentro da zona coberta? Não: é mais antigo que a fronteira → mantém-se até nova página.
     assert.deepStrictEqual(mergeFresh(existing, fresh, true).map((i) => i.key), ['n', 'a', 'b', 'c', 'd']);
     // Sem mais páginas, a fresca é tudo o que existe: o apagado sai.
     assert.deepStrictEqual(mergeFresh(existing, fresh, false).map((i) => i.key), ['n', 'a']);
+});
+
+test('itens no MESMO segundo da fronteira da página fresca não se perdem', () => {
+    const T = '2026-10-02T09:00:00+01:00';
+    const existing = [item('note:4', T), item('note:3', T), item('note:2', T), item('note:1', T)];
+    const fresh = [item('whatsapp:9', '2026-10-02T09:05:00+01:00'), item('note:4', T)];
+    assert.deepStrictEqual(mergeFresh(existing, fresh, true).map((i) => i.key), ['whatsapp:9', 'note:4', 'note:3', 'note:2', 'note:1']);
 });
 
 test('juntar a página seguinte não repete itens deslocados por um evento novo', () => {

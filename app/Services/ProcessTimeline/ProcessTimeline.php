@@ -37,7 +37,7 @@ final class ProcessTimeline
     }
 
     /**
-     * @return array{items: array<int,array>, next_cursor: ?string, counts: array<string,int>}
+     * @return array{items: array<int,array>, next_cursor: ?string, counts: ?array<string,int>}
      */
     public static function page(TimelineContext $c, TimelineQuery $f): array
     {
@@ -67,10 +67,14 @@ final class ProcessTimeline
 
         // As contagens dos filtros respeitam tudo MENOS a fonte escolhida: é o
         // que deixa ver quanto há em cada separador.
-        $counts = [];
-        $base = $f->withoutSources();
-        foreach ($allowed as $source) {
-            $counts[$source->key()] = $source->count($c, $base);
+        // Só na primeira página: as seguintes não os mudam.
+        $counts = null;
+        if ($f->cursor === null) {
+            $counts = [];
+            $base = $f->withoutSources();
+            foreach ($allowed as $source) {
+                $counts[$source->key()] = $source->count($c, $base);
+            }
         }
 
         return [

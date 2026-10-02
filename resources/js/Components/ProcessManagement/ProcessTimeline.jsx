@@ -16,6 +16,7 @@ import {
     FaChevronDown, FaEnvelope, FaPaperclip, FaPaperPlane, FaReply, FaSearch, FaStickyNote, FaSpinner, FaWhatsapp,
 } from "react-icons/fa";
 import { handleToast } from "@/Components/toast";
+import { useCollapseMemory } from "@/lib/collapseMemory";
 import WhatsAppMedia from "@/Components/ProcessManagement/WhatsAppMedia";
 import { AttachmentChip, Composer, EmailBody, SaveDocumentModal } from "@/Components/ProcessManagement/ProcessEmailCard";
 import { groupByDay, dayLabel } from "@/lib/processEmail";
@@ -76,7 +77,7 @@ function Body({ item, expanded }) {
     return <p className={`whitespace-pre-wrap break-words text-sm text-gray-800 ${expanded ? "" : "line-clamp-2"}`}>{text}</p>;
 }
 
-function Entry({ item, expanded, onToggle, proposalId, canReply, onReply, onSaveAttachment, saveCategoryOptions, holderOptions, footer = null }) {
+function Entry({ item, highlighted = false, expanded, onToggle, proposalId, canReply, onReply, onSaveAttachment, saveCategoryOptions, holderOptions, footer = null }) {
     const { source, meta } = item;
     const longer = (item.body || "").length > (item.preview || "").length + 1 || source === "email";
     const showToggle = longer && !(source === "email" && (meta.purged || meta.truncated));
@@ -90,7 +91,7 @@ function Entry({ item, expanded, onToggle, proposalId, canReply, onReply, onSave
                 <SourceDot source={source} />
                 <span className="rail mt-1 w-px flex-1 bg-gray-200" aria-hidden="true" />
             </div>
-            <div className={`min-w-0 flex-1 rounded-xl border bg-white px-3 py-2 ${item.status?.tone === "danger" ? "border-red-200 bg-red-50/50" : src.bar}`}>
+            <div className={`min-w-0 flex-1 rounded-xl border bg-white px-3 py-2 transition-shadow duration-500 ${item.status?.tone === "danger" ? "border-red-200 bg-red-50/50" : src.bar} ${highlighted ? "ring-2 ring-accent shadow-lg" : ""}`}>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="text-sm font-bold text-gray-900 break-words">{item.author.name}</span>
                     {item.author.role && <span className="text-[11px] text-gray-500">{item.author.role}</span>}
@@ -194,7 +195,7 @@ export default function ProcessTimeline({
     onRejectCandidate = null,
     notice = null,
 }) {
-    const [filters, setFilters] = useState(() => loadFilters(userId));
+    const [filters, setFilters] = useState(() => (typeof window !== "undefined" && /^#email-\d+$/.test(window.location.hash) ? { ...DEFAULT_FILTERS } : loadFilters(userId)));
     const [search, setSearch] = useState("");
     const [data, setData] = useState({ items: [], next: null, counts: {}, sources: [], people: [], email: null, candidates: [], withdrawn: false });
     const [loading, setLoading] = useState(true);
@@ -203,8 +204,14 @@ export default function ProcessTimeline({
     const [open, setOpen] = useState(() => new Set());
     const [composer, setComposer] = useState(null); // null | "note" | "whatsapp" | "email" | { reply }
     const [saving, setSaving] = useState(null);
-    const [collapsed, setCollapsed] = useState(false);
+    const [collapsed, setCollapsed] = useCollapseMemory("timeline");
     const requestRef = useRef(0);
+    // Chegar de «Email dos processos» com #email-<id>: mostra esse email.
+    const anchorRef = useRef(null);
+    if (anchorRef.current === null && typeof window !== "undefined") {
+        const m = window.location.hash.match(/^#email-(\d+)$/);
+        anchorRef.current = m ? `email:${m[1]}` : "";
+    }
 
     // A pesquisa só vai ao servidor depois de uma pausa na escrita.
     useEffect(() => {
@@ -257,30 +264,54 @@ export default function ProcessTimeline({
 
     const loadMore = useCallback(async (all = false) => {
         setLoadingMore(true);
+        const id = requestRef.current;
         try {
             let cursor = data.next;
             let items = data.items;
-            let counts = data.counts;
             let pages = 0;
             while (cursor && pages < (all ? 20 : 1)) {
                 const d = await fetchPage(cursor);
+                // O filtro mudou enquanto se carregava: estas páginas são de outro pedido.
+                if (id !== requestRef.current) return;
                 items = appendPage(items, d.items);
-                counts = d.counts;
                 cursor = d.next_cursor;
                 pages++;
             }
-            setData((prev) => ({ ...prev, items, next: cursor, counts }));
+            setData((prev) => ({ ...prev, items, next: cursor }));
         } catch (e) {
             handleToast({ message: errorText(e, "Não foi possível carregar mais."), type: "error" });
         } finally {
             setLoadingMore(false);
         }
-    }, [data.next, data.items, data.counts, fetchPage]);
+    }, [data.next, data.items, fetchPage]);
+
+    // O email do #email-<id> pode estar para lá da primeira página: carrega até
+    // o encontrar (no máximo 20 páginas), abre-o, desce até ele e destaca-o.
+    const [highlight, setHighlight] = useState(null);
+    const anchorDone = useRef(false);
+    useEffect(() => {
+        const key = anchorRef.current;
+        if (!key || anchorDone.current || loading) return;
+        if (data.items.some((i) => i.key === key)) {
+            anchorDone.current = true;
+            setOpen((s) => new Set(s).add(key));
+            setHighlight(key);
+            requestAnimationFrame(() => document.getElementById(`tl-${key.replace(":", "-")}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
+            setTimeout(() => setHighlight(null), 4000);
+        } else if (data.next && !loadingMore) {
+            loadMore(false);
+        } else if (!data.next) {
+            anchorDone.current = true;
+        }
+    }, [loading, loadingMore, data.items, data.next]);
 
     const set = (patch) => setFilters((f) => ({ ...f, ...patch }));
     const clear = () => { setSearch(""); setFilters({ ...DEFAULT_FILTERS }); };
     const toggle = (key) => setOpen((s) => { const n = new Set(s); n.has(key) ? n.delete(key) : n.add(key); return n; });
-    const reload = () => { fetchPage().then((d) => setData((p) => ({ ...p, items: mergeFresh(p.items, d.items, !!d.next_cursor), counts: d.counts }))).catch(() => {}); };
+    const reload = () => {
+        const id = requestRef.current;
+        fetchPage().then((d) => id === requestRef.current && setData((p) => ({ ...p, items: mergeFresh(p.items, d.items, !!d.next_cursor), counts: d.counts }))).catch(() => {});
+    };
 
     const visibleSources = data.sources.length ? data.sources : [];
     const total = Object.values(data.counts).reduce((a, b) => a + b, 0);
@@ -445,6 +476,7 @@ export default function ProcessTimeline({
                                             <Entry
                                                 key={item.key}
                                                 item={item}
+                                                highlighted={highlight === item.key}
                                                 expanded={open.has(item.key)}
                                                 onToggle={() => toggle(item.key)}
                                                 proposalId={proposalId}
@@ -473,6 +505,7 @@ export default function ProcessTimeline({
                         são deste processo, à espera de confirmação. O servidor devolve
                         `candidates` (hoje sempre vazio); cada um tem o formato de um
                         item da timeline e é confirmado/rejeitado pelos handlers. */}
+                    {emailCtx && (
                     <details className="mt-5 rounded-xl border border-dashed border-gray-300 bg-gray-50 px-4 py-3" data-testid="timeline-candidates">
                         <summary className="cursor-pointer text-sm font-bold text-gray-700">
                             Emails que podem ser deste processo <span className="font-normal text-gray-400">({data.candidates.length})</span>
@@ -503,6 +536,7 @@ export default function ProcessTimeline({
                             </ol>
                         )}
                     </details>
+                    )}
                 </>
             )}
 

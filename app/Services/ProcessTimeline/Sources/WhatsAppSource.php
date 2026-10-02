@@ -48,7 +48,15 @@ final class WhatsAppSource extends TimelineSource
             $q->where('whatsapp_messages.user_id', $f->person);
         }
         if ($f->search) {
-            $q->where('whatsapp_messages.body', 'like', self::like($f->search));
+            // O texto que se pesquisa é o que se MOSTRA: nas mensagens de saída
+            // as ligações (RGPD, carregamento de documentos) saem do ecrã por
+            // withoutLinks, e pesquisar o texto cru + a contagem do separador
+            // dava um oráculo para as adivinhar caracter a caracter.
+            $like = self::like($f->search);
+            $q->where(fn ($w) => $w
+                ->where(fn ($in) => $in->where('whatsapp_messages.direction', 'inbound')->where('whatsapp_messages.body', 'like', $like))
+                ->orWhere(fn ($out) => $out->where('whatsapp_messages.direction', '!=', 'inbound')
+                    ->whereRaw("REGEXP_REPLACE(whatsapp_messages.body, 'https?://[^[:space:]]+', '[ligação]') LIKE ?", [$like])));
         }
     }
 
