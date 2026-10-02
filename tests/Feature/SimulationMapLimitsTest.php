@@ -200,4 +200,46 @@ class SimulationMapLimitsTest extends TestCase
         $this->save($p, [['banks' => [$this->bank()]]])->assertOk();
         $this->save($p, [['banks' => [$this->bank('BPI')]]])->assertOk();
     }
+
+    // -- achados da revisão ------------------------------------------------
+
+    public function test_a_bank_repeated_with_other_accents_is_a_422_not_a_500(): void
+    {
+        $p = $this->process();
+        // Âncora: nomes realmente diferentes no mesmo cenário são válidos.
+        $this->save($p, [['banks' => [$this->bank('Crédito Agrícola'), $this->bank('Santander')]]])->assertOk();
+
+        // A colagem do índice único ignora acentos; a comparação em PHP não.
+        $this->save($p, [['banks' => [$this->bank('Crédito Agrícola'), $this->bank('Credito Agricola')]]])
+            ->assertStatus(422)->assertJsonValidationErrors('scenarios');
+        $this->assertSame(2, FundingSimulationMap::where('proposal_id', $p->id)->count(), 'o mapa anterior não foi tocado');
+    }
+
+    public function test_scenarios_must_be_a_list(): void
+    {
+        $p = $this->process();
+        $this->save($p, [['banks' => [$this->bank()]]])->assertOk();
+
+        foreach ([['a' => ['banks' => [$this->bank()]]], ['-1' => ['banks' => [$this->bank()]]], ['5000000000' => ['banks' => [$this->bank()]]]] as $object) {
+            $this->save($p, $object)->assertStatus(422);
+        }
+    }
+
+    public function test_a_numeric_bank_level_loan_amount_is_still_accepted(): void
+    {
+        $p = $this->process();
+
+        $bank = $this->bank() + ['loan_amount' => 150000];
+        $this->save($p, [['banks' => [$bank]]])->assertOk();
+        $this->assertSame('150000', FundingSimulationMap::where('proposal_id', $p->id)->value('loan_amount'));
+    }
+
+    public function test_the_draft_schedule_date_has_the_same_ceiling(): void
+    {
+        $p = $this->process();
+        $url = "/processos/{$p->id}/enviar-aos-bancos/rascunho";
+
+        $this->actingAs($this->gc)->post($url, ['note' => 'x', 'scheduled_at' => now()->addDay()->toDateTimeString()])->assertSessionHasNoErrors();
+        $this->actingAs($this->gc)->post($url, ['note' => 'x', 'scheduled_at' => '9999-12-31 23:59:59'])->assertSessionHasErrors('scheduled_at');
+    }
 }

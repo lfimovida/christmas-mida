@@ -7912,7 +7912,7 @@ class ProcessManagementController extends Controller
             'recipients.*.gestor_contacto' => 'nullable|string|max:255',
             'document_ids' => 'nullable|array',
             'document_ids.*' => 'integer',
-            'scheduled_at' => 'nullable|date',
+            'scheduled_at' => ['nullable', 'date', 'before:' . now()->addYears(2)->toDateTimeString()],
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
@@ -10509,7 +10509,7 @@ class ProcessManagementController extends Controller
         };
         $bankRules = fn (string $prefix) => [
             "{$prefix}.name" => 'required|string|max:255',
-            "{$prefix}.loan_amount" => 'nullable|string|max:255',
+            "{$prefix}.loan_amount" => [$cell],
             "{$prefix}.expenses" => 'required|array|max:40',
             "{$prefix}.expenses.*" => [$cell],
             "{$prefix}.expenses.seguroVidaFonte" => 'nullable|string|max:32',
@@ -10519,7 +10519,7 @@ class ProcessManagementController extends Controller
 
         if ($request->has('scenarios')) {
             $validated = $request->validate([
-                'scenarios' => 'required|array|max:20',
+                'scenarios' => 'required|list|max:20',
                 'scenarios.*.name' => 'nullable|string|max:255',
                 // LF-343: one of the five named rate scenarios. NULL keeps a
                 // free "multiopções" scenario (LF-303) or a map filled before.
@@ -10578,95 +10578,104 @@ class ProcessManagementController extends Controller
         // base_version passavam todas a verificação e a última apagava as outras
         // (200,409,200,200,200,409,409,200). Com o bloqueio, a segunda lê a
         // versão já escrita pela primeira e leva 409.
-        $outcome = DB::transaction(function () use ($proposal, $scenarios, $expectedVersion) {
-            // A etapa relida debaixo do bloqueio da linha, antes de reescrever o
-            // mapa: o canEditProposal() acima é uma leitura feita no início do
-            // pedido e a retirada pode ter terminado entretanto (LF-100200).
-            if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
-                abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
-            }
-
-            if ($expectedVersion !== null) {
-                $currentVersion = (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0);
-                if ($currentVersion !== $expectedVersion) {
-                    return ['conflict' => $currentVersion];
+        try {
+            $outcome = DB::transaction(function () use ($proposal, $scenarios, $expectedVersion) {
+                // A etapa relida debaixo do bloqueio da linha, antes de reescrever o
+                // mapa: o canEditProposal() acima é uma leitura feita no início do
+                // pedido e a retirada pode ter terminado entretanto (LF-100200).
+                if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
+                    abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
                 }
-            }
 
-            FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
-
-            foreach ($scenarios as $scenarioIndex => $scenario) {
-                // LF-1150 — o valor COMUM dos impostos da escritura deste
-                // cenário. `null` (chave ausente) = payload legado, anterior a
-                // esta funcionalidade: nesse caso cada coluna vale o que trouxer,
-                // exatamente como antes.
-                $hasShared = array_key_exists('impostos_escritura_comum', $scenario);
-                $sharedTax = $hasShared ? trim((string) ($scenario['impostos_escritura_comum'] ?? '')) : null;
-
-                foreach (($scenario['banks'] ?? []) as $bankData) {
-                    $expenses = $bankData['expenses'] ?? [];
-                    $rates = $bankData['rates'] ?? [];
-                    // Esta coluna segue o valor comum ou tem valor próprio?
-                    $taxIsOwn = filter_var($expenses['impostosEscrituraProprio'] ?? false, FILTER_VALIDATE_BOOLEAN);
-                    $ownTax = $expenses['impostosEscritura'] ?? null;
-                    // O valor EFETIVO da coluna, materializado por linha para que
-                    // o PDF, a página do cliente e o FineReportWriter continuem a
-                    // ler `impostos_escritura` sem saberem desta regra. Um valor
-                    // comum em branco nunca apaga o que a coluna traz — é assim
-                    // que um mapa gravado antes do LF-1150 sobrevive à primeira
-                    // gravação seguinte (nenhuma reescrita de dados).
-                    $effectiveTax = ($taxIsOwn || $sharedTax === null || $sharedTax === '')
-                        ? $ownTax
-                        : $sharedTax;
-                    FundingSimulationMap::create([
-                        'proposal_id' => $proposal->id,
-                        'scenario_index' => $scenarioIndex,
-                        'scenario_name' => $scenario['name'] ?? null,
-                        'scenario_type' => $scenario['type'] ?? null,
-                        // "Valor do empréstimo" agora é por banco.
-                        'loan_amount' => $bankData['loan_amount'] ?? ($expenses['valorEmprestimo'] ?? $scenario['loan_amount'] ?? null),
-                        'valor_aquisicao' => $expenses['valorAquisicao'] ?? null,
-                        'bank_name' => $bankData['name'],
-                        // LF-100233 — qual BankFine preencheu esta coluna
-                        // (aplicada pela GC), se alguma. Nunca validado contra
-                        // bank_fines aqui: uma FINE apagada depois disto tem de
-                        // deixar o id "pendurado" para o FineReportWriter o
-                        // detetar — não é reposto a null neste pedido.
-                        // Só um inteiro positivo: is_numeric aceitava "-5" e "1e30",
-                        // que numa coluna UNSIGNED davam um 500 no autosave.
-                        'source_bank_fine_id' => ctype_digit((string) ($expenses['sourceBankFineId'] ?? '')) && (int) $expenses['sourceBankFineId'] > 0
-                            ? (int) $expenses['sourceBankFineId']
-                            : null,
-                        // "Valor do crédito" is stored in the legacy "mensalidade" column.
-                        'mensalidade' => $expenses['valorCredito'] ?? $expenses['mensalidade'] ?? null,
-                        // "Mensalidade" (valor da prestação) — the monthly instalment.
-                        'prestacao' => $expenses['prestacao'] ?? null,
-                        'duracao' => $expenses['duracao'] ?? null,
-                        'seguro_vida' => $expenses['seguroVida'] ?? null,
-                        // Proveniência do seguro de vida (linha 340): "simulador_lf"
-                        // quando veio do nosso simulador Real Vida. Nunca da FINE.
-                        'seguro_vida_fonte' => $expenses['seguroVidaFonte'] ?? null,
-                        'multirriscos' => $expenses['multirriscos'] ?? null,
-                        'outras_obrigacoes' => $expenses['outrasObrigacoes'] ?? null,
-                        'custos_operacao' => $expenses['custosOperacao'] ?? null,
-                        // IMT + Imposto do Selo — linha própria, nunca somados ao
-                        // DPA, e (LF-1150) iguais em todas as colunas do cenário
-                        // salvo quando a coluna declara valor próprio.
-                        'impostos_escritura' => $effectiveTax,
-                        'impostos_escritura_comum' => $hasShared ? ($sharedTax === '' ? null : $sharedTax) : null,
-                        'impostos_escritura_proprio' => $taxIsOwn,
-                        'despesas_totais' => $expenses['despesasTotais'] ?? null,
-                        'spread' => $rates['spread'] ?? null,
-                        'euribor' => $rates['euribor'] ?? null,
-                        // Estrutura da taxa em texto — o que se comunica em vez de
-                        // uma prestação futura projetada (decisão D2 de 20/08).
-                        'estrutura_taxa' => $rates['estruturaTaxa'] ?? null,
-                    ]);
+                if ($expectedVersion !== null) {
+                    $currentVersion = (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0);
+                    if ($currentVersion !== $expectedVersion) {
+                        return ['conflict' => $currentVersion];
+                    }
                 }
-            }
 
-            return ['version' => (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0)];
-        });
+                FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
+
+                foreach ($scenarios as $scenarioIndex => $scenario) {
+                    // LF-1150 — o valor COMUM dos impostos da escritura deste
+                    // cenário. `null` (chave ausente) = payload legado, anterior a
+                    // esta funcionalidade: nesse caso cada coluna vale o que trouxer,
+                    // exatamente como antes.
+                    $hasShared = array_key_exists('impostos_escritura_comum', $scenario);
+                    $sharedTax = $hasShared ? trim((string) ($scenario['impostos_escritura_comum'] ?? '')) : null;
+
+                    foreach (($scenario['banks'] ?? []) as $bankData) {
+                        $expenses = $bankData['expenses'] ?? [];
+                        $rates = $bankData['rates'] ?? [];
+                        // Esta coluna segue o valor comum ou tem valor próprio?
+                        $taxIsOwn = filter_var($expenses['impostosEscrituraProprio'] ?? false, FILTER_VALIDATE_BOOLEAN);
+                        $ownTax = $expenses['impostosEscritura'] ?? null;
+                        // O valor EFETIVO da coluna, materializado por linha para que
+                        // o PDF, a página do cliente e o FineReportWriter continuem a
+                        // ler `impostos_escritura` sem saberem desta regra. Um valor
+                        // comum em branco nunca apaga o que a coluna traz — é assim
+                        // que um mapa gravado antes do LF-1150 sobrevive à primeira
+                        // gravação seguinte (nenhuma reescrita de dados).
+                        $effectiveTax = ($taxIsOwn || $sharedTax === null || $sharedTax === '')
+                            ? $ownTax
+                            : $sharedTax;
+                        FundingSimulationMap::create([
+                            'proposal_id' => $proposal->id,
+                            'scenario_index' => $scenarioIndex,
+                            'scenario_name' => $scenario['name'] ?? null,
+                            'scenario_type' => $scenario['type'] ?? null,
+                            // "Valor do empréstimo" agora é por banco.
+                            'loan_amount' => $bankData['loan_amount'] ?? ($expenses['valorEmprestimo'] ?? $scenario['loan_amount'] ?? null),
+                            'valor_aquisicao' => $expenses['valorAquisicao'] ?? null,
+                            'bank_name' => $bankData['name'],
+                            // LF-100233 — qual BankFine preencheu esta coluna
+                            // (aplicada pela GC), se alguma. Nunca validado contra
+                            // bank_fines aqui: uma FINE apagada depois disto tem de
+                            // deixar o id "pendurado" para o FineReportWriter o
+                            // detetar — não é reposto a null neste pedido.
+                            // Só um inteiro positivo: is_numeric aceitava "-5" e "1e30",
+                            // que numa coluna UNSIGNED davam um 500 no autosave.
+                            'source_bank_fine_id' => ctype_digit((string) ($expenses['sourceBankFineId'] ?? '')) && (int) $expenses['sourceBankFineId'] > 0
+                                ? (int) $expenses['sourceBankFineId']
+                                : null,
+                            // "Valor do crédito" is stored in the legacy "mensalidade" column.
+                            'mensalidade' => $expenses['valorCredito'] ?? $expenses['mensalidade'] ?? null,
+                            // "Mensalidade" (valor da prestação) — the monthly instalment.
+                            'prestacao' => $expenses['prestacao'] ?? null,
+                            'duracao' => $expenses['duracao'] ?? null,
+                            'seguro_vida' => $expenses['seguroVida'] ?? null,
+                            // Proveniência do seguro de vida (linha 340): "simulador_lf"
+                            // quando veio do nosso simulador Real Vida. Nunca da FINE.
+                            'seguro_vida_fonte' => $expenses['seguroVidaFonte'] ?? null,
+                            'multirriscos' => $expenses['multirriscos'] ?? null,
+                            'outras_obrigacoes' => $expenses['outrasObrigacoes'] ?? null,
+                            'custos_operacao' => $expenses['custosOperacao'] ?? null,
+                            // IMT + Imposto do Selo — linha própria, nunca somados ao
+                            // DPA, e (LF-1150) iguais em todas as colunas do cenário
+                            // salvo quando a coluna declara valor próprio.
+                            'impostos_escritura' => $effectiveTax,
+                            'impostos_escritura_comum' => $hasShared ? ($sharedTax === '' ? null : $sharedTax) : null,
+                            'impostos_escritura_proprio' => $taxIsOwn,
+                            'despesas_totais' => $expenses['despesasTotais'] ?? null,
+                            'spread' => $rates['spread'] ?? null,
+                            'euribor' => $rates['euribor'] ?? null,
+                            // Estrutura da taxa em texto — o que se comunica em vez de
+                            // uma prestação futura projetada (decisão D2 de 20/08).
+                            'estrutura_taxa' => $rates['estruturaTaxa'] ?? null,
+                        ]);
+                    }
+                }
+
+                return ['version' => (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0)];
+            });
+        } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+            // O índice único (processo, cenário, banco) usa uma colagem que também
+            // ignora acentos («Crédito Agrícola» = «Credito Agricola»): o que a
+            // comparação em PHP não apanha chega aqui. A transação já desfez tudo.
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'scenarios' => 'Há dois bancos com o mesmo nome (ignorando maiúsculas e acentos) no mesmo cenário. Cada banco só pode ter uma coluna por cenário.',
+            ]);
+        }
 
         if (isset($outcome['conflict'])) {
             return response()->json([
