@@ -542,6 +542,9 @@ class FineVisionFallbackTest extends TestCase
         $this->assertSame(150000.0, (float) $result['extracted']['montante_credito']['value']);
         $this->assertSame(360.0, (float) $result['extracted']['prazo_meses']['value']);
         $this->assertSame(3.25, (float) $result['extracted']['tan']['value']);
+        // A leitura em partes é o caminho da maioria das FINEs digitalizadas (18–29 páginas):
+        // tem de dizer que veio de imagens, senão o aviso do diálogo desaparece (LF-100447).
+        $this->assertSame('vision', $result['source']);
     }
 
     /**
