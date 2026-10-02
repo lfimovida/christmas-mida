@@ -691,6 +691,10 @@ class ProcessManagementController extends Controller
             abort(403, 'Não tens permissão para esta acção nesta proposta.');
         }
 
+        if (in_array($proposal->stage, Proposal::CLOSED_STAGES, true)) {
+            return back()->withErrors(['docs_resend' => 'O processo está encerrado — não é possível reenviar o pedido de documentos.']);
+        }
+
         // Defensive: nothing to resend if the docs request never went out. In
         // that case the correct list is sent automatically once RGPD is accepted.
         if (empty($proposal->docs_request_token)) {
@@ -802,7 +806,8 @@ class ProcessManagementController extends Controller
         $ok = \App\Services\FundingDocumentRequestService::dispatch(
             $proposal,
             returnToDocsRequested: $reopened,
-            by: Auth::user()
+            by: Auth::user(),
+            restartWindow: true
         );
 
         if (!$ok) {

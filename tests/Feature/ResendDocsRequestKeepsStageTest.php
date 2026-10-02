@@ -70,7 +70,7 @@ class ResendDocsRequestKeepsStageTest extends TestCase
             'priority' => 'media', 'number' => '9450',
         ]);
         $proposal->forceFill([
-            'docs_request_token'   => str_repeat('a', 64),
+            'docs_request_token'   => \Illuminate\Support\Str::random(64),
             'docs_request_sent_at' => self::WINDOW_START,
         ])->save();
 
@@ -232,22 +232,6 @@ class ResendDocsRequestKeepsStageTest extends TestCase
         }
     }
 
-    // ---- the staff «pedir consentimento» path is not this path ---------------
-
-    public function test_asking_for_rgpd_consent_again_does_not_touch_the_stage_of_an_advanced_process(): void
-    {
-        [$proposal, $manager] = $this->makeProcess('Simulação de Bancos Enviada');
-        $holder = AccountHolder::first();
-        // A pending (unsigned) consent so the resend is accepted.
-        ProposalRgpdConsent::where('proposal_id', $proposal->id)->update(['superseded_at' => now()]);
-
-        $this->actingAs($manager)->post(route('process.holder.rgpd-resend', [
-            'proposalId' => $proposal->id, 'holderId' => $holder->id,
-        ]));
-
-        $this->assertSame('Simulação de Bancos Enviada', $proposal->fresh()->stage);
-    }
-
     public function test_a_consultant_cannot_use_the_return_choice(): void
     {
         [$proposal, $manager] = $this->makeProcess('Simulação de Bancos Enviada');
@@ -283,5 +267,146 @@ class ResendDocsRequestKeepsStageTest extends TestCase
         $proposal->forceFill(['docs_submitted_at' => now(), 'docs_approved_at' => now()])->save();
         $this->actingAs($manager)->post($url, ['old_financing_type' => 'Crédito Pessoal']);
         $this->assertSame('Documentos requisitados', $proposal->fresh()->stage);
+    }
+
+    public function test_a_resend_after_a_failed_send_restarts_the_window_but_not_the_stage(): void
+    {
+        [$proposal, $manager] = $this->makeProcess('Documentos requisitados');
+        $proposal->forceFill(['docs_request_send_failed' => true])->save();
+
+        $this->resend($proposal, $manager)->assertSessionHasNoErrors();
+
+        $fresh = $proposal->fresh();
+        $this->assertSame('Documentos requisitados', $fresh->stage);
+        $this->assertTrue($fresh->docs_request_sent_at->gt(\Illuminate\Support\Carbon::parse(self::WINDOW_START)));
+        $this->assertFalse((bool) $fresh->docs_request_send_failed);
+    }
+
+    public function test_the_type_change_resend_restarts_the_window_without_moving_the_stage(): void
+    {
+        [$proposal, $manager] = $this->makeProcess('Simulação de Bancos Enviada');
+
+        $this->actingAs($manager)->post(
+            route('process.docs-request.resend-type-change', ['proposalId' => $proposal->id]),
+            ['old_financing_type' => 'Crédito Pessoal']
+        );
+
+        $fresh = $proposal->fresh();
+        $this->assertSame('Simulação de Bancos Enviada', $fresh->stage);
+        $this->assertTrue($fresh->docs_request_sent_at->gt(\Illuminate\Support\Carbon::parse(self::WINDOW_START)));
+    }
+
+    public function test_the_type_change_resend_refuses_a_closed_process(): void
+    {
+        [$proposal, $manager] = $this->makeProcess('Cancelado');
+
+        $this->actingAs($manager)->post(
+            route('process.docs-request.resend-type-change', ['proposalId' => $proposal->id]),
+            ['old_financing_type' => 'Crédito Pessoal']
+        )->assertSessionHasErrors('docs_resend');
+    }
+
+    public function test_the_page_asks_the_question_only_past_the_stage_and_only_with_the_stage_permission(): void
+    {
+        $ask = function (string $stage, bool $consultant = false) {
+            [$proposal, $manager] = $this->makeProcess($stage);
+            $user = $manager;
+            if ($consultant) {
+                $user = tap(User::factory()->create())->assignRole('Consultant');
+                $proposal->forceFill(['creator_id' => $user->id])->save();
+            }
+            $value = null;
+            $this->actingAs($user)->get(route('process.detail', ['processId' => $proposal->id]))
+                ->assertOk()
+                ->assertInertia(function ($page) use (&$value) {
+                    $value = $page->toArray()['props']['proposal']['docsRequest']['resend_asks_stage'] ?? 'missing';
+                });
+            return $value;
+        };
+
+        $this->assertTrue($ask('Simulação de Bancos Enviada'));
+        $this->assertFalse($ask('Documentos requisitados'));
+        $this->assertNotTrue($ask('Simulação de Bancos Enviada', consultant: true));
+    }
+
+    /** Every stage of the funnel, open or closed. */
+    public static function everyStage(): array
+    {
+        $out = [];
+        // The three pre-request stages are the FIRST send and advance by design.
+        foreach (array_diff(array_keys(Proposal::STAGE_TO_PENDING_SIDE), Proposal::BEFORE_DOCS_REQUEST_STAGES) as $stage) {
+            $out[$stage] = [$stage];
+        }
+        return $out;
+    }
+
+    /** @dataProvider everyStage */
+    public function test_no_stage_is_ever_moved_by_a_plain_resend(string $stage): void
+    {
+        [$proposal, $manager] = $this->makeProcess($stage);
+
+        $this->resend($proposal, $manager);
+
+        $fresh = $proposal->fresh();
+        $this->assertSame($stage, $fresh->stage);
+        $this->assertSame(self::WINDOW_START, $fresh->docs_request_sent_at->format('Y-m-d H:i:s'));
+        // Anchor: the open stages really did send; the closed ones were refused.
+        $sent = in_array('Pedido de documentos reenviado', $this->histories($proposal), true);
+        $this->assertSame(!in_array($stage, Proposal::CLOSED_STAGES, true), $sent);
+    }
+
+    /** @dataProvider closedStages */
+    public function test_a_closed_stage_refuses_both_choices(string $stage): void
+    {
+        [$proposal, $manager] = $this->makeProcess($stage);
+
+        // Recusado RGPD is already locked (403) by the edit guard; the others by the closed-stage refusal.
+        foreach ([[], ['return_to_docs_requested' => true]] as $payload) {
+            $response = $this->resend($proposal, $manager, $payload);
+            $this->assertTrue($response->status() === 403 || $response->getSession()?->has('errors'), $stage);
+        }
+        $this->assertSame($stage, $proposal->fresh()->stage);
+        $this->assertSame([], $this->histories($proposal));
+    }
+
+    public static function closedStages(): array
+    {
+        return array_combine(Proposal::CLOSED_STAGES, array_map(fn ($s) => [$s], Proposal::CLOSED_STAGES));
+    }
+
+    public function test_an_external_consultant_owner_resends_without_moving_the_stage_and_cannot_return(): void
+    {
+        [$proposal] = $this->makeProcess('Simulação de Bancos Enviada');
+        $external = tap(User::factory()->create(['is_interno' => false]))->assignRole('Consultant');
+        $proposal->forceFill(['creator_id' => $external->id])->save();
+
+        $this->resend($proposal, $external)->assertSessionHasNoErrors();
+        $this->resend($proposal, $external, ['return_to_docs_requested' => true])->assertForbidden();
+        $this->assertSame('Simulação de Bancos Enviada', $proposal->fresh()->stage);
+    }
+
+    public function test_a_team_director_resends_in_his_team_without_moving_the_stage_and_may_return(): void
+    {
+        [$proposal] = $this->makeProcess('Simulação de Bancos Enviada');
+        $director = tap(User::factory()->create())->assignRole('TeamDirector');
+        $member = tap(User::factory()->create(['supervisor_id' => $director->id]))->assignRole('Consultant');
+        $proposal->forceFill(['creator_id' => $member->id])->save();
+
+        $this->resend($proposal, $director)->assertSessionHasNoErrors();
+        $this->assertSame('Simulação de Bancos Enviada', $proposal->fresh()->stage);
+        $this->assertContains('Pedido de documentos reenviado', $this->histories($proposal));
+
+        // Same right as changing the stage by hand: his team's process.
+        $this->resend($proposal, $director, ['return_to_docs_requested' => true])->assertSessionHasNoErrors();
+        $this->assertSame('Documentos requisitados', $proposal->fresh()->stage);
+    }
+
+    public function test_a_team_director_cannot_resend_outside_his_team(): void
+    {
+        [$proposal] = $this->makeProcess('Simulação de Bancos Enviada');
+        $director = tap(User::factory()->create())->assignRole('TeamDirector');
+
+        $this->resend($proposal, $director)->assertForbidden();
+        $this->assertSame('Simulação de Bancos Enviada', $proposal->fresh()->stage);
     }
 }

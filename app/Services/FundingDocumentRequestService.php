@@ -29,6 +29,7 @@ class FundingDocumentRequestService
      * $returnToDocsRequested is the gestora's explicit choice to also pull a
      * process that is past that stage back to it (restarting the window); it is
      * ignored for a process that is not past it, or already closed.
+     * $restartWindow re-stamps docs_request_sent_at without touching the stage.
      *
      * @param  \App\Models\WhatsAppMessage|null  $whatsapp  Out-param: the ledger
      *         row when the WhatsApp half was actually attempted, null when a gate
@@ -36,9 +37,12 @@ class FundingDocumentRequestService
      *         untouched — only the resend button needs to report which channels
      *         the client was actually written to.
      */
-    public static function dispatch(Proposal $proposal, &$whatsapp = null, bool $returnToDocsRequested = false, ?\App\Models\User $by = null): bool
+    public static function dispatch(Proposal $proposal, &$whatsapp = null, bool $returnToDocsRequested = false, ?\App\Models\User $by = null, bool $restartWindow = false): bool
     {
         $oldStage = $proposal->stage;
+        // A send that never reached the client (flag raised) was not a delivery:
+        // the window has not really started, so the next successful send starts it.
+        $previousSendFailed = (bool) $proposal->docs_request_send_failed;
         $isFirstSend = in_array($oldStage, Proposal::BEFORE_DOCS_REQUEST_STAGES, true);
         $isReturn = $returnToDocsRequested && Proposal::stageIsPastDocsRequested($oldStage);
         $advances = $isFirstSend || $isReturn;
@@ -69,8 +73,11 @@ class FundingDocumentRequestService
         if ($advances) {
             $proposal->docs_request_sent_at = now();
             $proposal->stage = 'Documentos requisitados';
-        } elseif ($proposal->docs_request_sent_at === null) {
-            // Legacy row with a token but no timestamp: record it once.
+        } elseif ($proposal->docs_request_sent_at === null || $previousSendFailed || $restartWindow) {
+            // Stage untouched, but the clock starts now when: legacy row with a
+            // token but no timestamp; the previous send failed (the client never
+            // received it, and the flag that held the cron is about to clear);
+            // or the request itself changed (new document list after a type change).
             $proposal->docs_request_sent_at = now();
         }
 
