@@ -76,6 +76,8 @@ class NovoBancoExclusiveProductTest extends TestCase
             'proposal_status_id' => $status->id,
             'creator_id'         => $this->creditManager->id,
             'stage'              => $stage,
+            // Fixture anterior ao fluxo de consentimento (o RGPD tem o seu teste).
+            'rgpd_consent_flow_exempt' => true,
             'priority'           => 'media',
             'number'             => 'TST-' . uniqid(),
         ]);

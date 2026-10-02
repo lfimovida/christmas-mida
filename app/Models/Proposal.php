@@ -827,6 +827,30 @@ class Proposal extends Model
     }
 
     /**
+     * Porque é que NADA pode sair deste processo para o cliente nem para um
+     * banco (LF-100464): o processo já terminou, ou o consentimento RGPD não
+     * está vivo em TODOS os titulares. null = pode seguir.
+     *
+     * Serve os envios que levam dados do cliente a terceiros (dossier aos
+     * bancos, imediato ou agendado, e relatório ao cliente). Os processos
+     * anteriores ao fluxo de consentimento (`rgpd_consent_flow_exempt`, sem
+     * linhas de consentimento) continuam a poder enviar, como no resto da
+     * plataforma; uma retirada/recusa num deles bloqueia na mesma.
+     */
+    public function outgoingSendRefusal(): ?string
+    {
+        if (in_array($this->stage, self::COMPLETED_STAGES, true)) {
+            return 'O processo está fechado (' . $this->stage . '): não é possível enviar emails a partir dele.';
+        }
+
+        if ($this->rgpdWithdrawn() || $this->documentsBlockedByPendingRgpd()) {
+            return 'O consentimento RGPD não está aceite por todos os titulares: não é possível enviar dados do processo.';
+        }
+
+        return null;
+    }
+
+    /**
      * Whether RGPD is CURRENTLY fully accepted for this proposal: there is at
      * least one active (non-superseded) consent, every active consent is signed,
      * and none is rejected/withdrawn. Mirrors the "pendingCount === 0" check in

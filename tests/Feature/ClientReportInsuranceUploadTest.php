@@ -74,6 +74,8 @@ class ClientReportInsuranceUploadTest extends TestCase
             'proposal_status_id' => $status->id,
             'credit_manager_id'  => $gc->id,
             'stage'              => 'Documentos Aprovados',
+            // Fixture anterior ao fluxo de consentimento (o RGPD tem o seu teste).
+            'rgpd_consent_flow_exempt' => true,
             'priority'           => 'media',
         ]);
 
