@@ -409,4 +409,59 @@ class ResendDocsRequestKeepsStageTest extends TestCase
         $this->resend($proposal, $director)->assertForbidden();
         $this->assertSame('Simulação de Bancos Enviada', $proposal->fresh()->stage);
     }
+
+    public function test_a_plain_resend_sends_no_stage_notification_and_a_return_sends_one(): void
+    {
+        \Illuminate\Support\Facades\Notification::fake();
+        [$proposal, $manager] = $this->makeProcess('Simulação de Bancos Enviada');
+        // The creator is the stage notification's recipient and the actor is left out of it.
+        $proposal->forceFill(['creator_id' => User::factory()->create()->id])->save();
+        EmailNotificationSetting::where('email_notification_type_id', EmailNotificationType::where('key', 'funding_stage_changed')->value('id'))
+            ->update(['recipient_type' => 'user_related', 'user_related_field' => 'creator_id']);
+        $class = (new \ReflectionMethod(\App\Services\EmailNotificationService::class, 'getNotificationClass'))
+            ->invoke(null, 'funding_stage_changed');
+        $requestClass = (new \ReflectionMethod(\App\Services\EmailNotificationService::class, 'getNotificationClass'))
+            ->invoke(null, 'funding_documents_request');
+
+        // Anchor: the request notification itself is observable.
+        $this->resend($proposal, $manager);
+        // sentNotifications(): [notifiable class][id][notification class][] => [...]
+        $count = function (string $wanted) {
+            $n = 0;
+            foreach (\Illuminate\Support\Facades\Notification::sentNotifications() as $byId) {
+                foreach ($byId as $byClass) {
+                    $n += count($byClass[$wanted] ?? []);
+                }
+            }
+            return $n;
+        };
+        $this->assertGreaterThan(0, $count($requestClass), "anchor req ".$requestClass);
+        $stageSent = fn () => $count($class);
+        $this->assertSame(0, $stageSent());
+
+        $this->resend($proposal, $manager, ['return_to_docs_requested' => true]);
+        $this->assertGreaterThan(0, $stageSent(), "return ".$class);
+    }
+
+    public function test_a_return_from_a_bank_stage_keeps_the_process_off_the_auto_cancel_track(): void
+    {
+        [$proposal, $manager] = $this->makeProcess('Banco Selecionado');
+
+        $this->resend($proposal, $manager, ['return_to_docs_requested' => true])->assertSessionHasNoErrors();
+
+        $fresh = $proposal->fresh();
+        $this->assertSame('Documentos requisitados', $fresh->stage);
+        $this->assertSame('Banco Selecionado', $fresh->docs_stage_before_invalidation);
+        $fresh->loadProposalDetails();
+        $this->assertFalse($fresh->docsWindowExpires());
+    }
+
+    public function test_a_return_from_validation_stays_on_the_ordinary_track(): void
+    {
+        [$proposal, $manager] = $this->makeProcess('Documentos em validação');
+
+        $this->resend($proposal, $manager, ['return_to_docs_requested' => true])->assertSessionHasNoErrors();
+
+        $this->assertNull($proposal->fresh()->docs_stage_before_invalidation);
+    }
 }

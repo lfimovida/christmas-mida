@@ -73,6 +73,13 @@ class FundingDocumentRequestService
         if ($advances) {
             $proposal->docs_request_sent_at = now();
             $proposal->stage = 'Documentos requisitados';
+            // A process sent back from beyond the documentation phase (a bank
+            // may already have approved it) must not land on the auto-cancel
+            // track: keep where it was, exactly as invalidateApproved() does
+            // (LF-1097); approve() puts it back there.
+            if ($isReturn && !in_array($oldStage, Proposal::DOCS_WINDOW_STAGES, true) && $oldStage !== 'Documentos Aprovados') {
+                $proposal->docs_stage_before_invalidation = $oldStage;
+            }
         } elseif ($proposal->docs_request_sent_at === null || $previousSendFailed || $restartWindow) {
             // Stage untouched, but the clock starts now when: legacy row with a
             // token but no timestamp; the previous send failed (the client never
