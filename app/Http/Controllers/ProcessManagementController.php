@@ -4754,7 +4754,7 @@ class ProcessManagementController extends Controller
             // and the components stay unaware of it — the server refuses a
             // disallowed recipient anyway (assertRecipientsAllowedForFinancingType),
             // this is what stops the GC being offered the choice at all.
-            'bankContacts' => $this->bankContactsFor($proposal),
+            'bankContacts' => $this->bankContactsResolvedFor($proposal),
             'bankSendDraft' => \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->first(),
             // scheduled_at is formatted here on purpose: Eloquent's JSON
             // serialization converts datetimes to UTC ISO strings, so a reminder
@@ -7038,8 +7038,8 @@ class ProcessManagementController extends Controller
 
     /**
      * Send the process documents to the banks with the GC's personalised note.
-     * Gestora de Crédito / Super Gestora / CEO only. Bank emails are persisted in
-     * bank_contacts so they are reused next time.
+     * Gestora de Crédito / Super Gestora / CEO only. Bank emails are persisted
+     * per process (proposal_bank_managers), never in the shared bank_contacts.
      */
     public function sendDocumentsToBanks(Request $request, $id)
     {
@@ -7368,18 +7368,10 @@ class ProcessManagementController extends Controller
             return [[], [], false, true, []];
         }
 
-        // Persist bank contacts (email + dados do gestor) so they are reused next
-        // time. Não sobrescreve com null: só atualiza os campos que vieram.
-        foreach ($recipients as $r) {
-            \App\Models\BankContact::updateOrCreate(
-                ['bank_name' => $r['bank_name']],
-                array_filter([
-                    'email' => $r['email'],
-                    'gestor_nome' => $r['gestor_nome'] ?? null,
-                    'gestor_contacto' => $r['gestor_contacto'] ?? null,
-                ], fn ($v) => $v !== null && $v !== '')
-            );
-        }
+        // LF-100449 (passo 1): o que a GC escreveu na grelha fica NESTE processo
+        // (proposal_bank_managers) e nunca no cadastro partilhado do banco, que
+        // só a página Bancos Mutuantes escreve.
+        $this->rememberRecipientsForProcess($proposal, $recipients);
 
         // No documents asked for is a decision ("send a message, attach
         // nothing"), so only build a ZIP when some were named — and only then
@@ -7958,17 +7950,8 @@ class ProcessManagementController extends Controller
             return redirect()->back()->with('success', 'Este agendamento já tinha sido feito: não foi repetido.');
         }
 
-        // Guarda os contactos (email + dados do gestor) para reutilização futura.
-        foreach ($data['recipients'] as $r) {
-            \App\Models\BankContact::updateOrCreate(
-                ['bank_name' => $r['bank_name']],
-                array_filter([
-                    'email' => $r['email'],
-                    'gestor_nome' => $r['gestor_nome'] ?? null,
-                    'gestor_contacto' => $r['gestor_contacto'] ?? null,
-                ], fn ($v) => $v !== null && $v !== '')
-            );
-        }
+        // LF-100449 (passo 1): só a camada deste processo, nunca bank_contacts.
+        $this->rememberRecipientsForProcess($proposal, $data['recipients']);
 
         $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $data, $request) {
             \App\Models\ScheduledBankSend::create([
@@ -8696,6 +8679,72 @@ class ProcessManagementController extends Controller
      * same per-process assignment check used for her other edits
      * (proposalAssignedToGc). Blocks a GC on another team's process.
      */
+    /**
+     * Os contactos dos bancos como ESTE processo os resolve: o override do
+     * processo (proposal_bank_managers) por cima do cadastro partilhado, pela
+     * mesma BankManagerPrecedence do mapa. É o que a grelha de envio, o cartão
+     * «Comunicação com os Bancos» e o pré-preenchimento do mapa leem (LF-100449).
+     * Cada linha leva `overrides`, para o ecrã dizer o que é deste processo.
+     */
+    private function bankContactsResolvedFor(Proposal $proposal)
+    {
+        $pm = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
+            ->get()->keyBy('bank_name');
+
+        return $this->bankContactsFor($proposal)->map(function ($bc) use ($pm) {
+            $merged = \App\Support\BankManagerPrecedence::merge($bc, $pm[$bc->bank_name] ?? null);
+            foreach (\App\Support\BankManagerPrecedence::FIELDS as $field) {
+                $bc->setAttribute($field, $merged[$field]);
+            }
+            $bc->setAttribute('overrides', $merged['overrides']);
+
+            return $bc;
+        })->values();
+    }
+
+    /**
+     * Guarda o que a GC pôs na grelha de envio na camada DESTE processo
+     * (proposal_bank_managers). Nunca escreve em bank_contacts (LF-100449): uma
+     * correção feita num processo mudava o contacto em todos os outros, e os
+     * lembretes diários usam esse registo. Só grava os campos que diferem do que
+     * o processo já resolve, para um envio sem alterações não congelar no
+     * processo valores que o cadastro partilhado ainda pode corrigir.
+     *
+     * @param  array<int, array<string, mixed>>  $recipients
+     */
+    private function rememberRecipientsForProcess(Proposal $proposal, array $recipients): void
+    {
+        foreach ($recipients as $r) {
+            $bankName = $r['bank_name'] ?? null;
+            if (!is_string($bankName) || $bankName === '') {
+                continue;
+            }
+
+            $shared = \App\Models\BankContact::where('bank_name', $bankName)->first();
+            $own = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
+                ->where('bank_name', $bankName)->first();
+
+            $changed = [];
+            foreach (\App\Support\BankManagerPrecedence::FIELDS as $field) {
+                $sent = $r[$field] ?? null;
+                if ($sent === null || $sent === '') {
+                    continue;
+                }
+                $current = ($own->{$field} ?? null) ?: ($shared->{$field} ?? null);
+                if ($sent !== $current) {
+                    $changed[$field] = $sent;
+                }
+            }
+
+            if ($changed !== []) {
+                \App\Models\ProposalBankManager::updateOrCreate(
+                    ['proposal_id' => $proposal->id, 'bank_name' => $bankName],
+                    $changed
+                );
+            }
+        }
+    }
+
     /**
      * The bank registry as this process may see it (LF-267).
      *

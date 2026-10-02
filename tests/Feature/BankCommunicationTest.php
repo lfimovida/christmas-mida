@@ -181,10 +181,16 @@ class BankCommunicationTest extends TestCase
         ]);
     }
 
-    public function test_sending_persists_the_bank_contact_for_reuse(): void
+    /**
+     * LF-100449: o envio já não escreve no cadastro partilhado do banco (uma
+     * correção numa gestora mudava o contacto de todas); guarda a diferença na
+     * camada do processo. A cobertura completa está em BankContactsProcessScopeTest.
+     */
+    public function test_sending_keeps_the_contact_in_the_process_and_not_in_the_shared_bank_record(): void
     {
         $proposal = $this->makeProcess();
         $this->makeDocument($proposal);
+        BankContact::updateOrCreate(['bank_name' => 'BPI'], ['email' => 'partilhado@bpi.pt']);
 
         Mail::fake();
 
@@ -194,11 +200,13 @@ class BankCommunicationTest extends TestCase
                 'recipients' => $this->recipients(),
             ]);
 
-        $this->assertDatabaseHas('bank_contacts', [
+        $this->assertDatabaseHas('proposal_bank_managers', [
+            'proposal_id' => $proposal->id,
             'bank_name'   => 'BPI',
             'email'       => 'gestor@bpi-teste.pt',
             'gestor_nome' => 'Gestor BPI',
         ]);
+        $this->assertSame('partilhado@bpi.pt', BankContact::where('bank_name', 'BPI')->value('email'));
     }
 
     public function test_sending_with_no_retrievable_documents_fails_cleanly(): void
