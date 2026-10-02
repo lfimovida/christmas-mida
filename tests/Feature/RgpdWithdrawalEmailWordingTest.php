@@ -4,7 +4,17 @@ namespace Tests\Feature;
 
 use App\Notifications\RgpdConsentExpiredNotification;
 use App\Notifications\RgpdConsentRejectedNotification;
+use App\Models\AccountHolder;
+use App\Models\BusinessSector;
+use App\Models\FundingProposal;
+use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
+use App\Models\ProposalStatus;
+use App\Services\RgpdConsentWithdrawalService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Tests\TestCase;
 
@@ -104,5 +114,128 @@ class RgpdWithdrawalEmailWordingTest extends TestCase
         $this->assertStringContainsString('removidos da nossa plataforma', $without);
         $this->assertStringNotContainsString('podem ter guardado uma cópia', $without);
         $this->assertStringContainsString('podem ter guardado uma cópia', $with);
+    }
+
+    public function test_the_badges_follow_the_reason(): void
+    {
+        [, $withdrawn] = $this->render(RgpdConsentRejectedNotification::class, 'client_withdrew_post_acceptance');
+        [, $late] = $this->render(RgpdConsentRejectedNotification::class, 'late_addition_explicit');
+        [, $default] = $this->render(RgpdConsentRejectedNotification::class, 'expired');
+
+        $this->assertStringContainsString('Encerrada', $withdrawn);
+        $this->assertStringContainsString('Recusada', $default, 'âncora: o selo do prazo mantém-se');
+        $this->assertStringNotContainsString('Recusada', $late);
+        $this->assertStringContainsString('Recusado', $late);
+        $this->assertStringContainsString('Consentimento', $late);
+    }
+
+    public function test_the_staff_is_told_when_banks_may_hold_a_copy(): void
+    {
+        [, $without] = $this->render(RgpdConsentExpiredNotification::class, 'client_withdrew_post_acceptance', ['had_bank_simulations' => false]);
+        [, $with] = $this->render(RgpdConsentExpiredNotification::class, 'client_withdrew_post_acceptance', ['had_bank_simulations' => true]);
+
+        $this->assertStringContainsString('Não há nada a recuperar', $without);
+        $this->assertStringNotContainsString('bancos sobre este cliente', $without);
+        $this->assertStringContainsString('bancos sobre este cliente', $with);
+    }
+
+    /** Um processo de um titular com consentimento assinado, pronto a ser retirado. */
+    private function consentedProcess(): ProposalRgpdConsent
+    {
+        $this->seed(\Database\Seeders\RolesSeeder::class);
+        $this->seed(\Database\Seeders\EmailNotificationTypesSeeder::class);
+        \App\Models\User::factory()->create()->assignRole('CreditManager');
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+        foreach ([['funding-pending-validation', 'Pendente de Validação'], ['funding-rgpd-rejected', 'Recusado RGPD']] as [$slug, $name]) {
+            (new ProposalStatus())->forceFill(['slug' => $slug, 'name' => $name, 'business_sector_id' => 2])->save();
+        }
+        $proposal = Proposal::create([
+            'business_sector_id' => 2, 'proposal_status_id' => ProposalStatus::where('slug', 'funding-pending-validation')->value('id'),
+            'stage' => 'Simulação banco', 'priority' => 'media', 'number' => '9002',
+        ]);
+        $details = FundingProposal::create(['proposal_id' => $proposal->id, 'financing_type' => 'Crédito Pessoal', 'requested_capital' => 100000]);
+        $holder = (new AccountHolder())->forceFill([
+            'funding_proposal_id' => $details->id, 'name' => 'Joana Martins', 'email' => 'joana@teste.pt',
+            'phone_number' => '912345678', 'first_holder' => true,
+        ]);
+        $holder->save();
+
+        $consent = new ProposalRgpdConsent();
+        $consent->forceFill([
+            'proposal_id' => $proposal->id, 'account_holder_id' => $holder->id, 'client_name' => 'Joana Martins',
+            'client_email' => 'joana@teste.pt', 'client_nif' => '245678913', 'token' => \Illuminate\Support\Str::random(48),
+            'sent_at' => now()->subDays(3), 'signed_at' => now()->subDays(2),
+        ])->save();
+
+        return $consent;
+    }
+
+    private function withdrawAndCollect(ProposalRgpdConsent $consent): array
+    {
+        Notification::fake();
+        $this->assertSame(
+            RgpdConsentWithdrawalService::RESULT_OK,
+            RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'))
+        );
+
+        $flags = [];
+        foreach ([RgpdConsentRejectedNotification::class, RgpdConsentExpiredNotification::class] as $class) {
+            $found = [];
+            foreach (Notification::sentNotifications() as $byNotifiable) {
+                foreach ($byNotifiable as $byId) {
+                    foreach ($byId[$class] ?? [] as $record) {
+                        $data = (new \ReflectionProperty($record['notification'], 'data'));
+                        $data->setAccessible(true);
+                        $found[] = $data->getValue($record['notification']);
+                    }
+                }
+            }
+            $flags[$class] = $found;
+        }
+
+        return $flags;
+    }
+
+    public function test_the_withdrawal_tells_both_emails_whether_banks_hold_the_documents(): void
+    {
+        $plain = $this->withdrawAndCollect($this->consentedProcess());
+        $this->assertNotEmpty($plain[RgpdConsentRejectedNotification::class], 'âncora: o email do cliente sai');
+        $this->assertNotEmpty($plain[RgpdConsentExpiredNotification::class], 'âncora: o email da equipa sai');
+        foreach ($plain as $list) {
+            $this->assertFalse($list[0]['had_bank_simulations']);
+        }
+
+        // O dossier foi enviado a um banco (o envio não cria mapa de simulações).
+        $consent = $this->consentedProcess2();
+        DB::table('proposal_email_logs')->insert([
+            'proposal_id' => $consent->proposal_id, 'email_type_key' => 'documents_sent_to_bank', 'recipient_email' => 'gestor@bpi-teste.pt',
+            'recipient_name' => 'BPI', 'subject' => 'x', 'sent_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $sent = $this->withdrawAndCollect($consent);
+        foreach ($sent as $list) {
+            $this->assertTrue($list[0]['had_bank_simulations']);
+        }
+    }
+
+    private function consentedProcess2(): ProposalRgpdConsent
+    {
+        $proposal = Proposal::create([
+            'business_sector_id' => 2, 'proposal_status_id' => ProposalStatus::where('slug', 'funding-pending-validation')->value('id'),
+            'stage' => 'Simulação banco', 'priority' => 'media', 'number' => '9003',
+        ]);
+        $details = FundingProposal::create(['proposal_id' => $proposal->id, 'financing_type' => 'Crédito Pessoal', 'requested_capital' => 100000]);
+        $holder = (new AccountHolder())->forceFill([
+            'funding_proposal_id' => $details->id, 'name' => 'Rui Martins', 'email' => 'rui@teste.pt',
+            'phone_number' => '912345679', 'first_holder' => true,
+        ]);
+        $holder->save();
+        $consent = new ProposalRgpdConsent();
+        $consent->forceFill([
+            'proposal_id' => $proposal->id, 'account_holder_id' => $holder->id, 'client_name' => 'Rui Martins',
+            'client_email' => 'rui@teste.pt', 'client_nif' => '245678913', 'token' => \Illuminate\Support\Str::random(48),
+            'sent_at' => now()->subDays(3), 'signed_at' => now()->subDays(2),
+        ])->save();
+
+        return $consent;
     }
 }

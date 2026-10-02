@@ -86,8 +86,11 @@ class RgpdConsentWithdrawalService
             'client_name'          => $consent->client_name,
             'client_email'         => $consent->client_email,
             'sent_at'              => optional($consent->sent_at)->format('Y-m-d H:i'),
+            // Os bancos têm dados do cliente se houve mapa de simulações OU se o
+            // dossier lhes foi enviado (o envio não cria mapa).
             'had_bank_simulations' => $proposal
-                ? DB::table('funding_simulation_maps')->where('proposal_id', $proposal->id)->exists()
+                ? (DB::table('funding_simulation_maps')->where('proposal_id', $proposal->id)->exists()
+                    || DB::table('proposal_email_logs')->where('proposal_id', $proposal->id)->where('email_type_key', 'documents_sent_to_bank')->exists())
                 : false,
             // Captured for the same reason as the co-holders below: the tx
             // stamps 'Recusado RGPD' over it. A withdrawal can arrive long after
@@ -1576,6 +1579,7 @@ DB::table('process_emails')
                     'sent_at'         => $context['sent_at'] ?? null,
                     'rejected_at'     => optional($consent->fresh()->rejected_at)->format('Y-m-d H:i'),
                     'reason'          => 'client_withdrew_post_acceptance',
+                    'had_bank_simulations' => (bool) ($context['had_bank_simulations'] ?? false),
                 ],
                 $proposal
             );

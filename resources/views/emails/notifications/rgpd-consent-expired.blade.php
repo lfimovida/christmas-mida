@@ -70,7 +70,7 @@
                         <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
                             @if(!empty($data['proposal_number']) || !empty($data['proposal_id']))<strong>Processo:</strong> {{ !empty($data['proposal_number']) ? $data['proposal_number'] : '#'.$data['proposal_id'] }}<br>@endif
                             @if(!empty($data['sent_at']))<strong>Pedido enviado em:</strong> {{ $data['sent_at'] }}<br>@endif
-                            @if(!empty($data['rejected_at']))<strong>{{ $isWithdrawn ? 'Retirado em:' : ($isExplicit ? 'Recusada em:' : 'Expirada em:') }}</strong> {{ $data['rejected_at'] }}@endif
+                            @if(!empty($data['rejected_at']))<strong>{{ $isWithdrawn ? 'Retirado em:' : ($isLate ? 'Recusado em:' : ($isExplicit ? 'Recusada em:' : 'Expirada em:')) }}</strong> {{ $data['rejected_at'] }}@endif
                         </td>
                     </tr>
                 </table>
@@ -84,6 +84,9 @@
             <p style="margin: 0; color: #888888; font-size: 13px; line-height: 1.6;">
                 @if($isWithdrawn)
                     A proposta foi marcada como <strong>Recusada (RGPD não aceite)</strong> e os dados pessoais e documentos do cliente foram removidos. Não há nada a recuperar neste processo.
+                    @if(!empty($data['had_bank_simulations']))
+                        <strong>Atenção:</strong> já tinham sido contactados bancos sobre este cliente. Eles podem ter guardado uma cópia; se o cliente pedir o apagamento junto deles, tens de os contactar tu.
+                    @endif
                 @elseif($isLate)
                     O processo <strong>não foi encerrado</strong>: continua onde estava, à espera de decisão. Remove o titular acrescentado para retomar, ou corrige os dados dele e envia novo pedido.
                 @else

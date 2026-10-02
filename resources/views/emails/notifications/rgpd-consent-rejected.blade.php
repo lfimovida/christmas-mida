@@ -16,11 +16,11 @@
     <tr>
         <td align="center" style="padding: 4px 32px 0;">
             <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">Tratamento de Dados</span></p>
-            <p style="margin: 0 0 14px; color: #000000; font-size: 20px; font-weight: 900;">Proposta</p>
+            <p style="margin: 0 0 14px; color: #000000; font-size: 20px; font-weight: 900;">{{ ($data['reason'] ?? null) === 'late_addition_explicit' ? 'Consentimento' : 'Proposta' }}</p>
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
                 <tr>
                     <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
-                        <span style="color: #000000; font-size: 22px; font-weight: 900;">{{ ($data['reason'] ?? null) === 'client_withdrew_post_acceptance' ? 'Encerrada' : 'Recusada' }}</span>
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">{{ match ($data['reason'] ?? null) { 'client_withdrew_post_acceptance' => 'Encerrada', 'late_addition_explicit' => 'Recusado', default => 'Recusada' } }}</span>
                     </td>
                 </tr>
             </table>
@@ -39,7 +39,7 @@
                                 {{-- Retirada DEPOIS de aceitar: o prazo de 7 dias não tem nada a ver. --}}
                                 Confirmamos que <strong>retiraste o consentimento RGPD</strong> que tinhas dado. Os teus dados pessoais e documentos foram removidos da nossa plataforma e o processo de financiamento foi <strong>encerrado</strong>.
                                 @if(!empty($data['had_bank_simulations']))
-                                    Já tínhamos pedido simulações a bancos: esses bancos podem ter guardado uma cópia da informação que lhes enviámos. Se quiseres que lhes peçamos o apagamento, fala com o teu consultor.
+                                    Já tínhamos contactado bancos sobre o teu processo: esses bancos podem ter guardado uma cópia da informação que lhes enviámos. Se quiseres que lhes peçamos o apagamento, fala com o teu consultor.
                                 @endif
                             @elseif(($data['reason'] ?? null) === 'late_addition_explicit')
                                 {{-- Titular acrescentado a um processo já a decorrer: a recusa
