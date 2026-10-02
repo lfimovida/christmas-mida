@@ -61,8 +61,6 @@ class FineExtractionService
     /** Palavras de FINE no texto do OCR a partir das quais um «não é FINE» ainda se confirma pelas imagens. */
     private const OCR_ANCHORS_TO_RETRY = 3;
 
-    /** Palavras abaixo das quais um OCR é curto demais para se julgar: um «não é FINE» não se aceita sem as imagens. */
-    private const OCR_WORDS_TO_JUDGE = 40;
 
     public function __construct(
         private readonly MidaProvider $provider,
@@ -144,14 +142,10 @@ class FineExtractionService
         // sem palavras de FINE é outro documento: NOT_A_FINE, sem gastar uma
         // segunda leitura (e sem a mensagem de «ilegível», que seria falsa).
         try {
-            $result = $this->extract($messages, ['path' => 'ocr', 'text_chars' => strlen($text)]);
-            $result['ocr_low_quality'] = self::ocrLooksPoor($layer);
-
-            return $result;
+            return $this->extract($messages, ['path' => 'ocr', 'text_chars' => strlen($text)]);
         } catch (RuntimeException $e) {
             $retry = $e->getMessage() === self::INVALID_RESPONSE_MESSAGE
-                || ($e->getMessage() === self::NOT_A_FINE_MESSAGE
-                    && ($layer['anchors'] >= self::OCR_ANCHORS_TO_RETRY || $layer['words'] < self::OCR_WORDS_TO_JUDGE));
+                || ($e->getMessage() === self::NOT_A_FINE_MESSAGE && $layer['anchors'] >= self::OCR_ANCHORS_TO_RETRY);
             if (! $retry) {
                 throw $e;
             }
@@ -1173,19 +1167,6 @@ PROMPT;
      * estudo). A nota só vai quando o texto TEM essa linha, por isso o prompt
      * de qualquer outra FINE fica exatamente como estava.
      */
-    /**
-     * O texto do OCR tem pouca cara de português de FINE (fração de palavras
-     * comuns baixa, ou poucas palavras de FINE): fotocópias e fotos más. A FINE
-     * Type 3 de referência dá 0,31 e 13 palavras de FINE; o limiar de «texto
-     * ilegível» é 0,20.
-     *
-     * @param  array{common_share: float, anchors: int}  $layer
-     */
-    public static function ocrLooksPoor(array $layer): bool
-    {
-        return $layer['common_share'] < 0.26 || $layer['anchors'] < 6;
-    }
-
     public static function outorgaNote(string $text): string
     {
         if (! preg_match('/(?:^|\f)[ \t]*Outorga[ \t]*:[ \t]*\d[\d .]*,\d{2}[ \t]*€/mu', $text)) {

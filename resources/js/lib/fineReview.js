@@ -329,18 +329,16 @@ export function fineColumnOfferCaption(banks = [], index = 0) {
 
 /**
  * Aviso (não bloqueante) do diálogo de revisão quando a FINE não foi lida da
- * camada de texto do PDF: `ocr` = reconhecimento de texto local, `vision` =
- * páginas lidas como imagem. `lowQuality` só vem do OCR e reforça o aviso.
- * Devolve null para uma FINE lida do texto (ou resposta antiga sem `source`).
+ * camada de texto do PDF (`ocr` = reconhecimento de texto local, `vision` =
+ * páginas lidas como imagem). Uma só mensagem para os dois; null para uma FINE
+ * lida do texto (ou uma resposta antiga sem `source`).
  */
-export function fineSourceWarning(source, lowQuality = false) {
-    if (source === 'ocr') {
-        return lowQuality
-            ? 'Esta FINE foi lida por reconhecimento de texto (OCR) e a leitura parece fraca (digitalização de má qualidade?). Confirma TODOS os valores com o documento antes de aplicar.'
-            : 'Esta FINE foi lida por reconhecimento de texto (OCR). Confirma os valores com o documento antes de aplicar.';
-    }
-    if (source === 'vision') {
-        return 'Esta FINE foi lida a partir das imagens das páginas. Confirma os valores com o documento antes de aplicar.';
+export const FINE_SOURCE_WARNING_TITLE = 'Atenção: esta FINE foi lida a partir de imagem e pode ter números errados.';
+export const FINE_SOURCE_WARNING_BODY = 'Confira todos os valores com o documento antes de aplicar. Se houver dúvidas, peça ao banco a FINE original.';
+
+export function fineSourceWarning(source) {
+    if (source === 'ocr' || source === 'vision') {
+        return { title: FINE_SOURCE_WARNING_TITLE, body: FINE_SOURCE_WARNING_BODY };
     }
     return null;
 }

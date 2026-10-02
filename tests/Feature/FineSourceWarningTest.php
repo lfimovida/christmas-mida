@@ -15,7 +15,7 @@ use Tests\TestCase;
 
 /**
  * LF-100447 — o diálogo de revisão da FINE avisa quando o texto veio de OCR ou
- * de imagens. A análise devolve `source` (text|ocr|vision) e `ocr_low_quality`;
+ * de imagens. A análise devolve `source` (text|ocr|vision);
  * nada disto se grava nem entra no prompt.
  */
 class FineSourceWarningTest extends TestCase
@@ -64,19 +64,17 @@ class FineSourceWarningTest extends TestCase
 
     public function test_an_ocr_extraction_tells_the_dialog_where_the_text_came_from(): void
     {
-        $this->analyze(['source' => 'ocr', 'ocr_low_quality' => true])
+        $this->analyze(['source' => 'ocr'])
             ->assertOk()
             ->assertJsonPath('success', true)
-            ->assertJsonPath('source', 'ocr')
-            ->assertJsonPath('ocr_low_quality', true);
+            ->assertJsonPath('source', 'ocr');
     }
 
-    public function test_a_text_extraction_reports_text_and_no_low_quality(): void
+    public function test_a_text_extraction_reports_text(): void
     {
         $this->analyze(['source' => 'text'])
             ->assertOk()
-            ->assertJsonPath('source', 'text')
-            ->assertJsonPath('ocr_low_quality', false);
+            ->assertJsonPath('source', 'text');
     }
 
     public function test_an_old_result_without_source_defaults_to_text(): void

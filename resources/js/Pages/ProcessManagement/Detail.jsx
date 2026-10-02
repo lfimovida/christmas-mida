@@ -3510,7 +3510,6 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 purpose: data?.fine_purpose || '',
                 // LF-100447 — a FINE lida por OCR/imagens pede confirmação com o documento.
                 source: data?.source || 'text',
-                sourceLowQuality: !!data?.ocr_low_quality,
                 ...FINE_CHOICE_RESET,
             });
         } catch (err) {
@@ -4748,7 +4747,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             <button onClick={() => setFineReview(null)} className="text-gray-400 hover:text-gray-700 text-lg leading-none">×</button>
                         </div>
 
-                        <FineSourceWarning source={fineReview.source} lowQuality={fineReview.sourceLowQuality} />
+                        <FineSourceWarning source={fineReview.source} />
 
                         {/* LF-1108 — o banco desta FINE. O mais provável (BankNameMatcher
                             sobre o mutuante da Secção 1) vem pré-selecionado; a GC pode
