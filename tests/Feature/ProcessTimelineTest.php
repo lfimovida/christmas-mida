@@ -181,6 +181,27 @@ class ProcessTimelineTest extends TestCase
         $this->assertArrayNotHasKey('name', $hidden);
     }
 
+    public function test_the_coordination_roles_get_no_phone_and_no_holder_name_on_whatsapp(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal, $holder] = $this->creditProcess($gc, '7001', 'Joana Martins');
+        WhatsAppMessage::create(['direction' => 'inbound', 'phone' => '351912345678', 'body' => 'Olá', 'status' => 'delivered', 'proposal_id' => $proposal->id, 'account_holder_id' => $holder->id]);
+
+        $item = fn (User $u) => $this->tl($u, $proposal)->assertOk()->json('items.0');
+
+        // Âncora: quem vê os dados do cliente vê o telefone e o nome.
+        $seen = $item($this->staff('CEO', 'ceo@lfimovida.pt'));
+        $this->assertSame('351912345678', $seen['meta']['phone']);
+        $this->assertStringContainsString('Joana Martins', $seen['author']['name']);
+
+        $coord = $this->staff('NationalCoordinator', 'nc@lfimovida.pt');
+        $proposal->forceFill(['creator_id' => $coord->id])->save();
+        $masked = $item($coord);
+        $this->assertSame('N/A', $masked['meta']['phone']);
+        $this->assertStringNotContainsString('Joana', json_encode($masked));
+        $this->assertStringNotContainsString('351912345678', json_encode($masked));
+    }
+
     public function test_outbound_whatsapp_links_are_hidden_but_inbound_text_is_kept(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
