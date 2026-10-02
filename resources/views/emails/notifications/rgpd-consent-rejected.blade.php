@@ -1,7 +1,7 @@
 @extends('emails.layouts.gold-email')
 
 @section('title', 'Proposta recusada')
-@section('preheader', 'A tua proposta de financiamento foi recusada.')
+@section('preheader', ($data['reason'] ?? null) === 'client_withdrew_post_acceptance' ? 'O teu processo de financiamento foi encerrado a pedido teu.' : 'A tua proposta de financiamento foi recusada.')
 
 @section('content')
     {{-- ============ TÍTULO ============ --}}
@@ -12,7 +12,7 @@
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
                 <tr>
                     <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
-                        <span style="color: #000000; font-size: 22px; font-weight: 900;">Recusada</span>
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">{{ ($data['reason'] ?? null) === 'client_withdrew_post_acceptance' ? 'Encerrada' : 'Recusada' }}</span>
                     </td>
                 </tr>
             </table>
@@ -27,7 +27,10 @@
                     <td align="center" style="padding: 26px 28px;">
                         <p style="margin: 0 0 12px; color: #000000; font-size: 17px; font-weight: bold;">Olá{{ !empty($data['client_name']) ? ', ' . $data['client_name'] : '' }}!</p>
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
-                            @if(($data['reason'] ?? null) === 'late_addition_explicit')
+                            @if(($data['reason'] ?? null) === 'client_withdrew_post_acceptance')
+                                {{-- Retirada DEPOIS de aceitar: o prazo de 7 dias não tem nada a ver. --}}
+                                Confirmamos que <strong>retiraste o consentimento RGPD</strong> que tinhas dado. Os teus dados pessoais e documentos foram removidos e o processo de financiamento foi <strong>encerrado</strong>.
+                            @elseif(($data['reason'] ?? null) === 'late_addition_explicit')
                                 {{-- Titular acrescentado a um processo já a decorrer: a recusa
                                      dele não encerra o processo do 1.º titular, por isso o texto
                                      não pode dizer que a proposta foi recusada. --}}
