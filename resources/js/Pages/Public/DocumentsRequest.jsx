@@ -353,14 +353,19 @@ export default function DocumentsRequest({
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [showConfirm, setShowConfirm] = useState(false);
     const [showInfo, setShowInfo] = useState(false);
+    // Recusa do servidor ao submeter (ex.: pedido já encerrado): sem isto o botão
+    // parava de rodar e o cliente não via nada (LF-100470).
+    const [submitError, setSubmitError] = useState(null);
     const missingSlots = Math.max(0, totalSlots - filledSlots);
 
     const postSubmit = () => {
         setShowConfirm(false);
         if (!canSubmit || isSubmitting) return;
         setIsSubmitting(true);
+        setSubmitError(null);
         router.post(route('public.docs.submit', { token }), {}, {
             preserveScroll: true,
+            onError: (errors) => setSubmitError(errors?.submit || 'Não foi possível submeter os documentos. Tenta novamente.'),
             onFinish: () => setIsSubmitting(false),
         });
     };
@@ -700,6 +705,9 @@ export default function DocumentsRequest({
                             >
                                 {isSubmitting ? 'A submeter…' : (isSubmitted ? 'Submeter novos documentos' : 'Submeter documentos')}
                             </button>
+                            {submitError && (
+                                <p role="alert" className="text-sm text-red-600 max-w-md text-center font-semibold">{submitError}</p>
+                            )}
                             {ccMissing && (
                                 <p className="text-sm text-red-600 max-w-md text-center font-semibold">
                                     Tens de carregar a <strong>Frente</strong> e o <strong>Verso do Cartão de Cidadão</strong>{hasSecondHolder ? ' de cada titular' : ''} para poderes submeter.
