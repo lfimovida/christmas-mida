@@ -133,6 +133,27 @@ class ClosedProcessGuardsTest extends TestCase
         }
     }
 
+    public function test_a_client_cannot_upload_to_a_closed_process(): void
+    {
+        $req = FundingRequiredDocument::forType('Nova Aquisição')->get()->first(fn ($r) => !$r->isCcSlot());
+        $send = fn (Proposal $p) => $this->post("/publico/docs/{$p->docs_request_token}/upload", [
+            'required_document_id' => $req->id,
+            'account_holder_id' => AccountHolder::join('funding_proposals', 'funding_proposals.id', '=', 'account_holders.funding_proposal_id')
+                ->where('funding_proposals.proposal_id', $p->id)->value('account_holders.id'),
+            'file' => \Illuminate\Http\UploadedFile::fake()->createWithContent('doc.pdf', "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"),
+        ]);
+
+        $live = $this->process('Documentos requisitados');
+        $send($live)->assertSessionHasNoErrors();
+        $this->assertSame(1, Document::where('proposal_id', $live->id)->count(), 'âncora: o upload entra num processo vivo');
+
+        foreach (['Cancelado', 'Descontinuado', 'Escriturado'] as $stage) {
+            $p = $this->process($stage);
+            $send($p)->assertSessionHasErrors('file');
+            $this->assertSame(0, Document::where('proposal_id', $p->id)->count(), $stage);
+        }
+    }
+
     // -- G4: recusa de RGPD pendente --------------------------------------
 
     public function test_a_pending_refusal_closes_a_live_early_process(): void
