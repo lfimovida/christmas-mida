@@ -147,7 +147,7 @@ class ClosedProcessGuardsTest extends TestCase
 
     public function test_a_pending_refusal_does_not_overwrite_a_closed_process_nor_mail(): void
     {
-        foreach (['Cancelado', 'Descontinuado', 'Escriturado'] as $stage) {
+        foreach (self::CLOSED as $stage) {
             $p = $this->process($stage, false);
             $consent = ProposalRgpdConsent::where('proposal_id', $p->id)->first();
             $this->flushMail();
@@ -157,6 +157,10 @@ class ClosedProcessGuardsTest extends TestCase
             $this->assertNotNull($consent->fresh()->rejected_at, 'a recusa fica registada');
             $this->assertSame($stage, $p->fresh()->stage);
             $this->assertSame(0, $this->mailCount());
+            $this->assertTrue(
+                \App\Models\ProposalStatusHistory::where('proposal_id', $p->id)->where('description', 'like', '%A etapa não foi alterada%')->exists(),
+                "$stage: a recusa fica no histórico do processo"
+            );
         }
     }
 

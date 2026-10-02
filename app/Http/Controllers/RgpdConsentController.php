@@ -431,9 +431,19 @@ class RgpdConsentController extends Controller
             // Escriturado, ou já Recusado RGPD) fica como está. A recusa fica
             // registada no consentimento e no histórico, mas não reescreve a
             // etapa para «Recusado RGPD» nem manda emails a ninguém.
-            $alreadyClosed = in_array($stageBeforeCancellation, Proposal::COMPLETED_STAGES, true);
+            //
+            // Decidido DENTRO da transação, com a linha do processo bloqueada:
+            // um cancelamento que feche entre a leitura de cima e a escrita não
+            // pode ser pisado por uma cópia antiga.
+            $alreadyClosed = false;
 
-            DB::transaction(function () use ($consent, $request, $rejectedStatusId, $isLateAddition, $alreadyClosed) {
+            DB::transaction(function () use ($consent, $request, $rejectedStatusId, $isLateAddition, &$alreadyClosed, &$stageBeforeCancellation) {
+                $lockedStage = Proposal::whereKey($consent->proposal_id)->lockForUpdate()->value('stage');
+                if ($lockedStage !== null) {
+                    $stageBeforeCancellation = $lockedStage;
+                    $alreadyClosed = in_array($lockedStage, Proposal::COMPLETED_STAGES, true);
+                }
+
                 $consent->update([
                     'rejected_at'         => now(),
                     'rejected_ip'         => $request->ip(),
@@ -451,7 +461,7 @@ class RgpdConsentController extends Controller
                         'proposal_status_id' => $proposal->proposal_status_id,
                         'user_id'            => $consent->consultant_id,
                         'description'        => 'O cliente recusou o RGPD na página pública (' . $consent->client_name
-                            . ') quando o processo já estava em «' . $proposal->stage . '». A etapa não foi alterada.',
+                            . ') quando o processo já estava em «' . $stageBeforeCancellation . '». A etapa não foi alterada.',
                     ]);
 
                     return;
