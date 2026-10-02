@@ -1,0 +1,484 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\ProcessEmail;
+use App\Models\ProcessNote;
+use App\Models\ProposalEmailLog;
+use App\Models\User;
+use App\Models\WhatsAppMessage;
+use App\Services\ProcessEmail\AttachmentStore;
+use App\Services\RgpdConsentWithdrawalService;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Tests\Concerns\MakesProcessEmailFixtures;
+use Tests\TestCase;
+
+/**
+ * LF-100452 — a timeline única do processo: cada fonte com o seu acesso (a
+ * regra do cartão antigo), filtros, cursor, estados vazios, retirada de RGPD e
+ * custo constante em queries.
+ */
+class ProcessTimelineTest extends TestCase
+{
+    use MakesProcessEmailFixtures;
+    use RefreshDatabase;
+
+    private array $lastQueries = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->setUpProcessEmail();
+        Storage::fake('private');
+        foreach (['OperationsDirector', 'NationalCoordinator'] as $r) {
+            \Spatie\Permission\Models\Role::findOrCreate($r, 'web');
+        }
+    }
+
+    private function url($proposal, array $query = []): string
+    {
+        return route('process.timeline', ['processId' => $proposal->id] + $query);
+    }
+
+    private function tl(User $user, $proposal, array $query = [])
+    {
+        return $this->actingAs($user)->getJson($this->url($proposal) . ($query ? '?' . http_build_query($query) : ''));
+    }
+
+    /** Quatro fontes, instantes distintos e conhecidos. */
+    private function populate($proposal, User $author): array
+    {
+        $t = Carbon::parse('2026-09-20 10:00:00');
+        $note = ProcessNote::create(['proposal_id' => $proposal->id, 'user_id' => $author->id, 'note' => 'Nota interna sobre o IBAN']);
+        $note->forceFill(['created_at' => $t->copy()->addMinutes(1)])->saveQuietly();
+
+        $waIn = WhatsAppMessage::create(['direction' => 'inbound', 'phone' => '351912345678', 'body' => 'Bom dia, envio o IRS hoje', 'status' => 'delivered', 'proposal_id' => $proposal->id]);
+        $waIn->forceFill(['created_at' => $t->copy()->addMinutes(2)])->saveQuietly();
+        $waOut = WhatsAppMessage::create(['direction' => 'outbound', 'phone' => '351912345678', 'body' => 'Obrigado! Assine em https://lf.test/rgpd/SEGREDO123', 'type_key' => 'rgpd_request', 'status' => 'read', 'proposal_id' => $proposal->id, 'user_id' => null]);
+        $waOut->forceFill(['created_at' => $t->copy()->addMinutes(3)])->saveQuietly();
+
+        $mailIn = ProcessEmail::create([
+            'proposal_id' => $proposal->id, 'user_id' => $author->id, 'direction' => 'in', 'message_id' => 'a@x.test',
+            'message_id_hash' => ProcessEmail::hashMessageId('a@x.test'), 'from_email' => 'gestor@bpi.test', 'from_name' => 'Gestor BPI',
+            'to' => [['email' => $author->email, 'name' => null]], 'subject' => 'Re: simulação', 'body_text' => 'Segue a simulação aprovada',
+            'matched_by' => 'token', 'bank_name' => 'BPI', 'sent_at' => $t->copy()->addMinutes(4),
+        ]);
+        AttachmentStore::storeFor($mailIn, [['filename' => 'fine.pdf', 'mime' => 'application/pdf', 'content' => $this->pdfBytes('x')]]);
+        $mailOut = ProcessEmail::create([
+            'proposal_id' => $proposal->id, 'user_id' => $author->id, 'direction' => 'out', 'message_id' => 'b@x.test',
+            'message_id_hash' => ProcessEmail::hashMessageId('b@x.test'), 'from_email' => $author->email,
+            'to' => [['email' => 'gestor@bpi.test', 'name' => null]], 'subject' => 'Pedido de FINE', 'body_text' => 'Pode enviar a FINE?',
+            'matched_by' => 'platform', 'sent_at' => $t->copy()->addMinutes(5),
+        ]);
+
+        $log = ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => 'documents_sent_to_bank', 'recipient_email' => 'gestor@bpi.test',
+            'recipient_name' => 'Gestor BPI', 'subject' => 'Documentação do processo', 'context' => ['body_preview' => 'Segue a documentação'],
+            'sent_at' => $t->copy()->addMinutes(6),
+        ]);
+
+        return compact('note', 'waIn', 'waOut', 'mailIn', 'mailOut', 'log');
+    }
+
+    private function keys($response): array
+    {
+        return collect($response->json('items'))->pluck('key')->all();
+    }
+
+    // ------------------------------------------------------------------
+    // Acesso por fonte (matriz por cargo)
+    // ------------------------------------------------------------------
+
+    public function test_each_role_gets_exactly_the_sources_its_old_cards_showed(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+        $rows = $this->populate($proposal, $gc);
+        $all = ['note', 'whatsapp', 'email', 'platform'];
+
+        $consultant = $this->staff('Consultant', 'co@lfimovida.pt');
+        $proposal->forceFill(['creator_id' => $consultant->id])->save();
+
+        $matrix = [
+            // papel => fontes que vê
+            'CEO'           => $all,
+            'CreditManager' => $all,
+            'Consultant'    => ['note', 'whatsapp', 'platform'], // criador do processo; sem email (ProcessEmailAccess)
+        ];
+
+        foreach ($matrix as $role => $expected) {
+            $user = $role === 'Consultant' ? $consultant : $this->staff($role, strtolower($role) . '@lfimovida.pt');
+            $response = $this->tl($user, $proposal, ['limit' => 50])->assertOk();
+
+            $this->assertSame($expected, array_column($response->json('sources'), 'key'), $role . ': fontes');
+            $seen = array_values(array_unique(array_column($response->json('items'), 'source')));
+            sort($seen);
+            $want = $expected;
+            sort($want);
+            $this->assertSame($want, $seen, $role . ': itens por fonte');
+            $this->assertCount(count($expected) === 4 ? 6 : 4, $response->json('items'), $role . ': nº de itens');
+            $this->assertEqualsCanonicalizing($expected, array_keys($response->json('counts')), $role . ': contagens só das fontes permitidas');
+        }
+        $this->assertNotNull($rows['mailIn']);
+    }
+
+    public function test_asking_for_a_source_the_role_cannot_see_returns_nothing_not_an_error(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+        $this->populate($proposal, $gc);
+        $consultant = $this->staff('Consultant', 'co@lfimovida.pt');
+        $proposal->forceFill(['creator_id' => $consultant->id])->save();
+
+        // Âncora: o mesmo pedido de um cargo com acesso devolve emails.
+        $this->assertNotEmpty($this->tl($this->staff('CEO', 'ceo@lfimovida.pt'), $proposal, ['sources' => ['email']])->json('items'));
+
+        $response = $this->tl($consultant, $proposal, ['sources' => ['email']])->assertOk();
+        $this->assertSame([], $response->json('items'));
+        $this->assertNull($response->json('email'));
+    }
+
+    public function test_a_gestora_only_gets_the_timeline_of_her_own_processes(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        $other = $this->staff('CreditTeamManager', 'outra@lfimovida.pt');
+        [$mine] = $this->creditProcess($gc, '7001');
+        [$theirs] = $this->creditProcess($other, '7002');
+        $this->populate($theirs, $other);
+
+        $this->tl($gc, $theirs)->assertNotFound();
+        $this->tl($gc, $mine)->assertOk();
+        // Um processo nunca traz linhas de outro.
+        $this->populate($mine, $gc);
+        $this->assertCount(6, $this->tl($gc, $mine, ['limit' => 50])->json('items'));
+    }
+
+    public function test_the_file_is_hidden_from_who_cannot_see_the_process_documents(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+        $consultant = $this->staff('Consultant', 'co@lfimovida.pt');
+        $proposal->forceFill(['creator_id' => $consultant->id])->save();
+        $msg = WhatsAppMessage::create([
+            'direction' => 'inbound', 'phone' => '351912345678', 'body' => null, 'status' => 'delivered', 'proposal_id' => $proposal->id,
+            'media_type' => 'document', 'media_status' => 'stored', 'media_mime' => 'application/pdf', 'media_size' => 10,
+            'media_path' => 'whatsapp-media/x.bin', 'media_original_name' => 'IRS 2025.pdf',
+        ]);
+
+        $media = fn (User $u) => $this->tl($u, $proposal)->json('items.0.meta.media');
+
+        $seen = $media($this->staff('CEO', 'ceo@lfimovida.pt'));
+        $this->assertFalse($seen['hidden']);
+        $this->assertSame(route('process.whatsapp.media', ['proposalId' => $proposal->id, 'messageId' => $msg->id]), $seen['url']);
+
+        $hidden = $media($consultant);
+        $this->assertTrue($hidden['hidden']);
+        $this->assertArrayNotHasKey('url', $hidden);
+        $this->assertArrayNotHasKey('name', $hidden);
+    }
+
+    public function test_outbound_whatsapp_links_are_hidden_but_inbound_text_is_kept(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+        $this->populate($proposal, $gc);
+
+        $items = collect($this->tl($gc, $proposal, ['sources' => ['whatsapp']])->json('items'))->keyBy('direction');
+        $this->assertStringNotContainsString('SEGREDO123', json_encode($items['out']));
+        $this->assertStringContainsString('[ligação]', $items['out']['body']);
+        $this->assertSame('Bom dia, envio o IRS hoje', $items['in']['body']);
+    }
+
+    public function test_the_timeline_can_be_switched_off_per_environment(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+        $this->tl($gc, $proposal)->assertOk();
+
+        config(['process_timeline.enabled' => false]);
+        $this->tl($gc, $proposal)->assertNotFound();
+    }
+
+    public function test_an_anonymous_visitor_gets_nothing(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+        $this->getJson($this->url($proposal))->assertUnauthorized();
+    }
+
+    // ------------------------------------------------------------------
+    // Forma, ordem, cursor
+    // ------------------------------------------------------------------
+
+    public function test_items_are_newest_first_with_a_normalised_shape(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+        $rows = $this->populate($proposal, $gc);
+
+        $response = $this->tl($gc, $proposal, ['limit' => 50])->assertOk();
+        $this->assertSame(
+            ['platform:' . $rows['log']->id, 'email:' . $rows['mailOut']->id, 'email:' . $rows['mailIn']->id,
+                'whatsapp:' . $rows['waOut']->id, 'whatsapp:' . $rows['waIn']->id, 'note:' . $rows['note']->id],
+            $this->keys($response)
+        );
+
+        foreach ($response->json('items') as $item) {
+            foreach (['key', 'id', 'source', 'direction', 'at', 'at_formatted', 'day', 'author', 'title', 'preview', 'body', 'recipients', 'attachments', 'status', 'meta'] as $field) {
+                $this->assertArrayHasKey($field, $item, $item['key']);
+            }
+            $this->assertContains($item['direction'], ['in', 'out', 'internal']);
+            $this->assertArrayNotHasKey('_at', $item);
+        }
+        $byKey = collect($response->json('items'))->keyBy('key');
+        $this->assertSame('internal', $byKey['note:' . $rows['note']->id]['direction']);
+        $this->assertSame('in', $byKey['email:' . $rows['mailIn']->id]['direction']);
+        $this->assertSame('bank', $byKey['email:' . $rows['mailIn']->id]['author']['kind']);
+        $this->assertSame('fine.pdf', $byKey['email:' . $rows['mailIn']->id]['attachments'][0]['name']);
+        $this->assertNotNull($byKey['email:' . $rows['mailIn']->id]['attachments'][0]['url']);
+        $this->assertSame('Documentação enviada ao banco', $byKey['platform:' . $rows['log']->id]['title']);
+        $this->assertSame('Lido', $byKey['whatsapp:' . $rows['waOut']->id]['status']['label']);
+    }
+
+    public function test_cursor_pages_walk_every_item_exactly_once_even_with_ties_in_the_same_second(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+        $this->populate($proposal, $gc);
+        // Quatro eventos no MESMO segundo, de fontes e ids diferentes.
+        $same = Carbon::parse('2026-09-21 09:00:00');
+        for ($i = 0; $i < 3; $i++) {
+            $n = ProcessNote::create(['proposal_id' => $proposal->id, 'user_id' => $gc->id, 'note' => "empate $i"]);
+            $n->forceFill(['created_at' => $same])->saveQuietly();
+        }
+        $w = WhatsAppMessage::create(['direction' => 'inbound', 'phone' => '351912345678', 'body' => 'empate wa', 'status' => 'delivered', 'proposal_id' => $proposal->id]);
+        $w->forceFill(['created_at' => $same])->saveQuietly();
+
+        $whole = $this->keys($this->tl($gc, $proposal, ['limit' => 50]));
+        $this->assertCount(10, $whole);
+
+        $walked = [];
+        $cursor = null;
+        $pages = 0;
+        do {
+            $response = $this->tl($gc, $proposal, array_filter(['limit' => 3, 'cursor' => $cursor]))->assertOk();
+            $walked = array_merge($walked, $this->keys($response));
+            $cursor = $response->json('next_cursor');
+            $pages++;
+        } while ($cursor && $pages < 10);
+
+        $this->assertSame($whole, $walked);
+        $this->assertSame(4, $pages);
+        $this->assertNull($cursor);
+    }
+
+    public function test_a_forged_cursor_is_refused(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+        $this->tl($gc, $proposal, ['cursor' => 'nao-e-um-cursor'])->assertStatus(422);
+        $this->tl($gc, $proposal, ['limit' => 500])->assertStatus(422);
+        $this->tl($gc, $proposal, ['sources' => ['users']])->assertStatus(422);
+    }
+
+    // ------------------------------------------------------------------
+    // Filtros
+    // ------------------------------------------------------------------
+
+    public function test_filters_by_source_direction_person_period_and_text(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        $ana = $this->staff('CreditManager', 'ana@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+        $rows = $this->populate($proposal, $gc);
+        $ana_note = ProcessNote::create(['proposal_id' => $proposal->id, 'user_id' => $ana->id, 'note' => 'Nota da Ana sobre 100% do capital']);
+        $ana_note->forceFill(['created_at' => '2026-09-22 08:00:00'])->saveQuietly();
+        $ceo = $this->staff('CEO', 'ceo@lfimovida.pt');
+
+        $q = fn (array $query) => $this->keys($this->tl($ceo, $proposal, $query + ['limit' => 50])->assertOk());
+        $k = fn (string $s, $m) => $s . ':' . $m->id;
+
+        // fonte
+        $this->assertSame([$k('note', $ana_note), $k('note', $rows['note'])], $q(['sources' => ['note']]));
+        $this->assertSame([$k('platform', $rows['log'])], $q(['sources' => ['platform']]));
+        // direção
+        $this->assertSame([$k('email', $rows['mailIn']), $k('whatsapp', $rows['waIn'])], $q(['direction' => 'in']));
+        $this->assertSame([$k('note', $ana_note), $k('note', $rows['note'])], $q(['direction' => 'internal']));
+        $this->assertNotContains($k('note', $rows['note']), $q(['direction' => 'out']));
+        $this->assertContains($k('platform', $rows['log']), $q(['direction' => 'out']));
+        $this->assertNotContains($k('platform', $rows['log']), $q(['direction' => 'in']));
+        // pessoa
+        $this->assertSame([$k('note', $ana_note)], $q(['person' => $ana->id]));
+        $this->assertSame([$k('email', $rows['mailOut']), $k('email', $rows['mailIn']), $k('note', $rows['note'])], $q(['person' => $gc->id]));
+        // período (inclusivo nos dois extremos)
+        $this->assertSame([$k('note', $ana_note)], $q(['from' => '2026-09-22', 'to' => '2026-09-22']));
+        $this->assertCount(6, $q(['from' => '2026-09-20', 'to' => '2026-09-20']));
+        $this->assertSame([], $q(['from' => '2026-09-23']));
+        // texto — e o % escrito é literal, não curinga
+        $this->assertSame([$k('note', $ana_note)], $q(['q' => '100%']));
+        $this->assertSame([$k('note', $ana_note)], $q(['q' => '%']));
+        $this->assertSame([$k('email', $rows['mailOut'])], $q(['q' => 'Pode enviar']));
+        $this->assertSame([$k('email', $rows['mailIn'])], $q(['q' => 'simulação aprovada']));
+        $this->assertSame([$k('whatsapp', $rows['waIn'])], $q(['q' => 'IRS']));
+    }
+
+    public function test_counts_ignore_the_chosen_source_but_respect_the_other_filters(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+        $this->populate($proposal, $gc);
+
+        $r = $this->tl($gc, $proposal, ['sources' => ['note'], 'direction' => 'in'])->assertOk();
+        $this->assertSame([], $r->json('items'));
+        $this->assertSame(['note' => 0, 'whatsapp' => 1, 'email' => 1, 'platform' => 0], $r->json('counts'));
+    }
+
+    public function test_empty_process_gives_empty_page_but_still_describes_its_sources(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+
+        $r = $this->tl($gc, $proposal)->assertOk();
+        $this->assertSame([], $r->json('items'));
+        $this->assertNull($r->json('next_cursor'));
+        $this->assertSame(['note' => 0, 'whatsapp' => 0, 'email' => 0, 'platform' => 0], $r->json('counts'));
+        $this->assertSame([], $r->json('candidates'));
+        $this->assertSame([], $r->json('people'));
+    }
+
+    // ------------------------------------------------------------------
+    // RGPD
+    // ------------------------------------------------------------------
+
+    public function test_after_a_withdrawal_the_timeline_shows_nothing_the_purge_removed(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal, , $consent] = $this->creditProcess($gc, '7001', 'Joana Martins', '245678913');
+        $this->populate($proposal, $gc);
+        ProcessEmail::where('proposal_id', $proposal->id)->update(['body_text' => 'Joana Martins envia o IBAN PT50 0000', 'from_name' => 'Joana Martins']);
+        $before = json_encode($this->tl($gc, $proposal, ['limit' => 50])->json('items'));
+        // Âncora: antes da retirada o texto do cliente está na timeline.
+        $this->assertStringContainsString('Joana Martins envia o IBAN', $before);
+
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST')));
+
+        $response = $this->tl($gc, $proposal, ['limit' => 50])->assertOk();
+        $json = json_encode($response->json('items'));
+        $this->assertStringNotContainsString('Joana Martins envia o IBAN', $json);
+        $this->assertStringNotContainsString('PT50 0000', $json);
+        $this->assertTrue($response->json('withdrawn'));
+        foreach ($response->json('items') as $item) {
+            if ($item['source'] === 'email') {
+                $this->assertTrue($item['meta']['purged']);
+                $this->assertFalse($item['meta']['can_reply']);
+                $this->assertSame('', $item['body']);
+                foreach ($item['attachments'] as $a) {
+                    $this->assertNull($a['url']);
+                    $this->assertFalse($a['can_save']);
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Custo
+    // ------------------------------------------------------------------
+
+    public function test_query_count_does_not_grow_with_the_number_of_items(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+        $this->populate($proposal, $gc);
+
+        $count = function () use ($gc, $proposal) {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $this->tl($gc, $proposal, ['limit' => 50])->assertOk();
+            $log = DB::getQueryLog();
+            DB::disableQueryLog();
+            $this->lastQueries = array_count_values(array_map(fn ($q) => preg_replace('/\d+|\'[^\']*\'/', '?', $q['query']), $log));
+            arsort($this->lastQueries);
+
+            return count($log);
+        };
+        $count(); // aquece caches
+        $small = $count();
+
+        for ($i = 0; $i < 20; $i++) {
+            $other = $this->staff('CreditManager', "x$i@lfimovida.pt");
+            ProcessNote::create(['proposal_id' => $proposal->id, 'user_id' => $other->id, 'note' => "n$i"]);
+            WhatsAppMessage::create(['direction' => 'outbound', 'phone' => '351912345678', 'body' => "w$i", 'type_key' => 'rgpd_request', 'status' => 'sent', 'proposal_id' => $proposal->id, 'user_id' => $other->id]);
+            $mail = ProcessEmail::create([
+                'proposal_id' => $proposal->id, 'user_id' => $other->id, 'direction' => 'out', 'message_id' => "m$i@x.test",
+                'message_id_hash' => ProcessEmail::hashMessageId("m$i@x.test"), 'from_email' => 'a@b.pt', 'to' => [['email' => 'c@d.pt']],
+                'subject' => "s$i", 'body_text' => 'b', 'matched_by' => 'platform', 'sent_at' => now()->subMinutes($i),
+            ]);
+            AttachmentStore::storeFor($mail, [['filename' => "f$i.pdf", 'mime' => 'application/pdf', 'content' => $this->pdfBytes("$i")]]);
+            ProposalEmailLog::create(['proposal_id' => $proposal->id, 'email_type_key' => 'documents_sent_to_bank', 'recipient_email' => 'g@b.pt', 'subject' => "l$i", 'context' => [], 'sent_at' => now()->subMinutes($i)]);
+        }
+        $this->assertCount(50, $this->tl($gc, $proposal, ['limit' => 50])->json('items'));
+
+        $big = $count();
+        $this->assertSame($small, $big, "queries: $small com 6 itens, $big com 50; repetidas: " . json_encode(array_slice(array_filter($this->lastQueries, fn ($n) => $n > 1), 0, 4)));
+    }
+
+    // ------------------------------------------------------------------
+    // Ler, e a assinatura da sentinela
+    // ------------------------------------------------------------------
+
+    public function test_opening_the_timeline_reads_only_her_own_incoming_emails(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        $ceo = $this->staff('CEO', 'ceo@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+        $rows = $this->populate($proposal, $gc);
+        $ceoMail = ProcessEmail::create([
+            'proposal_id' => $proposal->id, 'user_id' => $ceo->id, 'direction' => 'in', 'message_id' => 'c@x.test',
+            'message_id_hash' => ProcessEmail::hashMessageId('c@x.test'), 'from_email' => 'x@y.pt', 'subject' => 'Na caixa do CEO',
+            'body_text' => 'olá', 'matched_by' => 'token', 'sent_at' => now(),
+        ]);
+
+        $r = $this->tl($gc, $proposal, ['limit' => 50])->assertOk();
+        $this->assertNotNull($rows['mailIn']->fresh()->read_at);
+        $this->assertNull($ceoMail->fresh()->read_at, 'o email da caixa de outra pessoa continua por ler');
+        $this->assertSame(0, ProcessEmail::where('user_id', $gc->id)->where('direction', 'in')->whereNull('read_at')->count());
+        $this->assertIsInt($r->json('unread'));
+    }
+
+    public function test_the_sentinel_signature_moves_on_a_new_note_or_whatsapp_status(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+        $rev = fn () => $this->actingAs($gc)->getJson(route('process.detail.state', ['processId' => $proposal->id]))->json('revision');
+
+        $a = $rev();
+        $this->assertSame($a, $rev(), 'estável sem mudanças');
+
+        ProcessNote::create(['proposal_id' => $proposal->id, 'user_id' => $gc->id, 'note' => 'nova']);
+        $b = $rev();
+        $this->assertNotSame($a, $b, 'nota nova');
+
+        $wa = WhatsAppMessage::create(['direction' => 'inbound', 'phone' => '351912345678', 'body' => 'oi', 'status' => 'delivered', 'proposal_id' => $proposal->id]);
+        $c = $rev();
+        $this->assertNotSame($b, $c, 'mensagem nova');
+
+        $wa->delete();
+        $this->assertNotSame($c, $rev(), 'mensagem removida');
+    }
+
+    public function test_the_detail_page_tells_the_front_end_whether_the_timeline_is_on(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7001');
+
+        $this->actingAs($gc)->get(route('process.detail', $proposal->id))->assertOk()
+            ->assertInertia(fn ($page) => $page->where('timelineEnabled', true));
+        config(['process_timeline.enabled' => false]);
+        $this->actingAs($gc)->get(route('process.detail', $proposal->id))->assertOk()
+            ->assertInertia(fn ($page) => $page->where('timelineEnabled', false));
+    }
+}

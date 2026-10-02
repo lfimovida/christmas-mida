@@ -1,0 +1,113 @@
+<?php
+
+namespace App\Services\ProcessTimeline\Sources;
+
+use App\Http\Controllers\ProcessManagementController;
+use App\Models\AccountHolder;
+use App\Models\Document;
+use App\Models\EmailNotificationType;
+use App\Models\WhatsAppMessage;
+use App\Services\ProcessTimeline\TimelineContext;
+use App\Services\ProcessTimeline\TimelineQuery;
+use App\Services\ProcessTimeline\TimelineSource;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
+
+/**
+ * A conversa WhatsApp do processo (LF-152, ficheiros LF-100371). Acesso: o do
+ * detalhe, com as MESMAS reduções do cartão antigo — coordenadores sem o
+ * telefone nem o nome do titular, ligações dos modelos de saída escondidas, e
+ * o ficheiro só para quem vê os documentos do processo.
+ */
+final class WhatsAppSource extends TimelineSource
+{
+    public function key(): string { return 'whatsapp'; }
+    public function label(): string { return 'WhatsApp'; }
+    public function rank(): int { return 2; }
+
+    public function allowed(TimelineContext $c): bool
+    {
+        return true;
+    }
+
+    protected function timeExpr(): string { return 'whatsapp_messages.created_at'; }
+
+    protected function base(TimelineContext $c): Builder
+    {
+        return WhatsAppMessage::query()->where('whatsapp_messages.proposal_id', $c->proposal->id);
+    }
+
+    protected function applyFilters(Builder $q, TimelineQuery $f): void
+    {
+        if ($f->direction === 'internal') {
+            $q->whereRaw('1 = 0');
+        } elseif ($f->direction !== null) {
+            $q->where('whatsapp_messages.direction', $f->direction === 'in' ? 'inbound' : 'outbound');
+        }
+        if ($f->person !== null) {
+            $q->where('whatsapp_messages.user_id', $f->person);
+        }
+        if ($f->search) {
+            $q->where('whatsapp_messages.body', 'like', self::like($f->search));
+        }
+    }
+
+    public function people(TimelineContext $c): array
+    {
+        return $this->base($c)->join('users', 'users.id', '=', 'whatsapp_messages.user_id')
+            ->distinct()->pluck('users.name', 'users.id')->all();
+    }
+
+    protected function toItems(Collection $rows, TimelineContext $c): array
+    {
+        if ($rows->isEmpty()) {
+            return [];
+        }
+
+        $typeNames = EmailNotificationType::whereIn('key', $rows->pluck('type_key')->filter()->unique())->pluck('name', 'key');
+        $holders = AccountHolder::whereIn('id', $rows->pluck('account_holder_id')->filter()->unique())->get()->keyBy('id');
+        $users = \App\Models\User::whereIn('id', $rows->pluck('user_id')->filter()->unique())->pluck('name', 'id');
+        $liveSaved = Document::with('fundingRequiredDocument:id,title')
+            ->whereIn('id', $rows->pluck('media_document_id')->filter()->unique())
+            ->get(['id', 'funding_required_document_id', 'account_holder_id'])->keyBy('id');
+        $holderLabels = $liveSaved->isNotEmpty() ? ProcessManagementController::documentHolderLabels($c->proposal) : [];
+
+        $statusLabels = [
+            'queued' => ['Em fila', 'neutral'], 'sent' => ['Enviado', 'info'], 'delivered' => ['Entregue', 'ok'],
+            'read' => ['Lido', 'ok'], 'failed' => ['Falhou', 'danger'],
+        ];
+
+        return $rows->map(function (WhatsAppMessage $m) use ($c, $typeNames, $holders, $users, $liveSaved, $holderLabels, $statusLabels) {
+            $inbound = $m->direction === 'inbound';
+            $holder = $holders->get($m->account_holder_id);
+            $who = $holder ? ($holder->first_holder ? '1.º titular' : '2.º titular') : null;
+            // Coordenadores: nem telefone nem nome do titular (como no cartão antigo).
+            $name = $inbound
+                ? ($who ?: 'Cliente')
+                : ($users[$m->user_id] ?? 'Plataforma');
+            $body = $inbound ? $m->body : ProcessManagementController::withoutLinks($m->body);
+            $media = $m->media_type
+                ? ProcessManagementController::whatsappMediaPayload($m, $c->proposal, $c->canViewDocuments, $c->canSaveMedia, $liveSaved->get($m->media_document_id), $holderLabels)
+                : null;
+            [$statusLabel, $tone] = $statusLabels[$m->status] ?? $statusLabels['queued'];
+            $template = $m->type_key === 'manual_reply' ? 'Resposta manual' : ($m->type_key ? ($typeNames[$m->type_key] ?? $m->type_key) : null);
+
+            return $this->item($m->id, $inbound ? 'in' : 'out', $m->created_at, [
+                'author' => [
+                    'name' => $c->isCoordinator || ! $holder?->name || ! $inbound ? $name : $name . ' · ' . $holder->name,
+                    'role' => $inbound ? 'Cliente' : ($m->user_id ? 'Equipa' : 'Automático'),
+                    'kind' => $inbound ? 'client' : ($m->user_id ? 'staff' : 'system'),
+                ],
+                'title'   => $inbound ? 'Mensagem do cliente' : ($template ?: 'Mensagem enviada'),
+                'preview' => $body ? self::preview($body) : ($media ? 'Ficheiro' : ($inbound ? 'Mensagem sem texto' : 'Modelo: ' . ($template ?: ''))),
+                'body'    => (string) $body,
+                'status'  => $inbound ? null : ['key' => $m->status, 'label' => $statusLabel, 'tone' => $tone],
+                'meta'    => [
+                    'phone'     => $c->isCoordinator ? 'N/A' : $m->phone,
+                    'media'     => $media,
+                    'automatic' => ! $inbound && ! $m->user_id,
+                ],
+            ]);
+        })->all();
+    }
+}

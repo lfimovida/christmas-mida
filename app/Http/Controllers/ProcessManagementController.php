@@ -201,7 +201,7 @@ class ProcessManagementController extends Controller
      * How a staff member's role reads on the page (pt-PT) — used by the process
      * notes and by the "Carregado por X (cargo)" provenance badge on documents.
      */
-    private static function roleDisplayLabel($user): string
+    public static function roleDisplayLabel($user): string
     {
         $role = $user?->getRoleNames()->first();
 
@@ -3109,6 +3109,11 @@ class ProcessManagementController extends Controller
             $agg(\App\Models\BankSendDraft::where('proposal_id', $proposal->id)),
             $agg(\App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)),
             $agg(\App\Models\ProposalEmailLog::where('proposal_id', $proposal->id), 'sent_at'),
+            // LF-100452: a timeline única mostra as notas e a conversa WhatsApp;
+            // uma nota nova, uma mensagem do cliente ou um estado de entrega
+            // (entregue/lido) mexem a assinatura e trazem-na sem F5.
+            $agg(\App\Models\ProcessNote::where('proposal_id', $proposal->id)),
+            $agg(\App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)),
             // LF-100372: an email read from a mailbox (or saved as a document)
             // reaches an open «Email do processo» card without an F5.
             $agg(\App\Models\ProcessEmail::where('proposal_id', $proposal->id)),
@@ -3164,6 +3169,97 @@ class ProcessManagementController extends Controller
             'revision' => $this->processStateRevision($proposal, $scopeQuery),
             'stage'    => $proposal->stage,
         ]);
+    }
+
+    /**
+     * A timeline única do processo (LF-100452): notas, WhatsApp, emails do
+     * processo e emails enviados pela plataforma, num só fio com filtros.
+     *
+     * O acesso ao PROCESSO é o do detalhe (checkAccess + a query filtrada por
+     * visibilidade, como a sentinela); o acesso a cada FONTE é o de cada uma —
+     * ver ProcessTimeline::allowedSources. Só leitura.
+     */
+    public function timeline($processId, Request $request)
+    {
+        $this->checkAccess();
+
+        if (! config('process_timeline.enabled') || str_starts_with((string) $processId, 'mock_process_')) {
+            abort(404);
+        }
+        MockModeService::ensureNotMockMode();
+
+        $user = Auth::user();
+        $proposal = $this->getFilteredProposalsQuery()
+            ->where(function ($query) use ($processId) {
+                $query->where('number', $processId)
+                    ->orWhere('id', $processId);
+            })
+            ->firstOrFail();
+
+        $data = $request->validate([
+            'sources'   => 'nullable|array|max:4',
+            'sources.*' => 'string|in:note,whatsapp,email,platform',
+            'direction' => 'nullable|string|in:' . implode(',', \App\Services\ProcessTimeline\TimelineQuery::DIRECTIONS),
+            'person'    => 'nullable|integer|min:1',
+            'from'      => 'nullable|date_format:Y-m-d',
+            'to'        => 'nullable|date_format:Y-m-d|after_or_equal:from',
+            'q'         => 'nullable|string|max:100',
+            'limit'     => 'nullable|integer|min:1|max:' . \App\Services\ProcessTimeline\ProcessTimeline::MAX_LIMIT,
+            'cursor'    => 'nullable|string|max:200',
+        ]);
+
+        $cursor = \App\Services\ProcessTimeline\TimelineQuery::decodeCursor($data['cursor'] ?? null);
+        if (($data['cursor'] ?? null) && $cursor === null) {
+            abort(422, 'Cursor inválido.');
+        }
+
+        $context = new \App\Services\ProcessTimeline\TimelineContext(
+            $user,
+            $proposal,
+            $this->canViewProposalDocuments($proposal),
+            ProcessManagementAccess::hidesDocumentPanels($user),
+            $this->canViewProposalDocuments($proposal)
+                && $this->canEditProposal($proposal, 'upload_document')
+                && $proposal->stage !== 'Recusado RGPD',
+        );
+
+        $query = new \App\Services\ProcessTimeline\TimelineQuery(
+            sources: array_values($data['sources'] ?? []),
+            direction: $data['direction'] ?? null,
+            person: isset($data['person']) ? (int) $data['person'] : null,
+            from: $data['from'] ?? null,
+            to: $data['to'] ?? null,
+            search: isset($data['q']) && trim($data['q']) !== '' ? trim($data['q']) : null,
+            limit: (int) ($data['limit'] ?? 25),
+            cursor: $cursor,
+        );
+
+        $result = \App\Services\ProcessTimeline\ProcessTimeline::page($context, $query);
+        $unread = \App\Services\ProcessTimeline\ProcessTimeline::markOwnEmailsRead($context, $result['items']);
+
+        $response = [
+            'items'       => $result['items'],
+            'next_cursor' => $result['next_cursor'],
+            'counts'      => $result['counts'],
+            'unread'      => $unread,
+        ];
+
+        // O que só a primeira página precisa: as fontes visíveis, as pessoas do
+        // filtro e o contexto do compositor de email.
+        if ($cursor === null) {
+            $allowed = \App\Services\ProcessTimeline\ProcessTimeline::allowedSources($context);
+            $response['sources'] = array_map(fn ($s) => ['key' => $s->key(), 'label' => $s->label()], $allowed);
+            $response['people'] = \App\Services\ProcessTimeline\ProcessTimeline::people($context);
+            $response['email'] = \App\Support\ProcessEmailAccess::allows($user, $proposal)
+                ? ProcessEmailController::composerContext($user, $proposal)
+                : null;
+            // Ponto de extensão da LF-100456: emails que a triagem sugere para
+            // este processo, à espera de confirmação. Vazio até lá.
+            $response['candidates'] = [];
+            $response['withdrawn'] = $proposal->stage === 'Recusado RGPD';
+        }
+
+        return response()->json($response);
     }
 
     /**
@@ -4478,7 +4574,7 @@ class ProcessManagementController extends Controller
                     // documentos do processo: quem não os vê sabe que houve um
                     // ficheiro, mas não o nome nem o caminho para o abrir.
                     'media'             => $m->media_type
-                        ? $this->whatsappMediaPayload($m, $proposal, $canViewDocuments, $canSaveWhatsAppMedia, $liveSavedDocs->get($m->media_document_id), $savedDocHolderLabels)
+                        ? self::whatsappMediaPayload($m, $proposal, $canViewDocuments, $canSaveWhatsAppMedia, $liveSavedDocs->get($m->media_document_id), $savedDocHolderLabels)
                         : null,
                 ])->values()->all();
             })(),
@@ -4734,6 +4830,8 @@ class ProcessManagementController extends Controller
             // filtrada por visibilidade construída no topo do método: reaproveitá-la
             // poupa montar outra igual só para a parte transversal da assinatura.
             'stateRevision' => $this->processStateRevision($proposal, $baseQuery),
+            // LF-100452: a timeline única substitui os cartões da comunicação.
+            'timelineEnabled' => (bool) config('process_timeline.enabled'),
             'from' => $request->query('from'),
             'filter' => $request->query('filter'),
             'stages' => $sideMenuData['stages'],
@@ -5789,7 +5887,7 @@ class ProcessManagementController extends Controller
      * Replaced rather than truncated so the line still reads as the sentence
      * that was sent, which is the whole point of showing the body at all.
      */
-    private static function withoutLinks(?string $body): ?string
+    public static function withoutLinks(?string $body): ?string
     {
         if ($body === null || $body === '') {
             return $body;
@@ -8377,7 +8475,7 @@ class ProcessManagementController extends Controller
      * endereço para o abrir. O endereço sozinho não bastaria (a rota recusa-o),
      * mas o nome do ficheiro já é informação do cliente.
      */
-    private function whatsappMediaPayload(\App\Models\WhatsAppMessage $m, Proposal $proposal, bool $canView, bool $canSave, ?Document $savedCopy = null, array $holderLabels = []): array
+    public static function whatsappMediaPayload(\App\Models\WhatsAppMessage $m, Proposal $proposal, bool $canView, bool $canSave, ?Document $savedCopy = null, array $holderLabels = []): array
     {
         $savedCopyExists = $savedCopy !== null;
         $status = $m->media_status;
@@ -10146,7 +10244,7 @@ class ProcessManagementController extends Controller
      *
      * @return array<int, string>
      */
-    private static function documentHolderLabels(Proposal $proposal): array
+    public static function documentHolderLabels(Proposal $proposal): array
     {
         $proposal->loadProposalDetails();
         $holders = $proposal->proposalDetails?->accountHolders;
