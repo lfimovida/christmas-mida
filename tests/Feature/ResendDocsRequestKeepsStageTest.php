@@ -247,4 +247,41 @@ class ResendDocsRequestKeepsStageTest extends TestCase
 
         $this->assertSame('Simulação de Bancos Enviada', $proposal->fresh()->stage);
     }
+
+    public function test_a_consultant_cannot_use_the_return_choice(): void
+    {
+        [$proposal, $manager] = $this->makeProcess('Simulação de Bancos Enviada');
+        $consultant = tap(User::factory()->create())->assignRole('Consultant');
+        $proposal->forceFill(['creator_id' => $consultant->id])->save();
+
+        // Anchor: the plain resend is allowed for him.
+        $this->resend($proposal, $consultant)->assertSessionHasNoErrors();
+        $this->assertSame('Simulação de Bancos Enviada', $proposal->fresh()->stage);
+
+        $this->resend($proposal, $consultant, ['return_to_docs_requested' => true])->assertForbidden();
+        $this->assertSame('Simulação de Bancos Enviada', $proposal->fresh()->stage);
+    }
+
+    public function test_a_closed_process_gets_no_resend_at_all(): void
+    {
+        [$proposal, $manager] = $this->makeProcess('Cancelado');
+
+        $this->resend($proposal, $manager)->assertSessionHasErrors('docs_resend');
+        $this->assertNotContains('Pedido de documentos reenviado', $this->histories($proposal));
+    }
+
+    public function test_the_type_change_resend_returns_the_stage_only_when_it_reopens_the_upload(): void
+    {
+        [$proposal, $manager] = $this->makeProcess('Simulação de Bancos Enviada');
+        $url = route('process.docs-request.resend-type-change', ['proposalId' => $proposal->id]);
+
+        // Nothing submitted: a type change is a resend, the stage stays.
+        $this->actingAs($manager)->post($url, ['old_financing_type' => 'Crédito Pessoal']);
+        $this->assertSame('Simulação de Bancos Enviada', $proposal->fresh()->stage);
+
+        // Documents were submitted and approved: the upload reopens, so the process goes back.
+        $proposal->forceFill(['docs_submitted_at' => now(), 'docs_approved_at' => now()])->save();
+        $this->actingAs($manager)->post($url, ['old_financing_type' => 'Crédito Pessoal']);
+        $this->assertSame('Documentos requisitados', $proposal->fresh()->stage);
+    }
 }

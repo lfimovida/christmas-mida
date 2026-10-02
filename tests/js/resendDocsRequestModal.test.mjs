@@ -5,6 +5,7 @@
 import assert from 'node:assert';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { readFileSync } from 'node:fs';
 import { loadModule } from './renderPage.mjs';
 
 let passed = 0;
@@ -39,6 +40,17 @@ test('a opção por omissão é «Reenviar apenas»', () => {
     assert.strictEqual(radios.length, 2);
     assert.match(radios[0], /checked/);
     assert.doesNotMatch(radios[1], /checked/);
+});
+
+// A ligação botão -> modal vive no Detail.jsx. Mutação apanhada: trocar o
+// onResendClick para devolver sempre (o incidente da prod, vindo da UI).
+test('Detail.jsx: o botão só abre a pergunta quando o servidor a pede, e nunca devolve sozinho', () => {
+    const src = readFileSync(new URL('../../resources/js/Pages/ProcessManagement/Detail.jsx', import.meta.url), 'utf8');
+    assert.match(src, /const onResendClick = \(\) => \(resendAsksStage \? setResendChoiceOpen\(true\) : handleResendDocsRequest\(false\)\);/);
+    assert.match(src, /onClick=\{onResendClick\}/);
+    assert.match(src, /onConfirm=\{handleResendDocsRequest\}/);
+    assert.match(src, /return_to_docs_requested: returnToDocsRequested === true/);
+    assert.doesNotMatch(src, /handleResendDocsRequest\(true\)/);
 });
 
 console.log(`${passed} ok`);
