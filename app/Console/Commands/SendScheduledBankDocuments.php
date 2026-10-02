@@ -44,6 +44,19 @@ class SendScheduledBankDocuments extends Command
                 continue;
             }
 
+            // LF-100460: o que valia quando foi agendado já pode não valer à
+            // hora de sair (processo cancelado/escriturado entretanto, consentimento
+            // retirado). Nada sai, e os ficheiros em espera vão com o agendamento.
+            if ($refusal = $proposal->outgoingSendRefusal()) {
+                self::releaseAttachments($send);
+                $send->update([
+                    'status'      => 'cancelled',
+                    'attachments' => null,
+                    'error'       => $refusal,
+                ]);
+                continue;
+            }
+
             try {
                 [$sent, $failed, $noDocs, $blocked, $failureReasons] = $controller->dispatchBankDocuments(
                     $proposal,

@@ -71,6 +71,9 @@ class BankCommunicationTest extends TestCase
             'proposal_status_id' => $status->id,
             'creator_id'         => $this->creditManager->id,
             'stage'              => 'Documentos Aprovados',
+            // Fixture anterior ao fluxo de consentimento: o que se testa aqui não é o RGPD
+            // (esse portão tem o seu teste: OutgoingSendGuardsTest).
+            'rgpd_consent_flow_exempt' => true,
             'priority'           => 'media',
             'number'             => 'TST-' . uniqid(),
         ]);

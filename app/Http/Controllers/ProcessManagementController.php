@@ -7081,6 +7081,27 @@ class ProcessManagementController extends Controller
 
         $this->assertRecipientsAllowedForFinancingType($proposal, $validated['recipients']);
 
+        // LF-100460: nada sai para um banco de um processo fechado nem sem o
+        // consentimento RGPD vivo de TODOS os titulares.
+        if ($refusal = $proposal->outgoingSendRefusal()) {
+            return redirect()->back()->withErrors(['recipients' => $refusal]);
+        }
+
+        // Duplo clique / duplo envio: o mesmo pedido a chegar duas vezes em
+        // poucos segundos não pode pôr dois emails iguais no banco. A reserva é
+        // atómica (Cache::add) e é largada se nada tiver saído, para a GC poder
+        // tentar de novo.
+        $sendClaim = 'bank_send_claim:' . $proposal->id . ':' . sha1(json_encode([
+            $validated['note'],
+            $validated['subject'] ?? null,
+            $validated['recipients'],
+            $validated['document_ids'] ?? [],
+            array_map(fn ($f) => [$f->getClientOriginalName(), $f->getSize()], $request->file('attachments', [])),
+        ]));
+        if (!\Illuminate\Support\Facades\Cache::add($sendClaim, true, now()->addSeconds(20))) {
+            return redirect()->back()->with('success', 'Este envio já foi feito há instantes: não foi repetido.');
+        }
+
         // Os anexos só entram no disco debaixo do bloqueio do processo. O envio
         // que se segue já não fica dentro dele (não se prende uma linha durante
         // uma conversa SMTP): uma retirada que termine a meio do envio deixa sair
@@ -7103,7 +7124,13 @@ class ProcessManagementController extends Controller
             // Some of the selected files are unavailable on the server: the
             // send was blocked before anything left (LF-1119). The message
             // names the files and tells the GC what to do.
+            \Illuminate\Support\Facades\Cache::forget($sendClaim);
+
             return redirect()->back()->withErrors(['recipients' => $e->getMessage()]);
+        }
+
+        if (empty($sent)) {
+            \Illuminate\Support\Facades\Cache::forget($sendClaim);
         }
 
         if ($blocked) {
@@ -7910,6 +7937,27 @@ class ProcessManagementController extends Controller
         $this->assertNotRgpdWithdrawn($proposal);
 
         $this->assertRecipientsAllowedForFinancingType($proposal, $data['recipients']);
+
+        // LF-100460: o mesmo portão do envio imediato (e é repetido à hora de
+        // disparar, em banks:send-scheduled).
+        if ($refusal = $proposal->outgoingSendRefusal()) {
+            return redirect()->back()->withErrors(['recipients' => $refusal]);
+        }
+
+        // Duplo clique: o mesmo agendamento a chegar duas vezes não cria dois.
+        $alreadyScheduled = \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
+            ->where('status', 'pending')
+            ->where('created_by', Auth::id())
+            ->where('scheduled_at', \Illuminate\Support\Carbon::parse($data['scheduled_at']))
+            ->where('created_at', '>=', now()->subMinute())
+            ->get()
+            ->contains(fn ($send) => $send->note === $data['note']
+                && $send->subject === ($data['subject'] ?? null)
+                && $send->recipients == $data['recipients']
+                && ($send->document_ids ?? []) == ($data['document_ids'] ?? []));
+        if ($alreadyScheduled) {
+            return redirect()->back()->with('success', 'Este agendamento já tinha sido feito: não foi repetido.');
+        }
 
         // Guarda os contactos (email + dados do gestor) para reutilização futura.
         foreach ($data['recipients'] as $r) {
@@ -9526,6 +9574,12 @@ class ProcessManagementController extends Controller
             return redirect()->back()->withErrors(['body' => 'Escreve o relatório antes de enviar.']);
         }
 
+        // LF-100460: nem com o processo fechado, nem sem o consentimento RGPD
+        // de todos os titulares: o relatório leva o link de escolha de banco.
+        if ($refusal = $proposal->outgoingSendRefusal()) {
+            return redirect()->back()->withErrors(['body' => $refusal]);
+        }
+
         // LF-100094: o relatório ao cliente TEM de passar pelo mesmo portão das
         // Definições de Email que todo o resto — nunca um envio invisível ao
         // painel. O tipo "client_report_sent" (Relatório enviado ao cliente)
@@ -9555,6 +9609,13 @@ class ProcessManagementController extends Controller
         // banco abriria numa comparação sem números.
         $scenarioIndex = (int) $request->input('scenario_index', $proposal->bank_choice_scenario_index ?? 0);
         $scenarios = \App\Services\SimulationMapService::scenariosFor($proposal);
+        // Mapa vazio: o relatório levava uma página de escolha sem números e o
+        // processo avançava para «Simulação de Bancos Enviada» (LF-100460).
+        if (empty($scenarios)) {
+            return redirect()->back()->withErrors([
+                'body' => 'O mapa de simulações está vazio: preenche pelo menos um cenário antes de enviar o relatório ao cliente.',
+            ]);
+        }
         if (! empty($scenarios)) {
             $chosen = collect($scenarios)->firstWhere('index', $scenarioIndex) ?? $scenarios[0];
             // scenarioIsPublishable — o MESMO portão que a página do cliente
