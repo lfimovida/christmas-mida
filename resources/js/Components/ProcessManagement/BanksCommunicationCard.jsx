@@ -431,18 +431,19 @@ export default function BanksCommunicationCard({
 
     const removeUpload = (idx) => setUploads((prev) => prev.filter((_, i) => i !== idx));
 
-    // Os três campos da grelha (gestor, email, contacto) alimentam o cadastro
-    // GLOBAL do banco — o mesmo que um envio persiste e que o mapa de simulação
-    // usa para pré-preencher "Dados do Gestor Responsável". Sem isto o que a GC
-    // escreve aqui só sobrevive se houver um envio a seguir: escrever o nome do
-    // gestor e recarregar a página perdia-o em silêncio.
+    // Os três campos da grelha (gestor, email, contacto) ficam NESTE processo
+    // (proposal_bank_managers) — o mesmo que o mapa de simulação usa para
+    // "Dados do Gestor Responsável". Nunca vão para o cadastro partilhado do
+    // banco (LF-100449): isso mudava o contacto nos processos de todas as
+    // gestoras. Sem gravar ao sair do campo, escrever o nome do gestor e
+    // recarregar a página perdia-o em silêncio.
     const persistBankField = (idx, field) => {
         const bank = banks[idx];
         if (!bank?.id || !canManage) return;
         const saved = (bankContacts || []).find((c) => c.bank_name === bank.bank_name);
         const current = (bank[field] || '').trim();
         if (((saved?.[field] || '')) === current) return; // sem alteração
-        router.patch(route('bancos-mutuantes.update-gestor', { banco: bank.id }), { [field]: current || null }, {
+        router.patch(route('process.update-bank-manager', { id: proposalId }), { bank_name: bank.bank_name, [field]: current || null }, {
             preserveScroll: true,
             preserveState: true,
             onError: (e) => handleToast({ message: 'Não foi possível guardar', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
@@ -1170,14 +1171,13 @@ export default function BanksCommunicationCard({
                             )}
 
                             <p className="text-sm text-gray-600 mb-1">Edita a seleção de Bancos que receberá este lembrete:</p>
-                            {/* Mesmos três campos, mesmo cadastro partilhado que
-                                no modal dos documentos — e o mesmo risco de
-                                parecerem locais quando não são. */}
+                            {/* Mesmos três campos que no modal dos documentos: ficam
+                                neste processo (LF-100449). */}
                             <p className="text-xs text-gray-500 mb-3 flex items-start gap-1.5">
                                 <FaExclamationTriangle className="shrink-0 text-accent mt-0.5" />
                                 <span>
-                                    O gestor, email e contacto são do <strong>cadastro partilhado por todos os processos</strong> —
-                                    o que alterares aqui passa a valer para toda a equipa. Podes geri-los em{' '}
+                                    O gestor, email e contacto que alterares aqui <strong>ficam só neste processo</strong>; o
+                                    padrão de cada banco só se altera em{' '}
                                     <a href={route('bancos-mutuantes.index')} className="underline font-semibold" target="_blank" rel="noreferrer">
                                         Bancos Mutuantes
                                     </a>.
