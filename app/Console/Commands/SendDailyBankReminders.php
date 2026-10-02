@@ -162,6 +162,12 @@ class SendDailyBankReminders extends Command
             ->filter(fn ($p) => $p->banks_daily_reminder_time <= $nowHm);
 
         foreach ($due as $proposal) {
+            // LF-100464: com o consentimento retirado/por assinar (a etapa pode
+            // não ter mudado) nem os lembretes seguem para os bancos.
+            if ($proposal->outgoingSendRefusal()) {
+                continue;
+            }
+
             try {
                 $sent = $this->remind($proposal);
                 if ($sent > 0) {

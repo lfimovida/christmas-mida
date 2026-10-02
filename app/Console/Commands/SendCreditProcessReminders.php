@@ -199,8 +199,9 @@ class SendCreditProcessReminders extends Command
                     continue;
                 }
 
-                // A resend resets docs_request_sent_at, restarting the 30-day
-                // window — the anchor date in the key keeps cycles apart.
+                // Only a first send, a deliberate return or a resend after a failed
+                // send restarts docs_request_sent_at (LF-100450) — the anchor date
+                // in the key keeps cycles apart.
                 $anchor = $proposal->docs_request_sent_at->format('Ymd');
                 $dedupeKey = "docs_reminder:proposal:{$proposal->id}:anchor:{$anchor}:day:{$day}";
                 if (ProposalEmailLog::where('dedupe_key', $dedupeKey)->exists()) {

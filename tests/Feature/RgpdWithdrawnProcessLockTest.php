@@ -1406,6 +1406,8 @@ class RgpdWithdrawnProcessLockTest extends TestCase
             'business_sector_id' => 2,
             'proposal_status_id' => $status->id,
             'stage'              => $stage,
+            // Fixture anterior ao fluxo de consentimento (o RGPD tem o seu teste: OutgoingSendGuardsTest).
+            'rgpd_consent_flow_exempt' => true,
             'priority'           => 'media',
         ]);
 
