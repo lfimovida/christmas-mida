@@ -6513,6 +6513,8 @@ class ProcessManagementController extends Controller
                     'client_name' => $clientName,
                     'author_name' => $processNote->user->name,
                     'note' => $processNote->note,
+                    // LF-100453: identifica a nota no sino gerido (ver o LF-332 abaixo).
+                    'note_id' => $processNote->id,
                 ],
                 $proposal,
                 null,
@@ -6933,8 +6935,7 @@ class ProcessManagementController extends Controller
                         ->where('notifiable_type', \App\Models\User::class)
                         ->where('notifiable_id', $internal->id)
                         ->where('type', \App\Notifications\ProcessNoteAddedNotification::class)
-                        ->where('created_at', '>=', $processNote->created_at)
-                        ->where('data->related_model_id', $proposal->id)
+                        ->where('data->data->note_id', $processNote->id)
                         ->exists()) {
                     $internal->notify(new \App\Notifications\ProcessNoteSiteAlertNotification([
                         'proposal_id' => $proposal->id,

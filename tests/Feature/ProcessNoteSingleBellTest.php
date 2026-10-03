@@ -204,4 +204,34 @@ class ProcessNoteSingleBellTest extends TestCase
         $this->assertSame(0, $this->bellsOf($consultor, ProcessNoteAddedNotification::class));
         $this->assertSame(1, $this->bellsOf($consultor, ProcessNoteSiteAlertNotification::class));
     }
+
+    public function test_second_note_in_the_same_second_is_not_covered_by_the_first_notes_bell(): void
+    {
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('2026-10-03 12:00:00'));
+        $gc = $this->user('CreditManager');
+        $consultor = $this->user('Consultant');
+        $p = $this->proposal($consultor, $consultor);
+
+        $this->note($gc, $p, 'consultor'); // 1.ª nota: sino gerido gravado
+        $this->assertSame(1, $this->bellsOf($consultor, ProcessNoteAddedNotification::class));
+
+        Mail::extend('boom', fn () => new class extends \Symfony\Component\Mailer\Transport\AbstractTransport {
+            protected function doSend(\Symfony\Component\Mailer\SentMessage $message): void
+            {
+                throw new \Symfony\Component\Mailer\Exception\TransportException('relay down');
+            }
+            public function __toString(): string
+            {
+                return 'boom';
+            }
+        });
+        config(['mail.mailers.boom' => ['transport' => 'boom'], 'mail.default' => 'boom']);
+        app('mail.manager')->purge();
+
+        $this->note($gc, $p, 'consultor'); // 2.ª nota, mesmo segundo, email falha
+
+        $this->assertSame(1, $this->bellsOf($consultor, ProcessNoteAddedNotification::class));
+        $this->assertSame(1, $this->bellsOf($consultor, ProcessNoteSiteAlertNotification::class));
+        \Illuminate\Support\Carbon::setTestNow();
+    }
 }
