@@ -70,6 +70,7 @@ class EmailSettingsController extends Controller
                         'user_related_field' => $setting->user_related_field,
                         'include_supervisor' => $setting->include_supervisor,
                         'include_assigned' => $setting->include_assigned,
+                        'include_credit_manager' => $setting->include_credit_manager,
                     ] : null,
                 ];
             });
@@ -246,6 +247,7 @@ class EmailSettingsController extends Controller
             'user_related_field' => 'nullable|string',
             'include_supervisor' => 'nullable|boolean',
             'include_assigned' => 'nullable|boolean',
+            'include_credit_manager' => 'nullable|boolean',
         ]);
 
         $notificationType = EmailNotificationType::findOrFail($id);
@@ -268,6 +270,7 @@ class EmailSettingsController extends Controller
         $setting->user_related_field = $validated['user_related_field'] ?? null;
         $setting->include_supervisor = $validated['include_supervisor'] ?? false;
         $setting->include_assigned = $validated['include_assigned'] ?? false;
+        $setting->include_credit_manager = $validated['include_credit_manager'] ?? false;
         $setting->save();
 
         return redirect()->back()->with('success', 'Configuração de email atualizada com sucesso.');
@@ -511,6 +514,7 @@ class EmailSettingsController extends Controller
             'settings.*.user_related_field' => 'nullable|string',
             'settings.*.include_supervisor' => 'nullable|boolean',
             'settings.*.include_assigned' => 'nullable|boolean',
+            'settings.*.include_credit_manager' => 'nullable|boolean',
         ]);
 
         // Tudo ou nada: verifica-se cada tipo ANTES de gravar o primeiro, para
@@ -552,6 +556,7 @@ class EmailSettingsController extends Controller
                 $setting->user_related_field = $settingData['user_related_field'] ?? null;
                 $setting->include_supervisor = $settingData['include_supervisor'] ?? false;
                 $setting->include_assigned = $settingData['include_assigned'] ?? false;
+                $setting->include_credit_manager = $settingData['include_credit_manager'] ?? false;
                 $setting->save();
             }
         });
