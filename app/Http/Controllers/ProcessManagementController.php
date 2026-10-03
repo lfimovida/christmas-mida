@@ -6498,15 +6498,6 @@ class ProcessManagementController extends Controller
         // Load the user relationship
         $processNote->load('user');
 
-        // LF-100453: quem a cópia gerida já atinge (e portanto já recebe o sino
-        // dela) não recebe também o sino LF-332 da mesma nota. Calculado ANTES
-        // do envio, com a mesma exclusão do autor.
-        $managedBellUserIds = \App\Services\EmailNotificationService::userRecipientIds(
-            'process_note_added',
-            $proposal,
-            Auth::id()
-        );
-
         // Send email + in-app notification to CreditManager(s), excluding the note author
         try {
             $proposal->loadProposalDetails();
@@ -6934,8 +6925,17 @@ class ProcessManagementController extends Controller
                 if ($internal
                     && (int) $internal->id !== (int) Auth::id()
                     // LF-100453: um sino por nota e por utilizador — quem já
-                    // recebeu o da cópia gerida não recebe este.
-                    && !in_array((int) $internal->id, $managedBellUserIds, true)) {
+                    // recebeu o da cópia gerida não recebe este. Decide-se pelo
+                    // sino que FOI gravado (o email vai primeiro e, se falhar, o
+                    // canal database nem corre; num processo «Recusado RGPD» a
+                    // cópia gerida é travada): nesses casos o LF-332 mantém-se.
+                    && !\Illuminate\Notifications\DatabaseNotification::query()
+                        ->where('notifiable_type', \App\Models\User::class)
+                        ->where('notifiable_id', $internal->id)
+                        ->where('type', \App\Notifications\ProcessNoteAddedNotification::class)
+                        ->where('created_at', '>=', $processNote->created_at)
+                        ->where('data->related_model_id', $proposal->id)
+                        ->exists()) {
                     $internal->notify(new \App\Notifications\ProcessNoteSiteAlertNotification([
                         'proposal_id' => $proposal->id,
                         'proposal_number' => $proposal->number,

@@ -13,7 +13,7 @@ use App\Notifications\ProcessNoteAddedNotification;
 use App\Notifications\ProcessNoteSiteAlertNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
-use Illuminate\Support\Facades\Notification;
+use Illuminate\Notifications\DatabaseNotification;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -82,8 +82,13 @@ class ProcessNoteSingleBellTest extends TestCase
 
     private function bells(User $u): int
     {
-        return Notification::sent($u, ProcessNoteAddedNotification::class)->count()
-            + Notification::sent($u, ProcessNoteSiteAlertNotification::class)->count();
+        return $this->bellsOf($u, ProcessNoteAddedNotification::class)
+            + $this->bellsOf($u, ProcessNoteSiteAlertNotification::class);
+    }
+
+    private function bellsOf(User $u, string $type): int
+    {
+        return DatabaseNotification::where('notifiable_id', $u->id)->where('type', $type)->count();
     }
 
     private function directTo(string $email): int
@@ -94,7 +99,6 @@ class ProcessNoteSingleBellTest extends TestCase
     public function test_consultor_gets_one_bell_but_both_emails_and_others_unchanged(): void
     {
         Mail::fake();
-        Notification::fake();
         $gc = $this->user('CreditManager');
         $consultor = $this->user('Consultant');
         $cm = $this->user('CreditManager');
@@ -104,14 +108,14 @@ class ProcessNoteSingleBellTest extends TestCase
         $this->note($gc, $p);
 
         $this->assertSame(1, $this->bells($consultor), 'consultor: um só sino');
-        $this->assertSame(1, Notification::sent($consultor, ProcessNoteAddedNotification::class)->count());
-        $this->assertSame(0, Notification::sent($consultor, ProcessNoteSiteAlertNotification::class)->count());
+        $this->assertSame(1, $this->bellsOf($consultor, ProcessNoteAddedNotification::class));
+        $this->assertSame(0, $this->bellsOf($consultor, ProcessNoteSiteAlertNotification::class));
         // os dois emails ficam: cópia gerida (mesma notificação, canal mail) + directo
         $this->assertSame(1, $this->directTo($consultor->email));
         $this->assertSame(1, $this->directTo('cliente@exemplo.pt'));
 
         foreach ([$cm, $ceo] as $u) {
-            $this->assertSame(1, Notification::sent($u, ProcessNoteAddedNotification::class)->count());
+            $this->assertSame(1, $this->bellsOf($u, ProcessNoteAddedNotification::class));
             $this->assertSame(1, $this->bells($u));
             $this->assertSame(0, $this->directTo($u->email));
         }
@@ -121,7 +125,6 @@ class ProcessNoteSingleBellTest extends TestCase
     public function test_user_without_managed_bell_still_gets_the_lf332_bell(): void
     {
         Mail::fake();
-        Notification::fake();
         $gc = $this->user('CreditManager');
         $creator = $this->user('Consultant');
         $assignee = $this->user('Consultant'); // responsável, mas não é o criador
@@ -129,15 +132,14 @@ class ProcessNoteSingleBellTest extends TestCase
 
         $this->note($gc, $p, 'consultor');
 
-        $this->assertSame(1, Notification::sent($assignee, ProcessNoteSiteAlertNotification::class)->count());
-        $this->assertSame(0, Notification::sent($assignee, ProcessNoteAddedNotification::class)->count());
+        $this->assertSame(1, $this->bellsOf($assignee, ProcessNoteSiteAlertNotification::class));
+        $this->assertSame(0, $this->bellsOf($assignee, ProcessNoteAddedNotification::class));
         $this->assertSame(1, $this->bells($assignee));
     }
 
     public function test_author_who_is_also_the_consultor_gets_no_direct_email(): void
     {
         Mail::fake();
-        Notification::fake();
         $author = $this->user('CreditManager');
         $p = $this->proposal($author, $author);
 
@@ -145,5 +147,61 @@ class ProcessNoteSingleBellTest extends TestCase
 
         $this->assertSame(0, $this->directTo($author->email));
         $this->assertSame(0, $this->bells($author));
+    }
+
+    public function test_failed_managed_email_leaves_no_managed_bell_so_lf332_bell_stays(): void
+    {
+        // O canal mail da cópia gerida rebenta antes do canal database: não há
+        // sino gerido, logo o LF-332 tem de cobrir o buraco (exactamente 1 sino).
+        Mail::extend('boom', fn () => new class extends \Symfony\Component\Mailer\Transport\AbstractTransport {
+            protected function doSend(\Symfony\Component\Mailer\SentMessage $message): void
+            {
+                throw new \Symfony\Component\Mailer\Exception\TransportException('relay down');
+            }
+            public function __toString(): string
+            {
+                return 'boom';
+            }
+        });
+        config(['mail.mailers.boom' => ['transport' => 'boom'], 'mail.default' => 'boom']);
+
+        $gc = $this->user('CreditManager');
+        $consultor = $this->user('Consultant');
+        $p = $this->proposal($consultor, $consultor);
+
+        $this->note($gc, $p, 'consultor');
+
+        $this->assertSame(0, $this->bellsOf($consultor, ProcessNoteAddedNotification::class));
+        $this->assertSame(1, $this->bellsOf($consultor, ProcessNoteSiteAlertNotification::class));
+        $this->assertSame(1, $this->bells($consultor));
+    }
+
+    public function test_rgpd_withdrawn_process_keeps_the_lf332_bell_as_on_main(): void
+    {
+        Mail::fake();
+        $gc = $this->user('CreditManager');
+        $consultor = $this->user('Consultant');
+        $p = $this->proposal($consultor, $consultor);
+        $p->forceFill(['stage' => 'Recusado RGPD'])->save();
+
+        $this->note($gc, $p, 'consultor');
+
+        $this->assertSame(0, $this->bellsOf($consultor, ProcessNoteAddedNotification::class));
+        $this->assertSame(1, $this->bells($consultor));
+    }
+
+    public function test_disabled_managed_type_keeps_the_lf332_bell(): void
+    {
+        Mail::fake();
+        \App\Models\EmailNotificationType::where('key', 'process_note_added')->first()
+            ->setting->forceFill(['is_enabled' => false])->save();
+        $gc = $this->user('CreditManager');
+        $consultor = $this->user('Consultant');
+        $p = $this->proposal($consultor, $consultor);
+
+        $this->note($gc, $p, 'consultor');
+
+        $this->assertSame(0, $this->bellsOf($consultor, ProcessNoteAddedNotification::class));
+        $this->assertSame(1, $this->bellsOf($consultor, ProcessNoteSiteAlertNotification::class));
     }
 }
