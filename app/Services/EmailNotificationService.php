@@ -385,6 +385,35 @@ class EmailNotificationService
     }
 
     /**
+     * Ids dos UTILIZADORES que a cópia gerida de um tipo atinge (e que, por
+     * isso, recebem também o sino dessa notificação). Mesma resolução do
+     * send(): tipo ativo e ligado, mesmos destinatários, mesma exclusão do
+     * autor. Vazio quando o tipo está desligado. LF-100453.
+     *
+     * @return int[]
+     */
+    public static function userRecipientIds(string $typeKey, ?Model $relatedModel = null, ?int $excludeUserId = null): array
+    {
+        try {
+            $notificationType = EmailNotificationType::where('key', $typeKey)
+                ->where('is_active', true)
+                ->first();
+            $setting = $notificationType?->setting;
+            if (!$setting || !$setting->is_enabled) {
+                return [];
+            }
+
+            return collect(self::getRecipients($setting, $relatedModel, null, $excludeUserId))
+                ->filter(fn ($r) => $r instanceof User)
+                ->map(fn ($r) => (int) $r->id)
+                ->values()
+                ->all();
+        } catch (\Throwable $e) {
+            return [];
+        }
+    }
+
+    /**
      * Get notification class name for a type key
      *
      * @param string $typeKey

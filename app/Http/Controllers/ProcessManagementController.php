@@ -6498,6 +6498,15 @@ class ProcessManagementController extends Controller
         // Load the user relationship
         $processNote->load('user');
 
+        // LF-100453: quem a cópia gerida já atinge (e portanto já recebe o sino
+        // dela) não recebe também o sino LF-332 da mesma nota. Calculado ANTES
+        // do envio, com a mesma exclusão do autor.
+        $managedBellUserIds = \App\Services\EmailNotificationService::userRecipientIds(
+            'process_note_added',
+            $proposal,
+            Auth::id()
+        );
+
         // Send email + in-app notification to CreditManager(s), excluding the note author
         try {
             $proposal->loadProposalDetails();
@@ -6604,7 +6613,11 @@ class ProcessManagementController extends Controller
                     $internal = $authorIsConsultant
                         ? ($proposal->creditManager()->first() ?? $proposal->creator)
                         : ($proposal->assignee ?? $proposal->creator);
-                    if ($internal && filter_var($internal->email, FILTER_VALIDATE_EMAIL)) {
+                    if ($internal && (int) $internal->id === (int) Auth::id()) {
+                        // LF-100453: o autor nunca recebe o email directo a si
+                        // próprio (é também o consultor responsável e escolheu
+                        // «consultor»). Não é um problema de envio.
+                    } elseif ($internal && filter_var($internal->email, FILTER_VALIDATE_EMAIL)) {
                         $recipients[] = ['email' => $internal->email, 'name' => $internal->name];
                     } else {
                         $emailProblems[] = [
@@ -6918,7 +6931,11 @@ class ProcessManagementController extends Controller
                 $internal = $authorIsConsultant
                     ? ($proposal->creditManager()->first() ?? $proposal->creator)
                     : ($proposal->assignee ?? $proposal->creator);
-                if ($internal && (int) $internal->id !== (int) Auth::id()) {
+                if ($internal
+                    && (int) $internal->id !== (int) Auth::id()
+                    // LF-100453: um sino por nota e por utilizador — quem já
+                    // recebeu o da cópia gerida não recebe este.
+                    && !in_array((int) $internal->id, $managedBellUserIds, true)) {
                     $internal->notify(new \App\Notifications\ProcessNoteSiteAlertNotification([
                         'proposal_id' => $proposal->id,
                         'proposal_number' => $proposal->number,
