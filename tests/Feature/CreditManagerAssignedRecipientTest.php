@@ -254,4 +254,37 @@ class CreditManagerAssignedRecipientTest extends TestCase
             ->map(fn ($s) => $s->notificationType->key)->sort()->values()->all();
         $this->assertSame(collect(array_keys(self::TYPES))->sort()->values()->all(), $on);
     }
+
+    public function test_resend_and_return_does_not_email_the_gestora_about_her_own_action(): void
+    {
+        foreach (['Consultant', 'CreditTeamManager'] as $r) {
+            Role::findOrCreate($r, 'web');
+        }
+        $this->seed(\Database\Seeders\FundingRequiredDocumentsSeeder::class);
+
+        $gestora = $this->user('CreditTeamManager');
+        $owner = User::factory()->create(['is_interno' => true, 'supervisor_id' => $gestora->id]);
+        $owner->assignRole('Consultant');
+        $proposal = $this->proposal($owner, $gestora);
+        $proposal->forceFill(['stage' => 'Banco Selecionado'])->save();
+        $details = \App\Models\FundingProposal::create(['proposal_id' => $proposal->id, 'requested_capital' => 100000]);
+        $holder = (new \App\Models\AccountHolder())->forceFill([
+            'funding_proposal_id' => $details->id, 'name' => 'Cliente Teste', 'email' => 'cliente.lf100473@example.invalid',
+            'phone_number' => '910000000', 'first_holder' => true,
+        ]);
+        $holder->save();
+        (new \App\Models\ProposalRgpdConsent())->forceFill([
+            'proposal_id' => $proposal->id, 'account_holder_id' => $holder->id,
+            'client_email' => 'cliente.lf100473@example.invalid', 'client_name' => 'Cliente Teste',
+            'token' => \Illuminate\Support\Str::random(48), 'sent_at' => now()->subDays(2), 'signed_at' => now()->subDay(),
+        ])->save();
+
+        Notification::fake();
+        $this->actingAs($gestora)
+            ->post(route('process.docs-request.resend', ['proposalId' => $proposal->id]), ['return_to_docs_requested' => true])
+            ->assertSessionHasNoErrors();
+        $this->assertSame('Documentos requisitados', $proposal->fresh()->stage);
+        $this->assertSame(0, $this->sentCount($gestora, FundingStageChangedNotification::class));
+        $this->assertSame(1, $this->sentCount($owner, FundingStageChangedNotification::class));
+    }
 }
