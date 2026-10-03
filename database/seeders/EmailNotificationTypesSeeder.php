@@ -1329,6 +1329,15 @@ class EmailNotificationTypesSeeder extends Seeder
             'funding_rgpd_signed',
         ];
 
+        // LF-100473: keys whose default also notifies the Gestora de Crédito
+        // atribuída ao processo (credit_manager_id).
+        $creditManagerKeys = [
+            'funding_documents_submitted',
+            'funding_rgpd_signed',
+            'funding_bank_selected',
+            'funding_stage_changed',
+        ];
+
         foreach ($notificationTypes as $typeData) {
             $defaultSetting = $typeData['default_setting'];
             unset($typeData['default_setting']);
@@ -1350,6 +1359,7 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => $defaultSetting['user_related_field'],
                     'include_supervisor' => in_array($typeData['key'], $supervisorKeys, true),
                     'include_assigned' => in_array($typeData['key'], $assignedKeys, true),
+                    'include_credit_manager' => in_array($typeData['key'], $creditManagerKeys, true),
                 ]
             );
         }

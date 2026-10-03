@@ -53,6 +53,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                 user_related_field: type.setting?.user_related_field ?? null,
                 include_supervisor: type.setting?.include_supervisor ?? false,
                 include_assigned: type.setting?.include_assigned ?? false,
+                include_credit_manager: type.setting?.include_credit_manager ?? false,
             };
             
             // Auto-convert old form_email recipient_type to new format (user_related with form_email field)
@@ -93,7 +94,8 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                 JSON.stringify(current.recipient_emails?.sort()) !== JSON.stringify(original.recipient_emails?.sort()) ||
                 current.user_related_field !== original.user_related_field ||
                 current.include_supervisor !== original.include_supervisor ||
-                current.include_assigned !== original.include_assigned
+                current.include_assigned !== original.include_assigned ||
+                current.include_credit_manager !== original.include_credit_manager
             );
         });
         setHasChanges(changed);
@@ -186,6 +188,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
             user_related_field: settings[typeId].user_related_field,
             include_supervisor: settings[typeId].include_supervisor,
             include_assigned: settings[typeId].include_assigned,
+            include_credit_manager: settings[typeId].include_credit_manager,
         }));
 
         router.post(
@@ -858,6 +861,34 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                     </div>
                                                                 )}
 
+
+                                                                {/* LF-100473 — Gestora de Crédito atribuída ao processo (só financiamentos) */}
+                                                                {type.category === "financing" && !/lead|^rgpd_consent_|^credit_simulation_sent$|^mailbox_connection_failed$/.test(type.key) && setting.user_related_field !== "form_email" && (
+                                                                    <div className="border-t pt-4">
+                                                                        <label className="flex items-start gap-3 cursor-pointer">
+                                                                            <input
+                                                                                type="checkbox"
+                                                                                checked={setting.include_credit_manager || false}
+                                                                                onChange={(e) => {
+                                                                                    updateSetting(
+                                                                                        type.id,
+                                                                                        "include_credit_manager",
+                                                                                        e.target.checked
+                                                                                    );
+                                                                                }}
+                                                                                className="mt-1"
+                                                                            />
+                                                                            <span>
+                                                                                <span className="block text-sm font-medium text-gray-700">
+                                                                                    Gestora de Crédito atribuída ao processo
+                                                                                </span>
+                                                                                <span className="block text-xs text-gray-500">
+                                                                                    Notifica também a Gestora de Crédito atribuída ao processo, além dos destinatários acima.
+                                                                                </span>
+                                                                            </span>
+                                                                        </label>
+                                                                    </div>
+                                                                )}
                                                             </div>
                                                         )}
                                                     </div>

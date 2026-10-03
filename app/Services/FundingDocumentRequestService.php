@@ -229,7 +229,7 @@ class FundingDocumentRequestService
                 'proposal_id'     => $proposal->id,
                 'proposal_number' => $proposal->number ?? null,
                 'client_name'     => $firstHolder->name,
-            ], $proposal);
+            ], $proposal, null, $by?->id);
         } catch (\Throwable $e) {
             Log::warning('Failed to notify creator of Documentos requisitados stage', [
                 'proposal_id' => $proposal->id,
