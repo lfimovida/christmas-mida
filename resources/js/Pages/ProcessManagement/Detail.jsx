@@ -84,6 +84,7 @@ import { flushSimMapSave } from '@/lib/simMapFlush';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
 // LF-1374 — a navegação da área de crédito leva consigo o estreitamento do URL atual.
 import { creditRoute } from "@/lib/creditListScope";
+import { BANK_STAGE_LOCKED_TITLE, canSelectStage, isBankStageLocked } from "@/lib/processStageRights";
 
 // RGPD per-holder status pill shown next to each holder card.
 // Data-driven: the consent prop is null when no record exists yet (legacy case
@@ -1245,7 +1246,7 @@ function PendingSideCard({ pendingSide, isManual = false, canEdit = false, onSel
 }
 
 // Process Stage Card Component
-function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange, onSave, isSaving = false, canEdit = true, canSetFinalStage = false, isLegacyProcess = false }) {
+function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange, onSave, isSaving = false, canEdit = true, canSetFinalStage = false, canSetBankStages = false, isLegacyProcess = false }) {
     // "Novo" and "RGPD Submetido" are transient/legacy under the new flow
     // (fresh proposals never rest at those stages — see ProposalStatusHistory
     // for the RGPD-complete audit instead). We hide them as DESTINATIONS, but
@@ -1272,7 +1273,6 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
         "Descontinuado"
     ].filter(s => !hiddenWhenNotCurrent.includes(s) || s === anchorStage);
 
-    const finalStages = ["Escriturado", "Cancelado", "Descontinuado"];
 
     // Stages whose value is owned by the system, not by the gestor:
     //   - "Documentos requisitados" is set by FundingDocumentRequestService::dispatch
@@ -1314,7 +1314,9 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 mb-6 flex-1">
                 {allStages.map((stage) => {
-                    const isFinalStage = finalStages.includes(stage);
+                    // LF-100462 — etapas do banco só para a gestão de crédito
+                    // (o servidor recusa com 403; aqui deixam de ser oferecidas).
+                    const bankStageLocked = isBankStageLocked(stage, { canSetBankStages });
                     // Auto-managed stages are only locked for processes driven by
                     // the online flow. Legacy processes (no token/RGPD) are managed
                     // manually, so these stages stay selectable for them.
@@ -1322,22 +1324,20 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
                     const isCurrent = currentStage === stage;
                     // Auto-managed stages remain non-selectable even when the
                     // current value (you can't manually re-confirm them either).
-                    const canSelectStage = canEdit
-                        && (!isFinalStage || canSetFinalStage)
-                        && !isAutoManaged;
+                    const canSelectThisStage = canSelectStage(stage, { canEdit, canSetFinalStage, canSetBankStages, isAutoManaged });
 
                     return (
                         <label
                             key={stage}
-                            title={isAutoManaged ? autoManagedStages[stage] : undefined}
-                            className={`flex items-center gap-2 ${canSelectStage ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}
+                            title={isAutoManaged ? autoManagedStages[stage] : (bankStageLocked ? BANK_STAGE_LOCKED_TITLE : undefined)}
+                            className={`flex items-center gap-2 ${canSelectThisStage ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}
                         >
                             <div className="relative">
                                 <input
                                     type="checkbox"
                                     checked={isCurrent}
-                                    onChange={() => canSelectStage && onStageChange(stage)}
-                                    disabled={!canSelectStage}
+                                    onChange={() => canSelectThisStage && onStageChange(stage)}
+                                    disabled={!canSelectThisStage}
                                     className="sr-only"
                                 />
                                 <div className={`w-5 h-5 border-2 rounded ${
@@ -6942,6 +6942,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         canEditPendingSide: false,
         canEditSimulationMap: false,
         canSetFinalStage: false,
+        canSetBankStages: false,
         canDeleteDocuments: false,
         canEditFundingDetails: false,
         canEditAccountHolder: false,
@@ -8379,6 +8380,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             isSaving={isSaving}
                                             canEdit={effectivePermissions.canEditStage}
                                             canSetFinalStage={effectivePermissions.canSetFinalStage}
+                                            canSetBankStages={effectivePermissions.canSetBankStages}
                                             isLegacyProcess={!!proposal?.isLegacyProcess}
                                         />
                                     </div>

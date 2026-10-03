@@ -1869,6 +1869,45 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * LF-100462 (decisão do André, 03/10, opção A) — as etapas do banco são da
+     * gestão de crédito. «Crédito Aprovado» escreve ao cliente («Boas notícias:
+     * o teu crédito foi aprovado») e a rede comercial (TeamDirector, JDD,
+     * Coordenadores) conseguia pô-la à mão: quem dizia ao cliente que o crédito
+     * estava aprovado era quem não falou com o banco.
+     *
+     * Só a mudança À MÃO (updateStage / updateStageFromDetail, e a Mida, que
+     * passa por updateStage). As transições automáticas — primeiro envio aos
+     * bancos, relatório ao cliente, escolha do banco pelo cliente — escrevem a
+     * etapa noutro sítio e não passam por aqui.
+     */
+    private const BANK_STAGES = [
+        'Simulação banco',
+        'Simulação de Bancos Enviada',
+        'Crédito Aprovado',
+        'Escrituras Agendada',
+    ];
+
+    /** Same three roles that may close a process: CEO, Super Gestor(a), Gestor(a) de Crédito. */
+    private function canSetBankStages(): bool
+    {
+        return $this->canSetFinalStage();
+    }
+
+    private function rejectBankStageForNonCreditRole(?string $oldStage, string $newStage): void
+    {
+        // Re-gravar a etapa que o processo já tem não muda nada (LF-100416) e
+        // não envia nada — não há razão para o recusar.
+        if ($oldStage === $newStage || !in_array($newStage, self::BANK_STAGES, true)) {
+            return;
+        }
+        if (!$this->canSetBankStages()) {
+            // X-Refusal-Reason: a frase chega ao ecrã em vez da genérica
+            // «não tem permissão» (ver bootstrap/app.php).
+            abort(403, 'Apenas o CEO, a Super Gestor(a) de Crédito e a Gestor(a) de Crédito podem pôr um processo em «' . $newStage . '».', ['X-Refusal-Reason' => '1']);
+        }
+    }
+
+    /**
      * Check if user can use drag and drop (only CreditManager and CEO)
      */
     private function canUseDragAndDrop(): bool
@@ -4649,6 +4688,8 @@ class ProcessManagementController extends Controller
             'canEditPendingSide' => $this->canEditProposal($proposal, 'pending_side'),
             'canEditSimulationMap' => $this->canEditProposal($proposal, 'simulation_map'),
             'canSetFinalStage' => $this->canSetFinalStage(),
+            // LF-100462 — Simulação banco … Escrituras Agendada só para a gestão de crédito.
+            'canSetBankStages' => $this->canSetBankStages(),
             'canDeleteDocuments' => $this->canEditProposal($proposal, 'delete_document'),
             'canEditFundingDetails' => $this->canEditProposal($proposal, 'funding_details'),
             // Valor de Aquisição — restricted to the credit-management roles only.
@@ -5229,6 +5270,8 @@ class ProcessManagementController extends Controller
             abort(403, 'Apenas o CEO, a Super Gestor(a) de Crédito e a Gestor(a) de Crédito podem fechar um processo.');
         }
 
+        $this->rejectBankStageForNonCreditRole($oldStage, $newStage);
+
         $this->rejectIfAutoManagedTarget($proposal, $newStage);
         $this->rejectIfEscrituradoWithoutDocs($proposal, $newStage);
 
@@ -5438,6 +5481,8 @@ class ProcessManagementController extends Controller
         if (in_array($newStage, $finalStages) && !$this->canSetFinalStage()) {
             abort(403, 'Apenas o CEO, a Super Gestor(a) de Crédito e a Gestor(a) de Crédito podem fechar um processo.');
         }
+
+        $this->rejectBankStageForNonCreditRole($oldStage, $newStage);
 
         $this->rejectIfAutoManagedTarget($proposal, $newStage);
         $this->rejectIfEscrituradoWithoutDocs($proposal, $newStage);
