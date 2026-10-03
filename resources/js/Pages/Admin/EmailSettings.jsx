@@ -863,7 +863,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
 
 
                                                                 {/* LF-100473 — Gestora de Crédito atribuída ao processo (só financiamentos) */}
-                                                                {type.category === "financing" && setting.user_related_field !== "form_email" && (
+                                                                {type.category === "financing" && !/lead|^rgpd_consent_|^credit_simulation_sent$|^mailbox_connection_failed$/.test(type.key) && setting.user_related_field !== "form_email" && (
                                                                     <div className="border-t pt-4">
                                                                         <label className="flex items-start gap-3 cursor-pointer">
                                                                             <input

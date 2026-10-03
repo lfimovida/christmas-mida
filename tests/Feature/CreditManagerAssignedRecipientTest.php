@@ -172,4 +172,86 @@ class CreditManagerAssignedRecipientTest extends TestCase
         $recipients = EmailNotificationService::getRecipients($s->fresh(), $proposal, 'cliente@example.com');
         $this->assertSame(['cliente@example.com'], $recipients);
     }
+
+    // --- Revisão A (PR #526) -------------------------------------------------
+
+    public function test_the_actor_who_moves_her_own_process_does_not_get_the_stage_changed_email(): void
+    {
+        foreach (['Consultant', 'CreditTeamManager'] as $r) {
+            Role::findOrCreate($r, 'web');
+        }
+        Notification::fake();
+
+        $gestora = $this->user('CreditTeamManager');
+        $owner = User::factory()->create(['is_interno' => true, 'supervisor_id' => $gestora->id]);
+        $owner->assignRole('Consultant');
+        $proposal = $this->proposal($owner, $gestora);
+        $proposal->forceFill(['stage' => 'Banco Selecionado'])->save();
+        $details = \App\Models\FundingProposal::create(['proposal_id' => $proposal->id, 'requested_capital' => 100000]);
+        $holder = (new \App\Models\AccountHolder())->forceFill([
+            'funding_proposal_id' => $details->id, 'name' => 'Cliente Teste', 'email' => 'cliente.lf100473@example.invalid',
+            'phone_number' => '910000000', 'first_holder' => true,
+        ]);
+        $holder->save();
+        (new \App\Models\ProposalRgpdConsent())->forceFill([
+            'proposal_id' => $proposal->id, 'account_holder_id' => $holder->id,
+            'client_email' => 'cliente.lf100473@example.invalid', 'client_name' => 'Cliente Teste',
+            'token' => \Illuminate\Support\Str::random(48), 'sent_at' => now()->subDays(2), 'signed_at' => now()->subDay(),
+        ])->save();
+
+        $this->actingAs($gestora)
+            ->patchJson(route('process.update-stage', ['id' => $proposal->id]), ['stage' => 'Simulação banco'])
+            ->assertSuccessful();
+        $this->assertSame('Simulação banco', $proposal->fresh()->stage);
+        $this->assertSame(0, $this->sentCount($gestora, FundingStageChangedNotification::class), 'a gestora recebeu o aviso da sua própria ação');
+        $this->assertSame(1, $this->sentCount($owner, FundingStageChangedNotification::class), 'o criador deixou de receber');
+
+        // Outro utilizador move o mesmo processo: a gestora é avisada uma vez.
+        Notification::fake();
+        $ceo = $this->user('CEO');
+        $this->actingAs($ceo)
+            ->patchJson(route('process.update-stage', ['id' => $proposal->id]), ['stage' => 'Simulação de Bancos Enviada'])
+            ->assertSuccessful();
+        $this->assertSame(1, $this->sentCount($gestora, FundingStageChangedNotification::class));
+    }
+
+    public function test_the_flag_is_saved_and_read_back_through_the_single_and_bulk_endpoints(): void
+    {
+        $this->seed(\Database\Seeders\RolesSeeder::class);
+        $admin = $this->user('CEO');
+        $type = EmailNotificationType::where('key', 'funding_cancelled')->firstOrFail();
+        $base = ['is_enabled' => true, 'recipient_type' => 'roles', 'recipient_roles' => ['CEO']];
+
+        $this->actingAs($admin)->put(route('admin.email-settings.update', $type->id), $base + ['include_credit_manager' => true])
+            ->assertSessionHasNoErrors();
+        $this->assertTrue($type->setting()->first()->include_credit_manager);
+
+        $this->actingAs($admin)->put(route('admin.email-settings.update', $type->id), $base)
+            ->assertSessionHasNoErrors();
+        $this->assertFalse($type->setting()->first()->include_credit_manager);
+
+        $this->actingAs($admin)->post(route('admin.email-settings.bulk-update'), [
+            'settings' => [$base + ['id' => $type->id, 'include_credit_manager' => true]],
+        ])->assertSessionHasNoErrors();
+        $this->assertTrue($type->setting()->first()->include_credit_manager);
+
+        $this->actingAs($admin)->post(route('admin.email-settings.bulk-update'), [
+            'settings' => [$base + ['id' => $type->id]],
+        ])->assertSessionHasNoErrors();
+        $this->assertFalse($type->setting()->first()->include_credit_manager);
+
+    }
+
+    public function test_the_migration_turns_the_flag_on_exactly_for_the_four_keys_and_is_idempotent(): void
+    {
+        EmailNotificationSetting::query()->update(['include_credit_manager' => false]);
+
+        $migration = require base_path('database/migrations/2026_10_03_120000_add_include_credit_manager_to_email_notification_settings.php');
+        $migration->up();
+        $migration->up();
+
+        $on = EmailNotificationSetting::with('notificationType')->where('include_credit_manager', true)->get()
+            ->map(fn ($s) => $s->notificationType->key)->sort()->values()->all();
+        $this->assertSame(collect(array_keys(self::TYPES))->sort()->values()->all(), $on);
+    }
 }

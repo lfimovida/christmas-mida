@@ -5321,7 +5321,7 @@ class ProcessManagementController extends Controller
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number,
                 'client_name' => $clientName,
-            ], $proposal);
+            ], $proposal, null, auth()->id());
 
             // Cancelamento/Descontinuação: notifica o staff (consultor + gestão de
             // crédito + responsáveis) e o cliente (email próprio). O texto dos
@@ -5533,7 +5533,7 @@ class ProcessManagementController extends Controller
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number,
                 'client_name' => $clientName,
-            ], $proposal);
+            ], $proposal, null, auth()->id());
 
             // Cancelamento/Descontinuação: notifica o staff (consultor + gestão de
             // crédito + responsáveis) e o cliente (email próprio). O texto dos

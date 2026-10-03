@@ -59,6 +59,11 @@ class StageChangeNotificationGuardsTest extends TestCase
         $this->creditManager = User::factory()->create();
         $this->creditManager->assignRole('CreditManager');
 
+        // LF-100473: quem faz a mudança já não recebe o aviso da sua própria
+        // ação; um segundo CreditManager é a «equipa» que continua a ser avisada
+        // (as âncoras positivas abaixo dependem de haver quem receba).
+        User::factory()->create()->assignRole('CreditManager');
+
         Event::listen(MessageSending::class, function (MessageSending $event) {
             $this->sent[] = [
                 'subject' => (string) $event->message->getSubject(),
