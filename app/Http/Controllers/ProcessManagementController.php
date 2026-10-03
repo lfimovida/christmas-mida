@@ -6513,6 +6513,8 @@ class ProcessManagementController extends Controller
                     'client_name' => $clientName,
                     'author_name' => $processNote->user->name,
                     'note' => $processNote->note,
+                    // LF-100453: identifica a nota no sino gerido (ver o LF-332 abaixo).
+                    'note_id' => $processNote->id,
                 ],
                 $proposal,
                 null,
@@ -6604,7 +6606,11 @@ class ProcessManagementController extends Controller
                     $internal = $authorIsConsultant
                         ? ($proposal->creditManager()->first() ?? $proposal->creator)
                         : ($proposal->assignee ?? $proposal->creator);
-                    if ($internal && filter_var($internal->email, FILTER_VALIDATE_EMAIL)) {
+                    if ($internal && (int) $internal->id === (int) Auth::id()) {
+                        // LF-100453: o autor nunca recebe o email directo a si
+                        // próprio (é também o consultor responsável e escolheu
+                        // «consultor»). Não é um problema de envio.
+                    } elseif ($internal && filter_var($internal->email, FILTER_VALIDATE_EMAIL)) {
                         $recipients[] = ['email' => $internal->email, 'name' => $internal->name];
                     } else {
                         $emailProblems[] = [
@@ -6918,7 +6924,19 @@ class ProcessManagementController extends Controller
                 $internal = $authorIsConsultant
                     ? ($proposal->creditManager()->first() ?? $proposal->creator)
                     : ($proposal->assignee ?? $proposal->creator);
-                if ($internal && (int) $internal->id !== (int) Auth::id()) {
+                if ($internal
+                    && (int) $internal->id !== (int) Auth::id()
+                    // LF-100453: um sino por nota e por utilizador — quem já
+                    // recebeu o da cópia gerida não recebe este. Decide-se pelo
+                    // sino que FOI gravado (o email vai primeiro e, se falhar, o
+                    // canal database nem corre; num processo «Recusado RGPD» a
+                    // cópia gerida é travada): nesses casos o LF-332 mantém-se.
+                    && !\Illuminate\Notifications\DatabaseNotification::query()
+                        ->where('notifiable_type', \App\Models\User::class)
+                        ->where('notifiable_id', $internal->id)
+                        ->where('type', \App\Notifications\ProcessNoteAddedNotification::class)
+                        ->where('data->data->note_id', $processNote->id)
+                        ->exists()) {
                     $internal->notify(new \App\Notifications\ProcessNoteSiteAlertNotification([
                         'proposal_id' => $proposal->id,
                         'proposal_number' => $proposal->number,
