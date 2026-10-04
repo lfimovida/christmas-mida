@@ -4987,14 +4987,20 @@ class ProcessManagementController extends Controller
             })(),
             // LF-100232 — each bank's DPA parts, shown under its DPA cell.
             'dpaCompositions' => (object) \App\Services\CreditSimulatorSettings::dpaCompositionsByBank(),
-            'bankFines' => \App\Models\BankFine::where('proposal_id', $proposal->id)
+            'bankFines' => (function () use ($proposal) {
+                // LF-1467: nome de cada cenário extra do mapa, pela chave.
+                $extraScenarioNames = \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
+                    ->whereNotNull('scenario_key')->orderBy('id')
+                    ->pluck('scenario_name', 'scenario_key')->all();
+
+                return \App\Models\BankFine::where('proposal_id', $proposal->id)
                 // Uma FINE expurgada (LF-100183) já não tem ficheiro nem nome:
                 // listá-la seria uma linha "Removido" com um link para bytes
                 // que já não existem. A linha fica na base de dados para a
                 // auditoria, fora da lista de trabalho.
                 ->whereNull('purged_at')
                 ->orderBy('created_at')
-                ->get(['id', 'bank_contact_id', 'bank_name', 'scenario_type', 'offer_label', 'original_name', 'path', 'created_at'])
+                ->get(['id', 'bank_contact_id', 'bank_name', 'scenario_type', 'scenario_key', 'offer_label', 'original_name', 'path', 'created_at'])
                 ->map(fn ($f) => [
                     'id' => $f->id,
                     'bank_contact_id' => $f->bank_contact_id,
@@ -5002,6 +5008,10 @@ class ProcessManagementController extends Controller
                     // LF-100181: uma FINE por banco POR CENÁRIO; a lista tem de
                     // dizer qual, senão duas FINEs do mesmo banco são iguais.
                     'scenario_type' => $f->scenario_type,
+                    // LF-1467: o cenário EXTRA (NULL = o de sempre do tipo).
+                    'scenario_key' => $f->scenario_key,
+                    // LF-1467: o nome do cenário extra, para a lista dizer em qual está.
+                    'scenario_name' => $f->scenario_key ? ($extraScenarioNames[$f->scenario_key] ?? null) : null,
                     'scenario_label' => \App\Support\SimulationScenarioType::label($f->scenario_type),
                     // LF-100380: a oferta, quando o banco tem mais do que uma
                     // neste cenário — é também o cabeçalho da coluna no mapa.
@@ -5010,7 +5020,8 @@ class ProcessManagementController extends Controller
                     // Authenticated stream, not a public /storage URL (LF-100074).
                     'url' => route('process.fines.view', ['id' => $proposal->id, 'fineId' => $f->id]),
                     'created_at' => $f->created_at,
-                ])->values(),
+                ])->values();
+            })(),
             'clientReport' => (function () use ($proposal) {
                 $r = \App\Models\ProposalClientReport::where('proposal_id', $proposal->id)->first();
                 // LF-1146 — a simulação de seguro que a GC carregou (se
@@ -9250,6 +9261,11 @@ class ProcessManagementController extends Controller
         $scenarioChanged = false;
         if ($request->has('scenario_type')) {
             $fine->scenario_type = $data['scenario_type'] ?? null;
+            // LF-1467: um cenário extra é de UM tipo; mudar o tipo da FINE tira-a
+            // dele (volta ao cenário de sempre do novo tipo).
+            if ($fine->isDirty('scenario_type')) {
+                $fine->scenario_key = null;
+            }
             $scenarioChanged = true;
         }
 
@@ -9281,6 +9297,7 @@ class ProcessManagementController extends Controller
                         $fine->bank_name,
                         $fine->scenario_type,
                         $fine->id,
+                        $fine->scenario_key,
                     );
                     $label = \App\Support\BankNameMatcher::normalize($fine->offer_label);
                     if ($slot->contains(fn ($f) => \App\Support\BankNameMatcher::normalize($f->offer_label ?? $f->bank_name) === $label)) {
@@ -10666,6 +10683,8 @@ class ProcessManagementController extends Controller
                 // LF-343: one of the five named rate scenarios. NULL keeps a
                 // free "multiopções" scenario (LF-303) or a map filled before.
                 'scenarios.*.type' => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Support\SimulationScenarioType::keys())],
+                // LF-1467: identidade de um cenário EXTRA do mesmo tipo.
+                'scenarios.*.key' => ['nullable', 'string', 'max:40', 'regex:/^[A-Za-z0-9_-]+$/'],
                 'scenarios.*.loan_amount' => 'nullable|string|max:255',
                 // LF-1150: IMT + Imposto do Selo são um valor DO CENÁRIO — não
                 // dependem do banco. Vem ao nível do cenário e é aplicado a
@@ -10736,9 +10755,34 @@ class ProcessManagementController extends Controller
                     }
                 }
 
+                // LF-1467: os cenários extra que o mapa gravado tinha. Quem desaparece
+                // neste pedido foi apagado pela GC (ver abaixo).
+                $previousKeys = FundingSimulationMap::where('proposal_id', $proposal->id)
+                    ->whereNotNull('scenario_key')->distinct()->pluck('scenario_key')->all();
+                // As linhas desses cenários (nome, colunas e valores): a FINE que volta
+                // ao base leva a sua coluna com ela (ver returnFinesToBaseScenario).
+                $previousRows = FundingSimulationMap::where('proposal_id', $proposal->id)
+                    ->whereNotNull('scenario_key')->orderBy('id')->get();
+                $mapWasSaved = FundingSimulationMap::where('proposal_id', $proposal->id)->exists();
+
                 FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
 
+                // LF-1467: o nome de um cenário extra nunca é vazio nem repete o de
+                // outro extra do mesmo tipo, nem o rótulo do base («Taxa mista») —
+                // o cliente, o relatório e a Mida distinguem-nos por ele. O editor
+                // já o impede; isto é a rede. Os nomes acertados voltam na resposta.
+                $usedExtraNames = [];
+                $renamedExtras = [];
                 foreach ($scenarios as $scenarioIndex => $scenario) {
+                    $scenarioName = $scenario['name'] ?? null;
+                    if (($scenario['key'] ?? null) !== null && $scenario['key'] !== '') {
+                        $typeKey = (string) ($scenario['type'] ?? '');
+                        $scenarioName = self::uniqueExtraScenarioName((string) $scenarioName, $scenario['type'] ?? null, $usedExtraNames[$typeKey] ?? []);
+                        $usedExtraNames[$typeKey][] = \App\Support\BankNameMatcher::normalize($scenarioName);
+                        if ($scenarioName !== ($scenario['name'] ?? null)) {
+                            $renamedExtras[$scenario['key']] = $scenarioName;
+                        }
+                    }
                     // LF-1150 — o valor COMUM dos impostos da escritura deste
                     // cenário. `null` (chave ausente) = payload legado, anterior a
                     // esta funcionalidade: nesse caso cada coluna vale o que trouxer,
@@ -10764,8 +10808,9 @@ class ProcessManagementController extends Controller
                         FundingSimulationMap::create([
                             'proposal_id' => $proposal->id,
                             'scenario_index' => $scenarioIndex,
-                            'scenario_name' => $scenario['name'] ?? null,
+                            'scenario_name' => $scenarioName,
                             'scenario_type' => $scenario['type'] ?? null,
+                            'scenario_key' => ($scenario['key'] ?? null) !== '' ? ($scenario['key'] ?? null) : null,
                             // "Valor do empréstimo" agora é por banco.
                             'loan_amount' => $bankData['loan_amount'] ?? ($expenses['valorEmprestimo'] ?? $scenario['loan_amount'] ?? null),
                             'valor_aquisicao' => $expenses['valorAquisicao'] ?? null,
@@ -10808,7 +10853,38 @@ class ProcessManagementController extends Controller
                     }
                 }
 
-                return ['version' => (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0)];
+                // LF-1467: um cenário extra apagado devolve as suas FINEs ao cenário
+                // de sempre (chave a NULL), na MESMA transação. Sem isto ficavam
+                // com uma chave que já não existe: listadas em «FINEs submetidas»
+                // mas sem alimentar cenário nenhum (sem link para o cliente, a
+                // Mida ignora-as, fora do Substituir). Só as chaves que ESTAVAM no
+                // mapa gravado: a FINE de um «Novo cenário» acabado de submeter
+                // ainda não tem separador gravado e não pode perder a chave num
+                // autosave que começou antes dele. Compara com as chaves do
+                // pedido (não com as linhas): um separador momentaneamente sem
+                // bancos nomeados continua a existir.
+                //
+                // Também as chaves órfãs (uma FINE com chave que o mapa gravado não
+                // tinha), mas só quando já havia mapa gravado: com mapa, o «Novo
+                // cenário» grava o separador na mesma transação (e muda a versão,
+                // logo um autosave antigo leva 409); sem mapa, o separador só existe
+                // no editor até ao 1.º autosave.
+                $keptKeys = collect($scenarios)->pluck('key')->filter()->all();
+                $candidateKeys = $previousKeys;
+                if ($mapWasSaved) {
+                    $candidateKeys = array_merge($candidateKeys, \App\Models\BankFine::where('proposal_id', $proposal->id)
+                        ->whereNotNull('scenario_key')->distinct()->pluck('scenario_key')->all());
+                }
+                $removedKeys = array_values(array_unique(array_diff($candidateKeys, $keptKeys)));
+                $returned = $removedKeys
+                    ? $this->returnFinesToBaseScenario($proposal, $removedKeys, $previousRows)
+                    : ['ids' => [], 'columns' => []];
+
+                return [
+                    'version' => (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0),
+                    'returned' => $returned,
+                    'renamed' => $renamedExtras,
+                ];
             });
         } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
             // O índice único (processo, cenário, banco) usa uma colagem que também
@@ -10828,6 +10904,7 @@ class ProcessManagementController extends Controller
             ], 409);
         }
         $newVersion = $outcome['version'];
+        $returnedFines = $outcome['returned']['ids'] ?? [];
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
@@ -10841,7 +10918,174 @@ class ProcessManagementController extends Controller
             'success' => true,
             'message' => 'Simulation map updated successfully',
             'version' => $newVersion,
+            // LF-1467: FINEs que voltaram ao cenário base (separador apagado): o
+            // editor recarrega a lista «FINEs submetidas».
+            'returned_fine_ids' => $returnedFines,
+            // E as colunas que vieram com elas para o separador base.
+            'returned_columns' => $outcome['returned']['columns'] ?? [],
+            // LF-1467: nome final de cada cenário extra que o servidor acertou
+            // (vazio ou repetido), por chave — o editor passa a mostrá-lo.
+            'scenario_names' => (object) ($outcome['renamed'] ?? []),
         ]);
+    }
+
+    /**
+     * LF-1467 — o nome de um cenário extra: o dado, ou «<tipo> <n>» se vier
+     * vazio; nunca o rótulo do cenário base do mesmo tipo («Taxa mista») nem um
+     * nome em $taken (normalizados) — esses levam « (n)».
+     */
+    private static function uniqueExtraScenarioName(string $name, ?string $type, array $taken): string
+    {
+        $typeLabel = \App\Support\SimulationScenarioType::label($type) ?? 'Cenário';
+        $taken[] = \App\Support\BankNameMatcher::normalize($typeLabel);
+        $name = trim(preg_replace('/\s+/u', ' ', $name));
+        $isTaken = fn (string $candidate) => in_array(\App\Support\BankNameMatcher::normalize($candidate), $taken, true);
+        if ($name === '') {
+            for ($n = 2; $n < 99 && $isTaken("{$typeLabel} {$n}"); $n++);
+
+            return "{$typeLabel} {$n}";
+        }
+        return self::uniqueWithSuffix($name, $taken);
+    }
+
+    /**
+     * LF-1467 — $name, ou «$name (n)» com o 1.º n livre em $taken (normalizados).
+     * Um « (n)» que o nome já traga sai antes do sufixo: nunca «Obras (2) (2)».
+     */
+    private static function uniqueWithSuffix(string $name, array $taken): string
+    {
+        $isTaken = fn (string $candidate) => in_array(\App\Support\BankNameMatcher::normalize($candidate), $taken, true);
+        $unique = mb_substr($name, 0, \App\Models\BankFine::OFFER_LABEL_MAX);
+        if (! $isTaken($unique)) {
+            return $unique;
+        }
+        $stem = trim(preg_replace('/\s*\(\d+\)$/u', '', $name));
+        $stem = $stem !== '' ? $stem : $name;
+        for ($n = 2; $n < 99; $n++) {
+            $unique = mb_substr($stem, 0, \App\Models\BankFine::OFFER_LABEL_MAX - 5) . " ({$n})";
+            if (! $isTaken($unique)) {
+                break;
+            }
+        }
+
+        return $unique;
+    }
+
+    /**
+     * LF-1467 — as FINEs de cenários extra que deixaram de existir voltam ao
+     * cenário de sempre do seu tipo (chave a NULL), SEMPRE como OFERTA EXTRA
+     * (offer_label «<banco> – <cenário>», o mecanismo da «Nova coluna»), nunca
+     * como a principal do banco. Porquê: a coluna do banco no base tem números
+     * que essa FINE não produziu (de outra FINE, ou escritos à mão); tornar a
+     * que volta principal punha o «Ver FINE» do cliente a abri-la por trás
+     * desses números (revisões B r2 HIGH e A r3 MED-1).
+     *
+     * A coluna vem com ela: os valores que a FINE tinha no separador apagado
+     * passam ao separador base como coluna extra com esse nome, ligada à FINE —
+     * o cliente vê-a e nada se escreve de novo. Sem valores lá (ou sem base do
+     * tipo), fica só a oferta, sem coluna. Uma FINE que já era oferta mantém o
+     * nome. Nomes repetidos levam « (n)». Locked: chamar dentro da transação do
+     * mapa, DEPOIS de gravadas as linhas novas.
+     *
+     * @param  \Illuminate\Support\Collection  $previousRows  linhas extra do mapa gravado (antes de apagar)
+     * @return array{ids: array<int>, columns: array<int, array{scenario_type: ?string, bank: array}>}
+     */
+    private function returnFinesToBaseScenario(Proposal $proposal, array $keys, $previousRows): array
+    {
+        $fines = \App\Models\BankFine::where('proposal_id', $proposal->id)
+            ->whereIn('scenario_key', $keys)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+        $names = [];
+        $rowOfFine = [];
+        $copied = [];
+        foreach ($previousRows as $row) {
+            if (in_array($row->scenario_key, $keys, true)) {
+                $names[$row->scenario_key] ??= $row->scenario_name;
+                if ($row->source_bank_fine_id) {
+                    $rowOfFine[(int) $row->source_bank_fine_id] ??= $row;
+                }
+            }
+        }
+
+        foreach ($fines as $fine) {
+            $oldKey = $fine->scenario_key;
+            $fine->scenario_key = null;
+            if ($fine->purged_at !== null) {
+                $fine->save();
+                continue;
+            }
+            $oldRow = $rowOfFine[$fine->id] ?? null;
+            $type = $oldRow?->scenario_type ?? $fine->scenario_type;
+            // O separador base do tipo, como acabou de ser gravado.
+            $baseRows = FundingSimulationMap::where('proposal_id', $proposal->id)
+                ->whereNull('scenario_key')
+                ->when($type !== null, fn ($q) => $q->where('scenario_type', $type), fn ($q) => $q->whereNull('scenario_type'))
+                ->orderBy('scenario_index')->orderBy('id')->get();
+            $baseIndex = $baseRows->first()?->scenario_index;
+            $baseTab = $baseIndex === null ? collect() : $baseRows->where('scenario_index', $baseIndex);
+
+            // Nomes tomados: as ofertas do banco no base e as colunas do separador base.
+            $bank = $fine->bank_contact_id ? \App\Models\BankContact::find($fine->bank_contact_id) : null;
+            $slot = $this->lockedFineSlot($proposal, $bank, $fine->bank_name, $fine->scenario_type, $fine->id);
+            $taken = $slot->toBase()->map(fn ($f) => \App\Support\BankNameMatcher::normalize($f->offer_label ?? $f->bank_name))
+                ->merge($baseTab->toBase()->map(fn ($r) => \App\Support\BankNameMatcher::normalize((string) $r->bank_name)))
+                ->all();
+
+            if (trim((string) $fine->offer_label) !== '') {
+                $label = $fine->offer_label;
+            } else {
+                $column = $oldRow?->bank_name ?: (string) $fine->bank_name;
+                $scenarioName = trim((string) ($names[$oldKey] ?? ''));
+                $label = ($scenarioName !== '' ? \App\Models\BankFine::offerColumnName($column, $scenarioName) : null)
+                    ?? \App\Models\BankFine::offerColumnName($column, 'Outro cenário')
+                    ?? mb_substr($column . ' – Outro cenário', 0, \App\Models\BankFine::OFFER_LABEL_MAX);
+            }
+            $fine->offer_label = self::uniqueWithSuffix($label, $taken);
+            $fine->save();
+
+            // Só os valores da coluna (fora o que é do cenário ou da linha).
+            $values = $oldRow === null ? [] : \Illuminate\Support\Arr::except($oldRow->getAttributes(), [
+                'id', 'proposal_id', 'scenario_index', 'scenario_name', 'scenario_type', 'scenario_key',
+                'impostos_escritura_comum', 'created_at', 'updated_at',
+            ]);
+            if ($oldRow !== null && $baseIndex !== null && \App\Services\SimulationMapService::bankColumnHasValue($values)) {
+                $first = $baseTab->first();
+                $common = $first->impostos_escritura_comum;
+                // Os impostos da coluna são os do separador de onde vem (o valor
+                // efetivo que lá tinha, comum desse separador ou próprio): ficam
+                // PRÓPRIOS, senão o comum do base reescrevia-os no autosave seguinte
+                // (revisão A r4 LOW-1).
+                if (trim((string) ($values['impostos_escritura'] ?? '')) !== '') {
+                    $values['impostos_escritura_proprio'] = true;
+                }
+                $copied[] = FundingSimulationMap::create(array_merge($values, [
+                    'proposal_id' => $proposal->id,
+                    'scenario_index' => $baseIndex,
+                    'scenario_name' => $first->scenario_name,
+                    'scenario_type' => $first->scenario_type,
+                    'scenario_key' => null,
+                    'impostos_escritura_comum' => $common,
+                    'bank_name' => $fine->offer_label,
+                    'source_bank_fine_id' => $fine->id,
+                ]));
+            }
+        }
+
+        return [
+            'ids' => $fines->pluck('id')->all(),
+            // As colunas copiadas para o base, na forma de scenariosFor(): o editor
+            // junta-as ao seu separador base ANTES de adotar a versão nova, ou o
+            // autosave seguinte (com essa versão) apagava-as (revisão A r4 MED).
+            'columns' => array_map(fn ($row) => [
+                'scenario_type' => $row->scenario_type,
+                'bank' => \Illuminate\Support\Arr::except($row->fresh()->getAttributes(), [
+                    'id', 'proposal_id', 'scenario_index', 'scenario_name', 'scenario_type', 'scenario_key',
+                    'impostos_escritura_comum', 'created_at', 'updated_at',
+                ]),
+            ], $copied),
+        ];
     }
 
     /**
@@ -11298,15 +11542,23 @@ class ProcessManagementController extends Controller
             // oferta nova com o seu nome (offer_label). Ausente = não há
             // conflito; havendo, a resposta é 409 e nada é apagado.
             // «main» = a oferta principal do banco, quando o lugar só tem ofertas a mais.
-            'fine_action'     => ['nullable', 'string', \Illuminate\Validation\Rule::in(['replace', 'new_offer', 'main'])],
+            'fine_action'     => ['nullable', 'string', \Illuminate\Validation\Rule::in(['replace', 'new_offer', 'main', 'new_scenario'])],
             'replace_fine_id' => ['nullable', 'integer', 'required_if:fine_action,replace'],
             'offer_label'     => ['nullable', 'string', 'max:' . \App\Models\BankFine::OFFER_LABEL_MAX, 'required_if:fine_action,new_offer'],
+            // LF-1467 — «Novo cenário»: outro caso (montante / finalidade) do
+            // mesmo tipo de taxa. O nome é o do separador do mapa.
+            'scenario_name'   => ['nullable', 'string', 'max:' . \App\Models\BankFine::OFFER_LABEL_MAX, 'required_if:fine_action,new_scenario'],
+            // O cenário EXTRA onde esta FINE entra (um «Novo cenário» criado
+            // antes); ausente = o cenário de sempre do tipo.
+            'scenario_key'    => ['nullable', 'string', 'max:40', 'regex:/^[A-Za-z0-9_-]+$/'],
         ], [
             'scenario_type.in' => 'Cenário inválido.',
-            'fine_action.in' => 'Escolha substituir a FINE existente ou criar um novo cenário de comparação.',
+            'fine_action.in' => 'Escolha substituir a FINE existente, juntar uma coluna neste cenário ou criar um novo cenário.',
             'replace_fine_id.required_if' => 'Escolha a FINE a substituir.',
-            'offer_label.required_if' => 'Dê um nome ao novo cenário de comparação.',
-            'offer_label.max' => 'O nome do novo cenário de comparação pode ter até ' . \App\Models\BankFine::OFFER_LABEL_MAX . ' caracteres.',
+            'offer_label.required_if' => 'Dê um nome à nova coluna.',
+            'offer_label.max' => 'O nome da nova coluna pode ter até ' . \App\Models\BankFine::OFFER_LABEL_MAX . ' caracteres.',
+            'scenario_name.required_if' => 'Dê um nome ao novo cenário.',
+            'scenario_name.max' => 'O nome do novo cenário pode ter até ' . \App\Models\BankFine::OFFER_LABEL_MAX . ' caracteres.',
         ]);
 
         // Scope the extraction to THIS proposal, and require a completed analysis:
@@ -11389,11 +11641,32 @@ class ProcessManagementController extends Controller
         // que lhes apontavam passam para a nova (aqui e no frontend, que devolve
         // o estado dele no próximo autosave).
         $replacedIds = [];
-        $result = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $bank, $bankName, $labelBank, $scenarioType, $storedPath, $extraction, $action, $validated, $existingPayload, &$replacedIds) {
+        $createdScenario = null;
+        // LF-1467: o cenário EXTRA onde esta FINE entra (null = o de sempre).
+        // «Novo cenário» abre um cenário próprio: chave nova, e a FINE é a
+        // principal do banco nele — não há lugar a partilhar com ninguém.
+        $targetKey = $validated['scenario_key'] ?? null;
+        $newScenario = $action === 'new_scenario';
+        $result = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $bank, $bankName, $labelBank, $scenarioType, $storedPath, $extraction, $action, $validated, $existingPayload, &$replacedIds, $targetKey, $newScenario, &$createdScenario) {
             // The slot, read under the process lock; the rules that decide what
             // this FINE does in it are shared with the manual upload.
-            $sameSlot = $this->lockedFineSlot($proposal, $bank, $bankName, $scenarioType);
-            $choice = self::fineSlotChoice($sameSlot, $action, $validated['replace_fine_id'] ?? null, $validated['offer_label'] ?? null, $labelBank);
+            // LF-1467: entrar num cenário extra que o mapa gravado não tem (apagado,
+            // ou inventado) deixava a FINE sem cenário nenhum: recusa-se.
+            if (! $newScenario && $targetKey !== null
+                && ! \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)->where('scenario_key', $targetKey)->exists()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Esse cenário já não existe no mapa. Atualize a página e escolha outro separador.',
+                ], 422);
+            }
+            if ($newScenario) {
+                $targetKey = \Illuminate\Support\Str::lower((string) \Illuminate\Support\Str::ulid());
+                $sameSlot = collect();
+                $choice = ['offer_label' => null, 'replace' => collect()];
+            } else {
+                $sameSlot = $this->lockedFineSlot($proposal, $bank, $bankName, $scenarioType, null, $targetKey);
+                $choice = self::fineSlotChoice($sameSlot, $action, $validated['replace_fine_id'] ?? null, $validated['offer_label'] ?? null, $labelBank);
+            }
             if (isset($choice['refusal'])) {
                 $refusal = $choice['refusal'];
 
@@ -11412,6 +11685,7 @@ class ProcessManagementController extends Controller
                 'bank_contact_id' => $bank?->id,
                 'bank_name'       => $bankName,
                 'scenario_type'   => $scenarioType,
+                'scenario_key'    => $targetKey,
                 'offer_label'     => $offerLabel,
                 'path'            => $storedPath,
                 'original_name'   => $extraction->original_filename,
@@ -11423,6 +11697,13 @@ class ProcessManagementController extends Controller
                 \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
                     ->whereIn('source_bank_fine_id', $replacedIds)
                     ->update(['source_bank_fine_id' => $bankFine->id]);
+            }
+
+            // LF-1467: o separador do «Novo cenário» nasce AQUI, na mesma transação
+            // que a FINE — a chave sozinha, sem separador, deixava a FINE em
+            // cenário nenhum até um autosave que podia nunca chegar.
+            if ($newScenario) {
+                $createdScenario = $this->createExtraScenarioTab($proposal, $bankFine, (string) $labelBank, (string) ($validated['scenario_name'] ?? ''));
             }
 
             return $bankFine;
@@ -11437,7 +11718,65 @@ class ProcessManagementController extends Controller
             'success' => true,
             'bank_fine' => $this->finePayload($proposal, $result),
             'replaced_fine_ids' => $replacedIds,
+            // LF-1467: o separador criado (nome final, sem repetidos) e a nova versão do mapa.
+            'scenario' => $createdScenario,
         ]);
+    }
+
+    /**
+     * LF-1467 — o separador de um «Novo cenário»: uma linha de mapa (a coluna do
+     * banco, já ligada à FINE) com a chave e o nome. O nome é o que a GC deu,
+     * com sufixo « (n)» se outro cenário extra do mesmo tipo (ou o base) já o
+     * tem. Um processo sem mapa gravado leva também a linha do cenário base.
+     * Locked: chamar dentro de writeUnlessRgpdWithdrawn.
+     *
+     * @return array{key:string, name:string, map_version:int, base_version:int}
+     */
+    private function createExtraScenarioTab(Proposal $proposal, \App\Models\BankFine $fine, string $bankColumn, string $requestedName): array
+    {
+        $taken = \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
+            ->whereNotNull('scenario_key')
+            ->when(
+                $fine->scenario_type !== null,
+                fn ($q) => $q->where('scenario_type', $fine->scenario_type),
+                fn ($q) => $q->whereNull('scenario_type')
+            )
+            ->pluck('scenario_name')
+            ->map(fn ($n) => \App\Support\BankNameMatcher::normalize((string) $n))
+            ->all();
+        $unique = self::uniqueExtraScenarioName($requestedName, $fine->scenario_type, $taken);
+        $column = $bankColumn !== '' ? $bankColumn : (string) $fine->bank_name;
+
+        // A versão do mapa ANTES deste separador: o editor só adota a nova se o
+        // seu token for esta. Com outro token (outra GC gravou entretanto), o
+        // seu próximo autosave tem de continuar a dar 409 — adotar às cegas
+        // apagava as colunas da outra GC (revisão A r2 HIGH-1).
+        $baseVersion = (int) (\App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0);
+        $maxIndex = \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)->max('scenario_index');
+        if ($maxIndex === null) {
+            // Processo sem mapa gravado: grava-se também o cenário base do tipo
+            // (a coluna do banco), senão a chave ficava órfã até ao 1.º autosave
+            // e a FINE caía no base ao lado da principal (revisão A r2 LOW-1).
+            \App\Models\FundingSimulationMap::create([
+                'proposal_id' => $proposal->id,
+                'scenario_index' => 0,
+                'scenario_type' => $fine->scenario_type,
+                'bank_name' => $column,
+            ]);
+            $maxIndex = 0;
+        }
+        \App\Models\FundingSimulationMap::create([
+            'proposal_id' => $proposal->id,
+            'scenario_index' => (int) $maxIndex + 1,
+            'scenario_name' => $unique,
+            'scenario_type' => $fine->scenario_type,
+            'scenario_key' => $fine->scenario_key,
+            'bank_name' => $column,
+            'source_bank_fine_id' => $fine->id,
+        ]);
+        $version = (int) \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)->max('id');
+
+        return ['key' => $fine->scenario_key, 'name' => $unique, 'map_version' => $version, 'base_version' => $baseVersion];
     }
 
     /**
@@ -11448,10 +11787,17 @@ class ProcessManagementController extends Controller
      * offer of BCP). Purged rows are records of deleted FINEs, not FINEs.
      * Locked for update: call it inside writeUnlessRgpdWithdrawn.
      */
-    private function lockedFineSlot(Proposal $proposal, ?\App\Models\BankContact $bank, ?string $bankName, ?string $scenarioType, ?int $exceptId = null)
+    private function lockedFineSlot(Proposal $proposal, ?\App\Models\BankContact $bank, ?string $bankName, ?string $scenarioType, ?int $exceptId = null, ?string $scenarioKey = null)
     {
         return \App\Models\BankFine::where('proposal_id', $proposal->id)
             ->when($exceptId !== null, fn ($q) => $q->whereKeyNot($exceptId))
+            // LF-1467: um cenário extra do mesmo tipo é outro lugar; sem chave,
+            // o lugar de sempre (as FINEs anteriores têm todas chave NULL).
+            ->when(
+                $scenarioKey !== null,
+                fn ($q) => $q->where('scenario_key', $scenarioKey),
+                fn ($q) => $q->whereNull('scenario_key')
+            )
             ->when(
                 $scenarioType !== null,
                 fn ($q) => $q->where('scenario_type', $scenarioType),
@@ -11592,6 +11938,7 @@ class ProcessManagementController extends Controller
             'bank_contact_id' => $fine->bank_contact_id,
             'bank_name'       => $fine->bank_name,
             'scenario_type'   => $fine->scenario_type,
+            'scenario_key'    => $fine->scenario_key,
             'scenario_label'  => \App\Support\SimulationScenarioType::label($fine->scenario_type),
             'offer_label'     => $fine->offer_label,
             'original_name'   => $fine->original_name,

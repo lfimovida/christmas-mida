@@ -39,7 +39,14 @@ class SimulationMapService
                     'index' => (int) $idx,
                     'name' => $first->scenario_name,
                     'type' => $first->scenario_type,
-                    'type_label' => SimulationScenarioType::label($first->scenario_type),
+                    // LF-1467: identidade de um cenário EXTRA do mesmo tipo (NULL
+                    // = o cenário de sempre). Estável: o nome edita-se e a posição
+                    // muda quando se apaga um separador.
+                    'key' => $first->scenario_key,
+                    // O rótulo que o cliente, o relatório e a Mida mostram. Um
+                    // cenário extra com nome mostra o NOME («Taxa mista 2»); os
+                    // outros, o tipo, como sempre.
+                    'type_label' => self::scenarioDisplayLabel($first),
                     'loan_amount' => $first->loan_amount,
                     // LF-1150: IMT + Imposto do Selo do CENÁRIO. Gravado igual em
                     // todas as linhas (o mapa não tem tabela de cenários), mas
@@ -97,6 +104,17 @@ class SimulationMapService
                     ])->values()->all(),
                 ];
             })->values()->all();
+    }
+
+    /** LF-1467: o nome próprio de um cenário extra, senão o rótulo do tipo. */
+    private static function scenarioDisplayLabel(FundingSimulationMap $row): ?string
+    {
+        $name = trim((string) $row->scenario_name);
+        if ($row->scenario_key !== null && $row->scenario_key !== '' && $name !== '') {
+            return $name;
+        }
+
+        return SimulationScenarioType::label($row->scenario_type);
     }
 
     /**
@@ -288,7 +306,7 @@ class SimulationMapService
             // consentimento (LF-100183): o ficheiro já não existe.
             ->whereNull('purged_at')
             ->orderByDesc('id')
-            ->get(['id', 'bank_name', 'scenario_type', 'offer_label']);
+            ->get(['id', 'bank_name', 'scenario_type', 'scenario_key', 'offer_label']);
 
         // Two indexes, both "first seen wins" over an id-descending list, i.e.
         // most recent wins: the FINEs of THIS scenario, and the ones whose
@@ -297,8 +315,23 @@ class SimulationMapService
         // it is reached by that column's header, never by the bank's name, or
         // the CGD «aquisição» column would show the «aquisição + obras» FINE.
         $scenarioType = $scenario['type'] ?? null;
-        $fits = fn (BankFine $fine) => $fine->scenario_type === null
-            || ($scenarioType !== null && $fine->scenario_type === $scenarioType);
+        // LF-1467: uma FINE de um cenário EXTRA só serve esse cenário (mesma
+        // chave); e um cenário extra só aceita FINEs com a sua chave — as sem
+        // tipo (anteriores) continuam a servir qualquer cenário sem chave.
+        $scenarioKey = ($scenario['key'] ?? null) ?: null;
+        // Uma chave que o mapa gravado já não tem (separador apagado e ainda não
+        // gravado, ou estado antigo) não serve NENHUM separador: no base tomaria
+        // o lugar de uma coluna cujos números não produziu. O próximo autosave
+        // devolve-a ao base como oferta extra
+        // (ProcessManagementController::returnFinesToBaseScenario).
+        $liveKeys = FundingSimulationMap::where('proposal_id', $proposal->id)
+            ->whereNotNull('scenario_key')->distinct()->pluck('scenario_key')->flip()->all();
+        $keyOf = fn (BankFine $fine) => ! $fine->scenario_key
+            ? null
+            : (isset($liveKeys[$fine->scenario_key]) ? $fine->scenario_key : "\0orphan");
+        $fits = fn (BankFine $fine) => $keyOf($fine) === $scenarioKey
+            && ($fine->scenario_type === null
+                || ($scenarioType !== null && $fine->scenario_type === $scenarioType));
         $exact = [];
         $untyped = [];
         $byId = [];
@@ -306,6 +339,11 @@ class SimulationMapService
         $hasExtraOffer = [];
         foreach ($fines as $fine) {
             $byId[$fine->id] = $fine;
+            // LF-1467: as FINEs de outro cenário (extra ou o de sempre) não
+            // entram nos baldes deste.
+            if ($keyOf($fine) !== $scenarioKey) {
+                continue;
+            }
             $isOffer = $fine->offer_label !== null && trim($fine->offer_label) !== '';
             if ($isOffer && $fits($fine)) {
                 $hasExtraOffer[BankNameMatcher::canonical($fine->bank_name)] = true;
@@ -506,11 +544,31 @@ class SimulationMapService
                 // Só rotulamos o cenário quando há mais do que um publicável
                 // (LF-1090) — um processo de cenário único não tem "cenários".
                 'label'       => $multiple ? ($scenario['type_label'] ?? $scenario['name'] ?? null) : null,
-                'finesByBank' => self::finesForScenario($proposal, $scenario),
+                // LF-1467: o «Ver FINE» só numa coluna com números — uma coluna
+                // vazia não é uma oferta (não é escolhível, o relatório e a Mida
+                // ignoram-na), e a FINE por trás dela não sustenta nada que o
+                // cliente veja (ex.: a FINE que voltou de um cenário apagado).
+                'finesByBank' => self::finesWithValues($scenario, $fines = self::finesForScenario($proposal, $scenario)),
+                // As colunas cujo banco JÁ enviou a FINE (com ou sem números): a
+                // nota do total incompleto não diz «ainda não enviou» a quem enviou.
+                'banksWithFine' => array_keys($fines),
             ]);
         }
 
         return ['scenarios' => $scenarios, 'defaultPosition' => $defaultPosition, 'sentResolved' => $sentResolved];
+    }
+
+    /** LF-1467: só as colunas com valores próprios (bankColumnHasValue) ficam com a FINE. */
+    private static function finesWithValues(array $scenario, array $fines): array
+    {
+        $withValue = [];
+        foreach ($scenario['banks'] ?? [] as $bank) {
+            if (self::bankColumnHasValue($bank)) {
+                $withValue[(string) ($bank['bank_name'] ?? '')] = true;
+            }
+        }
+
+        return array_filter($fines, fn ($column) => isset($withValue[(string) $column]), ARRAY_FILTER_USE_KEY);
     }
 
     /**
@@ -527,7 +585,10 @@ class SimulationMapService
     {
         $type = trim((string) ($scenario['type'] ?? ''));
         if ($type !== '') {
-            return 'type:' . $type;
+            // LF-1467: dois cenários do mesmo tipo distinguem-se pela chave.
+            $key = trim((string) ($scenario['key'] ?? ''));
+
+            return 'type:' . $type . ($key !== '' ? '#' . $key : '');
         }
 
         return 'name:' . trim((string) ($scenario['name'] ?? ''));

@@ -85,7 +85,14 @@ export function simFineScenarioOptions() {
 }
 
 // Nome a mostrar num separador de cenário: o tipo, o nome livre, ou a ordem.
+// LF-1467: um cenário EXTRA do mesmo tipo (`key`) mostra o NOME que a GC lhe
+// deu; os cenários de sempre mostram o tipo, como antes.
+export function simScenarioHasOwnName(scenario) {
+    return !!scenario?.key && String(scenario?.name ?? "").trim() !== "";
+}
+
 export function simScenarioLabel(scenario, index = 0) {
+    if (simScenarioHasOwnName(scenario)) return String(scenario.name).trim();
     return simScenarioTypeLabel(scenario?.type) || scenario?.name || `Cenário ${index + 1}`;
 }
 
@@ -96,14 +103,16 @@ export function simScenarioLabel(scenario, index = 0) {
 export function simScenarioLabels(scenarios = []) {
     const totals = scenarios.reduce((acc, s) => {
         const key = s?.type || null;
-        if (key) acc[key] = (acc[key] || 0) + 1;
+        // LF-1467: os cenários extra têm nome próprio e não entram na numeração:
+        // o de sempre fica «Taxa mista», como o cliente, o relatório e a Mida o veem.
+        if (key && !simScenarioHasOwnName(s)) acc[key] = (acc[key] || 0) + 1;
         return acc;
     }, {});
     const seen = {};
     return scenarios.map((s, i) => {
         const label = simScenarioLabel(s, i);
         const key = s?.type || null;
-        if (!key || totals[key] < 2) return label;
+        if (!key || simScenarioHasOwnName(s) || totals[key] < 2) return label;
         seen[key] = (seen[key] || 0) + 1;
         return `${label} ${seen[key]}`;
     });
@@ -125,10 +134,72 @@ export function simScenarioLabels(scenarios = []) {
  * ao tamanho da lista. É o que mantém a GC no separador em que estava quando o
  * auto-save do cenário acabado de criar volta como props (08/09).
  */
+// LF-1467 (revisão A r2 HIGH-1) — o token de concorrência do editor depois de o
+// servidor criar o separador de um «Novo cenário». Só adota a versão nova se o
+// token era a versão de ANTES desse separador (`base_version`): com outro token
+// (outra GC gravou entretanto) fica o antigo, e o próximo autosave dá 409 em
+// vez de apagar as colunas dela.
+export function simTokenAfterServerTab(current, scenario) {
+    const next = scenario?.map_version;
+    const before = scenario?.base_version;
+    if (next == null || before == null) return current;
+    return Number(current ?? 0) === Number(before) ? Number(next) : current;
+}
+
+// LF-1467 (revisão A r4 MED) — as colunas que o servidor copiou para o
+// separador base quando a GC apagou um cenário extra (FINEs devolvidas como
+// ofertas). O autosave devolve-as com a versão que já as inclui; o editor junta-
+// -as ao seu separador base ANTES de adotar essa versão, para que o próximo
+// autosave as leve — senão passava a verificação de versão e apagava-as.
+// `columns`: [{ scenario_type, bank: <linha do mapa, como scenariosFor> }].
+// Uma coluna com um nome que o separador já tem não é duplicada.
+export function simMergeReturnedColumns(scenarios = [], columns = []) {
+    if (!Array.isArray(columns) || columns.length === 0) return scenarios;
+    const next = [...scenarios];
+    for (const entry of columns) {
+        const type = entry?.scenario_type || null;
+        const row = entry?.bank;
+        if (!row?.bank_name) continue;
+        const idx = next.findIndex(s => !s?.key && (s?.type || null) === type);
+        if (idx < 0) continue;
+        const tab = next[idx];
+        const norm = (v) => String(v ?? "").trim().toUpperCase();
+        if ((tab.banks || []).some(b => norm(b) === norm(row.bank_name))) continue;
+        const col = simScenarioFromBackend({ type, banks: [row] }, "", "");
+        const extend = (group, fresh) => {
+            const out = {};
+            const keys = new Set([...Object.keys(group || {}), ...Object.keys(fresh || {})]);
+            const n = (tab.banks || []).length;
+            for (const k of keys) {
+                const current = Array.isArray(group?.[k]) ? group[k] : Array(n).fill("");
+                out[k] = [...current, fresh?.[k]?.[0] ?? ""];
+            }
+            return out;
+        };
+        next[idx] = {
+            ...tab,
+            banks: [...(tab.banks || []), row.bank_name],
+            expenses: extend(tab.expenses, col.expenses),
+            rates: extend(tab.rates, col.rates),
+        };
+    }
+    return next;
+}
+
 export function simMatchingScenarioIndex(scenarios = [], previous = null, fallbackIdx = 0) {
     const n = scenarios.length;
     const clamp = (i) => Math.min(Math.max(i, 0), Math.max(n - 1, 0));
     if (!previous || n === 0) return clamp(fallbackIdx);
+    // LF-1467: a chave de um cenário extra é a sua identidade (o nome edita-se).
+    if (previous.key) {
+        const byKey = scenarios.findIndex(s => s.key === previous.key);
+        if (byKey >= 0) return byKey;
+    }
+    if (previous.type) {
+        // Dois cenários do mesmo tipo: o de sempre não é o extra.
+        const byType = scenarios.findIndex(s => s.type === previous.type && !s.key);
+        if (byType >= 0) return byType;
+    }
     if (previous.type) {
         const byType = scenarios.findIndex(s => s.type === previous.type);
         if (byType >= 0) return byType;
@@ -182,13 +253,15 @@ export function simColumnIsFilled(scenario, col) {
 // LF-100211 (B1): uma FINE que cria um separador passa só as colunas do
 // empréstimo ATUAL — copiar todas as colunas VAZIAS dos outros bancos fazia o
 // relatório desse cenário anunciar 6 bancos para 1 oferta.
-export function simScenarioLike(source, type, keepColumn = null) {
+export function simScenarioLike(source, type, keepColumn = null, { key = null, name = "" } = {}) {
     const cols = (source?.banks || [])
         .map((_, i) => i)
         .filter(i => !keepColumn || keepColumn(source.banks[i], i));
     return {
-        name: "",
+        name: name || "",
         type,
+        // LF-1467: só um cenário extra (aberto por «Novo cenário») tem chave.
+        ...(key ? { key } : {}),
         // Um cenário novo é uma OFERTA nova: as células ficam vazias. O comum
         // dos impostos é legado (LF-1150, revertido a 08/09) e vai sempre vazio.
         impostosEscrituraComum: "",
@@ -580,6 +653,8 @@ export function simScenarioFromBackend(sc, capital, acquisition = "") {
         name: sc.name || "",
         // Um dos cinco tipos de cenário (LF-343) ou null nos cenários livres.
         type: sc.type || null,
+        // LF-1467: identidade de um cenário extra do mesmo tipo (null = o de sempre).
+        key: sc.key || null,
         // LF-1150: IMT + Imposto do Selo do cenário. "" num mapa gravado antes
         // desta funcionalidade — cada coluna vale o que já lá estava.
         impostosEscrituraComum: sc.impostos_escritura_comum || "",
