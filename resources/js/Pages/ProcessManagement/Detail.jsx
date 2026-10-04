@@ -24,7 +24,7 @@ import FileInput from "@/Components/FileInput";
 import WhatsAppMedia, { whatsappAttachmentProblem, whatsappSaveCategoryOptions, WHATSAPP_ATTACHMENT_ACCEPT } from "@/Components/ProcessManagement/WhatsAppMedia";
 import AssignmentCard from "@/Components/AssignmentCard";
 import { FINANCING_TYPES, financingTypeLabel } from "@/lib/financingTypes";
-import { holdersIntegrityBanner, holderDocsStatusLine, DOCS_LINE_PENDING } from "@/lib/processHolderIntegrity";
+import { holdersIntegrityBanner, holderDocsStatusLine, docsBannerAction, DOCS_LINE_PENDING } from "@/lib/processHolderIntegrity";
 import axios from "axios";
 import {
     SIM_DEFAULT_BANKS,
@@ -1633,12 +1633,13 @@ function deliveryNote(delivery, forRgpd = false) {
     }
 }
 
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, firstHolderOptIn = false, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, resendAsksStage = false, resendStage = null, fundingProposal = null, addedAt = null, addedBy = null, onRemove = null, removing = false }) {
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, firstHolderOptIn = false, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, resendAsksStage = false, resendStage = null, fundingProposal = null, addedAt = null, addedBy = null, onRemove = null, removing = false, canRemindDocs = false, docsReminderSentToday = false, onDocsReminder = null }) {
     const [isEditing, setIsEditing] = useState(false);
     // Uma caixa por titular: a chave leva o id para as duas se lembrarem em
     // separado (LF-1086).
     const [collapsed, setCollapsed] = useCollapseMemory(`holder:${holderId ?? holderNumber}`);
     const [resendingDocs, setResendingDocs] = useState(false);
+    const [remindingDocs, setRemindingDocs] = useState(false);
     const [nameValue, setNameValue] = useState(holderName);
     const [emailValue, setEmailValue] = useState(email);
     const [phoneValue, setPhoneValue] = useState(phone);
@@ -2051,7 +2052,23 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                                 wrong message — the devolution email already carries the
                                 link plus what has to be corrected — so there the resend
                                 lives in the panel below instead. */}
-                            {onRgpdResend !== undefined && holderNumber === 1 && !docsReturnedAt && (
+                            {/* LF-1461: já submetido e com documentos em falta, o pedido
+                                original é recusado pelo servidor — oferece-se o lembrete
+                                (só o que falta; o link do cliente volta a aceitar esses). */}
+                            {holderNumber === 1 && onDocsReminder && docsBannerAction({ docsSubmitted, docsMissing, docsReturned: !!docsReturnedAt, canRemind: canRemindDocs }) === 'remind' && (
+                                <button
+                                    type="button"
+                                    onClick={() => { setRemindingDocs(true); onDocsReminder({ onFinish: () => setRemindingDocs(false) }); }}
+                                    disabled={remindingDocs || docsReminderSentToday}
+                                    title={docsReminderSentToday
+                                        ? 'Já foi enviado um lembrete a este cliente hoje'
+                                        : `Envia ao cliente por email e WhatsApp só os ${docsMissing} documentos em falta`}
+                                    className="px-4 py-1.5 rounded-full bg-accent text-white text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
+                                >
+                                    {remindingDocs ? 'A enviar…' : docsReminderSentToday ? 'Lembrado hoje' : `Lembrar cliente (${docsMissing} em falta)`}
+                                </button>
+                            )}
+                            {onRgpdResend !== undefined && holderNumber === 1 && !docsReturnedAt && docsBannerAction({ docsSubmitted, docsMissing, canRemind: canRemindDocs }) === 'resend' && (
                                 <div className="flex flex-col items-start sm:items-end gap-0.5">
                                     <button
                                         type="button"
@@ -8441,6 +8458,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             whatsappPhoneUsable={holder1Data.whatsapp_phone_usable !== false}
                                             requiredDocuments={holder1RequiredDocuments}
                                             docsSubmitted={docsSubmitted}
+                                            canRemindDocs={!!docsRequest.can_validate}
+                                            docsReminderSentToday={!!docsRequest.reminder_sent_today}
+                                            onDocsReminder={handleSendDocsReminder}
                                             docsHasToken={docsRequest.has_token}
                                             docsReturnedAt={!docsSubmitted ? docsRequest.last_rejection_at_formatted : null}
                                             docsReturnedNote={docsRequest.last_rejection_note}

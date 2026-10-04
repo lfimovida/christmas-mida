@@ -608,7 +608,7 @@ class ProcessManagementController extends Controller
         }
 
         if ($proposal->docs_submitted_at) {
-            return back()->withErrors(['docs_resend' => 'A documentação já foi submetida pelo cliente.']);
+            return back()->withErrors(['docs_resend' => 'A documentação já foi submetida pelo cliente. Se faltam documentos, usa «Lembrar cliente» (envia só o que falta e o link do cliente volta a aceitar esses documentos).']);
         }
 
         // Never (re)send a documents request unless RGPD is currently accepted by
