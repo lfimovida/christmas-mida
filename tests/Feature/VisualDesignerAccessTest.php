@@ -100,6 +100,13 @@ class VisualDesignerAccessTest extends TestCase
 
                     continue;
                 }
+                // `throttle:N,M` sem nome partilha UM contador por utilizador
+                // (a chave é só o id): depois de umas rotas com tecto (5/min na
+                // caixa de email, 10/min nos tickets) as seguintes davam 429
+                // antes de o middleware do designer correr, e o resultado
+                // dependia da ordem das rotas. A matriz testa a recusa do
+                // designer, não os tectos: cada chamada parte de um contador limpo.
+                Cache::flush();
                 $response = $this->actingAs($designer)->call($method, $this->uriFor($route));
                 $checked++;
                 // 403 E a frase deste middleware: um 403 do próprio controlador
