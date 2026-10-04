@@ -1,0 +1,129 @@
+import { useRef } from "react";
+import { useForm } from "@inertiajs/react";
+import SeoHead from "@/Components/SeoHead";
+import { attachmentProblems, sizeLabel } from "@/lib/clientEmail";
+
+/**
+ * LF-1459 — «Responder com o documento assinado»: a página do botão do email
+ * que a gestora enviou a partir do processo. Sem login (o token é o acesso,
+ * como na página de documentos). Mesma moldura das outras páginas públicas.
+ *
+ * Estados (decididos pelo servidor): open, received, expired, closed,
+ * awaiting_rgpd.
+ */
+export default function ClientEmailReply({ token, state, message, processNumber, subject, senderName, expiresAt, receivedAt, received = [], limits = {} }) {
+    const { data, setData, post, processing, errors, progress } = useForm({ files: [] });
+    const inputRef = useRef(null);
+    const problems = attachmentProblems(data.files, [], { ...limits, max_files: limits.max_files });
+
+    const submit = (e) => {
+        e.preventDefault();
+        if (problems.length || data.files.length === 0) return;
+        post(route("public.client-email-reply.upload", { token }), { forceFormData: true });
+    };
+
+    const serverError = errors.files || Object.entries(errors).find(([k]) => k.startsWith("files."))?.[1];
+
+    return (
+        <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
+            <SeoHead title="Responder com o documento assinado — Grupo L&F" />
+            <img src="/img/rgpd-flame.webp" alt="" aria-hidden="true" className="pointer-events-none absolute bottom-0 right-[2%] z-0 w-[42%] max-w-[560px] translate-y-[16%] select-none" />
+
+            <div className="relative z-10 mx-auto w-full max-w-3xl rounded-[20px] bg-white px-5 py-10 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
+                {state === "open" && (
+                    <>
+                        <h1 className="text-2xl font-black text-black sm:text-4xl">Envia-nos o documento assinado</h1>
+                        <p className="mt-4 leading-relaxed text-neutral-700">
+                            Processo de crédito <span className="font-bold text-black">{processNumber}</span>
+                            {subject ? <> — resposta ao email «<span className="font-bold text-black">{subject}</span>»</> : null}
+                            {senderName ? <> de {senderName}</> : null}.
+                        </p>
+
+                        <form onSubmit={submit} noValidate>
+                            <p className="mt-8 font-bold text-black">Os documentos assinados:</p>
+                            <p className="mt-1 text-sm text-neutral-500">
+                                {limits.label}. Até {limits.max_files} ficheiros. Podes enviar o PDF ou uma fotografia legível de cada página assinada.
+                            </p>
+                            <input
+                                ref={inputRef}
+                                id="files"
+                                type="file"
+                                multiple
+                                accept={limits.accept}
+                                className="hidden"
+                                onChange={(e) => {
+                                    const picked = Array.from(e.target.files || []);
+                                    setData("files", [...data.files, ...picked]);
+                                    e.target.value = "";
+                                }}
+                            />
+                            <button
+                                type="button"
+                                onClick={() => inputRef.current?.click()}
+                                className="mt-3 rounded-full bg-[#E6E6E6] px-6 py-2.5 text-sm font-bold text-black hover:bg-[#d9d9d9]"
+                            >
+                                Escolher ficheiros
+                            </button>
+
+                            {data.files.length > 0 && (
+                                <ul className="mt-3 space-y-1 text-sm text-neutral-700">
+                                    {data.files.map((f, i) => (
+                                        <li key={`${f.name}-${i}`} className="flex items-center gap-3">
+                                            <span className="truncate">{f.name}</span>
+                                            <span className="shrink-0 text-neutral-400">{sizeLabel(f.size)}</span>
+                                            <button type="button" onClick={() => setData("files", data.files.filter((_, j) => j !== i))} className="shrink-0 text-xs font-bold text-red-600 hover:underline">
+                                                Tirar
+                                            </button>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                            {problems.length > 0 && (
+                                <ul className="mt-2 text-xs text-red-600">{problems.map((p) => <li key={p}>{p}</li>)}</ul>
+                            )}
+                            {serverError && <p className="mt-2 text-xs text-red-600" role="alert">{serverError}</p>}
+
+                            {progress && (
+                                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#E6E6E6]">
+                                    <div className="h-full bg-[#E2A90C] transition-all" style={{ width: `${progress.percentage}%` }} />
+                                </div>
+                            )}
+
+                            <div className="mt-8">
+                                <button
+                                    type="submit"
+                                    disabled={processing || data.files.length === 0 || problems.length > 0}
+                                    className="w-full rounded-full bg-[#E2A90C] px-8 py-3 text-sm font-bold text-black hover:bg-[#c9970b] disabled:opacity-50 sm:w-auto"
+                                >
+                                    {processing ? "A enviar…" : "Enviar documentos assinados"}
+                                </button>
+                            </div>
+                            {expiresAt && <p className="mt-4 text-xs text-neutral-500">Este link está disponível até {expiresAt} e serve para uma resposta.</p>}
+                        </form>
+                    </>
+                )}
+
+                {state === "received" && (
+                    <>
+                        <h1 className="text-2xl font-black text-black sm:text-4xl">Recebemos os teus documentos</h1>
+                        <p className="mt-5 leading-relaxed text-neutral-700">
+                            Obrigado. Recebemos {received.length === 1 ? "o documento" : "os documentos"}
+                            {received.length > 0 ? <> <span className="font-bold text-black">{received.join(", ")}</span></> : null}
+                            {receivedAt ? ` em ${receivedAt}` : ""}. A tua gestora vai validá-{received.length === 1 ? "lo" : "los"} e damos seguimento ao processo {processNumber}.
+                        </p>
+                        <p className="mt-4 text-sm text-neutral-500">Precisas de enviar mais alguma coisa? Responde ao email ou fala com a tua gestora.</p>
+                    </>
+                )}
+
+                {["expired", "closed", "awaiting_rgpd"].includes(state) && (
+                    <>
+                        <h1 className="text-2xl font-black text-black sm:text-4xl">
+                            {state === "awaiting_rgpd" ? "Ainda não é possível enviar" : "Este link já não está ativo"}
+                        </h1>
+                        <p className="mt-5 leading-relaxed text-neutral-700">{message}</p>
+                    </>
+                )}
+            </div>
+        </div>
+    );
+}
