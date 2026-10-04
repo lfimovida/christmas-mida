@@ -11536,6 +11536,53 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * LF-100130 — «Cancelar» no diálogo de revisão da FINE analisada. A análise
+     * grava o PDF e a FineExtraction ANTES da confirmação; sem isto o ficheiro
+     * ficava no disco privado para sempre. Mesma autorização do analyzeFine.
+     * Idempotente: cancelar uma extração já cancelada responde 200.
+     */
+    public function cancelAnalysedFine(Request $request, $id, $extractionId)
+    {
+        if (! config('services.fine.enabled')) {
+            abort(404);
+        }
+
+        $this->checkBankManagerAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
+
+        $extraction = FineExtraction::where('id', $extractionId)
+            ->where('proposal_id', $proposal->id)
+            ->firstOrFail();
+
+        if ($extraction->status === FineExtraction::STATUS_CANCELLED || $extraction->purged_at !== null) {
+            return response()->json(['success' => true]);
+        }
+
+        if ($extraction->isApplied()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Esta FINE já foi submetida e não pode ser cancelada aqui.',
+            ], 409);
+        }
+
+        if (! $extraction->discardUnapplied(FineExtraction::STATUS_CANCELLED)) {
+            Log::warning('FINE cancel: could not delete the stored file', [
+                'proposal_id' => $proposal->id,
+                'extraction_id' => $extraction->id,
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Não foi possível apagar o ficheiro da FINE analisada.',
+            ], 500);
+        }
+
+        return response()->json(['success' => true]);
+    }
+
+    /**
      * O banco que a própria FINE identifica (Secção 1 — Mutuante) contra a coluna
      * do Mapa de Simulações a partir da qual a análise foi lançada.
      *
