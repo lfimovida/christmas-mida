@@ -13,7 +13,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const {
     fineDefaultScenarioName, fineTargetScenarioOptions, fineGroupTargets, fineSlotConflicts, fineNewScenario, fineTargetColumnIndex, fineColumnHasFine,
 } = await loadModule('lib/fineReview.js');
-const { simScenarioLabel, simScenarioLabels, simMatchingScenarioIndex, simScenarioFromBackend, simTokenAfterServerTab } = await loadModule('lib/simulationMap.js');
+const { simScenarioLabel, simScenarioLabels, simMatchingScenarioIndex, simScenarioFromBackend, simTokenAfterServerTab, simMergeReturnedColumns } = await loadModule('lib/simulationMap.js');
 const detail = readFileSync(join(root, 'resources/js/Pages/ProcessManagement/Detail.jsx'), 'utf8');
 
 const tab = (type, extra = {}) => ({ name: '', type, banks: ['CGD'], expenses: { valorAquisicao: [''], sourceBankFineId: [''] }, rates: {}, ...extra });
@@ -169,8 +169,8 @@ test('o token do mapa só segue o separador do servidor se era a versão de ante
 
 test('o editor mostra o nome que o servidor acertou e relê as FINEs devolvidas', () => {
     assert.match(detail, /data\?\.scenario_names/);
-    // O servidor copiou as colunas das FINEs devolvidas para o base: relê-se o mapa também.
-    assert.match(detail, /returned_fine_ids[\s\S]{0,120}router\.reload\(\{ only: \['bankFines', 'proposal'\] \}\)/);
+    // As colunas copiadas já foram juntas ao estado: relê-se só a lista de FINEs.
+    assert.match(detail, /returned_fine_ids[\s\S]{0,160}router\.reload\(\{ only: \['bankFines'\] \}\)/);
 });
 
 test('cliente: um banco que enviou a FINE mas tem a coluna vazia nunca é «ainda não enviou a FINE»', async () => {
@@ -184,4 +184,34 @@ test('cliente: um banco que enviou a FINE mas tem a coluna vazia nunca é «aind
     assert.doesNotMatch(sent.incompleteNote || '', /BPI ainda não enviou/);
     const notSent = simBuildView(sc, 'mensal', { hasFine: (b) => b === 'CGD' });
     assert.match(notSent.incompleteNote || '', /BPI ainda não enviou/);
+});
+
+test('as colunas copiadas pelo servidor entram no separador base antes de adotar a versão (revisão A r4 MED)', () => {
+    const base = simScenarioFromBackend({ type: 'mista', banks: [{ bank_name: 'CGD', prestacao: '800,00' }] }, '', '');
+    const other = simScenarioFromBackend({ type: 'fixa', banks: [{ bank_name: 'CGD', prestacao: '700,00' }] }, '', '');
+    const returned = [{ scenario_type: 'mista', bank: { bank_name: 'BPI – Obras', prestacao: '999,00', seguro_vida: '40,00', spread: '1,10', source_bank_fine_id: 43, impostos_escritura: '900,00', impostos_escritura_proprio: 1 } }];
+
+    const merged = simMergeReturnedColumns([other, base], returned);
+
+    // Só o separador base do tipo; o de outro tipo fica igual.
+    assert.equal(merged[0], other);
+    assert.deepEqual(merged[1].banks, ['CGD', 'BPI – Obras']);
+    assert.deepEqual(merged[1].expenses.prestacao, ['800,00', '999,00']);
+    assert.deepEqual(merged[1].expenses.sourceBankFineId, ['', '43']);
+    assert.deepEqual(merged[1].expenses.impostosEscritura, ['', '900,00']);
+    assert.deepEqual(merged[1].rates.spread, ['', '1,10']);
+    // Todas as listas por coluna ficam alinhadas com os bancos: o payload do autosave
+    // (buildSimMapPayload lê cada uma pelo índice da coluna) leva a coluna nova.
+    for (const group of [merged[1].expenses, merged[1].rates]) {
+        for (const [k, v] of Object.entries(group)) assert.equal(v.length, 2, k);
+    }
+    // Repetir não duplica (a resposta e o setScenarios podem correr os dois).
+    assert.deepEqual(simMergeReturnedColumns(merged, returned)[1].banks, ['CGD', 'BPI – Obras']);
+    // Sem colunas, o mesmo array.
+    const same = [base];
+    assert.equal(simMergeReturnedColumns(same, []), same);
+    // O editor junta-as no sucesso do autosave antes de adotar data.version, e já não recarrega o mapa.
+    const at = detail.indexOf('simMergeReturnedColumns(scenariosRef.current, returnedColumns)');
+    assert.ok(at > 0 && at < detail.indexOf('mapVersionRef.current = data.version'));
+    assert.doesNotMatch(detail, /router\.reload\(\{ only: \['bankFines', 'proposal'\] \}\)/);
 });

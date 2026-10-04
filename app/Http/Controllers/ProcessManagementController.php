@@ -10878,7 +10878,7 @@ class ProcessManagementController extends Controller
                 $removedKeys = array_values(array_unique(array_diff($candidateKeys, $keptKeys)));
                 $returned = $removedKeys
                     ? $this->returnFinesToBaseScenario($proposal, $removedKeys, $previousRows)
-                    : [];
+                    : ['ids' => [], 'columns' => []];
 
                 return [
                     'version' => (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0),
@@ -10904,7 +10904,7 @@ class ProcessManagementController extends Controller
             ], 409);
         }
         $newVersion = $outcome['version'];
-        $returnedFines = $outcome['returned'] ?? [];
+        $returnedFines = $outcome['returned']['ids'] ?? [];
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
@@ -10921,6 +10921,8 @@ class ProcessManagementController extends Controller
             // LF-1467: FINEs que voltaram ao cenário base (separador apagado): o
             // editor recarrega a lista «FINEs submetidas».
             'returned_fine_ids' => $returnedFines,
+            // E as colunas que vieram com elas para o separador base.
+            'returned_columns' => $outcome['returned']['columns'] ?? [],
             // LF-1467: nome final de cada cenário extra que o servidor acertou
             // (vazio ou repetido), por chave — o editor passa a mostrá-lo.
             'scenario_names' => (object) ($outcome['renamed'] ?? []),
@@ -10986,7 +10988,7 @@ class ProcessManagementController extends Controller
      * mapa, DEPOIS de gravadas as linhas novas.
      *
      * @param  \Illuminate\Support\Collection  $previousRows  linhas extra do mapa gravado (antes de apagar)
-     * @return array<int> ids das FINEs devolvidas
+     * @return array{ids: array<int>, columns: array<int, array{scenario_type: ?string, bank: array}>}
      */
     private function returnFinesToBaseScenario(Proposal $proposal, array $keys, $previousRows): array
     {
@@ -10997,6 +10999,7 @@ class ProcessManagementController extends Controller
             ->get();
         $names = [];
         $rowOfFine = [];
+        $copied = [];
         foreach ($previousRows as $row) {
             if (in_array($row->scenario_key, $keys, true)) {
                 $names[$row->scenario_key] ??= $row->scenario_name;
@@ -11050,10 +11053,14 @@ class ProcessManagementController extends Controller
             if ($oldRow !== null && $baseIndex !== null && \App\Services\SimulationMapService::bankColumnHasValue($values)) {
                 $first = $baseTab->first();
                 $common = $first->impostos_escritura_comum;
-                if (! $oldRow->impostos_escritura_proprio && $common !== null && $common !== '') {
-                    $values['impostos_escritura'] = $common;
+                // Os impostos da coluna são os do separador de onde vem (o valor
+                // efetivo que lá tinha, comum desse separador ou próprio): ficam
+                // PRÓPRIOS, senão o comum do base reescrevia-os no autosave seguinte
+                // (revisão A r4 LOW-1).
+                if (trim((string) ($values['impostos_escritura'] ?? '')) !== '') {
+                    $values['impostos_escritura_proprio'] = true;
                 }
-                FundingSimulationMap::create(array_merge($values, [
+                $copied[] = FundingSimulationMap::create(array_merge($values, [
                     'proposal_id' => $proposal->id,
                     'scenario_index' => $baseIndex,
                     'scenario_name' => $first->scenario_name,
@@ -11066,7 +11073,19 @@ class ProcessManagementController extends Controller
             }
         }
 
-        return $fines->pluck('id')->all();
+        return [
+            'ids' => $fines->pluck('id')->all(),
+            // As colunas copiadas para o base, na forma de scenariosFor(): o editor
+            // junta-as ao seu separador base ANTES de adotar a versão nova, ou o
+            // autosave seguinte (com essa versão) apagava-as (revisão A r4 MED).
+            'columns' => array_map(fn ($row) => [
+                'scenario_type' => $row->scenario_type,
+                'bank' => \Illuminate\Support\Arr::except($row->fresh()->getAttributes(), [
+                    'id', 'proposal_id', 'scenario_index', 'scenario_name', 'scenario_type', 'scenario_key',
+                    'impostos_escritura_comum', 'created_at', 'updated_at',
+                ]),
+            ], $copied),
+        ];
     }
 
     /**

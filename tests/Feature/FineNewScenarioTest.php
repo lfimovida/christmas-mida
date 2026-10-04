@@ -507,6 +507,46 @@ class FineNewScenarioTest extends TestCase
         $this->assertSame('350,00', collect($client['banks'])->firstWhere('bank_name', 'BPI')['prestacao']);
     }
 
+    /**
+     * Revisão A r4 MED: o autosave que apaga o separador devolve as colunas
+     * copiadas; o editor junta-as e o autosave seguinte, com a versão nova,
+     * leva-as — ficam. Também os impostos: os do separador apagado (LOW-1).
+     */
+    public function test_the_delete_response_carries_the_copied_columns_and_a_save_with_them_keeps_them(): void
+    {
+        $p = $this->makeProposal();
+        $url = route('process.update-simulation-map', ['id' => $p->id]);
+        $bpi = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'BPI', 'scenario_type' => 'mista', 'scenario_key' => 'k2', 'path' => 'x/bpi.pdf']);
+        $this->actingAs($this->gc)->patchJson($url, ['scenarios' => [
+            ['name' => '', 'type' => 'mista', 'key' => null, 'impostos_escritura_comum' => '500,00', 'banks' => [$this->payloadBank('CGD')]],
+            ['name' => 'Obras', 'type' => 'mista', 'key' => 'k2', 'impostos_escritura_comum' => '900,00', 'banks' => [$this->payloadBank('BPI', $bpi->id)]],
+        ]])->assertOk();
+
+        $res = $this->actingAs($this->gc)->patchJson($url, ['scenarios' => [
+            ['name' => '', 'type' => 'mista', 'key' => null, 'impostos_escritura_comum' => '500,00', 'banks' => [$this->payloadBank('CGD')]],
+        ]])->assertOk();
+
+        $columns = $res->json('returned_columns');
+        $this->assertCount(1, $columns);
+        $this->assertSame('mista', $columns[0]['scenario_type']);
+        $this->assertSame('BPI – Obras', $columns[0]['bank']['bank_name']);
+        $this->assertSame($bpi->id, (int) $columns[0]['bank']['source_bank_fine_id']);
+        $this->assertSame('350,00', $columns[0]['bank']['prestacao']);
+        // Os impostos da coluna são os do separador «Obras», não o comum do base.
+        $this->assertSame('900,00', $columns[0]['bank']['impostos_escritura']);
+        $this->assertSame((int) FundingSimulationMap::where('proposal_id', $p->id)->max('id'), $res->json('version'));
+
+        // O editor junta a coluna e grava logo a seguir com a versão nova: fica.
+        $merged = $this->payloadBank('BPI – Obras', $bpi->id);
+        $merged['expenses']['impostosEscritura'] = $columns[0]['bank']['impostos_escritura'];
+        $this->actingAs($this->gc)->patchJson($url, ['base_version' => $res->json('version'), 'scenarios' => [
+            ['name' => '', 'type' => 'mista', 'key' => null, 'impostos_escritura_comum' => '', 'banks' => [$this->payloadBank('CGD'), $merged]],
+        ]])->assertOk();
+        $base = SimulationMapService::scenariosFor($p)[0];
+        $this->assertSame(['CGD', 'BPI – Obras'], array_column($base['banks'], 'bank_name'));
+        $this->assertSame(['BPI – Obras' => $bpi->id], SimulationMapService::finesForScenario($p, $base));
+    }
+
     public function test_a_returning_fine_without_values_in_the_deleted_tab_is_an_extra_offer_without_a_column(): void
     {
         $p = $this->makeProposal();

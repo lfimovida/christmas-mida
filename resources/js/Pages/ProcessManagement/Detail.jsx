@@ -65,6 +65,7 @@ import {
     simTaxCopyToOthers,
     simMatchingScenarioIndex,
     simTokenAfterServerTab,
+    simMergeReturnedColumns,
     simScenarioTypeLabel,
     simAppendBankColumn,
     simBankCanonical,
@@ -4070,6 +4071,17 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 { scenarios: buildSimMapPayload(scen), base_version: mapVersionRef.current }
             );
             savedKeyRef.current = key; // this exact snapshot is now persisted
+            // LF-1467: as colunas que o servidor copiou para o separador base (FINEs
+            // de um cenário apagado) entram no estado AQUI, antes de se adotar a
+            // versão que já as inclui — no mesmo tique, sem nenhum autosave pelo
+            // meio. O snapshot gravado + essas colunas é o que o servidor tem.
+            const returnedColumns = Array.isArray(data?.returned_columns) ? data.returned_columns : [];
+            if (returnedColumns.length > 0) {
+                const merged = simMergeReturnedColumns(scenariosRef.current, returnedColumns);
+                scenariosRef.current = merged;
+                setScenarios(prev => simMergeReturnedColumns(prev, returnedColumns));
+                savedKeyRef.current = simMapPayloadKey(simMergeReturnedColumns(scen, returnedColumns));
+            }
             if (data && typeof data.version !== 'undefined') {
                 mapVersionRef.current = data.version; // keep the concurrency token in sync
             }
@@ -4080,11 +4092,10 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 setScenarios(prev => prev.map(s => (s?.key && renamed[s.key] != null ? { ...s, name: renamed[s.key] } : s)));
             }
             // LF-1467: FINEs de um separador apagado voltaram ao cenário base como
-            // ofertas extra, com a sua coluna copiada para o base pelo servidor:
-            // relê-se a lista «FINEs submetidas» e o mapa (o editor ressincroniza
-            // pelo conteúdo).
+            // ofertas extra (as colunas já foram juntas acima): relê-se só a lista
+            // «FINEs submetidas».
             if (Array.isArray(data?.returned_fine_ids) && data.returned_fine_ids.length > 0) {
-                router.reload({ only: ['bankFines', 'proposal'] });
+                router.reload({ only: ['bankFines'] });
             }
             saveFailuresRef.current = 0; // healthy again — clear the backoff
             setLastSavedAt(new Date());

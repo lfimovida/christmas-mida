@@ -146,6 +146,46 @@ export function simTokenAfterServerTab(current, scenario) {
     return Number(current ?? 0) === Number(before) ? Number(next) : current;
 }
 
+// LF-1467 (revisão A r4 MED) — as colunas que o servidor copiou para o
+// separador base quando a GC apagou um cenário extra (FINEs devolvidas como
+// ofertas). O autosave devolve-as com a versão que já as inclui; o editor junta-
+// -as ao seu separador base ANTES de adotar essa versão, para que o próximo
+// autosave as leve — senão passava a verificação de versão e apagava-as.
+// `columns`: [{ scenario_type, bank: <linha do mapa, como scenariosFor> }].
+// Uma coluna com um nome que o separador já tem não é duplicada.
+export function simMergeReturnedColumns(scenarios = [], columns = []) {
+    if (!Array.isArray(columns) || columns.length === 0) return scenarios;
+    const next = [...scenarios];
+    for (const entry of columns) {
+        const type = entry?.scenario_type || null;
+        const row = entry?.bank;
+        if (!row?.bank_name) continue;
+        const idx = next.findIndex(s => !s?.key && (s?.type || null) === type);
+        if (idx < 0) continue;
+        const tab = next[idx];
+        const norm = (v) => String(v ?? "").trim().toUpperCase();
+        if ((tab.banks || []).some(b => norm(b) === norm(row.bank_name))) continue;
+        const col = simScenarioFromBackend({ type, banks: [row] }, "", "");
+        const extend = (group, fresh) => {
+            const out = {};
+            const keys = new Set([...Object.keys(group || {}), ...Object.keys(fresh || {})]);
+            const n = (tab.banks || []).length;
+            for (const k of keys) {
+                const current = Array.isArray(group?.[k]) ? group[k] : Array(n).fill("");
+                out[k] = [...current, fresh?.[k]?.[0] ?? ""];
+            }
+            return out;
+        };
+        next[idx] = {
+            ...tab,
+            banks: [...(tab.banks || []), row.bank_name],
+            expenses: extend(tab.expenses, col.expenses),
+            rates: extend(tab.rates, col.rates),
+        };
+    }
+    return next;
+}
+
 export function simMatchingScenarioIndex(scenarios = [], previous = null, fallbackIdx = 0) {
     const n = scenarios.length;
     const clamp = (i) => Math.min(Math.max(i, 0), Math.max(n - 1, 0));
