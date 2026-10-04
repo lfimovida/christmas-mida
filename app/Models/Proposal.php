@@ -897,6 +897,18 @@ class Proposal extends Model
      * linhas de consentimento) continuam a poder enviar, como no resto da
      * plataforma; uma retirada/recusa num deles bloqueia na mesma.
      */
+    /**
+     * LF-100472: «Recusado RGPD» é terminal e o processo foi expurgado — as
+     * escritas que ainda lhe mexiam (notas, que podem seguir ao cliente, e o
+     * gestor do banco) recusam com esta frase. null = pode seguir.
+     */
+    public function rgpdRefusedWriteRefusal(): ?string
+    {
+        return $this->stage === 'Recusado RGPD'
+            ? 'O titular recusou o consentimento RGPD (Recusado RGPD): o processo está fechado e já não aceita alterações nem notas.'
+            : null;
+    }
+
     public function outgoingSendRefusal(): ?string
     {
         if (in_array($this->stage, self::COMPLETED_STAGES, true)) {

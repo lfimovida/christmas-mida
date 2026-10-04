@@ -6733,6 +6733,12 @@ class ProcessManagementController extends Controller
             abort(403, 'You do not have permission to add notes to this process');
         }
 
+        // LF-100472: «Recusado RGPD» está fechado e expurgado — a nota não se
+        // grava nem sai por email/WhatsApp. As notas já gravadas continuam visíveis.
+        if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
+            abort(403, $refusal, self::REFUSAL_REASON_HEADER);
+        }
+
         // O anexo decide-se ANTES de a nota ser gravada: um ficheiro recusado
         // não pode deixar para trás uma nota que diz ter ido com ele.
         $whatsappAttachment = $request->file('whatsapp_attachment');
@@ -7394,6 +7400,11 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
+
+        // LF-100472: o processo recusou o RGPD — não se mexe nos contactos dos bancos.
+        if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
+            abort(403, $refusal, self::REFUSAL_REASON_HEADER);
+        }
 
         $fields = array_intersect_key($data, array_flip(\App\Support\BankManagerPrecedence::FIELDS));
 
