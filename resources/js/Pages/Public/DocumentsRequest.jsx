@@ -321,6 +321,98 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
     );
 }
 
+/**
+ * LF-1460 — a secção «Imóvel» da página de documentos. Os ficheiros chegam à
+ * gestora logo que são carregados (não há validação); «Enviar à gestora» só a
+ * avisa de que o cliente terminou.
+ */
+function PropertyDocumentsSection({ token, propertyRequest }) {
+    const [sending, setSending] = useState(false);
+    const [error, setError] = useState(null);
+    const slots = propertyRequest.slots || [];
+    const canUpload = !!propertyRequest.canUpload;
+    const required = slots.filter((s) => s.is_required);
+    const requiredFilled = required.filter((s) => (s.uploaded || []).length > 0).length;
+    const anyFile = slots.some((s) => (s.uploaded || []).length > 0);
+
+    const send = () => {
+        if (sending || !anyFile) return;
+        setSending(true);
+        setError(null);
+        router.post(route("public.docs.property-submit", { token }), {}, {
+            preserveScroll: true,
+            onError: (errors) => setError(errors?.property_submit || "Não foi possível enviar. Tenta novamente."),
+            onFinish: () => setSending(false),
+        });
+    };
+
+    return (
+        <section id="imovel" className="border-2 border-[#E2A90C] rounded-2xl p-4 sm:p-6 my-8">
+            <div className="text-center mb-5">
+                <div className="inline-block bg-[#E2A90C] rounded-full px-6 py-2">
+                    <h3 className="text-black font-black text-lg sm:text-xl">Imóvel</h3>
+                </div>
+                <p className="text-gray-700 mt-3 text-sm sm:text-base">
+                    {propertyRequest.bankName
+                        ? <>Para o <strong>{propertyRequest.bankName}</strong> pedir a avaliação do imóvel, envia-nos os documentos abaixo.</>
+                        : <>Para o banco pedir a avaliação do imóvel, envia-nos os documentos abaixo.</>}
+                    {' '}<span className="text-sm text-gray-500">({requiredFilled} de {required.length} obrigatórios carregados)</span>
+                </p>
+                {propertyRequest.submittedAtFormatted && (
+                    <p className="text-sm text-green-700 mt-2">
+                        ✅ Avisaste a tua gestora em <strong>{propertyRequest.submittedAtFormatted}</strong>. Se faltar algum, podes acrescentá-lo aqui.
+                    </p>
+                )}
+                {!canUpload && propertyRequest.refusal && (
+                    <p className="text-sm text-gray-600 mt-2">{propertyRequest.refusal}</p>
+                )}
+            </div>
+
+            <div className="grid gap-4">
+                {slots.map((slot, i) => (
+                    <div key={slot.id} className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
+                        <div className="flex items-start gap-4">
+                            <div className="text-[#E2A90C] font-black text-3xl leading-none flex-shrink-0">{i + 1}</div>
+                            <div className="flex-1 min-w-0">
+                                <h4 className="font-bold text-black text-base">
+                                    {slot.title}
+                                    {!slot.is_required && <span className="ml-2 align-middle text-xs font-semibold text-gray-400">(opcional)</span>}
+                                </h4>
+                                {slot.subtitle && <p className="text-sm text-gray-600 mt-1">{slot.subtitle}</p>}
+                                <div className="mt-3">
+                                    <DocumentUploadSlot
+                                        token={token}
+                                        requiredDocId={slot.id}
+                                        uploaded={slot.uploaded || []}
+                                        disabled={!canUpload}
+                                    />
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                ))}
+            </div>
+
+            {canUpload && (
+                <div className="flex flex-col items-center gap-2 mt-6">
+                    <button
+                        type="button"
+                        onClick={send}
+                        disabled={!anyFile || sending}
+                        className={`px-8 py-3 rounded-full text-sm font-bold transition-colors ${anyFile && !sending ? 'bg-[#E2A90C] text-black hover:bg-[#c8950a]' : 'bg-gray-200 text-gray-500 cursor-not-allowed'}`}
+                    >
+                        {sending ? 'A enviar…' : 'Enviar à gestora'}
+                    </button>
+                    <p className="text-xs text-gray-500 max-w-md text-center">
+                        Os ficheiros ficam guardados assim que os carregas. Quando terminares, avisa a tua gestora.
+                    </p>
+                    {error && <p role="alert" className="text-sm text-red-600 font-semibold">{error}</p>}
+                </div>
+            )}
+        </section>
+    );
+}
+
 export default function DocumentsRequest({
     token,
     financingType,
@@ -340,6 +432,7 @@ export default function DocumentsRequest({
     firstHolder,
     hasSecondHolder,
     requiredDocuments,
+    propertyRequest = null,
 }) {
     // Optional documents (is_required === false) don't count towards the required
     // progress nor trigger the "missing documents" warning — they can still be
@@ -536,6 +629,13 @@ export default function DocumentsRequest({
                             )}
                         </p>
                     </div>
+                )}
+
+                {/* LF-1460 — secção «Imóvel»: os documentos que o banco precisa
+                    para a avaliação. Outro pedido, com as suas guardas: continua
+                    aberta depois de a documentação da análise estar validada. */}
+                {propertyRequest && !awaitingRgpd && (
+                    <PropertyDocumentsSection token={token} propertyRequest={propertyRequest} />
                 )}
 
                 {/* Edit mode: shown when nothing is submitted (incl. after a rejection) */}

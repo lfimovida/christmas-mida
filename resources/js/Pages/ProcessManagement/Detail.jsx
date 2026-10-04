@@ -16,6 +16,7 @@ import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal"
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
 import ResendDocsRequestModal from "@/Components/ProcessManagement/ResendDocsRequestModal";
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
+import PropertyDocsCard from "@/Components/ProcessManagement/PropertyDocsCard";
 import SendWithoutFineDialog from "@/Components/ProcessManagement/SendWithoutFineDialog";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
 import ProcessEmailCard from "@/Components/ProcessManagement/ProcessEmailCard";
@@ -7189,6 +7190,13 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const rgpdConsent = proposal?.rgpdConsent;
     const rgpdConsentsByHolder = proposal?.rgpdConsentsByHolder || [];
     const docsRequest = proposal?.docsRequest || {};
+    // LF-1460 — documentos do imóvel para a avaliação (null sem acesso aos documentos).
+    const propertyDocsRequest = proposal?.propertyDocsRequest || null;
+    const showPropertyDocs = !!propertyDocsRequest && propertyDocsRequest.applies !== false && (
+        !!propertyDocsRequest.requested_at_formatted
+        || proposal?.stage === 'Banco Selecionado'
+        || (propertyDocsRequest.slots || []).some((s) => (s.files || []).length > 0)
+    );
     // Identify which specific holder rejected (or expired) — needed so the
     // banner reads "2º titular (Maria) recusou em..." instead of generic.
     const rejectedHolderConsent = rgpdConsentsByHolder.find(c => c.status === 'rejected');
@@ -7725,8 +7733,24 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 }
             }
         }
+        // LF-1460 — os documentos do imóvel (para pedir a avaliação) vão ao
+        // banco por aqui, com o seu grupo «Imóvel». Fora do docGroups de
+        // propósito: esse alimenta o painel de validação, e estes não se validam.
+        for (const slot of (propertyDocsRequest?.slots || [])) {
+            for (const file of (slot.files || [])) {
+                if (!file?.id || file.purged || seen.has(file.id)) continue;
+                seen.add(file.id);
+                out.push({
+                    id: file.id,
+                    name: file.name || slot.title,
+                    type: slot.title,
+                    holder: 'Imóvel',
+                    category: ['Imóvel', slot.title].join(' · '),
+                });
+            }
+        }
         return out;
-    }, [docGroups]);
+    }, [docGroups, propertyDocsRequest]);
 
     // Lista fundida (todas as categorias) — usada pela lista "Documentos carregados".
     const submittedCategories = useMemo(
@@ -8931,6 +8955,15 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 whatsappMeta={proposal?.whatsappMeta || null}
                             />
                         </section>
+
+                        {/* LF-1460 — Documentos do Imóvel (avaliação bancária): o pedido
+                            ao cliente, o que ele já enviou e «Avaliação pedida em
+                            <data>» (estado dentro de Banco Selecionado). */}
+                        {showPropertyDocs && (
+                            <section id="property-docs-section" className="mb-6 sm:mb-8">
+                                <PropertyDocsCard proposalId={proposal?.id} request={propertyDocsRequest} />
+                            </section>
+                        )}
 
                         {/* Comunicação com os Bancos — lembretes e emails aos bancos
                             (pedido de simulações). Só existe depois de a GC ter
