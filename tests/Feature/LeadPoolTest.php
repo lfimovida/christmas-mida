@@ -213,18 +213,38 @@ class LeadPoolTest extends TestCase
             ->assertOk();
     }
 
-    public function test_origin_filter_resgatadas_only_shows_recovered_leads(): void
+    /**
+     * Desde 24/09 («update leads», Ivo) o sub-menu «Origem da Lead» é só
+     * Todas / Centro LF / Microsite: «Leads Resgatadas» já não é um separador
+     * (`?origin=resgatadas` cai em «Todas»). Uma lead resgatada continua a
+     * existir: aparece em «Todas», marcada como resgatada, e NÃO conta como
+     * Centro de Leads ativo (o separador exclui as resgatadas).
+     */
+    public function test_a_recovered_lead_shows_under_todas_and_not_under_the_centro_lf_bucket(): void
     {
         $ceo = $this->makeUser('CEO');
-        $active = $this->poolLead(['name' => 'Ativa']);
-        $recovered = $this->poolLead(['name' => 'Recuperada', 'pool_state' => 'resgatada', 'resgatada_at' => now()]);
+        $this->poolLead(['name' => 'Ativa']);
+        $this->poolLead(['name' => 'Recuperada', 'pool_state' => 'resgatada', 'resgatada_at' => now()]);
+
+        $names = fn ($leads) => collect($leads)->pluck('name')->sort()->values()->all();
 
         $this->actingAs($ceo)
-            ->get(route('leads.index', ['origin' => 'resgatadas']))
+            ->get(route('leads.index', ['origin' => 'centro_lf']))
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->component('Leads/Index')
-                ->where('leads', fn ($leads) => collect($leads)->pluck('name')->all() === ['Recuperada'])
+                ->where('leads', fn ($leads) => $names($leads) === ['Ativa'])
             );
+
+        foreach ([[], ['origin' => 'resgatadas']] as $query) {
+            $this->actingAs($ceo)
+                ->get(route('leads.index', $query))
+                ->assertInertia(fn (AssertableInertia $page) => $page
+                    ->where('filters.origin', 'todas')
+                    ->where('leads', fn ($leads) => $names($leads) === ['Ativa', 'Recuperada'])
+                    ->where('leads', fn ($leads) => collect($leads)->firstWhere('name', 'Recuperada')['is_resgatada'] === true
+                        && collect($leads)->firstWhere('name', 'Ativa')['is_resgatada'] === false)
+                );
+        }
     }
 
     public function test_priority_and_rating_quick_toggle(): void
