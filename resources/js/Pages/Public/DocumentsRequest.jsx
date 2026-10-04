@@ -1,5 +1,5 @@
 import { router, useForm } from "@inertiajs/react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FaInfoCircle } from "react-icons/fa";
 import SeoHead from "@/Components/SeoHead";
 import ApplicationLogo from "@/Components/ApplicationLogo";
@@ -321,6 +321,100 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
     );
 }
 
+/**
+ * LF-1460 — a secção «Imóvel» da página de documentos. Os ficheiros chegam à
+ * gestora logo que são carregados (não há validação); «Enviar à gestora» só a
+ * avisa de que o cliente terminou.
+ */
+function PropertyDocumentsSection({ token, propertyRequest }) {
+    const [sending, setSending] = useState(false);
+    const [error, setError] = useState(null);
+    const slots = propertyRequest.slots || [];
+    const canUpload = !!propertyRequest.canUpload;
+    const required = slots.filter((s) => s.is_required);
+    const requiredFilled = required.filter((s) => (s.uploaded || []).length > 0).length;
+    const anyFile = slots.some((s) => (s.uploaded || []).length > 0);
+
+    const send = () => {
+        if (sending || !anyFile) return;
+        setSending(true);
+        setError(null);
+        router.post(route("public.docs.property-submit", { token }), {}, {
+            preserveScroll: true,
+            onError: (errors) => setError(errors?.property_submit || "Não foi possível enviar. Tenta novamente."),
+            onFinish: () => setSending(false),
+        });
+    };
+
+    return (
+        <section id="imovel" className="min-w-0 scroll-mt-4 border-2 border-[#E2A90C] rounded-2xl p-3 sm:p-6 my-8">
+            <div className="text-center mb-5">
+                <div className="inline-block bg-[#E2A90C] rounded-full px-6 py-2">
+                    <h3 className="text-black font-black text-lg sm:text-xl">Imóvel</h3>
+                </div>
+                <p className="text-gray-700 mt-3 text-sm sm:text-base">
+                    {propertyRequest.bankName
+                        ? <>Para o <strong>{propertyRequest.bankName}</strong> pedir a avaliação do imóvel, envia-nos os documentos abaixo.</>
+                        : <>Para o banco pedir a avaliação do imóvel, envia-nos os documentos abaixo.</>}
+                    {' '}<span className="text-sm text-gray-500">({requiredFilled} de {required.length} obrigatórios carregados)</span>
+                </p>
+                {propertyRequest.submittedAtFormatted && (
+                    <p className="text-sm text-green-700 mt-2">
+                        ✅ Avisaste a tua gestora em <strong>{propertyRequest.submittedAtFormatted}</strong>. Se faltar algum, podes acrescentá-lo aqui.
+                    </p>
+                )}
+                {!canUpload && propertyRequest.refusal && (
+                    <p className="text-sm text-gray-600 mt-2">{propertyRequest.refusal}</p>
+                )}
+            </div>
+
+            {/* minmax(0,1fr) + min-w-0: um nome de ficheiro comprido não pode
+                alargar o cartão para fora da secção (revisão B, 400px). */}
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+                {slots.map((slot, i) => (
+                    <div key={slot.id} className="min-w-0 bg-white border border-gray-200 rounded-xl p-3 sm:p-4 shadow-sm">
+                        <div className="flex items-start gap-4">
+                            <div className="text-[#E2A90C] font-black text-3xl leading-none flex-shrink-0">{i + 1}</div>
+                            <div className="flex-1 min-w-0">
+                                <h4 className="font-bold text-black text-base">
+                                    {slot.title}
+                                    {!slot.is_required && <span className="ml-2 align-middle text-xs font-semibold text-gray-400">(opcional)</span>}
+                                </h4>
+                                {slot.subtitle && <p className="text-sm text-gray-600 mt-1">{slot.subtitle}</p>}
+                                <div className="mt-3">
+                                    <DocumentUploadSlot
+                                        token={token}
+                                        requiredDocId={slot.id}
+                                        uploaded={slot.uploaded || []}
+                                        disabled={!canUpload}
+                                    />
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                ))}
+            </div>
+
+            {canUpload && (
+                <div className="flex flex-col items-center gap-2 mt-6">
+                    <button
+                        type="button"
+                        onClick={send}
+                        disabled={!anyFile || sending}
+                        className={`px-8 py-3 rounded-full text-sm font-bold transition-colors ${anyFile && !sending ? 'bg-[#E2A90C] text-black hover:bg-[#c8950a]' : 'bg-gray-200 text-gray-500 cursor-not-allowed'}`}
+                    >
+                        {sending ? 'A enviar…' : 'Enviar à gestora'}
+                    </button>
+                    <p className="text-xs text-gray-500 max-w-md text-center">
+                        Os ficheiros ficam guardados assim que os carregas. Quando terminares, avisa a tua gestora.
+                    </p>
+                    {error && <p role="alert" className="text-sm text-red-600 font-semibold">{error}</p>}
+                </div>
+            )}
+        </section>
+    );
+}
+
 export default function DocumentsRequest({
     token,
     financingType,
@@ -328,6 +422,7 @@ export default function DocumentsRequest({
     awaitingRgpdHolders = [],
     isSubmitted,
     isApproved,
+    analysisClosed = false,
     rejectionPending,
     canSubmit,
     hasPending,
@@ -340,6 +435,7 @@ export default function DocumentsRequest({
     firstHolder,
     hasSecondHolder,
     requiredDocuments,
+    propertyRequest = null,
 }) {
     // Optional documents (is_required === false) don't count towards the required
     // progress nor trigger the "missing documents" warning — they can still be
@@ -386,7 +482,19 @@ export default function DocumentsRequest({
     // A titular without RGPD also freezes it: we may not process his documents
     // before he consents, and the backend refuses uploads and submissions
     // while that is true, so the page must not offer them.
-    const inEditMode = !isApproved && !awaitingRgpd;
+    // LF-1460 (revisão A do #535): com o processo para lá da fase documental a
+    // secção da análise é só de leitura — o servidor recusa upload e submissão.
+    const inEditMode = !isApproved && !awaitingRgpd && !analysisClosed;
+
+    // Revisão B do #535: depois da análise, quem chega aqui vem pelos documentos
+    // do imóvel — a página abre nessa secção e a análise fica numa linha.
+    const focusProperty = !!propertyRequest && !awaitingRgpd && (isApproved || analysisClosed);
+    useEffect(() => {
+        if (!focusProperty) return;
+        try {
+            document.getElementById('imovel')?.scrollIntoView({ block: 'start' });
+        } catch (e) { /* sem scroll, a página continua utilizável */ }
+    }, [focusProperty]);
 
     // "Maria Santos" / "Maria Santos e João Silva"
     const awaitingNames = (awaitingRgpdHolders || []).length > 1
@@ -414,7 +522,7 @@ export default function DocumentsRequest({
                         </h1>
                         <div className="inline-block bg-[#E2A90C] rounded-full px-8 py-3 mt-3">
                             <h2 className="text-black font-black text-xl sm:text-2xl">
-                                Análise de Crédito
+                                {focusProperty ? 'Avaliação do Imóvel' : 'Análise de Crédito'}
                             </h2>
                         </div>
                     </div>
@@ -494,8 +602,28 @@ export default function DocumentsRequest({
                     </div>
                 )}
 
+                {/* LF-1460: análise fechada — numa linha quando a página é do imóvel. */}
+                {focusProperty && (
+                    <p className="text-sm text-green-800 bg-green-50 border border-green-200 rounded-xl px-4 py-2 my-4 text-center">
+                        ✅ {isApproved
+                            ? <>Documentação da análise validada{approvedAtFormatted ? <> em <strong>{approvedAtFormatted}</strong></> : null}.</>
+                            : <>A fase de documentos da análise já terminou.</>}
+                    </p>
+                )}
+
+                {/* Fase documental terminada pela etapa, sem pedido do imóvel. */}
+                {!focusProperty && analysisClosed && !isApproved && !awaitingRgpd && (
+                    <div className="bg-blue-50 border border-blue-200 rounded-2xl p-8 text-center my-8">
+                        <p className="text-3xl mb-4">📁</p>
+                        <h3 className="text-xl font-bold text-blue-800 mb-2">A fase de documentos terminou</h3>
+                        <p className="text-blue-700">
+                            O teu processo já seguiu para a fase seguinte. Se precisares de enviar mais algum documento, fala com a tua gestora.
+                        </p>
+                    </div>
+                )}
+
                 {/* Approved — terminal positive state */}
-                {isApproved && (
+                {isApproved && !focusProperty && (
                     <div className="bg-green-50 border border-green-200 rounded-2xl p-8 text-center my-8">
                         <p className="text-3xl mb-4">✅</p>
                         <h3 className="text-xl font-bold text-green-800 mb-2">
@@ -514,7 +642,7 @@ export default function DocumentsRequest({
                     editable, so this is a non-terminal banner above the upload
                     list (not a read-only end state). Turns amber when the client
                     has uploaded documents that haven't been submitted yet. */}
-                {!isApproved && !awaitingRgpd && isSubmitted && (
+                {!isApproved && !awaitingRgpd && !analysisClosed && isSubmitted && (
                     <div className={`rounded-2xl p-6 text-center my-6 border ${hasPending ? 'bg-amber-50 border-amber-200' : 'bg-blue-50 border-blue-200'}`}>
                         <p className="text-2xl mb-2">{hasPending ? '🕒' : '✅'}</p>
                         <h3 className={`text-lg font-bold mb-1 ${hasPending ? 'text-amber-900' : 'text-blue-800'}`}>
@@ -536,6 +664,13 @@ export default function DocumentsRequest({
                             )}
                         </p>
                     </div>
+                )}
+
+                {/* LF-1460 — secção «Imóvel»: os documentos que o banco precisa
+                    para a avaliação. Outro pedido, com as suas guardas: continua
+                    aberta depois de a documentação da análise estar validada. */}
+                {propertyRequest && !awaitingRgpd && (
+                    <PropertyDocumentsSection token={token} propertyRequest={propertyRequest} />
                 )}
 
                 {/* Edit mode: shown when nothing is submitted (incl. after a rejection) */}

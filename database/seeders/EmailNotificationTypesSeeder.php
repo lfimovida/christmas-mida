@@ -368,6 +368,50 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'creator_id',
                 ],
             ],
+            // LF-1460 — o pedido dos documentos do imóvel para a avaliação
+            // bancária (a migração 2026_10_04_150100 tem as mesmas linhas).
+            [
+                'key' => 'funding_property_documents_request',
+                'name' => 'Pedido de Documentos do Imóvel ao Cliente (Avaliação)',
+                'description' => 'Email ao 1.º titular quando escolhe o banco (ou quando a gestora o pede): a lista dos documentos do imóvel que o banco precisa para a avaliação e o link da página de documentos.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'funding_property_documents_reminder',
+                'name' => 'Lembrete de Documentos do Imóvel em Falta',
+                'description' => 'Lembrete ao 1.º titular, 30 dias depois do pedido dos documentos do imóvel ou quando a gestora carrega em «Lembrar cliente», só com os documentos que faltam.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'funding_property_documents_submitted',
+                'name' => 'Cliente Enviou os Documentos do Imóvel (Notificação ao Staff)',
+                'description' => 'Dispara quando o cliente carrega em «Enviar à gestora» na secção «Imóvel» da página de documentos.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'mixed',
+                    'recipient_roles' => ['CreditManager', 'CEO'],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
             [
                 // LF-100094: o relatório que a Gestora de Crédito envia ao cliente
                 // (mapa de simulações + FINEs) passa por este portão. Semeado aqui
@@ -1325,6 +1369,7 @@ class EmailNotificationTypesSeeder extends Seeder
             'funding_deeded',
             'funding_created',
             'funding_documents_submitted',
+            'funding_property_documents_submitted',
             'funding_bank_selected',
             'client_report_sent',
             'funding_documents_rejected_consultant',
@@ -1350,6 +1395,7 @@ class EmailNotificationTypesSeeder extends Seeder
         // atribuída ao processo (credit_manager_id).
         $creditManagerKeys = [
             'funding_documents_submitted',
+            'funding_property_documents_submitted',
             'funding_rgpd_signed',
             'funding_bank_selected',
             'funding_stage_changed',

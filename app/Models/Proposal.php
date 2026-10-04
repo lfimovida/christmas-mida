@@ -37,6 +37,12 @@ class Proposal extends Model
         'bank_selected_at' => 'datetime',
         'banks_responded_by' => 'integer',
         'rgpd_consent_flow_exempt' => 'boolean',
+        // LF-1460 — o pedido dos documentos do imóvel (separado do ciclo docs_*).
+        'property_docs_requested_at' => 'datetime',
+        'property_docs_request_send_failed' => 'boolean',
+        'property_docs_submitted_at' => 'datetime',
+        'property_valuation_requested_at' => 'datetime',
+        'property_valuation_requested_by' => 'integer',
     ];
 
     /**
@@ -131,6 +137,34 @@ class Proposal extends Model
             && $stage !== 'Documentos requisitados'
             && !in_array($stage, self::BEFORE_DOCS_REQUEST_STAGES, true)
             && !in_array($stage, self::CLOSED_STAGES, true);
+    }
+
+    /**
+     * LF-1460 (revisão A do #535): a fase documental da análise já acabou para
+     * este processo — está para lá de «Documentos em validação» e ainda aberto
+     * (Documentos Aprovados, simulações, Banco Selecionado, Crédito Aprovado…),
+     * mesmo que a gestora o tenha avançado à mão sem a documentação aprovada.
+     * A página por token deixa então a secção da análise só de leitura: um
+     * «Submeter» dali puxava a etapa para trás, para «Documentos em validação»
+     * (#514 — a etapa nunca recua a partir da página do cliente). Para voltar a
+     * pedir documentos a gestora devolve o processo a «Documentos requisitados».
+     */
+    public const ANALYSIS_CLOSED_RESEND_REFUSAL = 'A fase de documentos deste processo já terminou: um reenvio sem devolver o processo mandava ao cliente um link fechado. Usa «Reenviar e devolver o processo a Documentos requisitados».';
+
+    public function analysisDocsClosedByStage(): bool
+    {
+        return self::stageIsPastDocsRequested($this->stage)
+            && !in_array($this->stage, self::DOCS_WINDOW_STAGES, true);
+    }
+
+    /** LF-1460: a etapa vem depois de $reference na ordem do funil (fechadas excluídas). */
+    public static function stageIsAfter(?string $stage, string $reference): bool
+    {
+        $order = array_keys(self::STAGE_TO_PENDING_SIDE);
+        $at = array_search($stage, $order, true);
+        $ref = array_search($reference, $order, true);
+
+        return $at !== false && $ref !== false && $at > $ref && !in_array($stage, self::CLOSED_STAGES, true);
     }
 
     public static function pendingSideForStage(?string $stage): ?string
@@ -1040,6 +1074,8 @@ class Proposal extends Model
     {
         return Document::where('proposal_id', $this->id)
             ->whereNotNull('funding_required_document_id')
+            // LF-1460: o imóvel é outro pedido, não se submete por aqui.
+            ->outsidePropertySlots()
             ->whereNull('submitted_at')
             ->exists();
     }

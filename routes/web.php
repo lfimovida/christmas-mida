@@ -317,6 +317,8 @@ Route::group(['prefix' => 'publico'], function () {
     Route::post('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'upload'])->name('public.docs.upload');
     Route::delete('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'deleteUpload'])->name('public.docs.delete');
     Route::post('/docs/{token}/submit', [\App\Http\Controllers\DocumentUploadController::class, 'submit'])->name('public.docs.submit');
+    // LF-1460 — «Enviar à gestora» da secção «Imóvel» (documentos para a avaliação).
+    Route::post('/docs/{token}/imovel/enviar', [\App\Http\Controllers\DocumentUploadController::class, 'submitProperty'])->name('public.docs.property-submit');
 
     // LF-1459 — «Responder com o documento assinado»: a resposta do cliente
     // ao email enviado do processo (token, sem login; a mecânica da /docs).
@@ -698,6 +700,20 @@ Route::middleware('auth')->group(function () {
         Route::post('/{proposalId}/docs/lembrete', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocsReminder'])
             ->middleware('authz:canManageDocsValidation')
             ->name('process.docs.reminder');
+        // LF-1460 — documentos do imóvel para a avaliação: pedir/reenviar,
+        // lembrar o cliente, e o estado «Avaliação pedida em <data>».
+        Route::post('/{proposalId}/imovel/pedido', [\App\Http\Controllers\ProcessManagementController::class, 'sendPropertyDocsRequest'])
+            ->middleware('authz:canManageDocsValidation')
+            ->name('process.property-docs.request');
+        Route::post('/{proposalId}/imovel/lembrete', [\App\Http\Controllers\ProcessManagementController::class, 'sendPropertyDocsReminder'])
+            ->middleware('authz:canManageDocsValidation')
+            ->name('process.property-docs.reminder');
+        Route::post('/{proposalId}/imovel/avaliacao', [\App\Http\Controllers\ProcessManagementController::class, 'markPropertyValuation'])
+            ->middleware('authz:canManageDocsValidation')
+            ->name('process.property-docs.valuation');
+        Route::post('/{proposalId}/imovel/documento', [\App\Http\Controllers\ProcessManagementController::class, 'uploadPropertyDocument'])
+            ->middleware('authz:canManageDocsValidation')
+            ->name('process.property-docs.upload');
         // Painel "Documentos Submetidos pelo Cliente" — ações por seleção (estado por documento).
         Route::post('/{proposalId}/docs/approve-selected', [\App\Http\Controllers\ProcessManagementController::class, 'approveSelectedDocs'])
             ->middleware('authz:canManageDocsValidation')
@@ -1439,6 +1455,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'index'])->name('admin.required-documents.index');
         Route::match(['put', 'post'], '/', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'update'])->name('admin.required-documents.update');
         Route::post('/confirmar', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'confirm'])->name('admin.required-documents.confirm');
+        // LF-1460 — pedido automático dos documentos do imóvel na escolha do banco.
+        Route::post('/imovel-automatico', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'updatePropertyAutoRequest'])->name('admin.required-documents.property-auto');
     });
 
     // Homepage content routes (CEO and MarketingDirector)

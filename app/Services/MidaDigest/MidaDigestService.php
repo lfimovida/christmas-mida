@@ -169,6 +169,8 @@ class MidaDigestService
 
         $count = Document::whereIn('proposal_id', $query->select('id'))
             ->whereNotNull('funding_required_document_id')
+            // LF-1460: os documentos do imóvel não se validam.
+            ->outsidePropertySlots()
             ->where('review_status', 'pending')
             ->count();
 

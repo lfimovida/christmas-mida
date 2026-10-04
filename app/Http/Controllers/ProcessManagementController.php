@@ -649,6 +649,13 @@ class ProcessManagementController extends Controller
             return back()->withErrors(['docs_resend' => 'O processo está encerrado — não é possível reenviar o pedido de documentos.']);
         }
 
+        // LF-1460 (revisão A, ronda 3): para lá da fase documental a página por
+        // token tem a análise fechada — um «Reenviar apenas» mandava ao cliente
+        // um link que lhe diz que a fase terminou. Só «Reenviar e devolver».
+        if (!$returnToDocsRequested && $proposal->analysisDocsClosedByStage()) {
+            return back()->withErrors(['docs_resend' => Proposal::ANALYSIS_CLOSED_RESEND_REFUSAL]);
+        }
+
         $docsWhatsApp = null;
         $ok = \App\Services\FundingDocumentRequestService::dispatch(
             $proposal,
@@ -766,6 +773,9 @@ class ProcessManagementController extends Controller
 
             $slotDocs = \App\Models\Document::where('proposal_id', $proposal->id)
                 ->whereNotNull('funding_required_document_id')
+                // LF-1460: os documentos do imóvel não dependem do tipo de
+                // financiamento — nunca se apagam numa mudança de tipo.
+                ->outsidePropertySlots()
                 ->get();
 
             // Old slot id → title, to decide what each existing document was for.
@@ -800,6 +810,22 @@ class ProcessManagementController extends Controller
                 DocumentStorageService::deleteFile($doc->path);
                 $doc->delete();
             }
+        }
+
+        // LF-1460 (revisão A, ronda 3): para lá da fase documental, sem nada
+        // para reabrir, o link levaria o cliente a uma secção fechada. O tipo
+        // e a limpeza da lista ficam; o pedido só sai com «Reenviar e devolver».
+        if (!$reopened && $proposal->analysisDocsClosedByStage()) {
+            ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => Auth::id(),
+                'description'        => 'Tipo de financiamento alterado de «' . ($validated['old_financing_type'] ?: '—')
+                    . '» para «' . ($newType ?: '—') . '»; pedido de documentos não reenviado (a fase de documentos já terminou).',
+            ]);
+
+            return back()->with('warning', 'Tipo de financiamento guardado. O processo já passou da fase de documentos, por isso o pedido não foi reenviado: '
+                . 'para pedir a nova lista, usa «Reenviar pedido» e devolve o processo a Documentos requisitados.');
         }
 
         try {
@@ -1013,6 +1039,157 @@ class ProcessManagementController extends Controller
         );
 
         return back()->withErrors(['docs_validate' => $why ?: 'Não foi possível reenviar — verifica o email do 1º titular.']);
+    }
+
+    /**
+     * LF-1460 — «Pedir documentos do imóvel» / «Reenviar»: o mesmo pedido que
+     * sai sozinho na escolha do banco, pela mão da gestora (o caminho quando
+     * Administração o pôs manual, ou quando o email não chegou). Não muda a
+     * etapa nem o ciclo dos documentos da análise.
+     */
+    public function sendPropertyDocsRequest(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode pedir os documentos do imóvel.');
+        }
+
+        if ($refusal = \App\Services\PropertyDocumentRequestService::requestRefusal($proposal)) {
+            return back()->withErrors(['property_docs' => $refusal]);
+        }
+
+        $whatsapp = null;
+        $wasSent = $proposal->property_docs_requested_at !== null;
+        $ok = \App\Services\PropertyDocumentRequestService::dispatch($proposal, Auth::user(), $whatsapp);
+
+        if (!$ok) {
+            if ($whatsapp?->status === 'sent') {
+                return back()->with('warning', 'O email do pedido dos documentos do imóvel não saiu, mas o cliente recebeu-o por WhatsApp.');
+            }
+            $why = \App\Models\ProposalEmailLog::failureWarning(
+                \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+            );
+
+            return back()->withErrors(['property_docs' => $why
+                ?: 'Não foi possível enviar o pedido dos documentos do imóvel. Verifica o email do 1.º titular e as Definições de Email.']);
+        }
+
+        return back()->with('success', ($wasSent ? 'Pedido dos documentos do imóvel reenviado' : 'Pedido dos documentos do imóvel enviado')
+            . ($whatsapp?->status === 'sent' ? ' por email e WhatsApp.' : ' por email.'));
+    }
+
+    /**
+     * LF-1460 — «Lembrar cliente (N em falta)» dos documentos do imóvel: a
+     * mecânica do LF-1461 (só o que falta, email + WhatsApp, um por dia).
+     */
+    public function sendPropertyDocsReminder(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode enviar lembretes ao cliente.');
+        }
+
+        if ($refusal = \App\Services\PropertyDocumentRequestService::remindRefusal($proposal)) {
+            return back()->withErrors(['property_docs' => $refusal]);
+        }
+
+        // Uma chave por processo e por dia, partilhada com o cron do dia 30, e
+        // a reivindicação atómica do LF-1461 — vivem no serviço.
+        try {
+            $result = \App\Services\PropertyDocumentRequestService::sendReminder($proposal, Auth::user());
+        } catch (\Throwable $e) {
+            Log::error('Lembrete manual dos documentos do imóvel falhou', ['proposal_id' => $proposal->id, 'error' => $e->getMessage()]);
+
+            return back()->withErrors(['property_docs' => 'Não foi possível enviar o lembrete. Tenta novamente.']);
+        }
+
+        if ($result === \App\Services\PropertyDocumentRequestService::REMINDER_ALREADY) {
+            return back()->withErrors(['property_docs' => 'Já foi enviado um lembrete dos documentos do imóvel a este cliente hoje.']);
+        }
+        if ($result !== \App\Services\PropertyDocumentRequestService::REMINDER_SENT) {
+            return back()->withErrors(['property_docs' => 'O lembrete não saiu. Verifica o email do 1.º titular e as Definições de Email.']);
+        }
+
+        return back()->with('success', 'Lembrete dos documentos do imóvel enviado ao cliente.');
+    }
+
+    /**
+     * LF-1460 — «Avaliação pedida em <data>»: o estado que a gestora marca
+     * dentro de «Banco Selecionado» (sem etapa nova — Q2 do cartão). Não muda
+     * a etapa.
+     */
+    public function markPropertyValuation(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode marcar a avaliação.');
+        }
+
+        // Revisão B do #535: a data é a do pedido ao banco (por omissão hoje),
+        // nunca no futuro — no calendário de Lisboa.
+        $validated = $request->validate([
+            'requested' => 'required|boolean',
+            'requested_on' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:' . now(Proposal::DOCS_WINDOW_TIMEZONE)->toDateString()],
+        ], [
+            'requested_on.before_or_equal' => 'A data do pedido de avaliação não pode ser no futuro.',
+        ]);
+        $requestedAt = !empty($validated['requested_on'])
+            ? \Illuminate\Support\Carbon::parse($validated['requested_on'] . ' 12:00', Proposal::DOCS_WINDOW_TIMEZONE)
+            : null;
+
+        if ($refusal = \App\Services\PropertyDocumentRequestService::valuationRefusal($proposal)) {
+            return back()->withErrors(['property_valuation' => $refusal]);
+        }
+
+        // Relido debaixo do bloqueio: a retirada pode ter fechado o processo
+        // entre a guarda acima e esta escrita.
+        $this->writeUnlessRgpdWithdrawn($proposal, fn () => \App\Services\PropertyDocumentRequestService::markValuationRequested(
+            $proposal, Auth::user(), (bool) $validated['requested'], $requestedAt
+        ));
+
+        return back()->with('success', $validated['requested'] ? 'Avaliação marcada como pedida.' : 'Marcação da avaliação retirada.');
+    }
+
+    /**
+     * LF-1460 (revisão B do #535) — a gestora arquiva um documento do imóvel
+     * que o cliente lhe mandou por outra via. Conta como recebido (a linha sai
+     * de «Em falta», o cliente deixa de ser lembrado). Mesmo acesso do pedido.
+     */
+    public function uploadPropertyDocument(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode carregar documentos do imóvel.');
+        }
+
+        $validated = $request->validate([
+            'required_document_id' => 'required|integer',
+            'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:16384',
+        ], [
+            'file.max' => 'O ficheiro não pode exceder 16MB.',
+        ]);
+
+        $slot = FundingRequiredDocument::query()->propertySlots()->whereKey((int) $validated['required_document_id'])->first();
+        if (!$slot) {
+            return back()->withErrors(['property_docs' => 'Esse documento não pertence à lista do imóvel.']);
+        }
+        if ($refusal = \App\Services\PropertyDocumentRequestService::staffUploadRefusal($proposal)) {
+            return back()->withErrors(['property_docs' => $refusal]);
+        }
+
+        $this->writeUnlessRgpdWithdrawn($proposal, fn () => \App\Services\PropertyDocumentRequestService::staffUpload(
+            $request->file('file'), $proposal, $slot, Auth::user()
+        ));
+
+        return back()->with('success', "«{$slot->title}» carregado no processo.");
     }
 
     /**
@@ -4261,6 +4438,56 @@ class ProcessManagementController extends Controller
             // upload token) carries client-side PII access — it shares the
             // visibility rule with the other proposal documents instead of
             // leaking into the Inertia payload of every staff role.
+            // LF-1460 — o pedido dos documentos do imóvel (avaliação bancária)
+            // e o estado «Avaliação pedida em <data>». As flags can_* vêm das
+            // MESMAS funções que as rotas usam, para o botão e a recusa não
+            // poderem divergir.
+            'propertyDocsRequest' => (function () use ($proposal, $canViewDocuments) {
+                if (!$canViewDocuments || (int) $proposal->business_sector_id !== 2) {
+                    return null;
+                }
+                $service = \App\Services\PropertyDocumentRequestService::class;
+                $canManage = $this->canManageDocsValidation($proposal);
+                $requestRefusal = $service::requestRefusal($proposal);
+                $remindRefusal = $service::remindRefusal($proposal);
+                $valuationRefusal = $service::valuationRefusal($proposal);
+                $valuationBy = $proposal->property_valuation_requested_by
+                    ? User::find($proposal->property_valuation_requested_by)
+                    : null;
+
+                return [
+                    'applies'                => \App\Support\FinancingType::involvesProperty($proposal->proposalDetails?->financing_type),
+                    'auto_enabled'           => $service::autoRequestEnabled(),
+                    'requested_at_formatted' => $proposal->property_docs_requested_at?->format('d-m-Y H:i'),
+                    'send_failed'            => (bool) $proposal->property_docs_request_send_failed,
+                    'submitted_at_formatted' => $proposal->property_docs_submitted_at?->format('d-m-Y H:i'),
+                    'valuation_requested_at_formatted' => $proposal->property_valuation_requested_at?->copy()->setTimezone(Proposal::DOCS_WINDOW_TIMEZONE)->format('d-m-Y'),
+                    'valuation_requested_by_name'      => $valuationBy?->name,
+                    'can_request'            => $canManage && $requestRefusal === null,
+                    'request_refusal'        => $requestRefusal,
+                    'can_remind'             => $canManage && $remindRefusal === null,
+                    'remind_refusal'         => $remindRefusal,
+                    'can_mark_valuation'     => $canManage && $valuationRefusal === null,
+                    'can_upload'             => $canManage && $service::staffUploadRefusal($proposal) === null,
+                    'valuation_requested_on' => $proposal->property_valuation_requested_at?->copy()->setTimezone(Proposal::DOCS_WINDOW_TIMEZONE)->format('Y-m-d'),
+                    'today'                  => now(Proposal::DOCS_WINDOW_TIMEZONE)->toDateString(),
+                    'missing_documents'      => $proposal->property_docs_requested_at ? $service::missingRequired($proposal) : [],
+                    'slots'                  => collect($service::slotStates($proposal))->map(fn ($state) => [
+                        'required_document_id' => $state['slot']->id,
+                        'title'                => $state['slot']->title,
+                        'subtitle'             => $state['slot']->subtitle,
+                        'is_required'          => (bool) $state['slot']->is_required,
+                        'files'                => $state['files']->map(fn ($doc) => [
+                            'id'      => $doc->id,
+                            'name'    => $doc->name,
+                            'url'     => $doc->viewUrl(),
+                            'size'    => $doc->size,
+                            'purged'  => $doc->purged_at !== null,
+                            'uploaded_at_formatted' => $doc->created_at?->format('d-m-Y H:i'),
+                        ])->values()->all(),
+                    ])->values()->all(),
+                ];
+            })(),
             'docsRequest' => (function () use ($proposal, $canViewDocuments) {
                 if (!$canViewDocuments) {
                     return null;
@@ -4342,6 +4569,8 @@ class ProcessManagementController extends Controller
                     // the gestora whether to also send the process back.
                     'resend_asks_stage'           => Proposal::stageIsPastDocsRequested($proposal->stage)
                         && $this->canEditProposal($proposal, 'stage'),
+                    // LF-1460: para lá da fase documental só se reenvia devolvendo.
+                    'analysis_closed'             => $proposal->analysisDocsClosedByStage(),
                     'sent_at_formatted'           => $proposal->docs_request_sent_at?->format('d-m-Y H:i'),
                     'send_failed'                 => (bool) $proposal->docs_request_send_failed,
                     'submitted_at_formatted'      => $proposal->docs_submitted_at?->format('d-m-Y H:i'),
@@ -7786,6 +8015,12 @@ class ProcessManagementController extends Controller
             }
         }
 
+        // LF-1460: o que seguiu mesmo para um banco (o que entrou no ZIP) fica
+        // fechado para o cliente.
+        if (!empty($sent) && $zip) {
+            \App\Services\PropertyDocumentRequestService::lockSentToBank($proposal, $zip['ids'] ?? []);
+        }
+
         return [$sent, $failed, false, false, $failureReasons];
     }
 
@@ -8114,6 +8349,9 @@ class ProcessManagementController extends Controller
                 'status' => 'pending',
                 'created_by' => Auth::id(),
             ]);
+            // LF-1460: um documento do imóvel agendado para um banco já não se
+            // apaga da página do cliente (o envio ficaria sem ele).
+            \App\Services\PropertyDocumentRequestService::lockSentToBank($proposal, $data['document_ids'] ?? []);
         });
 
         // Limpa o rascunho depois de agendado.
@@ -10318,6 +10556,9 @@ class ProcessManagementController extends Controller
         $missing = [];
 
         $addedNames = [];
+        // LF-1460: os ids que entraram mesmo no ZIP (o fecho ao cliente dos
+        // documentos do imóvel segue o que foi, não o que foi pedido).
+        $addedIds = [];
         foreach ($documents as $document) {
             $name = $document->presentationFilename();
             if (in_array($name, $addedNames)) {
@@ -10335,6 +10576,7 @@ class ProcessManagementController extends Controller
                     $zip->addFromString($name, DocumentStorageService::getDecryptedContents($document));
                     $addedNames[] = $name;
                     $manifest[] = self::bankDocumentLabel($document, $name, $holderLabels);
+                    $addedIds[] = $document->id;
                 } catch (\Throwable $e) {
                     // Do not fall through to the raw file — that would send the
                     // bank the ciphertext under the document's own name.
@@ -10352,6 +10594,7 @@ class ProcessManagementController extends Controller
                 $zip->addFile($absolutePath, $name);
                 $addedNames[] = $name;
                 $manifest[] = self::bankDocumentLabel($document, $name, $holderLabels);
+                $addedIds[] = $document->id;
                 continue;
             }
 
@@ -10391,6 +10634,7 @@ class ProcessManagementController extends Controller
             // in the very record meant to prove what was sent.
             'manifest' => $manifest,
             'missing'  => $missing,
+            'ids'      => $addedIds,
         ];
     }
 
@@ -10444,9 +10688,13 @@ class ProcessManagementController extends Controller
 
         $holder = $document->account_holder_id !== null
             ? ($holderLabels[$document->account_holder_id] ?? null)
-            // No holder on a two-holder process is the shared checklist, which
-            // the picker groups under this same heading.
-            : (empty($holderLabels) ? null : 'Documentos Comuns');
+            // LF-1460: os documentos do imóvel vão no grupo «Imóvel», como no
+            // seletor (Detail.jsx bankAttachableDocuments).
+            : ($document->fundingRequiredDocument?->isPropertySlot()
+                ? 'Imóvel'
+                // No holder on a two-holder process is the shared checklist, which
+                // the picker groups under this same heading.
+                : (empty($holderLabels) ? null : 'Documentos Comuns'));
 
         return [
             'category' => $holder ? ($holder . ' · ' . $type) : $type,

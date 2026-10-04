@@ -5,10 +5,13 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Document;
 use App\Models\FundingRequiredDocument;
+use App\Models\GeneralSetting;
 use App\Models\PropertyChecklistConfirmation;
 use App\Models\PropertyRequiredDocument;
 use App\Models\RealEstateProcess;
+use App\Services\PropertyDocumentRequestService;
 use App\Services\RealEstateStageAutoAdvance;
+use App\Support\FinancingType;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -73,7 +76,61 @@ class RequiredDocumentsController extends Controller
                 'groups' => $this->fundingGroups(),
                 'fallbackType' => 'Crédito Pessoal',
             ],
+            // LF-1460 — os documentos do imóvel que o banco pede para a
+            // avaliação, e o interruptor «pedir na escolha do banco».
+            'fundingProperty' => [
+                'group' => $this->fundingPropertyGroup(),
+                'autoRequest' => PropertyDocumentRequestService::autoRequestEnabled(),
+                'typesWithoutProperty' => FinancingType::WITHOUT_PROPERTY,
+            ],
         ]);
+    }
+
+    /**
+     * LF-1460 — liga/desliga o pedido automático dos documentos do imóvel
+     * quando o cliente escolhe o banco. Desligado, a gestora pede-os à mão no
+     * processo (Banco Selecionado).
+     */
+    public function updatePropertyAutoRequest(Request $request)
+    {
+        $validated = $request->validate(['enabled' => 'required|boolean']);
+
+        GeneralSetting::updateOrCreate(
+            ['key' => PropertyDocumentRequestService::AUTO_SETTING_KEY],
+            [
+                'value' => $validated['enabled'] ? 'true' : 'false',
+                'type' => 'boolean',
+                'description' => 'Crédito: pedir ao cliente os documentos do imóvel automaticamente quando ele escolhe o banco. Desligado, a gestora pede-os à mão em «Banco Selecionado».',
+            ]
+        );
+
+        return redirect()->back()->with('success', $validated['enabled']
+            ? 'O pedido dos documentos do imóvel passa a sair sozinho quando o cliente escolhe o banco.'
+            : 'O pedido dos documentos do imóvel passa a ser feito pela gestora, no processo.');
+    }
+
+    /** A lista do imóvel do crédito (uma só, para todos os tipos com imóvel). */
+    private function fundingPropertyGroup(): array
+    {
+        $rows = FundingRequiredDocument::query()->propertySlots()->get();
+        $uploadCounts = Document::query()
+            ->whereIn('funding_required_document_id', $rows->pluck('id'))
+            ->select('funding_required_document_id', DB::raw('COUNT(*) as total'))
+            ->groupBy('funding_required_document_id')
+            ->pluck('total', 'funding_required_document_id');
+
+        return [
+            'type' => FundingRequiredDocument::PROPERTY_LIST_TYPE,
+            'label' => 'Documentos do imóvel para a avaliação bancária',
+            'items' => $rows->map(fn (FundingRequiredDocument $row) => [
+                'id' => $row->id,
+                'title' => $row->title,
+                'subtitle' => $row->subtitle,
+                'is_required' => (bool) $row->is_required,
+                'order' => $row->order,
+                'uploads' => (int) ($uploadCounts[$row->id] ?? 0),
+            ])->values()->all(),
+        ];
     }
 
     /**
@@ -135,6 +192,8 @@ class RequiredDocumentsController extends Controller
             ->pluck('total', 'funding_required_document_id');
 
         return FundingRequiredDocument::orderBy('financing_type')
+            // LF-1460: a lista do imóvel tem secção própria.
+            ->where(fn ($q) => $q->whereNull('kind')->orWhere('kind', '!=', FundingRequiredDocument::KIND_PROPERTY))
             ->orderBy('order')
             ->get()
             ->groupBy('financing_type')
@@ -163,7 +222,7 @@ class RequiredDocumentsController extends Controller
     public function update(Request $request)
     {
         $validated = $request->validate([
-            'list' => 'required|in:property,funding',
+            'list' => 'required|in:property,funding,funding_property',
             'type' => 'required|string|max:100',
             'items' => 'present|array|max:60',
             'items.*.id' => 'nullable|integer',
@@ -177,12 +236,20 @@ class RequiredDocumentsController extends Controller
         ]);
 
         $isProperty = $validated['list'] === 'property';
+        // LF-1460 — a lista do imóvel do crédito: linhas de funding_required_documents
+        // com kind 'imovel' e tipo '*', sempre uma por processo (não por titular).
+        $isFundingProperty = $validated['list'] === 'funding_property';
         $model = $isProperty ? PropertyRequiredDocument::class : FundingRequiredDocument::class;
         $typeColumn = $isProperty ? 'property_type' : 'financing_type';
-        $type = trim($validated['type']);
+        $type = $isFundingProperty ? FundingRequiredDocument::PROPERTY_LIST_TYPE : trim($validated['type']);
 
         if ($type === '') {
             throw ValidationException::withMessages(['type' => 'Indica o tipo a que esta lista se aplica.']);
+        }
+        // O '*' é a lista do imóvel do crédito: a lista de um tipo de
+        // financiamento não a pode reescrever (nem criar um tipo com esse nome).
+        if ($validated['list'] === 'funding' && $type === FundingRequiredDocument::PROPERTY_LIST_TYPE) {
+            throw ValidationException::withMessages(['type' => 'Esse nome de tipo está reservado.']);
         }
 
         // Nomes repetidos dentro da mesma lista tornariam a checklist ambígua
@@ -208,7 +275,11 @@ class RequiredDocumentsController extends Controller
             ]);
         }
 
-        $existing = $model::where($typeColumn, $type)->get()->keyBy('id');
+        $existing = $model::where($typeColumn, $type)
+            ->when($validated['list'] === 'funding', fn ($q) => $q->where(fn ($k) => $k->whereNull('kind')->orWhere('kind', '!=', FundingRequiredDocument::KIND_PROPERTY)))
+            ->when($isFundingProperty, fn ($q) => $q->where('kind', FundingRequiredDocument::KIND_PROPERTY))
+            ->get()
+            ->keyBy('id');
         $keptIds = collect($validated['items'])->pluck('id')->filter()->map(fn ($id) => (int) $id);
 
         // Linhas removidas no ecrã: só saem se ninguém tiver carregado nada
@@ -224,7 +295,7 @@ class RequiredDocumentsController extends Controller
             ]);
         }
 
-        DB::transaction(function () use ($validated, $model, $typeColumn, $type, $existing, $toDelete, $isProperty) {
+        DB::transaction(function () use ($validated, $model, $typeColumn, $type, $existing, $toDelete, $isProperty, $isFundingProperty) {
             foreach ($toDelete as $row) {
                 $row->delete();
             }
@@ -238,7 +309,11 @@ class RequiredDocumentsController extends Controller
                     'is_required' => (bool) $item['is_required'],
                 ];
 
-                if (! $isProperty) {
+                if ($isFundingProperty) {
+                    // Documentos do imóvel: um por processo, marcados pela chave.
+                    $attributes['is_per_holder'] = false;
+                    $attributes['kind'] = FundingRequiredDocument::KIND_PROPERTY;
+                } elseif (! $isProperty) {
                     // Só o crédito tem «um por titular».
                     $attributes['is_per_holder'] = (bool) ($item['is_per_holder'] ?? true);
                 }
