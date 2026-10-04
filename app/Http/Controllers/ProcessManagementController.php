@@ -920,7 +920,7 @@ class ProcessManagementController extends Controller
             // note is the only thing telling the client what to correct. If the
             // email did not go out, say so instead of claiming otherwise.
             // LF-100476: devolver ao cliente também pára o dossier agendado.
-            \App\Services\FundingDocumentRequestService::cancelPendingBankSends($proposal, Auth::user());
+            \App\Services\FundingDocumentRequestService::cancelPendingBankSends($proposal, Auth::user(), 'Cancelado: documentação devolvida ao cliente.', true);
 
             return $clientNotified
                 ? back()->with('success', 'Documentação devolvida ao cliente. Cliente foi notificado.')
@@ -1582,7 +1582,7 @@ class ProcessManagementController extends Controller
                 ])->save();
 
                 $clientNotified = \App\Services\FundingDocumentRequestService::notifyRejection($locked, $aggregatedNote);
-                $cancelledSends = \App\Services\FundingDocumentRequestService::cancelPendingBankSends($locked, $actor);
+                $cancelledSends = \App\Services\FundingDocumentRequestService::cancelPendingBankSends($locked, $actor, 'Cancelado: documento invalidado com a devolução em curso.');
 
                 $label = \App\Models\FundingRequiredDocument::find($document->funding_required_document_id)?->title
                     ?? $document->name;
@@ -1650,7 +1650,7 @@ class ProcessManagementController extends Controller
                 return ['error' => 'Não foi possível invalidar o documento.'];
             }
 
-            $cancelledSends = \App\Services\FundingDocumentRequestService::cancelPendingBankSends($locked, $actor);
+            $cancelledSends = \App\Services\FundingDocumentRequestService::cancelPendingBankSends($locked, $actor, 'Cancelado: um documento do processo foi invalidado.');
 
             $restoredStage = $locked->docs_stage_before_invalidation;
 
@@ -5396,6 +5396,19 @@ class ProcessManagementController extends Controller
      * Update proposal stage (drag-and-drop)
      */
     /**
+     * LF-100476: a manual move back to a stage before the bank phase cancels the
+     * pending scheduled sends (same helper as every other return path).
+     */
+    private function cancelBankSendsOnStageRollback(Proposal $proposal, string $newStage): void
+    {
+        if (in_array($newStage, array_merge(Proposal::BEFORE_DOCS_REQUEST_STAGES, Proposal::DOCS_WINDOW_STAGES), true)) {
+            \App\Services\FundingDocumentRequestService::cancelPendingBankSends(
+                $proposal, Auth::user(), 'Cancelado: etapa recuada para «' . $newStage . '».', true
+            );
+        }
+    }
+
+    /**
      * The two client-facing stage messages on WhatsApp: "crédito aprovado" and
      * "escriturado" (LF-152).
      *
@@ -5543,6 +5556,11 @@ class ProcessManagementController extends Controller
         $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal) {
             $proposal->save();
         });
+
+        // LF-100476: recuar à mão para antes da fase dos bancos também pára o
+        // envio agendado — senão sairia com o dossier velho quando o processo
+        // voltasse a avançar.
+        $this->cancelBankSendsOnStageRollback($proposal, $newStage);
 
         // Send email notification
         $clientEmailTypes = [];
@@ -5755,6 +5773,11 @@ class ProcessManagementController extends Controller
         $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal) {
             $proposal->save();
         });
+
+        // LF-100476: recuar à mão para antes da fase dos bancos também pára o
+        // envio agendado — senão sairia com o dossier velho quando o processo
+        // voltasse a avançar.
+        $this->cancelBankSendsOnStageRollback($proposal, $newStage);
 
         // Send email notification
         $clientEmailTypes = [];

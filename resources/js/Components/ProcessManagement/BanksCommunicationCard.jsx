@@ -1153,12 +1153,20 @@ export default function BanksCommunicationCard({
                                 um agendamento bloqueado desaparecia — a linha
                                 ficava 'failed' na base de dados e nada a
                                 mostrava, e a GC assumia que o envio tinha saído. */}
-                            {failedScheduled.map((s) => (
-                                <div key={`failed-${s.id}`} className="flex flex-wrap items-start gap-2 bg-red-50 border border-red-200 text-red-800 rounded-xl px-4 py-3 mb-4">
-                                    <span className="text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap bg-red-100 text-red-700 shrink-0">
-                                        {String(s.error || '').startsWith('Envio bloqueado')
-                                            ? 'Falhou — dossier incompleto'
-                                            : 'Falhou — não enviado'}
+                            {failedScheduled.map((s) => {
+                                // LF-100476: um envio parado de propósito (processo
+                                // devolvido, etapa recuada, documento invalidado)
+                                // fica `failed` na base de dados, mas não é uma falha:
+                                // mostra-se neutro e com o motivo.
+                                const stopped = String(s.error || '').startsWith('Cancelado');
+                                return (
+                                <div key={`failed-${s.id}`} className={`flex flex-wrap items-start gap-2 rounded-xl px-4 py-3 mb-4 border ${stopped ? 'bg-gray-50 border-gray-200 text-gray-700' : 'bg-red-50 border-red-200 text-red-800'}`}>
+                                    <span className={`text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap shrink-0 ${stopped ? 'bg-gray-100 text-gray-700' : 'bg-red-100 text-red-700'}`}>
+                                        {stopped
+                                            ? 'Cancelado'
+                                            : String(s.error || '').startsWith('Envio bloqueado')
+                                                ? 'Falhou — dossier incompleto'
+                                                : 'Falhou — não enviado'}
                                     </span>
                                     <p className="text-sm flex-1 min-w-[12rem]">
                                         O <strong>{s.has_documents ? 'envio de documentação' : 'email personalizado'}</strong>{' '}
@@ -1172,7 +1180,8 @@ export default function BanksCommunicationCard({
                                         {s.error && <> {s.error}</>}
                                     </p>
                                 </div>
-                            ))}
+                                );
+                            })}
 
                             {hasContactedBanks && (
                                 <p className="text-sm text-gray-600 mb-3">
