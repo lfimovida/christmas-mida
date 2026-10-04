@@ -711,6 +711,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/{proposalId}/imovel/avaliacao', [\App\Http\Controllers\ProcessManagementController::class, 'markPropertyValuation'])
             ->middleware('authz:canManageDocsValidation')
             ->name('process.property-docs.valuation');
+        Route::post('/{proposalId}/imovel/documento', [\App\Http\Controllers\ProcessManagementController::class, 'uploadPropertyDocument'])
+            ->middleware('authz:canManageDocsValidation')
+            ->name('process.property-docs.upload');
         // Painel "Documentos Submetidos pelo Cliente" — ações por seleção (estado por documento).
         Route::post('/{proposalId}/docs/approve-selected', [\App\Http\Controllers\ProcessManagementController::class, 'approveSelectedDocs'])
             ->middleware('authz:canManageDocsValidation')

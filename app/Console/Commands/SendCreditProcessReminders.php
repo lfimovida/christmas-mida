@@ -271,8 +271,8 @@ class SendCreditProcessReminders extends Command
     /**
      * LF-1460 — documentos do imóvel em falta: um lembrete ao 30.º dia de
      * calendário depois do pedido (Lisboa), só com o que falta. Sem prazo e sem
-     * cancelamento: este pedido não tem janela que feche o processo. A chave
-     * leva a data do pedido, por isso um reenvio recomeça a contagem.
+     * cancelamento: este pedido não tem janela que feche o processo. O dia
+     * conta-se a partir do último envio, por isso um reenvio recomeça a contagem.
      */
     private function sendPropertyDocsReminders(?int $proposalId): int
     {
@@ -291,11 +291,10 @@ class SendCreditProcessReminders extends Command
                     continue;
                 }
 
-                $anchor = $proposal->property_docs_requested_at->format('Ymd');
-                $dedupeKey = "property_docs_reminder:proposal:{$proposal->id}:anchor:{$anchor}:day:"
-                    . \App\Services\PropertyDocumentRequestService::REMINDER_DAY;
-
-                if (\App\Services\PropertyDocumentRequestService::sendReminder($proposal, $dedupeKey)) {
+                // A mesma chave por dia que o «Lembrar cliente» da gestora: o
+                // dia 30 nunca leva dois lembretes.
+                if (\App\Services\PropertyDocumentRequestService::sendReminder($proposal)
+                    === \App\Services\PropertyDocumentRequestService::REMINDER_SENT) {
                     $sent++;
                     $this->line("Property docs reminder → proposal {$proposal->id}");
                 }

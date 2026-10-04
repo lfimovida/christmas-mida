@@ -1074,27 +1074,20 @@ class ProcessManagementController extends Controller
             return back()->withErrors(['property_docs' => $refusal]);
         }
 
-        // As duas camadas do lembrete da análise: a linha do registo e uma
-        // reivindicação atómica do dia (o registo pode chegar atrasado pela fila).
-        $dedupeKey = 'property_docs_manual_reminder:proposal:' . $proposal->id . ':date:' . today()->format('Ymd');
-        $claimKey = 'property_docs_manual_reminder_claim:' . $proposal->id . ':' . today()->toDateString();
-        if (\App\Models\ProposalEmailLog::where('dedupe_key', $dedupeKey)->exists()
-            || !\Illuminate\Support\Facades\Cache::add($claimKey, true, now()->endOfDay())) {
-            return back()->withErrors(['property_docs' => 'Já foi enviado um lembrete dos documentos do imóvel a este cliente hoje.']);
-        }
-
+        // Uma chave por processo e por dia, partilhada com o cron do dia 30, e
+        // a reivindicação atómica do LF-1461 — vivem no serviço.
         try {
-            $ok = \App\Services\PropertyDocumentRequestService::sendReminder($proposal, $dedupeKey, Auth::user());
+            $result = \App\Services\PropertyDocumentRequestService::sendReminder($proposal, Auth::user());
         } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Cache::forget($claimKey);
             Log::error('Lembrete manual dos documentos do imóvel falhou', ['proposal_id' => $proposal->id, 'error' => $e->getMessage()]);
 
             return back()->withErrors(['property_docs' => 'Não foi possível enviar o lembrete. Tenta novamente.']);
         }
 
-        if (!$ok) {
-            \Illuminate\Support\Facades\Cache::forget($claimKey);
-
+        if ($result === \App\Services\PropertyDocumentRequestService::REMINDER_ALREADY) {
+            return back()->withErrors(['property_docs' => 'Já foi enviado um lembrete dos documentos do imóvel a este cliente hoje.']);
+        }
+        if ($result !== \App\Services\PropertyDocumentRequestService::REMINDER_SENT) {
             return back()->withErrors(['property_docs' => 'O lembrete não saiu. Verifica o email do 1.º titular e as Definições de Email.']);
         }
 
@@ -1115,7 +1108,17 @@ class ProcessManagementController extends Controller
             abort(403, 'Apenas a gestão de crédito pode marcar a avaliação.');
         }
 
-        $validated = $request->validate(['requested' => 'required|boolean']);
+        // Revisão B do #535: a data é a do pedido ao banco (por omissão hoje),
+        // nunca no futuro — no calendário de Lisboa.
+        $validated = $request->validate([
+            'requested' => 'required|boolean',
+            'requested_on' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:' . now(Proposal::DOCS_WINDOW_TIMEZONE)->toDateString()],
+        ], [
+            'requested_on.before_or_equal' => 'A data do pedido de avaliação não pode ser no futuro.',
+        ]);
+        $requestedAt = !empty($validated['requested_on'])
+            ? \Illuminate\Support\Carbon::parse($validated['requested_on'] . ' 12:00', Proposal::DOCS_WINDOW_TIMEZONE)
+            : null;
 
         if ($refusal = \App\Services\PropertyDocumentRequestService::valuationRefusal($proposal)) {
             return back()->withErrors(['property_valuation' => $refusal]);
@@ -1124,10 +1127,46 @@ class ProcessManagementController extends Controller
         // Relido debaixo do bloqueio: a retirada pode ter fechado o processo
         // entre a guarda acima e esta escrita.
         $this->writeUnlessRgpdWithdrawn($proposal, fn () => \App\Services\PropertyDocumentRequestService::markValuationRequested(
-            $proposal, Auth::user(), (bool) $validated['requested']
+            $proposal, Auth::user(), (bool) $validated['requested'], $requestedAt
         ));
 
         return back()->with('success', $validated['requested'] ? 'Avaliação marcada como pedida.' : 'Marcação da avaliação retirada.');
+    }
+
+    /**
+     * LF-1460 (revisão B do #535) — a gestora arquiva um documento do imóvel
+     * que o cliente lhe mandou por outra via. Conta como recebido (a linha sai
+     * de «Em falta», o cliente deixa de ser lembrado). Mesmo acesso do pedido.
+     */
+    public function uploadPropertyDocument(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode carregar documentos do imóvel.');
+        }
+
+        $validated = $request->validate([
+            'required_document_id' => 'required|integer',
+            'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:16384',
+        ], [
+            'file.max' => 'O ficheiro não pode exceder 16MB.',
+        ]);
+
+        $slot = FundingRequiredDocument::query()->propertySlots()->whereKey((int) $validated['required_document_id'])->first();
+        if (!$slot) {
+            return back()->withErrors(['property_docs' => 'Esse documento não pertence à lista do imóvel.']);
+        }
+        if ($refusal = \App\Services\PropertyDocumentRequestService::staffUploadRefusal($proposal)) {
+            return back()->withErrors(['property_docs' => $refusal]);
+        }
+
+        $this->writeUnlessRgpdWithdrawn($proposal, fn () => \App\Services\PropertyDocumentRequestService::staffUpload(
+            $request->file('file'), $proposal, $slot, Auth::user()
+        ));
+
+        return back()->with('success', "«{$slot->title}» carregado no processo.");
     }
 
     /**
@@ -4399,12 +4438,15 @@ class ProcessManagementController extends Controller
                     'requested_at_formatted' => $proposal->property_docs_requested_at?->format('d-m-Y H:i'),
                     'send_failed'            => (bool) $proposal->property_docs_request_send_failed,
                     'submitted_at_formatted' => $proposal->property_docs_submitted_at?->format('d-m-Y H:i'),
-                    'valuation_requested_at_formatted' => $proposal->property_valuation_requested_at?->format('d-m-Y'),
+                    'valuation_requested_at_formatted' => $proposal->property_valuation_requested_at?->copy()->setTimezone(Proposal::DOCS_WINDOW_TIMEZONE)->format('d-m-Y'),
                     'valuation_requested_by_name'      => $valuationBy?->name,
                     'can_request'            => $canManage && $requestRefusal === null,
                     'request_refusal'        => $requestRefusal,
                     'can_remind'             => $canManage && $remindRefusal === null,
                     'can_mark_valuation'     => $canManage && $valuationRefusal === null,
+                    'can_upload'             => $canManage && $service::staffUploadRefusal($proposal) === null,
+                    'valuation_requested_on' => $proposal->property_valuation_requested_at?->copy()->setTimezone(Proposal::DOCS_WINDOW_TIMEZONE)->format('Y-m-d'),
+                    'today'                  => now(Proposal::DOCS_WINDOW_TIMEZONE)->toDateString(),
                     'missing_documents'      => $proposal->property_docs_requested_at ? $service::missingRequired($proposal) : [],
                     'slots'                  => collect($service::slotStates($proposal))->map(fn ($state) => [
                         'required_document_id' => $state['slot']->id,
@@ -7947,6 +7989,11 @@ class ProcessManagementController extends Controller
             }
         }
 
+        // LF-1460: o que seguiu para um banco fica fechado para o cliente.
+        if (!empty($sent)) {
+            \App\Services\PropertyDocumentRequestService::lockSentToBank($proposal, $documentIds ?? []);
+        }
+
         return [$sent, $failed, false, false, $failureReasons];
     }
 
@@ -8275,6 +8322,9 @@ class ProcessManagementController extends Controller
                 'status' => 'pending',
                 'created_by' => Auth::id(),
             ]);
+            // LF-1460: um documento do imóvel agendado para um banco já não se
+            // apaga da página do cliente (o envio ficaria sem ele).
+            \App\Services\PropertyDocumentRequestService::lockSentToBank($proposal, $data['document_ids'] ?? []);
         });
 
         // Limpa o rascunho depois de agendado.

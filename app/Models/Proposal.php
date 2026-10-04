@@ -139,6 +139,32 @@ class Proposal extends Model
             && !in_array($stage, self::CLOSED_STAGES, true);
     }
 
+    /**
+     * LF-1460 (revisão A do #535): a fase documental da análise já acabou para
+     * este processo — está para lá de «Documentos em validação» e ainda aberto
+     * (Documentos Aprovados, simulações, Banco Selecionado, Crédito Aprovado…),
+     * mesmo que a gestora o tenha avançado à mão sem a documentação aprovada.
+     * A página por token deixa então a secção da análise só de leitura: um
+     * «Submeter» dali puxava a etapa para trás, para «Documentos em validação»
+     * (#514 — a etapa nunca recua a partir da página do cliente). Para voltar a
+     * pedir documentos a gestora devolve o processo a «Documentos requisitados».
+     */
+    public function analysisDocsClosedByStage(): bool
+    {
+        return self::stageIsPastDocsRequested($this->stage)
+            && !in_array($this->stage, self::DOCS_WINDOW_STAGES, true);
+    }
+
+    /** LF-1460: a etapa vem depois de $reference na ordem do funil (fechadas excluídas). */
+    public static function stageIsAfter(?string $stage, string $reference): bool
+    {
+        $order = array_keys(self::STAGE_TO_PENDING_SIDE);
+        $at = array_search($stage, $order, true);
+        $ref = array_search($reference, $order, true);
+
+        return $at !== false && $ref !== false && $at > $ref && !in_array($stage, self::CLOSED_STAGES, true);
+    }
+
     public static function pendingSideForStage(?string $stage): ?string
     {
         return self::STAGE_TO_PENDING_SIDE[$stage] ?? null;

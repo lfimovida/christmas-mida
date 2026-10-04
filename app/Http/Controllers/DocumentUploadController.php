@@ -79,6 +79,22 @@ class DocumentUploadController extends Controller
     }
 
     /**
+     * LF-1460 (revisão A do #535): com o processo para lá da fase documental
+     * (ex.: «Banco Selecionado», ou avançado à mão sem aprovação) a secção da
+     * análise é só de leitura. Um upload + «Submeter» dali devolvia o processo
+     * a «Documentos em validação» — a etapa nunca recua a partir da página do
+     * cliente (#514). A secção «Imóvel» tem as suas próprias guardas.
+     */
+    private static function analysisClosedRefusal(Proposal $proposal, string $key = 'file'): ?\Illuminate\Http\RedirectResponse
+    {
+        if ($proposal->analysisDocsClosedByStage()) {
+            return back()->withErrors([$key => 'A fase de documentos do teu processo já terminou. Se precisares de enviar mais algum documento, fala com a tua gestora.']);
+        }
+
+        return null;
+    }
+
+    /**
      * Public page where the client uploads requested documents.
      * Authenticated by the unique token in the URL.
      */
@@ -166,7 +182,8 @@ class DocumentUploadController extends Controller
         // The Cartão de Cidadão is mandatory — block submission until each holder
         // has one (on file or uploaded).
         $ccMet = $proposal->ccRequirementMet();
-        $canSubmit = !$isApproved && $ccMet && !$awaitingRgpd
+        $analysisClosed = $proposal->analysisDocsClosedByStage();
+        $canSubmit = !$isApproved && !$analysisClosed && $ccMet && !$awaitingRgpd
             && ($hasPending || (!$isSubmitted && $proposal->fundingClientFilledSlotCount() >= 1));
 
         // Per-holder Cartão de Cidadão identity docs (given at creation). These
@@ -269,6 +286,8 @@ class DocumentUploadController extends Controller
             'awaitingRgpdHolders' => $pendingRgpdHolders,
             'isSubmitted'    => $isSubmitted,
             'isApproved'     => $isApproved,
+            // LF-1460: fase documental terminada pela etapa — secção só de leitura.
+            'analysisClosed' => $analysisClosed,
             'rejectionPending' => $rejectionPending,
             'canSubmit'      => $canSubmit,
             'hasPending'     => $hasPending,
@@ -322,7 +341,8 @@ class DocumentUploadController extends Controller
                     'name'                  => $d->name,
                     'view_url'              => $viewUrl($d->id),
                     'uploaded_at_formatted' => $d->created_at?->format('d-m-Y H:i'),
-                    'review_status'         => 'pending',
+                    // 'approved' = já seguiu para o banco: a página fecha-o.
+                    'review_status'         => $d->review_status ?: 'pending',
                     'review_note'           => null,
                     'staff_upload'          => $d->created_by !== null,
                 ])->values()->all(),
@@ -408,6 +428,9 @@ class DocumentUploadController extends Controller
         if ($closed = self::closedRequestRefusal($proposal, 'file')) {
             return $closed;
         }
+        if ($closed = self::analysisClosedRefusal($proposal)) {
+            return $closed;
+        }
 
         // The link stays editable until approval — partial submissions don't lock
         // it, so the client can keep adding documents across visits.
@@ -452,6 +475,9 @@ class DocumentUploadController extends Controller
         $requiredDoc = FundingRequiredDocument::findOrFail($validated['required_document_id']);
 
         return self::underRgpdLock($proposal, function (Proposal $locked) use ($request, $proposal, $requiredDoc, $validated) {
+            if ($closed = self::analysisClosedRefusal($locked)) {
+                return $closed;
+            }
             // Relido debaixo do bloqueio: a aprovação pode ter entrado depois
             // da verificação acima.
             if ($locked->docs_approved_at !== null) {
@@ -574,7 +600,7 @@ class DocumentUploadController extends Controller
             if ($refusal = PropertyDocumentRequestService::pageRefusal($proposal)) {
                 return back()->withErrors(['file' => $refusal]);
             }
-            if ($refusal = self::deleteRefusal($propertyDoc)) {
+            if ($refusal = PropertyDocumentRequestService::clientDeleteRefusal($propertyDoc)) {
                 return back()->withErrors(['file' => $refusal]);
             }
 
@@ -583,9 +609,10 @@ class DocumentUploadController extends Controller
                     return back()->withErrors(['file' => $refusal]);
                 }
                 $current = Document::whereKey($propertyDoc->id)->lockForUpdate()->first();
-                if ($current && self::deleteRefusal($current) === null) {
-                    DocumentStorageService::deleteDocument($current);
+                if (! $current || ($refusal = PropertyDocumentRequestService::clientDeleteRefusal($current)) !== null) {
+                    return back()->withErrors(['file' => $refusal ?? 'Documento não encontrado.']);
                 }
+                DocumentStorageService::deleteDocument($current);
 
                 return back();
             });
@@ -594,6 +621,9 @@ class DocumentUploadController extends Controller
         // Editable until approval (partial submissions don't lock the link).
         if ($proposal->docs_approved_at !== null) {
             return back()->withErrors(['file' => 'A documentação já foi aprovada. Não é possível alterar.']);
+        }
+        if ($closed = self::analysisClosedRefusal($proposal)) {
+            return $closed;
         }
 
         $validated = $request->validate([
@@ -631,6 +661,9 @@ class DocumentUploadController extends Controller
         // gestora validou entre a leitura acima e o apagamento era apagado de
         // um processo já aprovado, sem ninguém saber.
         return self::underRgpdLock($proposal, function (Proposal $locked) use ($document) {
+            if ($closed = self::analysisClosedRefusal($locked)) {
+                return $closed;
+            }
             if ($locked->docs_approved_at !== null) {
                 return back()->withErrors(['file' => 'A documentação já foi aprovada. Não é possível alterar.']);
             }
@@ -686,6 +719,9 @@ class DocumentUploadController extends Controller
         if ($closed = self::closedRequestRefusal($proposal)) {
             return $closed;
         }
+        if ($closed = self::analysisClosedRefusal($proposal, 'submit')) {
+            return $closed;
+        }
 
         if ($proposal->docs_approved_at) {
             return back()->withErrors(['submit' => 'A documentação já foi aprovada.']);
@@ -721,6 +757,9 @@ class DocumentUploadController extends Controller
             // pôr o processo em «Documentos em validação», com a aprovação já
             // gravada, uma linha «Cliente submeteu» e a GC notificada.
             if ($closed = self::closedRequestRefusal($locked)) {
+                return $closed;
+            }
+            if ($closed = self::analysisClosedRefusal($locked, 'submit')) {
                 return $closed;
             }
             if ($locked->docs_approved_at) {

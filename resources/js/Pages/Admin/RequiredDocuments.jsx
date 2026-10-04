@@ -66,12 +66,14 @@ export default function RequiredDocuments({ auth, property, funding, fundingProp
                         </div>
                     )}
 
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                         {[
-                            { id: "property", label: "Documentos do Imóvel" },
-                            { id: "funding", label: "Documentos de Financiamento" },
+                            // Revisão B do #535: dois separadores do imóvel lado a lado
+                            // confundiam — cada um diz a que área pertence.
+                            { id: "property", label: "Imobiliário — Documentos do Imóvel" },
+                            { id: "funding", label: "Crédito — Documentos de Financiamento" },
                             // LF-1460 — o pedido do imóvel na escolha do banco.
-                            ...(fundingProperty ? [{ id: "funding_property", label: "Imóvel — Avaliação Bancária" }] : []),
+                            ...(fundingProperty ? [{ id: "funding_property", label: "Crédito — Imóvel para a Avaliação Bancária" }] : []),
                         ].map((t) => (
                             <button
                                 key={t.id}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 import { FaCheck, FaSpinner } from "react-icons/fa";
 import { handleToast } from "@/Components/toast";
@@ -18,6 +18,29 @@ import { handleToast } from "@/Components/toast";
 export default function PropertyDocsCard({ proposalId, request = {} }) {
     const [busy, setBusy] = useState(null);
     const [confirm, setConfirm] = useState(null);
+    // «Avaliação pedida em <data>»: hoje por omissão, editável, nunca no futuro.
+    const [valuationOn, setValuationOn] = useState(request.today || "");
+    const fileRef = useRef(null);
+    const [uploadSlot, setUploadSlot] = useState(null);
+
+    // Revisão B do #535: a gestora arquiva o documento que o cliente lhe
+    // mandou por outra via — conta como recebido.
+    const pickFile = (slotId) => {
+        if (busy) return;
+        setUploadSlot(slotId);
+        fileRef.current?.click();
+    };
+    const uploadFile = (file) => {
+        if (!file || !uploadSlot) return;
+        setBusy(`upload-${uploadSlot}`);
+        router.post(route("process.property-docs.upload", { proposalId }), { required_document_id: uploadSlot, file }, {
+            forceFormData: true,
+            preserveScroll: true,
+            onSuccess: (page) => handleToast({ message: page?.props?.flash?.success || "Documento carregado.", type: "success" }),
+            onError: (errors) => handleToast({ message: errors?.property_docs || errors?.file || "Não foi possível carregar o documento.", type: "error" }),
+            onFinish: () => { setBusy(null); setUploadSlot(null); if (fileRef.current) fileRef.current.value = ""; },
+        });
+    };
 
     const slots = Array.isArray(request.slots) ? request.slots : [];
     const missing = Array.isArray(request.missing_documents) ? request.missing_documents : [];
@@ -64,7 +87,8 @@ export default function PropertyDocsCard({ proposalId, request = {} }) {
             question: valuationAt
                 ? "Retirar a marcação «Avaliação pedida»? A etapa não muda."
                 : "Marcar que a avaliação do imóvel já foi pedida ao banco? A etapa não muda.",
-            run: () => post("valuation", "process.property-docs.valuation", { requested: !valuationAt }, "Guardado."),
+            withDate: !valuationAt,
+            run: () => post("valuation", "process.property-docs.valuation", valuationAt ? { requested: false } : { requested: true, requested_on: valuationOn || null }, "Guardado."),
         },
     ].filter(Boolean);
 
@@ -127,13 +151,25 @@ export default function PropertyDocsCard({ proposalId, request = {} }) {
                 return (
                     <div role="dialog" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 flex flex-wrap items-center gap-3">
                         <span className="flex-1 min-w-[200px]">{a.question}</span>
+                        {a.withDate && (
+                            <label className="flex items-center gap-2 text-xs">
+                                Pedida em
+                                <input
+                                    type="date"
+                                    value={valuationOn}
+                                    max={request.today || undefined}
+                                    onChange={(e) => setValuationOn(e.target.value)}
+                                    className="rounded-lg border-gray-300 text-sm py-1"
+                                />
+                            </label>
+                        )}
                         <button type="button" onClick={a.run} className="font-bold text-amber-900 hover:underline">Confirmar</button>
                         <button type="button" onClick={() => setConfirm(null)} className="text-amber-800 hover:underline">Cancelar</button>
                     </div>
                 );
             })()}
 
-            {slots.length > 0 && (requestedAt || slots.some((s) => (s.files || []).length)) && (
+            {slots.length > 0 && (requestedAt || request.can_upload || slots.some((s) => (s.files || []).length)) && (
                 <div className="mt-5 border-t border-gray-100 pt-4 flex flex-col gap-3">
                     {slots.map((slot) => (
                         <div key={slot.required_document_id} className="rounded-xl border border-gray-100 p-3">
@@ -142,9 +178,22 @@ export default function PropertyDocsCard({ proposalId, request = {} }) {
                                     {slot.title}
                                     {!slot.is_required && <span className="ml-2 text-[11px] font-normal text-gray-400">opcional</span>}
                                 </p>
-                                {(slot.files || []).length === 0 && (
-                                    <span className={`text-xs ${slot.is_required ? "text-red-500" : "text-gray-400"}`}>Em falta</span>
-                                )}
+                                <span className="flex items-center gap-3 flex-shrink-0">
+                                    {(slot.files || []).length === 0 && (
+                                        <span className={`text-xs ${slot.is_required ? "text-red-500" : "text-gray-400"}`}>Em falta</span>
+                                    )}
+                                    {request.can_upload && (
+                                        <button
+                                            type="button"
+                                            onClick={() => pickFile(slot.required_document_id)}
+                                            disabled={!!busy}
+                                            className="text-xs font-bold text-accent hover:underline disabled:opacity-50"
+                                            title="Carregar um ficheiro que o cliente enviou por outra via (conta como recebido)"
+                                        >
+                                            {busy === `upload-${slot.required_document_id}` ? "A carregar…" : "+ Carregar"}
+                                        </button>
+                                    )}
+                                </span>
                             </div>
                             {(slot.files || []).length > 0 && (
                                 <ul className="mt-1.5 flex flex-col gap-1">
@@ -163,6 +212,13 @@ export default function PropertyDocsCard({ proposalId, request = {} }) {
                             )}
                         </div>
                     ))}
+                    <input
+                        ref={fileRef}
+                        type="file"
+                        accept=".pdf,.jpg,.jpeg,.png"
+                        className="hidden"
+                        onChange={(e) => uploadFile(e.target.files?.[0])}
+                    />
                     <p className="text-xs text-gray-400">
                         Para os enviar ao banco, anexa-os em «Comunicação com os Bancos» (categoria «Imóvel»).
                     </p>

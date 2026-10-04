@@ -331,6 +331,15 @@ class PropertyDocumentRequestService
         if (($refusal = self::requestRefusal($proposal)) !== null) {
             return $refusal;
         }
+        // Revisão B do #535: com a avaliação já pedida ao banco, ou o processo
+        // para lá de «Banco Selecionado», lembrar o cliente é ruído — o banco já
+        // tem o que precisava (ou a gestora tratou disso por outra via).
+        if ($proposal->property_valuation_requested_at !== null) {
+            return 'A avaliação já foi pedida ao banco — não se lembra o cliente.';
+        }
+        if (Proposal::stageIsAfter($proposal->stage, 'Banco Selecionado')) {
+            return 'O processo já passou de «Banco Selecionado» — não se lembra o cliente.';
+        }
         if (self::missingRequired($proposal) === []) {
             return 'Não há documentos do imóvel em falta.';
         }
@@ -353,58 +362,88 @@ class PropertyDocumentRequestService
             ->diffInDays(Carbon::now($tz)->startOfDay());
     }
 
+    public const REMINDER_SENT = 'sent';
+    public const REMINDER_ALREADY = 'already';
+    public const REMINDER_REFUSED = 'refused';
+    public const REMINDER_FAILED = 'failed';
+
+    /** Uma chave por processo e por dia, partilhada pelo cron e pelo «Lembrar cliente». */
+    public static function reminderDedupeKey(Proposal $proposal): string
+    {
+        return 'property_docs_reminder:proposal:' . $proposal->id . ':date:' . Carbon::now(Proposal::DOCS_WINDOW_TIMEZONE)->format('Ymd');
+    }
+
     /**
      * O lembrete (email + WhatsApp com consentimento), só com o que falta.
-     * $dedupeKey vai para proposal_email_logs: uma chave já registada não volta
-     * a sair (o cron do dia 30, ou um «Lembrar cliente» por dia).
+     *
+     * No máximo UM por processo e por dia, venha do cron (dia 30) ou da gestora
+     * (revisão A do #535: eram duas chaves e o dia 30 podia levar dois). Duas
+     * camadas, como no LF-1461: a linha em proposal_email_logs (escrita pelo
+     * listener, pode chegar atrasada pela fila) e uma reivindicação atómica na
+     * cache, largada se nada sair.
      */
-    public static function sendReminder(Proposal $proposal, string $dedupeKey, ?User $by = null): bool
+    public static function sendReminder(Proposal $proposal, ?User $by = null): string
     {
         if (self::remindRefusal($proposal) !== null) {
-            return false;
-        }
-        if (ProposalEmailLog::where('dedupe_key', $dedupeKey)->exists()) {
-            return false;
+            return self::REMINDER_REFUSED;
         }
 
-        $proposal->loadProposalDetails();
-        $details = $proposal->proposalDetails;
-        $firstHolder = self::firstHolder($proposal);
-        $missing = self::missingRequired($proposal);
-        $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+        $dedupeKey = self::reminderDedupeKey($proposal);
+        $claimKey = 'property_docs_reminder_claim:' . $proposal->id . ':' . Carbon::now(Proposal::DOCS_WINDOW_TIMEZONE)->format('Ymd');
+        if (ProposalEmailLog::where('dedupe_key', $dedupeKey)->exists()
+            || ! \Illuminate\Support\Facades\Cache::add($claimKey, true, now()->addDay())) {
+            return self::REMINDER_ALREADY;
+        }
 
-        $ok = EmailNotificationService::send(
-            'funding_property_documents_reminder',
-            [
-                'client_name'       => $firstHolder->name,
-                'financing_type'    => $details?->financing_type,
-                'bank_name'         => $proposal->selected_bank_name,
-                'proposal_id'       => $proposal->id,
-                'upload_url'        => $uploadUrl,
-                'missing_documents' => $missing,
-                'is_manual'         => $by !== null,
-                'rgpd_withdraw_url' => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
-                '_dedupe_key'       => $dedupeKey,
-            ],
-            $proposal,
-            $firstHolder->email
-        );
+        try {
+            $proposal->loadProposalDetails();
+            $details = $proposal->proposalDetails;
+            $firstHolder = self::firstHolder($proposal);
+            $missing = self::missingRequired($proposal);
+            $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
 
-        $label = WhatsAppService::processLabel(FinancingType::labelOrGeneric($details?->financing_type), $proposal);
-        WhatsAppService::sendToHolder(
-            $firstHolder,
-            $proposal,
-            'funding_property_documents_reminder',
-            [$firstHolder->name, $label, $uploadUrl],
-            "Olá {$firstHolder->name}, continuam em falta documentos do imóvel no seu processo de {$label} no Grupo L&F. Pode enviá-los aqui: {$uploadUrl} Obrigado.",
-        );
+            $ok = EmailNotificationService::send(
+                'funding_property_documents_reminder',
+                [
+                    'client_name'       => $firstHolder->name,
+                    'financing_type'    => $details?->financing_type,
+                    'bank_name'         => $proposal->selected_bank_name,
+                    'proposal_id'       => $proposal->id,
+                    'upload_url'        => $uploadUrl,
+                    'missing_documents' => $missing,
+                    'is_manual'         => $by !== null,
+                    'rgpd_withdraw_url' => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
+                    '_dedupe_key'       => $dedupeKey,
+                ],
+                $proposal,
+                $firstHolder->email
+            );
+
+            $label = WhatsAppService::processLabel(FinancingType::labelOrGeneric($details?->financing_type), $proposal);
+            WhatsAppService::sendToHolder(
+                $firstHolder,
+                $proposal,
+                'funding_property_documents_reminder',
+                [$firstHolder->name, $label, $uploadUrl],
+                "Olá {$firstHolder->name}, continuam em falta documentos do imóvel no seu processo de {$label} no Grupo L&F. Pode enviá-los aqui: {$uploadUrl} Obrigado.",
+            );
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Cache::forget($claimKey);
+            throw $e;
+        }
+
+        if (! $ok) {
+            \Illuminate\Support\Facades\Cache::forget($claimKey);
+
+            return self::REMINDER_FAILED;
+        }
 
         self::history($proposal, $by, ($by
             ? 'Lembrete dos documentos do imóvel enviado ao cliente por ' . $by->name
             : 'Lembrete automático dos documentos do imóvel enviado ao cliente')
             . ' (' . count($missing) . ' em falta).');
 
-        return $ok;
+        return self::REMINDER_SENT;
     }
 
     /**
@@ -423,15 +462,78 @@ class PropertyDocumentRequestService
         return null;
     }
 
-    public static function markValuationRequested(Proposal $proposal, User $by, bool $requested): void
+    public static function markValuationRequested(Proposal $proposal, User $by, bool $requested, ?Carbon $at = null): void
     {
-        $proposal->property_valuation_requested_at = $requested ? now() : null;
+        $proposal->property_valuation_requested_at = $requested ? ($at ?? now()) : null;
         $proposal->property_valuation_requested_by = $requested ? $by->id : null;
         $proposal->save();
 
         self::history($proposal, $by, $requested
-            ? 'Avaliação do imóvel pedida ao banco (marcado por ' . $by->name . ').'
+            ? 'Avaliação do imóvel pedida ao banco em ' . $proposal->property_valuation_requested_at->copy()->setTimezone(Proposal::DOCS_WINDOW_TIMEZONE)->format('d-m-Y') . ' (marcado por ' . $by->name . ').'
             : 'Marcação «Avaliação pedida» retirada por ' . $by->name . '.');
+    }
+
+    /** Porque é que a equipa não pode arquivar aqui um documento do imóvel; null = pode. */
+    public static function staffUploadRefusal(Proposal $proposal): ?string
+    {
+        if ((int) $proposal->business_sector_id !== 2) {
+            return 'Só os processos de crédito têm documentos do imóvel.';
+        }
+        if (in_array($proposal->stage, Proposal::CLOSED_STAGES, true)) {
+            return 'O processo está fechado (' . $proposal->stage . ').';
+        }
+        if ($proposal->rgpdWithdrawn() || $proposal->documentsBlockedByPendingRgpd()) {
+            return 'O RGPD não está aceite por todos os titulares — não se guardam documentos do cliente.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Revisão B do #535: a gestora arquiva um documento do imóvel que o cliente
+     * lhe mandou por outra via (email, em mão). Conta como recebido — a linha
+     * deixa de estar «Em falta» e o cliente deixa de ser lembrado — e, como
+     * todo o ficheiro da equipa, o cliente não o pode apagar (created_by).
+     */
+    public static function staffUpload(UploadedFile $file, Proposal $proposal, FundingRequiredDocument $slot, User $by): Document
+    {
+        $document = self::storeUpload($file, $proposal, $slot);
+        $document->forceFill(['created_by' => $by->id])->save();
+
+        self::history($proposal, $by, "Documento do imóvel «{$slot->title}» carregado por {$by->name}.");
+
+        return $document;
+    }
+
+    /**
+     * Revisão A do #535: um documento do imóvel que seguiu para um banco (envio
+     * imediato ou agendado) fica fechado para o cliente — o mesmo critério dos
+     * documentos da análise já aprovados (review_status 'approved'): apagá-lo
+     * tirava ao processo o papel que o banco recebeu.
+     */
+    public static function lockSentToBank(Proposal $proposal, array $documentIds): void
+    {
+        if ($documentIds === []) {
+            return;
+        }
+
+        Document::where('proposal_id', $proposal->id)
+            ->whereIn('id', $documentIds)
+            ->whereIn('funding_required_document_id', FundingRequiredDocument::query()->propertySlots()->select('id'))
+            ->update(['review_status' => 'approved']);
+    }
+
+    /** Porque é que o cliente não pode apagar este ficheiro do imóvel; null = pode. */
+    public static function clientDeleteRefusal(Document $document): ?string
+    {
+        if ($document->created_by !== null) {
+            return 'Este ficheiro foi adicionado pela tua gestora e não pode ser removido aqui. Se não estiver certo, fala com ela.';
+        }
+        if ($document->review_status === 'approved') {
+            return 'Este ficheiro já seguiu para o banco e não pode ser removido. Se houver um engano, fala com a tua gestora.';
+        }
+
+        return null;
     }
 
     private static function firstHolder(Proposal $proposal)

@@ -380,6 +380,222 @@ class DocsPropertySectionTest extends TestCase
         $this->assertCount(6, $this->propertySlots());
     }
 
+    // -- Revisões A e B do #535 ---------------------------------------------
+
+    /**
+     * MED (revisão A): um processo antigo sem token, com a análise nunca
+     * aprovada, ganha o token no pedido do imóvel. A secção da análise não pode
+     * ficar aberta: um «Submeter» dali puxava «Banco Selecionado» para trás.
+     */
+    public function test_a_legacy_process_without_token_keeps_the_analysis_section_read_only(): void
+    {
+        $proposal = $this->makeProcess(stage: 'Banco Selecionado', attributes: [
+            'selected_bank_name' => 'CGD', 'bank_selected_at' => now(),
+            'docs_request_token' => null, 'docs_request_sent_at' => null, 'docs_submitted_at' => null, 'docs_approved_at' => null,
+        ]);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.property-docs.request', ['proposalId' => $proposal->id]))
+            ->assertSessionHas('success');
+        $proposal = $proposal->fresh();
+        $this->assertNotNull($proposal->docs_request_token);
+        auth()->logout();
+
+        $this->assertAnalysisSectionClosed($proposal, 'Banco Selecionado');
+
+        // A secção do imóvel continua a aceitar.
+        $this->upload($proposal, $this->slot('CPCV'))->assertSessionHasNoErrors();
+    }
+
+    /** MED (revisão A): a gestora avançou o processo à mão sem a documentação aprovada. */
+    public function test_a_process_moved_forward_by_hand_keeps_the_analysis_section_read_only(): void
+    {
+        $proposal = $this->makeProcess(stage: 'Simulação banco', attributes: [
+            'docs_submitted_at' => null, 'docs_approved_at' => null,
+        ]);
+
+        $this->assertAnalysisSectionClosed($proposal, 'Simulação banco');
+    }
+
+    /** LOW-1 (revisão A): um ficheiro do imóvel por validar não trava «Avançar sem submissão». */
+    public function test_property_files_never_hold_the_staff_advance_open(): void
+    {
+        $proposal = $this->requested();
+        $this->propertyFile($proposal, $this->slot('CPCV'), ['review_status' => 'pending']);
+
+        $open = new \ReflectionMethod(\App\Services\FundingDocumentRequestService::class, 'clientDocumentsStillOpen');
+        $this->assertCount(0, $open->invoke(null, $proposal));
+
+        // Âncora: um ficheiro da análise no mesmo estado conta.
+        Document::create([
+            'proposal_id' => $proposal->id, 'funding_required_document_id' => FundingRequiredDocument::forType('Crédito Pessoal')->first()->id,
+            'name' => 'recibo.pdf', 'path' => 'x/recibo.pdf', 'submitted_at' => now(), 'review_status' => 'pending',
+        ]);
+        $this->assertCount(1, $open->invoke(null, $proposal));
+    }
+
+    /** LOW-1 (revisão A): nem a contagem «por validar» da Mida. */
+    public function test_property_files_never_inflate_the_mida_pending_count(): void
+    {
+        $proposal = $this->requested();
+        $this->propertyFile($proposal, $this->slot('CPCV'), ['review_status' => 'pending']);
+
+        $digest = new \ReflectionMethod(\App\Services\MidaDigest\MidaDigestService::class, 'processDocuments');
+        $service = app(\App\Services\MidaDigest\MidaDigestService::class);
+        $this->assertNull($digest->invoke($service, $this->creditManager));
+
+        Document::create([
+            'proposal_id' => $proposal->id, 'funding_required_document_id' => FundingRequiredDocument::forType('Crédito Pessoal')->first()->id,
+            'name' => 'recibo.pdf', 'path' => 'x/recibo.pdf', 'submitted_at' => now(), 'review_status' => 'pending',
+        ]);
+        $this->assertSame('Há 1 documento por validar nos seus processos de crédito.', $digest->invoke($service, $this->creditManager)['text']);
+    }
+
+    /**
+     * LOW-1: os filtros `whereNull('submitted_at')` ficam (defesa): o upload do
+     * cliente publica logo, mas um ficheiro do imóvel sem submitted_at (outra
+     * via de escrita, hoje ou amanhã) nunca pode acender «Submeter» da análise.
+     */
+    public function test_an_unpublished_property_file_is_never_a_pending_analysis_upload(): void
+    {
+        $proposal = $this->requested();
+        $this->propertyFile($proposal, $this->slot('CPCV'), ['submitted_at' => null]);
+
+        $this->assertFalse($proposal->fresh()->hasPendingFundingUploads());
+    }
+
+    /** LOW-2 (revisão A): o que seguiu para o banco já não se apaga da página. */
+    public function test_a_property_file_sent_to_a_bank_cannot_be_removed_by_the_client(): void
+    {
+        $proposal = $this->requested();
+        $doc = $this->propertyFile($proposal, $this->slot('Plantas do Imóvel'));
+        $analysis = Document::create([
+            'proposal_id' => $proposal->id,
+            'funding_required_document_id' => FundingRequiredDocument::forType('Crédito Pessoal')->first()->id,
+            'name' => 'recibo.pdf', 'path' => 'x/recibo.pdf', 'submitted_at' => now(), 'review_status' => 'pending',
+        ]);
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note' => 'Avaliação', 'recipients' => [['bank_name' => 'CGD', 'email' => 'gestor@cgd-teste.pt']],
+                'document_ids' => [$doc->id],
+            ])->assertSessionHas('success');
+        auth()->logout();
+
+        $this->delete(route('public.docs.delete', ['token' => $proposal->docs_request_token]), ['document_id' => $doc->id])
+            ->assertSessionHasErrors(['file' => 'Este ficheiro já seguiu para o banco e não pode ser removido. Se houver um engano, fala com a tua gestora.']);
+        $this->assertNotNull(Document::find($doc->id));
+        // Só os do imóvel: o veredicto de um documento da análise não é mexido por um envio.
+        $this->assertSame('pending', $analysis->fresh()->review_status);
+    }
+
+    /** LOW-3 (revisão A): o «Lembrar cliente» e o cron do dia 30 partilham a chave do dia. */
+    public function test_a_manual_reminder_on_day_30_means_the_cron_sends_nothing_more(): void
+    {
+        $proposal = $this->requested(['property_docs_requested_at' => now()->subDays(30)]);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.property-docs.reminder', ['proposalId' => $proposal->id]))
+            ->assertSessionHas('success');
+
+        $this->assertSame(1, $this->runReminders($proposal));
+    }
+
+    /** MED-1 (revisão B): avaliação marcada, ou para lá de Banco Selecionado — sem lembretes. */
+    public function test_no_reminder_once_the_valuation_is_marked_or_past_banco_selecionado(): void
+    {
+        $marked = $this->requested(['property_docs_requested_at' => now()->subDays(30), 'property_valuation_requested_at' => now()->subDay()]);
+        $this->assertSame(0, $this->runReminders($marked));
+        $this->actingAs($this->creditManager)
+            ->post(route('process.property-docs.reminder', ['proposalId' => $marked->id]))
+            ->assertSessionHasErrors('property_docs');
+
+        $approved = $this->requested(['property_docs_requested_at' => now()->subDays(30), 'stage' => 'Crédito Aprovado']);
+        $this->assertSame(0, $this->runReminders($approved));
+        $this->actingAs($this->creditManager)
+            ->post(route('process.property-docs.reminder', ['proposalId' => $approved->id]))
+            ->assertSessionHasErrors('property_docs');
+
+        $this->assertSame(0, ProposalEmailLog::where('email_type_key', 'funding_property_documents_reminder')->count());
+    }
+
+    /** MED-2 (revisão B): a gestora arquiva o documento que recebeu por email — conta como recebido. */
+    public function test_the_gc_files_a_property_document_and_it_counts_as_received(): void
+    {
+        $proposal = $this->requested();
+        $caderneta = $this->slot('Caderneta Predial');
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.property-docs.upload', ['proposalId' => $proposal->id]), [
+                'required_document_id' => $caderneta->id,
+                'file' => UploadedFile::fake()->create('caderneta.pdf', 30, 'application/pdf'),
+            ])->assertSessionHas('success');
+
+        $doc = Document::where('proposal_id', $proposal->id)->where('funding_required_document_id', $caderneta->id)->first();
+        $this->assertNotNull($doc);
+        $this->assertSame($this->creditManager->id, (int) $doc->created_by);
+        $this->assertNotContains('Caderneta Predial', PropertyDocumentRequestService::missingRequired($proposal->fresh()));
+        $this->assertSame('Banco Selecionado', $proposal->fresh()->stage);
+
+        // Uma linha da análise não entra por aqui; o Consultor não carrega.
+        $this->actingAs($this->creditManager)
+            ->post(route('process.property-docs.upload', ['proposalId' => $proposal->id]), [
+                'required_document_id' => FundingRequiredDocument::forType('Crédito Pessoal')->first()->id,
+                'file' => UploadedFile::fake()->create('x.pdf', 10, 'application/pdf'),
+            ])->assertSessionHasErrors('property_docs');
+        $this->actingAs($this->user('Consultant'))
+            ->post(route('process.property-docs.upload', ['proposalId' => $proposal->id]), [
+                'required_document_id' => $caderneta->id,
+                'file' => UploadedFile::fake()->create('y.pdf', 10, 'application/pdf'),
+            ])->assertForbidden();
+        $this->assertSame(1, Document::where('proposal_id', $proposal->id)->count());
+    }
+
+    /** Revisão B: a data da avaliação é editável, nunca no futuro. */
+    public function test_the_valuation_date_can_be_set_but_not_in_the_future(): void
+    {
+        $proposal = $this->requested();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.property-docs.valuation', ['proposalId' => $proposal->id]), ['requested' => true, 'requested_on' => now()->addDays(2)->toDateString()])
+            ->assertSessionHasErrors('requested_on');
+        $this->assertNull($proposal->fresh()->property_valuation_requested_at);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.property-docs.valuation', ['proposalId' => $proposal->id]), ['requested' => true, 'requested_on' => '2026-10-01'])
+            ->assertSessionHas('success');
+        $this->assertSame('2026-10-01', $proposal->fresh()->property_valuation_requested_at->copy()->setTimezone(Proposal::DOCS_WINDOW_TIMEZONE)->toDateString());
+    }
+
+    private function assertAnalysisSectionClosed(Proposal $proposal, string $stage): void
+    {
+        $props = $this->get(route('public.docs.show', ['token' => $proposal->docs_request_token]))->assertOk()->viewData('page')['props'];
+        $this->assertTrue($props['analysisClosed']);
+        $this->assertFalse($props['canSubmit']);
+
+        $analysisSlot = FundingRequiredDocument::forType('Crédito Pessoal')->where('is_per_holder', true)->first();
+        $holderId = $proposal->proposalDetails()->first()->accountHolders()->value('id');
+        $this->post(route('public.docs.upload', ['token' => $proposal->docs_request_token]), [
+            'required_document_id' => $analysisSlot->id,
+            'account_holder_id'    => $holderId,
+            'file'                 => UploadedFile::fake()->create('recibo.pdf', 20, 'application/pdf'),
+        ])->assertSessionHasErrors('file');
+
+        // Mesmo com um ficheiro da análise já lá (por submeter), «Submeter» recusa.
+        Document::create([
+            'proposal_id' => $proposal->id, 'account_holder_id' => $holderId,
+            'funding_required_document_id' => $analysisSlot->id, 'name' => 'r.pdf', 'path' => 'x/r.pdf',
+        ]);
+        $this->post(route('public.docs.submit', ['token' => $proposal->docs_request_token]))
+            ->assertSessionHasErrors('submit');
+
+        $fresh = $proposal->fresh();
+        $this->assertSame($stage, $fresh->stage);
+        $this->assertNull($fresh->docs_submitted_at);
+        $this->assertFalse(ProposalEmailLog::where('proposal_id', $proposal->id)->where('email_type_key', 'funding_documents_submitted')->exists());
+    }
+
     // -----------------------------------------------------------------
 
     private function requested(array $attributes = []): Proposal
