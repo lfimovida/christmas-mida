@@ -4353,6 +4353,16 @@ class ProcessManagementController extends Controller
                         fn ($slot) => $slot['label'],
                         $proposal->fundingMissingDocumentSlots(true)
                     ),
+                    // LF-1461: the banner/panel «Lembrar cliente» is offered only
+                    // when sendDocsReminder() would not refuse — same guards.
+                    'can_remind'                  => $this->canManageDocsValidation($proposal)
+                        && !empty($proposal->docs_request_token)
+                        && !in_array($proposal->stage, Proposal::COMPLETED_STAGES, true)
+                        && !$proposal->docs_approved_at
+                        && !(!$proposal->docs_submitted_at && $proposal->docs_last_rejection_at)
+                        && $proposal->rgpdFullyAccepted()
+                        && $proposal->fundingMissingDocumentSlots(true) !== []
+                        && $docsFirstHolder && filter_var($docsFirstHolder->email, FILTER_VALIDATE_EMAIL) !== false,
                     // Recipient of every client-facing email on this process.
                     'client_name'                 => $docsFirstHolder?->name,
                     'client_email'                => $docsFirstHolder?->email,

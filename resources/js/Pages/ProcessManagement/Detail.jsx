@@ -1633,13 +1633,12 @@ function deliveryNote(delivery, forRgpd = false) {
     }
 }
 
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, firstHolderOptIn = false, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, resendAsksStage = false, resendStage = null, fundingProposal = null, addedAt = null, addedBy = null, onRemove = null, removing = false, canRemindDocs = false, docsReminderSentToday = false, onDocsReminder = null }) {
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, firstHolderOptIn = false, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, resendAsksStage = false, resendStage = null, fundingProposal = null, addedAt = null, addedBy = null, onRemove = null, removing = false, canRemindDocs = false, docsRemindCount = 0, docsReminderSentToday = false, onDocsReminder = null }) {
     const [isEditing, setIsEditing] = useState(false);
     // Uma caixa por titular: a chave leva o id para as duas se lembrarem em
     // separado (LF-1086).
     const [collapsed, setCollapsed] = useCollapseMemory(`holder:${holderId ?? holderNumber}`);
     const [resendingDocs, setResendingDocs] = useState(false);
-    const [remindingDocs, setRemindingDocs] = useState(false);
     const [nameValue, setNameValue] = useState(holderName);
     const [emailValue, setEmailValue] = useState(email);
     const [phoneValue, setPhoneValue] = useState(phone);
@@ -1663,7 +1662,9 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
     }, []);
 
     // Resumo do estado dos documentos pedidos (para a barra no card).
-    const docsMissing = (requiredDocuments || []).filter((d) => !d.satisfied).length;
+    // LF-1461: o servidor lista o que falta de TODOS os titulares; o cartão só
+    // vê os do seu titular. O maior dos dois é o que o cliente ainda deve.
+    const docsMissing = Math.max((requiredDocuments || []).filter((d) => !d.satisfied).length, docsRemindCount);
     const docsTotal = (requiredDocuments || []).length;
     // LF-100332: sem ficha de financiamento a linha verde não se desenha.
     const docsLine = holderDocsStatusLine({ fundingProposal, docsSubmitted, docsMissing });
@@ -2058,14 +2059,14 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                             {holderNumber === 1 && onDocsReminder && docsBannerAction({ docsSubmitted, docsMissing, docsReturned: !!docsReturnedAt, canRemind: canRemindDocs }) === 'remind' && (
                                 <button
                                     type="button"
-                                    onClick={() => { setRemindingDocs(true); onDocsReminder({ onFinish: () => setRemindingDocs(false) }); }}
-                                    disabled={remindingDocs || docsReminderSentToday}
+                                    onClick={() => onDocsReminder()}
+                                    disabled={docsReminderSentToday}
                                     title={docsReminderSentToday
                                         ? 'Já foi enviado um lembrete a este cliente hoje'
-                                        : `Envia ao cliente por email e WhatsApp só os ${docsMissing} documentos em falta`}
+                                        : `Pede confirmação e envia ao cliente só os ${docsMissing} documentos em falta`}
                                     className="px-4 py-1.5 rounded-full bg-accent text-white text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
                                 >
-                                    {remindingDocs ? 'A enviar…' : docsReminderSentToday ? 'Lembrado hoje' : `Lembrar cliente (${docsMissing} em falta)`}
+                                    {docsReminderSentToday ? 'Lembrado hoje' : `Lembrar cliente (${docsMissing} em falta)`}
                                 </button>
                             )}
                             {onRgpdResend !== undefined && holderNumber === 1 && !docsReturnedAt && docsBannerAction({ docsSubmitted, docsMissing, canRemind: canRemindDocs }) === 'resend' && (
@@ -7752,6 +7753,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
     // Lembrete manual dos documentos em falta — o mesmo email que o cron envia.
     // A confirmação vive no painel; aqui só se dispara e se mostra o resultado.
+    const [docsReminderOpen, setDocsReminderOpen] = useState(false);
     const handleSendDocsReminder = useCallback(({ onFinish } = {}) => {
         if (!proposal?.id) return;
         router.post(route('process.docs.reminder', { proposalId: proposal.id }), {}, {
@@ -8458,9 +8460,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             whatsappPhoneUsable={holder1Data.whatsapp_phone_usable !== false}
                                             requiredDocuments={holder1RequiredDocuments}
                                             docsSubmitted={docsSubmitted}
-                                            canRemindDocs={!!docsRequest.can_validate}
+                                            canRemindDocs={!!docsRequest.can_remind}
+                                            docsRemindCount={(docsRequest.missing_documents || []).length}
                                             docsReminderSentToday={!!docsRequest.reminder_sent_today}
-                                            onDocsReminder={handleSendDocsReminder}
+                                            onDocsReminder={() => setDocsReminderOpen(true)}
                                             docsHasToken={docsRequest.has_token}
                                             docsReturnedAt={!docsSubmitted ? docsRequest.last_rejection_at_formatted : null}
                                             docsReturnedNote={docsRequest.last_rejection_note}
@@ -8560,6 +8563,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     showSubmissionChrome={docsSubmitted}
                                     returnedAt={docsReturned ? docsRequest.last_rejection_at_formatted : null}
                                     returnedNote={docsReturned ? docsRequest.last_rejection_note : null}
+                                    canRemind={!!docsRequest.can_remind}
+                                    reminderOpen={docsReminderOpen}
+                                    onReminderOpenChange={setDocsReminderOpen}
                                     canResendReturn={!!docsRequest.can_validate}
                                     onResendReturn={handleResendReturn}
                                     resendingReturn={resendingReturn}

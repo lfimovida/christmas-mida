@@ -41,6 +41,7 @@ class DocsReminderReopensUploadTest extends TestCase
     {
         parent::setUp();
 
+        $this->seed(\Database\Seeders\RolesSeeder::class);
         foreach (['CEO', 'CreditManager', 'Consultant'] as $role) {
             Role::findOrCreate($role, 'web');
         }
@@ -195,7 +196,7 @@ class DocsReminderReopensUploadTest extends TestCase
         $doc = Document::where('proposal_id', $p->id)->where('funding_required_document_id', $this->missingReq->id)->firstOrFail();
         $this->assertNull($doc->submitted_at, 'a new upload waits for the client\'s Submeter');
         $fresh = $p->fresh();
-        $this->assertNotNull($fresh->docs_submitted_at);
+        $this->assertEquals($p->docs_submitted_at, $fresh->docs_submitted_at);
         $this->assertSame('Documentos em validação', $fresh->stage);
     }
 
@@ -220,5 +221,55 @@ class DocsReminderReopensUploadTest extends TestCase
             'account_holder_id'    => $this->holderId,
             'file'                 => UploadedFile::fake()->create('x.pdf', 50, 'application/pdf'),
         ])->assertSessionHasErrors('file');
+    }
+
+    /** proposal.docsRequest as the process page ships it. */
+    private function docsRequestProps(Proposal $p): array
+    {
+        $r = $this->actingAs($this->creditManager)->get(route('process.detail', ['processId' => $p->id]));
+        $r->assertOk();
+
+        return json_decode(json_encode($r->viewData('page')['props']['proposal']['docsRequest']), true);
+    }
+
+    public function test_page_offers_the_reminder_only_when_the_server_would_accept_it(): void
+    {
+        $p = $this->submittedWithOneMissing();
+        $props = $this->docsRequestProps($p);
+        $this->assertTrue($props['can_remind']);
+        $this->assertCount(1, $props['missing_documents']);
+
+        // Pending RGPD: the reminder is refused, so the button must not show.
+        ProposalRgpdConsent::where('proposal_id', $p->id)->update(['signed_at' => null]);
+        $this->assertFalse($this->docsRequestProps($p)['can_remind']);
+        $this->remind($p)->assertSessionHasErrors('docs_reminder');
+    }
+
+    public function test_page_hides_the_reminder_on_a_closed_process(): void
+    {
+        $p = $this->submittedWithOneMissing(stage: 'Cancelado');
+        $this->assertFalse($this->docsRequestProps($p)['can_remind']);
+        $this->remind($p)->assertSessionHasErrors('docs_reminder');
+    }
+
+    public function test_missing_list_covers_the_second_holder_too(): void
+    {
+        $p = $this->submittedWithOneMissing();
+        $details = $p->proposalDetails ?? FundingProposal::where('proposal_id', $p->id)->first();
+        $h2 = (new AccountHolder())->forceFill([
+            'funding_proposal_id' => $details->id,
+            'name' => 'Maria Santos', 'email' => 'maria@teste.pt', 'phone_number' => '912345679', 'first_holder' => false,
+        ]);
+        $h2->save();
+        (new ProposalRgpdConsent())->forceFill([
+            'proposal_id' => $p->id, 'account_holder_id' => $h2->id, 'client_email' => 'maria@teste.pt',
+            'client_name' => 'Maria Santos', 'token' => 'rgpd' . uniqid(),
+            'sent_at' => now()->subDays(6), 'signed_at' => now()->subDays(6),
+        ])->save();
+
+        $props = $this->docsRequestProps($p);
+        $this->assertTrue($props['can_remind']);
+        // holder 1 lacks 1; holder 2 lacks every per-holder slot he owns.
+        $this->assertGreaterThan(1, count($props['missing_documents']));
     }
 }
