@@ -246,6 +246,13 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(30)->by('re-cpcv-ip:'.$request->ip()),
         ]);
 
+        // LF-1459 — a resposta do cliente ao email do processo: o mesmo
+        // raciocínio do CPCV (upload anónimo, link de uma pessoa, uma resposta).
+        RateLimiter::for('public-client-email-reply', fn (Request $request) => [
+            Limit::perMinute(5)->by('client-reply-token:'.($request->route('token') ?: $request->ip())),
+            Limit::perMinute(30)->by('client-reply-ip:'.$request->ip()),
+        ]);
+
         RateLimiter::for('public-real-estate-lead', fn (Request $request) => [
             Limit::perMinute(10)->by($sessionBucket($request, 'lead')),
             Limit::perMinute(300)->by('lead-ip:'.$request->ip()),

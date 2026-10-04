@@ -28,13 +28,17 @@
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
                             O cliente
                             @if(!empty($data['client_name']))<strong>{{ $data['client_name'] }}</strong>@endif
-                            @if(!empty($data['is_resubmission']))
+                            @if(!empty($data['signed_reply']))
+                                respondeu ao email @if(!empty($data['email_subject']))«{{ $data['email_subject'] }}»@endif com
+                                <strong>{{ $data['documents_count'] ?? 1 }} {{ ($data['documents_count'] ?? 1) == 1 ? 'documento assinado' : 'documentos assinados' }}</strong>,
+                                que já estão nos documentos do processo para validar.
+                            @elseif(!empty($data['is_resubmission']))
                                 adicionou mais documentos
                             @else
                                 submeteu a documentação
                             @endif
                             @if(!empty($data['documents_total']))(<strong>{{ $data['documents_count'] ?? 0 }} de {{ $data['documents_total'] }}</strong>)@endif
-                            e está a aguardar validação. Revejam os ficheiros no detalhe da proposta e aprovem (ou rejeitem com uma nota a explicar o que o cliente precisa de corrigir).
+                            @if(empty($data['signed_reply']))e está a aguardar validação. Revejam os ficheiros no detalhe da proposta e aprovem (ou rejeitem com uma nota a explicar o que o cliente precisa de corrigir).@endif
                         </p>
                     </td>
                 </tr>
@@ -65,7 +69,11 @@
     <tr>
         <td align="center" style="padding: 18px 32px 0;">
             <p style="margin: 0; color: #888888; font-size: 13px; line-height: 1.6;">
+                @if(!empty($data['signed_reply']))
+                    A etapa do processo não muda. Os ficheiros aparecem como <strong>Documento assinado</strong>, pendentes de validação, no cartão «Notas sobre o processo» e nos documentos do 1.º titular.
+                @else
                 O processo está em <strong>Documentos em validação</strong> até confirmarem a aprovação. Após aprovação, passa a <strong>Documentos Aprovados</strong> e o cliente é notificado automaticamente.
+                @endif
             </p>
         </td>
     </tr>

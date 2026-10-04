@@ -318,6 +318,15 @@ Route::group(['prefix' => 'publico'], function () {
     Route::delete('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'deleteUpload'])->name('public.docs.delete');
     Route::post('/docs/{token}/submit', [\App\Http\Controllers\DocumentUploadController::class, 'submit'])->name('public.docs.submit');
 
+    // LF-1459 — «Responder com o documento assinado»: a resposta do cliente
+    // ao email enviado do processo (token, sem login; a mecânica da /docs).
+    // Tecto próprio: é um upload anónimo (ver AppServiceProvider).
+    Route::get('/resposta/{token}', [\App\Http\Controllers\ProcessClientEmailReplyController::class, 'show'])
+        ->name('public.client-email-reply.show');
+    Route::post('/resposta/{token}', [\App\Http\Controllers\ProcessClientEmailReplyController::class, 'upload'])
+        ->middleware('throttle:public-client-email-reply')
+        ->name('public.client-email-reply.upload');
+
     // Bank choice — "Simulações e Comparações" (token-based, no auth; LF-100065)
     Route::get('/escolha/{token}', [\App\Http\Controllers\BankChoiceController::class, 'show'])->name('public.bank-choice.show');
     Route::post('/escolha/{token}/confirmar', [\App\Http\Controllers\BankChoiceController::class, 'choose'])->name('public.bank-choice.choose');
@@ -742,6 +751,17 @@ Route::middleware('auth')->group(function () {
             ->middleware('authz:canEditProposal')
             ->middleware('throttle:20,1')
             ->name('process.add-note');
+
+        // LF-1459 — «Enviar email ao cliente» (cartão das notas): o estado do
+        // compositor e o envio, com anexos. Autorização no controlador
+        // (canWriteToClient + a regra dos documentos para os anexos).
+        Route::get('/{id}/email-cliente', [\App\Http\Controllers\ProcessClientEmailController::class, 'state'])
+            ->whereNumber('id')
+            ->name('process.client-email.state');
+        Route::post('/{id}/email-cliente', [\App\Http\Controllers\ProcessClientEmailController::class, 'send'])
+            ->whereNumber('id')
+            ->middleware(['authz:authorizeWriter', 'throttle:20,1'])
+            ->name('process.client-email.send');
 
         // LF-100372 + LF-100393 — email dos processos: cada gestora liga a SUA
         // caixa @lfimovida.pt; os emails de um processo aparecem no detalhe e
