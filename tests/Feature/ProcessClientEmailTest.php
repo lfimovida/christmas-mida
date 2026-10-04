@@ -303,6 +303,52 @@ class ProcessClientEmailTest extends TestCase
         $this->assertStringContainsString($message, $state['refusal']);
     }
 
+    /**
+     * A retirada termina logo a seguir à primeira leitura do controlador: o
+     * modelo em memória ainda diz «vivo», a base de dados já diz «Recusado
+     * RGPD». A segunda guarda, debaixo do bloqueio, é a que recusa.
+     */
+    private function withdrawRightAfterTheControllerReads(Proposal $proposal, string $controller): void
+    {
+        $done = false;
+        Proposal::retrieved(function (Proposal $read) use (&$done, $proposal, $controller) {
+            if ($done || $read->id !== $proposal->id) {
+                return;
+            }
+            $fromController = collect(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 80))
+                ->contains(fn ($frame) => ($frame['class'] ?? null) === $controller);
+            if ($fromController) {
+                $done = true;
+                \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['stage' => 'Recusado RGPD']);
+            }
+        });
+    }
+
+    public function test_a_withdrawal_landing_mid_send_writes_and_sends_nothing(): void
+    {
+        [$p] = $this->process();
+        $this->withdrawRightAfterTheControllerReads($p, \App\Http\Controllers\ProcessClientEmailController::class);
+
+        $this->send($this->gc, $p, ['files' => [$this->upload()]])->assertStatus(422);
+
+        Mail::assertNothingSent();
+        $this->assertSame(0, ProcessClientEmail::count());
+        $this->assertSame([], Storage::disk('private')->allFiles("proposals/{$p->id}/client-emails"));
+    }
+
+    public function test_a_withdrawal_landing_mid_reply_stores_nothing(): void
+    {
+        [$p] = $this->process();
+        $this->send($this->gc, $p)->assertOk();
+        $token = $this->replyToken();
+
+        $this->withdrawRightAfterTheControllerReads($p, \App\Http\Controllers\ProcessClientEmailReplyController::class);
+        $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => [$this->upload()]])->assertNotFound();
+
+        $this->assertSame(0, Document::where('document_type', 'client_signed_reply')->count());
+        $this->assertSame([], Storage::disk('private')->allFiles("proposals/{$p->id}/client-emails"));
+    }
+
     public function test_settings_type_off_refuses_and_sends_nothing(): void
     {
         [$p] = $this->process();
