@@ -85,6 +85,10 @@ class ProcessManagementController extends Controller
         'Documentos requisitados'  => 'Este estado é definido automaticamente quando todos os titulares aceitam o RGPD. Para o atingir, garante que o pedido RGPD foi enviado e aceite por todos os titulares.',
         'Documentos em validação'  => 'Este estado é definido automaticamente quando o cliente termina a submissão dos documentos. Move-se quando o gestor de crédito aprova ou rejeita.',
         'Documentos Aprovados'     => 'Este estado é definido automaticamente quando o gestor de crédito aprova a documentação submetida pelo cliente.',
+        // LF-100479: só o BankChoiceController a escreve, quando o cliente confirma
+        // o banco na página pública. À mão ficava «Banco Selecionado» com
+        // selected_bank_name a null — uma escolha do cliente simulada.
+        'Banco Selecionado'        => 'Este estado é definido automaticamente quando o cliente confirma o banco escolhido na página que lhe enviaste.',
     ];
 
     private function rejectIfAutoManagedTarget(Proposal $proposal, string $newStage): void
