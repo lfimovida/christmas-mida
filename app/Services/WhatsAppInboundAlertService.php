@@ -10,7 +10,6 @@ use App\Support\ProcessManagementAccess;
 use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 
 /**
@@ -67,9 +66,20 @@ class WhatsAppInboundAlertService
             [$proposal->responsibleConsultant()]
         );
 
+        // Um endereço da lista «emails específicos» só vale se for de um
+        // utilizador — e então passa pelo mesmo teste de acesso. Um endereço sem
+        // utilizador não recebe o texto do cliente (decisão da revisão da PR 534).
+        $recipients = array_map(function ($recipient) {
+            if (is_string($recipient) && filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
+                return User::where('email', $recipient)->first() ?? $recipient;
+            }
+
+            return $recipient;
+        }, $recipients);
+
         $seen = [];
         $users = [];
-        $addresses = [];
+        $dropped = 0;
         foreach ($recipients as $recipient) {
             if ($recipient instanceof User) {
                 if (isset($seen['u' . $recipient->id])) {
@@ -78,13 +88,22 @@ class WhatsAppInboundAlertService
                 $seen['u' . $recipient->id] = true;
                 if (self::canOpenProcess($recipient, $proposal->id)) {
                     $users[] = $recipient;
+                } else {
+                    $dropped++;
                 }
-            } elseif (is_string($recipient) && filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
-                $addresses[strtolower($recipient)] = $recipient;
+            } elseif (is_string($recipient)) {
+                $dropped++;
             }
         }
 
-        if (!$users && !$addresses) {
+        if ($dropped > 0) {
+            // Sem dados do cliente: só o processo e quantos ficaram de fora.
+            Log::info('Inbound WhatsApp alert: recipients without access to the process were dropped', [
+                'proposal_id' => $proposalId, 'dropped' => $dropped,
+            ]);
+        }
+
+        if (!$users) {
             Log::warning('Inbound WhatsApp has nobody to alert', ['proposal_id' => $proposalId]);
 
             return;
@@ -117,19 +136,6 @@ class WhatsAppInboundAlertService
                 } catch (\Throwable $e) {
                     Log::warning('Failed to email the WhatsApp alert: ' . $e->getMessage(), [
                         'proposal_id' => $proposalId, 'user_id' => $user->id,
-                    ]);
-                }
-            }
-        }
-
-        if ($mail) {
-            foreach ($addresses as $address) {
-                try {
-                    Notification::route('mail', $address)
-                        ->notify(new WhatsappClientRepliedNotification($data, $proposal));
-                } catch (\Throwable $e) {
-                    Log::warning('Failed to email the WhatsApp alert: ' . $e->getMessage(), [
-                        'proposal_id' => $proposalId,
                     ]);
                 }
             }

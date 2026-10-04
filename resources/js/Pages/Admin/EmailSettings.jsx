@@ -883,7 +883,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                                     Enviar também por email
                                                                                 </span>
                                                                                 <span className="block text-xs text-gray-500">
-                                                                                    Desligado, o aviso só aparece no sino (sem o texto do cliente). Com o tipo desligado não sai nada, nem sino nem email.
+                                                                                    Desligado, o aviso só aparece no sino (sem o texto do cliente). Com o tipo desligado não sai nada, nem sino nem email. Só utilizadores com acesso ao processo recebem este aviso: emails específicos sem utilizador com acesso são ignorados.
                                                                                 </span>
                                                                             </span>
                                                                         </label>

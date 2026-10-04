@@ -211,6 +211,45 @@ class WhatsAppInboundBellTest extends TestCase
         Notification::assertNothingSent();
     }
 
+    public function test_specific_emails_follow_the_access_rule_and_an_address_without_a_user_gets_nothing(): void
+    {
+        $stranger = $this->makeWaUser('Consultant'); // cannot open this process
+        $ceo = $this->makeWaUser('CEO');
+        $this->setting()->update([
+            'recipient_type' => 'emails',
+            'recipient_emails' => [$stranger->email, $ceo->email, 'externo@exemplo.pt'],
+        ]);
+
+        Notification::fake();
+        $this->text();
+
+        Notification::assertNotSentTo($stranger, WhatsappClientRepliedNotification::class);
+        Notification::assertSentTo($ceo, WhatsappClientRepliedNotification::class);
+        Notification::assertCount(3); // CEO + credit manager + creator; nothing to the address without a user
+        $this->assertCount(0, $this->bells($stranger));
+        $this->assertCount(1, $this->bells($ceo));
+    }
+
+    public function test_the_migration_scrubs_the_client_text_from_old_bell_rows(): void
+    {
+        $row = DatabaseNotification::create([
+            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'type' => WhatsappClientRepliedNotification::class,
+            'notifiable_type' => User::class,
+            'notifiable_id' => $this->gc->id,
+            'data' => ['type' => 'whatsapp_client_replied', 'data' => [
+                'proposal_id' => $this->proposal->id, 'client_name' => 'Joana Martins', 'message' => 'o meu NIF', 'reply_until' => '01-01-2027 10:00',
+            ]],
+        ]);
+
+        (require base_path('database/migrations/2026_10_04_110000_scrub_client_text_from_old_whatsapp_bell_rows.php'))->up();
+
+        $data = $row->fresh()->data['data'];
+        $this->assertArrayNotHasKey('message', $data);
+        $this->assertArrayNotHasKey('client_name', $data);
+        $this->assertSame($this->proposal->id, $data['proposal_id']);
+    }
+
     public function test_the_admin_screen_saves_the_mail_switch(): void
     {
         $this->seed(\Database\Seeders\RolesSeeder::class);

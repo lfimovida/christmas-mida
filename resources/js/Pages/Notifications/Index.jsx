@@ -475,7 +475,6 @@ export default function NotificationsIndex({ auth, notifications }) {
             case 'funding_deeded':
             case 'funding_rgpd_signed':
             case 'process_note_added':
-            case 'whatsapp_client_replied':
             case 'process_assigned':
             case 'rgpd_consent_expired':
             case 'rgpd_consent_confirmed':
@@ -494,6 +493,17 @@ export default function NotificationsIndex({ auth, notifications }) {
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {
                     router.visit(route('process.detail', { processId }));
+                } else {
+                    router.visit(route('processes'));
+                }
+                break;
+            }
+
+            case 'whatsapp_client_replied': {
+                // LF-1462: directo à conversa, não ao topo do processo.
+                const processId = data.proposal_id || notification.data?.related_model_id;
+                if (processId) {
+                    router.visit(route('process.detail', { processId }) + '#conversa-whatsapp');
                 } else {
                     router.visit(route('processes'));
                 }

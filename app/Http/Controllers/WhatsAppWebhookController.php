@@ -434,8 +434,19 @@ class WhatsAppWebhookController extends Controller
             }
 
             // LF-1462: sino (agrupado, sem o texto do cliente) e email — quem,
-            // quando e com que acesso decide o serviço.
-            \App\Services\WhatsAppInboundAlertService::alert($proposalId, $holder->name, $body);
+            // quando e com que acesso decide o serviço. Depois da resposta à
+            // Meta: a verificação de acesso faz uma consulta por destinatário e
+            // a fila de produção é síncrona, por isso não atrasa o 200.
+            $holderName = $holder->name;
+            defer(function () use ($proposalId, $holderName, $body) {
+                try {
+                    \App\Services\WhatsAppInboundAlertService::alert($proposalId, $holderName, $body);
+                } catch (\Throwable $e) {
+                    Log::warning('Failed to alert the process owners of an inbound WhatsApp: ' . $e->getMessage(), [
+                        'proposal_id' => $proposalId,
+                    ]);
+                }
+            }, always: true);
         } catch (\Throwable $e) {
             Log::warning('Failed to alert the process owners of an inbound WhatsApp: ' . $e->getMessage(), [
                 'proposal_id' => $proposalId,
