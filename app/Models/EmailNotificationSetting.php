@@ -21,6 +21,7 @@ class EmailNotificationSetting extends Model
         'include_supervisor',
         'include_assigned',
         'include_credit_manager',
+        'mail_enabled',
     ];
 
     protected $casts = [
@@ -30,6 +31,7 @@ class EmailNotificationSetting extends Model
         'include_supervisor' => 'boolean',
         'include_assigned' => 'boolean',
         'include_credit_manager' => 'boolean',
+        'mail_enabled' => 'boolean',
     ];
 
     /**

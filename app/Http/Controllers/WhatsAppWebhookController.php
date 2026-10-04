@@ -429,40 +429,13 @@ class WhatsAppWebhookController extends Controller
     private static function alertProcessOwners(?int $proposalId, AccountHolder $holder, string $body): void
     {
         try {
-            if (!$proposalId || !EmailNotificationService::isEnabled('whatsapp_client_replied')) {
+            if (!$proposalId) {
                 return;
             }
 
-            $proposal = Proposal::find($proposalId);
-            if (!$proposal) {
-                return;
-            }
-
-            $recipients = collect([
-                $proposal->creditManager()->first(),
-                $proposal->responsibleConsultant(),
-            ])->filter()->unique('id');
-
-            if ($recipients->isEmpty()) {
-                Log::warning('Inbound WhatsApp has nobody to alert', ['proposal_id' => $proposalId]);
-
-                return;
-            }
-
-            $data = [
-                'proposal_id'     => $proposal->id,
-                'proposal_number' => $proposal->number ?: ('GC ' . $proposal->id),
-                'client_name'     => $holder->name,
-                'message'         => \Illuminate\Support\Str::limit($body, 300),
-                // The absolute moment, not "24 hours": whoever reads this
-                // tomorrow morning cannot convert a duration into anything
-                // useful. Same format the process detail already uses.
-                'reply_until'     => now()->addHours(24)->format('d-m-Y H:i'),
-            ];
-
-            foreach ($recipients as $user) {
-                $user->notify(new WhatsappClientRepliedNotification($data, $proposal));
-            }
+            // LF-1462: sino (agrupado, sem o texto do cliente) e email — quem,
+            // quando e com que acesso decide o serviço.
+            \App\Services\WhatsAppInboundAlertService::alert($proposalId, $holder->name, $body);
         } catch (\Throwable $e) {
             Log::warning('Failed to alert the process owners of an inbound WhatsApp: ' . $e->getMessage(), [
                 'proposal_id' => $proposalId,

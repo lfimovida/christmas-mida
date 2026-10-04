@@ -581,8 +581,8 @@ class EmailNotificationTypesSeeder extends Seeder
             // filled roles would send a second, duplicate copy.
             [
                 'key' => 'whatsapp_client_replied',
-                'name' => 'Cliente respondeu por WhatsApp',
-                'description' => 'Quando um cliente envia uma mensagem de WhatsApp num processo de crédito. Avisa quem trata do processo, com a hora até à qual é possível responder — a Meta só permite resposta em texto livre durante 24 horas.',
+                'name' => 'WhatsApp: mensagem recebida do cliente',
+                'description' => 'Quando um cliente envia uma mensagem ou um ficheiro por WhatsApp num processo de crédito. Entra no sino de quem trata do processo (e tem acesso a ele) e, se o email estiver ligado, também por email, com a hora até à qual é possível responder — a Meta só permite resposta em texto livre durante 24 horas.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -1353,6 +1353,8 @@ class EmailNotificationTypesSeeder extends Seeder
             'funding_rgpd_signed',
             'funding_bank_selected',
             'funding_stage_changed',
+            // LF-1462: era destinatária fixa em código; agora é a opção do ecrã.
+            'whatsapp_client_replied',
         ];
 
         foreach ($notificationTypes as $typeData) {
