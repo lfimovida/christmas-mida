@@ -130,6 +130,36 @@ class StageAndRgpdRefusedGuardsTest extends TestCase
         }
     }
 
+    public function test_banco_selecionado_by_hand_is_allowed_when_the_client_did_choose(): void
+    {
+        // (a) escolha gravada com o processo ainda em Documentos Aprovados
+        $cm = $this->user('CreditManager');
+        $a = $this->processFor($cm, 'Documentos Aprovados');
+        $a->forceFill(['selected_bank_name' => 'CGD'])->save();
+        $this->actingAs($cm)->patchJson(route('process.update-stage', ['id' => $a->id]), ['stage' => 'Banco Selecionado'])->assertSuccessful();
+        $this->assertSame('Banco Selecionado', $a->fresh()->stage);
+
+        // (b) o CEO corrige «Crédito Aprovado» de volta, com o banco definido
+        $ceo = $this->user('CEO');
+        $b = $this->processFor($ceo, 'Crédito Aprovado');
+        $b->forceFill(['selected_bank_name' => 'CGD'])->save();
+        $this->actingAs($ceo)->patchJson(route('process.update-stage', ['id' => $b->id]), ['stage' => 'Banco Selecionado'])->assertSuccessful();
+        $this->assertSame('Banco Selecionado', $b->fresh()->stage);
+    }
+
+    public function test_partner_addressed_note_is_refused_in_recusado_rgpd(): void
+    {
+        $actor = $this->user('CreditManager');
+        $proposal = $this->processFor($actor, 'Recusado RGPD');
+        $this->transport()->flush();
+
+        $this->actingAs($actor)->postJson(route('process.add-note', ['id' => $proposal->id]), [
+            'note' => 'para o parceiro', 'assigned_to' => 'parceiro', 'delivery_channels' => ['email'],
+        ])->assertStatus(403);
+        $this->assertSame(0, ProcessNote::where('proposal_id', $proposal->id)->count());
+        $this->assertCount(0, $this->transport()->messages());
+    }
+
     public function test_banco_selecionado_by_hand_is_still_allowed_on_a_legacy_process(): void
     {
         $actor = $this->user('CreditManager');

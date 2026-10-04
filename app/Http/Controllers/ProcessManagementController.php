@@ -103,6 +103,13 @@ class ProcessManagementController extends Controller
         if (!$proposal->isManagedByOnlineDocsFlow()) {
             return;
         }
+        // LF-100479: «Banco Selecionado» só se recusa enquanto não há escolha real
+        // do cliente (selected_bank_name nulo). Com o banco gravado — a escolha
+        // chegou com o processo ainda em Documentos Aprovados, ou o CEO corrige
+        // «Crédito Aprovado» — a gestão de crédito pode pôr a etapa à mão.
+        if ($newStage === 'Banco Selecionado' && !empty($proposal->selected_bank_name)) {
+            return;
+        }
         if (array_key_exists($newStage, self::AUTO_MANAGED_STAGES)) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'stage' => self::AUTO_MANAGED_STAGES[$newStage],
@@ -6734,9 +6741,9 @@ class ProcessManagementController extends Controller
         }
 
         // LF-100472: «Recusado RGPD» está fechado e expurgado — uma nota dirigida
-        // ao cliente (email/WhatsApp/sino) não se grava nem sai. As notas internas
+        // ao cliente ou ao parceiro (email/WhatsApp/sino) não se grava nem sai. As notas internas
         // entre a equipa continuam permitidas (ver ProcessNoteSingleBellTest).
-        if (in_array('cliente', $targets, true) && ($refusal = $proposal->rgpdRefusedWriteRefusal())) {
+        if (array_intersect(['cliente', 'parceiro'], $targets) !== [] && ($refusal = $proposal->rgpdRefusedWriteRefusal())) {
             abort(403, $refusal, self::REFUSAL_REASON_HEADER);
         }
 
