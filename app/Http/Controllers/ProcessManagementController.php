@@ -85,6 +85,10 @@ class ProcessManagementController extends Controller
         'Documentos requisitados'  => 'Este estado é definido automaticamente quando todos os titulares aceitam o RGPD. Para o atingir, garante que o pedido RGPD foi enviado e aceite por todos os titulares.',
         'Documentos em validação'  => 'Este estado é definido automaticamente quando o cliente termina a submissão dos documentos. Move-se quando o gestor de crédito aprova ou rejeita.',
         'Documentos Aprovados'     => 'Este estado é definido automaticamente quando o gestor de crédito aprova a documentação submetida pelo cliente.',
+        // LF-100479: só o BankChoiceController a escreve, quando o cliente confirma
+        // o banco na página pública. À mão ficava «Banco Selecionado» com
+        // selected_bank_name a null — uma escolha do cliente simulada.
+        'Banco Selecionado'        => 'Este estado é definido automaticamente quando o cliente confirma o banco escolhido na página que lhe enviaste.',
     ];
 
     private function rejectIfAutoManagedTarget(Proposal $proposal, string $newStage): void
@@ -97,6 +101,13 @@ class ProcessManagementController extends Controller
         // automation to bypass — staff manage these stages manually, so the
         // lock doesn't apply to them.
         if (!$proposal->isManagedByOnlineDocsFlow()) {
+            return;
+        }
+        // LF-100479: «Banco Selecionado» só se recusa enquanto não há escolha real
+        // do cliente (selected_bank_name nulo). Com o banco gravado — a escolha
+        // chegou com o processo ainda em Documentos Aprovados, ou o CEO corrige
+        // «Crédito Aprovado» — a gestão de crédito pode pôr a etapa à mão.
+        if ($newStage === 'Banco Selecionado' && !empty($proposal->selected_bank_name)) {
             return;
         }
         if (array_key_exists($newStage, self::AUTO_MANAGED_STAGES)) {
@@ -6729,6 +6740,13 @@ class ProcessManagementController extends Controller
             abort(403, 'You do not have permission to add notes to this process');
         }
 
+        // LF-100472: «Recusado RGPD» está fechado e expurgado — uma nota dirigida
+        // ao cliente ou ao parceiro (email/WhatsApp/sino) não se grava nem sai. As notas internas
+        // entre a equipa continuam permitidas (ver ProcessNoteSingleBellTest).
+        if (array_intersect(['cliente', 'parceiro'], $targets) !== [] && ($refusal = $proposal->rgpdRefusedWriteRefusal())) {
+            abort(403, $refusal, self::REFUSAL_REASON_HEADER);
+        }
+
         // O anexo decide-se ANTES de a nota ser gravada: um ficheiro recusado
         // não pode deixar para trás uma nota que diz ter ido com ele.
         $whatsappAttachment = $request->file('whatsapp_attachment');
@@ -7390,6 +7408,11 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
+
+        // LF-100472: o processo recusou o RGPD — não se mexe nos contactos dos bancos.
+        if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
+            abort(403, $refusal, self::REFUSAL_REASON_HEADER);
+        }
 
         $fields = array_intersect_key($data, array_flip(\App\Support\BankManagerPrecedence::FIELDS));
 
