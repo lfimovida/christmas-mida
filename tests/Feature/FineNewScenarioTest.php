@@ -239,7 +239,7 @@ class FineNewScenarioTest extends TestCase
         $this->assertSame((int) $res->json('bank_fine.id'), (int) $scenarios[1]['banks'][0]['source_bank_fine_id']);
         $this->assertSame((int) FundingSimulationMap::where('proposal_id', $p->id)->max('id'), $res->json('scenario.map_version'));
         // A FINE alimenta o separador novo.
-        $this->assertSame(['CGD' => (int) $res->json('bank_fine.id')], SimulationMapService::finesForScenario($p, $scenarios[1]));
+        $this->assertSame(['Caixa Geral de Depósitos' => (int) $res->json('bank_fine.id')], SimulationMapService::finesForScenario($p, $scenarios[1]));
     }
 
     public function test_two_new_scenarios_with_the_same_name_get_distinct_names(): void
