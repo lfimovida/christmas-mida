@@ -535,6 +535,106 @@ class ResendDocsRequestKeepsStageTest extends TestCase
         $this->assertSame('failed', $send->fresh()->status);
     }
 
+    /** @dataProvider bankStages */
+    public function test_each_bank_stage_return_cancels_the_pending_send_and_writes_the_history_line(string $stage): void
+    {
+        \Illuminate\Support\Facades\Mail::fake();
+        [$proposal, $manager] = $this->makeProcess($stage);
+        $send = $this->schedule($proposal, $manager);
+
+        $this->resend($proposal, $manager, ['return_to_docs_requested' => true])->assertSessionHasNoErrors();
+
+        $this->assertSame('failed', $send->fresh()->status);
+        $this->assertTrue(collect($this->histories($proposal))->contains(fn ($d) => str_contains($d, 'envio agendado aos bancos foi cancelado')));
+        $this->assertCount(1, array_filter($this->histories($proposal), fn ($d) => stripos($d, 'agendado') !== false && stripos($d, 'cancelado') !== false), 'uma linha por devolução');
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+    }
+
+    public static function bankStages(): array
+    {
+        return ['Simulação banco' => ['Simulação banco'], 'Simulação de Bancos Enviada' => ['Simulação de Bancos Enviada'], 'Banco Selecionado' => ['Banco Selecionado']];
+    }
+
+    public function test_the_type_change_reopen_cancels_the_pending_send(): void
+    {
+        \Illuminate\Support\Facades\Mail::fake();
+        [$proposal, $manager] = $this->makeProcess('Simulação de Bancos Enviada');
+        $send = $this->schedule($proposal, $manager);
+        $proposal->forceFill(['docs_submitted_at' => now(), 'docs_approved_at' => now()])->save();
+
+        $this->actingAs($manager)->post(
+            route('process.docs-request.resend-type-change', ['proposalId' => $proposal->id]),
+            ['old_financing_type' => 'Crédito Pessoal']
+        );
+
+        $this->assertSame('Documentos requisitados', $proposal->fresh()->stage);
+        $this->assertSame('failed', $send->fresh()->status);
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+    }
+
+    public function test_a_type_change_that_does_not_reopen_keeps_the_pending_send(): void
+    {
+        [$proposal, $manager] = $this->makeProcess('Simulação de Bancos Enviada');
+        $send = $this->schedule($proposal, $manager);
+
+        $this->actingAs($manager)->post(
+            route('process.docs-request.resend-type-change', ['proposalId' => $proposal->id]),
+            ['old_financing_type' => 'Crédito Pessoal']
+        );
+
+        $this->assertSame('pending', $send->fresh()->status);
+    }
+
+    public function test_the_dispatch_guard_refuses_and_logs_when_the_stage_was_moved_back_behind_the_app(): void
+    {
+        \Illuminate\Support\Facades\Mail::fake();
+        [$proposal, $manager] = $this->makeProcess('Simulação banco');
+        $send = $this->schedule($proposal, $manager);
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['stage' => 'Documentos requisitados']);
+
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+        $this->assertSame('failed', $send->fresh()->status);
+        $this->assertTrue(collect($this->histories($proposal))->contains(fn ($d) => str_contains($d, 'Envio agendado recusado')));
+    }
+
+    private function moveStage(Proposal $proposal, User $by, string $stage, string $mode): void
+    {
+        $route = $mode === 'detail' ? 'process.update-stage-detail' : 'process.update-stage';
+        $this->actingAs($by)->patch(route($route, ['id' => $proposal->id]), ['stage' => $stage]);
+    }
+
+    /** @dataProvider rollbackStages */
+    public function test_a_manual_move_back_before_the_bank_phase_cancels_the_pending_send(string $from, string $to): void
+    {
+        \Illuminate\Support\Facades\Mail::fake();
+        foreach (['updateStage', 'detail'] as $mode) {
+            [$proposal, $manager] = $this->makeProcess($from);
+            $send = $this->schedule($proposal, $manager);
+            $this->moveStage($proposal, $manager, $to, $mode);
+            $this->assertSame($to, $proposal->fresh()->stage, $mode);
+            $this->assertSame('failed', $send->fresh()->status, $mode);
+            $this->assertStringContainsString('etapa recuada', $send->fresh()->error);
+        }
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+    }
+
+    public static function rollbackStages(): array
+    {
+        return ['Banco Selecionado -> RGPD Submetido' => ['Banco Selecionado', 'RGPD Submetido'], 'Simulação de Bancos Enviada -> RGPD Submetido' => ['Simulação de Bancos Enviada', 'RGPD Submetido']];
+    }
+
+    public function test_a_manual_move_forward_or_within_the_bank_phase_keeps_the_pending_send(): void
+    {
+        [$proposal, $manager] = $this->makeProcess('Simulação banco');
+        $send = $this->schedule($proposal, $manager);
+        $this->moveStage($proposal, $manager, 'Banco Selecionado', 'updateStage');
+        $this->assertSame('pending', $send->fresh()->status);
+    }
+
     public static function docsPhaseStages(): array
     {
         return ['Documentos requisitados' => ['Documentos requisitados'], 'Documentos em validação' => ['Documentos em validação'], 'Novo' => ['Novo']];
