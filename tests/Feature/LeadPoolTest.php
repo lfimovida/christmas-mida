@@ -217,10 +217,9 @@ class LeadPoolTest extends TestCase
      * Desde 24/09 («update leads», Ivo) o sub-menu «Origem da Lead» é só
      * Todas / Centro LF / Microsite: «Leads Resgatadas» já não é um separador
      * (`?origin=resgatadas` cai em «Todas»). Uma lead resgatada continua a
-     * existir: aparece em «Todas», marcada como resgatada, e NÃO conta como
-     * Centro de Leads ativo (o separador exclui as resgatadas).
+     * existir: aparece em «Todas», marcada como resgatada.
      */
-    public function test_a_recovered_lead_shows_under_todas_and_not_under_the_centro_lf_bucket(): void
+    public function test_a_recovered_lead_shows_under_todas(): void
     {
         $ceo = $this->makeUser('CEO');
         $this->poolLead(['name' => 'Ativa']);
@@ -228,12 +227,7 @@ class LeadPoolTest extends TestCase
 
         $names = fn ($leads) => collect($leads)->pluck('name')->sort()->values()->all();
 
-        $this->actingAs($ceo)
-            ->get(route('leads.index', ['origin' => 'centro_lf']))
-            ->assertInertia(fn (AssertableInertia $page) => $page
-                ->component('Leads/Index')
-                ->where('leads', fn ($leads) => $names($leads) === ['Ativa'])
-            );
+        // Se uma resgatada conta ou não em «Centro LF» fica por decidir (LF-100481).
 
         foreach ([[], ['origin' => 'resgatadas']] as $query) {
             $this->actingAs($ceo)

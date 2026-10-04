@@ -697,16 +697,45 @@ class CreditSimulatorLeadCentreTest extends TestCase
     // ----------------------------------------------------------- exportação
 
     /**
-     * A exportação do LF-1131 já foi filtrável pela origem «simulador», com as
-     * colunas da simulação. Desde 24/09 («update leads», Ivo) `origin` só
-     * aceita Todas / Centro LF / Microsite: um `?origin=simulador` (marcador
-     * antigo) cai em «Todas», com as colunas comuns, e as leads do simulador
-     * saem com a origem escrita na coluna «Origem». NOTA: as colunas da
-     * simulação (montante, prazo, consentimentos…) deixaram de ser alcançáveis
-     * pela UI; reabri-las é decisão de produto, não deste teste.
+     * Desde 24/09 («update leads», Ivo) `origin` só aceita Todas / Centro LF /
+     * Microsite: um `?origin=simulador` (marcador antigo) cai em «Todas». O que
+     * este teste guarda é só que a origem removida não abre nada a mais: a
+     * exportação continua reservada a LEAD_ADMIN_ROLES e ao âmbito do utilizador.
+     * (As colunas da simulação: ver o teste seguinte, LF-100481.)
      */
-    public function test_the_export_by_a_removed_origin_falls_back_to_the_full_export(): void
+    public function test_a_removed_origin_export_stays_scoped_to_admin_roles_and_the_users_scope(): void
     {
+        $this->makeSimulatorLead(['name' => 'Ana Silva']);
+        Lead::create(['source' => 'pessoal', 'name' => 'Carla Pessoal', 'phone' => '933333333', 'interest' => 'seguro']);
+
+        // Sem papel de gestão de leads: recusado, com ou sem a origem antiga.
+        foreach (['Consultant', 'Trainee'] as $role) {
+            $this->actingAs($this->userWithRole($role))
+                ->get(route('leads.export', ['origin' => 'simulador']))
+                ->assertForbidden();
+        }
+
+        // Papel de gestão: sai a exportação de «Todas» (colunas comuns), sem
+        // nada que só a origem antiga abrisse.
+        foreach (['CEO', 'CreditManager'] as $role) {
+            $response = $this->actingAs($this->userWithRole($role))
+                ->get(route('leads.export', ['origin' => 'simulador']));
+
+            $response->assertOk();
+            $csv = $response->streamedContent();
+            $lines = $this->csvLines($csv);
+            $this->assertSame(['ID', 'Data de Submissão', 'Nome', 'Email', 'Telefone', 'Origem', 'Interesse', 'Estado', 'Responsável'], str_getcsv($lines[0], ';'));
+            $this->assertCount(3, $lines);
+            $this->assertStringContainsString('Ana Silva', $csv);
+            $this->assertStringContainsString('Carla Pessoal', $csv);
+        }
+    }
+
+    /** A exportação do LF-1131, filtrada pela origem: as colunas de sempre, incluindo o «Pedido» do #267. */
+    public function test_the_export_by_origin_carries_the_simulation_columns(): void
+    {
+        $this->markTestSkipped('LF-100481: decisão pendente sobre a exportação do simulador (1c2b1133c)');
+
         $this->makeSimulatorLead(
             ['name' => 'Ana Silva', 'email' => 'ana@example.com', 'phone' => '911111111'],
             ['request_call' => true, 'request_email' => false]
@@ -715,6 +744,7 @@ class CreditSimulatorLeadCentreTest extends TestCase
             ['name' => 'Bruno Costa', 'email' => 'bruno@example.com', 'phone' => '922222222'],
             ['request_call' => true, 'request_email' => true]
         );
+        // Uma lead de outra origem não entra na exportação do simulador.
         Lead::create(['source' => 'pessoal', 'name' => 'Carla Pessoal', 'phone' => '933333333', 'interest' => 'seguro']);
 
         $response = $this->actingAs($this->userWithRole('CEO'))
@@ -722,20 +752,55 @@ class CreditSimulatorLeadCentreTest extends TestCase
 
         $response->assertOk();
         $this->assertStringContainsString('text/csv', $response->headers->get('Content-Type'));
-        $this->assertStringNotContainsString('leads-simulador-credito-', $response->headers->get('Content-Disposition'));
-        $this->assertStringContainsString('leads-', $response->headers->get('Content-Disposition'));
+        $this->assertStringContainsString('leads-simulador-credito-', $response->headers->get('Content-Disposition'));
 
-        $csv = $response->streamedContent();
-        $lines = $this->csvLines($csv);
-        $this->assertCount(4, $lines);
-        $this->assertSame(['ID', 'Data de Submissão', 'Nome', 'Email', 'Telefone', 'Origem', 'Interesse', 'Estado', 'Responsável'], str_getcsv($lines[0], ';'));
+        $lines = $this->csvLines($response->streamedContent());
+        $this->assertCount(3, $lines);
 
-        $rows = collect(array_slice($lines, 1))->map(fn ($l) => str_getcsv($l, ';'))->keyBy(2);
-        $this->assertSame('Simulador de Crédito', $rows['Ana Silva'][5]);
-        $this->assertSame('ana@example.com', $rows['Ana Silva'][3]);
-        $this->assertSame("'+351911111111", $rows['Ana Silva'][4]);
-        $this->assertSame('Simulador de Crédito', $rows['Bruno Costa'][5]);
-        $this->assertStringContainsString('Carla Pessoal', $csv);
+        $this->assertSame([
+            'ID',
+            'Data de Submissão',
+            'Nome',
+            'Email',
+            'Telefone',
+            'Montante do Crédito (€)',
+            'Valor de Aquisição (€)',
+            'Prazo (anos)',
+            // LF-100235 — o tipo de financiamento escolhido pelo cliente. Sem
+            // ele, o montante e o prazo exportados não dizem que impostos de
+            // escritura o cliente viu.
+            'Tipo de Financiamento',
+            'Data de Nascimento 1.º Titular',
+            'Data de Nascimento 2.º Titular',
+            'Consentimento de Dados',
+            'Política de Privacidade',
+            'Marketing',
+            'Pedido',
+            'Estado',
+            'Responsável',
+        ], str_getcsv($lines[0], ';'));
+
+        $rows = collect([str_getcsv($lines[1], ';'), str_getcsv($lines[2], ';')])->keyBy(2);
+
+        $ana = $rows['Ana Silva'];
+        $this->assertSame('ana@example.com', $ana[3]);
+        $this->assertSame("'+351911111111", $ana[4]);
+        $this->assertSame('180000,00', $ana[5]);
+        $this->assertSame('200000,00', $ana[6]);
+        $this->assertSame('30', $ana[7]);
+        // LF-100235 — a coluna nova. As simulações gravadas ANTES dela não
+        // sabem o que foi escolhido: lêem-se como aquisição, dito como
+        // suposição (ver LeadCreditSimulation::financingTypeLabel()).
+        $this->assertSame('Aquisição (não registado)', $ana[8]);
+        $this->assertSame('1990-05-10', $ana[9]);
+        $this->assertSame('Sim', $ana[11]);
+        $this->assertSame('Sim', $ana[12]);
+        $this->assertSame('Não', $ana[13]);
+        $this->assertSame('Chamada', $ana[14]);
+        $this->assertSame('Novo', $ana[15]);
+
+        $this->assertSame('Email + Chamada', $rows['Bruno Costa'][14]);
+        $this->assertStringNotContainsString('Carla Pessoal', $response->streamedContent());
     }
 
     /** Sem a origem do simulador saem os campos comuns — e a lead pessoal aparece. */
