@@ -2,9 +2,11 @@
 
 namespace App\Console\Commands;
 
+use App\Http\Controllers\ProcessManagementController;
 use App\Models\FineExtraction;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 
 /**
  * LF-100130 — limpeza das análises de FINE abandonadas.
@@ -37,8 +39,16 @@ class PurgeAbandonedFineExtractions extends Command
         $kept = 0;
         $failed = 0;
 
+        // As aplicadas (bank_fines.path == stored_path) ficam fora da consulta por
+        // um NOT EXISTS: não são reavaliadas todos os dias. O isApplied() abaixo
+        // só apanha a corrida «aplicada entre a consulta e o ciclo».
         FineExtraction::whereNotNull('stored_path')
             ->whereNull('purged_at')
+            ->whereNotExists(function ($q) {
+                $q->selectRaw('1')->from('bank_fines')
+                    ->whereColumn('bank_fines.proposal_id', 'fine_extractions.proposal_id')
+                    ->whereColumn('bank_fines.path', 'fine_extractions.stored_path');
+            })
             ->where('created_at', '<', $cutoff)
             ->orderBy('id')
             ->chunkById(200, function ($rows) use ($dryRun, &$purged, &$kept, &$failed) {
@@ -50,6 +60,14 @@ class PurgeAbandonedFineExtractions extends Command
                     }
                     if ($dryRun) {
                         $purged++;
+                        $this->line(sprintf(
+                            '  #%d proposal %s created %s %s %s',
+                            $row->id,
+                            $row->proposal_id,
+                            $row->created_at,
+                            $row->stored_path,
+                            $this->sizeOf($row->stored_path),
+                        ));
 
                         continue;
                     }
@@ -66,5 +84,16 @@ class PurgeAbandonedFineExtractions extends Command
         $this->info("{$verb}: {$purged}; kept (applied): {$kept}; failed: {$failed}");
 
         return $failed > 0 ? self::FAILURE : self::SUCCESS;
+    }
+
+    private function sizeOf(string $path): string
+    {
+        try {
+            $disk = Storage::disk(ProcessManagementController::FINE_DISK);
+
+            return $disk->exists($path) ? $disk->size($path).' B' : '(file missing)';
+        } catch (\Throwable) {
+            return '(size unknown)';
+        }
     }
 }

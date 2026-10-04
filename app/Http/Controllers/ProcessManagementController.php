@@ -11560,6 +11560,15 @@ class ProcessManagementController extends Controller
             return response()->json(['success' => true]);
         }
 
+        // A extração ainda corre: apagar agora o ficheiro deixaria o fim da corrida
+        // reescrever a linha como «completed» sem stored_path (o expurgo salta-a).
+        if ($extraction->status === 'processing') {
+            return response()->json([
+                'success' => false,
+                'message' => 'A análise ainda está a decorrer; tente cancelar dentro de instantes.',
+            ], 409);
+        }
+
         if ($extraction->isApplied()) {
             return response()->json([
                 'success' => false,

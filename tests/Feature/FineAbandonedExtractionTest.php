@@ -189,6 +189,71 @@ class FineAbandonedExtractionTest extends TestCase
         $this->assertSame('50 6 * * *', $events->first()->expression);
     }
 
+    /** LF-100130: uma análise a decorrer não se cancela (a corrida reescreveria a linha sem caminho). */
+    public function test_cancel_while_extraction_is_processing_is_409_and_keeps_file(): void
+    {
+        $p = $this->proposal();
+        $by = $this->user('CreditManager');
+        $e = $this->analyse($by, $p);
+        FineExtraction::whereKey($e->id)->update(['status' => 'processing']);
+
+        $this->cancel($by, $p, $e)->assertStatus(409);
+
+        Storage::disk('private')->assertExists($e->stored_path);
+        $this->assertSame('processing', $e->refresh()->status);
+    }
+
+    public function test_dry_run_lists_each_candidate_and_skips_applied_rows(): void
+    {
+        $p = $this->proposal();
+        $by = $this->user('CreditManager');
+        $old = $this->analyse($by, $p);
+        $applied = $this->analyse($by, $p);
+        $this->submitted($p, $applied, $by);
+        $this->age($old, 30);
+        $this->age($applied, 30);
+
+        $this->artisan('fines:purge-abandoned --dry-run')
+            ->expectsOutputToContain('#'.$old->id.' proposal '.$p->id)
+            ->doesntExpectOutputToContain('#'.$applied->id.' proposal')
+            ->expectsOutputToContain('would purge: 1')
+            ->assertSuccessful();
+        Storage::disk('private')->assertExists($old->refresh()->stored_path);
+    }
+
+    public function test_discard_unapplied_reports_a_failed_delete_and_keeps_the_path(): void
+    {
+        $e = $this->analyse($this->user('CreditManager'), $this->proposal());
+        $path = $e->stored_path;
+
+        $disk = \Mockery::mock(\Illuminate\Contracts\Filesystem\Filesystem::class);
+        $disk->shouldReceive('exists')->with($path)->andReturn(true);
+        $disk->shouldReceive('delete')->with($path)->andReturn(false);
+        Storage::shouldReceive('disk')->andReturn($disk);
+
+        $this->assertFalse($e->discardUnapplied(FineExtraction::STATUS_CANCELLED));
+        $this->assertSame($path, $e->refresh()->stored_path);
+        $this->assertSame('completed', $e->status);
+    }
+
+    public function test_mida_fine_summary_hides_cancelled_and_abandoned_rows(): void
+    {
+        $p = $this->proposal();
+        $ceo = $this->user('CEO');
+        $by = $this->user('CreditManager');
+        $keep = $this->analyse($by, $p);
+        foreach ([FineExtraction::STATUS_CANCELLED, FineExtraction::STATUS_ABANDONED] as $st) {
+            $x = $this->analyse($by, $p);
+            $x->discardUnapplied($st);
+        }
+
+        $out = app(\App\Services\Mida\MidaToolRegistry::class)
+            ->execute('get_fine_summary', ['process_id' => $p->id], $ceo);
+        $data = json_decode($out['content'], true);
+
+        $this->assertSame([$keep->id], array_column($data['extractions'] ?? [], 'id'), $out['content']);
+    }
+
     /** Um PDF cancelado também sai no expurgo RGPD (pasta fines/{processo}). */
     public function test_rgpd_purge_removes_a_pending_analysis_file(): void
     {
