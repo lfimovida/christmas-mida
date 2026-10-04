@@ -293,6 +293,19 @@ class BankChoiceController extends Controller
             ]);
         }
 
+        // LF-1460 — o banco precisa dos documentos do imóvel para pedir a
+        // avaliação: o pedido sai agora, automático (salvo se Administração o
+        // pôs manual). Fora da transação e nunca bloqueia a escolha; o serviço
+        // tem as guardas (fechado, RGPD, tipo sem imóvel) e é idempotente.
+        try {
+            \App\Services\PropertyDocumentRequestService::onBankChosen($proposal);
+        } catch (\Throwable $e) {
+            Log::warning('Falha no pedido automático dos documentos do imóvel', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+
         return back();
     }
 

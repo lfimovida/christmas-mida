@@ -416,6 +416,13 @@ return [
             'funding_documents_approved' => env('WHATSAPP_TEMPLATE_DOCS_APPROVED', 'funding_documents_approved'),
             'funding_approved_client' => env('WHATSAPP_TEMPLATE_CREDIT_APPROVED', 'funding_approved_client'),
             'funding_deeded_client' => env('WHATSAPP_TEMPLATE_DEEDED', 'funding_deeded_client'),
+
+            // LF-1460 — documentos do imóvel para a avaliação. Os templates
+            // ainda têm de ser criados e aprovados na Meta pela L&F; até lá o
+            // canal destes tipos fica em «Email» (o envio é recusado e só fica
+            // no log), exatamente como os restantes desta lista.
+            'funding_property_documents_request' => env('WHATSAPP_TEMPLATE_PROPERTY_DOCS_REQUEST', 'funding_property_documents_request'),
+            'funding_property_documents_reminder' => env('WHATSAPP_TEMPLATE_PROPERTY_DOCS_REMINDER', 'funding_property_documents_reminder'),
         ],
     ],
 

@@ -37,6 +37,12 @@ class Proposal extends Model
         'bank_selected_at' => 'datetime',
         'banks_responded_by' => 'integer',
         'rgpd_consent_flow_exempt' => 'boolean',
+        // LF-1460 — o pedido dos documentos do imóvel (separado do ciclo docs_*).
+        'property_docs_requested_at' => 'datetime',
+        'property_docs_request_send_failed' => 'boolean',
+        'property_docs_submitted_at' => 'datetime',
+        'property_valuation_requested_at' => 'datetime',
+        'property_valuation_requested_by' => 'integer',
     ];
 
     /**
@@ -1040,6 +1046,8 @@ class Proposal extends Model
     {
         return Document::where('proposal_id', $this->id)
             ->whereNotNull('funding_required_document_id')
+            // LF-1460: o imóvel é outro pedido, não se submete por aqui.
+            ->outsidePropertySlots()
             ->whereNull('submitted_at')
             ->exists();
     }

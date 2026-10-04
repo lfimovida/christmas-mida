@@ -77,4 +77,19 @@ class FinancingType
 
         return $label !== '' ? $label : $fallback;
     }
+
+    /**
+     * Tipos sem imóvel a avaliar (LF-1460): crédito pessoal e crédito ao
+     * consumo. Escrito pela negativa de propósito — os tipos antigos em texto
+     * livre («Transferência BBVA», «Construção - Linha de Crédito») são todos
+     * de habitação e têm de continuar a receber o pedido dos documentos do
+     * imóvel; um tipo novo sem imóvel tem de ser acrescentado aqui.
+     */
+    public const WITHOUT_PROPERTY = ['Crédito Pessoal', 'Crédito ao Consumo'];
+
+    /** Este tipo de financiamento tem um imóvel que o banco vai avaliar? */
+    public static function involvesProperty(?string $value): bool
+    {
+        return ! in_array(trim((string) $value), self::WITHOUT_PROPERTY, true);
+    }
 }

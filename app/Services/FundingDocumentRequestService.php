@@ -325,6 +325,7 @@ class FundingDocumentRequestService
         // submission. Until this runs they stay invisible to the credit team.
         $publishedCount = Document::where('proposal_id', $proposal->id)
             ->whereNotNull('funding_required_document_id')
+            ->outsidePropertySlots() // LF-1460: o imóvel é outro pedido
             ->whereNull('submitted_at')
             ->update(['submitted_at' => now()]);
 
@@ -622,6 +623,7 @@ class FundingDocumentRequestService
         // presses "Submeter documentos" (submitForReview).
         $unsubmitted = Document::where('proposal_id', $proposal->id)
             ->whereNotNull('funding_required_document_id')
+            ->outsidePropertySlots() // LF-1460
             ->whereNull('submitted_at')
             ->whereNull('purged_at')
             ->count();
@@ -648,6 +650,8 @@ class FundingDocumentRequestService
     {
         $slotFiles = Document::where('proposal_id', $proposal->id)
             ->whereNotNull('funding_required_document_id')
+            // LF-1460: os documentos do imóvel não passam pela validação.
+            ->outsidePropertySlots()
             ->whereNotNull('submitted_at')
             ->whereNull('created_by')
             ->whereNull('purged_at')
@@ -1078,7 +1082,7 @@ class FundingDocumentRequestService
         });
     }
 
-    private static function generateUniqueToken(): string
+    public static function generateUniqueToken(): string
     {
         do {
             $token = Str::random(64);

@@ -65,6 +65,22 @@ class Document extends Model
     /**
      * The funding required-document slot this file fills (for client uploads).
      */
+    /**
+     * LF-1460 — tira os ficheiros do pedido de documentos do imóvel de uma
+     * leitura do ciclo da análise (submeter, por submeter, por validar, mudança
+     * de tipo). Estes ficheiros têm `funding_required_document_id`, por isso
+     * qualquer `whereNotNull('funding_required_document_id')` que conte
+     * ficheiros os apanhava — e um ficheiro do imóvel não é um documento da
+     * análise: não se submete, não se valida e não se apaga numa mudança de tipo.
+     */
+    public function scopeOutsidePropertySlots($query)
+    {
+        return $query->where(fn ($q) => $q->whereNull('funding_required_document_id')
+            ->orWhereNotIn('funding_required_document_id', FundingRequiredDocument::query()
+                ->where('kind', FundingRequiredDocument::KIND_PROPERTY)
+                ->select('id')));
+    }
+
     public function fundingRequiredDocument()
     {
         return $this->belongsTo(FundingRequiredDocument::class);
