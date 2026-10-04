@@ -2,7 +2,7 @@
   "applinks": {
     "details": [
       {
-        "appIDs": ["SUBSTITUIR_PELO_TEAM_ID.pt.lfimovida.app"],
+        "appIDs": ["LXZB233LK4.pt.lfimovida.app"],
         "components": [
           { "/": "*" }
         ]

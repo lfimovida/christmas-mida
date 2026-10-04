@@ -102,18 +102,24 @@ extends:
     androidPackageName: pt.lfimovida.app
     iosTfm: net10.0-ios
     androidTfm: net10.0-android
-    # Contas da L&F (não as da Outsmartis): grupo de variáveis e ficheiros
-    # seguros próprios. Os nomes estão em docs/mobile/README.md.
-    variableGroup: lfimovida-mobile
-    appleCertificateSecureFile: lfimovida-apple-distribution.p12
-    playServiceAccountSecureFile: lfimovida-play-sa.json
-    # iosProfileSecureFile e androidKeystoreSecureFile ficam nos nomes por
-    # omissão: lfimovida-appstore.mobileprovision e lfimovida-upload.keystore.
+    # Contas das lojas (docs/mobile/README.md, «Contas das lojas»): a
+    # Library é a que o setup-ado-library.sh cria no projeto LFSeguros, por
+    # isso o grupo e os ficheiros seguros ficam nos nomes por omissão do
+    # template:
+    #   grupo de variáveis  MobileSigning
+    #   iOS (por agora na equipa Apple da Outsmartis, LXZB233LK4):
+    #     outsmartis-apple-distribution.p12, lfimovida-appstore.mobileprovision
+    #   Android (conta Google Play da L&F, que convida a conta de serviço da
+    #   Outsmartis): outsmartis-play-sa.json, lfimovida-upload.keystore
+    # Passar o iOS para uma conta Apple da L&F muda só parâmetros: correr o
+    # script com --team-id/--asc-*/--p12 --p12-secure-name da L&F e pôr aqui
+    # appleCertificateSecureFile com esse nome.
     # Um build de teste promove-se para lfimovida-store-teste, um environment
-    # cuja verificação nunca passa: um build de teste nunca chega às lojas.
+    # cuja verificação nunca passa (criado à mão, o script não o cria): um
+    # build de teste nunca chega às lojas.
     storeEnvironment: ${{ iif(eq(parameters.webAppUrl, 'https://lfimovida.pt'), 'lfimovida-store', 'lfimovida-store-teste') }}
-    # SHA-256 da chave de upload: preencher quando o Ivo criar o keystore, e o
-    # pipeline passa a recusar um AAB assinado por outra chave.
+    # SHA-256 da chave de upload: preencher quando o keystore de upload da L&F
+    # existir, e o pipeline passa a recusar um AAB assinado por outra chave.
     androidUploadCertSha256: ''
     playReleaseStatus: ${{ parameters.playReleaseStatus }}
     mode: ${{ parameters.mode }}

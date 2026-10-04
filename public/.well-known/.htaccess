@@ -1,6 +1,6 @@
 # App móvel (LF-100395): iOS só aceita o apple-app-site-association (sem
-# extensão) servido como JSON. Os dois ficheiros têm valores a SUBSTITUIR:
-# ver docs/mobile/README.md.
+# extensão) servido como JSON. O assetlinks.json ainda tem valores a
+# SUBSTITUIR (SHA-256 das chaves Android): ver docs/mobile/README.md.
 <Files "apple-app-site-association">
     ForceType application/json
 </Files>
