@@ -96,6 +96,11 @@ export default function NotificationsIndex({ auth, notifications }) {
         if (type === 'policy_payment_at_risk' && Number(notification.data?.data?.count ?? 1) > 1) {
             return 'Apólices em Risco';
         }
+        // LF-1459 — a resposta do cliente pelo link do «Enviar email ao
+        // cliente» chega pelo mesmo aviso, com o seu próprio título.
+        if (type === 'funding_documents_submitted' && notification.data?.data?.signed_reply) {
+            return 'Documento assinado recebido';
+        }
         return titles[type] || notification.data?.title || 'Notificação';
     };
 
@@ -205,6 +210,11 @@ export default function NotificationsIndex({ auth, notifications }) {
             }
             case 'funding_documents_submitted': {
                 const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
+                if (data.signed_reply) {
+                    const n = Number(data.documents_count || 1);
+                    const who1 = data.client_name ? ` ${data.client_name}` : '';
+                    return `Cliente${who1} respondeu com ${n} ${n === 1 ? 'documento assinado' : 'documentos assinados'} no processo ${ref} — por validar`;
+                }
                 const who = data.client_name ? ` de ${data.client_name}` : '';
                 const count = data.documents_count
                     ? (data.documents_total

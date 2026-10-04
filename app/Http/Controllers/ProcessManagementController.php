@@ -214,6 +214,20 @@ class ProcessManagementController extends Controller
         };
     }
 
+    /**
+     * LF-1459 — quem pode «Enviar email ao cliente» a partir do processo: quem
+     * o abre (o mesmo âmbito do detalhe) e pode pôr nele uma nota — escrever
+     * ao cliente já era isso (a nota ao Cliente por email sai pelo mesmo
+     * remetente). Anexar documentos do processo é outra pergunta, com a regra
+     * dos documentos (ProcessClientEmailService::attachableDocuments).
+     */
+    public function canWriteToClient(Proposal $proposal): bool
+    {
+        return ProcessManagementAccess::allows(Auth::user())
+            && $this->getFilteredProposalsQuery()->whereKey($proposal->id)->exists()
+            && $this->canEditProposal($proposal, 'add_note');
+    }
+
     private function canEditProposal($proposal, $action = null): bool
     {
         $user = Auth::user();
@@ -4712,6 +4726,8 @@ class ProcessManagementController extends Controller
             'canAddAccountHolder' => $this->canAddAccountHolder($proposal)
                 && !in_array($proposal->stage, \App\Services\SecondHolderService::BLOCKED_STAGES, true),
             'canAddProcessNote' => $this->canEditProposal($proposal, 'add_note'),
+            // LF-1459 — «Enviar email ao cliente» no cartão das notas.
+            'canSendClientEmail' => $this->canWriteToClient($proposal),
             'canUploadDocuments' => $this->canEditProposal($proposal, 'upload_document'),
             'canViewDocuments' => $canViewDocuments,
             'canReassign' => $canReassign,
@@ -12422,6 +12438,8 @@ class ProcessManagementController extends Controller
 
             // The process emails (LF-100372): same reason, no foreign key.
             \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
+            // Os emails ao cliente (LF-1459): também sem chave estrangeira.
+            \App\Services\ProcessClientEmailService::deleteRowsFor((int) $proposal->id);
 
             // Delete the proposal
             $proposal->delete();
@@ -12432,6 +12450,7 @@ class ProcessManagementController extends Controller
             // linhas e sem o processo, nenhuma retirada os voltaria a alcançar.
             \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
             \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
+            \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
 
             Log::info('Credit process deleted by CEO', [
                 'proposal_id' => $id,

@@ -19,6 +19,7 @@ import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import SendWithoutFineDialog from "@/Components/ProcessManagement/SendWithoutFineDialog";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
 import ProcessEmailCard from "@/Components/ProcessManagement/ProcessEmailCard";
+import ClientEmailPanel from "@/Components/ProcessManagement/ClientEmailPanel";
 import MessageTextarea, { MessagePreview } from "@/Components/ProcessManagement/MessageTextarea";
 import FileInput from "@/Components/FileInput";
 import WhatsAppMedia, { whatsappAttachmentProblem, whatsappSaveCategoryOptions, WHATSAPP_ATTACHMENT_ACCEPT } from "@/Components/ProcessManagement/WhatsAppMedia";
@@ -2419,7 +2420,7 @@ function AddSecondHolderCard({ proposalId, currentStage, firstHolderName }) {
 }
 
 // Process Notes Card Component (Comment List)
-function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false, hasPartner = false, whatsappMeta = null }) {
+function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false, canEmailClient = false, hasPartner = false, whatsappMeta = null }) {
     const [notes, setNotes] = useState(initialNotes || []);
     const [newNote, setNewNote] = useState("");
     const [isSaving, setIsSaving] = useState(false);
@@ -2632,6 +2633,11 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
 
             {!collapsed && (
                 <>
+                    {/* LF-1459 — «Enviar email ao cliente», com anexos e o link
+                        de resposta. Qualquer etapa; o servidor recusa num
+                        processo fechado ou sem RGPD aceite. */}
+                    {canEmailClient && <ClientEmailPanel proposalId={proposalId} />}
+
                     {/* Lista de notas */}
                     {/* Mais alto em desktop (LF-100174): as notas ao cliente são
                         parágrafos, não uma linha, e 400px mostravam duas. */}
@@ -8719,6 +8725,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 initialNotes={proposal?.process_notes || []}
                                 auth={auth}
                                 canAdd={effectivePermissions.canAddProcessNote}
+                                canEmailClient={!proposal?.is_mock && !!effectivePermissions.canSendClientEmail}
                                 hasPartner={!!businessPartnerData}
                                 whatsappMeta={proposal?.whatsappMeta || null}
                             />

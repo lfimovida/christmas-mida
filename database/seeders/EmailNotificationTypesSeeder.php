@@ -610,6 +610,23 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => null,
                 ],
             ],
+            // LF-1459 — «Enviar email ao cliente» a partir do processo, com
+            // anexos e o link de resposta. Destinatários escolhidos no envio;
+            // a linha é o interruptor.
+            [
+                'key' => 'process_client_email',
+                'name' => 'Email ao cliente a partir do processo',
+                'description' => 'Quando a equipa escreve ao cliente a partir de «Notas sobre o processo» → «Enviar email ao cliente», com anexos (carregados na hora ou documentos do processo) e o botão «Responder com o documento assinado». Sai em nome da Gestora de Crédito atribuída (ou dos financiamentos, sem gestora). Desligado, o envio é recusado.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
             [
                 'key' => 'mailbox_connection_failed',
                 'name' => 'Caixa de email da gestora deixou de ligar',
