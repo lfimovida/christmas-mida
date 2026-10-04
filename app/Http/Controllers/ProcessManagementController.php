@@ -1121,7 +1121,11 @@ class ProcessManagementController extends Controller
             return back()->withErrors(['property_valuation' => $refusal]);
         }
 
-        \App\Services\PropertyDocumentRequestService::markValuationRequested($proposal, Auth::user(), (bool) $validated['requested']);
+        // Relido debaixo do bloqueio: a retirada pode ter fechado o processo
+        // entre a guarda acima e esta escrita.
+        $this->writeUnlessRgpdWithdrawn($proposal, fn () => \App\Services\PropertyDocumentRequestService::markValuationRequested(
+            $proposal, Auth::user(), (bool) $validated['requested']
+        ));
 
         return back()->with('success', $validated['requested'] ? 'Avaliação marcada como pedida.' : 'Marcação da avaliação retirada.');
     }
