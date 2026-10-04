@@ -500,7 +500,7 @@ class ProcessClientEmailController extends Controller
         // Message-ID desse email — é por ele que a resposta por email volta ao
         // processo. A linha do tempo (LF-100452) lê esta mesma tabela.
         foreach ($delivered as $link) {
-            self::logSent($proposal, $email, ['email' => $link->recipient_email, 'name' => $link->recipient_name, 'cc' => false], count($files), $link->message_id, $gone);
+            self::logSent($proposal, $email, ['email' => $link->recipient_email, 'name' => $link->recipient_name, 'cc' => false], count($files), $link->message_id, $withdrawn());
         }
 
         // A cópia ao consultor: um email à parte, SEM link de resposta (quem
@@ -513,7 +513,7 @@ class ProcessClientEmailController extends Controller
             $warnings[] = 'O consentimento RGPD foi retirado a meio do envio: o resto não saiu.';
         }
         foreach ($cc as $r) {
-            if ($gone || $withdrawn()) {
+            if ($withdrawn()) {
                 break;
             }
             try {

@@ -445,6 +445,27 @@ class ProcessClientEmailTest extends TestCase
         Mail::assertSent(ProcessClientEmailMail::class, fn ($m) => $m->attachments() === []);
     }
 
+    /** Revisão A, ronda 3: a retirada relê-se antes de CADA linha do registo. */
+    public function test_a_withdrawal_landing_between_two_log_rows_scrubs_the_second(): void
+    {
+        [$p, $h1, $h2] = $this->process();
+        $done = false;
+        ProposalEmailLog::created(function (ProposalEmailLog $log) use (&$done, $p) {
+            if (! $done && (int) $log->proposal_id === (int) $p->id) {
+                $done = true;
+                \Illuminate\Support\Facades\DB::table('proposals')->where('id', $p->id)->update(['stage' => 'Recusado RGPD']);
+            }
+        });
+
+        $this->send($this->gc, $p, ['to' => ['holder1', 'holder2']])->assertOk();
+
+        $this->assertSame(1, ProposalEmailLog::where('recipient_email', $h1->email)->count());
+        $this->assertSame(0, ProposalEmailLog::where('recipient_email', $h2->email)->count());
+        $second = ProposalEmailLog::where('proposal_id', $p->id)->orderByDesc('id')->first();
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $second->recipient_email);
+        $this->assertNull($second->message_id);
+    }
+
     public function test_an_unsubmitted_client_upload_is_neither_offered_nor_attachable(): void
     {
         [$p, $h1] = $this->process();
@@ -655,6 +676,44 @@ class ProcessClientEmailTest extends TestCase
         $this->assertSame($h1->id, Document::where('name', 'Documento assinado — joana.pdf')->value('account_holder_id'));
         $this->assertSame($h2->id, Document::where('name', 'Documento assinado — pedro.pdf')->value('account_holder_id'));
         Notification::assertSentToTimes($this->gc, FundingDocumentsSubmittedNotification::class, 2);
+    }
+
+    /** Revisão A, ronda 3: o 2.º titular removido não deixa um link vivo. */
+    public function test_removing_the_second_holder_closes_his_link(): void
+    {
+        [$p, $h1, $h2] = $this->process();
+        $h2->forceFill(['added_at' => now()->subDay()])->save();
+        $this->send($this->gc, $p, ['to' => ['holder1', 'holder2']])->assertOk();
+        $token = $this->replyToken($h2);
+        $other = $this->replyToken($h1);
+
+        \App\Services\SecondHolderService::remove($p->fresh(), $h2->fresh(), $this->gc);
+
+        $link = ProcessClientEmailLink::where('account_holder_id', $h2->id)->sole();
+        $this->assertNull($link->token);
+        $this->assertNotNull($link->closed_at);
+        $this->get(route('public.client-email-reply.show', ['token' => $token]))->assertNotFound();
+        $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => [$this->upload()]])->assertNotFound();
+        $this->assertSame(0, Document::where('document_type', 'client_signed_reply')->count());
+
+        // O link do 1.º titular não é tocado.
+        $this->assertSame($other, ProcessClientEmailLink::where('account_holder_id', $h1->id)->value('token'));
+        $this->assertNull(ProcessClientEmailLink::where('account_holder_id', $h1->id)->value('closed_at'));
+    }
+
+    /** E mesmo que o titular desapareça por outro caminho, nada cai no 1.º titular. */
+    public function test_a_link_whose_holder_left_the_process_never_falls_back_to_the_first_holder(): void
+    {
+        [$p, $h1, $h2] = $this->process();
+        $this->send($this->gc, $p, ['to' => ['holder2']])->assertOk();
+        $token = $this->replyToken($h2);
+
+        \Illuminate\Support\Facades\DB::table('account_holders')->where('id', $h2->id)->delete();
+
+        $this->get(route('public.client-email-reply.show', ['token' => $token]))->assertNotFound();
+        $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => [$this->upload()]])->assertNotFound();
+        $this->assertSame(0, Document::where('account_holder_id', $h1->id)->where('document_type', 'client_signed_reply')->count());
+        $this->assertSame(0, Document::where('document_type', 'client_signed_reply')->count());
     }
 
     public function test_the_same_link_accepts_a_second_reply_and_says_what_it_already_has(): void

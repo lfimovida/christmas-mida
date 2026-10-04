@@ -176,7 +176,9 @@ function ComposeModal({ open, state, proposalId, onClose, onSent }) {
                 </label>
 
                 <div className="mt-4">
-                    <p className="text-xs font-bold text-gray-600 mb-1">Anexos <span className="font-normal text-gray-500">— {limits.label}</span></p>
+                    {state.can_attach_documents && (
+                        <p className="text-xs font-bold text-gray-600 mb-1">Anexos <span className="font-normal text-gray-500">— {limits.label}</span></p>
+                    )}
                     <input
                         ref={fileRef}
                         type="file"
@@ -302,6 +304,7 @@ export default function ClientEmailPanel({ proposalId }) {
     };
 
     const closeLink = async (linkId) => {
+        if (!window.confirm("Fechar este link? O titular deixa de poder enviar ficheiros por ele.")) return;
         setClosing(linkId);
         try {
             await axios.post(route("process.client-email.close-link", { id: proposalId, linkId }));

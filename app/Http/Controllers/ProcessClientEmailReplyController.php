@@ -52,6 +52,11 @@ class ProcessClientEmailReplyController extends Controller
         if ($proposal->rgpdWithdrawn()) {
             abort(404);
         }
+        // O titular do link tem de continuar no processo.
+        $proposal->loadProposalDetails();
+        if (! collect($proposal->proposalDetails?->accountHolders ?? [])->contains('id', $link->account_holder_id)) {
+            abort(404);
+        }
 
         return [$link, $email, $proposal];
     }
@@ -160,9 +165,12 @@ class ProcessClientEmailReplyController extends Controller
                 // O titular DESTE link — se ainda for do processo; senão o 1.º.
                 $locked->loadProposalDetails();
                 $holders = collect($locked->proposalDetails?->accountHolders ?? []);
-                $holder = $holders->firstWhere('id', $fresh->account_holder_id)
-                    ?? $holders->firstWhere('first_holder', true)
-                    ?? $holders->first();
+                // O titular DESTE link, e só ele: um titular removido do processo
+                // não deixa os ficheiros cair noutro titular (revisão A, ronda 3).
+                $holder = $holders->firstWhere('id', $fresh->account_holder_id);
+                if (! $holder) {
+                    abort(404);
+                }
 
                 $documents = [];
                 foreach ($files as $file) {
