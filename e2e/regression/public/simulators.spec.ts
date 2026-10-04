@@ -299,7 +299,8 @@ test.describe('Simuladores públicos', () => {
     await expect(summary).toContainText('30 anos');
     await expect(page.getByRole('button', { name: 'Taxa variável 6 meses' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Taxa fixa' })).toBeVisible();
-    await expect(page.getByRole('row', { name: /Mensalidade/ })).toContainText(/\d+,\d{2}\s?€/);
+    // LF-100420: a tabela deu lugar a linhas rótulo/valor (data-testid="sim-row"), empilhadas no telemóvel.
+    await expect(page.getByTestId('sim-row').filter({ hasText: /Mensalidade/ }).first()).toContainText(/\d+,\d{2}\s?€/);
     // O contacto é um passo opcional DEPOIS dos cenários — está lá, e não se usa.
     await expect(page.getByRole('button', { name: 'Quero que um gestor me contacte' })).toBeVisible();
 
