@@ -284,7 +284,72 @@ class FineNewScenarioTest extends TestCase
             ['name' => 'Taxa mista', 'type' => 'mista', 'key' => 'k2', 'banks' => ['CGD']],
         ]))->assertOk();
 
-        $this->assertSame(['Taxa mista', 'Taxa mista (2)'], array_slice(array_column(SimulationMapService::scenariosFor($p), 'type_label'), 1));
+        // Vazio = «<tipo> <n>», nunca o rótulo do base; «Taxa mista» é o base e leva sufixo.
+        // («Taxa mista (2)» normaliza igual a «Taxa mista 2», já tomado: (3).)
+        $this->assertSame(['Taxa mista 2', 'Taxa mista (3)'], array_slice(array_column(SimulationMapService::scenariosFor($p), 'type_label'), 1));
+    }
+
+    public function test_the_autosave_returns_the_names_it_corrected_so_the_editor_shows_them(): void
+    {
+        $p = $this->makeProposal();
+        $res = $this->actingAs($this->gc)->patchJson(route('process.update-simulation-map', ['id' => $p->id]), $this->mapPayload([
+            ['name' => '', 'type' => 'mista', 'key' => null, 'banks' => ['CGD']],
+            ['name' => 'Obras', 'type' => 'mista', 'key' => 'k1', 'banks' => ['CGD']],
+            ['name' => 'obras ', 'type' => 'mista', 'key' => 'k2', 'banks' => ['CGD']],
+        ]))->assertOk();
+
+        $this->assertSame(['k2' => 'obras (2)'], $res->json('scenario_names'));
+    }
+
+    public function test_a_new_scenario_named_like_the_base_tab_gets_a_suffix(): void
+    {
+        $p = $this->makeProposal();
+        $this->withFirstFine($p);
+        $this->baseMap($p);
+
+        $res = $this->submit($p, $this->extraction($p, 'b.pdf'), ['fine_action' => 'new_scenario', 'scenario_name' => 'taxa mista']);
+
+        $res->assertOk();
+        $this->assertSame('taxa mista (2)', $res->json('scenario.name'));
+    }
+
+    public function test_a_new_scenario_on_a_process_without_a_saved_map_saves_the_base_and_the_new_tab(): void
+    {
+        $p = $this->makeProposal();
+        $first = $this->withFirstFine($p);
+
+        $res = $this->submit($p, $this->extraction($p, 'b.pdf'), ['fine_action' => 'new_scenario', 'scenario_name' => 'Obras']);
+
+        $res->assertOk();
+        $scenarios = SimulationMapService::scenariosFor($p);
+        $this->assertSame([null, $res->json('scenario.key')], array_column($scenarios, 'key'));
+        $this->assertSame(0, $res->json('scenario.base_version'));
+        $this->assertSame((int) FundingSimulationMap::where('proposal_id', $p->id)->max('id'), $res->json('scenario.map_version'));
+        // Cada FINE no seu cenário: a nova nunca cai no base ao lado da primeira.
+        $this->assertSame([$first->id], array_values(SimulationMapService::finesForScenario($p, $scenarios[0])));
+        $this->assertSame([(int) $res->json('bank_fine.id')], array_values(SimulationMapService::finesForScenario($p, $scenarios[1])));
+    }
+
+    public function test_a_new_scenario_reports_the_version_before_its_tab_and_a_stale_token_still_conflicts(): void
+    {
+        $p = $this->makeProposal();
+        $this->withFirstFine($p);
+        $this->baseMap($p);
+        $url = route('process.update-simulation-map', ['id' => $p->id]);
+        // A GC A carregou esta versão; a GC B grava depois dela.
+        $staleA = (int) FundingSimulationMap::where('proposal_id', $p->id)->max('id');
+        $this->actingAs($this->gc)->patchJson($url, $this->mapPayload([['name' => '', 'type' => 'mista', 'key' => null, 'banks' => ['CGD', 'BPI']]]) + ['base_version' => $staleA])->assertOk();
+        $afterB = (int) FundingSimulationMap::where('proposal_id', $p->id)->max('id');
+
+        $res = $this->submit($p, $this->extraction($p, 'b.pdf'), ['fine_action' => 'new_scenario', 'scenario_name' => 'Obras']);
+
+        // A versão de antes do separador é a de B, não a de A: o editor de A não a adota.
+        $this->assertSame($afterB, $res->json('scenario.base_version'));
+        $this->assertNotSame($staleA, $res->json('scenario.base_version'));
+        // E o autosave de A com o seu token continua a dar 409 (não apaga o BPI de B).
+        $this->actingAs($this->gc)->patchJson($url, $this->mapPayload([['name' => '', 'type' => 'mista', 'key' => null, 'banks' => ['CGD']]]) + ['base_version' => $staleA])
+            ->assertStatus(409);
+        $this->assertTrue(FundingSimulationMap::where('proposal_id', $p->id)->where('bank_name', 'BPI')->exists());
     }
 
     // ---- nome editável e persistido, nos separadores -------------------------
@@ -350,6 +415,93 @@ class FineNewScenarioTest extends TestCase
         $this->assertEqualsCanonicalizing($ids, array_values(SimulationMapService::finesForScenario($p, $base)));
         // E a lista «FINEs submetidas» já não as marca como de um cenário extra.
         $this->assertSame([], array_filter(BankFine::whereIn('id', $ids)->pluck('scenario_key')->all()));
+    }
+
+    /** Um banco no payload do autosave, com números (ou vazio) e a FINE de origem. */
+    private function payloadBank(string $name, ?int $sourceFineId = null, bool $withValues = true): array
+    {
+        $expenses = $withValues
+            ? ['valorAquisicao' => '100000', 'valorEmprestimo' => '90000', 'prestacao' => '350,00', 'seguroVida' => '40,00', 'multirriscos' => '20,00', 'duracao' => '30', 'despesasTotais' => '350,00']
+            : ['valorAquisicao' => '100000', 'prestacao' => ''];
+        if ($sourceFineId !== null) {
+            $expenses['sourceBankFineId'] = (string) $sourceFineId;
+        }
+
+        return ['name' => $name, 'expenses' => $expenses, 'rates' => $withValues ? ['spread' => '1,00', 'euribor' => '2,00'] : ['spread' => '']];
+    }
+
+    /**
+     * Revisão B r2 HIGH: o base tem a FINE principal da CGD (aquisição); o cenário
+     * extra «Obras» tem outra da CGD e uma do BPI. Apagar «Obras» não pode trocar
+     * a FINE que o cliente abre na coluna CGD do base.
+     */
+    public function test_deleting_a_tab_whose_fine_collides_with_the_base_main_keeps_the_main_and_adds_an_extra_column(): void
+    {
+        $p = $this->makeProposal();
+        $url = route('process.update-simulation-map', ['id' => $p->id]);
+        $main = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'Caixa Geral de Depósitos', 'scenario_type' => 'mista', 'path' => 'x/aq.pdf']);
+        $obras = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'Caixa Geral de Depósitos', 'scenario_type' => 'mista', 'scenario_key' => 'k2', 'path' => 'x/ob.pdf']);
+        $bpi = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'BPI', 'scenario_type' => 'mista', 'scenario_key' => 'k2', 'path' => 'x/bpi.pdf']);
+        $this->actingAs($this->gc)->patchJson($url, ['scenarios' => [
+            ['name' => '', 'type' => 'mista', 'key' => null, 'impostos_escritura_comum' => '', 'banks' => [$this->payloadBank('CGD', $main->id), $this->payloadBank('BPI', null, false)]],
+            ['name' => 'Obras', 'type' => 'mista', 'key' => 'k2', 'impostos_escritura_comum' => '', 'banks' => [$this->payloadBank('CGD', $obras->id), $this->payloadBank('BPI', $bpi->id)]],
+        ]])->assertOk();
+
+        // A GC apaga «Obras».
+        $res = $this->actingAs($this->gc)->patchJson($url, ['scenarios' => [
+            ['name' => '', 'type' => 'mista', 'key' => null, 'impostos_escritura_comum' => '', 'banks' => [$this->payloadBank('CGD', $main->id), $this->payloadBank('BPI', null, false)]],
+        ]])->assertOk();
+
+        $this->assertEqualsCanonicalizing([$obras->id, $bpi->id], $res->json('returned_fine_ids'));
+        // A principal continua a principal; a que volta é uma coluna extra com o nome do cenário.
+        $this->assertNull($main->fresh()->offer_label);
+        $this->assertNull($obras->fresh()->scenario_key);
+        $this->assertSame('CGD – Obras', $obras->fresh()->offer_label);
+        // O BPI não colide: volta como a principal do banco.
+        $this->assertNull($bpi->fresh()->offer_label);
+
+        $base = SimulationMapService::scenariosFor($p)[0];
+        $this->assertSame(['CGD' => $main->id, 'BPI' => $bpi->id], SimulationMapService::finesForScenario($p, $base));
+        // O cliente: «Ver FINE» da CGD abre a FINE dos números da coluna; a coluna
+        // BPI vazia não tem link.
+        $client = SimulationMapService::clientScenarios($p->fresh())['scenarios'];
+        $this->assertSame(['CGD' => $main->id], $client[0]['finesByBank']);
+    }
+
+    public function test_a_returning_extra_column_with_a_taken_name_gets_a_suffix(): void
+    {
+        $p = $this->makeProposal();
+        $url = route('process.update-simulation-map', ['id' => $p->id]);
+        BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'CGD', 'scenario_type' => 'mista', 'path' => 'x/aq.pdf']);
+        BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'CGD', 'scenario_type' => 'mista', 'offer_label' => 'CGD – Obras', 'path' => 'x/o1.pdf']);
+        $back = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'CGD', 'scenario_type' => 'mista', 'scenario_key' => 'k2', 'path' => 'x/o2.pdf']);
+        $this->actingAs($this->gc)->patchJson($url, $this->mapPayload([
+            ['name' => '', 'type' => 'mista', 'key' => null, 'banks' => ['CGD']],
+            ['name' => 'Obras', 'type' => 'mista', 'key' => 'k2', 'banks' => ['CGD']],
+        ]))->assertOk();
+
+        $this->actingAs($this->gc)->patchJson($url, $this->mapPayload([['name' => '', 'type' => 'mista', 'key' => null, 'banks' => ['CGD']]]))->assertOk();
+
+        $this->assertSame('CGD – Obras (2)', $back->fresh()->offer_label);
+    }
+
+    public function test_an_orphan_fine_never_takes_the_base_main_column_and_the_next_save_makes_it_an_extra_column(): void
+    {
+        $p = $this->makeProposal();
+        $main = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'CGD', 'scenario_type' => 'mista', 'path' => 'x/aq.pdf']);
+        FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 0, 'scenario_type' => 'mista'] + $this->filled('CGD', ['source_bank_fine_id' => $main->id]));
+        // Mais recente, com uma chave que o mapa gravado não tem.
+        $orphan = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'CGD', 'scenario_type' => 'mista', 'scenario_key' => 'gone', 'path' => 'x/o.pdf']);
+
+        $this->assertSame(['CGD' => $main->id], SimulationMapService::finesForScenario($p, SimulationMapService::scenariosFor($p)[0]));
+
+        $this->actingAs($this->gc)->patchJson(route('process.update-simulation-map', ['id' => $p->id]), ['scenarios' => [
+            ['name' => '', 'type' => 'mista', 'key' => null, 'impostos_escritura_comum' => '', 'banks' => [$this->payloadBank('CGD', $main->id)]],
+        ]])->assertOk();
+
+        $this->assertNull($orphan->fresh()->scenario_key);
+        $this->assertSame('CGD – Outro cenário', $orphan->fresh()->offer_label);
+        $this->assertNull($main->fresh()->offer_label);
     }
 
     public function test_a_save_that_never_had_the_key_does_not_strip_a_fresh_new_scenario_fine(): void

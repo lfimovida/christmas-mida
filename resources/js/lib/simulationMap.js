@@ -134,6 +134,18 @@ export function simScenarioLabels(scenarios = []) {
  * ao tamanho da lista. É o que mantém a GC no separador em que estava quando o
  * auto-save do cenário acabado de criar volta como props (08/09).
  */
+// LF-1467 (revisão A r2 HIGH-1) — o token de concorrência do editor depois de o
+// servidor criar o separador de um «Novo cenário». Só adota a versão nova se o
+// token era a versão de ANTES desse separador (`base_version`): com outro token
+// (outra GC gravou entretanto) fica o antigo, e o próximo autosave dá 409 em
+// vez de apagar as colunas dela.
+export function simTokenAfterServerTab(current, scenario) {
+    const next = scenario?.map_version;
+    const before = scenario?.base_version;
+    if (next == null || before == null) return current;
+    return Number(current ?? 0) === Number(before) ? Number(next) : current;
+}
+
 export function simMatchingScenarioIndex(scenarios = [], previous = null, fallbackIdx = 0) {
     const n = scenarios.length;
     const clamp = (i) => Math.min(Math.max(i, 0), Math.max(n - 1, 0));

@@ -64,6 +64,8 @@ import {
     simTaxSetCell,
     simTaxCopyToOthers,
     simMatchingScenarioIndex,
+    simTokenAfterServerTab,
+    simScenarioTypeLabel,
     simAppendBankColumn,
     simBankCanonical,
     simBankMatches,
@@ -3753,10 +3755,13 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             // sobre a mesma lista de blocos); um bloco desmarcado não cria nada.
             const newScenarioKey = choiceNow === 'new_scenario' ? (data?.bank_fine?.scenario_key || null) : null;
             // O nome final é o que o servidor gravou (sem repetidos); a versão do mapa
-            // acompanha o separador que ele criou, ou o autosave seguinte daria 409.
+            // acompanha o separador que ele criou, ou o autosave seguinte daria 409 —
+            // mas SÓ se o nosso token era a versão de antes desse separador. Se outra
+            // GC gravou entretanto, o token fica: o próximo autosave tem de dar 409
+            // em vez de apagar as colunas dela (revisão A r2 HIGH-1).
             const newScenarioName = newScenarioKey ? String(data?.scenario?.name || fineReview.scenarioName || '').trim() : '';
-            if (newScenarioKey && data?.scenario?.map_version != null) {
-                mapVersionRef.current = Math.max(mapVersionRef.current ?? 0, data.scenario.map_version);
+            if (newScenarioKey) {
+                mapVersionRef.current = simTokenAfterServerTab(mapVersionRef.current, data?.scenario);
             }
             const targets = fineGroupTargets(next, groups || [], activeIdx, {
                 scenarioType: scenarioType || null,
@@ -4067,6 +4072,17 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             savedKeyRef.current = key; // this exact snapshot is now persisted
             if (data && typeof data.version !== 'undefined') {
                 mapVersionRef.current = data.version; // keep the concurrency token in sync
+            }
+            // LF-1467: o servidor acertou o nome de um cenário extra (vazio ou
+            // repetido): o separador passa a mostrar o nome gravado.
+            const renamed = data?.scenario_names || {};
+            if (Object.keys(renamed).length > 0) {
+                setScenarios(prev => prev.map(s => (s?.key && renamed[s.key] != null ? { ...s, name: renamed[s.key] } : s)));
+            }
+            // LF-1467: FINEs de um separador apagado voltaram ao cenário base (uma
+            // delas talvez como coluna extra): a lista «FINEs submetidas» relê-se.
+            if (Array.isArray(data?.returned_fine_ids) && data.returned_fine_ids.length > 0) {
+                router.reload({ only: ['bankFines'] });
             }
             saveFailuresRef.current = 0; // healthy again — clear the backoff
             setLastSavedAt(new Date());
@@ -4478,11 +4494,13 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                         aria-label="Nome do cenário"
                         onBlur={() => {
                             // LF-1467: o nome de um cenário extra nunca fica vazio nem
-                            // repete o de outro extra do mesmo tipo.
+                            // repete o de outro extra do mesmo tipo, nem o do base
+                            // («Taxa mista», o rótulo do tipo — revisão A r2 MED-1).
                             if (!activeScenario.key) return;
                             const others = scenarios.filter((_, i) => i !== activeIdx);
                             const norm = simBankNormalize(activeScenario.name || '');
-                            const clash = others.some(sc => sc.key && sc.type === activeScenario.type && simBankNormalize(sc.name || '') === norm);
+                            const clash = norm === simBankNormalize(simScenarioTypeLabel(activeScenario.type) || 'Cenário')
+                                || others.some(sc => sc.key && sc.type === activeScenario.type && simBankNormalize(sc.name || '') === norm);
                             if (norm === '' || clash) {
                                 setActive(s => { s.name = fineDefaultScenarioName(others, s.type || null); });
                             }
@@ -4894,7 +4912,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                         <h3 className="text-lg font-black text-primary mb-3">Remover o cenário «{removeScenarioAsk.label}»?</h3>
                         <p className="text-sm text-gray-600 mb-4">
                             Este cenário tem {removeScenarioAsk.count === 1 ? '1 FINE' : `${removeScenarioAsk.count} FINEs`}: voltam ao cenário base do mesmo tipo de taxa
-                            (continuam em «FINEs submetidas»). A tabela deste separador é apagada.
+                            (continuam em «FINEs submetidas»). Se o banco já tiver lá a sua FINE, essa fica e a que volta
+                            passa a coluna extra com o nome deste cenário. A tabela deste separador é apagada.
                         </p>
                         <div className="flex justify-end gap-2">
                             <button type="button" onClick={() => setRemoveScenarioAsk(null)}

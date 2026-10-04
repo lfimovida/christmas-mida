@@ -13,7 +13,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const {
     fineDefaultScenarioName, fineTargetScenarioOptions, fineGroupTargets, fineSlotConflicts, fineNewScenario, fineTargetColumnIndex, fineColumnHasFine,
 } = await loadModule('lib/fineReview.js');
-const { simScenarioLabel, simScenarioLabels, simMatchingScenarioIndex, simScenarioFromBackend } = await loadModule('lib/simulationMap.js');
+const { simScenarioLabel, simScenarioLabels, simMatchingScenarioIndex, simScenarioFromBackend, simTokenAfterServerTab } = await loadModule('lib/simulationMap.js');
 const detail = readFileSync(join(root, 'resources/js/Pages/ProcessManagement/Detail.jsx'), 'utf8');
 
 const tab = (type, extra = {}) => ({ name: '', type, banks: ['CGD'], expenses: { valorAquisicao: [''], sourceBankFineId: [''] }, rates: {}, ...extra });
@@ -152,6 +152,22 @@ test('o seletor de separador: um valor por opção, e só o primeiro sem chave',
 
 test('renomear um separador extra: o campo corrige nome vazio ou repetido ao sair', () => {
     assert.match(detail, /if \(norm === '' \|\| clash\) \{\s*setActive\(s => \{ s\.name = fineDefaultScenarioName\(others, s\.type \|\| null\); \}\);/);
-    // A versão do mapa segue o separador que o servidor criou (senão o autosave dava 409).
-    assert.match(detail, /mapVersionRef\.current = Math\.max\(mapVersionRef\.current \?\? 0, data\.scenario\.map_version\);/);
+});
+
+test('o token do mapa só segue o separador do servidor se era a versão de antes dele (revisão A r2 HIGH-1)', () => {
+    // O nosso token é o de antes: adota-se a versão com o separador.
+    assert.equal(simTokenAfterServerTab(34, { map_version: 37, base_version: 34 }), 37);
+    // Outra GC gravou (36) entretanto: fica o 34, o próximo autosave dá 409.
+    assert.equal(simTokenAfterServerTab(34, { map_version: 37, base_version: 36 }), 34);
+    // Sem resposta completa, nada muda.
+    assert.equal(simTokenAfterServerTab(34, { map_version: 37 }), 34);
+    assert.equal(simTokenAfterServerTab(0, { map_version: 5, base_version: 0 }), 5);
+    // O editor usa-o (e não um Math.max às cegas).
+    assert.match(detail, /simTokenAfterServerTab\(mapVersionRef\.current, data\?\.scenario\)/);
+    assert.doesNotMatch(detail, /Math\.max\(mapVersionRef\.current \?\? 0, data\.scenario\.map_version\)/);
+});
+
+test('o editor mostra o nome que o servidor acertou e relê as FINEs devolvidas', () => {
+    assert.match(detail, /data\?\.scenario_names/);
+    assert.match(detail, /returned_fine_ids[\s\S]{0,120}router\.reload\(\{ only: \['bankFines'\] \}\)/);
 });
