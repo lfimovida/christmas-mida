@@ -68,19 +68,28 @@ export function handleChunkError(url, { storage, reload, hasUnsavedInput, showBa
         // vez, por isso não recarregamos às cegas.
         return 'skip';
     }
-    const markedReload = () => {
+    const mark = () => {
         try {
             storage?.setItem(key, String(Date.now()));
+            return true;
         } catch {
-            return; // sem gravar a chave não há garantia contra o ciclo
+            return false; // ex.: QuotaExceededError
         }
+    };
+    // No botão do aviso é o utilizador que pede: recarrega mesmo sem chave
+    // gravada (não há ciclo automático possível).
+    const userReload = () => {
+        mark();
         reload();
     };
-    if (hasUnsavedInput()) {
-        showBanner(markedReload);
+    // Sem chave gravada não há garantia contra o ciclo, por isso não se
+    // recarrega sozinho: mostra-se o aviso (como com o sessionStorage bloqueado),
+    // nunca uma visita pendente sem recarregar nem aviso.
+    if (hasUnsavedInput() || !mark()) {
+        showBanner(userReload);
         return 'banner';
     }
-    markedReload();
+    reload();
     return 'reload';
 }
 

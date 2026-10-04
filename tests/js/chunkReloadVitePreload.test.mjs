@@ -190,3 +190,15 @@ test("rascunho num layout persistente (compositor da Mida) sobrevive à navegaç
     assert.equal(await inertiaOutcome(win, run, chunkError()), "pending");
     assert.equal(win.reloads, 1);
 });
+
+test("setItem falha (QuotaExceeded) com getItem a funcionar: aviso em vez de página congelada; o botão recarrega", () => {
+    let reloads = 0;
+    let bannerReload = null;
+    const storage = { getItem: () => null, setItem() { throw new DOMException("quota", "QuotaExceededError"); } };
+    const c = { storage, reload: () => { reloads++; }, hasUnsavedInput: () => false, showBanner: (r) => { bannerReload = r; } };
+    assert.equal(handleChunkError(URL_A, c), "banner");
+    assert.equal(reloads, 0);
+    assert.equal(typeof bannerReload, "function");
+    bannerReload();
+    assert.equal(reloads, 1);
+});
