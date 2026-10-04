@@ -1369,7 +1369,7 @@ class MidaToolRegistry
         }
         // Bulk preload: the existing resolver can reuse these across every scenario.
         $fines = BankFine::where('proposal_id', $proposal->id)->whereNull('purged_at')
-            ->orderByDesc('id')->get(['id', 'bank_name', 'scenario_type', 'offer_label']);
+            ->orderByDesc('id')->get(['id', 'bank_name', 'scenario_type', 'scenario_key', 'offer_label']);
         $liveById = $fines->keyBy('id');
         $summary['total'] = $fines->count();
         $summary['by_bank_scenario'] = $fines->groupBy(fn ($fine) => json_encode([
@@ -1394,6 +1394,8 @@ class MidaToolRegistry
                 }
             }
             $summary['scenarios'][] = ['index' => $scenario['index'], 'name' => $scenario['name'],
+                // LF-1467: o nome que o cliente vê (um cenário extra tem o seu).
+                'label' => $scenario['type_label'] ?? $scenario['name'],
                 'type' => $scenario['type'], 'banks' => $banks];
         }
 

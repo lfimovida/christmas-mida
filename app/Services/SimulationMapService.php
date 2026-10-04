@@ -39,7 +39,14 @@ class SimulationMapService
                     'index' => (int) $idx,
                     'name' => $first->scenario_name,
                     'type' => $first->scenario_type,
-                    'type_label' => SimulationScenarioType::label($first->scenario_type),
+                    // LF-1467: identidade de um cenário EXTRA do mesmo tipo (NULL
+                    // = o cenário de sempre). Estável: o nome edita-se e a posição
+                    // muda quando se apaga um separador.
+                    'key' => $first->scenario_key,
+                    // O rótulo que o cliente, o relatório e a Mida mostram. Um
+                    // cenário extra com nome mostra o NOME («Taxa mista 2»); os
+                    // outros, o tipo, como sempre.
+                    'type_label' => self::scenarioDisplayLabel($first),
                     'loan_amount' => $first->loan_amount,
                     // LF-1150: IMT + Imposto do Selo do CENÁRIO. Gravado igual em
                     // todas as linhas (o mapa não tem tabela de cenários), mas
@@ -97,6 +104,17 @@ class SimulationMapService
                     ])->values()->all(),
                 ];
             })->values()->all();
+    }
+
+    /** LF-1467: o nome próprio de um cenário extra, senão o rótulo do tipo. */
+    private static function scenarioDisplayLabel(FundingSimulationMap $row): ?string
+    {
+        $name = trim((string) $row->scenario_name);
+        if ($row->scenario_key !== null && $row->scenario_key !== '' && $name !== '') {
+            return $name;
+        }
+
+        return SimulationScenarioType::label($row->scenario_type);
     }
 
     /**
@@ -288,7 +306,7 @@ class SimulationMapService
             // consentimento (LF-100183): o ficheiro já não existe.
             ->whereNull('purged_at')
             ->orderByDesc('id')
-            ->get(['id', 'bank_name', 'scenario_type', 'offer_label']);
+            ->get(['id', 'bank_name', 'scenario_type', 'scenario_key', 'offer_label']);
 
         // Two indexes, both "first seen wins" over an id-descending list, i.e.
         // most recent wins: the FINEs of THIS scenario, and the ones whose
@@ -297,8 +315,13 @@ class SimulationMapService
         // it is reached by that column's header, never by the bank's name, or
         // the CGD «aquisição» column would show the «aquisição + obras» FINE.
         $scenarioType = $scenario['type'] ?? null;
-        $fits = fn (BankFine $fine) => $fine->scenario_type === null
-            || ($scenarioType !== null && $fine->scenario_type === $scenarioType);
+        // LF-1467: uma FINE de um cenário EXTRA só serve esse cenário (mesma
+        // chave); e um cenário extra só aceita FINEs com a sua chave — as sem
+        // tipo (anteriores) continuam a servir qualquer cenário sem chave.
+        $scenarioKey = ($scenario['key'] ?? null) ?: null;
+        $fits = fn (BankFine $fine) => ($fine->scenario_key ?: null) === $scenarioKey
+            && ($fine->scenario_type === null
+                || ($scenarioType !== null && $fine->scenario_type === $scenarioType));
         $exact = [];
         $untyped = [];
         $byId = [];
@@ -306,6 +329,11 @@ class SimulationMapService
         $hasExtraOffer = [];
         foreach ($fines as $fine) {
             $byId[$fine->id] = $fine;
+            // LF-1467: as FINEs de outro cenário (extra ou o de sempre) não
+            // entram nos baldes deste.
+            if (($fine->scenario_key ?: null) !== $scenarioKey) {
+                continue;
+            }
             $isOffer = $fine->offer_label !== null && trim($fine->offer_label) !== '';
             if ($isOffer && $fits($fine)) {
                 $hasExtraOffer[BankNameMatcher::canonical($fine->bank_name)] = true;
@@ -527,7 +555,10 @@ class SimulationMapService
     {
         $type = trim((string) ($scenario['type'] ?? ''));
         if ($type !== '') {
-            return 'type:' . $type;
+            // LF-1467: dois cenários do mesmo tipo distinguem-se pela chave.
+            $key = trim((string) ($scenario['key'] ?? ''));
+
+            return 'type:' . $type . ($key !== '' ? '#' . $key : '');
         }
 
         return 'name:' . trim((string) ($scenario['name'] ?? ''));
