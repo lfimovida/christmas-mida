@@ -40,6 +40,13 @@ class AppServiceProvider extends ServiceProvider
             }
         );
 
+        // LF-1465 — a transcrição das notas de voz do WhatsApp (Azure Speech);
+        // os testes trocam-no por um falso.
+        $this->app->bind(
+            \App\Services\Speech\SpeechTranscriber::class,
+            \App\Services\Speech\AzureSpeechTranscriber::class
+        );
+
         // LF-100372 — as caixas de email das gestoras lêem-se por IMAP; os
         // testes do poller trocam o conector por um falso.
         $this->app->bind(

@@ -758,6 +758,15 @@ Route::middleware('auth')->group(function () {
             ->middleware('throttle:30,1')
             ->name('process.whatsapp.media.save-document');
 
+        // LF-1465 — «Transcrever» uma nota de voz da conversa. A pedido e uma vez
+        // por mensagem (o 2.º clique devolve o texto guardado); cada chamada que
+        // chega ao Azure custa dinheiro, por isso o limite é curto.
+        Route::post('/{proposalId}/whatsapp/mensagens/{messageId}/transcrever', \App\Http\Controllers\WhatsAppTranscriptionController::class)
+            ->whereNumber('proposalId')
+            ->whereNumber('messageId')
+            ->middleware('throttle:20,1')
+            ->name('process.whatsapp.transcribe');
+
         // Throttled since LF-152: a note addressed to the client can now carry a
         // free-text WhatsApp, which is the one action on this page that puts a
         // message on a client's personal handset. Nothing else bounds free text

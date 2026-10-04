@@ -448,6 +448,9 @@ class SecondHolderService
             ->update([
                 'phone'      => $placeholder,
                 'body'       => $placeholder,
+                // LF-1465 — a transcrição de uma nota de voz dele.
+                'transcription'  => null,
+                'transcribed_at' => null,
                 'updated_at' => now(),
             ]);
 

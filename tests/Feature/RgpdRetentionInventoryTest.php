@@ -269,6 +269,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'scheduled_bank_sends.note'                => self::PURGED_TEXT . ' (purgeDocuments)',
         'scheduled_bank_sends.recipients'          => 'mantida: contactos profissionais dos bancos',
         'whatsapp_messages.body'                   => self::PURGED_TEXT . ' (anonymiseWhatsAppMessages)',
+        'whatsapp_messages.transcription'          => self::PURGED_TEXT . ' (anonymiseWhatsAppMessages; LF-1465: o que o cliente disse numa nota de voz, transcrito a pedido; também em WhatsAppMediaService::PURGED_COLUMNS e SecondHolderService)',
         'whatsapp_messages.error'                  => self::PURGED_TEXT . ' (anonymiseWhatsAppMessages: fica só o código do erro da Meta; o texto da resposta pode citar o número e os parâmetros do template)',
         'whatsapp_unmatched_messages.body'         => self::PURGED_TEXT . ' (anonymiseWhatsAppMessages, pelo telefone de um titular)',
 

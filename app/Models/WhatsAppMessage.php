@@ -38,6 +38,8 @@ class WhatsAppMessage extends Model
         'media_size' => 'integer',
         'media_attempts' => 'integer',
         'media_document_id' => 'integer',
+        // LF-1465 — transcrição a pedido de uma nota de voz.
+        'transcribed_at' => 'datetime',
     ];
 
     public function proposal(): BelongsTo

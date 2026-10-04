@@ -8807,8 +8807,20 @@ class ProcessManagementController extends Controller
             ? route('process.whatsapp.media', ['proposalId' => $proposal->id, 'messageId' => $m->id])
             : null;
 
+        // LF-1465 — a nota de voz pode ser transcrita a pedido. O endereço só
+        // vai quando há serviço configurado e ainda não há texto; o texto já
+        // guardado vai sempre (a quem pode ver o ficheiro, como a rota).
+        $isVoiceNote = \App\Services\WhatsAppTranscriptionService::isVoiceNote($m);
+        $hasTranscription = $m->transcription !== null && $m->transcription !== '';
+        $transcribeUrl = $isVoiceNote && ! $hasTranscription && app(\App\Services\Speech\SpeechTranscriber::class)->configured()
+            ? route('process.whatsapp.transcribe', ['proposalId' => $proposal->id, 'messageId' => $m->id])
+            : null;
+
         return $base + [
             'hidden'            => false,
+            'transcription'     => $hasTranscription ? $m->transcription : null,
+            'transcribed_at_formatted' => $hasTranscription ? $m->transcribed_at?->format('d-m-Y H:i') : null,
+            'transcribe_url'    => $transcribeUrl,
             'name'              => $stored ? \App\Services\WhatsAppMediaService::displayName($m) : null,
             'mime'              => $stored ? $m->media_mime : null,
             'size_label'        => $stored ? \App\Services\WhatsAppMediaService::sizeLabel((int) $m->media_size) : null,
