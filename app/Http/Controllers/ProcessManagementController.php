@@ -919,6 +919,9 @@ class ProcessManagementController extends Controller
             // the 30-day window and re-armed the automatic cancellation, and the
             // note is the only thing telling the client what to correct. If the
             // email did not go out, say so instead of claiming otherwise.
+            // LF-100476: devolver ao cliente também pára o dossier agendado.
+            \App\Services\FundingDocumentRequestService::cancelPendingBankSends($proposal, Auth::user());
+
             return $clientNotified
                 ? back()->with('success', 'Documentação devolvida ao cliente. Cliente foi notificado.')
                 : back()->with('warning', 'Documentação devolvida ao cliente, mas NÃO foi possível enviar o email — verifica o email do 1.º titular. O prazo de 30 dias recomeçou: contacta o cliente e usa "Reenviar email de devolução".');
@@ -1579,7 +1582,7 @@ class ProcessManagementController extends Controller
                 ])->save();
 
                 $clientNotified = \App\Services\FundingDocumentRequestService::notifyRejection($locked, $aggregatedNote);
-                $cancelledSends = $this->cancelPendingBankSends($locked);
+                $cancelledSends = \App\Services\FundingDocumentRequestService::cancelPendingBankSends($locked, $actor);
 
                 $label = \App\Models\FundingRequiredDocument::find($document->funding_required_document_id)?->title
                     ?? $document->name;
@@ -1647,7 +1650,7 @@ class ProcessManagementController extends Controller
                 return ['error' => 'Não foi possível invalidar o documento.'];
             }
 
-            $cancelledSends = $this->cancelPendingBankSends($locked);
+            $cancelledSends = \App\Services\FundingDocumentRequestService::cancelPendingBankSends($locked, $actor);
 
             $restoredStage = $locked->docs_stage_before_invalidation;
 
@@ -1729,38 +1732,6 @@ class ProcessManagementController extends Controller
         return count($rejectedItems) > 0
             ? $this->buildRejectionNote($rejectedItems)
             : (string) $proposal->docs_last_rejection_note;
-    }
-
-    /**
-     * Cancels the process's pending scheduled bank sends and returns how many.
-     *
-     * Used when a document is invalidated (LF-1097): a send scheduled while the
-     * documentation was approved still carries that document, and neither the
-     * cron (banks:send-scheduled) nor dispatchBankDocuments() looks at the
-     * approval. The card that offered the cancel button is hidden once the
-     * stage is back in the docs phase, so the GC could no longer stop it
-     * herself. Same gesture as cancelScheduledBankSend().
-     */
-    private function cancelPendingBankSends(Proposal $proposal): int
-    {
-        $pending = \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
-            ->where('status', 'pending')
-            ->lockForUpdate()
-            ->get();
-        if ($pending->isEmpty()) {
-            return 0;
-        }
-
-        foreach ($pending as $send) {
-            self::deleteBankEmailAttachments($send->attachments);
-        }
-        \App\Models\ScheduledBankSend::whereIn('id', $pending->pluck('id'))->update([
-            'status'      => 'cancelled',
-            'attachments' => null,
-            'error'       => 'Cancelado automaticamente: um documento do processo foi invalidado.',
-        ]);
-
-        return $pending->count();
     }
 
     /**

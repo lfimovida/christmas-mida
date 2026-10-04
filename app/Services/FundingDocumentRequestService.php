@@ -125,7 +125,7 @@ class FundingDocumentRequestService
         // so a dossier scheduled for the banks must not leave behind his back.
         // `failed` (not `cancelled`) is the state the banks box shows the GC,
         // with the reason; a plain resend never touches the schedule.
-        $cancelledSends = $isReturn ? self::failPendingBankSends($proposal) : 0;
+        $cancelledSends = $isReturn ? self::cancelPendingBankSends($proposal, $by) : 0;
 
         // Also send the docs request via WhatsApp when the channel is enabled +
         // the 1st holder opted in (LF-152). Best-effort, fully gated inside the
@@ -1057,12 +1057,18 @@ class FundingDocumentRequestService
     }
 
     /**
-     * Fails the pending scheduled bank sends of a process sent back to
-     * "Documentos requisitados" and frees their parked attachments.
+     * LF-100476: the ONE gesture that stops a dossier scheduled for the banks
+     * when the process goes back to the client (return to «Documentos
+     * requisitados», rejection returned by the GC, validated document
+     * invalidated, financing-type reopen). Marks the pending sends `failed`
+     * with the reason (the state the banks box shows the GC; `cancelled`
+     * vanished from the page and she took the dossier for delivered), frees
+     * their parked attachments and writes «Envio agendado cancelado por
+     * devolução» into the process history. Returns how many it stopped.
      */
-    private static function failPendingBankSends(Proposal $proposal): int
+    public static function cancelPendingBankSends(Proposal $proposal, ?\App\Models\User $by = null): int
     {
-        return DB::transaction(function () use ($proposal) {
+        $count = DB::transaction(function () use ($proposal) {
             $pending = \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
                 ->where('status', 'pending')
                 ->lockForUpdate()
@@ -1080,6 +1086,24 @@ class FundingDocumentRequestService
 
             return $pending->count();
         });
+
+        if ($count > 0) {
+            try {
+                \App\Models\ProposalStatusHistory::create([
+                    'proposal_id'        => $proposal->id,
+                    'proposal_status_id' => $proposal->proposal_status_id,
+                    'user_id'            => $by?->id,
+                    'description'        => 'Envio agendado cancelado por devolução (' . $count . ').',
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to write scheduled-send cancellation history', [
+                    'proposal_id' => $proposal->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $count;
     }
 
     public static function generateUniqueToken(): string
