@@ -414,6 +414,12 @@ class RgpdConsentWithdrawalService
         // `documents`, e traz o nome e os números do cliente.
         \App\Http\Controllers\ProcessManagementController::purgeClientReportInsurance($proposal);
 
+        // LF-1459: os anexos carregados para os emails ao cliente vivem na
+        // pasta do processo, fora da tabela `documents`; o texto e o link de
+        // resposta morrem com eles. (Os documentos anexados por id e as
+        // respostas do cliente são linhas de `documents` e já saíram acima.)
+        \App\Services\ProcessClientEmailService::purgeFor($proposal);
+
         // Rows that already ran (or were cancelled before) keep their audit
         // skeleton — status, when — but not their text: the note is whatever
         // the GC wrote about the client, the subject carries the holders' full
