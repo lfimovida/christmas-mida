@@ -10759,12 +10759,10 @@ class ProcessManagementController extends Controller
                 // neste pedido foi apagado pela GC (ver abaixo).
                 $previousKeys = FundingSimulationMap::where('proposal_id', $proposal->id)
                     ->whereNotNull('scenario_key')->distinct()->pluck('scenario_key')->all();
-                // O nome de cada um e a coluna que cada FINE preenchia nele: é o
-                // nome da coluna extra se a FINE, de volta ao base, colidir com a
-                // principal do banco (ver returnFinesToBaseScenario).
+                // As linhas desses cenários (nome, colunas e valores): a FINE que volta
+                // ao base leva a sua coluna com ela (ver returnFinesToBaseScenario).
                 $previousRows = FundingSimulationMap::where('proposal_id', $proposal->id)
-                    ->whereNotNull('scenario_key')->orderBy('id')
-                    ->get(['scenario_key', 'scenario_name', 'bank_name', 'source_bank_fine_id']);
+                    ->whereNotNull('scenario_key')->orderBy('id')->get();
                 $mapWasSaved = FundingSimulationMap::where('proposal_id', $proposal->id)->exists();
 
                 FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
@@ -10945,9 +10943,27 @@ class ProcessManagementController extends Controller
 
             return "{$typeLabel} {$n}";
         }
+        return self::uniqueWithSuffix($name, $taken);
+    }
+
+    /**
+     * LF-1467 — $name, ou «$name (n)» com o 1.º n livre em $taken (normalizados).
+     * Um « (n)» que o nome já traga sai antes do sufixo: nunca «Obras (2) (2)».
+     */
+    private static function uniqueWithSuffix(string $name, array $taken): string
+    {
+        $isTaken = fn (string $candidate) => in_array(\App\Support\BankNameMatcher::normalize($candidate), $taken, true);
         $unique = mb_substr($name, 0, \App\Models\BankFine::OFFER_LABEL_MAX);
-        for ($n = 2; $isTaken($unique) && $n < 50; $n++) {
-            $unique = mb_substr($name, 0, \App\Models\BankFine::OFFER_LABEL_MAX - 5) . " ({$n})";
+        if (! $isTaken($unique)) {
+            return $unique;
+        }
+        $stem = trim(preg_replace('/\s*\(\d+\)$/u', '', $name));
+        $stem = $stem !== '' ? $stem : $name;
+        for ($n = 2; $n < 99; $n++) {
+            $unique = mb_substr($stem, 0, \App\Models\BankFine::OFFER_LABEL_MAX - 5) . " ({$n})";
+            if (! $isTaken($unique)) {
+                break;
+            }
         }
 
         return $unique;
@@ -10955,14 +10971,19 @@ class ProcessManagementController extends Controller
 
     /**
      * LF-1467 — as FINEs de cenários extra que deixaram de existir voltam ao
-     * cenário de sempre do seu tipo (chave a NULL). Regra da colisão: se o banco
-     * já tem lá uma FINE PRINCIPAL viva (do mesmo tipo, ou sem tipo), a que volta
-     * entra como COLUNA EXTRA (offer_label, o mecanismo da «Nova coluna»), com o
-     * nome do cenário de onde vem («CGD – Obras»). Sem isto ficavam duas
-     * principais e «a mais recente ganha» trocava, sem ninguém ver, a FINE que o
-     * cliente abre por trás dos números da que lá estava. A principal do base
-     * mantém-se a que era. Uma coluna extra que já tenha o mesmo nome leva
-     * sufixo « (n)». Locked: chamar dentro da transação do mapa.
+     * cenário de sempre do seu tipo (chave a NULL), SEMPRE como OFERTA EXTRA
+     * (offer_label «<banco> – <cenário>», o mecanismo da «Nova coluna»), nunca
+     * como a principal do banco. Porquê: a coluna do banco no base tem números
+     * que essa FINE não produziu (de outra FINE, ou escritos à mão); tornar a
+     * que volta principal punha o «Ver FINE» do cliente a abri-la por trás
+     * desses números (revisões B r2 HIGH e A r3 MED-1).
+     *
+     * A coluna vem com ela: os valores que a FINE tinha no separador apagado
+     * passam ao separador base como coluna extra com esse nome, ligada à FINE —
+     * o cliente vê-a e nada se escreve de novo. Sem valores lá (ou sem base do
+     * tipo), fica só a oferta, sem coluna. Uma FINE que já era oferta mantém o
+     * nome. Nomes repetidos levam « (n)». Locked: chamar dentro da transação do
+     * mapa, DEPOIS de gravadas as linhas novas.
      *
      * @param  \Illuminate\Support\Collection  $previousRows  linhas extra do mapa gravado (antes de apagar)
      * @return array<int> ids das FINEs devolvidas
@@ -10975,45 +10996,74 @@ class ProcessManagementController extends Controller
             ->lockForUpdate()
             ->get();
         $names = [];
-        $columns = [];
+        $rowOfFine = [];
         foreach ($previousRows as $row) {
-            $names[$row->scenario_key] ??= $row->scenario_name;
-            if ($row->source_bank_fine_id) {
-                $columns[(int) $row->source_bank_fine_id] = $row->bank_name;
+            if (in_array($row->scenario_key, $keys, true)) {
+                $names[$row->scenario_key] ??= $row->scenario_name;
+                if ($row->source_bank_fine_id) {
+                    $rowOfFine[(int) $row->source_bank_fine_id] ??= $row;
+                }
             }
         }
 
         foreach ($fines as $fine) {
             $oldKey = $fine->scenario_key;
             $fine->scenario_key = null;
-            if ($fine->purged_at === null) {
-                $bank = $fine->bank_contact_id ? \App\Models\BankContact::find($fine->bank_contact_id) : null;
-                // O lugar do banco no base: o mesmo tipo e, para uma FINE com tipo,
-                // também as sem tipo (servem o mesmo separador e perderiam para ela).
-                $slot = $this->lockedFineSlot($proposal, $bank, $fine->bank_name, $fine->scenario_type, $fine->id);
-                if ($fine->scenario_type !== null) {
-                    $slot = $slot->merge($this->lockedFineSlot($proposal, $bank, $fine->bank_name, null, $fine->id));
-                }
-                $taken = $slot->map(fn ($f) => \App\Support\BankNameMatcher::normalize($f->offer_label ?? $f->bank_name))->all();
-                $isOffer = trim((string) $fine->offer_label) !== '';
-                $label = null;
-                if (! $isOffer && $slot->contains(fn ($f) => trim((string) $f->offer_label) === '')) {
-                    $column = $columns[$fine->id] ?? $fine->bank_name;
-                    $scenarioName = trim((string) ($names[$oldKey] ?? ''));
-                    $label = ($scenarioName !== '' ? \App\Models\BankFine::offerColumnName($column, $scenarioName) : null)
-                        ?? \App\Models\BankFine::offerColumnName($column, 'Outro cenário');
-                } elseif ($isOffer && in_array(\App\Support\BankNameMatcher::normalize($fine->offer_label), $taken, true)) {
-                    $label = $fine->offer_label;
-                }
-                if ($label !== null) {
-                    $unique = $label;
-                    for ($n = 2; in_array(\App\Support\BankNameMatcher::normalize($unique), $taken, true) && $n < 50; $n++) {
-                        $unique = mb_substr($label, 0, \App\Models\BankFine::OFFER_LABEL_MAX - 5) . " ({$n})";
-                    }
-                    $fine->offer_label = $unique;
-                }
+            if ($fine->purged_at !== null) {
+                $fine->save();
+                continue;
             }
+            $oldRow = $rowOfFine[$fine->id] ?? null;
+            $type = $oldRow?->scenario_type ?? $fine->scenario_type;
+            // O separador base do tipo, como acabou de ser gravado.
+            $baseRows = FundingSimulationMap::where('proposal_id', $proposal->id)
+                ->whereNull('scenario_key')
+                ->when($type !== null, fn ($q) => $q->where('scenario_type', $type), fn ($q) => $q->whereNull('scenario_type'))
+                ->orderBy('scenario_index')->orderBy('id')->get();
+            $baseIndex = $baseRows->first()?->scenario_index;
+            $baseTab = $baseIndex === null ? collect() : $baseRows->where('scenario_index', $baseIndex);
+
+            // Nomes tomados: as ofertas do banco no base e as colunas do separador base.
+            $bank = $fine->bank_contact_id ? \App\Models\BankContact::find($fine->bank_contact_id) : null;
+            $slot = $this->lockedFineSlot($proposal, $bank, $fine->bank_name, $fine->scenario_type, $fine->id);
+            $taken = $slot->toBase()->map(fn ($f) => \App\Support\BankNameMatcher::normalize($f->offer_label ?? $f->bank_name))
+                ->merge($baseTab->toBase()->map(fn ($r) => \App\Support\BankNameMatcher::normalize((string) $r->bank_name)))
+                ->all();
+
+            if (trim((string) $fine->offer_label) !== '') {
+                $label = $fine->offer_label;
+            } else {
+                $column = $oldRow?->bank_name ?: (string) $fine->bank_name;
+                $scenarioName = trim((string) ($names[$oldKey] ?? ''));
+                $label = ($scenarioName !== '' ? \App\Models\BankFine::offerColumnName($column, $scenarioName) : null)
+                    ?? \App\Models\BankFine::offerColumnName($column, 'Outro cenário')
+                    ?? mb_substr($column . ' – Outro cenário', 0, \App\Models\BankFine::OFFER_LABEL_MAX);
+            }
+            $fine->offer_label = self::uniqueWithSuffix($label, $taken);
             $fine->save();
+
+            // Só os valores da coluna (fora o que é do cenário ou da linha).
+            $values = $oldRow === null ? [] : \Illuminate\Support\Arr::except($oldRow->getAttributes(), [
+                'id', 'proposal_id', 'scenario_index', 'scenario_name', 'scenario_type', 'scenario_key',
+                'impostos_escritura_comum', 'created_at', 'updated_at',
+            ]);
+            if ($oldRow !== null && $baseIndex !== null && \App\Services\SimulationMapService::bankColumnHasValue($values)) {
+                $first = $baseTab->first();
+                $common = $first->impostos_escritura_comum;
+                if (! $oldRow->impostos_escritura_proprio && $common !== null && $common !== '') {
+                    $values['impostos_escritura'] = $common;
+                }
+                FundingSimulationMap::create(array_merge($values, [
+                    'proposal_id' => $proposal->id,
+                    'scenario_index' => $baseIndex,
+                    'scenario_name' => $first->scenario_name,
+                    'scenario_type' => $first->scenario_type,
+                    'scenario_key' => null,
+                    'impostos_escritura_comum' => $common,
+                    'bank_name' => $fine->offer_label,
+                    'source_bank_fine_id' => $fine->id,
+                ]));
+            }
         }
 
         return $fines->pluck('id')->all();

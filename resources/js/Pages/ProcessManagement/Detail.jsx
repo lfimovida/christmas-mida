@@ -4079,10 +4079,12 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             if (Object.keys(renamed).length > 0) {
                 setScenarios(prev => prev.map(s => (s?.key && renamed[s.key] != null ? { ...s, name: renamed[s.key] } : s)));
             }
-            // LF-1467: FINEs de um separador apagado voltaram ao cenário base (uma
-            // delas talvez como coluna extra): a lista «FINEs submetidas» relê-se.
+            // LF-1467: FINEs de um separador apagado voltaram ao cenário base como
+            // ofertas extra, com a sua coluna copiada para o base pelo servidor:
+            // relê-se a lista «FINEs submetidas» e o mapa (o editor ressincroniza
+            // pelo conteúdo).
             if (Array.isArray(data?.returned_fine_ids) && data.returned_fine_ids.length > 0) {
-                router.reload({ only: ['bankFines'] });
+                router.reload({ only: ['bankFines', 'proposal'] });
             }
             saveFailuresRef.current = 0; // healthy again — clear the backoff
             setLastSavedAt(new Date());
@@ -4912,8 +4914,9 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                         <h3 className="text-lg font-black text-primary mb-3">Remover o cenário «{removeScenarioAsk.label}»?</h3>
                         <p className="text-sm text-gray-600 mb-4">
                             Este cenário tem {removeScenarioAsk.count === 1 ? '1 FINE' : `${removeScenarioAsk.count} FINEs`}: voltam ao cenário base do mesmo tipo de taxa
-                            (continuam em «FINEs submetidas»). Se o banco já tiver lá a sua FINE, essa fica e a que volta
-                            passa a coluna extra com o nome deste cenário. A tabela deste separador é apagada.
+                            como ofertas extra («banco – {removeScenarioAsk.label}»), sem tocar nas colunas que lá estão: a
+                            coluna de cada uma passa para o cenário base com os seus valores; uma FINE sem valores neste
+                            separador fica como oferta extra (sem coluna). O resto da tabela deste separador é apagado.
                         </p>
                         <div className="flex justify-end gap-2">
                             <button type="button" onClick={() => setRemoveScenarioAsk(null)}

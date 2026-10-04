@@ -169,5 +169,19 @@ test('o token do mapa só segue o separador do servidor se era a versão de ante
 
 test('o editor mostra o nome que o servidor acertou e relê as FINEs devolvidas', () => {
     assert.match(detail, /data\?\.scenario_names/);
-    assert.match(detail, /returned_fine_ids[\s\S]{0,120}router\.reload\(\{ only: \['bankFines'\] \}\)/);
+    // O servidor copiou as colunas das FINEs devolvidas para o base: relê-se o mapa também.
+    assert.match(detail, /returned_fine_ids[\s\S]{0,120}router\.reload\(\{ only: \['bankFines', 'proposal'\] \}\)/);
+});
+
+test('cliente: um banco que enviou a FINE mas tem a coluna vazia nunca é «ainda não enviou a FINE»', async () => {
+    const { simBuildView, simScenarioFromBackend: fromBackend } = await loadModule('lib/simulationMap.js');
+    const choice = readFileSync(join(root, 'resources/js/Pages/Public/BankChoice.jsx'), 'utf8');
+    assert.match(choice, /simBuildView\(scenarioState, view, \{ hasFine: bankSentFine \}\)/);
+    assert.match(choice, /activeScenario\.banksWithFine\.some/);
+    // A nota usa a função que lhe dão: com o BPI na lista dos que enviaram, não diz «ainda não enviou».
+    const sc = fromBackend({ type: 'mista', banks: [{ bank_name: 'CGD', prestacao: '800,00', seguro_vida: '40,00', multirriscos: '20,00' }, { bank_name: 'BPI' }] }, '');
+    const sent = simBuildView(sc, 'mensal', { hasFine: (b) => b === 'BPI' || b === 'CGD' });
+    assert.doesNotMatch(sent.incompleteNote || '', /BPI ainda não enviou/);
+    const notSent = simBuildView(sc, 'mensal', { hasFine: (b) => b === 'CGD' });
+    assert.match(notSent.incompleteNote || '', /BPI ainda não enviou/);
 });

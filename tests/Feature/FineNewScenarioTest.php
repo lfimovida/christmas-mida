@@ -265,13 +265,18 @@ class FineNewScenarioTest extends TestCase
         $this->assertSame(0, BankFine::where('proposal_id', $p->id)->count());
     }
 
-    public function test_an_orphan_key_never_hides_a_fine_it_counts_as_the_base_scenario(): void
+    public function test_an_orphan_key_never_serves_a_base_column_and_the_next_save_makes_it_an_extra_offer(): void
     {
         $p = $this->makeProposal();
         $this->baseMap($p);
         $orphan = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'CGD', 'scenario_type' => 'mista', 'scenario_key' => 'gone', 'path' => 'x/o.pdf']);
 
-        $this->assertSame(['CGD' => $orphan->id], SimulationMapService::finesForScenario($p, SimulationMapService::scenariosFor($p)[0]));
+        // A coluna CGD do base tem números que esta FINE não produziu.
+        $this->assertSame([], SimulationMapService::finesForScenario($p, SimulationMapService::scenariosFor($p)[0]));
+
+        $this->actingAs($this->gc)->patchJson(route('process.update-simulation-map', ['id' => $p->id]), $this->mapPayload([['name' => '', 'type' => 'mista', 'key' => null, 'banks' => ['CGD']]]))->assertOk();
+        $this->assertNull($orphan->fresh()->scenario_key);
+        $this->assertSame('CGD – Outro cenário', $orphan->fresh()->offer_label);
     }
 
     public function test_the_name_of_an_extra_tab_is_never_blank_nor_a_duplicate_on_autosave(): void
@@ -410,9 +415,11 @@ class FineNewScenarioTest extends TestCase
         ]))->assertOk();
 
         $this->assertSame([null, null, null], BankFine::whereIn('id', $ids)->orderBy('id')->pluck('scenario_key')->all());
-        // Visíveis no cenário base e ao cliente.
+        // Voltam como ofertas extra «<banco> – <cenário>», nunca como a principal
+        // das colunas do base (escritas sem FINE): o base não lhes serve nenhuma.
+        $this->assertSame(['CGD – Taxa mista 2', 'BPI – Taxa mista 2', 'BCP – Taxa mista 2'], BankFine::whereIn('id', $ids)->orderBy('id')->pluck('offer_label')->all());
         $base = SimulationMapService::scenariosFor($p)[0];
-        $this->assertEqualsCanonicalizing($ids, array_values(SimulationMapService::finesForScenario($p, $base)));
+        $this->assertSame([], SimulationMapService::finesForScenario($p, $base));
         // E a lista «FINEs submetidas» já não as marca como de um cenário extra.
         $this->assertSame([], array_filter(BankFine::whereIn('id', $ids)->pluck('scenario_key')->all()));
     }
@@ -457,15 +464,77 @@ class FineNewScenarioTest extends TestCase
         $this->assertNull($main->fresh()->offer_label);
         $this->assertNull($obras->fresh()->scenario_key);
         $this->assertSame('CGD – Obras', $obras->fresh()->offer_label);
-        // O BPI não colide: volta como a principal do banco.
-        $this->assertNull($bpi->fresh()->offer_label);
+        // O BPI também volta como oferta extra (nunca como a principal da coluna BPI vazia).
+        $this->assertSame('BPI – Obras', $bpi->fresh()->offer_label);
 
+        // As colunas das duas vêm com elas, com os valores e ligadas à FINE.
         $base = SimulationMapService::scenariosFor($p)[0];
-        $this->assertSame(['CGD' => $main->id, 'BPI' => $bpi->id], SimulationMapService::finesForScenario($p, $base));
-        // O cliente: «Ver FINE» da CGD abre a FINE dos números da coluna; a coluna
-        // BPI vazia não tem link.
+        $this->assertSame(['CGD', 'BPI', 'CGD – Obras', 'BPI – Obras'], array_column($base['banks'], 'bank_name'));
+        $this->assertSame(['CGD' => $main->id, 'CGD – Obras' => $obras->id, 'BPI – Obras' => $bpi->id], SimulationMapService::finesForScenario($p, $base));
+        // O cliente: «Ver FINE» de cada coluna abre a SUA FINE; a coluna BPI vazia não tem link,
+        // mas o BPI não é «ainda não enviou a FINE».
         $client = SimulationMapService::clientScenarios($p->fresh())['scenarios'];
-        $this->assertSame(['CGD' => $main->id], $client[0]['finesByBank']);
+        $this->assertSame(['CGD' => $main->id, 'CGD – Obras' => $obras->id, 'BPI – Obras' => $bpi->id], $client[0]['finesByBank']);
+        $this->assertNotContains('BPI', array_keys($client[0]['finesByBank']));
+    }
+
+    /** Revisão A r3 MED-1: a coluna BPI do base foi escrita à mão (sem FINE). */
+    public function test_a_returning_fine_that_does_not_collide_never_backs_a_hand_typed_base_column(): void
+    {
+        $p = $this->makeProposal();
+        $url = route('process.update-simulation-map', ['id' => $p->id]);
+        $bpi = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'BPI', 'scenario_type' => 'mista', 'scenario_key' => 'k2', 'path' => 'x/bpi.pdf']);
+        $obrasBpi = $this->payloadBank('BPI', $bpi->id);
+        $obrasBpi['expenses']['prestacao'] = '999,00';
+        $this->actingAs($this->gc)->patchJson($url, ['scenarios' => [
+            ['name' => '', 'type' => 'mista', 'key' => null, 'impostos_escritura_comum' => '', 'banks' => [$this->payloadBank('BPI')]],
+            ['name' => 'Obras', 'type' => 'mista', 'key' => 'k2', 'impostos_escritura_comum' => '', 'banks' => [$obrasBpi]],
+        ]])->assertOk();
+        $before = SimulationMapService::clientScenarios($p->fresh())['scenarios'][0]['finesByBank'];
+
+        $this->actingAs($this->gc)->patchJson($url, ['scenarios' => [
+            ['name' => '', 'type' => 'mista', 'key' => null, 'impostos_escritura_comum' => '', 'banks' => [$this->payloadBank('BPI')]],
+        ]])->assertOk();
+
+        $this->assertSame([], $before);
+        $this->assertSame('BPI – Obras', $bpi->fresh()->offer_label);
+        $this->assertNull($bpi->fresh()->scenario_key);
+        $client = SimulationMapService::clientScenarios($p->fresh())['scenarios'][0];
+        // A coluna escrita à mão continua sem FINE; a oferta que voltou é a sua coluna, com os seus números.
+        $this->assertSame(['BPI – Obras' => $bpi->id], $client['finesByBank']);
+        $copied = collect($client['banks'])->firstWhere('bank_name', 'BPI – Obras');
+        $this->assertSame('999,00', $copied['prestacao']);
+        $this->assertSame('350,00', collect($client['banks'])->firstWhere('bank_name', 'BPI')['prestacao']);
+    }
+
+    public function test_a_returning_fine_without_values_in_the_deleted_tab_is_an_extra_offer_without_a_column(): void
+    {
+        $p = $this->makeProposal();
+        $url = route('process.update-simulation-map', ['id' => $p->id]);
+        $bpi = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'BPI', 'scenario_type' => 'mista', 'scenario_key' => 'k2', 'path' => 'x/bpi.pdf']);
+        $this->actingAs($this->gc)->patchJson($url, ['scenarios' => [
+            ['name' => '', 'type' => 'mista', 'key' => null, 'impostos_escritura_comum' => '', 'banks' => [$this->payloadBank('CGD')]],
+            ['name' => 'Obras', 'type' => 'mista', 'key' => 'k2', 'impostos_escritura_comum' => '', 'banks' => [$this->payloadBank('BPI', $bpi->id, false)]],
+        ]])->assertOk();
+
+        $this->actingAs($this->gc)->patchJson($url, ['scenarios' => [
+            ['name' => '', 'type' => 'mista', 'key' => null, 'impostos_escritura_comum' => '', 'banks' => [$this->payloadBank('CGD')]],
+        ]])->assertOk();
+
+        $this->assertSame('BPI – Obras', $bpi->fresh()->offer_label);
+        $this->assertSame(['CGD'], array_column(SimulationMapService::scenariosFor($p)[0]['banks'], 'bank_name'));
+    }
+
+    public function test_a_suffixed_name_is_never_suffixed_twice(): void
+    {
+        $p = $this->makeProposal();
+        $this->withFirstFine($p);
+        $this->baseMap($p);
+        $this->submit($p, $this->extraction($p, 'a.pdf'), ['fine_action' => 'new_scenario', 'scenario_name' => 'taxa MISTA (2)'])->assertOk();
+
+        $res = $this->submit($p, $this->extraction($p, 'b.pdf'), ['fine_action' => 'new_scenario', 'scenario_name' => 'Taxa mista (2)']);
+
+        $this->assertSame('Taxa mista (3)', $res->json('scenario.name'));
     }
 
     public function test_a_returning_extra_column_with_a_taken_name_gets_a_suffix(): void

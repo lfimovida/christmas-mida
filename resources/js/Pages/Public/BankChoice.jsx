@@ -107,6 +107,12 @@ export default function BankChoice({
     const colKey = (name) => String(name ?? "").trim().toUpperCase();
     const bankHasFine = (bankName) =>
         Object.keys(activeFines || {}).some((k) => colKey(k) === colKey(bankName));
+    // LF-1467: o «Ver FINE» só existe numa coluna com números, mas um banco que
+    // JÁ enviou a FINE e cuja coluna está vazia não é «ainda não enviou a FINE»
+    // na nota do total incompleto: aí conta qualquer FINE do banco nesta aba.
+    const bankSentFine = (bankName) => Array.isArray(activeScenario?.banksWithFine)
+        ? activeScenario.banksWithFine.some((k) => colKey(k) === colKey(bankName))
+        : bankHasFine(bankName);
 
     // Estado do editor a partir do payload do backend (mesma conversão do mapa
     // interno) e tabela totalmente calculada para a vista ativa.
@@ -119,7 +125,7 @@ export default function BankChoice({
     // tem (08/09).
     const table = useMemo(
         () => (scenarioState
-            ? simBuildView(scenarioState, view, { hasFine: bankHasFine })
+            ? simBuildView(scenarioState, view, { hasFine: bankSentFine })
             : null),
         [scenarioState, view, activeFines]
     );

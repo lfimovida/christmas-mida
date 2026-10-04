@@ -319,23 +319,21 @@ class SimulationMapService
         // chave); e um cenário extra só aceita FINEs com a sua chave — as sem
         // tipo (anteriores) continuam a servir qualquer cenário sem chave.
         $scenarioKey = ($scenario['key'] ?? null) ?: null;
-        // Uma chave que o mapa gravado já não tem (separador apagado, ou nunca
-        // gravado) não esconde a FINE: conta como a do cenário de sempre — mas
-        // nunca no lugar de uma FINE que já lá está (ver $orphan abaixo); o
-        // próximo autosave resolve-a (ProcessManagementController::
-        // returnFinesToBaseScenario).
+        // Uma chave que o mapa gravado já não tem (separador apagado e ainda não
+        // gravado, ou estado antigo) não serve NENHUM separador: no base tomaria
+        // o lugar de uma coluna cujos números não produziu. O próximo autosave
+        // devolve-a ao base como oferta extra
+        // (ProcessManagementController::returnFinesToBaseScenario).
         $liveKeys = FundingSimulationMap::where('proposal_id', $proposal->id)
             ->whereNotNull('scenario_key')->distinct()->pluck('scenario_key')->flip()->all();
-        $keyOf = fn (BankFine $fine) => ($fine->scenario_key && isset($liveKeys[$fine->scenario_key])) ? $fine->scenario_key : null;
+        $keyOf = fn (BankFine $fine) => ! $fine->scenario_key
+            ? null
+            : (isset($liveKeys[$fine->scenario_key]) ? $fine->scenario_key : "\0orphan");
         $fits = fn (BankFine $fine) => $keyOf($fine) === $scenarioKey
             && ($fine->scenario_type === null
                 || ($scenarioType !== null && $fine->scenario_type === $scenarioType));
         $exact = [];
         $untyped = [];
-        // LF-1467: as órfãs vão para baldes à parte e só preenchem uma coluna
-        // que nenhuma FINE do base serve — uma órfã nunca troca a FINE que o
-        // cliente abre por trás dos números da principal que lá estava.
-        $orphan = ['exact' => [], 'untyped' => []];
         $byId = [];
         // Banks (canonical) that have a live extra offer fitting this tab.
         $hasExtraOffer = [];
@@ -356,18 +354,10 @@ class SimulationMapService
             if ($key === '' || $key === 'offer:') {
                 continue;
             }
-            $isOrphan = $fine->scenario_key !== null && $fine->scenario_key !== '' && $keyOf($fine) === null;
             if ($fine->scenario_type === null) {
-                $isOrphan ? ($orphan['untyped'][$key] ??= $fine->id) : ($untyped[$key] ??= $fine->id);
+                $untyped[$key] ??= $fine->id;
             } elseif ($fits($fine)) {
-                $isOrphan ? ($orphan['exact'][$key] ??= $fine->id) : ($exact[$key] ??= $fine->id);
-            }
-        }
-        foreach (['exact', 'untyped'] as $bucket) {
-            foreach ($orphan[$bucket] as $key => $id) {
-                if (! isset($exact[$key]) && ! isset($untyped[$key])) {
-                    $bucket === 'exact' ? ($exact[$key] = $id) : ($untyped[$key] = $id);
-                }
+                $exact[$key] ??= $fine->id;
             }
         }
 
@@ -558,7 +548,10 @@ class SimulationMapService
                 // vazia não é uma oferta (não é escolhível, o relatório e a Mida
                 // ignoram-na), e a FINE por trás dela não sustenta nada que o
                 // cliente veja (ex.: a FINE que voltou de um cenário apagado).
-                'finesByBank' => self::finesWithValues($scenario, self::finesForScenario($proposal, $scenario)),
+                'finesByBank' => self::finesWithValues($scenario, $fines = self::finesForScenario($proposal, $scenario)),
+                // As colunas cujo banco JÁ enviou a FINE (com ou sem números): a
+                // nota do total incompleto não diz «ainda não enviou» a quem enviou.
+                'banksWithFine' => array_keys($fines),
             ]);
         }
 
