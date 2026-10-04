@@ -33,7 +33,7 @@ final class ProcessClientEmailService
     public const MAX_FILE_KB = 10240;          // 10 MB por ficheiro
     public const MAX_TOTAL_BYTES = 20971520;   // 20 MB por email (anexos todos)
     public const MAX_FILES = 10;
-    public const MAX_REPLY_FILES = 5;
+    public const MAX_REPLY_FILES = 5;          // por resposta
 
     /** Mime de saída pelo conteúdo verificado, nunca pelo que o browser declarou. */
     private const MIME_BY_EXTENSION = [
@@ -132,6 +132,9 @@ final class ProcessClientEmailService
             })
             ->whereNull('purged_at')
             ->whereNotNull('path')
+            // Um upload do cliente ainda por submeter (staging da página de
+            // documentos) não existe para a equipa: o detalhe esconde-o.
+            ->where(fn ($q) => $q->whereNull('funding_required_document_id')->orWhereNotNull('submitted_at'))
             ->whereNull('real_estate_process_id')
             ->orderBy('id')
             ->get();
@@ -262,9 +265,18 @@ final class ProcessClientEmailService
             'body'        => null,
             'recipients'  => null,
             'error'       => null,
-            'reply_token' => null,
             'purged_at'   => now(),
             'updated_at'  => now(),
+        ]);
+
+        // Os links morrem: sem token não há página, e o endereço do titular sai.
+        DB::table('process_client_email_links')->where('proposal_id', $proposalId)->update([
+            'token'           => null,
+            'recipient_email' => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+            'recipient_name'  => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+            'error'           => null,
+            'closed_at'       => DB::raw('COALESCE(closed_at, NOW())'),
+            'updated_at'      => now(),
         ]);
 
         DB::table('process_client_email_attachments')->where('proposal_id', $proposalId)->update([
@@ -279,6 +291,7 @@ final class ProcessClientEmailService
     public static function deleteRowsFor(int $proposalId): void
     {
         DB::table('process_client_email_attachments')->where('proposal_id', $proposalId)->delete();
+        DB::table('process_client_email_links')->where('proposal_id', $proposalId)->delete();
         DB::table('process_client_emails')->where('proposal_id', $proposalId)->delete();
     }
 

@@ -21,8 +21,9 @@ use Illuminate\Queue\SerializesModels;
  * recusa a mailbox da GC. O Message-ID é nosso (SetsOutgoingMessageId) e fica
  * no registo, para a resposta do cliente por email voltar ao processo.
  *
- * Um email só, com os titulares em Para e o consultor em Cc: é uma conversa,
- * e o cliente tem de ver quem mais a recebeu.
+ * Um email POR titular, cada um com o seu link de resposta; a cópia ao
+ * consultor é um email à parte ($copyFor = a quem foi o original), SEM link —
+ * quem responde pelo link é o cliente (revisão B do #529).
  */
 class ProcessClientEmailMail extends Mailable
 {
@@ -45,12 +46,14 @@ class ProcessClientEmailMail extends Mailable
         public ?array $footerContact = null,
         public ?array $clientSender = null,
         public ?string $outgoingMessageId = null,
+        // Cópia ao consultor: os nomes a quem o original foi; null = é o original.
+        public ?string $copyFor = null,
     ) {}
 
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: $this->subjectLine,
+            subject: $this->copyFor ? 'Cópia: ' . $this->subjectLine : $this->subjectLine,
             from: ClientReportMail::clientFrom($this->clientSender),
             to: array_map(fn ($r) => new Address($r['email'], $r['name'] ?? null), $this->toRecipients),
             cc: array_map(fn ($r) => new Address($r['email'], $r['name'] ?? null), $this->ccRecipients),
@@ -69,7 +72,8 @@ class ProcessClientEmailMail extends Mailable
             with: [
                 'bodyText' => $this->bodyText,
                 'processNumber' => $this->processNumber,
-                'greetingNames' => $names,
+                'greetingNames' => $this->copyFor ? [] : $names,
+                'copyFor' => $this->copyFor,
                 'replyUrl' => $this->replyUrl,
                 'replyDeadline' => $this->replyDeadline,
                 'fileNames' => array_map(fn ($f) => $f['name'], $this->files),

@@ -8,6 +8,7 @@ import {
     sendPayload,
     sizeLabel,
     replyStateLabel,
+    consultantCopyWarning,
 } from '../../resources/js/lib/clientEmail.js';
 
 let passed = 0;
@@ -61,10 +62,21 @@ test('sizes read in pt-PT', () => {
     assert.strictEqual(sizeLabel(10), '1 KB');
 });
 
-test('the reply state reads as the gestora needs it', () => {
-    assert.strictEqual(replyStateLabel({ state: 'received', replied_at: '04-10-2026 10:00' }), 'Cliente respondeu em 04-10-2026 10:00');
-    assert.strictEqual(replyStateLabel({ state: 'expired' }), 'Link de resposta expirado');
-    assert.match(replyStateLabel({ state: 'open', expires_at: '03-11-2026' }), /até 03-11-2026/);
+test('each holder link reads with who, what came in and until when', () => {
+    assert.strictEqual(
+        replyStateLabel({ recipient: 'Joana', state: 'open', expires_at: '03-11-2026', files_count: 2, last_reply_at: '04-10-2026 10:00' }),
+        'Joana: 2 ficheiros recebidos (último em 04-10-2026 10:00) · link aberto até 03-11-2026'
+    );
+    assert.strictEqual(replyStateLabel({ recipient: 'Pedro', state: 'open', expires_at: '03-11-2026', files_count: 0 }), 'Pedro: a aguardar resposta · link aberto até 03-11-2026');
+    assert.strictEqual(replyStateLabel({ recipient: 'Pedro', state: 'expired', files_count: 0 }), 'Pedro: link expirado');
+    assert.strictEqual(replyStateLabel({ state: 'closed', files_count: 1 }), '1 ficheiro recebido · link fechado');
+});
+
+test('the consultant-copy warning shows only for documents he cannot see', () => {
+    assert.strictEqual(consultantCopyWarning({ consultant: false }, [1], []), null);
+    assert.strictEqual(consultantCopyWarning({ consultant: true }, [], []), null);
+    assert.strictEqual(consultantCopyWarning({ consultant: true }, [1, 2], [1, 2]), null);
+    assert.match(consultantCopyWarning({ consultant: true }, [1, 3], [1]), /consultor em cópia/);
 });
 
 console.log(`\n${passed} passed`);

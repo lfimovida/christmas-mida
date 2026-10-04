@@ -11,15 +11,16 @@ import { attachmentProblems, sizeLabel } from "@/lib/clientEmail";
  * Estados (decididos pelo servidor): open, received, expired, closed,
  * awaiting_rgpd.
  */
-export default function ClientEmailReply({ token, state, message, processNumber, subject, senderName, expiresAt, receivedAt, received = [], limits = {} }) {
-    const { data, setData, post, processing, errors, progress } = useForm({ files: [] });
+export default function ClientEmailReply({ token, state, message, processNumber, subject, recipientName, senderName, expiresAt, lastReplyAt, received = [], remaining = 0, limits = {} }) {
+    const { data, setData, post, processing, errors, progress, reset } = useForm({ files: [] });
     const inputRef = useRef(null);
-    const problems = attachmentProblems(data.files, [], { ...limits, max_files: limits.max_files });
+    const perReply = Math.min(Number(limits.max_files) || 5, Number(remaining) || 0);
+    const problems = attachmentProblems(data.files, [], { ...limits, max_files: perReply });
 
     const submit = (e) => {
         e.preventDefault();
         if (problems.length || data.files.length === 0) return;
-        post(route("public.client-email-reply.upload", { token }), { forceFormData: true });
+        post(route("public.client-email-reply.upload", { token }), { forceFormData: true, onSuccess: () => reset("files") });
     };
 
     const serverError = errors.files || Object.entries(errors).find(([k]) => k.startsWith("files."))?.[1];
@@ -33,6 +34,12 @@ export default function ClientEmailReply({ token, state, message, processNumber,
                 {state === "open" && (
                     <>
                         <h1 className="text-2xl font-black text-black sm:text-4xl">Envia-nos o documento assinado</h1>
+                        {recipientName && <h2 className="mt-5 text-lg font-bold text-black sm:text-2xl">Olá, {recipientName}!</h2>}
+                        {received.length > 0 && (
+                            <p className="mt-4 rounded-xl bg-green-50 px-4 py-3 text-sm text-green-900" role="status">
+                                Já recebemos {received.length} {received.length === 1 ? "ficheiro" : "ficheiros"}{lastReplyAt ? ` (último em ${lastReplyAt})` : ""}: {received.join(", ")}. Podes enviar mais, se faltar algum.
+                            </p>
+                        )}
                         <p className="mt-4 leading-relaxed text-neutral-700">
                             Processo de crédito <span className="font-bold text-black">{processNumber}</span>
                             {subject ? <> — resposta ao email «<span className="font-bold text-black">{subject}</span>»</> : null}
@@ -42,7 +49,7 @@ export default function ClientEmailReply({ token, state, message, processNumber,
                         <form onSubmit={submit} noValidate>
                             <p className="mt-8 font-bold text-black">Os documentos assinados:</p>
                             <p className="mt-1 text-sm text-neutral-500">
-                                {limits.label}. Até {limits.max_files} ficheiros. Podes enviar o PDF ou uma fotografia legível de cada página assinada.
+                                {limits.label}. Até {perReply} {perReply === 1 ? "ficheiro" : "ficheiros"} de cada vez. Podes enviar o PDF ou uma fotografia legível de cada página assinada.
                             </p>
                             <input
                                 ref={inputRef}
@@ -98,28 +105,21 @@ export default function ClientEmailReply({ token, state, message, processNumber,
                                     {processing ? "A enviar…" : "Enviar documentos assinados"}
                                 </button>
                             </div>
-                            {expiresAt && <p className="mt-4 text-xs text-neutral-500">Este link está disponível até {expiresAt} e serve para uma resposta.</p>}
+                            {expiresAt && <p className="mt-4 text-xs text-neutral-500">Este link está disponível até {expiresAt}.</p>}
                         </form>
                     </>
                 )}
 
-                {state === "received" && (
-                    <>
-                        <h1 className="text-2xl font-black text-black sm:text-4xl">Recebemos os teus documentos</h1>
-                        <p className="mt-5 leading-relaxed text-neutral-700">
-                            Obrigado. Recebemos {received.length === 1 ? "o documento" : "os documentos"}
-                            {received.length > 0 ? <> <span className="font-bold text-black">{received.join(", ")}</span></> : null}
-                            {receivedAt ? ` em ${receivedAt}` : ""}. A tua gestora vai validá-{received.length === 1 ? "lo" : "los"} e damos seguimento ao processo {processNumber}.
-                        </p>
-                        <p className="mt-4 text-sm text-neutral-500">Precisas de enviar mais alguma coisa? Responde ao email ou fala com a tua gestora.</p>
-                    </>
-                )}
-
-                {["expired", "closed", "awaiting_rgpd"].includes(state) && (
+                {["expired", "closed", "awaiting_rgpd", "full"].includes(state) && (
                     <>
                         <h1 className="text-2xl font-black text-black sm:text-4xl">
-                            {state === "awaiting_rgpd" ? "Ainda não é possível enviar" : "Este link já não está ativo"}
+                            {state === "awaiting_rgpd" ? "Ainda não é possível enviar" : state === "full" ? "Já recebemos os teus documentos" : "Este link já não está ativo"}
                         </h1>
+                        {received.length > 0 && (
+                            <p className="mt-5 leading-relaxed text-neutral-700">
+                                Recebemos {received.length} {received.length === 1 ? "ficheiro" : "ficheiros"}{lastReplyAt ? ` (último em ${lastReplyAt})` : ""}. A tua gestora vai validá-{received.length === 1 ? "lo" : "los"}.
+                            </p>
+                        )}
                         <p className="mt-5 leading-relaxed text-neutral-700">{message}</p>
                     </>
                 )}

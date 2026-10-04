@@ -10,6 +10,7 @@ import {
     sendPayload,
     sizeLabel,
     replyStateLabel,
+    consultantCopyWarning,
 } from "@/lib/clientEmail";
 
 // LF-1459 — «Enviar email ao cliente» no cartão «Notas sobre o processo».
@@ -64,6 +65,7 @@ function ComposeModal({ open, state, proposalId, onClose, onSent }) {
     const problems = attachmentProblems(files, chosenDocs, limits);
     const noHolder = !chosen.holder1 && !chosen.holder2;
     const blocked = !!state.refusal;
+    const copyWarning = consultantCopyWarning(chosen, docIds, state.consultant_document_ids);
 
     const toggleDoc = (id) => setDocIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
 
@@ -82,9 +84,19 @@ function ComposeModal({ open, state, proposalId, onClose, onSent }) {
             payload.document_ids.forEach((id) => form.append("document_ids[]", String(id)));
             files.forEach((f) => form.append("files[]", f));
             const res = await axios.post(route("process.client-email.send", { id: proposalId }), form);
-            handleToast({ message: res?.data?.message || "Email enviado ao cliente.", type: "success" });
+            handleToast({
+                message: res?.data?.message || "Email enviado ao cliente.",
+                description: res?.data?.warning || undefined,
+                type: res?.data?.warning ? "warning" : "success",
+            });
             onSent();
         } catch (e) {
+            if (e?.response?.status === 409 && e?.response?.data?.in_progress) {
+                // Envio em curso (duplo clique): não é erro nem confirmação.
+                handleToast({ message: e.response.data.message, type: "warning" });
+                onSent();
+                return;
+            }
             setError(errorMessage(e, "Não foi possível enviar o email. Tenta de novo."));
         } finally {
             setSending(false);
@@ -122,7 +134,7 @@ function ComposeModal({ open, state, proposalId, onClose, onSent }) {
                     {state.sender
                         ? <>Sai em nome de <strong>{state.sender.name || state.sender.address}</strong> ({state.sender.address}){state.sender.is_gc ? "" : " — o processo não tem Gestora de Crédito atribuída"}.</>
                         : "Sai pelo remetente de clientes da plataforma."}
-                    {" "}O email leva o botão «Responder com o documento assinado» (válido {state.reply_days} dias, sem login).
+                    {" "}Cada titular recebe o seu email, com o seu botão «Responder com o documento assinado» (válido {state.reply_days} dias, sem login). A cópia ao consultor segue à parte, sem esse botão.
                 </p>
 
                 {blocked && (
@@ -177,13 +189,15 @@ function ComposeModal({ open, state, proposalId, onClose, onSent }) {
                             e.target.value = "";
                         }}
                     />
-                    <button
-                        type="button"
-                        onClick={() => fileRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-gray-300 px-3 py-1.5 text-xs font-bold text-gray-700 hover:bg-gray-50"
-                    >
-                        <FaPaperclip /> Carregar ficheiro
-                    </button>
+                    {state.can_attach_documents && (
+                        <button
+                            type="button"
+                            onClick={() => fileRef.current?.click()}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-gray-300 px-3 py-1.5 text-xs font-bold text-gray-700 hover:bg-gray-50"
+                        >
+                            <FaPaperclip /> Carregar ficheiro
+                        </button>
+                    )}
                     {files.length > 0 && (
                         <ul className="mt-2 space-y-1">
                             {files.map((f, i) => (
@@ -218,7 +232,10 @@ function ComposeModal({ open, state, proposalId, onClose, onSent }) {
                         </div>
                     )}
                     {!state.can_attach_documents && (
-                        <p className="mt-2 text-[11px] text-gray-500">Os documentos do processo só podem ser anexados por quem os pode ver.</p>
+                        <p className="mt-2 text-[11px] text-gray-500">Podes escrever ao cliente só com texto: anexar ficheiros (carregados ou do processo) é para quem vê os documentos do processo.</p>
+                    )}
+                    {copyWarning && (
+                        <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" role="alert">{copyWarning}</p>
                     )}
                     {problems.length > 0 && (
                         <ul className="mt-2 text-xs text-red-700 space-y-0.5">
@@ -249,6 +266,7 @@ export default function ClientEmailPanel({ proposalId }) {
     const [state, setState] = useState(null);
     const [open, setOpen] = useState(false);
     const [validating, setValidating] = useState(null);
+    const [closing, setClosing] = useState(null);
 
     const load = useCallback(async () => {
         try {
@@ -283,9 +301,22 @@ export default function ClientEmailPanel({ proposalId }) {
         );
     };
 
+    const closeLink = async (linkId) => {
+        setClosing(linkId);
+        try {
+            await axios.post(route("process.client-email.close-link", { id: proposalId, linkId }));
+            handleToast({ message: "Link de resposta fechado.", type: "success" });
+            load();
+        } catch (e) {
+            handleToast({ message: "Não foi possível fechar o link", description: errorMessage(e, "Tenta de novo."), type: "error" });
+        } finally {
+            setClosing(null);
+        }
+    };
+
     if (!state) return null;
     const emails = state.emails || [];
-    const pending = emails.reduce((n, e) => n + (e.reply?.documents || []).filter((d) => d.review_status === "pending").length, 0);
+    const pending = emails.reduce((n, e) => n + (e.links || []).reduce((m, l) => m + (l.documents || []).filter((d) => d.review_status === "pending").length, 0), 0);
 
     return (
         <div className="mb-5">
@@ -314,31 +345,39 @@ export default function ClientEmailPanel({ proposalId }) {
                                 {e.attachments_count > 0 ? ` · ${e.attachments_count} ${e.attachments_count === 1 ? "anexo" : "anexos"}` : ""}
                             </p>
                             {e.attachments.length > 0 && <p className="text-gray-500 break-words">📎 {e.attachments.join(", ")}</p>}
-                            <p className="mt-0.5 text-gray-500">{replyStateLabel(e.reply)}</p>
-                            {(e.reply?.documents || []).length > 0 && (
-                                <ul className="mt-1 space-y-1">
-                                    {e.reply.documents.map((d) => {
-                                        const badge = REVIEW_LABELS[d.review_status] || REVIEW_LABELS.pending;
-                                        return (
-                                            <li key={d.id} className="flex flex-wrap items-center gap-2">
-                                                <span className="truncate max-w-[60%]" title={d.name}>{d.name}</span>
-                                                <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${badge.cls}`}>{badge.text}</span>
-                                                {d.view_url && (
-                                                    <a href={d.view_url} target="_blank" rel="noreferrer" className="rounded-full border border-gray-200 px-2 py-0.5 font-semibold text-gray-700 hover:bg-gray-50">Ver</a>
-                                                )}
-                                                {state.can_validate && d.review_status === "pending" && (
-                                                    <button type="button" disabled={validating === d.id} onClick={() => validate(d.id)} className="rounded-full bg-green-600 px-2.5 py-0.5 font-bold text-white hover:bg-green-700 disabled:opacity-60">
-                                                        {validating === d.id ? "A validar…" : "Validar"}
-                                                    </button>
-                                                )}
-                                            </li>
-                                        );
-                                    })}
-                                </ul>
-                            )}
-                            {e.reply?.documents_count > 0 && (e.reply?.documents || []).length === 0 && (
-                                <p className="text-gray-500">{e.reply.documents_count} {e.reply.documents_count === 1 ? "documento recebido" : "documentos recebidos"} (visíveis a quem vê os documentos do processo).</p>
-                            )}
+                            {(e.links || []).map((l) => (
+                                <div key={l.id} className="mt-1.5 rounded-lg bg-gray-50 px-2.5 py-1.5">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span className="text-gray-600">{replyStateLabel(l)}</span>
+                                        {l.can_close && (
+                                            <button type="button" disabled={closing === l.id} onClick={() => closeLink(l.id)} className="rounded-full border border-gray-300 px-2 py-0.5 font-bold text-gray-600 hover:bg-white disabled:opacity-60">
+                                                {closing === l.id ? "A fechar…" : "Fechar link"}
+                                            </button>
+                                        )}
+                                    </div>
+                                    {(l.documents || []).length > 0 && (
+                                        <ul className="mt-1 space-y-1">
+                                            {l.documents.map((d) => {
+                                                const badge = REVIEW_LABELS[d.review_status] || REVIEW_LABELS.pending;
+                                                return (
+                                                    <li key={d.id} className="flex flex-wrap items-center gap-2">
+                                                        <span className="truncate max-w-[60%]" title={d.name}>{d.name}</span>
+                                                        <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${badge.cls}`}>{badge.text}</span>
+                                                        {d.view_url && (
+                                                            <a href={d.view_url} target="_blank" rel="noreferrer" className="rounded-full border border-gray-200 px-2 py-0.5 font-semibold text-gray-700 hover:bg-gray-50">Ver</a>
+                                                        )}
+                                                        {state.can_validate && d.review_status === "pending" && (
+                                                            <button type="button" disabled={validating === d.id} onClick={() => validate(d.id)} className="rounded-full bg-green-600 px-2.5 py-0.5 font-bold text-white hover:bg-green-700 disabled:opacity-60">
+                                                                {validating === d.id ? "A validar…" : "Validar"}
+                                                            </button>
+                                                        )}
+                                                    </li>
+                                                );
+                                            })}
+                                        </ul>
+                                    )}
+                                </div>
+                            ))}
                         </div>
                     ))}
                 </div>

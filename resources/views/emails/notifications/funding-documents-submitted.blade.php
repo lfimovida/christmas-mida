@@ -70,7 +70,7 @@
         <td align="center" style="padding: 18px 32px 0;">
             <p style="margin: 0; color: #888888; font-size: 13px; line-height: 1.6;">
                 @if(!empty($data['signed_reply']))
-                    A etapa do processo não muda. Os ficheiros aparecem como <strong>Documento assinado</strong>, pendentes de validação, no cartão «Notas sobre o processo» e nos documentos do 1.º titular.
+                    A etapa do processo não muda. Os ficheiros aparecem como <strong>Documento assinado</strong>, pendentes de validação, no cartão «Notas sobre o processo» e nos documentos do titular que respondeu.
                 @else
                 O processo está em <strong>Documentos em validação</strong> até confirmarem a aprovação. Após aprovação, passa a <strong>Documentos Aprovados</strong> e o cliente é notificado automaticamente.
                 @endif

@@ -762,6 +762,11 @@ Route::middleware('auth')->group(function () {
             ->whereNumber('id')
             ->middleware(['authz:authorizeWriter', 'throttle:20,1'])
             ->name('process.client-email.send');
+        Route::post('/{id}/email-cliente/links/{linkId}/fechar', [\App\Http\Controllers\ProcessClientEmailController::class, 'closeLink'])
+            ->whereNumber('id')
+            ->whereNumber('linkId')
+            ->middleware('authz:authorizeWriter')
+            ->name('process.client-email.close-link');
 
         // LF-100372 + LF-100393 — email dos processos: cada gestora liga a SUA
         // caixa @lfimovida.pt; os emails de um processo aparecem no detalhe e

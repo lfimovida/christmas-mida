@@ -10,6 +10,7 @@ use App\Models\EmailNotificationType;
 use App\Models\FundingProposal;
 use App\Models\ProcessClientEmail;
 use App\Models\ProcessClientEmailAttachment;
+use App\Models\ProcessClientEmailLink;
 use App\Models\Proposal;
 use App\Models\ProposalEmailLog;
 use App\Models\ProposalRgpdConsent;
@@ -151,9 +152,13 @@ class ProcessClientEmailTest extends TestCase
         ]);
     }
 
-    private function replyToken(): string
+    /** O token do link do titular (por omissão, o do link mais recente). */
+    private function replyToken(?AccountHolder $holder = null): string
     {
-        return ProcessClientEmail::query()->latest('id')->value('reply_token');
+        return ProcessClientEmailLink::query()
+            ->when($holder, fn ($q) => $q->where('account_holder_id', $holder->id))
+            ->latest('id')
+            ->value('token');
     }
 
     // ------------------------------------------------------------------
@@ -180,7 +185,10 @@ class ProcessClientEmailTest extends TestCase
 
         $email = ProcessClientEmail::firstOrFail();
         $this->assertSame(ProcessClientEmail::STATUS_SENT, $email->status);
-        $this->assertSame(64, strlen($email->reply_token));
+        $link = $email->links()->sole();
+        $this->assertSame(64, strlen($link->token));
+        $this->assertSame($h1->id, $link->account_holder_id);
+        Mail::assertSent(ProcessClientEmailMail::class, fn ($m) => str_ends_with($m->replyUrl, '/resposta/' . $link->token));
         $this->assertSame(2, $email->attachments()->count());
 
         // O ficheiro carregado ficou no disco privado, cifrado, na pasta do processo.
@@ -192,7 +200,8 @@ class ProcessClientEmailTest extends TestCase
         // «Emails enviados»: uma linha com o Message-ID.
         $log = ProposalEmailLog::where('proposal_id', $p->id)->where('email_type_key', 'process_client_email')->sole();
         $this->assertSame($h1->email, $log->recipient_email);
-        $this->assertSame($email->message_id, $log->message_id);
+        $this->assertSame($link->message_id, $log->message_id);
+        $this->assertNotNull($log->message_id);
 
         // «Email do processo»: o envio aparece no separador do cliente.
         $thread = $this->actingAs($this->gc)->getJson(route('process.email.thread', ['id' => $p->id]))->assertOk()->json();
@@ -203,18 +212,55 @@ class ProcessClientEmailTest extends TestCase
 
         // E o compositor lista-o, com o link à espera de resposta.
         $state = $this->actingAs($this->gc)->getJson(route('process.client-email.state', ['id' => $p->id]))->assertOk()->json();
-        $this->assertSame('open', $state['emails'][0]['reply']['state']);
+        $this->assertSame('open', $state['emails'][0]['links'][0]['state']);
         $this->assertSame(2, $state['emails'][0]['attachments_count']);
     }
 
-    public function test_optional_second_holder_and_consultant_copy(): void
+    public function test_each_holder_gets_his_own_email_and_link_and_the_consultant_copy_has_none(): void
     {
         [$p, $h1, $h2] = $this->process();
 
         $this->send($this->gc, $p, ['to' => ['holder1', 'holder2'], 'cc_consultant' => true])->assertOk();
 
-        Mail::assertSent(ProcessClientEmailMail::class, fn ($m) => $m->hasTo($h1->email) && $m->hasTo($h2->email) && $m->hasCc($this->consultant->email));
+        $t1 = $this->replyToken($h1);
+        $t2 = $this->replyToken($h2);
+        $this->assertNotSame($t1, $t2);
+
+        Mail::assertSent(ProcessClientEmailMail::class, 3);
+        // Cada titular: o seu email, só ele em Para, o SEU link.
+        Mail::assertSent(ProcessClientEmailMail::class, fn ($m) => $m->hasTo($h1->email) && ! $m->hasTo($h2->email) && str_ends_with((string) $m->replyUrl, $t1) && $m->copyFor === null);
+        Mail::assertSent(ProcessClientEmailMail::class, fn ($m) => $m->hasTo($h2->email) && ! $m->hasTo($h1->email) && str_ends_with((string) $m->replyUrl, $t2));
+        // A cópia ao consultor: à parte, sem link nem token.
+        Mail::assertSent(ProcessClientEmailMail::class, function ($m) use ($t1, $t2) {
+            if (! $m->hasTo($this->consultant->email)) {
+                return false;
+            }
+            $html = $m->render();
+
+            return $m->replyUrl === null && $m->copyFor !== null
+                && ! str_contains($html, $t1) && ! str_contains($html, $t2) && ! str_contains($html, '/resposta/');
+        });
+        Mail::assertNotSent(ProcessClientEmailMail::class, fn ($m) => $m->hasCc($this->consultant->email));
+
         $this->assertSame(3, ProposalEmailLog::where('email_type_key', 'process_client_email')->count());
+        $this->assertSame(3, ProposalEmailLog::where('email_type_key', 'process_client_email')->whereNotNull('message_id')->distinct()->count('message_id'));
+    }
+
+    public function test_one_holder_failing_does_not_stop_the_other(): void
+    {
+        [$p, $h1, $h2] = $this->process();
+        Mail::shouldReceive('send')->andReturnUsing(function ($m) use ($h1) {
+            if ($m->hasTo($h1->email)) {
+                throw new \RuntimeException('550 mailbox unavailable');
+            }
+        });
+
+        $res = $this->send($this->gc, $p, ['to' => ['holder1', 'holder2']])->assertOk();
+        $this->assertStringContainsString('Não saiu para Joana Martins', $res->json('warning'));
+
+        $this->assertNull(ProcessClientEmailLink::where('account_holder_id', $h1->id)->value('token'));
+        $this->assertNotNull(ProcessClientEmailLink::where('account_holder_id', $h2->id)->value('token'));
+        $this->assertSame(1, ProposalEmailLog::where('email_type_key', ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE)->count());
     }
 
     public function test_the_subject_is_prefilled_with_the_process_number(): void
@@ -254,7 +300,7 @@ class ProcessClientEmailTest extends TestCase
         $this->assertTrue((bool) $doc->encrypted);
         Storage::disk('private')->assertExists($doc->path);
 
-        $this->assertNotNull(ProcessClientEmail::first()->replied_at);
+        $this->assertSame(1, ProcessClientEmailLink::first()->files_count);
         // A etapa não muda.
         $this->assertSame('Banco Selecionado', $p->fresh()->stage);
 
@@ -266,8 +312,9 @@ class ProcessClientEmailTest extends TestCase
 
         // A gestora vê-o pendente no compositor e valida-o pelo caminho que já existe.
         $state = $this->actingAs($this->gc)->getJson(route('process.client-email.state', ['id' => $p->id]))->json();
-        $this->assertSame('received', $state['emails'][0]['reply']['state']);
-        $this->assertSame('pending', $state['emails'][0]['reply']['documents'][0]['review_status']);
+        $this->assertSame('open', $state['emails'][0]['links'][0]['state']);
+        $this->assertSame(1, $state['emails'][0]['links'][0]['files_count']);
+        $this->assertSame('pending', $state['emails'][0]['links'][0]['documents'][0]['review_status']);
         $this->assertTrue($state['can_validate']);
     }
 
@@ -387,10 +434,56 @@ class ProcessClientEmailTest extends TestCase
         $this->assertSame(0, ProcessClientEmail::count());
         $this->assertSame([], Storage::disk('private')->allFiles("proposals/{$p->id}/client-emails"));
 
-        // Sem documentos do processo, o consultor do processo escreve ao cliente
-        // (já o fazia pelas notas), com um ficheiro carregado na hora.
-        $this->send($this->consultant, $p, ['files' => [$this->upload()]])->assertOk();
-        Mail::assertSent(ProcessClientEmailMail::class, 1);
+        // Um ficheiro carregado na hora também não: ficheiros ao cliente seguem
+        // a regra dos documentos, como o anexo de WhatsApp nas notas.
+        $this->send($this->consultant, $p, ['files' => [$this->upload()]])->assertForbidden();
+        Mail::assertNothingSent();
+        $this->assertSame([], Storage::disk('private')->allFiles("proposals/{$p->id}/client-emails"));
+
+        // Só texto: o consultor do processo escreve ao cliente (já o fazia pelas notas).
+        $this->send($this->consultant, $p)->assertOk();
+        Mail::assertSent(ProcessClientEmailMail::class, fn ($m) => $m->attachments() === []);
+    }
+
+    public function test_an_unsubmitted_client_upload_is_neither_offered_nor_attachable(): void
+    {
+        [$p, $h1] = $this->process();
+        $slot = \App\Models\FundingRequiredDocument::create(['financing_type' => 'Crédito Pessoal', 'title' => 'Recibos de vencimento', 'order' => 1, 'is_required' => true, 'is_per_holder' => true]);
+        $staging = $this->processDocument($p, $h1, ['funding_required_document_id' => $slot->id, 'submitted_at' => null, 'created_by' => null]);
+        $submitted = $this->processDocument($p, $h1, ['funding_required_document_id' => $slot->id, 'submitted_at' => now(), 'created_by' => null]);
+
+        $ids = array_column($this->actingAs($this->gc)->getJson(route('process.client-email.state', ['id' => $p->id]))->json('documents'), 'id');
+        $this->assertContains($submitted->id, $ids);
+        $this->assertNotContains($staging->id, $ids);
+        $this->send($this->gc, $p, ['document_ids' => [$staging->id]])->assertForbidden();
+        Mail::assertNothingSent();
+    }
+
+    public function test_a_withdrawal_landing_between_the_commit_and_the_send_leaves_no_personal_data(): void
+    {
+        [$p, $h1, $h2] = $this->process();
+        // A retirada termina enquanto o 1.º email está a sair.
+        Mail::shouldReceive('send')->once()->andReturnUsing(function () use ($p) {
+            \Illuminate\Support\Facades\DB::table('proposals')->where('id', $p->id)->update(['stage' => 'Recusado RGPD']);
+        });
+
+        $res = $this->send($this->gc, $p, ['to' => ['holder1', 'holder2'], 'cc_consultant' => true])->assertOk();
+        $this->assertStringContainsString('retirado a meio do envio', $res->json('warning'));
+
+        // O que saiu fica registado com o que o expurgo deixaria: sem
+        // assunto, sem endereço, sem texto, sem Message-ID.
+        $logs = ProposalEmailLog::where('proposal_id', $p->id)->get();
+        $this->assertCount(1, $logs);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $logs[0]->recipient_email);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $logs[0]->subject);
+        $this->assertArrayNotHasKey('body_preview', $logs[0]->context ?? []);
+        $this->assertNull($logs[0]->message_id);
+        foreach ([$h1->email, $h2->email] as $address) {
+            $this->assertSame(0, ProposalEmailLog::where('recipient_email', $address)->count());
+        }
+        // O 2.º titular e a cópia já não saíram; o link dele não abre.
+        $this->assertNull(ProcessClientEmailLink::where('account_holder_id', $h2->id)->value('token'));
+        $this->assertNull(ProcessClientEmailLink::where('account_holder_id', $h2->id)->value('error'));
     }
 
     public static function roleMatrix(): array
@@ -544,19 +637,117 @@ class ProcessClientEmailTest extends TestCase
     // O link de resposta: prazo, uma resposta, retirada, processo fechado
     // ------------------------------------------------------------------
 
-    public function test_the_reply_link_serves_one_reply_only(): void
+    /**
+     * O caso da Liliana: dois titulares, cada um assina a sua página. A
+     * resposta da Joana não fecha a porta ao Pedro, e cada documento fica no
+     * titular que o enviou.
+     */
+    public function test_both_holders_reply_through_their_own_links_and_documents_land_on_the_right_holder(): void
+    {
+        [$p, $h1, $h2] = $this->process();
+        $this->send($this->gc, $p, ['to' => ['holder1', 'holder2']])->assertOk();
+
+        $this->post(route('public.client-email-reply.upload', ['token' => $this->replyToken($h1)]), ['files' => [$this->upload('joana.pdf')]])->assertSessionHasNoErrors();
+        $this->get(route('public.client-email-reply.show', ['token' => $this->replyToken($h2)]))
+            ->assertInertia(fn ($page) => $page->where('state', 'open')->where('received', []));
+        $this->post(route('public.client-email-reply.upload', ['token' => $this->replyToken($h2)]), ['files' => [$this->upload('pedro.pdf')]])->assertSessionHasNoErrors();
+
+        $this->assertSame($h1->id, Document::where('name', 'Documento assinado — joana.pdf')->value('account_holder_id'));
+        $this->assertSame($h2->id, Document::where('name', 'Documento assinado — pedro.pdf')->value('account_holder_id'));
+        Notification::assertSentToTimes($this->gc, FundingDocumentsSubmittedNotification::class, 2);
+    }
+
+    public function test_the_same_link_accepts_a_second_reply_and_says_what_it_already_has(): void
     {
         [$p] = $this->process();
         $this->send($this->gc, $p)->assertOk();
         $token = $this->replyToken();
 
-        $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => [$this->upload('um.pdf')]])->assertRedirect();
-        $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => [$this->upload('dois.pdf')]])
-            ->assertSessionHasErrors('files');
-
-        $this->assertSame(1, Document::where('document_type', 'client_signed_reply')->count());
+        $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => [$this->upload('um.pdf')]])->assertSessionHasNoErrors();
         $this->get(route('public.client-email-reply.show', ['token' => $token]))
-            ->assertInertia(fn ($page) => $page->where('state', 'received')->where('received', ['um.pdf']));
+            ->assertInertia(fn ($page) => $page->where('state', 'open')->where('received', ['um.pdf']));
+        $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => [$this->upload('dois.pdf')]])->assertSessionHasNoErrors();
+
+        $this->assertSame(2, Document::where('document_type', 'client_signed_reply')->count());
+        $this->assertSame(2, ProcessClientEmailLink::first()->files_count);
+        $this->get(route('public.client-email-reply.show', ['token' => $token]))
+            ->assertInertia(fn ($page) => $page->where('state', 'open')->where('received', ['um.pdf', 'dois.pdf']));
+    }
+
+    public function test_a_reply_takes_at_most_five_files(): void
+    {
+        [$p] = $this->process();
+        $this->send($this->gc, $p)->assertOk();
+        $token = $this->replyToken();
+
+        $six = array_map(fn ($i) => $this->upload("p{$i}.pdf"), range(1, 6));
+        $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => $six])->assertSessionHasErrors('files');
+        $this->assertSame(0, Document::where('document_type', 'client_signed_reply')->count());
+
+        $five = array_map(fn ($i) => $this->upload("p{$i}.pdf"), range(1, 5));
+        $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => $five])->assertSessionHasNoErrors();
+        $this->assertSame(5, Document::where('document_type', 'client_signed_reply')->count());
+    }
+
+    public function test_a_link_stops_at_its_file_ceiling(): void
+    {
+        [$p] = $this->process();
+        $this->send($this->gc, $p)->assertOk();
+        $token = $this->replyToken();
+        ProcessClientEmailLink::query()->update(['files_count' => ProcessClientEmailLink::MAX_LINK_FILES - 1]);
+
+        $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => [$this->upload('a.pdf'), $this->upload('b.pdf')]])
+            ->assertSessionHasErrors('files');
+        $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => [$this->upload('a.pdf')]])->assertSessionHasNoErrors();
+        $this->get(route('public.client-email-reply.show', ['token' => $token]))->assertInertia(fn ($page) => $page->where('state', 'full'));
+        $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => [$this->upload('c.pdf')]])->assertSessionHasErrors('files');
+        $this->assertSame(1, Document::where('document_type', 'client_signed_reply')->count());
+    }
+
+    public function test_the_manager_closes_a_link_and_it_accepts_nothing_more(): void
+    {
+        [$p] = $this->process();
+        $this->send($this->gc, $p)->assertOk();
+        $token = $this->replyToken();
+        $linkId = ProcessClientEmailLink::value('id');
+
+        // O consultor escreve ao cliente mas não fecha links.
+        $this->actingAs($this->consultant)->postJson(route('process.client-email.close-link', ['id' => $p->id, 'linkId' => $linkId]))->assertForbidden();
+        $this->actingAs($this->gc)->postJson(route('process.client-email.close-link', ['id' => $p->id, 'linkId' => $linkId]))->assertOk();
+
+        auth()->logout();
+        $this->get(route('public.client-email-reply.show', ['token' => $token]))->assertInertia(fn ($page) => $page->where('state', 'closed'));
+        $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => [$this->upload()]])->assertSessionHasErrors('files');
+        $this->assertSame(0, Document::where('document_type', 'client_signed_reply')->count());
+
+        // Um link de outro processo não se fecha por este.
+        [$other] = $this->process();
+        $this->send($this->gc, $other)->assertOk();
+        $otherLink = ProcessClientEmailLink::where('proposal_id', $other->id)->value('id');
+        $this->actingAs($this->gc)->postJson(route('process.client-email.close-link', ['id' => $p->id, 'linkId' => $otherLink]))->assertNotFound();
+    }
+
+    public function test_a_double_click_is_in_progress_and_a_failed_send_releases_the_claim(): void
+    {
+        [$p] = $this->process();
+        $calls = 0;
+        // 1.ª tentativa: o servidor recusa. As seguintes saem.
+        Mail::shouldReceive('send')->times(2)->andReturnUsing(function () use (&$calls) {
+            if (++$calls === 1) {
+                throw new \RuntimeException('Connection refused');
+            }
+        });
+        $this->send($this->gc, $p)->assertStatus(422);
+
+        // A reserva foi largada: a nova tentativa sai.
+        $this->send($this->gc, $p)->assertOk()->assertJson(['success' => true]);
+
+        // E um segundo pedido igual, logo a seguir, ouve «em curso» — não «enviado» —
+        // e não chega ao servidor de email (times(2) acima).
+        $res = $this->send($this->gc, $p)->assertStatus(409);
+        $this->assertTrue($res->json('in_progress'));
+        $this->assertStringContainsString('envio em curso', $res->json('message'));
+        $this->assertSame(2, $calls);
     }
 
     public function test_an_expired_link_accepts_nothing(): void
@@ -565,7 +756,7 @@ class ProcessClientEmailTest extends TestCase
         $this->send($this->gc, $p)->assertOk();
         $token = $this->replyToken();
 
-        $this->travel(ProcessClientEmail::REPLY_DAYS + 1)->days();
+        $this->travel(ProcessClientEmailLink::REPLY_DAYS + 1)->days();
 
         $this->get(route('public.client-email-reply.show', ['token' => $token]))
             ->assertInertia(fn ($page) => $page->where('state', 'expired'));
@@ -580,7 +771,7 @@ class ProcessClientEmailTest extends TestCase
         $this->send($this->gc, $p)->assertOk();
         $token = $this->replyToken();
 
-        $this->travel(ProcessClientEmail::REPLY_DAYS - 1)->days();
+        $this->travel(ProcessClientEmailLink::REPLY_DAYS - 1)->days();
         $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => [$this->upload()]])->assertSessionHasNoErrors();
         $this->assertSame(1, Document::where('document_type', 'client_signed_reply')->count());
     }
@@ -612,7 +803,7 @@ class ProcessClientEmailTest extends TestCase
         $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => [UploadedFile::fake()->create('grande.pdf', 10241, 'application/pdf')]])
             ->assertSessionHasErrors('files.0');
         $this->assertSame(0, Document::where('document_type', 'client_signed_reply')->count());
-        $this->assertNull(ProcessClientEmail::first()->replied_at);
+        $this->assertSame(0, ProcessClientEmailLink::first()->files_count);
     }
 
     // ------------------------------------------------------------------
@@ -625,7 +816,7 @@ class ProcessClientEmailTest extends TestCase
         $kept = $this->process();
         $this->send($this->gc, $p, ['files' => [$this->upload()]])->assertOk();
         $this->send($this->gc, $kept[0], ['files' => [$this->upload()]])->assertOk();
-        $token = ProcessClientEmail::where('proposal_id', $p->id)->value('reply_token');
+        $token = ProcessClientEmailLink::where('proposal_id', $p->id)->value('token');
         $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => [$this->upload('assinado.pdf')]])->assertSessionHasNoErrors();
 
         $reply = Document::where('proposal_id', $p->id)->where('document_type', 'client_signed_reply')->sole();
@@ -640,7 +831,10 @@ class ProcessClientEmailTest extends TestCase
 
         $email = ProcessClientEmail::where('proposal_id', $p->id)->sole();
         $this->assertNotNull($email->purged_at);
-        $this->assertNull($email->reply_token);
+        $link = ProcessClientEmailLink::where('proposal_id', $p->id)->sole();
+        $this->assertNull($link->token);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $link->recipient_email);
+        $this->assertNotNull($link->closed_at);
         $this->assertNull($email->body);
         $this->assertNull($email->recipients);
         $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $email->subject);
@@ -666,7 +860,7 @@ class ProcessClientEmailTest extends TestCase
 
         $email = ProcessClientEmail::sole();
         $this->assertSame(ProcessClientEmail::STATUS_FAILED, $email->status);
-        $this->assertNull($email->reply_token);
+        $this->assertNull(ProcessClientEmailLink::where('process_client_email_id', $email->id)->value('token'));
         $this->assertSame([], Storage::disk('private')->allFiles("proposals/{$p->id}/client-emails"));
         $this->assertSame(1, ProposalEmailLog::where('proposal_id', $p->id)->where('email_type_key', ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE)->count());
     }

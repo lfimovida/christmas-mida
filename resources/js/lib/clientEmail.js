@@ -67,16 +67,33 @@ export function sendPayload({ chosen, subject, body, documentIds }) {
     };
 }
 
-/** Rótulo do estado do link de resposta de um email enviado. */
-export function replyStateLabel(reply) {
-    switch (reply?.state) {
-        case 'received':
-            return `Cliente respondeu em ${reply.replied_at}`;
+/**
+ * Rótulo do link de resposta de UM titular (cada titular tem o seu).
+ * link: {recipient, state: open|expired|closed, expires_at, last_reply_at, files_count}
+ */
+export function replyStateLabel(link) {
+    const who = link?.recipient ? `${link.recipient}: ` : '';
+    const n = Number(link?.files_count) || 0;
+    const got = n > 0 ? `${n} ${n === 1 ? 'ficheiro recebido' : 'ficheiros recebidos'}${link.last_reply_at ? ` (último em ${link.last_reply_at})` : ''}` : null;
+    switch (link?.state) {
         case 'expired':
-            return 'Link de resposta expirado';
+            return `${who}${got ? `${got} · ` : ''}link expirado`;
         case 'closed':
-            return 'Link de resposta fechado';
-        default:
-            return reply?.expires_at ? `A aguardar resposta (link até ${reply.expires_at})` : 'A aguardar resposta';
+            return `${who}${got ? `${got} · ` : ''}link fechado`;
+        default: {
+            const open = link?.expires_at ? `link aberto até ${link.expires_at}` : 'link aberto';
+            return `${who}${got ? `${got} · ` : 'a aguardar resposta · '}${open}`;
+        }
     }
+}
+
+/**
+ * Aviso no compositor: o consultor em cópia com documentos do processo
+ * escolhidos — o servidor recusa se ele não os puder ver.
+ */
+export function consultantCopyWarning(chosen, documentIds, consultantDocumentIds = []) {
+    if (!chosen?.consultant) return null;
+    const visible = new Set(consultantDocumentIds || []);
+    if (!(documentIds || []).some((id) => !visible.has(id))) return null;
+    return 'O consultor em cópia recebe os anexos: se ele não puder ver estes documentos do processo, o envio é recusado. Tira-o da cópia ou não anexes documentos do processo.';
 }

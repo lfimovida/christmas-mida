@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Document;
 use App\Models\ProcessClientEmail;
 use App\Models\ProcessClientEmailAttachment;
+use App\Models\ProcessClientEmailLink;
 use App\Models\Proposal;
 use App\Services\EmailNotificationService;
 use App\Services\ProcessClientEmailService;
@@ -19,7 +20,7 @@ use Inertia\Response;
 
 /**
  * «Responder com o documento assinado» (LF-1459): a página pública, sem login,
- * aberta pelo botão do email ao cliente.
+ * aberta pelo botão do email que UM titular recebeu.
  *
  * A mecânica é a da página de documentos (DocumentUploadController): o token é
  * o acesso; com o consentimento RGPD retirado o link morre (404, não há
@@ -27,38 +28,43 @@ use Inertia\Response;
  * o RGPD, a página explica e não aceita ficheiros; a escrita é feita debaixo
  * do bloqueio da linha do processo, que a retirada também toma.
  *
- * O que entra fica nos documentos do processo como «Documento assinado —
- * <nome>», pendente de validação (review_status pending, sem created_by: veio
- * do cliente), e a gestora é avisada pelo aviso que já existe para «o cliente
+ * Cada titular tem o seu link (revisão B do #529): o que entra fica nos
+ * documentos do processo DESSE titular, como «Documento assinado — <nome>»,
+ * pendente de validação (review_status pending, sem created_by: veio do
+ * cliente), e a gestora é avisada pelo aviso que já existe para «o cliente
  * submeteu documentos» (funding_documents_submitted — sino + email, nas
  * Definições de Email), com o texto de uma resposta assinada.
  *
- * Um link, uma resposta, com prazo (ProcessClientEmail::REPLY_DAYS).
+ * O link aceita várias respostas (até MAX_REPLY_FILES de cada vez e
+ * ProcessClientEmailLink::MAX_LINK_FILES no total) até expirar ou até a
+ * gestora o fechar.
  */
 class ProcessClientEmailReplyController extends Controller
 {
-    private function findEmail(string $token): array
+    /** @return array{0: ProcessClientEmailLink, 1: ProcessClientEmail, 2: Proposal} */
+    private function findLink(string $token): array
     {
-        $email = ProcessClientEmail::where('reply_token', $token)
-            ->where('status', ProcessClientEmail::STATUS_SENT)
-            ->whereNull('purged_at')
+        $link = ProcessClientEmailLink::where('token', $token)
+            ->where('status', ProcessClientEmailLink::STATUS_SENT)
             ->firstOrFail();
-        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($email->proposal_id);
+        $email = ProcessClientEmail::whereKey($link->process_client_email_id)->whereNull('purged_at')->firstOrFail();
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($link->proposal_id);
         if ($proposal->rgpdWithdrawn()) {
             abort(404);
         }
 
-        return [$email, $proposal];
+        return [$link, $email, $proposal];
     }
 
     /** O estado da página, decidido pelo servidor. */
-    private static function state(ProcessClientEmail $email, Proposal $proposal): string
+    private static function state(ProcessClientEmailLink $link, Proposal $proposal): string
     {
         return match (true) {
-            $email->replied_at !== null => 'received',
+            $link->closed_at !== null => 'closed',
             in_array($proposal->stage, Proposal::COMPLETED_STAGES, true) => 'closed',
-            $email->replyExpired() => 'expired',
+            $link->expired() => 'expired',
             $proposal->documentsBlockedByPendingRgpd() => 'awaiting_rgpd',
+            (int) $link->files_count >= ProcessClientEmailLink::MAX_LINK_FILES => 'full',
             default => 'open',
         };
     }
@@ -66,24 +72,21 @@ class ProcessClientEmailReplyController extends Controller
     private static function refusalFor(string $state): ?string
     {
         return match ($state) {
-            'received' => 'Já recebemos a tua resposta a este email. Se precisares de enviar mais alguma coisa, responde ao email ou fala com a tua gestora.',
-            'closed' => 'Este processo já foi encerrado. Se precisares de ajuda, fala com a tua gestora.',
+            'closed' => 'Este link já foi encerrado. Se precisares de enviar mais alguma coisa, responde ao email ou fala com a tua gestora.',
             'expired' => 'Este link já expirou. Pede à tua gestora que te envie um novo.',
             'awaiting_rgpd' => 'Ainda falta a assinatura do RGPD de um dos titulares. Assim que estiver assinada, podes enviar os documentos.',
+            'full' => 'Este link já recebeu o número máximo de ficheiros. Se precisares de enviar mais, fala com a tua gestora.',
             default => null,
         };
     }
 
     public function show(string $token): Response
     {
-        [$email, $proposal] = $this->findEmail($token);
-        $state = self::state($email, $proposal);
+        [$link, $email, $proposal] = $this->findLink($token);
+        $state = self::state($link, $proposal);
         $sender = $proposal->clientCreditSender();
 
-        $received = $state === 'received'
-            ? $email->attachments()->where('source', ProcessClientEmailAttachment::SOURCE_REPLY)->with('document')->get()
-                ->map(fn ($a) => $a->original_name ?: $a->document?->name)->filter()->values()->all()
-            : [];
+        $received = $link->replies()->orderBy('id')->pluck('original_name')->filter()->values()->all();
 
         return Inertia::render('Public/ClientEmailReply', [
             'token'         => $token,
@@ -91,10 +94,12 @@ class ProcessClientEmailReplyController extends Controller
             'message'       => self::refusalFor($state),
             'processNumber' => $proposal->number ?: ('GC ' . $proposal->id),
             'subject'       => $state === 'open' ? $email->subject : null,
+            'recipientName' => $state === 'open' ? $link->recipient_name : null,
             'senderName'    => $sender['name'] ?? null,
-            'expiresAt'     => $email->reply_expires_at?->format('d-m-Y'),
-            'receivedAt'    => $email->replied_at?->format('d-m-Y H:i'),
+            'expiresAt'     => $link->expires_at?->format('d-m-Y'),
+            'lastReplyAt'   => $link->last_reply_at?->format('d-m-Y H:i'),
             'received'      => $received,
+            'remaining'     => max(0, ProcessClientEmailLink::MAX_LINK_FILES - (int) $link->files_count),
             'limits'        => [
                 'label'           => ProcessClientEmailService::limitsLabel(),
                 'max_files'       => ProcessClientEmailService::MAX_REPLY_FILES,
@@ -107,9 +112,9 @@ class ProcessClientEmailReplyController extends Controller
 
     public function upload(Request $request, string $token)
     {
-        [$email, $proposal] = $this->findEmail($token);
+        [$link, $email, $proposal] = $this->findLink($token);
 
-        if ($refusal = self::refusalFor(self::state($email, $proposal))) {
+        if ($refusal = self::refusalFor(self::state($link, $proposal))) {
             return back()->withErrors(['files' => $refusal]);
         }
 
@@ -133,31 +138,37 @@ class ProcessClientEmailReplyController extends Controller
 
         $written = [];
         try {
-            $result = DB::transaction(function () use ($email, $proposal, $files, &$written) {
+            $result = DB::transaction(function () use ($link, $email, $proposal, $files, &$written) {
                 // A mesma guarda dentro da escrita, debaixo do bloqueio do
-                // processo (a retirada bloqueia a mesma linha) e do email (dois
-                // envios em simultâneo pelo mesmo link: só um passa).
+                // processo (a retirada bloqueia a mesma linha) e do link (dois
+                // envios em simultâneo pelo mesmo link contam um a seguir ao outro).
                 $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
                 if (! $locked || $locked->rgpdWithdrawn()) {
                     abort(404);
                 }
-                $fresh = ProcessClientEmail::whereKey($email->id)->lockForUpdate()->first();
-                if (! $fresh || $fresh->purged_at !== null) {
+                $fresh = ProcessClientEmailLink::whereKey($link->id)->lockForUpdate()->first();
+                if (! $fresh || $fresh->token === null || ProcessClientEmail::whereKey($email->id)->whereNull('purged_at')->doesntExist()) {
                     abort(404);
                 }
                 if ($refusal = self::refusalFor(self::state($fresh, $locked))) {
                     return ['refusal' => $refusal];
                 }
+                if ((int) $fresh->files_count + count($files) > ProcessClientEmailLink::MAX_LINK_FILES) {
+                    return ['refusal' => 'Este link só aceita mais ' . (ProcessClientEmailLink::MAX_LINK_FILES - (int) $fresh->files_count) . ' ficheiro(s).'];
+                }
 
+                // O titular DESTE link — se ainda for do processo; senão o 1.º.
                 $locked->loadProposalDetails();
                 $holders = collect($locked->proposalDetails?->accountHolders ?? []);
-                $firstHolder = $holders->firstWhere('first_holder', true) ?? $holders->first();
+                $holder = $holders->firstWhere('id', $fresh->account_holder_id)
+                    ?? $holders->firstWhere('first_holder', true)
+                    ?? $holders->first();
 
                 $documents = [];
                 foreach ($files as $file) {
                     $extension = strtolower($file->guessExtension() ?: $file->getClientOriginalExtension());
                     $extension = $extension === 'jpeg' ? 'jpg' : $extension;
-                    $path = ProcessClientEmail::directoryFor($locked) . '/' . $fresh->id . '/respostas/' . Str::uuid() . '.' . $extension;
+                    $path = ProcessClientEmail::directoryFor($locked) . '/' . $email->id . '/respostas/' . Str::uuid() . '.' . $extension;
                     $contents = file_get_contents($file->getRealPath());
                     if ($contents === false || Storage::disk('private')->put($path, Crypt::encrypt($contents)) === false) {
                         throw new \RuntimeException("Falha ao guardar a resposta do cliente em {$path}");
@@ -172,7 +183,7 @@ class ProcessClientEmailReplyController extends Controller
                         'size'              => (int) $file->getSize(),
                         'url'               => null,
                         'proposal_id'       => $locked->id,
-                        'account_holder_id' => $firstHolder?->id,
+                        'account_holder_id' => $holder?->id,
                         'document_type'     => 'client_signed_reply',
                         'is_sensitive'      => true,
                         'encrypted'         => true,
@@ -181,28 +192,33 @@ class ProcessClientEmailReplyController extends Controller
                         'created_by'        => null, // veio do cliente
                     ]);
 
-                    $fresh->attachments()->create([
-                        'proposal_id'   => $locked->id,
-                        'source'        => ProcessClientEmailAttachment::SOURCE_REPLY,
-                        'document_id'   => $document->id,
-                        'original_name' => $original,
-                        'mime'          => ProcessClientEmailService::mimeForExtension($extension),
-                        'size'          => (int) $file->getSize(),
+                    ProcessClientEmailAttachment::create([
+                        'process_client_email_id'      => $email->id,
+                        'process_client_email_link_id' => $fresh->id,
+                        'proposal_id'                  => $locked->id,
+                        'source'                       => ProcessClientEmailAttachment::SOURCE_REPLY,
+                        'document_id'                  => $document->id,
+                        'original_name'                => $original,
+                        'mime'                         => ProcessClientEmailService::mimeForExtension($extension),
+                        'size'                         => (int) $file->getSize(),
                     ]);
                     $documents[] = $document;
                 }
 
-                $fresh->update(['replied_at' => now()]);
+                $fresh->update([
+                    'last_reply_at' => now(),
+                    'files_count'   => (int) $fresh->files_count + count($documents),
+                ]);
 
                 \App\Models\ProposalStatusHistory::create([
                     'proposal_id'        => $locked->id,
                     'proposal_status_id' => $locked->proposal_status_id,
                     'user_id'            => $locked->creator_id,
-                    'description'        => 'Cliente respondeu ao email «' . Str::limit($fresh->subject, 120) . '» com '
+                    'description'        => ($holder?->name ?: 'Cliente') . ' respondeu ao email «' . Str::limit($email->subject, 120) . '» com '
                         . count($documents) . (count($documents) === 1 ? ' documento assinado' : ' documentos assinados') . ' — aguarda validação.',
                 ]);
 
-                return ['documents' => $documents, 'email' => $fresh, 'holder' => $firstHolder, 'proposal' => $locked];
+                return ['documents' => $documents, 'holder' => $holder, 'proposal' => $locked];
             });
         } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
             ProcessClientEmailService::deletePaths($written);
@@ -228,7 +244,7 @@ class ProcessClientEmailReplyController extends Controller
                     'proposal_number'        => $result['proposal']->number,
                     'client_name'            => $result['holder']?->name,
                     'signed_reply'           => true,
-                    'email_subject'          => $result['email']->subject,
+                    'email_subject'          => $email->subject,
                     'documents_count'        => count($result['documents']),
                     'submitted_at_formatted' => now()->format('d-m-Y H:i'),
                     'proposal_detail_url'    => url("/processos/detalhe/{$result['proposal']->id}"),

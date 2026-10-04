@@ -10,8 +10,9 @@ use Illuminate\Support\Facades\Schema;
  * LF-1459 — «Enviar email ao cliente» a partir do processo de crédito, com
  * anexos, e a resposta do cliente por link.
  *
- *  - process_client_emails: cada email enviado (o registo de quem, a quem, o
- *    quê e o link de resposta, com o seu token e prazo).
+ *  - process_client_emails: cada envio (quem, a quem, o quê).
+ *  - process_client_email_links: um email por titular destinatário, com o
+ *    SEU link de resposta (token, prazo, fecho pela gestora).
  *  - process_client_email_attachments: os ficheiros ligados a esse email — os
  *    carregados na hora (no disco privado, cifrados, debaixo da pasta do
  *    processo), os documentos do processo anexados por id, e os documentos
@@ -35,12 +36,35 @@ return new class extends Migration
                 $table->json('recipients')->nullable();
                 $table->string('status', 20)->default('sending');
                 $table->string('error', 500)->nullable();
+                // Message-ID da cópia ao consultor (cada titular tem o seu, no link).
                 $table->string('message_id', 255)->nullable();
-                $table->string('reply_token', 64)->nullable()->unique();
-                $table->timestamp('reply_expires_at')->nullable();
-                $table->timestamp('replied_at')->nullable();
                 $table->timestamp('sent_at')->nullable();
                 $table->timestamp('purged_at')->nullable();
+                $table->timestamps();
+            });
+        }
+
+        // Um link de resposta POR TITULAR destinatário (revisão B do #529): cada
+        // titular recebe o seu email com o seu link; o consultor em cópia não
+        // leva link nenhum. O link aceita respostas até expirar ou até a
+        // gestora o fechar.
+        if (! Schema::hasTable('process_client_email_links')) {
+            Schema::create('process_client_email_links', function (Blueprint $table) {
+                $table->id();
+                $table->unsignedBigInteger('process_client_email_id')->index();
+                $table->unsignedBigInteger('proposal_id')->index();
+                $table->unsignedBigInteger('account_holder_id')->nullable();
+                $table->string('recipient_email', 255)->nullable();
+                $table->string('recipient_name', 255)->nullable();
+                $table->string('status', 20)->default('sending');
+                $table->string('error', 500)->nullable();
+                $table->string('message_id', 255)->nullable();
+                $table->string('token', 64)->nullable()->unique();
+                $table->timestamp('expires_at')->nullable();
+                $table->timestamp('closed_at')->nullable();
+                $table->unsignedBigInteger('closed_by')->nullable();
+                $table->timestamp('last_reply_at')->nullable();
+                $table->unsignedInteger('files_count')->default(0);
                 $table->timestamps();
             });
         }
@@ -53,6 +77,8 @@ return new class extends Migration
                 // upload | document | reply
                 $table->string('source', 20);
                 $table->unsignedBigInteger('document_id')->nullable()->index();
+                // Só nas respostas: por que link (titular) entrou.
+                $table->unsignedBigInteger('process_client_email_link_id')->nullable()->index('pcea_link_id_index');
                 $table->string('path', 500)->nullable();
                 $table->string('original_name', 255)->nullable();
                 $table->string('mime', 100)->nullable();
@@ -95,6 +121,7 @@ return new class extends Migration
         }
 
         Schema::dropIfExists('process_client_email_attachments');
+        Schema::dropIfExists('process_client_email_links');
         Schema::dropIfExists('process_client_emails');
     }
 };

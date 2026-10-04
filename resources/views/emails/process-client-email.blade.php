@@ -27,10 +27,14 @@
         </td>
     </tr>
 
-    {{-- ============ SAUDAÇÃO ============ --}}
+    {{-- ============ SAUDAÇÃO (ou aviso de cópia ao consultor) ============ --}}
     <tr>
         <td style="padding: 22px 32px 0; color: #000000; font-size: 14px; line-height: 1.6;">
-            <p style="margin: 0;">Exmo(a). Sr(a).{!! !empty($greetingNames) ? ' <strong>'.e(implode(' e ', $greetingNames)).'</strong>' : '' !!},</p>
+            @if (!empty($copyFor))
+                <p style="margin: 0;">Cópia, para conhecimento, do email enviado ao cliente (<strong>{{ $copyFor }}</strong>). Esta cópia não leva o link de resposta do cliente.</p>
+            @else
+                <p style="margin: 0;">Exmo(a). Sr(a).{!! !empty($greetingNames) ? ' <strong>'.e(implode(' e ', $greetingNames)).'</strong>' : '' !!},</p>
+            @endif
         </td>
     </tr>
 
