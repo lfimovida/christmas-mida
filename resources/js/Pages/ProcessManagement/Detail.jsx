@@ -5760,8 +5760,16 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCatego
     const visibleLogs = expanded ? logs : logs.slice(-10);
     const hint = whatsappReplyHint(meta);
 
+    // LF-1462: o sino liga a #conversa-whatsapp — a conversa fica bem abaixo do
+    // topo do processo. Só ao montar, e só se o endereço pedir este painel.
+    useEffect(() => {
+        if (typeof window === 'undefined' || window.location.hash !== '#conversa-whatsapp') return;
+        const el = document.getElementById('conversa-whatsapp');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, []);
+
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div id="conversa-whatsapp" className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             <h3 className="text-primary font-extrabold text-base sm:text-lg mb-4">
                 Conversa WhatsApp
             </h3>

@@ -64,7 +64,7 @@ class WhatsAppInboundAlertTest extends TestCase
         );
         EmailNotificationSetting::updateOrCreate(
             ['email_notification_type_id' => $type->id],
-            ['is_enabled' => true, 'recipient_type' => 'roles', 'recipient_roles' => []]
+            ['is_enabled' => true, 'recipient_type' => 'roles', 'recipient_roles' => [], 'include_credit_manager' => true]
         );
     }
 
@@ -207,7 +207,8 @@ class WhatsAppInboundAlertTest extends TestCase
         $this->postInbound('Falta alguma coisa?')->assertOk();
 
         Notification::assertSentTo($gc, WhatsappClientRepliedNotification::class, function ($notification) {
-            $data = $notification->toArray(null)['data'] ?? [];
+            // LF-1462: the EMAIL keeps its text (logData); the bell's toArray() never has it.
+            $data = $notification->logData();
 
             return ($data['reply_until'] ?? null) === now()->addHours(24)->format('d-m-Y H:i')
                 && ($data['proposal_number'] ?? null) === '5099'
