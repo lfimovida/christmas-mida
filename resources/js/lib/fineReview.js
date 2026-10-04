@@ -248,6 +248,28 @@ export function fineDefaultScenarioName(scenarios = [], type = null) {
 }
 
 /**
+ * LF-1467 — os separadores onde uma FINE deste tipo pode entrar: o cenário de
+ * sempre (o 1.º sem chave, valor '') e cada cenário extra (pela chave). Os
+ * outros separadores sem chave do mesmo tipo não são escolhíveis — a regra
+ * «n-ésimo separador do tipo» continua a ser a de antes, e dois valores ''
+ * repetidos davam uma chave React duplicada e a mesma rota.
+ */
+export function fineTargetScenarioOptions(scenarios = [], type = null) {
+    const out = [];
+    let baseSeen = false;
+    (scenarios || []).forEach((s, idx) => {
+        if ((s?.type || null) !== (type || null)) return;
+        if (s?.key) {
+            out.push({ key: s.key, idx });
+        } else if (!baseSeen) {
+            baseSeen = true;
+            out.push({ key: "", idx });
+        }
+    });
+    return out;
+}
+
+/**
  * A coluna do separador onde esta FINE escreve.
  *  - `fineId` (substituir): a coluna que essa FINE preencheu (sourceBankFineId);
  *  - `offerLabel`: a coluna com esse cabeçalho, ou -1 (cria-se, com esse nome);

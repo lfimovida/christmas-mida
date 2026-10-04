@@ -11,7 +11,7 @@ import { loadModule } from './renderPage.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const {
-    fineDefaultScenarioName, fineGroupTargets, fineSlotConflicts, fineNewScenario, fineTargetColumnIndex, fineColumnHasFine,
+    fineDefaultScenarioName, fineTargetScenarioOptions, fineGroupTargets, fineSlotConflicts, fineNewScenario, fineTargetColumnIndex, fineColumnHasFine,
 } = await loadModule('lib/fineReview.js');
 const { simScenarioLabel, simScenarioLabels, simMatchingScenarioIndex, simScenarioFromBackend } = await loadModule('lib/simulationMap.js');
 const detail = readFileSync(join(root, 'resources/js/Pages/ProcessManagement/Detail.jsx'), 'utf8');
@@ -35,8 +35,10 @@ test('o nome de um cenário extra manda no separador; os de sempre mostram o tip
     assert.equal(simScenarioLabel(extra), 'Aquisição + obras');
     // Sem nome, um cenário extra volta ao rótulo do tipo (renomear para vazio não parte nada).
     assert.equal(simScenarioLabel(tab('mista', { key: 'k1', name: '  ' })), 'Taxa mista');
-    // Nos separadores: o de sempre fica «Taxa mista 1» e o extra mostra o seu nome.
-    assert.deepEqual(simScenarioLabels([plain, extra]), ['Taxa mista 1', 'Aquisição + obras']);
+    // Nos separadores: o de sempre fica «Taxa mista» (como o cliente, o relatório e a
+    // Mida o veem) e o extra mostra o seu nome. Os de sempre repetidos continuam numerados.
+    assert.deepEqual(simScenarioLabels([plain, extra]), ['Taxa mista', 'Aquisição + obras']);
+    assert.deepEqual(simScenarioLabels([tab('outros'), tab('outros')]), ['Outros 1', 'Outros 2']);
 });
 
 test('a chave do cenário vem do servidor e identifica o separador mesmo renomeado', () => {
@@ -123,4 +125,33 @@ test('o diálogo: três opções com o que fazem, o nome editável e o pedido ao
     // Renomear mais tarde: o campo do separador aparece para um cenário extra, e a chave segue no autosave.
     assert.match(detail, /canEdit && \(\(isTransfer && !activeScenario\.type\) \|\| activeScenario\.key\)/);
     assert.match(detail, /key: s\.key \|\| null,/);
+});
+
+test('apagar um separador extra com FINEs pede confirmação na app e a lista diz o cenário', () => {
+    assert.match(detail, /const count = key \? \(bankFines \|\| \[\]\)\.filter\(f => f\.scenario_key === key\)\.length : 0;/);
+    assert.match(detail, /if \(count > 0\) \{\s*setRemoveScenarioAsk\(/);
+    assert.match(detail, /data-testid="remove-scenario-confirm"/);
+    assert.match(detail, /voltam ao cenário base/);
+    assert.match(detail, /\{f\.scenario_name \? ` · \$\{f\.scenario_name\}` : ''\}/);
+});
+
+test('com DOIS cenários extra do mesmo tipo, a escolha encaminha para o certo', () => {
+    const three = [tab('mista'), tab('mista', { key: 'k1', name: 'A' }), tab('mista', { key: 'k2', name: 'B' })];
+    const groups = [{ type: 'mista' }];
+    assert.deepEqual(fineGroupTargets(three, groups, 0, { scenarioType: 'mista', targetKey: 'k2' }), [{ kind: 'existing', idx: 2 }]);
+    assert.deepEqual(fineGroupTargets(three, groups, 0, { scenarioType: 'mista', targetKey: 'k1' }), [{ kind: 'existing', idx: 1 }]);
+    assert.deepEqual(fineGroupTargets(three, groups, 0, { scenarioType: 'mista' }), [{ kind: 'existing', idx: 0 }]);
+});
+
+test('o seletor de separador: um valor por opção, e só o primeiro sem chave', () => {
+    const scenarios = [tab('outros'), tab('outros'), tab('outros', { key: 'k1', name: 'X' }), tab('fixa')];
+    assert.deepEqual(fineTargetScenarioOptions(scenarios, 'outros'), [{ key: '', idx: 0 }, { key: 'k1', idx: 2 }]);
+    // Dois «Outros» antigos e nada mais: nada a escolher (as duas opções teriam o mesmo valor).
+    assert.equal(fineTargetScenarioOptions([tab('outros'), tab('outros')], 'outros').length, 1);
+});
+
+test('renomear um separador extra: o campo corrige nome vazio ou repetido ao sair', () => {
+    assert.match(detail, /if \(norm === '' \|\| clash\) \{\s*setActive\(s => \{ s\.name = fineDefaultScenarioName\(others, s\.type \|\| null\); \}\);/);
+    // A versão do mapa segue o separador que o servidor criou (senão o autosave dava 409).
+    assert.match(detail, /mapVersionRef\.current = Math\.max\(mapVersionRef\.current \?\? 0, data\.scenario\.map_version\);/);
 });

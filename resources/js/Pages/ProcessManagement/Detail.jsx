@@ -79,7 +79,7 @@ import {
     simDpaPartsToText,
 } from '@/lib/simulationMap';
 import FineSourceWarning from '@/Components/ProcessManagement/FineSourceWarning';
-import { fineAcquisitionConflict, fineBankOptions, fineGroupTargets, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption, fineDefaultScenarioName } from '@/lib/fineReview';
+import { fineAcquisitionConflict, fineBankOptions, fineGroupTargets, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption, fineDefaultScenarioName, fineTargetScenarioOptions } from '@/lib/fineReview';
 import { filterPartnerOptions, partnerOptionLabel } from '@/lib/businessPartnerSearch';
 import { flushSimMapSave } from '@/lib/simMapFlush';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
@@ -3272,8 +3272,20 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         });
     };
 
+    // LF-1467: apagar um cenário extra devolve as suas FINEs ao cenário de sempre
+    // (o servidor limpa-lhes a chave ao gravar o mapa) — a GC é avisada antes.
+    const [removeScenarioAsk, setRemoveScenarioAsk] = useState(null);
     const handleRemoveScenario = (index) => {
         if (scenarios.length <= 1) return;
+        const key = scenarios[index]?.key;
+        const count = key ? (bankFines || []).filter(f => f.scenario_key === key).length : 0;
+        if (count > 0) {
+            setRemoveScenarioAsk({ index, count, label: scenarioLabels[index] });
+            return;
+        }
+        removeScenarioNow(index);
+    };
+    const removeScenarioNow = (index) => {
         setScenarios(prev => prev.filter((_, i) => i !== index));
         setActiveIdx(prev => (index <= prev && prev > 0 ? prev - 1 : prev));
     };
@@ -3740,7 +3752,12 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             // Revisão O-1: os destinos são os da pré-visualização (fineGroupTargets
             // sobre a mesma lista de blocos); um bloco desmarcado não cria nada.
             const newScenarioKey = choiceNow === 'new_scenario' ? (data?.bank_fine?.scenario_key || null) : null;
-            const newScenarioName = newScenarioKey ? String(fineReview.scenarioName || '').trim() : '';
+            // O nome final é o que o servidor gravou (sem repetidos); a versão do mapa
+            // acompanha o separador que ele criou, ou o autosave seguinte daria 409.
+            const newScenarioName = newScenarioKey ? String(data?.scenario?.name || fineReview.scenarioName || '').trim() : '';
+            if (newScenarioKey && data?.scenario?.map_version != null) {
+                mapVersionRef.current = Math.max(mapVersionRef.current ?? 0, data.scenario.map_version);
+            }
             const targets = fineGroupTargets(next, groups || [], activeIdx, {
                 scenarioType: scenarioType || null,
                 newScenario: !!newScenarioKey,
@@ -4459,6 +4476,17 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                         type="text"
                         maxLength={60}
                         aria-label="Nome do cenário"
+                        onBlur={() => {
+                            // LF-1467: o nome de um cenário extra nunca fica vazio nem
+                            // repete o de outro extra do mesmo tipo.
+                            if (!activeScenario.key) return;
+                            const others = scenarios.filter((_, i) => i !== activeIdx);
+                            const norm = simBankNormalize(activeScenario.name || '');
+                            const clash = others.some(sc => sc.key && sc.type === activeScenario.type && simBankNormalize(sc.name || '') === norm);
+                            if (norm === '' || clash) {
+                                setActive(s => { s.name = fineDefaultScenarioName(others, s.type || null); });
+                            }
+                        }}
                         value={activeScenario.name}
                         onChange={(e) => setActive(s => { s.name = e.target.value; })}
                         placeholder="Nome do cenário"
@@ -4860,6 +4888,27 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             )}
 
             {/* FINE review modal — GC confirms the suggestion before it hits the map. */}
+            {removeScenarioAsk && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setRemoveScenarioAsk(null)}>
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-md shadow-xl" data-testid="remove-scenario-confirm">
+                        <h3 className="text-lg font-black text-primary mb-3">Remover o cenário «{removeScenarioAsk.label}»?</h3>
+                        <p className="text-sm text-gray-600 mb-4">
+                            Este cenário tem {removeScenarioAsk.count === 1 ? '1 FINE' : `${removeScenarioAsk.count} FINEs`}: voltam ao cenário base do mesmo tipo de taxa
+                            (continuam em «FINEs submetidas»). A tabela deste separador é apagada.
+                        </p>
+                        <div className="flex justify-end gap-2">
+                            <button type="button" onClick={() => setRemoveScenarioAsk(null)}
+                                className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50">
+                                Cancelar
+                            </button>
+                            <button type="button" onClick={() => { const i = removeScenarioAsk.index; setRemoveScenarioAsk(null); removeScenarioNow(i); }}
+                                className="px-6 py-2 rounded-lg bg-red-600 text-white font-bold hover:bg-red-700">
+                                Remover cenário
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
             {fineReview && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setFineReview(null)}>
                     <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[85vh] overflow-y-auto p-5 sm:p-6" onClick={(e) => e.stopPropagation()}>
@@ -4941,7 +4990,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             </p>
                         </div>
                         {/* LF-1467 — dois ou mais cenários do mesmo tipo: em qual entra esta FINE. */}
-                        {fineReview.scenarioType && scenarios.filter(sc => sc.type === fineReview.scenarioType).length > 1 && (
+                        {fineReview.scenarioType && fineTargetScenarioOptions(scenarios, fineReview.scenarioType).length > 1 && (
                             <div className="mb-3">
                                 <label className="block text-[11px] sm:text-xs font-semibold text-gray-700 mb-1" htmlFor="fine-target-scenario">
                                     Separador onde esta FINE entra
@@ -4956,9 +5005,9 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     })}
                                     className="w-full rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-primary"
                                 >
-                                    {scenarios.map((sc, i) => (sc.type === fineReview.scenarioType ? (
-                                        <option key={sc.key || 'default'} value={sc.key || ''}>{scenarioLabels[i]}</option>
-                                    ) : null))}
+                                    {fineTargetScenarioOptions(scenarios, fineReview.scenarioType).map(({ key, idx }) => (
+                                        <option key={key || 'default'} value={key}>{scenarioLabels[idx]}</option>
+                                    ))}
                                 </select>
                             </div>
                         )}
@@ -6413,7 +6462,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                 {/* LF-100181 — duas FINEs do mesmo banco só se
                                     distinguem pelo cenário; a lista tem de o dizer. */}
                                 <div className="text-center text-[10px] text-gray-500 truncate" title={simFineScenarioLabel(f.scenario_type)}>
-                                    {f.scenario_label || 'Sem cenário'}
+                                    {f.scenario_label || 'Sem cenário'}{f.scenario_name ? ` · ${f.scenario_name}` : ''}
                                 </div>
                                 {/* LF-100380 — uma oferta a mais do mesmo banco no
                                     mesmo cenário: o nome da coluna dela no mapa. */}

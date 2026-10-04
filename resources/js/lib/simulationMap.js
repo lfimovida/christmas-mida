@@ -103,18 +103,16 @@ export function simScenarioLabel(scenario, index = 0) {
 export function simScenarioLabels(scenarios = []) {
     const totals = scenarios.reduce((acc, s) => {
         const key = s?.type || null;
-        if (key) acc[key] = (acc[key] || 0) + 1;
+        // LF-1467: os cenários extra têm nome próprio e não entram na numeração:
+        // o de sempre fica «Taxa mista», como o cliente, o relatório e a Mida o veem.
+        if (key && !simScenarioHasOwnName(s)) acc[key] = (acc[key] || 0) + 1;
         return acc;
     }, {});
     const seen = {};
     return scenarios.map((s, i) => {
         const label = simScenarioLabel(s, i);
         const key = s?.type || null;
-        if (!key || totals[key] < 2) return label;
-        if (simScenarioHasOwnName(s)) {
-            seen[key] = (seen[key] || 0) + 1;
-            return label;
-        }
+        if (!key || simScenarioHasOwnName(s) || totals[key] < 2) return label;
         seen[key] = (seen[key] || 0) + 1;
         return `${label} ${seen[key]}`;
     });

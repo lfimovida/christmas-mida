@@ -319,7 +319,12 @@ class SimulationMapService
         // chave); e um cenário extra só aceita FINEs com a sua chave — as sem
         // tipo (anteriores) continuam a servir qualquer cenário sem chave.
         $scenarioKey = ($scenario['key'] ?? null) ?: null;
-        $fits = fn (BankFine $fine) => ($fine->scenario_key ?: null) === $scenarioKey
+        // Uma chave que o mapa gravado já não tem (separador apagado, ou nunca
+        // gravado) não esconde a FINE: conta como a do cenário de sempre.
+        $liveKeys = FundingSimulationMap::where('proposal_id', $proposal->id)
+            ->whereNotNull('scenario_key')->distinct()->pluck('scenario_key')->flip()->all();
+        $keyOf = fn (BankFine $fine) => ($fine->scenario_key && isset($liveKeys[$fine->scenario_key])) ? $fine->scenario_key : null;
+        $fits = fn (BankFine $fine) => $keyOf($fine) === $scenarioKey
             && ($fine->scenario_type === null
                 || ($scenarioType !== null && $fine->scenario_type === $scenarioType));
         $exact = [];
@@ -331,7 +336,7 @@ class SimulationMapService
             $byId[$fine->id] = $fine;
             // LF-1467: as FINEs de outro cenário (extra ou o de sempre) não
             // entram nos baldes deste.
-            if (($fine->scenario_key ?: null) !== $scenarioKey) {
+            if ($keyOf($fine) !== $scenarioKey) {
                 continue;
             }
             $isOffer = $fine->offer_label !== null && trim($fine->offer_label) !== '';
