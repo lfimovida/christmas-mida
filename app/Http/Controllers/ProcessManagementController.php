@@ -6733,9 +6733,10 @@ class ProcessManagementController extends Controller
             abort(403, 'You do not have permission to add notes to this process');
         }
 
-        // LF-100472: «Recusado RGPD» está fechado e expurgado — a nota não se
-        // grava nem sai por email/WhatsApp. As notas já gravadas continuam visíveis.
-        if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
+        // LF-100472: «Recusado RGPD» está fechado e expurgado — uma nota dirigida
+        // ao cliente (email/WhatsApp/sino) não se grava nem sai. As notas internas
+        // entre a equipa continuam permitidas (ver ProcessNoteSingleBellTest).
+        if (in_array('cliente', $targets, true) && ($refusal = $proposal->rgpdRefusedWriteRefusal())) {
             abort(403, $refusal, self::REFUSAL_REASON_HEADER);
         }
 

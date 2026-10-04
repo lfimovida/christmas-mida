@@ -24,7 +24,7 @@ use Tests\TestCase;
  * ficava a etapa com selected_bank_name a null. Os processos legados
  * (rgpd_consent_flow_exempt) mantêm a exceção, como nas etapas de documentos.
  *
- * LF-100472: «Recusado RGPD» recusa notas (que podem seguir ao cliente) e o
+ * LF-100472: «Recusado RGPD» recusa notas ao cliente (as internas ficam) e o
  * gestor-banco, com a frase pt-PT em X-Refusal-Reason.
  */
 class StageAndRgpdRefusedGuardsTest extends TestCase
@@ -156,6 +156,12 @@ class StageAndRgpdRefusedGuardsTest extends TestCase
             $this->assertStringContainsString('Recusado RGPD', (string) $note->json('message'), "{$role}: nota");
             $this->assertSame(0, ProcessNote::where('proposal_id', $proposal->id)->count(), "{$role}: a nota foi gravada");
             $this->assertCount(0, $this->transport()->messages(), "{$role}: saiu email");
+
+            // Uma nota interna (sem o cliente) continua permitida e não envia nada ao cliente.
+            $this->actingAs($actor)->postJson(route('process.add-note', ['id' => $proposal->id]), [
+                'note' => 'interna', 'assigned_to' => 'consultor', 'delivery_channels' => ['site'],
+            ])->assertSuccessful();
+            $this->assertSame(1, ProcessNote::where('proposal_id', $proposal->id)->count(), "{$role}: nota interna");
 
             $bank = $this->actingAs($actor)->patchJson(route('process.update-bank-manager', ['id' => $proposal->id]), [
                 'bank_name' => 'CGD', 'email' => 'gestor@cgd.example',
