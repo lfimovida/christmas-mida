@@ -294,7 +294,8 @@ test.describe('Simuladores públicos', () => {
 
     await expect(page.getByRole('heading', { name: 'A sua simulação' })).toBeVisible();
     const summary = page.getByTestId('simulation-summary');
-    await expect(summary).toContainText(/150\s000\s€/);
+    // LF-100420 (01/10): o resumo passou a mostrar cêntimos («150 000,00 €»); aceita-se com ou sem.
+    await expect(summary).toContainText(/150\s000(,00)?\s€/);
     await expect(summary).toContainText('30 anos');
     await expect(page.getByRole('button', { name: 'Taxa variável 6 meses' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Taxa fixa' })).toBeVisible();
