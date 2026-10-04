@@ -12,11 +12,13 @@ import { useEffect, useState } from 'react';
 export const RESEND_ONLY_LABEL = 'Reenviar apenas';
 export const RESEND_AND_RETURN_LABEL = 'Reenviar e devolver o processo a Documentos requisitados';
 
-export default function ResendDocsRequestModal({ open, stage, sending = false, onConfirm, onClose }) {
-    const [returnToStage, setReturnToStage] = useState(false);
+export default function ResendDocsRequestModal({ open, stage, onlyReturn = false, sending = false, onConfirm, onClose }) {
+    const [returnToStage, setReturnToStage] = useState(onlyReturn);
 
     // Cada abertura recomeça na opção segura: nunca herda a escolha anterior.
-    useEffect(() => { if (open) setReturnToStage(false); }, [open]);
+    // LF-1460: para lá da fase documental a página do cliente tem a análise
+    // fechada — «Reenviar apenas» mandava um link fechado (o servidor recusa).
+    useEffect(() => { if (open) setReturnToStage(onlyReturn); }, [open, onlyReturn]);
 
     if (!open) return null;
 
@@ -36,7 +38,14 @@ export default function ResendDocsRequestModal({ open, stage, sending = false, o
                     Este processo está em <strong>{stage}</strong>, para lá de «Documentos requisitados».
                     O cliente recebe de novo o pedido com a mesma ligação. O que queres fazer à etapa?
                 </p>
+                {onlyReturn && (
+                    <p className="text-sm text-amber-800 bg-amber-50 rounded-md px-3 py-2 mb-4">
+                        A fase de documentos deste processo já terminou: a página do cliente tem a secção da análise fechada.
+                        Para lhe pedir documentos, o processo tem de voltar a «Documentos requisitados».
+                    </p>
+                )}
                 <div className="flex flex-col gap-3">
+                    {!onlyReturn && (
                     <label className="flex items-start gap-3 cursor-pointer">
                         <input
                             type="radio"
@@ -50,6 +59,7 @@ export default function ResendDocsRequestModal({ open, stage, sending = false, o
                             <span className="block text-gray-600">A etapa do processo não muda.</span>
                         </span>
                     </label>
+                    )}
                     <label className="flex items-start gap-3 cursor-pointer">
                         <input
                             type="radio"

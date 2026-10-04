@@ -59,7 +59,7 @@ export default function PropertyDocsCard({ proposalId, request = {} }) {
                 else handleToast({ message: flash.success || okFallback, type: "success" });
             },
             onError: (errors) => handleToast({
-                message: errors?.property_docs || errors?.property_valuation || "Não foi possível concluir a ação.",
+                message: errors?.property_docs || errors?.property_valuation || errors?.requested_on || errors?.requested || "Não foi possível concluir a ação.",
                 type: "error",
             }),
             onFinish: () => setBusy(null),
@@ -100,7 +100,16 @@ export default function PropertyDocsCard({ proposalId, request = {} }) {
     } else if (request.submitted_at_formatted) {
         status = <p className="text-emerald-700">O cliente enviou os documentos em <strong>{request.submitted_at_formatted}</strong>{missing.length ? ` — ainda faltam ${missing.length}.` : "."}</p>;
     } else if (requestedAt) {
-        status = <p className="text-gray-600">Pedido enviado em <strong>{requestedAt}</strong>. A aguardar o cliente{missing.length ? ` (${missing.length} em falta)` : ""}.</p>;
+        // Ronda 3: «A aguardar o cliente» só quando ainda se espera por ele —
+        // com a avaliação pedida ou para lá de Banco Selecionado, diz porquê não.
+        status = (
+            <p className="text-gray-600">
+                Pedido enviado em <strong>{requestedAt}</strong>.{" "}
+                {request.can_remind || (!request.remind_refusal && missing.length === 0)
+                    ? (missing.length ? `A aguardar o cliente (${missing.length} em falta).` : "")
+                    : (missing.length ? `${missing.length} em falta. ${request.remind_refusal || ""}` : "")}
+            </p>
+        );
     } else {
         status = (
             <p className="text-gray-500">

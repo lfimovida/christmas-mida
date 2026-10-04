@@ -649,6 +649,13 @@ class ProcessManagementController extends Controller
             return back()->withErrors(['docs_resend' => 'O processo está encerrado — não é possível reenviar o pedido de documentos.']);
         }
 
+        // LF-1460 (revisão A, ronda 3): para lá da fase documental a página por
+        // token tem a análise fechada — um «Reenviar apenas» mandava ao cliente
+        // um link que lhe diz que a fase terminou. Só «Reenviar e devolver».
+        if (!$returnToDocsRequested && $proposal->analysisDocsClosedByStage()) {
+            return back()->withErrors(['docs_resend' => Proposal::ANALYSIS_CLOSED_RESEND_REFUSAL]);
+        }
+
         $docsWhatsApp = null;
         $ok = \App\Services\FundingDocumentRequestService::dispatch(
             $proposal,
@@ -803,6 +810,22 @@ class ProcessManagementController extends Controller
                 DocumentStorageService::deleteFile($doc->path);
                 $doc->delete();
             }
+        }
+
+        // LF-1460 (revisão A, ronda 3): para lá da fase documental, sem nada
+        // para reabrir, o link levaria o cliente a uma secção fechada. O tipo
+        // e a limpeza da lista ficam; o pedido só sai com «Reenviar e devolver».
+        if (!$reopened && $proposal->analysisDocsClosedByStage()) {
+            ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => Auth::id(),
+                'description'        => 'Tipo de financiamento alterado de «' . ($validated['old_financing_type'] ?: '—')
+                    . '» para «' . ($newType ?: '—') . '»; pedido de documentos não reenviado (a fase de documentos já terminou).',
+            ]);
+
+            return back()->with('warning', 'Tipo de financiamento guardado. O processo já passou da fase de documentos, por isso o pedido não foi reenviado: '
+                . 'para pedir a nova lista, usa «Reenviar pedido» e devolve o processo a Documentos requisitados.');
         }
 
         try {
@@ -4443,6 +4466,7 @@ class ProcessManagementController extends Controller
                     'can_request'            => $canManage && $requestRefusal === null,
                     'request_refusal'        => $requestRefusal,
                     'can_remind'             => $canManage && $remindRefusal === null,
+                    'remind_refusal'         => $remindRefusal,
                     'can_mark_valuation'     => $canManage && $valuationRefusal === null,
                     'can_upload'             => $canManage && $service::staffUploadRefusal($proposal) === null,
                     'valuation_requested_on' => $proposal->property_valuation_requested_at?->copy()->setTimezone(Proposal::DOCS_WINDOW_TIMEZONE)->format('Y-m-d'),
@@ -4545,6 +4569,8 @@ class ProcessManagementController extends Controller
                     // the gestora whether to also send the process back.
                     'resend_asks_stage'           => Proposal::stageIsPastDocsRequested($proposal->stage)
                         && $this->canEditProposal($proposal, 'stage'),
+                    // LF-1460: para lá da fase documental só se reenvia devolvendo.
+                    'analysis_closed'             => $proposal->analysisDocsClosedByStage(),
                     'sent_at_formatted'           => $proposal->docs_request_sent_at?->format('d-m-Y H:i'),
                     'send_failed'                 => (bool) $proposal->docs_request_send_failed,
                     'submitted_at_formatted'      => $proposal->docs_submitted_at?->format('d-m-Y H:i'),
@@ -7989,9 +8015,10 @@ class ProcessManagementController extends Controller
             }
         }
 
-        // LF-1460: o que seguiu para um banco fica fechado para o cliente.
-        if (!empty($sent)) {
-            \App\Services\PropertyDocumentRequestService::lockSentToBank($proposal, $documentIds ?? []);
+        // LF-1460: o que seguiu mesmo para um banco (o que entrou no ZIP) fica
+        // fechado para o cliente.
+        if (!empty($sent) && $zip) {
+            \App\Services\PropertyDocumentRequestService::lockSentToBank($proposal, $zip['ids'] ?? []);
         }
 
         return [$sent, $failed, false, false, $failureReasons];
@@ -10529,6 +10556,9 @@ class ProcessManagementController extends Controller
         $missing = [];
 
         $addedNames = [];
+        // LF-1460: os ids que entraram mesmo no ZIP (o fecho ao cliente dos
+        // documentos do imóvel segue o que foi, não o que foi pedido).
+        $addedIds = [];
         foreach ($documents as $document) {
             $name = $document->presentationFilename();
             if (in_array($name, $addedNames)) {
@@ -10546,6 +10576,7 @@ class ProcessManagementController extends Controller
                     $zip->addFromString($name, DocumentStorageService::getDecryptedContents($document));
                     $addedNames[] = $name;
                     $manifest[] = self::bankDocumentLabel($document, $name, $holderLabels);
+                    $addedIds[] = $document->id;
                 } catch (\Throwable $e) {
                     // Do not fall through to the raw file — that would send the
                     // bank the ciphertext under the document's own name.
@@ -10563,6 +10594,7 @@ class ProcessManagementController extends Controller
                 $zip->addFile($absolutePath, $name);
                 $addedNames[] = $name;
                 $manifest[] = self::bankDocumentLabel($document, $name, $holderLabels);
+                $addedIds[] = $document->id;
                 continue;
             }
 
@@ -10602,6 +10634,7 @@ class ProcessManagementController extends Controller
             // in the very record meant to prove what was sent.
             'manifest' => $manifest,
             'missing'  => $missing,
+            'ids'      => $addedIds,
         ];
     }
 

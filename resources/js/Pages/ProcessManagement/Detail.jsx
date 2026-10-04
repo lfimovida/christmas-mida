@@ -1638,7 +1638,7 @@ function deliveryNote(delivery, forRgpd = false) {
     }
 }
 
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, firstHolderOptIn = false, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, resendAsksStage = false, resendStage = null, fundingProposal = null, addedAt = null, addedBy = null, onRemove = null, removing = false, canRemindDocs = false, docsRemindCount = 0, docsReminderSentToday = false, onDocsReminder = null }) {
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, firstHolderOptIn = false, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, resendAsksStage = false, resendStage = null, resendOnlyReturn = false, fundingProposal = null, addedAt = null, addedBy = null, onRemove = null, removing = false, canRemindDocs = false, docsRemindCount = 0, docsReminderSentToday = false, onDocsReminder = null }) {
     const [isEditing, setIsEditing] = useState(false);
     // Uma caixa por titular: a chave leva o id para as duas se lembrarem em
     // separado (LF-1086).
@@ -2267,6 +2267,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
             <ResendDocsRequestModal
                 open={resendChoiceOpen}
                 stage={resendStage}
+                onlyReturn={resendOnlyReturn}
                 sending={resendingDocs}
                 onConfirm={handleResendDocsRequest}
                 onClose={() => setResendChoiceOpen(false)}
@@ -8684,6 +8685,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             docsResendDelivery={holder1Data.docs_resend_delivery}
                                             resendAsksStage={!!docsRequest.resend_asks_stage}
                                             resendStage={proposal?.stage}
+                                            resendOnlyReturn={!!docsRequest.analysis_closed}
                                             whatsappOptIn={holder1Data.whatsapp_opt_in}
                                             whatsappOptInAt={holder1Data.whatsapp_opt_in_at}
                                             whatsappOptInBy={holder1Data.whatsapp_opt_in_by}

@@ -149,6 +149,8 @@ class Proposal extends Model
      * (#514 — a etapa nunca recua a partir da página do cliente). Para voltar a
      * pedir documentos a gestora devolve o processo a «Documentos requisitados».
      */
+    public const ANALYSIS_CLOSED_RESEND_REFUSAL = 'A fase de documentos deste processo já terminou: um reenvio sem devolver o processo mandava ao cliente um link fechado. Usa «Reenviar e devolver o processo a Documentos requisitados».';
+
     public function analysisDocsClosedByStage(): bool
     {
         return self::stageIsPastDocsRequested($this->stage)

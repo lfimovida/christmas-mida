@@ -568,6 +568,72 @@ class DocsPropertySectionTest extends TestCase
         $this->assertSame('2026-10-01', $proposal->fresh()->property_valuation_requested_at->copy()->setTimezone(Proposal::DOCS_WINDOW_TIMEZONE)->toDateString());
     }
 
+    /** Ronda 3 (revisão A): «Reenviar apenas» para lá da fase documental é recusado. */
+    public function test_a_resend_only_past_the_documents_phase_is_refused(): void
+    {
+        $proposal = $this->makeProcess(stage: 'Simulação banco', attributes: ['docs_submitted_at' => null, 'docs_approved_at' => null]);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.docs-request.resend', ['proposalId' => $proposal->id]), ['return_to_docs_requested' => false])
+            ->assertSessionHasErrors(['docs_resend' => Proposal::ANALYSIS_CLOSED_RESEND_REFUSAL]);
+
+        $this->assertSame('Simulação banco', $proposal->fresh()->stage);
+        $this->assertFalse(ProposalEmailLog::where('proposal_id', $proposal->id)->where('email_type_key', 'funding_documents_request')->exists());
+    }
+
+    /** Ronda 3 (revisão A): o caminho de reabertura — devolver abre de novo a secção da análise. */
+    public function test_resending_and_returning_reopens_the_analysis_section(): void
+    {
+        $proposal = $this->makeProcess(stage: 'Simulação banco', attributes: ['docs_submitted_at' => null, 'docs_approved_at' => null]);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.docs-request.resend', ['proposalId' => $proposal->id]), ['return_to_docs_requested' => true])
+            ->assertSessionHasNoErrors();
+        auth()->logout();
+
+        $fresh = $proposal->fresh();
+        $this->assertSame('Documentos requisitados', $fresh->stage);
+        $props = $this->get(route('public.docs.show', ['token' => $fresh->docs_request_token]))->assertOk()->viewData('page')['props'];
+        $this->assertFalse($props['analysisClosed']);
+
+        $analysisSlot = FundingRequiredDocument::forType('Crédito Pessoal')->where('is_per_holder', true)->first();
+        $holderId = $fresh->proposalDetails()->first()->accountHolders()->value('id');
+        $this->post(route('public.docs.upload', ['token' => $fresh->docs_request_token]), [
+            'required_document_id' => $analysisSlot->id,
+            'account_holder_id'    => $holderId,
+            'file'                 => UploadedFile::fake()->create('recibo.pdf', 20, 'application/pdf'),
+        ])->assertSessionHasNoErrors();
+        $this->assertTrue($fresh->fresh()->hasPendingFundingUploads());
+    }
+
+    /** Ronda 3 (revisão A): mudar o tipo para lá da fase documental, sem nada a reabrir, não manda o link. */
+    public function test_a_type_change_past_the_documents_phase_does_not_send_a_closed_link(): void
+    {
+        $proposal = $this->makeProcess(stage: 'Simulação banco', attributes: ['docs_submitted_at' => null, 'docs_approved_at' => null]);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.docs-request.resend-type-change', ['proposalId' => $proposal->id]), ['old_financing_type' => 'Transferência'])
+            ->assertSessionHas('warning');
+
+        $this->assertSame('Simulação banco', $proposal->fresh()->stage);
+        $this->assertFalse(ProposalEmailLog::where('proposal_id', $proposal->id)->where('email_type_key', 'funding_documents_request')->exists());
+    }
+
+    /** Ronda 3: e com a documentação aprovada, a mudança de tipo reabre (devolve) — a secção volta a abrir. */
+    public function test_a_type_change_with_approved_docs_reopens_the_analysis_section(): void
+    {
+        $proposal = $this->makeProcess(stage: 'Simulação banco');
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.docs-request.resend-type-change', ['proposalId' => $proposal->id]), ['old_financing_type' => 'Transferência'])
+            ->assertSessionHasNoErrors();
+        auth()->logout();
+
+        $fresh = $proposal->fresh();
+        $this->assertSame('Documentos requisitados', $fresh->stage);
+        $this->assertFalse($fresh->analysisDocsClosedByStage());
+    }
+
     private function assertAnalysisSectionClosed(Proposal $proposal, string $stage): void
     {
         $props = $this->get(route('public.docs.show', ['token' => $proposal->docs_request_token]))->assertOk()->viewData('page')['props'];

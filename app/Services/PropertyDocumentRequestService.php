@@ -81,6 +81,16 @@ class PropertyDocumentRequestService
             return 'O RGPD não está aceite por todos os titulares — não é possível contactar o cliente.';
         }
 
+        // Revisão B, ronda 3: com a avaliação pedida ou o processo para lá de
+        // «Banco Selecionado», pedir (ou reenviar) os documentos do imóvel ao
+        // cliente já não faz sentido — o mesmo critério do lembrete.
+        if ($proposal->property_valuation_requested_at !== null) {
+            return 'A avaliação já foi pedida ao banco — não se pede nada ao cliente.';
+        }
+        if (Proposal::stageIsAfter($proposal->stage, 'Banco Selecionado')) {
+            return 'O processo já passou de «Banco Selecionado» — não se pede nada ao cliente.';
+        }
+
         $proposal->loadProposalDetails();
         $type = $proposal->proposalDetails?->financing_type;
         if (! FinancingType::involvesProperty($type)) {
@@ -331,15 +341,8 @@ class PropertyDocumentRequestService
         if (($refusal = self::requestRefusal($proposal)) !== null) {
             return $refusal;
         }
-        // Revisão B do #535: com a avaliação já pedida ao banco, ou o processo
-        // para lá de «Banco Selecionado», lembrar o cliente é ruído — o banco já
-        // tem o que precisava (ou a gestora tratou disso por outra via).
-        if ($proposal->property_valuation_requested_at !== null) {
-            return 'A avaliação já foi pedida ao banco — não se lembra o cliente.';
-        }
-        if (Proposal::stageIsAfter($proposal->stage, 'Banco Selecionado')) {
-            return 'O processo já passou de «Banco Selecionado» — não se lembra o cliente.';
-        }
+        // (A avaliação pedida e as etapas para lá de «Banco Selecionado» já
+        // estão no requestRefusal() acima — revisão B do #535.)
         if (self::missingRequired($proposal) === []) {
             return 'Não há documentos do imóvel em falta.';
         }

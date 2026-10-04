@@ -25,6 +25,12 @@ use Tests\TestCase;
  * cliente a receber o pedido outra vez e a janela de 30 dias a recomeçar.
  * Só o primeiro envio muda a etapa; o reenvio deixa etapa, docs_request_sent_at
  * e pending_side em paz, e devolver o processo é uma escolha explícita.
+ *
+ * LF-1460 (#535, revisão A): para lá da fase documental (Documentos Aprovados
+ * em diante) a página do cliente tem a análise fechada, por isso «Reenviar
+ * apenas» é recusado e só «Reenviar e devolver» sai. Os testes do reenvio
+ * simples passaram a usar «Documentos em validação» quando o que provam não é
+ * a etapa em si.
  */
 class ResendDocsRequestKeepsStageTest extends TestCase
 {
@@ -164,13 +170,22 @@ class ResendDocsRequestKeepsStageTest extends TestCase
         // Anchor: the discriminating pending_side really is what the stage maps to.
         $this->assertSame($side, $proposal->pending_side);
 
-        $this->resend($proposal, $manager)->assertSessionHasNoErrors();
+        // LF-1460 (#535): para lá da fase documental «Reenviar apenas» é
+        // recusado (o link levaria a uma secção da análise fechada); a regra
+        // deste ficheiro — a etapa nunca se mexe num reenvio — continua.
+        $closed = $proposal->analysisDocsClosedByStage();
+        $response = $this->resend($proposal, $manager);
+        $closed
+            ? $response->assertSessionHasErrors(['docs_resend' => Proposal::ANALYSIS_CLOSED_RESEND_REFUSAL])
+            : $response->assertSessionHasNoErrors();
 
         $fresh = $proposal->fresh();
         $this->assertSame($stage, $fresh->stage);
         $this->assertSame($side, $fresh->pending_side);
         $this->assertSame(self::WINDOW_START, $fresh->docs_request_sent_at->format('Y-m-d H:i:s'));
-        $this->assertContains('Pedido de documentos reenviado', $this->histories($proposal));
+        $closed
+            ? $this->assertNotContains('Pedido de documentos reenviado', $this->histories($proposal))
+            : $this->assertContains('Pedido de documentos reenviado', $this->histories($proposal));
         $this->assertNotContains('Todos os titulares aceitaram o RGPD; pedido de documentos enviado.', $this->histories($proposal));
         $this->assertEmpty(array_filter($this->histories($proposal), fn ($d) => str_starts_with($d, 'Processo devolvido')));
     }
@@ -180,7 +195,11 @@ class ResendDocsRequestKeepsStageTest extends TestCase
     {
         [$proposal, $manager] = $this->makeProcess($stage);
 
-        $this->resend($proposal, $manager, ['return_to_docs_requested' => false])->assertSessionHasNoErrors();
+        $response = $this->resend($proposal, $manager, ['return_to_docs_requested' => false]);
+        // LF-1460: o mesmo que o default — recusado para lá da fase documental.
+        $proposal->analysisDocsClosedByStage()
+            ? $response->assertSessionHasErrors('docs_resend')
+            : $response->assertSessionHasNoErrors();
 
         $this->assertSame($stage, $proposal->fresh()->stage);
     }
@@ -234,16 +253,16 @@ class ResendDocsRequestKeepsStageTest extends TestCase
 
     public function test_a_consultant_cannot_use_the_return_choice(): void
     {
-        [$proposal, $manager] = $this->makeProcess('Simulação de Bancos Enviada');
+        [$proposal, $manager] = $this->makeProcess('Documentos em validação');
         $consultant = tap(User::factory()->create())->assignRole('Consultant');
         $proposal->forceFill(['creator_id' => $consultant->id])->save();
 
         // Anchor: the plain resend is allowed for him.
         $this->resend($proposal, $consultant)->assertSessionHasNoErrors();
-        $this->assertSame('Simulação de Bancos Enviada', $proposal->fresh()->stage);
+        $this->assertSame('Documentos em validação', $proposal->fresh()->stage);
 
         $this->resend($proposal, $consultant, ['return_to_docs_requested' => true])->assertForbidden();
-        $this->assertSame('Simulação de Bancos Enviada', $proposal->fresh()->stage);
+        $this->assertSame('Documentos em validação', $proposal->fresh()->stage);
     }
 
     public function test_a_closed_process_gets_no_resend_at_all(): void
@@ -284,7 +303,7 @@ class ResendDocsRequestKeepsStageTest extends TestCase
 
     public function test_the_type_change_resend_restarts_the_window_without_moving_the_stage(): void
     {
-        [$proposal, $manager] = $this->makeProcess('Simulação de Bancos Enviada');
+        [$proposal, $manager] = $this->makeProcess('Documentos em validação');
 
         $this->actingAs($manager)->post(
             route('process.docs-request.resend-type-change', ['proposalId' => $proposal->id]),
@@ -292,7 +311,7 @@ class ResendDocsRequestKeepsStageTest extends TestCase
         );
 
         $fresh = $proposal->fresh();
-        $this->assertSame('Simulação de Bancos Enviada', $fresh->stage);
+        $this->assertSame('Documentos em validação', $fresh->stage);
         $this->assertTrue($fresh->docs_request_sent_at->gt(\Illuminate\Support\Carbon::parse(self::WINDOW_START)));
     }
 
@@ -352,7 +371,8 @@ class ResendDocsRequestKeepsStageTest extends TestCase
         $this->assertSame(self::WINDOW_START, $fresh->docs_request_sent_at->format('Y-m-d H:i:s'));
         // Anchor: the open stages really did send; the closed ones were refused.
         $sent = in_array('Pedido de documentos reenviado', $this->histories($proposal), true);
-        $this->assertSame(!in_array($stage, Proposal::CLOSED_STAGES, true), $sent);
+        // LF-1460: para lá da fase documental o reenvio simples é recusado.
+        $this->assertSame(!in_array($stage, Proposal::CLOSED_STAGES, true) && !$proposal->analysisDocsClosedByStage(), $sent);
     }
 
     /** @dataProvider closedStages */
@@ -376,24 +396,24 @@ class ResendDocsRequestKeepsStageTest extends TestCase
 
     public function test_an_external_consultant_owner_resends_without_moving_the_stage_and_cannot_return(): void
     {
-        [$proposal] = $this->makeProcess('Simulação de Bancos Enviada');
+        [$proposal] = $this->makeProcess('Documentos em validação');
         $external = tap(User::factory()->create(['is_interno' => false]))->assignRole('Consultant');
         $proposal->forceFill(['creator_id' => $external->id])->save();
 
         $this->resend($proposal, $external)->assertSessionHasNoErrors();
         $this->resend($proposal, $external, ['return_to_docs_requested' => true])->assertForbidden();
-        $this->assertSame('Simulação de Bancos Enviada', $proposal->fresh()->stage);
+        $this->assertSame('Documentos em validação', $proposal->fresh()->stage);
     }
 
     public function test_a_team_director_resends_in_his_team_without_moving_the_stage_and_may_return(): void
     {
-        [$proposal] = $this->makeProcess('Simulação de Bancos Enviada');
+        [$proposal] = $this->makeProcess('Documentos em validação');
         $director = tap(User::factory()->create())->assignRole('TeamDirector');
         $member = tap(User::factory()->create(['supervisor_id' => $director->id]))->assignRole('Consultant');
         $proposal->forceFill(['creator_id' => $member->id])->save();
 
         $this->resend($proposal, $director)->assertSessionHasNoErrors();
-        $this->assertSame('Simulação de Bancos Enviada', $proposal->fresh()->stage);
+        $this->assertSame('Documentos em validação', $proposal->fresh()->stage);
         $this->assertContains('Pedido de documentos reenviado', $this->histories($proposal));
 
         // Same right as changing the stage by hand: his team's process.
@@ -413,7 +433,7 @@ class ResendDocsRequestKeepsStageTest extends TestCase
     public function test_a_plain_resend_sends_no_stage_notification_and_a_return_sends_one(): void
     {
         \Illuminate\Support\Facades\Notification::fake();
-        [$proposal, $manager] = $this->makeProcess('Simulação de Bancos Enviada');
+        [$proposal, $manager] = $this->makeProcess('Documentos em validação');
         // The creator is the stage notification's recipient and the actor is left out of it.
         $proposal->forceFill(['creator_id' => User::factory()->create()->id])->save();
         EmailNotificationSetting::where('email_notification_type_id', EmailNotificationType::where('key', 'funding_stage_changed')->value('id'))
@@ -494,7 +514,7 @@ class ResendDocsRequestKeepsStageTest extends TestCase
 
     public function test_resend_only_keeps_the_pending_bank_sends(): void
     {
-        [$proposal, $manager] = $this->makeProcess('Banco Selecionado');
+        [$proposal, $manager] = $this->makeProcess('Documentos em validação');
         $send = $this->schedule($proposal, $manager);
 
         $this->resend($proposal, $manager)->assertSessionHasNoErrors();

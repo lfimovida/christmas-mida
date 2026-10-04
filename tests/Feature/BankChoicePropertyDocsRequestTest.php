@@ -179,7 +179,7 @@ class BankChoicePropertyDocsRequestTest extends TestCase
 
     public function test_a_resend_by_the_gc_keeps_the_stage_and_the_documents_cycle(): void
     {
-        $proposal = $this->makeProcess(stage: 'Crédito Aprovado', attributes: ['selected_bank_name' => 'CGD', 'bank_selected_at' => now()]);
+        $proposal = $this->makeProcess(stage: 'Banco Selecionado', attributes: ['selected_bank_name' => 'CGD', 'bank_selected_at' => now()]);
         $proposal->forceFill(['property_docs_requested_at' => now()->subDays(3)])->save();
         $before = $proposal->fresh()->only(['stage', 'docs_request_sent_at', 'docs_submitted_at', 'docs_approved_at', 'pending_side']);
 
@@ -212,6 +212,20 @@ class BankChoicePropertyDocsRequestTest extends TestCase
             ->post(route('process.property-docs.request', ['proposalId' => $proposal->id]))
             ->assertSessionHas('success');
         $this->assertCount(1, $this->emailLogs($proposal, 'funding_property_documents_request'));
+    }
+
+    /** Ronda 3 (revisão B): com a avaliação pedida ou para lá de Banco Selecionado não se pede nada. */
+    public function test_no_request_once_the_valuation_is_marked_or_past_banco_selecionado(): void
+    {
+        $approved = $this->makeProcess(stage: 'Crédito Aprovado', attributes: ['selected_bank_name' => 'CGD']);
+        $marked = $this->makeProcess(stage: 'Banco Selecionado', attributes: ['selected_bank_name' => 'CGD', 'property_valuation_requested_at' => now()]);
+
+        foreach ([$approved, $marked] as $proposal) {
+            $this->actingAs($this->creditManager)
+                ->post(route('process.property-docs.request', ['proposalId' => $proposal->id]))
+                ->assertSessionHasErrors('property_docs');
+            $this->assertCount(0, $this->emailLogs($proposal, 'funding_property_documents_request'));
+        }
     }
 
     // -----------------------------------------------------------------
