@@ -219,16 +219,68 @@ class WhatsAppTranscriptionTest extends TestCase
         $this->assertSame(2, $this->speech->calls);
     }
 
-    public function test_audio_without_speech_is_a_422_with_its_own_sentence(): void
+    public function test_audio_without_speech_stores_an_empty_marker_and_is_not_billed_again(): void
     {
         [$proposal, $holder] = $this->makeWaProcess();
         $m = $this->voice($proposal, $holder);
+        $cm = $this->makeWaUser('CreditManager');
         $this->speech->failure = new SpeechTranscriptionException('no_speech', 200, 90);
 
-        $r = $this->click($this->makeWaUser('CreditManager'), $proposal, $m);
+        $this->click($cm, $proposal, $m)->assertOk()
+            ->assertJson(['transcription' => '', 'no_speech' => true, 'cached' => false]);
+        $row = $m->fresh();
+        $this->assertSame('', $row->transcription);
+        $this->assertNotNull($row->transcribed_at);
+        $this->assertSame(1, $this->speech->calls);
 
-        $r->assertStatus(422);
-        $this->assertStringContainsString('perceber fala', $r->json('message'));
+        // Um 2.º clique normal devolve o marcador sem chamar o Azure.
+        $this->click($cm, $proposal, $m)->assertOk()->assertJson(['no_speech' => true, 'cached' => true]);
+        $this->assertSame(1, $this->speech->calls);
+
+        // A página mostra «sem fala» e o endereço para tentar de novo.
+        $log = $this->actingAs($cm)->get(route('process.detail', $proposal->id))
+            ->viewData('page')['props']['proposal']['whatsappLogs'][0]['media'];
+        $this->assertTrue($log['transcription_no_speech']);
+        $this->assertNull($log['transcription']);
+        $this->assertNotNull($log['transcribe_url']);
+    }
+
+    public function test_retry_after_no_speech_recalls_the_service_at_most_once_a_minute(): void
+    {
+        [$proposal, $holder] = $this->makeWaProcess();
+        $m = $this->voice($proposal, $holder);
+        $cm = $this->makeWaUser('CreditManager');
+        $this->speech->failure = new SpeechTranscriptionException('no_speech', 200, 90);
+        $this->click($cm, $proposal, $m)->assertOk();
+
+        // Já tentado há instantes: recusa sem chamar.
+        $this->actingAs($cm)->postJson($this->url($proposal, $m), ['retry' => true])->assertStatus(429);
+        $this->assertSame(1, $this->speech->calls);
+
+        // Passado um minuto, «Tentar de novo» chama o Azure outra vez e grava o texto.
+        $this->travel(61)->seconds();
+        $this->speech->failure = null;
+        $this->actingAs($cm)->postJson($this->url($proposal, $m), ['retry' => true])
+            ->assertOk()->assertJson(['no_speech' => false, 'cached' => false]);
+        $this->assertSame(2, $this->speech->calls);
+        $this->assertSame($this->speech->text, $m->fresh()->transcription);
+    }
+
+    public function test_the_transcribe_route_uses_its_own_named_limiter(): void
+    {
+        $route = app('router')->getRoutes()->getByName('process.whatsapp.transcribe');
+        $this->assertContains('throttle:whatsapp-transcribe', $route->gatherMiddleware());
+        $this->assertNotNull(\Illuminate\Support\Facades\RateLimiter::limiter('whatsapp-transcribe'));
+
+        [$proposal, $holder] = $this->makeWaProcess();
+        $m = $this->voice($proposal, $holder);
+        $cm = $this->makeWaUser('CreditManager');
+        for ($i = 0; $i < 20; $i++) {
+            $this->click($cm, $proposal, $m)->assertOk();
+        }
+        $this->click($cm, $proposal, $m)->assertStatus(429);
+        // Outra rota com throttle simples do mesmo utilizador não é afetada pelo contador.
+        $this->assertSame(1, $this->speech->calls);
     }
 
     public function test_a_voice_note_whose_file_is_gone_does_not_call_the_service(): void
@@ -433,50 +485,60 @@ class WhatsAppTranscriptionTest extends TestCase
         return [$result, $sent];
     }
 
-    public function test_azure_short_note_uses_the_rest_endpoint_in_pt_pt_with_the_mida_key(): void
+    public function test_azure_every_note_goes_to_fast_transcription_in_pt_pt_with_the_mida_key(): void
     {
-        [$result, $sent] = $this->azure($this->oggOf(8.5), [
-            'stt.speech.microsoft.com' => Http::response(['RecognitionStatus' => 'Success', 'DisplayText' => 'Olá, bom dia.'], 200),
-        ]);
+        foreach ([8.5, 35.0, 90.0] as $seconds) {
+            [$result, $sent] = $this->azure($this->oggOf($seconds), [
+                'api.cognitive.microsoft.com' => Http::response(['combinedPhrases' => [['text' => 'Bom dia. O recibo vai amanhã.']]], 200),
+            ]);
 
-        $this->assertSame('Olá, bom dia.', $result->text);
-        $this->assertSame('rest', $result->endpoint);
-        $this->assertEquals(8.5, $result->audioSeconds);
-        $this->assertCount(1, $sent);
-        $this->assertStringContainsString('swedencentral.stt.speech.microsoft.com', $sent[0]->url());
-        $this->assertStringContainsString('language=pt-PT', $sent[0]->url());
-        $this->assertSame(['chave-de-teste'], $sent[0]->header('Ocp-Apim-Subscription-Key'));
+            $this->assertSame('Bom dia. O recibo vai amanhã.', $result->text, "{$seconds} s");
+            $this->assertSame('fast', $result->endpoint);
+            $this->assertEquals($seconds, $result->audioSeconds);
+            $this->assertCount(1, $sent, 'um só pedido, sem caminho REST');
+            $this->assertStringContainsString('swedencentral.api.cognitive.microsoft.com/speechtotext/transcriptions:transcribe?api-version=2024-11-15', $sent[0]->url());
+            $this->assertStringContainsString('pt-PT', $sent[0]->body());
+            $this->assertStringContainsString('name="audio"', $sent[0]->body());
+            $this->assertStringContainsString('name="definition"', $sent[0]->body());
+            $this->assertSame(['chave-de-teste'], $sent[0]->header('Ocp-Apim-Subscription-Key'));
+        }
     }
 
-    public function test_azure_note_over_the_rest_limit_goes_to_fast_transcription(): void
+    public function test_azure_never_calls_the_short_audio_rest_endpoint(): void
     {
-        [$exact] = $this->azure($this->oggOf(60), ['stt.speech.microsoft.com' => Http::response(['RecognitionStatus' => 'Success', 'DisplayText' => 'no limite'], 200)]);
-        $this->assertSame('rest', $exact->endpoint, '60 s ainda cabe no REST curto');
-
-        [$long, $sent] = $this->azure($this->oggOf(61), [
-            'api.cognitive.microsoft.com' => Http::response(['combinedPhrases' => [['text' => 'uma nota longa']]], 200),
+        [, $sent] = $this->azure($this->oggOf(5), [
+            'api.cognitive.microsoft.com' => Http::response(['combinedPhrases' => [['text' => 'x']]], 200),
         ]);
+        foreach ($sent as $request) {
+            $this->assertStringNotContainsString('stt.speech.microsoft.com', $request->url());
+        }
+    }
 
-        $this->assertSame('uma nota longa', $long->text);
-        $this->assertSame('fast', $long->endpoint);
-        $this->assertStringContainsString('transcriptions:transcribe?api-version=2024-11-15', $sent[0]->url());
-        $this->assertStringContainsString('pt-PT', $sent[0]->body());
+    public function test_azure_a_garbled_ogg_tail_does_not_break_the_transcription(): void
+    {
+        // Sem páginas válidas e com «OggS» dentro do payload: a duração é só custo.
+        $bytes = 'OggS' . str_repeat("\x01", 40) . 'OggS' . "\x07" . str_repeat("\xff", 20);
+        [$result] = $this->azure($bytes, [
+            'api.cognitive.microsoft.com' => Http::response(['combinedPhrases' => [['text' => 'ok']]], 200),
+        ]);
+        $this->assertSame('ok', $result->text);
+        $this->assertNull($result->audioSeconds);
     }
 
     public function test_azure_http_failures_become_pt_pt_reasons(): void
     {
         $expect = [401 => 'unauthorized', 429 => 'rate_limited', 400 => 'bad_audio', 500 => 'unavailable'];
         foreach ($expect as $status => $reason) {
-            [$e] = $this->azure($this->oggOf(5), ['stt.speech.microsoft.com' => Http::response('x', $status)]);
+            [$e] = $this->azure($this->oggOf(5), ['api.cognitive.microsoft.com' => Http::response('x', $status)]);
             $this->assertInstanceOf(SpeechTranscriptionException::class, $e, (string) $status);
             $this->assertSame($reason, $e->reason, (string) $status);
             $this->assertSame($status, $e->httpStatus);
         }
     }
 
-    public function test_azure_no_match_is_no_speech_and_a_missing_key_is_not_configured(): void
+    public function test_azure_empty_result_is_no_speech_and_a_missing_key_is_not_configured(): void
     {
-        [$e] = $this->azure($this->oggOf(5), ['stt.speech.microsoft.com' => Http::response(['RecognitionStatus' => 'NoMatch'], 200)]);
+        [$e] = $this->azure($this->oggOf(5), ['api.cognitive.microsoft.com' => Http::response(['combinedPhrases' => [['text' => '']]], 200)]);
         $this->assertSame('no_speech', $e->reason);
 
         config(['services.mida.speech.key' => null]);

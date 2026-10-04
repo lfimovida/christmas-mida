@@ -152,9 +152,6 @@ return [
             // idioma e os tempos são próprios. Nada disto é segredo.
             'stt' => [
                 'locale' => EnvDefault::get('MIDA_SPEECH_STT_LOCALE', 'pt-PT'),
-                // A API REST de áudio curto aceita até 60 s; acima disto (ou em
-                // formatos que ela não lê) segue-se a transcrição rápida.
-                'rest_max_seconds' => (int) EnvDefault::get('MIDA_SPEECH_STT_REST_MAX_SECONDS', 60),
                 'timeout' => (int) EnvDefault::get('MIDA_SPEECH_STT_TIMEOUT', 60),
             ],
 

@@ -7,7 +7,7 @@ final class TranscriptionResult
 {
     public function __construct(
         public readonly string $text,
-        /** `rest` (áudio curto) ou `fast` (transcrição rápida). */
+        /** `fast` (transcrição rápida). */
         public readonly string $endpoint,
         public readonly int $httpStatus,
         public readonly int $bytes,

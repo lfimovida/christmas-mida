@@ -26,13 +26,17 @@ use Illuminate\Support\Facades\Storage;
  * token da Meta, sem ganho (a Meta só guarda o ficheiro 30 dias).
  *
  * Uma só vez por mensagem: o texto fica na linha (transcription +
- * transcribed_at) e o segundo clique devolve-o sem chamar o Azure. Dois cliques
+ * transcribed_at) e o segundo clique devolve-o sem chamar o Azure. Um áudio sem
+ * fala também fica registado (transcription = '' e transcribed_at): não se paga
+ * outra vez a cada clique; só «Tentar de novo» (retry), no máximo uma vez por
+ * minuto por mensagem, volta a chamar o Azure. Dois cliques
  * ao mesmo tempo: um `Cache::add` reserva a mensagem, o segundo recebe «já está
  * a ser transcrito».
  */
 class WhatsAppTranscriptionService
 {
     public const LOCK_PREFIX = 'whatsapp.transcribe.';
+    public const RETRY_SECONDS = 60;
 
     public function __construct(private readonly SpeechTranscriber $speech)
     {
@@ -46,14 +50,24 @@ class WhatsAppTranscriptionService
     }
 
     /**
-     * @return array{text: string, transcribed_at: \Illuminate\Support\Carbon|null, cached: bool}
+     * `text` vazio com `no_speech` = o Azure não percebeu fala (marcador guardado).
+     *
+     * @return array{text: string, transcribed_at: \Illuminate\Support\Carbon|null, cached: bool, no_speech: bool}
      *
      * @throws TranscriptionRefused
      */
-    public function transcribe(WhatsAppMessage $message): array
+    public function transcribe(WhatsAppMessage $message, bool $retry = false): array
     {
         if ($message->transcription !== null && $message->transcription !== '') {
-            return ['text' => $message->transcription, 'transcribed_at' => $message->transcribed_at, 'cached' => true];
+            return self::stored($message);
+        }
+        if (self::isEmptyMarker($message)) {
+            if (! $retry) {
+                return self::stored($message);
+            }
+            if ($message->transcribed_at->gt(now()->subSeconds(self::RETRY_SECONDS))) {
+                throw new TranscriptionRefused('Já tentaste há instantes. Aguarda um minuto antes de tentar de novo.', 429);
+            }
         }
 
         if (! self::isVoiceNote($message)) {
@@ -84,13 +98,17 @@ class WhatsAppTranscriptionService
         try {
             // Outro pedido pode ter acabado entre a leitura e a reserva.
             $fresh = WhatsAppMessage::find($message->id);
-            if ($fresh && $fresh->transcription !== null && $fresh->transcription !== '') {
-                return ['text' => $fresh->transcription, 'transcribed_at' => $fresh->transcribed_at, 'cached' => true];
+            if ($fresh && (($fresh->transcription !== null && $fresh->transcription !== '')
+                || (self::isEmptyMarker($fresh) && $fresh->transcribed_at->gt(now()->subSeconds(self::RETRY_SECONDS))))) {
+                return self::stored($fresh);
             }
 
             try {
                 $result = $this->speech->transcribe($disk->path($path), (string) $message->media_mime);
             } catch (SpeechTranscriptionException $e) {
+                if (in_array($e->reason, ['no_speech', 'empty'], true)) {
+                    return $this->storeNoSpeech($message, $e);
+                }
                 // Custo e tempo, nunca o texto.
                 Log::warning('WhatsApp transcrição: o serviço falhou', [
                     'message_id'  => $message->id,
@@ -100,7 +118,7 @@ class WhatsAppTranscriptionService
                     'elapsed_ms'  => $e->elapsedMs,
                     'bytes'       => (int) $message->media_size,
                 ]);
-                $status = in_array($e->reason, ['no_speech', 'bad_audio', 'empty'], true) ? 422 : 503;
+                $status = $e->reason === 'bad_audio' ? 422 : 503;
 
                 throw new TranscriptionRefused($e->getMessage(), $status);
             }
@@ -122,10 +140,44 @@ class WhatsAppTranscriptionService
                 throw new TranscriptionRefused('O processo foi apagado ou o consentimento retirado entretanto.', 409);
             }
 
-            return ['text' => $result->text, 'transcribed_at' => $stored, 'cached' => false];
+            return ['text' => $result->text, 'transcribed_at' => $stored, 'cached' => false, 'no_speech' => false];
         } finally {
             Cache::forget($lockKey);
         }
+    }
+
+    private static function isEmptyMarker(WhatsAppMessage $m): bool
+    {
+        return $m->transcription === '' && $m->transcribed_at !== null;
+    }
+
+    /** @return array{text: string, transcribed_at: \Illuminate\Support\Carbon|null, cached: bool, no_speech: bool} */
+    private static function stored(WhatsAppMessage $m): array
+    {
+        return [
+            'text'           => (string) $m->transcription,
+            'transcribed_at' => $m->transcribed_at,
+            'cached'         => true,
+            'no_speech'      => (string) $m->transcription === '',
+        ];
+    }
+
+    /** Sem fala: grava o marcador vazio (para não voltar a pagar a cada clique). */
+    private function storeNoSpeech(WhatsAppMessage $message, SpeechTranscriptionException $e): array
+    {
+        Log::info('WhatsApp transcrição: sem fala', [
+            'message_id'  => $message->id,
+            'proposal_id' => $message->proposal_id,
+            'http_status' => $e->httpStatus,
+            'elapsed_ms'  => $e->elapsedMs,
+            'bytes'       => (int) $message->media_size,
+        ]);
+        $at = $this->store($message->id, (int) $message->proposal_id, '');
+        if ($at === null) {
+            throw new TranscriptionRefused('O processo foi apagado ou o consentimento retirado entretanto.', 409);
+        }
+
+        return ['text' => '', 'transcribed_at' => $at, 'cached' => false, 'no_speech' => true];
     }
 
     /**

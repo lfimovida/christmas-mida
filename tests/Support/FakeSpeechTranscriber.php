@@ -45,6 +45,6 @@ class FakeSpeechTranscriber implements SpeechTranscriber
             throw $this->failure;
         }
 
-        return new TranscriptionResult($this->text, 'rest', 200, (int) @filesize($path), 4.2, 321);
+        return new TranscriptionResult($this->text, 'fast', 200, (int) @filesize($path), 4.2, 321);
     }
 }

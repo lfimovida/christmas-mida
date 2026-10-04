@@ -8812,6 +8812,7 @@ class ProcessManagementController extends Controller
         // guardado vai sempre (a quem pode ver o ficheiro, como a rota).
         $isVoiceNote = \App\Services\WhatsAppTranscriptionService::isVoiceNote($m);
         $hasTranscription = $m->transcription !== null && $m->transcription !== '';
+        $noSpeech = ! $hasTranscription && $m->transcription === '' && $m->transcribed_at !== null;
         $transcribeUrl = $isVoiceNote && ! $hasTranscription && app(\App\Services\Speech\SpeechTranscriber::class)->configured()
             ? route('process.whatsapp.transcribe', ['proposalId' => $proposal->id, 'messageId' => $m->id])
             : null;
@@ -8820,6 +8821,7 @@ class ProcessManagementController extends Controller
             'hidden'            => false,
             'transcription'     => $hasTranscription ? $m->transcription : null,
             'transcribed_at_formatted' => $hasTranscription ? $m->transcribed_at?->format('d-m-Y H:i') : null,
+            'transcription_no_speech' => $isVoiceNote && $noSpeech,
             'transcribe_url'    => $transcribeUrl,
             'name'              => $stored ? \App\Services\WhatsAppMediaService::displayName($m) : null,
             'mime'              => $stored ? $m->media_mime : null,

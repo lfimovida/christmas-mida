@@ -760,11 +760,12 @@ Route::middleware('auth')->group(function () {
 
         // LF-1465 — «Transcrever» uma nota de voz da conversa. A pedido e uma vez
         // por mensagem (o 2.º clique devolve o texto guardado); cada chamada que
-        // chega ao Azure custa dinheiro, por isso o limite é curto.
+        // chega ao Azure custa dinheiro, por isso o limite é curto (limitador próprio,
+        // por utilizador: não partilha o contador com as outras rotas).
         Route::post('/{proposalId}/whatsapp/mensagens/{messageId}/transcrever', \App\Http\Controllers\WhatsAppTranscriptionController::class)
             ->whereNumber('proposalId')
             ->whereNumber('messageId')
-            ->middleware('throttle:20,1')
+            ->middleware('throttle:whatsapp-transcribe')
             ->name('process.whatsapp.transcribe');
 
         // Throttled since LF-152: a note addressed to the client can now carry a

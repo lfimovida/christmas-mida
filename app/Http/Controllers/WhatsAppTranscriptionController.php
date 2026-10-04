@@ -8,6 +8,7 @@ use App\Services\TranscriptionRefused;
 use App\Services\WhatsAppTranscriptionService;
 use App\Support\ProcessManagementAccess;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
 /**
@@ -21,7 +22,7 @@ use Illuminate\Support\Facades\Auth;
  */
 class WhatsAppTranscriptionController extends Controller
 {
-    public function __invoke(WhatsAppTranscriptionService $service, $proposalId, $messageId): JsonResponse
+    public function __invoke(Request $request, WhatsAppTranscriptionService $service, $proposalId, $messageId): JsonResponse
     {
         $user = Auth::user();
         if (! $user || ! ProcessManagementAccess::allows($user)) {
@@ -37,7 +38,7 @@ class WhatsAppTranscriptionController extends Controller
         $message = WhatsAppMessage::where('proposal_id', $proposal->id)->findOrFail($messageId);
 
         try {
-            $result = $service->transcribe($message);
+            $result = $service->transcribe($message, $request->boolean('retry'));
         } catch (TranscriptionRefused $e) {
             return response()->json(['message' => $e->getMessage()], $e->status);
         }
@@ -46,6 +47,7 @@ class WhatsAppTranscriptionController extends Controller
             'transcription'  => $result['text'],
             'transcribed_at' => $result['transcribed_at']?->format('d-m-Y H:i'),
             'cached'         => $result['cached'],
+            'no_speech'      => $result['no_speech'],
         ]);
     }
 }

@@ -118,6 +118,14 @@ test('um áudio escondido (sem permissão) não deixa texto nem botão no HTML',
     assert.ok(!html.includes('Transcrever') && !html.includes('Transcrição'), html);
 });
 
+test('sem fala: «Sem fala detetada» e «Tentar de novo»; o painel segue as props (useEffect)', () => {
+    const html = renderPage(WhatsAppMedia, { media: { ...voice, transcribe_url: '/x', transcription: null, transcription_no_speech: true }, messageId: 9, proposalId: 7 });
+    assert.ok(html.includes('Sem fala detetada'), html);
+    assert.ok(/<button[^>]*>Tentar de novo<\/button>/.test(html), html);
+    const src = readFileSync(new URL('../../resources/js/Components/ProcessManagement/WhatsAppMedia.jsx', import.meta.url), 'utf8');
+    assert.match(src, /useEffect\(\(\) => \{\s*setText\(transcription\);/, 'o texto re-sincroniza com as props');
+});
+
 test('a falha mostra a frase do servidor, ou uma genérica em pt-PT', () => {
     assert.strictEqual(mod.transcriptionErrorMessage({ response: { data: { message: 'O serviço de transcrição está ocupado.' } } }), 'O serviço de transcrição está ocupado.');
     assert.match(mod.transcriptionErrorMessage(new Error('Network Error')), /Não foi possível transcrever/);

@@ -7,7 +7,7 @@
 // `hidden` não há nome nem endereço, só a indicação de que houve um ficheiro.
 // O endereço é o da rota autenticada process.whatsapp.media, que volta a
 // verificar tudo — esconder um link nunca substitui recusar a rota.
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { router } from '@inertiajs/react';
 import axios from 'axios';
 import { FaPaperclip, FaSpinner } from 'react-icons/fa';
@@ -72,20 +72,30 @@ export function transcriptionErrorMessage(error) {
  * sem voltar a chamar o serviço). O botão só existe se o servidor mandou o
  * endereço; o texto guardado aparece sempre.
  */
-export function VoiceTranscription({ transcribeUrl = null, transcription = null, transcribedAt = null }) {
+export function VoiceTranscription({ transcribeUrl = null, transcription = null, transcribedAt = null, noSpeech = false }) {
     const [text, setText] = useState(transcription);
     const [at, setAt] = useState(transcribedAt);
+    const [empty, setEmpty] = useState(noSpeech);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState(null);
+
+    // O servidor manda: uma retirada de consentimento (ou o texto de outra
+    // visita) tem de limpar o painel aberto, não só o primeiro render.
+    useEffect(() => {
+        setText(transcription);
+        setAt(transcribedAt);
+        setEmpty(noSpeech);
+    }, [transcription, transcribedAt, noSpeech]);
 
     const run = async () => {
         if (loading || !transcribeUrl) return;
         setLoading(true);
         setError(null);
         try {
-            const res = await axios.post(transcribeUrl);
-            setText(res.data.transcription);
+            const res = await axios.post(transcribeUrl, empty ? { retry: true } : {});
+            setText(res.data.transcription || null);
             setAt(res.data.transcribed_at || null);
+            setEmpty(!!res.data.no_speech);
         } catch (e) {
             setError(transcriptionErrorMessage(e));
         } finally {
@@ -108,13 +118,14 @@ export function VoiceTranscription({ transcribeUrl = null, transcription = null,
 
     return (
         <div className="space-y-1">
+            {empty && <p className="text-[11px] text-gray-500" data-testid="whatsapp-no-speech">Sem fala detetada</p>}
             <button
                 type="button"
                 onClick={run}
                 disabled={loading}
                 className="text-[11px] font-bold text-primary underline underline-offset-2 hover:text-accent disabled:opacity-60 inline-flex items-center gap-1"
             >
-                {loading ? (<><FaSpinner className="animate-spin" /> A transcrever…</>) : 'Transcrever'}
+                {loading ? (<><FaSpinner className="animate-spin" /> A transcrever…</>) : (empty ? 'Tentar de novo' : 'Transcrever')}
             </button>
             {error && <p role="alert" className="text-[11px] text-red-600">{error}</p>}
         </div>
@@ -275,6 +286,7 @@ export default function WhatsAppMedia({ media, messageId, proposalId, categoryOp
                     transcribeUrl={media.transcribe_url}
                     transcription={media.transcription}
                     transcribedAt={media.transcribed_at_formatted}
+                    noSpeech={!!media.transcription_no_speech}
                 />
             )}
             {isVideo && (
