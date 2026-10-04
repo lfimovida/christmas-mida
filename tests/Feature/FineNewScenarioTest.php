@@ -287,6 +287,18 @@ class FineNewScenarioTest extends TestCase
         $this->assertSame(['CGD' => $b->id], SimulationMapService::finesForScenario($p, $scenarios[1]));
     }
 
+    public function test_an_untyped_legacy_fine_serves_the_usual_scenario_but_never_an_extra_one(): void
+    {
+        $p = $this->makeProposal();
+        $legacy = BankFine::create(['proposal_id' => $p->id, 'bank_name' => 'CGD', 'scenario_type' => null, 'path' => 'x/legacy.pdf']);
+        FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 0, 'scenario_type' => 'mista'] + $this->filled('CGD'));
+        FundingSimulationMap::create(['proposal_id' => $p->id, 'scenario_index' => 1, 'scenario_type' => 'mista', 'scenario_key' => 'k2', 'scenario_name' => 'Taxa mista 2'] + $this->filled('CGD'));
+        $scenarios = SimulationMapService::scenariosFor($p);
+
+        $this->assertSame(['CGD' => $legacy->id], SimulationMapService::finesForScenario($p, $scenarios[0]));
+        $this->assertSame([], SimulationMapService::finesForScenario($p, $scenarios[1]));
+    }
+
     public function test_the_client_choice_page_gets_the_new_scenario_with_its_name_and_its_fine(): void
     {
         $p = $this->makeProposal();
