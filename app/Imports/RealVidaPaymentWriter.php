@@ -85,6 +85,54 @@ class RealVidaPaymentWriter
         }
     }
 
+    /**
+     * LF-100262 — BUSINESS date of a lifted cancellation: when the policy
+     * became active again, not when the file was imported. Taken from the live
+     * receipt that proves it (the one that triggered the self-heal): its
+     * payment_date when paid, else its due_date, else its period_from — the
+     * earliest such date among the live receipts on/after the annulled period
+     * (the first one is what brought the policy back). Never earlier than the
+     * cancellation itself.
+     */
+    private function reactivationDate(Policy $policy, string $periodFrom): string
+    {
+        $dates = PolicyPayment::where('policy_id', $policy->id)
+            ->whereIn('payment_status', ['paid', 'in_collection', 'overdue'])
+            ->whereDate('period_from', '>=', $periodFrom)
+            ->get()
+            ->map(fn (PolicyPayment $p) => ($p->payment_status === 'paid' ? $p->payment_date : null)
+                ?? $p->due_date
+                ?? $p->period_from)
+            ->filter()
+            ->map(fn ($d) => Carbon::parse($d)->startOfDay());
+
+        $date = $dates->isEmpty() ? Carbon::today() : $dates->min();
+        $cancelled = Carbon::parse($policy->cancel_date)->startOfDay();
+
+        return ($date->lt($cancelled) ? $cancelled : $date)->toDateString();
+    }
+
+    /**
+     * One 'reactivated' history row per lift, idempotent: nothing is written
+     * when the policy's latest history row already is a reactivation (a
+     * re-import of the same file finds cancel_date already null and never gets
+     * here; this also covers a lift followed by a repeated one).
+     */
+    private function recordReactivation(Policy $policy, string $effectiveDate): void
+    {
+        $latest = PolicyStatusHistory::where('policy_id', $policy->id)->orderByDesc('id')->value('status');
+        if ($latest === 'reactivated') {
+            return;
+        }
+
+        PolicyStatusHistory::create([
+            'policy_id'      => $policy->id,
+            'status'         => 'reactivated',
+            'effective_date' => $effectiveDate,
+            'notes'          => 'RVS import: cancelamento levantado — recibo em vigor encontrado',
+        ]);
+    }
+
     private function stampCancellation(Policy $policy, array $paymentData): void
     {
         $cancelDate = $paymentData['due_date'] ?? $paymentData['payment_date'] ?? null;
@@ -137,11 +185,13 @@ class RealVidaPaymentWriter
                 // never a manual cancel_date.
                 if (!is_null($policy->cancel_date) && !is_null($policy->cancellation_cycle_year)) {
                     Log::info("Policy {$policy->number}: clearing false cancel_date ({$policy->cancel_date}) — live receipt found on/after {$periodFrom}");
+                    $reactivationDate = $this->reactivationDate($policy, $periodFrom);
                     $policy->update([
                         'cancel_date'              => null,
                         'cancellation_cycle_year'  => null,
                         'cancellation_cycle_month' => null,
                     ]);
+                    $this->recordReactivation($policy, $reactivationDate);
                 } else {
                     Log::info("Policy {$policy->number}: annulled receipt ({$periodFrom}) NOT treated as cancellation — policy still has live receipts");
                 }

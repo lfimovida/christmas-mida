@@ -25,8 +25,14 @@ class PolicyReactivationService
      * @param  Policy     $policy      the (currently cancelled) policy to reactivate
      * @param  User|null  $actor       who triggered it; null for CLI/system contexts
      * @param  string     $originNote  status-history note describing the origin
+     * @param  Carbon|null $effectiveDate  BUSINESS date: the day the policy became active
+     *                                    again. Callers that know it (an imported payment
+     *                                    date) pass it; null means "today", which is the
+     *                                    business date of a manual action. The moment of
+     *                                    registration is never this field — it is the
+     *                                    row's created_at (LF-100262).
      */
-    public function reactivate(Policy $policy, ?User $actor, string $originNote): void
+    public function reactivate(Policy $policy, ?User $actor, string $originNote, ?Carbon $effectiveDate = null): void
     {
         // Was the policy previously included in commissions as an active row?
         // Keeps the legacy is_reactivated flag meaningful for the wallet catch-up.
@@ -44,7 +50,7 @@ class PolicyReactivationService
         PolicyStatusHistory::create([
             'policy_id' => $policy->id,
             'status' => 'reactivated',
-            'effective_date' => Carbon::now()->toDateString(),
+            'effective_date' => ($effectiveDate ?? Carbon::now())->toDateString(),
             'changed_by' => $changedBy,
             'notes' => $originNote !== ''
                 ? $originNote
