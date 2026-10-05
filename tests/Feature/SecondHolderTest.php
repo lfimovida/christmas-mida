@@ -652,6 +652,116 @@ class SecondHolderTest extends TestCase
         $this->assertSame('maria@teste.pt', $otherLog->fresh()->recipient_email);
     }
 
+    /**
+     * LF-100488 round 2: o histórico só perde as linhas que o código escreve
+     * sobre ele (adição exacta; «<nome> respondeu ao email «»), nunca o nome
+     * solto noutras linhas; o email só com fronteiras.
+     *
+     * @return array{0: Proposal, 1: array<string,int>} processo e ids das linhas de controlo
+     */
+    private function removeWithHistoryCollisions(string $firstName, string $removedName, string $removedEmail, array $controls): array
+    {
+        $proposal = $this->makeProcess('Documentos em validação');
+        $proposal->loadProposalDetails();
+        $proposal->proposalDetails->accountHolders()->where('first_holder', true)->update(['name' => $firstName]);
+        $this->addHolder($this->creditManager, $proposal, ['name' => $removedName, 'email' => $removedEmail])
+            ->assertSessionHasNoErrors();
+
+        $ids = [];
+        foreach ($controls as $key => $text) {
+            $ids[$key] = ProposalStatusHistory::create([
+                'proposal_id' => $proposal->id, 'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id' => $this->creditManager->id, 'description' => $text,
+            ])->id;
+        }
+        $this->removeAddedHolder($this->creditManager, $proposal)->assertRedirect();
+
+        return [$proposal, $ids];
+    }
+
+    private function assertHistoryUntouched(array $controls, array $ids): void
+    {
+        foreach ($controls as $key => $text) {
+            $this->assertSame($text, ProposalStatusHistory::find($ids[$key])->description, "linha de controlo «{$key}» foi alterada");
+        }
+    }
+
+    public function test_removal_does_not_touch_a_first_holder_whose_name_contains_the_removed_name(): void
+    {
+        $ph = \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+        $controls = [
+            'reply1' => 'Ana Silva Costa respondeu ao email «Docs» com 1 documento assinado — aguarda validação.',
+            'free'   => 'Nota: falei com a Ana Silva ontem.',
+        ];
+        [$proposal, $ids] = $this->removeWithHistoryCollisions('Ana Silva Costa', 'Ana Silva', 'ana.s@teste.pt', $controls + [
+            'reply2' => 'Ana Silva respondeu ao email «Docs» com 1 documento assinado — aguarda validação.',
+        ]);
+
+        $this->assertHistoryUntouched($controls, $ids);
+        $this->assertSame($ph . ' respondeu ao email «Docs» com 1 documento assinado — aguarda validação.',
+            ProposalStatusHistory::find($ids['reply2'])->description);
+    }
+
+    public function test_removal_keeps_the_first_holders_reply_lines_when_both_have_the_same_name(): void
+    {
+        $controls = ['reply' => 'João Silva respondeu ao email «Docs» com 1 documento assinado — aguarda validação.'];
+        [$proposal, $ids] = $this->removeWithHistoryCollisions('João Silva', 'João Silva', 'joao2@teste.pt', $controls);
+
+        $this->assertHistoryUntouched($controls, $ids);
+        // A linha da adição é inequívoca (leva o email dele) e foi limpa.
+        $added = ProposalStatusHistory::where('proposal_id', $proposal->id)->where('description', 'like', '2.º titular adicionado:%')->first();
+        $this->assertStringNotContainsString('joao2@teste.pt', $added->description);
+        $this->assertStringContainsString('2.º titular adicionado: ' . \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER . ' (', $added->description);
+    }
+
+    public function test_removal_of_a_short_or_common_word_name_leaves_other_lines_byte_for_byte(): void
+    {
+        foreach (['Sá', 'Banco'] as $i => $removed) {
+            $controls = [
+                'a' => 'Rui Sá respondeu ao email «Docs» com 1 documento assinado — aguarda validação.',
+                'b' => 'Proposta enviada ao Banco CGD. Sá Nogueira Lda.',
+            ];
+            [, $ids] = $this->removeWithHistoryCollisions('Rui Sá', $removed, "x{$i}@teste.pt", $controls);
+            $this->assertHistoryUntouched($controls, $ids);
+        }
+    }
+
+    public function test_removing_ana_does_not_touch_joana_but_does_scrub_her_own_address(): void
+    {
+        $ph = \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+        $controls = [
+            'joana' => 'Contacto: joana@teste.pt, anaa@teste.pt, x.ana@teste.pt, ana@teste.pt.pt e ana@teste.ptx.',
+        ];
+        [, $ids] = $this->removeWithHistoryCollisions('João Silva', 'Ana Lima', 'ana@teste.pt', $controls + [
+            'own' => 'Enviado para (ana@teste.pt) e ANA@teste.pt.',
+        ]);
+
+        $this->assertHistoryUntouched($controls, $ids);
+        $this->assertSame("Enviado para ({$ph}) e {$ph}.", ProposalStatusHistory::find($ids['own'])->description);
+    }
+
+    public function test_removal_clears_the_recipient_holder_id_of_his_process_notes_only(): void
+    {
+        $proposal = $this->makeProcess('Documentos em validação');
+        $this->addHolder($this->creditManager, $proposal)->assertSessionHasNoErrors();
+        $proposal->loadProposalDetails();
+        $holders = $proposal->proposalDetails->accountHolders;
+        $second = $holders->firstWhere('first_holder', false);
+        $first = $holders->firstWhere('first_holder', true);
+
+        $mk = fn (int $holderId) => \App\Models\ProcessNote::create([
+            'proposal_id' => $proposal->id, 'user_id' => $this->creditManager->id,
+            'note' => 'n', 'recipient_holder_id' => $holderId,
+        ]);
+        $toSecond = $mk($second->id);
+        $toFirst = $mk($first->id);
+
+        $this->removeAddedHolder($this->creditManager, $proposal)->assertRedirect();
+
+        $this->assertNull($toSecond->fresh()->recipient_holder_id);
+        $this->assertSame($first->id, $toFirst->fresh()->recipient_holder_id);
+    }
+
     public function test_a_titular_registered_with_the_process_can_never_be_removed(): void
     {
         $proposal = $this->makeProcess('Documentos em validação');
