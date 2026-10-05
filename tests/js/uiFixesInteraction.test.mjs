@@ -15,7 +15,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import React from 'react';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { render, act } from './reactHarness.mjs';
@@ -65,9 +66,7 @@ export function useForm(initial) {
 `;
 globalThis.route = (name) => '/__route__/' + name;
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'uifix-login-'));
+const dir = bundleDir('uifix-login-');
 const stub = join(dir, 'inertia-stub.js');
 writeFileSync(stub, INERTIA_STUB);
 const out = join(dir, 'login.mjs');
