@@ -10,7 +10,9 @@ use App\Models\ProposalStatus;
 use App\Models\User;
 use App\Services\Insurance\RealVidaHabitacaoSimulator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Spatie\Permission\Models\Role;
+use Tests\Feature\Support\FakesRealVida;
 use Tests\TestCase;
 
 /**
@@ -24,6 +26,7 @@ use Tests\TestCase;
 class QuoteLifeInsuranceTest extends TestCase
 {
     use RefreshDatabase;
+    use FakesRealVida;
 
     protected function setUp(): void
     {
@@ -237,6 +240,89 @@ class QuoteLifeInsuranceTest extends TestCase
         $this->assertStringNotContainsString('internal-host', $response->json('message'));
     }
 
+    /**
+     * MED (revisão 4 do #337) — o tipo da excepção do simulador VH decide em
+     * QUE ramo este endpoint cai, e os dois ramos mostram coisas diferentes:
+     * `\RuntimeException` são as NOSSAS frases em pt-PT e vão para o ecrã da
+     * Gestora de Crédito; tudo o resto leva um texto fixo, porque a mensagem
+     * pode trazer coisas do segurador.
+     *
+     * `InsurerHttpException` («VH API call failed: HTTP 500») é técnica e em
+     * inglês: tem de cair no segundo ramo, como caía a `\Exception` que
+     * substituiu. Se alguém lhe mudar a classe-base para `\RuntimeException`,
+     * a frase aparece no Mapa de Simulações — a mesma família de defeito que o
+     * LF-1153 foi remover dos simuladores, mudada de ecrã.
+     */
+    public function test_an_insurer_http_failure_never_puts_its_technical_message_on_the_gc_screen(): void
+    {
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
+            $mock->shouldReceive('quoteMonthly')->andThrow(new \App\Exceptions\InsurerHttpException(
+                500,
+                '<html><body>Server Error in Application — internal-host:8443</body></html>',
+                'VH API call failed: HTTP 500'
+            ));
+        });
+
+        $response = $this->quote($this->makeProposal());
+
+        $response->assertStatus(422)->assertJson([
+            'success' => false,
+            'message' => 'O simulador da Real Vida não respondeu. Preencha o valor do nosso seguro à mão.',
+        ]);
+        // As duas primeiras são o discriminador de hoje: estão na MENSAGEM, e
+        // é a mensagem que o ramo `\RuntimeException` mostraria.
+        //
+        // As duas últimas são do CORPO, que hoje vive só na propriedade e
+        // nunca entra na mensagem («VH API call failed: HTTP {status}») — não
+        // teriam caminho para o ecrã nem com a classe-base trocada. Ficam como
+        // guarda para a frente: até este PR o serviço lançava
+        // `new \Exception('VH API call failed: ' . $response->body())`, com o
+        // corpo DENTRO da mensagem, e é essa combinação — corpo na mensagem
+        // mais a classe-base errada — que põe um hostname interno no Mapa de
+        // Simulações.
+        foreach (['VH API call failed', 'HTTP 500', 'internal-host', 'Server Error'] as $leak) {
+            $this->assertStringNotContainsString($leak, $response->getContent(), "«{$leak}» chegou ao ecrã da GC");
+        }
+    }
+
+    /** O contrato por trás do teste acima, dito directamente. */
+    public function test_the_insurer_http_exception_is_not_a_runtime_exception(): void
+    {
+        $e = new \App\Exceptions\InsurerHttpException(500, 'corpo', 'VH API call failed: HTTP 500');
+
+        $this->assertInstanceOf(\Exception::class, $e);
+        $this->assertNotInstanceOf(
+            \RuntimeException::class,
+            $e,
+            'quoteLifeInsurance() separa por este tipo: uma RuntimeException põe a mensagem no ecrã da GC.'
+        );
+    }
+
+    /**
+     * LF-100406 — sem credenciais da Real Vida a GC lê que o simulador não está
+     * configurado (a frase é nossa: `InsurerNotConfiguredException` é uma
+     * `\RuntimeException` via `InsurerUnavailableException`), e nada sai.
+     */
+    public function test_without_real_vida_credentials_the_gc_is_told_to_fill_it_by_hand_and_nothing_is_sent(): void
+    {
+        $this->fakeRealVida();
+
+        // Âncora: com credenciais o mesmo pedido chega ao SOAP falso.
+        $this->quote($this->makeProposal())->assertStatus(200)->assertJson(['success' => true]);
+        Http::assertSent(fn ($request) => str_contains($request->url(), 'apiSimuladorRH'));
+        $before = Http::recorded()->count();
+
+        config(['services.real_vida.vh.username' => '']);
+
+        $this->quote($this->makeProposal())
+            ->assertStatus(422)
+            ->assertJson([
+                'success' => false,
+                'message' => (new \App\Exceptions\InsurerNotConfiguredException())->getMessage(),
+            ]);
+        $this->assertSame($before, Http::recorded()->count(), 'Sem credenciais saiu um pedido para a Real Vida.');
+    }
+
     public function test_a_missing_birth_date_is_a_422_before_any_soap_call(): void
     {
         $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
@@ -246,6 +332,98 @@ class QuoteLifeInsuranceTest extends TestCase
         $this->quote($this->makeProposal(withBirthDate: false))
             ->assertStatus(422)
             ->assertJson(['success' => false]);
+    }
+
+    /**
+     * LF-100418 — o 422 diz QUE titular não tem a data e onde se preenche. Os
+     * nomes acabam em letras diferentes («Silva» / «Costa») para que um nome
+     * cortado ou trocado de titular se veja.
+     */
+    public function test_a_missing_birth_date_names_the_holder_who_needs_it(): void
+    {
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
+            $mock->shouldReceive('quoteMonthly')->never();
+        });
+
+        $proposal = $this->makeProposal(withBirthDate: false);
+
+        $message = $this->quote($proposal)->assertStatus(422)->json('message');
+        $this->assertSame(
+            'Falta a data de nascimento do 1.º titular (João Silva). Preencha-a em «Editar» no cartão do titular e simule de novo, ou preencha o seguro de vida à mão.',
+            $message
+        );
+
+        // Com um 2.º titular também sem data, a mensagem nomeia os dois.
+        (new AccountHolder())->forceFill([
+            'funding_proposal_id' => FundingProposal::where('proposal_id', $proposal->id)->value('id'),
+            'name'                => 'Maria Costa',
+            'email'               => 'maria@teste.pt',
+            'phone_number'        => '912345679',
+            'first_holder'        => false,
+            'birth_date'          => null,
+        ])->save();
+
+        $message = $this->quote($proposal->fresh())->assertStatus(422)->json('message');
+        $this->assertSame(
+            'Faltam as datas de nascimento do 1.º titular (João Silva) e do 2.º titular (Maria Costa). Preencha-as em «Editar» no cartão de cada titular e simule de novo, ou preencha o seguro de vida à mão.',
+            $message
+        );
+    }
+
+    private function addSecondHolder(Proposal $proposal, ?string $birthDate): void
+    {
+        (new AccountHolder())->forceFill([
+            'funding_proposal_id' => FundingProposal::where('proposal_id', $proposal->id)->value('id'),
+            'name'                => 'Maria Costa',
+            'email'               => 'maria2@teste.pt',
+            'phone_number'        => '912345670',
+            'first_holder'        => false,
+            'birth_date'          => $birthDate,
+        ])->save();
+    }
+
+    /**
+     * LF-100439 — dois titulares, os dois com data: a cotação leva as DUAS
+     * datas ao segurador e a resposta diz que cobre 2 pessoas.
+     */
+    public function test_two_dated_holders_are_both_quoted(): void
+    {
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
+            $mock->shouldReceive('quoteMonthly')
+                ->once()
+                ->withArgs(fn (array $input) => $input['birth_date_1'] === '1985-04-12'
+                    && $input['birth_date_2'] === '1988-11-23')
+                ->andReturn(['monthly' => 120.40, 'annual' => 1444.80, 'raw' => []]);
+        });
+
+        $proposal = $this->makeProposal();
+        $this->addSecondHolder($proposal, '1988-11-23');
+
+        $this->quote($proposal->fresh())
+            ->assertStatus(200)
+            ->assertJson(['success' => true, 'value' => '120,40€', 'holders' => 2]);
+    }
+
+    /**
+     * LF-100439 — o 2.º titular sem data de nascimento recusa com 422 e diz
+     * quem é. Antes ia `birth_date_2 = null` ao simulador, que cotava UMA
+     * pessoa para um crédito de duas (200, sem aviso).
+     */
+    public function test_a_second_holder_without_birth_date_is_a_422_naming_them(): void
+    {
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
+            $mock->shouldReceive('quoteMonthly')->never();
+        });
+
+        $proposal = $this->makeProposal();
+        $this->addSecondHolder($proposal, null);
+
+        $this->quote($proposal->fresh())
+            ->assertStatus(422)
+            ->assertExactJson([
+                'success' => false,
+                'message' => 'Falta a data de nascimento do 2.º titular (Maria Costa). Preencha-a em «Editar» no cartão do titular e simule de novo, ou preencha o seguro de vida à mão.',
+            ]);
     }
 
     public function test_a_consultant_cannot_quote(): void

@@ -10,6 +10,7 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Support\Facades\Event;
+use App\Support\MarketingTagsGuard;
 use App\Support\QueueWorkerGuard;
 use Illuminate\Foundation\Console\AboutCommand;
 
@@ -21,6 +22,15 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        // O canal `mail` das notificações com o reenvio dos financiamentos
+        // quando o relay recusa a GC como remetente (GcSenderFallback). O
+        // ChannelManager resolve o MailChannel pelo container, por isso o
+        // nome do canal continua `mail` para tudo o que o lê.
+        $this->app->bind(
+            \Illuminate\Notifications\Channels\MailChannel::class,
+            \App\Notifications\Channels\GcFallbackMailChannel::class,
+        );
+
         // Mida AI agent: resolve the chat provider from config. Only Azure
         // OpenAI is wired today; the contract keeps room for more providers.
         $this->app->bind(
@@ -28,6 +38,13 @@ class AppServiceProvider extends ServiceProvider
             fn () => match (config('services.mida.provider', 'azure')) {
                 default => new \App\Services\Mida\AzureOpenAIProvider(),
             }
+        );
+
+        // LF-100372 — as caixas de email das gestoras lêem-se por IMAP; os
+        // testes do poller trocam o conector por um falso.
+        $this->app->bind(
+            \App\Services\ProcessEmail\MailboxConnector::class,
+            \App\Services\ProcessEmail\ImapConnector::class
         );
 
         // LF-1165 — a extração da FINE partilha o provider da Mida mas NÃO o
@@ -46,6 +63,8 @@ class AppServiceProvider extends ServiceProvider
                     temperature: (float) config('services.fine.temperature'),
                     // LF-100211 (M1/O1) — JSON mode: nada de `{…},{…}` nem contas no value.
                     responseFormat: ['type' => 'json_object'],
+                    // LF-100447 — a FINE lida como imagens demora mais de 60 s.
+                    requestTimeoutSeconds: (int) config('services.fine.request_timeout_seconds'),
                 ),
             });
 
@@ -73,6 +92,11 @@ class AppServiceProvider extends ServiceProvider
         // email seja entregue, em silêncio. Isto grita (log `error` → Sentry)
         // em vez de bloquear; ver App\Support\QueueWorkerGuard.
         QueueWorkerGuard::check();
+
+        // LF-1135 — a simétrica: com os valores por omissão do tracking agora
+        // vazios, produção SEM as variáveis definidas fica sem tags nenhumas,
+        // em silêncio. Mesmo desenho (log `error` → Sentry, nunca uma exceção).
+        MarketingTagsGuard::check();
 
         AboutCommand::add('Filas (LF-100160)', fn () => [
             'Worker' => QueueWorkerGuard::aboutLine(),
@@ -191,6 +215,44 @@ class AppServiceProvider extends ServiceProvider
         // Com o LF-1129 (#241) aterrado, request->ip() já é o IP do cliente e
         // esse risco deixou de existir nesta forma — os tetos podem ser
         // revistos, no LF-100138 e não aqui.
+        // LF-100244 — a proposta de compra pelo link público é a porta mais
+        // aberta da F5: escrita anónima, num link feito para circular com o
+        // anúncio. DOIS baldes, pelas mesmas razões do `marketing-consent`:
+        //
+        //  - por TOKEN, para que um IP partilhado (NAT/CGNAT de um escritório,
+        //    um proxy de cliques de email) não consiga impedir um comprador
+        //    genuíno de enviar a proposta dele gastando o balde de outro;
+        //  - por IP, folgado, porque o token vem de quem chama e variá-lo
+        //    abriria baldes novos sem limite — cada pedido custa uma consulta.
+        //
+        // Dez por minuto no mesmo link é muito acima do que uma pessoa a
+        // preencher um formulário alcança, e bem abaixo do que serve para
+        // encher o ecrã do consultor de propostas falsas.
+        RateLimiter::for('public-real-estate-offer', fn (Request $request) => [
+            Limit::perMinute(10)->by('re-offer-token:'.($request->route('token') ?: $request->ip())),
+            Limit::perMinute(60)->by('re-offer-ip:'.$request->ip()),
+        ]);
+
+        // LF-100244 (M3 da revisão) — o CPCV assinado que chega de fora é um
+        // upload ANÓNIMO de 16 MB. O raciocínio do tecto foi escrito ao lado,
+        // para a proposta, e não tinha sido aplicado aqui.
+        //
+        // Os números são mais apertados do que os da proposta e por uma razão:
+        // este link vai para UMA pessoa, não circula com o anúncio, e um envio
+        // substitui o anterior. Ninguém legítimo precisa de mais do que isto —
+        // corrigir um PDF errado são dois ou três envios, não trinta.
+        RateLimiter::for('public-real-estate-cpcv', fn (Request $request) => [
+            Limit::perMinute(5)->by('re-cpcv-token:'.($request->route('token') ?: $request->ip())),
+            Limit::perMinute(30)->by('re-cpcv-ip:'.$request->ip()),
+        ]);
+
+        // LF-1459 — a resposta do cliente ao email do processo: o mesmo
+        // raciocínio do CPCV (upload anónimo, link de uma pessoa, uma resposta).
+        RateLimiter::for('public-client-email-reply', fn (Request $request) => [
+            Limit::perMinute(5)->by('client-reply-token:'.($request->route('token') ?: $request->ip())),
+            Limit::perMinute(30)->by('client-reply-ip:'.$request->ip()),
+        ]);
+
         RateLimiter::for('public-real-estate-lead', fn (Request $request) => [
             Limit::perMinute(10)->by($sessionBucket($request, 'lead')),
             Limit::perMinute(300)->by('lead-ip:'.$request->ip()),
@@ -230,6 +292,35 @@ class AppServiceProvider extends ServiceProvider
         // por pessoa.
         RateLimiter::for('credit-simulator-internal', fn (Request $request) => Limit::perMinute(20)
             ->by('cs-internal:'.($request->user()?->id ?: $sessionBucket($request, 'guest'))));
+
+        // LF-100482 — um `throttle:N,M` sem nome usa a mesma chave (user id, ou
+        // IP em visitantes) em TODAS as rotas, logo partilha UM contador: os
+        // heartbeats do vídeo (~1 a cada 4 s) esgotavam a quota e o primeiro
+        // `POST tickets` do minuto dava 429. Um limitador com nome por família
+        // de rotas mantém o mesmo N/minuto de antes, mas independente. Chave:
+        // utilizador autenticado, senão IP (como o throttle sem nome).
+        foreach ([
+            'microsite-contact' => 10,
+            'rgpd-whatsapp-consent' => 10,
+            'mida-assets-upload' => 10,
+            'process-whatsapp-save-document' => 30,
+            'process-notes' => 20,
+            'process-client-email-send' => 20,
+            'process-email-connect' => 5,
+            'process-email-sync' => 6,
+            'process-email-send' => 20,
+            'process-email-summarize' => 10,
+            'whatsapp-webhook-verify' => 30,
+            'whatsapp-webhook-handle' => 300,
+            'tickets-store' => 10,
+            'tickets-comment' => 30,
+            'academy-video-progress' => 40,
+            'email-verification-verify' => 6,
+            'email-verification-send' => 6,
+        ] as $name => $perMinute) {
+            RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
+                ->by($request->user()?->id ?: $request->ip()));
+        }
 
         // Implicitly grant "Super Admin" role all permissions
         // This works in the app by using gate-related functions like auth()->user->can() and @can()

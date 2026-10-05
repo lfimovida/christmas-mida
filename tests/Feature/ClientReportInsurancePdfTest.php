@@ -69,6 +69,9 @@ class ClientReportInsurancePdfTest extends TestCase
             'proposal_status_id' => $status->id,
             'credit_manager_id'  => $gc->id,
             'stage'              => 'Documentos Aprovados',
+            // Fixture anterior ao fluxo de consentimento: o que se testa aqui não é o RGPD
+            // (esse portão tem o seu teste: OutgoingSendGuardsTest).
+            'rgpd_consent_flow_exempt' => true,
             'priority'           => 'media',
         ]);
 
@@ -147,6 +150,28 @@ class ClientReportInsurancePdfTest extends TestCase
             return $mail->withInsurancePdf === false
                 && in_array('Mapa de Simulacoes.pdf', $names, true)
                 && count($names) === 1; // sem FINEs neste processo, só o mapa
+        });
+    }
+
+    /** LF-100380 (validation 29/09, finding 4): two offers of one bank never reach the client as two identical file names. */
+    public function test_two_offers_of_one_bank_are_attached_under_their_own_names(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('private');
+        $gc = $this->makeGc();
+        $proposal = $this->makeProposal($gc);
+        foreach ([null, 'CGD – Aquisição + obras'] as $i => $label) {
+            $path = "fines/{$proposal->id}/fine-{$i}.pdf";
+            \Illuminate\Support\Facades\Storage::disk('private')->put($path, '%PDF-1.4');
+            \App\Models\BankFine::create(['proposal_id' => $proposal->id, 'bank_name' => 'CGD', 'scenario_type' => 'mista', 'offer_label' => $label, 'path' => $path, 'original_name' => 'FINE.pdf', 'size' => 8]);
+        }
+
+        $this->send($gc, $proposal)->assertStatus(302)->assertSessionHasNoErrors();
+
+        Mail::assertSent(ClientReportMail::class, function (ClientReportMail $mail) {
+            $names = array_map(fn ($a) => $a['name'] ?? '', $mail->attachmentFiles);
+
+            return in_array('FINE.pdf', $names, true)
+                && in_array('FINE - CGD - Aquisicao + obras.pdf', $names, true);
         });
     }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
     ACCEPT_ALL,
     CONSENT_OPEN_EVENT,
@@ -20,6 +20,66 @@ const DECISION_BUTTON =
 /** Tertiary action ("Personalizar" / "Guardar preferências") — deliberately quieter than both decisions. */
 const TERTIARY_BUTTON =
     'rounded-lg border border-white/25 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-white/10';
+
+/**
+ * LF-100296 — the notice is `fixed`, so it occupies no space in the flow and
+ * simply lands on top of whatever is at the bottom of the page. On a short
+ * public page that is the page's own action: on the buyer's proposal page the
+ * «Enviar proposta» button sits at the bottom of a `min-h-screen` container,
+ * `elementFromPoint` on it returned the notice, and the click did nothing —
+ * no POST, no error. Scrolling was no way out either, because on a tall
+ * window the document is exactly the height of the window and there is no
+ * scroll at all.
+ *
+ * While the notice is on screen it therefore publishes its REAL height (it
+ * changes with the width, as the text wraps, and when "Personalizar" opens)
+ * into a custom property and marks the <html>. `resources/css/app.css` is
+ * what acts on it: it reserves that strip at the bottom of the page and
+ * shrinks the `min-h-screen` containers by the same amount. Both marks are
+ * removed the moment a choice is recorded, so no page keeps a dead band at
+ * the bottom — and nothing is reserved where the notice never renders, which
+ * matters because it is mounted globally (app.jsx) and also shows to a
+ * logged-in user who has never answered.
+ */
+const NOTICE_OPEN_CLASS = 'lf-cookie-notice-open';
+
+/**
+ * LF-100327 — on a wide but SHORT window (a 1366×681 laptop) the notice took
+ * 203 px, and under the 450 px hero of the authenticated layout that was the
+ * whole first screen: the first row of /notificacoes (the bell's target) sat
+ * under it and did not take the click. There, while the categories are
+ * closed, text and buttons share one row with tighter padding. Nothing
+ * changes on phones or on tall windows. Both decisions keep the same size and
+ * prominence (see DECISION_BUTTON).
+ */
+const COMPACT_WIDE_SHORT =
+    '[@media(min-width:1024px)_and_(max-height:800px)]:max-w-none [@media(min-width:1024px)_and_(max-height:800px)]:flex-row [@media(min-width:1024px)_and_(max-height:800px)]:items-center [@media(min-width:1024px)_and_(max-height:800px)]:gap-8 [@media(min-width:1024px)_and_(max-height:800px)]:py-3';
+/**
+ * Revisão do #392 — na linha compacta o grupo de botões era um item flex que
+ * encolhia: a 1024×800 (e a 1366×768) «Rejeitar não essenciais» partia em três
+ * linhas (80 px) e «Aceitar todos» em duas (60 px). Os dois botões de decisão
+ * deixavam de ter o mesmo tamanho, que é a regra do DECISION_BUTTON. Na forma
+ * compacta o grupo não encolhe e os rótulos não partem; quem cede é o texto.
+ */
+const COMPACT_WIDE_SHORT_ACTIONS =
+    '[@media(min-width:1024px)_and_(max-height:800px)]:shrink-0 [@media(min-width:1024px)_and_(max-height:800px)]:whitespace-nowrap';
+/** Na mesma forma compacta o texto passa a `text-sm` (o tamanho que já tem no telemóvel), para a linha caber ao lado dos botões inteiros. */
+const COMPACT_WIDE_SHORT_TEXT = '[@media(min-width:1024px)_and_(max-height:800px)]:text-sm';
+const NOTICE_HEIGHT_VAR = '--lf-cookie-notice-height';
+/**
+ * LF-100418 (resto da LF-100327) — no telemóvel (< 640 px) o aviso media ~377
+ * px a 390×844 e tapava a 1.ª notificação de /notificacoes, mesmo com o herói
+ * encolhido (ver `lf-hero-above-cookies` em app.css). Enquanto as categorias
+ * estão fechadas, os dois botões de decisão partilham uma linha, numa grelha
+ * de duas colunas iguais: a linha estica os dois à mesma altura, por isso
+ * continuam com o mesmo tamanho e proeminência (DECISION_BUTTON), mesmo que
+ * «Rejeitar não essenciais» parta em duas linhas. «Personalizar» fica por
+ * baixo, a toda a largura. O texto e as ligações não mudam.
+ */
+const COMPACT_PHONE = 'max-sm:gap-3 max-sm:py-4';
+const COMPACT_PHONE_ACTIONS = 'max-sm:grid max-sm:grid-cols-2';
+const COMPACT_PHONE_TERTIARY = 'max-sm:order-last max-sm:col-span-2';
+
 
 /**
  * The non-essential categories, in the order and wording of the published
@@ -61,6 +121,7 @@ export default function CookieConsentBanner() {
     const [visible, setVisible] = useState(false);
     const [showDetails, setShowDetails] = useState(false);
     const [preferences, setPreferences] = useState(DENY_ALL);
+    const panelRef = useRef(null);
 
     useEffect(() => {
         // Deliberately after mount: reading document.cookie during render would
@@ -81,6 +142,60 @@ export default function CookieConsentBanner() {
         return () => window.removeEventListener(CONSENT_OPEN_EVENT, reopen);
     }, []);
 
+    // Keeps the reserved strip equal to what is actually rendered — see
+    // NOTICE_OPEN_CLASS above for why the strip has to exist at all.
+    useEffect(() => {
+        const root = document.documentElement;
+
+        const clear = () => {
+            root.classList.remove(NOTICE_OPEN_CLASS);
+            root.style.removeProperty(NOTICE_HEIGHT_VAR);
+        };
+
+        if (!visible) {
+            clear();
+            return undefined;
+        }
+
+        const publish = () => {
+            const panel = panelRef.current;
+
+            if (!panel) {
+                return;
+            }
+
+            root.style.setProperty(
+                NOTICE_HEIGHT_VAR,
+                `${Math.ceil(panel.getBoundingClientRect().height)}px`,
+            );
+            root.classList.add(NOTICE_OPEN_CLASS);
+        };
+
+        publish();
+
+        // The height is not a constant: the text wraps differently with the
+        // width, and "Personalizar" adds the category list. Measure, never
+        // assume — a hard-coded strip is wrong on the very first line wrap.
+        const observer =
+            typeof ResizeObserver === 'undefined'
+                ? null
+                : new ResizeObserver(publish);
+
+        if (observer && panelRef.current) {
+            observer.observe(panelRef.current);
+        }
+
+        // Fallback for browsers without ResizeObserver, where a width change
+        // is the common reason the height moves.
+        window.addEventListener('resize', publish);
+
+        return () => {
+            observer?.disconnect();
+            window.removeEventListener('resize', publish);
+            clear();
+        };
+    }, [visible]);
+
     const decide = useCallback((choice) => {
         saveConsent(choice);
         setVisible(false);
@@ -97,12 +212,19 @@ export default function CookieConsentBanner() {
 
     return (
         <div
+            ref={panelRef}
             role="dialog"
             aria-modal="false"
             aria-labelledby="cookie-consent-title"
             className="fixed inset-x-0 bottom-0 z-[60] border-t border-white/10 bg-neutral-900 text-white shadow-[0_-8px_30px_rgba(0,0,0,0.35)]"
         >
-            <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5 sm:px-6 sm:py-6">
+            {/* LF-100258 — no mobile a faixa não pode tapar o formulário:
+                altura limitada com scroll interno; escolhas e proeminência
+                iguais (ver comentário do DECISION_BUTTON). */}
+            {/* LF-100327 — janelas largas e BAIXAS (portátil a 1366×681):
+                sem as categorias abertas, texto e botões ficam numa linha só
+                e o padding encolhe. Ver COMPACT_WIDE_SHORT. */}
+            <div className={`mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5 sm:px-6 sm:py-6 max-h-[62vh] overflow-y-auto sm:max-h-none sm:overflow-visible ${showDetails ? '' : `${COMPACT_WIDE_SHORT} ${COMPACT_PHONE}`}`}>
                 <div>
                     <p
                         id="cookie-consent-title"
@@ -110,7 +232,7 @@ export default function CookieConsentBanner() {
                     >
                         Cookies
                     </p>
-                    <p className="mt-2 text-sm leading-relaxed text-white/80 sm:text-base">
+                    <p className={`mt-2 text-sm leading-relaxed text-white/80 sm:text-base ${showDetails ? '' : COMPACT_WIDE_SHORT_TEXT}`}>
                         Utilizamos cookies estritamente necessários ao
                         funcionamento do website. Com o seu consentimento,
                         utilizamos também cookies de análise, funcionalidade e
@@ -190,7 +312,7 @@ export default function CookieConsentBanner() {
                     </div>
                 )}
 
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-3">
+                <div className={`flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-3 ${showDetails ? '' : `${COMPACT_WIDE_SHORT_ACTIONS} ${COMPACT_PHONE_ACTIONS}`}`}>
                     {showDetails ? (
                         <button
                             type="button"
@@ -203,7 +325,7 @@ export default function CookieConsentBanner() {
                         <button
                             type="button"
                             onClick={() => setShowDetails(true)}
-                            className={TERTIARY_BUTTON}
+                            className={`${TERTIARY_BUTTON} ${COMPACT_PHONE_TERTIARY}`}
                         >
                             Personalizar
                         </button>

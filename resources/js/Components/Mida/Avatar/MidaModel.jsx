@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { useAnimations, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
+import { useVisualAssetLease } from "./visualAssetCache";
 
 // Bump MODEL_VERSION whenever public/mida/avatar/mida.glb changes so browsers
 // (and the CDN/proxy) do not keep serving the previous model.
@@ -36,9 +37,12 @@ const rand = (min, max) => min + Math.random() * (max - min);
  * speaking, greet. Morph targets (any subset, possibly none): viseme_* ,
  * blink / eyeBlinkLeft / eyeBlinkRight, mouthSmile, ...
  */
-const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion = false, lipSync = false, variant = "bust" }, ref) {
+const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion = false, lipSync = false, variant = "bust", assetUrls = null, sceneConfig = null }, ref) {
     const group = useRef(null);
-    const { scene, animations } = useGLTF(variant === "full" ? MODEL_URL_FULL : MODEL_URL);
+    const url = variant === "full" ? assetUrls?.full || MODEL_URL_FULL : assetUrls?.bust || MODEL_URL;
+    const { scene, animations } = useGLTF(url);
+    const dynamicUrl = assetUrls?.[variant] || null;
+    useVisualAssetLease(dynamicUrl, scene);
     const { actions, names } = useAnimations(animations, group);
 
     // Every mesh in the scene that carries morph targets, so setMorph/setViseme
@@ -47,12 +51,13 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
     useEffect(() => {
         const meshes = [];
         scene.traverse((obj) => {
+            if (obj.isMesh && variant === "full") obj.castShadow = true;
             if (obj.isMesh && obj.morphTargetDictionary && obj.morphTargetInfluences) {
                 meshes.push(obj);
             }
         });
         morphMeshes.current = meshes;
-    }, [scene]);
+    }, [scene, variant]);
 
     const hasMorph = (name) =>
         morphMeshes.current.some((mesh) => mesh.morphTargetDictionary[name] !== undefined);
@@ -256,8 +261,14 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
     });
 
     return (
-        <group ref={group} dispose={null}>
-            <primitive object={scene} />
+        <group
+            position={[sceneConfig?.avatar_x ?? 0, sceneConfig?.avatar_y ?? 0, sceneConfig?.avatar_z ?? 0]}
+            rotation={[0, THREE.MathUtils.degToRad(sceneConfig?.avatar_rotation_y ?? 0), 0]}
+            scale={sceneConfig?.model_scale ?? 1}
+        >
+            <group ref={group} dispose={null}>
+                <primitive object={scene} />
+            </group>
         </group>
     );
 });

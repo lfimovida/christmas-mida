@@ -1,0 +1,548 @@
+<?php
+
+namespace App\Services\Mida;
+
+use App\Http\Controllers\HomepageController;
+use App\Models\User;
+use App\Support\DashboardObjectiveShortcuts;
+use App\Support\HomepageNavigationAccess;
+use App\Support\ProcessManagementAccess;
+use App\Support\ReviewProposalsAccess;
+use App\Support\VisualDesignerAccess;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
+
+/** Only named, read-only platform pages may become browser actions. */
+class MidaNavigation
+{
+    public const DESTINATIONS = [
+        // Personal commissions by default; CEO/FinancialDirector resolve to the
+        // financial card's route below.
+        'monthly_receipts' => ['comissoes', 'os recibos do mês'],
+        'commissions' => ['comissoes', 'as comissões'],
+        'processes' => ['processes', 'os processos de crédito'],
+        // O simulador interno: a página «Simular» (/simular) oferece-o a todos
+        // os perfis autenticados. O `verified` da rota não trava ninguém (User
+        // não implementa MustVerifyEmail), por isso a Mida também não exige.
+        'credit_simulator' => ['credit-simulator.internal', 'o simulador de crédito'],
+        'policies' => ['proposal.review', 'as apólices'],
+        'at_risk_policies' => ['reminders.at-risk', 'as apólices em risco'],
+        'leads' => ['leads.index', 'as leads'],
+        'documents' => ['documents', 'os documentos'],
+        'notifications' => ['notifications.index', 'as notificações'],
+        'calendar' => ['calendar', 'o calendário'],
+    ];
+
+    /**
+     * Perfis a quem a plataforma mostra o cartão «Centro de Leads» na homepage.
+     *
+     * A rota /leads só exige sessão + email confirmado, mas em 17/09/2026 o
+     * produto decidiu (LF-100250) que os perfis de crédito, marketing e academia
+     * NÃO recebem o cartão. Abrir /leads para esses perfis punha a Mida a
+     * oferecer um ecrã que a plataforma acabou de esconder — não é fuga de dados
+     * (o LeadController filtra por estrutura), é a assistente a contradizer uma
+     * decisão de produto.
+     *
+     * A audiência do cartão vive nos imports JSX das homepages, não numa lista
+     * partilhada; não há fonte única de onde derivar isto em PHP. SuperAdmin
+     * usa a homepage CEO através de HomepageController::homepageRole(). Para a lista
+     * não voltar a divergir, MidaLeadCentreAudienceTest recalcula-a a partir da
+     * árvore de componentes (Pages/Homepage/<Role>.jsx → … → LeadCenter) e falha
+     * se deixar de coincidir com esta constante. A decisão de produto está
+     * registada em tests/js/homepageLeadCenterCard.test.mjs.
+     */
+    public const LEAD_CENTRE_ROLES = [
+        'CEO', 'Consultant', 'Coordinator', 'JuniorDistrictDirector',
+        'NationalCoordinator', 'OperationsDirector', 'TeamDirector',
+    ];
+
+    /** The Academy cards use their own pages rather than the generic library/calendar. */
+    public const ACADEMY_DESTINATIONS = [
+        'AcademyDirector' => ['documents' => 'academy.documents.index', 'calendar' => 'academy.schedule.index'],
+        'Trainer' => ['documents' => 'academy.trainer.documents.index', 'calendar' => 'academy.trainer.schedule.index'],
+        'Trainee' => ['documents' => 'academy.trainee.documents', 'calendar' => 'academy.trainee.schedule'],
+    ];
+
+    /**
+     * O substantivo de cada destino, em ascii minúsculo, como o utilizador (ou a
+     * Mida) lhe chama. Partilhado por explicitCommand() — que lê o turno do
+     * utilizador — e por claimedDestination(), que lê o que a Mida diz ter feito.
+     * Ordem importa: 'apolices em risco' tem de ser testado antes de 'apolices'.
+     */
+    private const TARGET_NOUNS = [
+        'calendar' => 'calendario',
+        'notifications' => 'notificacoes',
+        // Antes de «processos de credito»: sem destino próprio, o modelo
+        // mandava «abre o simulador de crédito» para /processos.
+        'credit_simulator' => 'simulador de credito(?: habitacao)?',
+        'processes' => 'processos(?: de credito)?',
+        'at_risk_policies' => 'apolices em risco',
+        'policies' => 'apolices',
+        'documents' => 'documentos',
+        // «Centro de Leads» é o nome que a plataforma dá ao ecrã na homepage.
+        'leads' => '(?:centro de )?leads',
+        'monthly_receipts' => 'recibos?(?: (?:do|deste) mes)?',
+        'commissions' => 'comissoes',
+    ];
+
+    /**
+     * Recognise only a complete, explicit command from the current user turn.
+     * Negations, quotations, compound requests and unsupported filters fall
+     * through to the model; never infer an action from the assistant's text.
+     */
+    public function explicitCommand(string $text): ?array
+    {
+        $text = Str::squish(Str::lower(Str::ascii($text)));
+        $text = preg_replace('/[.!?]+$/', '', $text);
+        $prefix = '(?:mida[, ]+)?(?:por favor[, ]+)?(?:abre|abrir|abra|mostra|mostrar|mostre|quero ver|quero abrir|vai para|ir para) ';
+        $page = '(?:(?:a pagina|o ecra) (?:de|do|da|dos|das) )?';
+        $article = '(?:(?:o|a|os|as|meu|minha|meus|minhas) )*';
+        foreach (self::TARGET_NOUNS as $destination => $target) {
+            if (preg_match('/\A' . $prefix . $page . $article . $target . '(?:,? por favor)?\z/', $text)) {
+                return ['destination' => $destination];
+            }
+        }
+
+        return null;
+    }
+
+
+    /**
+     * Interjeições que a Mida põe antes da frase que interessa. Não mudam o que
+     * a frase afirma, por isso não podem impedir a ancoragem na oração principal.
+     */
+    private const INTERJECTIONS = 'claro|com certeza|certamente|certo|perfeito|sem problema|sem problemas'
+        . '|ok|okay|muito bem|combinado|entendido|com todo o gosto|com gosto|otimo|excelente|boa|sim'
+        . '|feito|pronto|aqui esta|aqui tem|ora bem|e claro';
+
+    /**
+     * Advérbios que se intrometem entre as peças da forma verbal sem lhe mudar a
+     * força: «vou JÁ abrir», «estou a abrir JÁ», «a abrir, DE IMEDIATO, o …».
+     * `também` está cá por causa do MEDIUM A: «Vou abrir TAMBÉM os processos»
+     * é a forma exacta da segunda afirmação que ficava de pé por cumprir.
+     */
+    private const ADVERBS = 'ja|agora|entao|de imediato|imediatamente|desde ja|de seguida|a seguir'
+        . '|rapidamente|neste momento|em seguida|tambem|igualmente';
+
+    /**
+     * Marcas de que a frase NÃO afirma um facto presente: negação, condição,
+     * frequência, sequência, modalidade. Bastam em qualquer ponto da frase —
+     * «vou abrir o calendário SÓ DEPOIS DE confirmar» tem a condição no fim.
+     *
+     * O `(?<!-)` antes de `se` deixa passar o clítico reflexo («carrega-se»),
+     * que não é a conjunção condicional.
+     */
+    private const NOT_ASSERTIVE = 'nao|nunca|jamais|caso|quando|sempre que|assim que|logo que'
+        . '|depois de|antes de|da proxima vez|so|apenas|somente|normalmente|geralmente|habitualmente'
+        . '|costumo|costumamos|em vez de|ao inves de|talvez|enquanto|desde que|a menos que|embora'
+        . '|apesar|posso|podia|poderia|podemos|devo|deveria|devia|quiser|queira|quisesse|primeiro';
+
+    /**
+     * Morfologia de cada verbo que pode afirmar uma navegação, escrita à mão
+     * porque PT-PT não a deriva de um radical (-ar/-er/-ir divergem e há
+     * irregulares: «naveguei», «carreguei»).
+     *
+     * `clitic` é o radical que fica quando o clítico se junta ao infinitivo e
+     * come o -r: «levá-lo» → ascii «leva-lo», «redirecioná-lo» → «redireciona-lo».
+     */
+    private const VERB_FORMS = [
+        'abrir' => ['abrir', 'abri', 'abri|abrimos', 'abrirei|abriremos', 'abrindo', 'abro'],
+        'redirecionar' => ['redirecionar', 'redireciona', 'redirecionei|redirecionamos', 'redirecionarei|redirecionaremos', 'redirecionando', 'redireciono'],
+        'encaminhar' => ['encaminhar', 'encaminha', 'encaminhei|encaminhamos', 'encaminharei|encaminharemos', 'encaminhando', 'encaminho'],
+        'levar' => ['levar', 'leva', 'levei|levamos', 'levarei|levaremos', 'levando', 'levo'],
+        'mostrar' => ['mostrar', 'mostra', 'mostrei|mostramos', 'mostrarei|mostraremos', 'mostrando', 'mostro'],
+        'apresentar' => ['apresentar', 'apresenta', 'apresentei|apresentamos', 'apresentarei|apresentaremos', 'apresentando', 'apresento'],
+        'exibir' => ['exibir', 'exibi', 'exibi|exibimos', 'exibirei|exibiremos', 'exibindo', 'exibo'],
+        'navegar' => ['navegar', 'navega', 'naveguei|navegamos', 'navegarei|navegaremos', 'navegando', 'navego'],
+        'aceder' => ['aceder', 'acede', 'acedi|acedemos', 'acederei|acederemos', 'acedendo', 'acedo'],
+        'carregar' => ['carregar', 'carrega', 'carreguei|carregamos', 'carregarei|carregaremos', 'carregando', 'carrego'],
+    ];
+
+    /**
+     * Os verbos cujo sentido é SEMPRE «mudar o utilizador de ecrã».
+     *
+     * Os restantes (`mostrar`, `apresentar`, `exibir`, `navegar`, `aceder`,
+     * `carregar`) tanto podem querer dizer isso como outra coisa inteiramente:
+     * «A carregar os documentos do recibo para o servidor», «Vou navegar para as
+     * apólices consigo ao telefone». Continuam a contar como afirmação — senão
+     * perdíamos metade das detecções do PT-PT real — mas só estes quatro dão
+     * confiança suficiente para REESCREVER uma frase que não foi cumprida (ver
+     * MidaChatService). Detectar de mais custa uma navegação a menos; reescrever
+     * de mais custa texto do utilizador.
+     */
+    private const UNAMBIGUOUS_VERBS = ['abrir', 'redirecionar', 'encaminhar', 'levar'];
+
+    /**
+     * Ler o turno da Mida e devolver o destino que ela AFIRMA estar a abrir.
+     *
+     * O terceiro caminho do «descrever versus fazer»: o modelo não chama a
+     * ferramenta e limita-se a dizer «Claro! A abrir o calendário… já o tem no
+     * ecrã.». Nada verificava isso — era exactamente o bug que esta feature
+     * existe para corrigir, mitigado só pelo prompt.
+     *
+     * ----------------------------------------------------------------- limites
+     * A primeira versão deste detector procurava «verbo assertivo + substantivo»
+     * em QUALQUER ponto da frase, com `nao` como único filtro. A revisão da PR
+     * #347 mostrou que oito de nove frases explicativas plausíveis disparavam —
+     * incluindo «Nunca vou abrir os processos sem o seu pedido» (promete o
+     * contrário do que fazia) e «O seu total é 1.234 €. Se quiser, vou abrir as
+     * comissões» (que apagava o número pedido). Navegar por engano é mau;
+     * apagar a resposta certa do utilizador é pior do que o bug original.
+     *
+     * Quatro travões, todos necessários:
+     *   1. (no MidaChatService) o turno do UTILIZADOR tem de parecer um pedido
+     *      de navegação — ver navigationRequest();
+     *   2. (no MidaChatService) e tem de nomear O MESMO destino — ver
+     *      requestedDestinations(). Sem isto, «A carregar os documentos…» numa
+     *      resposta a «abre-me as comissões» levava o utilizador a /documentos:
+     *      pior do que não navegar;
+     *   3. a forma assertiva tem de ser a ORAÇÃO PRINCIPAL — ancorada no início
+     *      da frase, tolerando só interjeições e advérbios;
+     *   4. a frase não pode conter marcas de condição, negação, frequência ou
+     *      modalidade (self::NOT_ASSERTIVE), nem ser uma pergunta.
+     *
+     * O QUE O TRAVÃO 1 CUSTA, por inteiro: não é «um turno em que o utilizador
+     * não pediu nada», é «um turno cuja FORMA o navigationRequest() não
+     * reconhece». Isso inclui anáforas («leva-me lá»), seguimentos curtos («e as
+     * comissões?», «os documentos») e perguntas com uma ordem anexada
+     * («Quantos processos tenho? abre os processos») — o filtro de palavras de
+     * instrução dispara em qualquer posição, ao contrário dos travões 3 e 4, que
+     * têm lógica posicional. Nesses turnos a afirmação fica por cumprir, que é o
+     * comportamento anterior a esta PR, e o texto NUNCA é destruído. A posição
+     * do filtro está cardada à parte.
+     *
+     * O que continua a escapar ao detector, também de propósito: o presente
+     * simples sem clítico lido como oferta, e frases em inglês.
+     */
+    public function claimedDestination(string $assistantText): ?string
+    {
+        return $this->claims($assistantText)[0]['destination'] ?? null;
+    }
+
+    /**
+     * TODAS as frases do turno que afirmam um destino do catálogo, por ordem.
+     *
+     * Era `claim()` e parava na primeira. A revisão da #347 mostrou o custo: com
+     * «A abrir o calendário. Vou abrir também os processos de crédito.» o
+     * calendário abria, a segunda frase ficava de pé — e o «descrever versus
+     * fazer» voltava pela porta que abrimos para o fechar. O chamador precisa de
+     * ver a mensagem toda para cumprir uma e não deixar as outras a mentir.
+     *
+     * `offset` é a posição em BYTES da frase no texto original, para o chamador
+     * poder substituir cirurgicamente sem tocar no resto. `certain` diz se o
+     * verbo é um dos que só pode querer dizer navegação (UNAMBIGUOUS_VERBS).
+     *
+     * @return list<array{destination: string, sentence: string, offset: int, certain: bool}>
+     */
+    public function claims(string $assistantText): array
+    {
+        $found = [];
+        foreach (self::sentences($assistantText) as [$sentence, $offset]) {
+            $destination = self::claimIn($sentence, self::VERB_FORMS);
+            if ($destination === null) {
+                continue;
+            }
+            $found[] = [
+                'destination' => $destination,
+                'sentence' => $sentence,
+                'offset' => $offset,
+                'certain' => self::claimIn($sentence, array_intersect_key(
+                    self::VERB_FORMS,
+                    array_flip(self::UNAMBIGUOUS_VERBS)
+                )) !== null,
+            ];
+        }
+
+        return $found;
+    }
+
+    /**
+     * Os destinos do catálogo que o turno do UTILIZADOR nomeia.
+     *
+     * O travão 1 pergunta SE o utilizador quis navegar; este pergunta PARA ONDE.
+     * Sem a segunda pergunta, uma afirmação sobre um ecrã qualquer cumpria-se num
+     * turno que pedia outro — reproduzido na 2.ª volta da revisão da #347, com o
+     * utilizador a pedir as comissões e a aterrar em /documentos.
+     *
+     * @return list<string>
+     */
+    public function requestedDestinations(string $text): array
+    {
+        $text = self::normalise($text);
+        $found = [];
+        foreach (self::TARGET_NOUNS as $destination => $target) {
+            if (preg_match('/\b(?:' . $target . ')\b/', $text)) {
+                $found[] = $destination;
+            }
+        }
+        // «recibos» e «comissões» são o mesmo ecrã (/comissoes, com e sem filtro
+        // de mês): pedir um autoriza a afirmação sobre o outro.
+        if (array_intersect($found, ['monthly_receipts', 'commissions']) !== []) {
+            $found = array_merge($found, ['monthly_receipts', 'commissions']);
+        }
+
+        return array_values(array_unique($found));
+    }
+
+    /**
+     * O turno do utilizador parece um pedido de navegação?
+     *
+     * Versão relaxada do explicitCommand(): sem âncoras, tolerando clíticos,
+     * cortesias e complementos («leva-me ao calendário, por favor», «quero ver
+     * as comissões deste ano», «quero saber o total do meu recibo»). Não decide
+     * nada sozinha — só autoriza o MidaChatService a cumprir uma afirmação da
+     * Mida. Perguntas de instrução («como…», «quanto…», «qual…») pedem
+     * explicação, não navegação, e são excluídas antes de mais nada (ver o custo
+     * completo no docblock de claimedDestination()).
+     */
+    public function navigationRequest(string $text): bool
+    {
+        $normalised = self::normalise($text);
+        if ($normalised === '') {
+            return false;
+        }
+        if (preg_match('/\b(?:como|porque|por que|quando|qual|quais|quanto|quantos|quanta|quantas)\b/', $normalised)) {
+            return false;
+        }
+        $clitic = '(?:-(?:me|nos|lhe|lhes|lo|la|los|las))?';
+        $action = '(?:abr(?:e|es|a|am|ir|i|o)|mostr(?:a|as|e|em|ar|o)|ver|veja|vejo|lev(?:a|as|e|em|ar|o)'
+            . '|aced(?:e|es|a|er)|naveg(?:a|as|ar)|consult(?:a|ar)|entr(?:a|ar)|ir|vai|vamos|va)';
+        $desire = '(?:quero|queria|gostaria|preciso|precisava|podes|pode|podia|poderia|consegues|consegue'
+            . '|da-me|de-me|deixa-me)';
+        $asks = preg_match('/\b(?:' . $action . ')' . $clitic . '\b/', $normalised)
+            || preg_match('/\b' . $desire . '\b/', $normalised);
+
+        return (bool) $asks && $this->requestedDestinations($text) !== [];
+    }
+
+    /**
+     * Substituir, no texto original, as frases indicadas — e só essas.
+     *
+     * Usado para trocar afirmações que não se cumpriram pelo motivo (ou por uma
+     * frase honesta) sem destruir o resto da resposta: um total já calculado por
+     * uma ferramenta, por exemplo. As edições são aplicadas do fim para o
+     * princípio para os offsets se manterem válidos.
+     *
+     * @param list<array{offset: int, sentence: string, text: string}> $edits
+     */
+    public static function replaceSentences(string $text, array $edits): string
+    {
+        usort($edits, fn ($a, $b) => $b['offset'] <=> $a['offset']);
+        foreach ($edits as $edit) {
+            $text = substr_replace($text, $edit['text'], $edit['offset'], strlen($edit['sentence']));
+        }
+        // A substituição pode deixar dois espaços onde havia uma frase.
+        return trim((string) preg_replace('/[ \t]{2,}/', ' ', $text));
+    }
+
+    /**
+     * Partir o texto em frases, com a posição de cada uma.
+     *
+     * Só se corta num ponto final (ou `!`, `?`, `…`) quando o que vem a seguir
+     * NÃO é minúscula. Sem essa condição, «A abrir o calendário… já o tem no
+     * ecrã.» ficava em duas, e substituir a primeira deixava «… recusa. já o tem
+     * no ecrã.» — português partido à vista do utilizador (achado da 2.ª volta da
+     * revisão da #347). Juntar de mais é o lado seguro: uma frase maior tem mais
+     * hipóteses de conter uma marca de NOT_ASSERTIVE e de falhar a ancoragem.
+     *
+     * @return list<array{0: string, 1: int}>
+     */
+    private static function sentences(string $text): array
+    {
+        $pieces = preg_split(
+            '/(?<=[.!?\x{2026}])\s+(?![\p{Ll}])|\R+/u',
+            trim($text),
+            -1,
+            PREG_SPLIT_NO_EMPTY | PREG_SPLIT_OFFSET_CAPTURE
+        );
+
+        return $pieces === false ? [] : $pieces;
+    }
+
+    /** Minúsculas, sem acentos, sem pontuação (menos o hífen dos clíticos). */
+    private static function normalise(string $text): string
+    {
+        $text = Str::lower(Str::ascii($text));
+
+        return Str::squish((string) preg_replace('/[^a-z0-9\- ]+/', ' ', $text));
+    }
+
+    /**
+     * O destino afirmado numa única frase, ou null.
+     *
+     * @param array<string, list<string>> $verbs subconjunto de self::VERB_FORMS
+     */
+    private static function claimIn(string $sentence, array $verbs): ?string
+    {
+        // Uma pergunta não afirma nada («Abro-lhe o calendário, quer?»).
+        if (str_contains($sentence, '?')) {
+            return null;
+        }
+        $text = self::normalise($sentence);
+        if ($text === '' || preg_match('/(?:(?<!-)\bse\b|\b(?:' . self::NOT_ASSERTIVE . ')\b)/', $text)) {
+            return null;
+        }
+        // As interjeições saem para que a ancoragem veja a oração principal.
+        $text = (string) preg_replace('/\A(?:(?:' . self::INTERJECTIONS . ') )+/', '', $text);
+
+        $adverbs = '(?:(?:' . self::ADVERBS . ') )*';
+        $clitic = '(?:-(?:lhe|lhes|lo|la|los|las|nos|me|o|a|os|as))?';
+        $infinitives = $clitics = $preterite = $future = $gerund = $present = [];
+        foreach ($verbs as [$infinitive, $cliticStem, $pret, $fut, $ger, $pres]) {
+            $infinitives[] = $infinitive;
+            $clitics[] = $cliticStem;
+            $preterite[] = $pret;
+            $future[] = $fut;
+            $gerund[] = $ger;
+            $present[] = $pres;
+        }
+        // «abrir-lhe» mantém o infinitivo; «levá-lo» corta o -r (ascii: «leva-lo»).
+        $infinitive = '(?:(?:' . implode('|', $infinitives) . ')' . $clitic
+            . '|(?:' . implode('|', $clitics) . ')-(?:lhe|lhes|lo|la|los|las|nos|me))';
+        $preterite = '(?:' . implode('|', $preterite) . ')' . $clitic;
+        $future = '(?:' . implode('|', $future) . ')' . $clitic;
+        $gerund = '(?:' . implode('|', $gerund) . ')' . $clitic;
+        // Presente simples só com clítico: «levo-o ao calendário» afirma, «abro o
+        // calendário» lê-se em PT-PT tantas vezes como oferta que fica de fora.
+        $present = '(?:' . implode('|', $present) . ')-(?:lhe|lhes|lo|la|los|las|nos|o|a|os|as)';
+        $assertive = '(?:'
+            . $adverbs . '(?:(?:eu )?(?:estou|estamos) )?' . $adverbs . 'a ' . $adverbs . $infinitive
+            . '|' . $adverbs . '(?:eu )?(?:vou|vamos|irei|iremos) ' . $adverbs . $infinitive
+            . '|' . $adverbs . '(?:eu )?(?:' . $preterite . '|' . $future . '|' . $gerund . '|' . $present . ')'
+            . ')';
+        $preposition = '(?:(?:para|ate|em|a|ao|aos|as|na|no|nas|nos) )?';
+        $page = '(?:(?:o|a) )?(?:(?:pagina|area|seccao|secao|separador|ecra|vista|lista|ecran) (?:de|do|da|dos|das) )?';
+        $article = '(?:(?:o|a|os|as|ao|aos|do|da|dos|das|no|na|nos|nas|seu|sua|seus|suas|meu|minha|meus|minhas) )*';
+        foreach (self::TARGET_NOUNS as $destination => $target) {
+            // \A: a forma assertiva tem de ser a oração principal da frase.
+            if (preg_match('/\A' . $assertive . ' ' . $adverbs . $preposition . $page . $article . $target . '\b/', $text)) {
+                return $destination;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * «Apólices em Risco» é oferecida pelo cartão da página inicial OU pelos
+     * atalhos do /painel (DashboardObjectiveShortcuts). A rota exige a área de
+     * seguros, e o atalho do /painel não a verifica: a Mida verifica.
+     */
+    public static function offersAtRisk(User $user): bool
+    {
+        return (bool) $user->can_access_insurance
+            && (HomepageNavigationAccess::atRiskPolicies($user)
+                || DashboardObjectiveShortcuts::offers($user, 'at-risk'));
+    }
+
+    /**
+     * A página de comissões que a plataforma oferece ao papel, ou null: a
+     * financeira (cartão da CEO/Direção Financeira), a pessoal (cartão
+     * «Comissões» ou atalho ganho no /painel).
+     */
+    public static function commissionsRoute(User $user): ?string
+    {
+        if (HomepageNavigationAccess::financialCommissions($user)) {
+            return 'commissions.financial';
+        }
+        if (HomepageNavigationAccess::personalCommissions($user)
+            || DashboardObjectiveShortcuts::offers($user, 'commissions')) {
+            return 'comissoes';
+        }
+
+        return null;
+    }
+
+    public function resolve(array $args, User $user): array
+    {
+        $destination = $args['destination'] ?? null;
+        if (!is_string($destination) || !isset(self::DESTINATIONS[$destination])) {
+            return $this->failure('Não reconheço essa página. Indique qual pretende abrir.');
+        }
+        if ($destination === 'processes' && !ProcessManagementAccess::allows($user)) {
+            return $this->failure('Não tem acesso a esta página com o seu perfil.');
+        }
+        if (in_array($destination, ['policies', 'at_risk_policies'], true) && !$user->can_access_insurance) {
+            return $this->failure('Não tem acesso a esta página: a área de seguros não está disponível para o seu perfil.');
+        }
+        // O destino abre /proposta/revisao. Quem lá entra decide-o UMA fonte —
+        // a mesma que o controlador (404) e o cartão da página inicial usam.
+        // LF-100322: aqui havia uma lista própria que esqueceu o
+        // NationalCoordinator quando a rota o passou a aceitar (LF-1374).
+        if ($destination === 'policies' && !ReviewProposalsAccess::allows($user)) {
+            return $this->failure('Não tem acesso a esta página com o seu perfil.');
+        }
+        if ($destination === 'at_risk_policies' && !self::offersAtRisk($user)) {
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
+        }
+        // A rota exige email confirmado; o produto restringe ainda mais quem vê
+        // o Centro de Leads (ver LEAD_CENTRE_ROLES). A Mida segue a plataforma,
+        // não o middleware em bruto.
+        $homepageRole = HomepageController::homepageRole((string) $user->getRoleNames()->first());
+        if ($destination === 'leads' && !in_array($homepageRole, self::LEAD_CENTRE_ROLES, true)) {
+            // A recusa tem de ser VERDADE: ao contrário de /processes e
+            // /proposta/revisao, a rota /leads só exige sessão — quem colar o
+            // URL na barra entra. O que não existe é o ecrã no perfil
+            // dele, e é isso que a frase diz.
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
+        }
+        // Sem verificação de email: o `verified` de /leads e /simulador-credito
+        // não trava ninguém (User não implementa MustVerifyEmail), e recusar aqui
+        // era dizer a quase todos que confirmassem um email que a plataforma
+        // nunca pede (MidaPlatformMapTest).
+        if (in_array($destination, ['documents', 'calendar'], true)
+            && !isset(self::ACADEMY_DESTINATIONS[$homepageRole])
+            && !HomepageNavigationAccess::genericDocumentsCalendar($user)) {
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
+        }
+
+        [$routeName, $label] = self::DESTINATIONS[$destination];
+        if (in_array($destination, ['documents', 'calendar'], true)) {
+            $routeName = self::ACADEMY_DESTINATIONS[$homepageRole][$destination] ?? $routeName;
+        }
+        if (in_array($destination, ['monthly_receipts', 'commissions'], true)) {
+            $routeName = self::commissionsRoute($user);
+            if ($routeName === null) {
+                return $this->failure('Esse ecrã não faz parte do seu perfil.');
+            }
+        }
+        if (!Route::has($routeName)) {
+            return $this->failure('Esta página não está disponível neste ambiente.');
+        }
+        // LF-1437 — o 3D Designer é recusado fora de VisualDesignerAccess: a
+        // Mida não o manda para uma página que lhe devolve 403.
+        if (VisualDesignerAccess::restricts($user)
+            && !VisualDesignerAccess::allowsRoute(Route::getRoutes()->getByName($routeName), 'GET')) {
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
+        }
+        // /apolices redirects here without selecting the policies tab.
+        $parameters = $destination === 'policies' ? ['view' => 'policies'] : [];
+        if ($destination === 'monthly_receipts' || isset($args['month']) || isset($args['year'])) {
+            if (!in_array($destination, ['monthly_receipts', 'commissions'], true)) {
+                return $this->failure('Esse destino ainda não suporta um filtro por mês.');
+            }
+            $parameters = ['month' => $args['month'] ?? now()->month, 'year' => $args['year'] ?? now()->year];
+            if (Validator::make($parameters, ['month' => 'required|integer|between:1,12', 'year' => 'required|integer|between:2000,2100'])->fails()) {
+                return $this->failure('Indique um mês e ano válidos.');
+            }
+            // `integer` aceita ' 9 ' (o FILTER_VALIDATE_INT tolera espaços) e a
+            // string chegaria crua ao query string: /comissoes?month=%209%20.
+            // O destino é um inteiro; passa a sê-lo aqui, depois de validado.
+            $parameters = ['month' => (int) $parameters['month'], 'year' => (int) $parameters['year']];
+            $label .= sprintf(' (%02d/%04d)', $parameters['month'], $parameters['year']);
+            if ($routeName === 'commissions.financial') {
+                $start = sprintf('%04d-%02d-01', $parameters['year'], $parameters['month']);
+                $parameters = ['start_date' => $start, 'end_date' => date('Y-m-t', strtotime($start))];
+            }
+        }
+        $action = ['url' => route($routeName, $parameters, false), 'label' => $label];
+
+        return ['ok' => true, 'navigation' => $action, 'content' => json_encode($action, JSON_UNESCAPED_UNICODE)];
+    }
+
+    private function failure(string $message): array
+    {
+        return ['ok' => false, 'content' => json_encode(['error' => $message], JSON_UNESCAPED_UNICODE)];
+    }
+}

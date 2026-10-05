@@ -15,22 +15,32 @@ Route::middleware(['auth'])->group(function () {
 
             Route::get('/revisao/proposta/seguros/{id}', [ProposalsController::class, 'reviewInsuranceProposal'])->name('proposal.review-insurance-specific');
 
-            Route::post('/revisao/proposta/seguros/{id}', [ProposalsController::class, 'reviewInsuranceProposalPost'])->name('proposal.review-insurance-specific-post');
+            Route::post('/revisao/proposta/seguros/{id}', [ProposalsController::class, 'reviewInsuranceProposalPost'])->middleware('authz:getRoleNames')->name('proposal.review-insurance-specific-post');
 
-            Route::delete('/revisao/proposta/seguros/{id}', [ProposalsController::class, 'deleteInsuranceProposal'])->name('proposal.delete-insurance');
+            Route::delete('/revisao/proposta/seguros/{id}', [ProposalsController::class, 'deleteInsuranceProposal'])->middleware('authz:getRoleNames')->name('proposal.delete-insurance');
 
-            Route::post('/revisao/proposta/seguros/{id}/cancelar', [ProposalsController::class, 'cancelInsuranceProposal'])->name('proposal.cancel');
-            Route::post('/revisao/proposta/seguros/{id}/reativar', [ProposalsController::class, 'reactivateInsuranceProposal'])->name('proposal.reactivate');
+            Route::post('/revisao/proposta/seguros/{id}/cancelar', [ProposalsController::class, 'cancelInsuranceProposal'])->middleware('authz:getRoleNames')->name('proposal.cancel');
+            Route::post('/revisao/proposta/seguros/{id}/reativar', [ProposalsController::class, 'reactivateInsuranceProposal'])->middleware('authz:getRoleNames')->name('proposal.reactivate');
         });
 
         Route::patch('/propostas/{id}/atribuir', [ProposalsController::class, 'updateAssignment'])
-            ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,JuniorDistrictDirector,TeamDirector')
+            // LF-1374 — coordinators out: read-only on this page (ProcessAssignmentService::REASSIGN_ROLES).
+            ->middleware('role:CreditManager,CEO,JuniorDistrictDirector,TeamDirector')
             ->name('proposals.update-assignment');
 
         Route::get('/revisao/proposta/financiamentos/{id}', [ProposalsController::class, 'reviewFundingProposal'])->name('proposal.review-funding-specific');
 
-        Route::post('/revisao/proposta/financiamentos/{id}', [ProposalsController::class, 'reviewFundingProposalPost'])->name('proposal.review-funding-specific-post');
+        // LF-100159 — estas duas SÃO verificações de cargo, mas NÃO foram
+        // subidas para a rota de propósito: o controlador decide com
+        // `getRoleNames()->first()`, que é MAIS restrito do que um `role:`
+        // (recusa quem tenha o cargo em segundo lugar). Trocá-lo por `role:`
+        // alargaria o acesso — POST admite CreditManager/AdministrativeCoordinator,
+        // DELETE só o CEO — e isso é uma decisão do LF-100140, não deste PR.
+        // Ficam declaradas com `authz:` para aparecerem no `route:list`; a
+        // declaração é fraca (só garante que a leitura do cargo não desaparece
+        // do método) e desaparece quando o LF-100140 as normalizar.
+        Route::post('/revisao/proposta/financiamentos/{id}', [ProposalsController::class, 'reviewFundingProposalPost'])->middleware('authz:getRoleNames')->name('proposal.review-funding-specific-post');
 
-        Route::delete('/revisao/proposta/financiamentos/{id}', [ProposalsController::class, 'deleteFundingProposal'])->name('proposal.delete-funding');
+        Route::delete('/revisao/proposta/financiamentos/{id}', [ProposalsController::class, 'deleteFundingProposal'])->middleware('authz:getRoleNames')->name('proposal.delete-funding');
     });
 });

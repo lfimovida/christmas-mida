@@ -10,7 +10,7 @@ import SelectInput from '@/Components/SelectInput';
 import PhoneInput from '@/Components/PhoneInput';
 import { isValidPhoneNumber } from 'libphonenumber-js';
 
-export default function Create({ auth, allUsers = [], teamDirectors = [], juniorDistrictDirectors = [], coordinators = [], isAdmin = false }) {
+export default function Create({ auth, allUsers = [], teamDirectors = [], juniorDistrictDirectors = [], coordinators = [], isAdmin = false, allowedTargetRoles = [] }) {
     const [validationErrors, setValidationErrors] = useState({});
 
     const { data, setData, post, processing, errors } = useForm({
@@ -24,7 +24,9 @@ export default function Create({ auth, allUsers = [], teamDirectors = [], junior
         numero_cc: '',
         validade_cc: '',
         telemovel: '',
-        cargo_pretendido: '',
+        // LF-1398: quem só pode recrutar para um cargo (o DE → Consultor) não
+        // precisa de o escolher.
+        cargo_pretendido: allowedTargetRoles.length === 1 ? allowedTargetRoles[0] : '',
         nome_de: '',
         nome_ddj: '',
         nome_coordenador: '',
@@ -389,10 +391,14 @@ export default function Create({ auth, allUsers = [], teamDirectors = [], junior
                                         className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${errors.cargo_pretendido ? 'ring-2 ring-red-500' : ''}`}
                                     >
                                         <option value="">Selecionar...</option>
-                                        <option value="Consultor">Consultor</option>
-                                        <option value="Diretor de Equipa">Diretor de Equipa</option>
-                                        <option value="Diretor Distrito Júnior">Diretor Distrito Júnior</option>
+                                        {/* LF-1398: só os cargos abaixo do nível de quem recruta. */}
+                                        {allowedTargetRoles.map((role) => (
+                                            <option key={role} value={role}>{role}</option>
+                                        ))}
                                     </SelectInput>
+                                    <p className="mt-1 text-xs text-neutral-500">
+                                        Ao seu nível pode recrutar para: {allowedTargetRoles.length > 0 ? allowedTargetRoles.join(', ') : 'nenhum cargo'}.
+                                    </p>
                                     <InputError message={errors.cargo_pretendido} />
                                 </div>
                                 <div>

@@ -10,6 +10,7 @@ use App\Models\Lead;
 use App\Models\Proposal;
 use App\Models\User;
 use App\Services\Reminders\AtRiskPolicyService;
+use App\Support\VisualDesignerAccess;
 use Illuminate\Support\Facades\Cache;
 
 /**
@@ -76,6 +77,12 @@ class MidaDigestService
      */
     public function forUser(User $user): array
     {
+        // LF-1437 — o 3D Designer não chega a leads, processos nem apólices:
+        // não há nada para a Mida lhe levantar.
+        if (VisualDesignerAccess::restricts($user)) {
+            return [];
+        }
+
         return Cache::remember(
             self::cacheKey($user),
             now()->addMinutes(self::CACHE_MINUTES),
@@ -162,6 +169,8 @@ class MidaDigestService
 
         $count = Document::whereIn('proposal_id', $query->select('id'))
             ->whereNotNull('funding_required_document_id')
+            // LF-1460: os documentos do imóvel não se validam.
+            ->outsidePropertySlots()
             ->where('review_status', 'pending')
             ->count();
 

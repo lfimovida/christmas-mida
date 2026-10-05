@@ -24,6 +24,7 @@ const ROLE_LABELS = {
     SouthCoordinator: "Coord. Sul",
     RealEstateManager: "Gestor Imob.",
     RealEstateAgent: "Agente Imob.",
+    "3D Designer": "Designer 3D",
     SuperAdmin: "Super Admin",
 };
 
@@ -201,7 +202,7 @@ function buildSubtreeIndex(tree) {
     return { subtree, names };
 }
 
-export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false }) {
+export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false, scope = "rede_inteira" }) {
     const { auth } = usePage().props;
     const authUserId = auth?.user?.id;
     const [showUnlinked, setShowUnlinked] = useState(false);
@@ -269,6 +270,11 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false 
                             {linkedCount} membros na hierarquia
                             {unlinked.length > 0 && ` · ${unlinked.length} sem supervisor atribuído`}
                         </p>
+                        {scope === "propria_estrutura" && (
+                            <p className="text-xs text-gray-500 mt-1">
+                                A mostrar a sua estrutura e o seu superior direto.
+                            </p>
+                        )}
                         {canEdit && (
                             <p className="text-xs text-accent mt-1 flex items-center gap-1">
                                 <IoMove /> Arrasta uma caixa para cima de outra para mudar o supervisor.

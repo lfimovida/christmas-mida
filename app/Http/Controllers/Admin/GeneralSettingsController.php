@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\GeneralSetting;
 use App\Models\Role;
+use App\Support\VisibilityScope;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
 class GeneralSettingsController extends Controller
@@ -46,6 +48,18 @@ class GeneralSettingsController extends Controller
             'roles' => Role::orderBy('display_name')->get(['name', 'display_name'])
                 ->map(fn ($r) => ['name' => $r->name, 'label' => $r->display_name ?: $r->name])
                 ->values(),
+            // LF-100309 — «Âmbito de visibilidade por cargo»: os cargos que a
+            // definição governa, os valores possíveis e o que está em vigor
+            // (já com os valores por omissão por baixo).
+            'visibilityScope' => [
+                'roles' => collect(VisibilityScope::ROLES)
+                    ->map(fn ($label, $name) => ['name' => $name, 'label' => $label])
+                    ->values(),
+                'options' => collect(VisibilityScope::VALUES)
+                    ->map(fn ($label, $value) => ['value' => $value, 'label' => $label])
+                    ->values(),
+                'current' => VisibilityScope::settings(),
+            ],
         ]);
     }
 
@@ -75,7 +89,27 @@ class GeneralSettingsController extends Controller
             'mida_speech_rate' => 'nullable|string|max:8',
             'mida_visible_roles' => 'nullable|array',
             'mida_visible_roles.*' => 'string|max:120',
+            // LF-100309 — papel => propria_estrutura | rede_inteira.
+            'visibility_scope' => 'nullable|array',
+            'visibility_scope.*' => ['string', Rule::in(array_keys(VisibilityScope::VALUES))],
         ]);
+
+        // Âmbito de visibilidade por cargo: só os cargos que a definição
+        // governa são gravados (uma chave inventada no pedido é ignorada), e o
+        // que não vier no pedido mantém o valor em vigor — um formulário antigo
+        // em cache não pode alargar nem restringir ninguém por omissão.
+        if (is_array($validated['visibility_scope'] ?? null)) {
+            $scopes = VisibilityScope::settings();
+            foreach (array_keys(VisibilityScope::ROLES) as $role) {
+                if (isset($validated['visibility_scope'][$role])) {
+                    $scopes[$role] = $validated['visibility_scope'][$role];
+                }
+            }
+            GeneralSetting::updateOrCreate(
+                ['key' => VisibilityScope::SETTING_KEY],
+                ['value' => json_encode($scopes), 'type' => 'json']
+            );
+        }
 
         // Mida's voice: only accept a voice from the catalogue, and only a style that voice knows.
         if (array_key_exists('mida_speech_voice', $validated)) {
@@ -123,8 +157,11 @@ class GeneralSettingsController extends Controller
             GeneralSetting::setValue($lifeKey, (bool) $validated[$lifeKey]);
         }
 
-        if (isset($validated['homepage_simulate_url_normal'])) {
-            GeneralSetting::setValue('homepage_simulate_url_normal', $validated['homepage_simulate_url_normal']);
+        // LF-100246 — the Real Vida portal fallback on the Simuladores page. An
+        // emptied field arrives as null (ConvertEmptyStringsToNull) and must be
+        // saved, or the link could never be removed.
+        if (array_key_exists('homepage_simulate_url_normal', $validated)) {
+            GeneralSetting::setValue('homepage_simulate_url_normal', $validated['homepage_simulate_url_normal'] ?? '');
         }
 
         if (isset($validated['homepage_simulate_url_god'])) {

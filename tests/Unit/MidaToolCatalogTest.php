@@ -84,6 +84,19 @@ class MidaToolCatalogTest extends TestCase
         $this->assertSame(array_values(array_unique($names)), $names);
     }
 
+    public function test_official_source_searches_are_available_to_every_profile_without_changing_existing_search_tools(): void
+    {
+        foreach (['CEO', 'Consultant', 'Trainee', 'Trainer', 'MarketingDirector'] as $role) {
+            $names = $this->toolNames($role);
+            $this->assertContains('search_dre', $names, $role);
+            $this->assertContains('search_asf', $names, $role);
+            $this->assertContains('search_bdp', $names, $role);
+            $this->assertContains('search_impic', $names, $role);
+            $this->assertContains('search_product_docs', $names, $role);
+            $this->assertContains('search_user_manual', $names, $role);
+        }
+    }
+
     public function test_a_ceo_sees_the_new_read_tools(): void
     {
         $names = $this->toolNames('CEO');
@@ -152,6 +165,27 @@ class MidaToolCatalogTest extends TestCase
         foreach (['Consultant', 'Trainee', 'Trainer', 'RealEstateAgent', 'MarketingDirector'] as $role) {
             $this->assertNotContains('list_team_members', $this->toolNames($role), $role);
         }
+    }
+
+    public function test_document_review_adds_only_process_lookup_for_the_case_manager(): void
+    {
+        $user = $this->fakeUser('CreditTeamManager');
+        $names = $this->toolNames('CreditTeamManager');
+        foreach (['list_processes', 'get_process', 'get_process_documents_status'] as $tool) {
+            $this->assertContains($tool, $names);
+        }
+        foreach (['get_process_pipeline_counts', 'add_process_note', 'update_process_priority',
+            'update_process_stage', 'assign_process', 'get_fine_summary',
+            'update_process_funding_details', 'update_process_pending_side',
+            'add_process_account_holder', 'update_process_credit_manager'] as $tool) {
+            $this->assertNotContains($tool, $names);
+            $this->assertFalse($this->registry()->execute($tool, [], $user)['ok'], $tool);
+        }
+        $write = $this->registry()->availableWriteTools($user);
+        $this->assertNotContains('add_process_note', $write);
+        $this->assertNotContains('get_process_documents_status', $write);
+        // Creating a process was already available before LF-100316.
+        $this->assertContains('create_credit_process', $write);
     }
 
     public function test_write_tool_list_matches_the_role(): void

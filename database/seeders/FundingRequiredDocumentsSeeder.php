@@ -79,12 +79,20 @@ class FundingRequiredDocumentsSeeder extends Seeder
             ->unique()
             ->values()
             ->all();
-        FundingRequiredDocument::whereNotIn('title', $validTitles)->delete();
+        // O pedido do CC reconhece-se pela chave (kind), não pelo título: um
+        // CC renomeado em admin não é «título fora da lista» e não se apaga
+        // (apagá-lo tirava os CCs carregados nele da regra de identidade).
+        FundingRequiredDocument::whereNotIn('title', $validTitles)->whereNull('kind')->delete();
 
         foreach ($docsByType as $type => $docs) {
             foreach ($docs as $index => $doc) {
+                // O CC do tipo, onde quer que o título já esteja.
+                $ccSlot = $doc['title'] === FundingRequiredDocument::CC_TITLE
+                    ? FundingRequiredDocument::forType($type)->ccSlot()->first()
+                    : null;
+
                 FundingRequiredDocument::updateOrCreate(
-                    [
+                    $ccSlot ? ['id' => $ccSlot->id] : [
                         'financing_type' => $type,
                         'title'          => $doc['title'],
                     ],

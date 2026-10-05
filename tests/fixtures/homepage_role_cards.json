@@ -1,0 +1,58 @@
+{
+    "_comment": "LF-100326 — cartões da página inicial dos papéis que a ganharam neste card. Lido pelos DOIS lados: tests/js/homepageRoleCards.test.mjs (o componente desenha EXATAMENTE estas rotas com este routeAccess) e tests/Feature/HomepagePerRoleTest.php (o servidor dá este routeAccess a este papel e cada rota abre-lhe com 2xx). Mudar um cartão obriga a mudar isto, e as duas pontas voltam a ser verificadas.",
+    "roles": {
+        "RealEstateManager": {
+            "page": "Homepage/RealEstateManager",
+            "cards": "Components/Homepage/Responsibilities/RealEstateManagerResponsibilities.jsx",
+            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": true, "processes": false, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false },
+            "routes": [
+                "real-estate.processes",
+                "admin.houses.index",
+                "admin.real-estate.settings",
+                "admin.real-estate.analytics",
+                "real-estate-agent.leads",
+                "real-estate-agent.statistics",
+                "simulate",
+                "documents",
+                "calendar",
+                "ranking.index"
+            ]
+        },
+        "NorthCoordinator": {
+            "page": "Homepage/NorthCoordinator",
+            "cards": "Components/Homepage/Responsibilities/RegionalCoordinatorResponsibilities.jsx",
+            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false },
+            "routes": [
+                "dashboard",
+                "ranking.index",
+                "simulate",
+                "processes",
+                "documents",
+                "calendar",
+                "academy.candidates.index",
+                "organograma.index",
+                "performance.analysis.personal",
+                "academy.candidates.index",
+                "post-training-followup.index"
+            ]
+        },
+        "SouthCoordinator": {
+            "page": "Homepage/SouthCoordinator",
+            "cards": "Components/Homepage/Responsibilities/RegionalCoordinatorResponsibilities.jsx",
+            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false },
+            "routes": [
+                "dashboard",
+                "ranking.index",
+                "simulate",
+                "processes",
+                "documents",
+                "calendar",
+                "academy.candidates.index",
+                "organograma.index",
+                "performance.analysis.personal",
+                "academy.candidates.index",
+                "post-training-followup.index"
+            ]
+        }
+    }
+}

@@ -1,0 +1,59 @@
+<?php
+
+namespace App\Notifications;
+
+use App\Models\SupportTicket;
+use Illuminate\Notifications\Notification;
+
+/**
+ * LF-100391 — o aviso no sino de um ticket: novo ticket (a quem gere), nova
+ * resposta, mudança de estado. Só canal database e sempre: o email é outro
+ * tipo, gerido em Definições de Email e desligado por omissão.
+ *
+ * Os dados guardam a referência e o estado, nunca o título nem a descrição:
+ * o texto do ticket pode falar de um cliente, e esta linha vive na tabela
+ * `notifications` do destinatário, longe do ticket.
+ */
+class SupportTicketSiteAlertNotification extends Notification
+{
+    public const CREATED = 'support_ticket_created';
+    public const REPLY = 'support_ticket_reply';
+    public const STATUS = 'support_ticket_status';
+
+    public function __construct(
+        public string $event,
+        public int $ticketId,
+        public string $reference,
+        public string $statusLabel,
+    ) {
+    }
+
+    public static function for(string $event, SupportTicket $ticket): self
+    {
+        return new self($event, $ticket->id, $ticket->reference(), $ticket->statusLabel());
+    }
+
+    public function via($notifiable): array
+    {
+        return ['database'];
+    }
+
+    public function toArray($notifiable): array
+    {
+        return [
+            'type' => $this->event,
+            'title' => match ($this->event) {
+                self::CREATED => "Novo ticket {$this->reference}",
+                self::REPLY => "Nova resposta no ticket {$this->reference}",
+                default => "Ticket {$this->reference}: {$this->statusLabel}",
+            },
+            'data' => [
+                'ticket_id' => $this->ticketId,
+                'reference' => $this->reference,
+                'status_label' => $this->statusLabel,
+            ],
+            'related_model_type' => SupportTicket::class,
+            'related_model_id' => $this->ticketId,
+        ];
+    }
+}

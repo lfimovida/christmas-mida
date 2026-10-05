@@ -37,9 +37,32 @@ class BankChoiceController extends Controller
     /** The pseudo-bank column of Transferência scenarios (the client's current loan). */
     private const PSEUDO_BANK = 'ATUAL';
 
+    /**
+     * O link público da escolha do banco morre com a retirada de consentimento
+     * (LF-100200), tal como o dos documentos.
+     *
+     * Este é o gémeo por guardar: o `viewFine()` não tinha guarda nenhuma e o
+     * `show()` só marcava `isClosed`. Num processo retirado ANTES deste PR — o
+     * expurgo antigo não apagava o token nem tocava em `bank_fines` — a linha, o
+     * PDF e o token continuam todos lá, e o link que está no email do cliente
+     * servia a FINE (nome, NIF, taxas) a quem tivesse o URL, sem autenticação
+     * nenhuma. O `choose()` ainda escreve o `bank_selected_confirmed_ip`, que é
+     * precisamente uma das colunas que o expurgo passou a limpar.
+     *
+     * 404 e não uma página fechada: depois do expurgo não há processo nenhum
+     * para mostrar.
+     */
+    private static function abortIfRgpdWithdrawn(Proposal $proposal): void
+    {
+        if ($proposal->rgpdWithdrawn()) {
+            abort(404);
+        }
+    }
+
     public function show(string $token)
     {
         $proposal = Proposal::where('bank_choice_token', $token)->firstOrFail();
+        self::abortIfRgpdWithdrawn($proposal);
 
         $proposal->loadProposalDetails();
         $details = $proposal->proposalDetails;
@@ -127,6 +150,7 @@ class BankChoiceController extends Controller
     public function choose(Request $request, string $token)
     {
         $proposal = Proposal::where('bank_choice_token', $token)->firstOrFail();
+        self::abortIfRgpdWithdrawn($proposal);
 
         $data = $request->validate([
             'bank_name'      => ['required', 'string', 'max:255'],
@@ -208,6 +232,15 @@ class BankChoiceController extends Controller
             : null;
 
         DB::transaction(function () use ($proposal, $bankName, $request, $chosenIndex, $chosenScenario, $scenarioLabel) {
+            // A guarda acima — e o TERMINAL_STAGES — são leituras feitas antes de
+            // qualquer bloqueio: a retirada pode terminar entre elas e esta
+            // escrita, e o `withdraw()` só muda a etapa no fim da sua transação.
+            // Relê debaixo do bloqueio da linha (o `withdraw()` bloqueia a mesma)
+            // antes de gravar o banco, a etapa e o IP do titular.
+            if (Proposal::whereKey($proposal->id)->lockForUpdate()->first()?->rgpdWithdrawn()) {
+                abort(404);
+            }
+
             $proposal->selected_bank_name = $bankName;
             $proposal->bank_selected_at = now();
             $proposal->bank_selected_confirmed_ip = $request->ip();
@@ -266,6 +299,19 @@ class BankChoiceController extends Controller
             ]);
         }
 
+        // LF-1460 — o banco precisa dos documentos do imóvel para pedir a
+        // avaliação: o pedido sai agora, automático (salvo se Administração o
+        // pôs manual). Fora da transação e nunca bloqueia a escolha; o serviço
+        // tem as guardas (fechado, RGPD, tipo sem imóvel) e é idempotente.
+        try {
+            \App\Services\PropertyDocumentRequestService::onBankChosen($proposal);
+        } catch (\Throwable $e) {
+            Log::warning('Falha no pedido automático dos documentos do imóvel', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+
         return back();
     }
 
@@ -275,10 +321,30 @@ class BankChoiceController extends Controller
     public function viewFine(string $token, int $fineId)
     {
         $proposal = Proposal::where('bank_choice_token', $token)->firstOrFail();
+        self::abortIfRgpdWithdrawn($proposal);
 
         $fine = BankFine::where('id', $fineId)
             ->where('proposal_id', $proposal->id)
+            // Uma FINE expurgada não se serve, mesmo com um token válido: a
+            // linha fica para a auditoria, os bytes não. Sem isto, uma purga que
+            // tenha falhado a apagar o ficheiro (ou uma linha marcada antes de o
+            // disco responder) continuava a servir o PDF — nome, NIF e taxas.
+            ->whereNull('purged_at')
             ->firstOrFail();
+
+        // LF-100480: só se serve a FINE de um banco que a página apresenta ao
+        // cliente (as colunas do Mapa com FINE nos cenários publicados). Uma FINE
+        // do mesmo processo mas de um banco fora do Mapa não é oferta nenhuma.
+        $sentIndex = $proposal->bank_choice_scenario_index !== null ? (int) $proposal->bank_choice_scenario_index : null;
+        $offered = [];
+        foreach (SimulationMapService::clientScenarios($proposal, $sentIndex, $proposal->bank_choice_scenario_fingerprint)['scenarios'] as $scenario) {
+            foreach ($scenario['finesByBank'] ?? [] as $offeredFineId) {
+                $offered[(int) $offeredFineId] = true;
+            }
+        }
+        if (! isset($offered[$fine->id])) {
+            abort(404);
+        }
 
         // FINEs live on the private disk (LF-100074) — the token check above is
         // what authorizes this read. Streaming (not a redirect to /storage) is

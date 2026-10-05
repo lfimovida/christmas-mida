@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Document;
 use App\Models\User;
 use App\Services\DocumentStorageService;
+use App\Support\IdentityDocumentAccess;
 use App\Services\PdfCompressionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -28,8 +29,14 @@ class DocumentsController extends Controller
         $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator']);
 
         if ($isAdmin) {
-            // Admins see all documents
-            $query = Document::with(['creator', 'assignedUsers']);
+            // Admins see all LIBRARY documents. This "Documentos" area is the
+            // document library, NOT a window into every file in the system: a
+            // client-submitted funding document or an identity document is tied
+            // to a proposal / holder / policyholder and must never surface here —
+            // the flat search (LF-251) would otherwise make each one findable by
+            // name in a single keystroke. Client docs live behind the process
+            // detail and #191's private-disk streaming, not this listing.
+            $query = self::libraryDocumentsQuery();
 
             // Filter by user if requested
             if ($request->has('user_id') && $request->user_id) {
@@ -40,9 +47,8 @@ class DocumentsController extends Controller
 
             $documents = $query->orderBy('created_at', 'desc')->get();
         } else {
-            // Regular users see only public documents or documents assigned to them
-            $documents = Document::accessibleBy($user->id)
-                ->with(['creator', 'assignedUsers'])
+            // Regular users see only public/assigned LIBRARY documents.
+            $documents = self::libraryDocumentsQuery(Document::accessibleBy($user->id))
                 ->orderBy('created_at', 'desc')
                 ->get();
         }
@@ -74,11 +80,92 @@ class DocumentsController extends Controller
     }
 
     /**
+     * The document LIBRARY: standalone documents uploaded through this controller
+     * (is_public / assigned to roles or users), never a file tied to a client
+     * record. Excludes anything linked to a proposal, holder, policyholder,
+     * insured person, commission receipt, candidate, trainee or salary payment,
+     * and anything flagged sensitive — those are personal documents that belong
+     * behind their own screens, not in the flat, name-searchable "Documentos"
+     * area (LF-251 security). Same person-tied set findPubliclyServableDocument()
+     * refuses.
+     */
+    private static function libraryDocumentsQuery($query = null)
+    {
+        $query = $query ?: Document::query();
+
+        return $query->with(['creator', 'assignedUsers'])
+            ->whereNull('proposal_id')
+            ->whereNull('account_holder_id')
+            ->whereNull('policyholder_id')
+            ->whereNull('insured_person_id')
+            ->whereNull('funding_required_document_id')
+            ->whereNull('commission_id')
+            ->whereNull('candidate_id')
+            ->whereNull('trainee_id')
+            ->whereNull('salary_payment_id')
+            // Os ficheiros de um processo imobiliário (o marketing não é
+            // sensível) também vivem no ecrã do processo, não na biblioteca.
+            ->whereNull('real_estate_process_id')
+            ->where('is_sensitive', false);
+    }
+
+    /**
      * Resolve whether the given authenticated user can access this document.
      * Layered rules so the same endpoint serves library docs, proposal-attached
      * docs, and holder-attached docs without needing context-specific routes.
      */
     private function canAccessDocument(Document $document, ?\App\Models\User $user): bool
+    {
+        // LF-100415: o Cartão de Cidadão de um cliente abre-se também pelo
+        // CCDocumentController, e as duas portas passaram a ter UMA regra
+        // (decisão do André, 29/09/2026): a de IdentityDocumentAccess, e só
+        // ela. Os atalhos de baixo não a alargam (is_public, $isAdmin,
+        // assignedUsers — por eles o Diretor de Operações lia o CC que a outra
+        // porta lhe recusava) nem a apertam (o is_interno do
+        // userCanSeeProposal — a caixa do pagamento de salário deixou de
+        // decidir o acesso ao CC; é por cargo).
+        if ($this->isClientIdentityDocument($document)) {
+            return $user !== null
+                && IdentityDocumentAccess::allows($user, $this->documentProposal($document));
+        }
+
+        return $this->canAccessDocumentByItsOwnRules($document, $user);
+    }
+
+    /**
+     * Um documento de identidade de um cliente de uma proposta — o que o
+     * CCDocumentController também serve. O CC de um candidato da Academia
+     * (candidate_id) não é: esse segue as regras próprias desta porta.
+     */
+    private function isClientIdentityDocument(Document $document): bool
+    {
+        return IdentityDocumentAccess::isIdentityDocument($document)
+            // insured_person_id conta para o predicado mas não resolve
+            // proposta (nunca resolveu nesta porta): um CC só com esse vínculo
+            // fica recusado, como no CCDocumentController.
+            && ($document->proposal_id
+                || $document->account_holder_id
+                || $document->policyholder_id
+                || $document->insured_person_id);
+    }
+
+    /** A proposta do documento: diretamente ou através do titular. */
+    private function documentProposal(Document $document): ?\App\Models\Proposal
+    {
+        $proposal = $document->proposal_id ? \App\Models\Proposal::find($document->proposal_id) : null;
+        if (!$proposal && $document->account_holder_id) {
+            $holder = \App\Models\AccountHolder::find($document->account_holder_id);
+            $proposal = $holder?->fundingProposal?->proposal;
+        }
+        if (!$proposal && $document->policyholder_id) {
+            $holder = \App\Models\Policyholder::find($document->policyholder_id);
+            $proposal = $holder?->insuranceProposal?->proposal;
+        }
+
+        return $proposal;
+    }
+
+    private function canAccessDocumentByItsOwnRules(Document $document, ?\App\Models\User $user): bool
     {
         if ($document->is_public) return true;
         if (!$user) return false;
@@ -93,30 +180,43 @@ class DocumentsController extends Controller
         // /admin/imoveis, where Houses/Edit.jsx already links at this route.
         // Until now they reached those files through /storage/; with the public
         // disk gone this branch is the only way in.
-        if ($document->house_id && $user->hasAnyRole([
-            'RealEstateManager', 'RealEstateAgent', 'MarketingDirector',
-            'CEO', 'SuperAdmin', 'AdministrativeCoordinator', 'OperationsDirector',
-        ])) return true;
+        // LF-100348: a gestão vê os de todas as casas; um Agente Imobiliário
+        // só os das SUAS casas (a mesma regra da HousePolicy). Antes qualquer
+        // agente lia a caderneta da casa de outro agente pelo id.
+        if ($document->house_id) {
+            if (\App\Policies\HousePolicy::isManager($user)) return true;
 
-        // A candidate's file (CC, certidão de registo criminal, comprovativo de
-        // IBAN) belongs to whoever manages the academy — the same roles
-        // routes/academy.php gates candidate management to, and Candidates/Show.jsx
-        // links at this route.
-        if ($document->candidate_id && $user->hasAnyRole([
-            'AcademyDirector', 'CEO', 'SuperAdmin',
-        ])) return true;
+            $house = $document->house()->withTrashed()->first();
+            if ($house && \App\Policies\HousePolicy::isOwningAgent($user, $house)) return true;
+        }
+
+        // O contrato de angariação (e, mais tarde, os documentos do imóvel) de
+        // um processo de imobiliário (LF-1166): quem vê o processo vê o
+        // ficheiro — o mesmo scope que serve as listas e o detalhe.
+        if ($document->real_estate_process_id) {
+            return $user->hasAnyRole(\App\Models\RealEstateProcess::allowedRoles())
+                && \App\Models\RealEstateProcess::query()->visibleTo($user)
+                    ->whereKey($document->real_estate_process_id)
+                    ->exists();
+        }
+
+        // Documents attached to an academy candidate (CC, certidão de registo
+        // criminal, IBAN…). These moved to the private disk (LF-100089 / Package
+        // U), so this endpoint is now the only way to read them. Gated on the
+        // SCOPED `viewDocuments` ability — NOT the all-candidates list `view` —
+        // so a director-tier user can only read the documents of a candidate they
+        // actually have a relationship to (manager, owner, or scoped director),
+        // never anyone's certidão de registo criminal by enumerating ids. The
+        // ability covers AcademyDirector/CEO/SuperAdmin unscoped, so it is a
+        // superset of the role check main used here.
+        if ($document->candidate_id) {
+            $candidate = \App\Models\AcademyCandidate::find($document->candidate_id);
+            if ($candidate && $user->can('viewDocuments', $candidate)) return true;
+        }
 
         // Documents attached to a Proposal (insurance or funding) — anyone who
         // can see the proposal can see its docs.
-        $proposal = $document->proposal_id ? \App\Models\Proposal::find($document->proposal_id) : null;
-        if (!$proposal && $document->account_holder_id) {
-            $holder = \App\Models\AccountHolder::find($document->account_holder_id);
-            $proposal = $holder?->fundingProposal?->proposal;
-        }
-        if (!$proposal && $document->policyholder_id) {
-            $holder = \App\Models\Policyholder::find($document->policyholder_id);
-            $proposal = $holder?->insuranceProposal?->proposal;
-        }
+        $proposal = $this->documentProposal($document);
         if ($proposal && $this->userCanSeeProposal($proposal, $user)) return true;
 
         return false;
@@ -192,9 +292,12 @@ class DocumentsController extends Controller
      */
     public function view($id)
     {
+        // Fora do try: um id que já não existe (contrato substituído, documento
+        // apagado) é um 404, não o 500 em que o catch genérico o transformava.
+        $document = Document::with('assignedUsers')->findOrFail($id);
+
         try {
             $user = Auth::user();
-            $document = Document::with('assignedUsers')->findOrFail($id);
 
             if (!$this->canAccessDocument($document, $user)) {
                 abort(403, 'Não tem permissão para visualizar este documento.');
@@ -249,9 +352,12 @@ class DocumentsController extends Controller
      */
     public function download($id)
     {
+        // Fora do try: um id que já não existe (contrato substituído, documento
+        // apagado) é um 404, não o 500 em que o catch genérico o transformava.
+        $document = Document::with('assignedUsers')->findOrFail($id);
+
         try {
             $user = Auth::user();
-            $document = Document::with('assignedUsers')->findOrFail($id);
 
             if (!$this->canAccessDocument($document, $user)) {
                 abort(403, 'Não tem permissão para descarregar este documento.');
@@ -292,7 +398,25 @@ class DocumentsController extends Controller
      */
     public function manage(Request $request)
     {
-        $query = Document::with(['creator', 'assignedUsers']);
+        // LF-100415: os documentos de identidade dos clientes não são peças da
+        // biblioteca e não se gerem aqui — ver findManageableDocument().
+        // O mesmo predicado de isClientIdentityDocument(), em SQL. Os
+        // whereNotNull não são decoração: sem eles uma coluna NULL faz o seu
+        // ramo dar NULL em vez de FALSE, o NOT de (NULL e verdadeiro) é NULL e
+        // a linha desaparece — p. ex. um recibo de vencimento de um processo
+        // (proposal_id preenchido, document_type e identity_document_type NULL).
+        $query = Document::with(['creator', 'assignedUsers'])
+            ->whereNot(fn ($q) => $q
+                ->where(fn ($t) => $t
+                    ->where(fn ($c) => $c->whereNotNull('document_type')->where('document_type', 'cc'))
+                    ->orWhere(fn ($c) => $c->whereNotNull('identity_document_type')
+                        ->whereIn('identity_document_type', \App\Enums\IdentityDocumentTypeEnum::values()))
+                    ->orWhere(fn ($c) => $c->whereNotNull('funding_required_document_id')
+                        ->whereIn('funding_required_document_id', IdentityDocumentAccess::ccSlotIdsQuery())))
+                ->where(fn ($l) => $l->whereNotNull('proposal_id')
+                    ->orWhereNotNull('account_holder_id')
+                    ->orWhereNotNull('policyholder_id')
+                    ->orWhereNotNull('insured_person_id')));
 
         // Filter by user if requested
         if ($request->has('user_id') && $request->user_id) {
@@ -443,7 +567,7 @@ class DocumentsController extends Controller
      */
     public function edit($id)
     {
-        $document = Document::with('assignedUsers')->findOrFail($id);
+        $document = $this->findManageableDocument($id, ['assignedUsers']);
         $users = User::orderBy('name')->get(['id', 'name']);
 
         // Get available roles for assignment (excluding some system roles)
@@ -472,7 +596,7 @@ class DocumentsController extends Controller
      */
     public function update(Request $request, $id)
     {
-        $document = Document::findOrFail($id);
+        $document = $this->findManageableDocument($id);
 
         $validated = $request->validate([
             'name' => 'nullable|string|max:255',
@@ -544,7 +668,7 @@ class DocumentsController extends Controller
      */
     public function destroy($id)
     {
-        $document = Document::findOrFail($id);
+        $document = $this->findManageableDocument($id);
 
         // Delete file (from either disk — pre-LF-100089 rows are public)
         DocumentStorageService::deleteFile($document->path);
@@ -562,7 +686,7 @@ class DocumentsController extends Controller
      */
     public function assignUsers(Request $request, $id)
     {
-        $document = Document::findOrFail($id);
+        $document = $this->findManageableDocument($id);
 
         $validated = $request->validate([
             'user_ids' => 'required|array',
@@ -572,6 +696,28 @@ class DocumentsController extends Controller
         $document->assignedUsers()->sync($validated['user_ids']);
 
         return redirect()->back()->with('success', 'Utilizadores atribuídos com sucesso.');
+    }
+
+    /**
+     * O documento que a gestão da biblioteca (admin/documentos: editar,
+     * atualizar, eliminar, atribuir) pode tocar.
+     *
+     * LF-100415: estas rotas liam QUALQUER linha da tabela documents por id. O
+     * Diretor de Operações — a quem as duas portas recusam o Cartão de Cidadão
+     * de um cliente — podia apagá-lo, trocar-lhe o ficheiro, ou atribuí-lo a
+     * qualquer utilizador, e essa atribuição (assignedUsers) abria-o depois pela
+     * rota genérica. Um documento de identidade de proposta é 404 aqui para
+     * todos: vive no processo, com a regra de IdentityDocumentAccess.
+     */
+    private function findManageableDocument($id, array $with = []): Document
+    {
+        $document = Document::with($with)->findOrFail($id);
+
+        if ($this->isClientIdentityDocument($document)) {
+            abort(404);
+        }
+
+        return $document;
     }
 
     /**
