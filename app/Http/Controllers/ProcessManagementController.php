@@ -632,8 +632,19 @@ class ProcessManagementController extends Controller
             abort(403, 'Não tens permissão para esta acção nesta proposta.');
         }
 
-        if ($proposal->docs_submitted_at) {
-            return back()->withErrors(['docs_resend' => 'A documentação já foi submetida pelo cliente. Se faltam documentos, usa «Lembrar cliente» (envia só o que falta e o link do cliente volta a aceitar esses documentos).']);
+        // LF-100475 — reparação: documentos ligados à lista de OUTRO tipo (o
+        // tipo mudou sem o reenvio, antes do LF-100475). Aí a submissão é de
+        // uma lista que já não é a do processo, por isso «Reenviar e devolver»
+        // é permitido mesmo com docs_submitted_at: re-liga, reabre e reenvia.
+        $mismatchedType = \App\Services\FundingDocumentRequestService::mismatchedSlotType($proposal);
+        $validated = $request->validate(['return_to_docs_requested' => 'nullable|boolean']);
+        $returnToDocsRequested = (bool) ($validated['return_to_docs_requested'] ?? false);
+        $repairSlots = $mismatchedType !== null && $returnToDocsRequested;
+
+        if ($proposal->docs_submitted_at && !$repairSlots) {
+            return back()->withErrors(['docs_resend' => $mismatchedType !== null
+                ? 'Os documentos submetidos estão ligados à lista de «' . $mismatchedType . '», que já não é o tipo do processo. Usa «Reenviar e devolver» para os ligar à lista atual e pedir o que falta.'
+                : 'A documentação já foi submetida pelo cliente. Se faltam documentos, usa «Lembrar cliente» (envia só o que falta e o link do cliente volta a aceitar esses documentos).']);
         }
 
         // Never (re)send a documents request unless RGPD is currently accepted by
@@ -646,8 +657,7 @@ class ProcessManagementController extends Controller
         // LF-100450: um reenvio não muda a etapa. Só devolve o processo a
         // «Documentos requisitados» (e reinicia a janela do cliente) quando a
         // gestora o pede de forma explícita e o processo está para lá dessa etapa.
-        $validated = $request->validate(['return_to_docs_requested' => 'nullable|boolean']);
-        $returnToDocsRequested = (bool) ($validated['return_to_docs_requested'] ?? false);
+        // ($returnToDocsRequested vem validado acima.)
 
         // Devolver muda a etapa: exige o mesmo direito que mudar a etapa à mão
         // (o Consultor tem 'stage' restrito e não a pode mexer por aqui).
@@ -665,6 +675,30 @@ class ProcessManagementController extends Controller
         // um link que lhe diz que a fase terminou. Só «Reenviar e devolver».
         if (!$returnToDocsRequested && $proposal->analysisDocsClosedByStage()) {
             return back()->withErrors(['docs_resend' => Proposal::ANALYSIS_CLOSED_RESEND_REFUSAL]);
+        }
+
+        // LF-100475 — a reparação, numa só escrita: re-liga os documentos à
+        // lista do tipo atual (os exclusivos do outro tipo ficam como anexos
+        // sem slot — nada se apaga aqui), reabre como a invalidação (sem
+        // submissão nem aprovação) e regista-o. dispatch() devolve a etapa.
+        if ($mismatchedType !== null) {
+            $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $mismatchedType) {
+                $reopened = (bool) ($proposal->docs_submitted_at || $proposal->docs_approved_at);
+                \App\Services\FundingDocumentRequestService::relinkSlotDocumentsToCurrentType($proposal, deleteExclusive: false);
+                if ($reopened) {
+                    $proposal->docs_submitted_at = null;
+                    $proposal->docs_approved_at = null;
+                    $proposal->save();
+                }
+                ProposalStatusHistory::create([
+                    'proposal_id'        => $proposal->id,
+                    'proposal_status_id' => $proposal->proposal_status_id,
+                    'user_id'            => Auth::id(),
+                    'description'        => 'Documentos ligados de novo à lista de «' . ($proposal->proposalDetails?->financing_type ?: '—')
+                        . '» (estavam na de «' . $mismatchedType . '», de uma mudança de tipo sem reenvio)'
+                        . ($reopened ? '; documentação reaberta e pedido reenviado ao cliente.' : '; pedido reenviado ao cliente.'),
+                ]);
+            });
         }
 
         $docsWhatsApp = null;
@@ -699,6 +733,24 @@ class ProcessManagementController extends Controller
         // See resendRgpdForHolder: only a row that actually reached Meta counts.
         return back()->with('success', 'Pedido de documentos reenviado ao cliente'
             . ($docsWhatsApp?->status === 'sent' ? ' por email e WhatsApp.' : ' por email.'));
+    }
+
+    /**
+     * LF-100475: mudar o tipo com documentação submetida (ou aprovada) reabre-a
+     * e devolve o processo a «Documentos requisitados» — é mudar a etapa. Quem
+     * não tem o direito de etapa (o Consultor dono tem 'funding_details' mas não
+     * 'stage') não pode mudar o tipo nesse caso: recusa-se a mudança em si, antes
+     * de gravar, em vez de a deixar a meio (tipo novo, documentos no tipo antigo).
+     * Só quando a etapa de facto se moveria.
+     */
+    public const TYPE_CHANGE_STAGE_LOCKED_REFUSAL = 'Só a gestão de crédito pode mudar o tipo depois da documentação submetida: '
+        . 'mudar o tipo reabre a documentação e devolve o processo a «Documentos requisitados».';
+
+    private function typeChangeLockedByStage(Proposal $proposal): bool
+    {
+        return ($proposal->docs_submitted_at || $proposal->docs_approved_at)
+            && Proposal::stageIsPastDocsRequested($proposal->stage)
+            && !$this->canEditProposal($proposal, 'stage');
     }
 
     /**
@@ -750,108 +802,57 @@ class ProcessManagementController extends Controller
         // Reopening is the one case where the process goes back to "Documentos
         // requisitados" (as reject() does): the documents have to be sent again.
         $reopened = (bool) ($proposal->docs_submitted_at || $proposal->docs_approved_at);
-        if ($reopened) {
-            $proposal->docs_submitted_at = null;
-            $proposal->docs_approved_at = null;
-            $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal) {
-            $proposal->save();
-        });
+
+        // LF-100475: the type change itself is refused in updateFundingDetails
+        // for a user without the stage right, so the UI never gets here. This
+        // is the guard for a direct POST: refuse before writing anything.
+        if ($this->typeChangeLockedByStage($proposal)) {
+            return back()->withErrors(['docs_resend' => self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL]);
         }
 
-        // The type changed. LF-298: a document the client already submitted that
-        // is ALSO required by the new type must be kept — only documents whose
-        // slot is exclusive to the old type are removed. The required-document
-        // rows are per-type (same title exists once per financing_type), so a
-        // kept document is RE-LINKED to the new type's matching slot; otherwise
-        // its FK would still point at the old type and it would fall out of the
-        // validation cycle into "Outros documentos". Genuine ad-hoc attachments
-        // (no slot, funding_required_document_id NULL) are always kept.
-        if (($validated['old_financing_type'] ?? null) !== $newType) {
-            // Titles required by the NEW type → the new required-document ROW
-            // (its id AND is_per_holder). Keyed by title, which is the natural
-            // cross-type identity of a slot.
-            $newRows = \App\Models\FundingRequiredDocument::forType((string) $newType)->get();
-            // A type with no list of its own («Crédito ao Consumo», legacy free-text
-            // types) is served the «Crédito Pessoal» list everywhere else — the
-            // client page, the validation summary, the request email. Without the
-            // same fallback here every submitted document looked exclusive to the
-            // old type and was deleted, while the new checklist asked for the very
-            // same documents again.
-            if ($newRows->isEmpty()) {
-                $newRows = \App\Models\FundingRequiredDocument::forType('Crédito Pessoal')->get();
+        $oldTypeLabel = ($validated['old_financing_type'] ?? null) ?: '—';
+        $closedWithoutReopen = !$reopened && $proposal->analysisDocsClosedByStage();
+
+        // LF-100475: reopen, re-link and the history line are one write — a
+        // failure half-way leaves none of them (the old code saved the reopen
+        // first and could stop with the documents still on the old type's
+        // slots). Files of deleted rows go only after the commit.
+        $pathsToDelete = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $reopened, $validated, $newType, $oldTypeLabel, $closedWithoutReopen) {
+            if ($reopened) {
+                $proposal->docs_submitted_at = null;
+                $proposal->docs_approved_at = null;
+                $proposal->save();
             }
-            $newRowByTitle = $newRows->keyBy('title');
 
-            $slotDocs = \App\Models\Document::where('proposal_id', $proposal->id)
-                ->whereNotNull('funding_required_document_id')
-                // LF-1460: os documentos do imóvel não dependem do tipo de
-                // financiamento — nunca se apagam numa mudança de tipo.
-                ->outsidePropertySlots()
-                ->get();
+            // The type changed. LF-298: a document the client already submitted
+            // that is ALSO required by the new type is kept and RE-LINKED to the
+            // new type's slot; only documents exclusive to the old type go.
+            $paths = ($validated['old_financing_type'] ?? null) !== $newType
+                ? \App\Services\FundingDocumentRequestService::relinkSlotDocumentsToCurrentType($proposal, deleteExclusive: true)
+                : [];
 
-            // Old slot id → title, to decide what each existing document was for.
-            $oldTitleById = \App\Models\FundingRequiredDocument::whereIn(
-                'id',
-                $slotDocs->pluck('funding_required_document_id')->unique()->all()
-            )->get()->keyBy('id')->map(fn ($r) => $r->title);
+            ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => Auth::id(),
+                'description'        => 'Tipo de financiamento alterado de «' . $oldTypeLabel . '» para «' . ($newType ?: '—') . '»; '
+                    . ($closedWithoutReopen
+                        ? 'pedido de documentos não reenviado (a fase de documentos já terminou).'
+                        : 'pedido de documentos reenviado ao cliente com a lista atualizada.'),
+            ]);
 
-            foreach ($slotDocs as $doc) {
-                $title = $oldTitleById[$doc->funding_required_document_id] ?? null;
-                $newRow = $title !== null ? $newRowByTitle->get($title) : null;
-
-                // Still required by the new type → keep it, re-linked to the new
-                // slot. The client does not have to submit it again.
-                if ($newRow) {
-                    $doc->funding_required_document_id = $newRow->id;
-                    // If the slot is per-holder in one type but not the other, the
-                    // account_holder_id has to follow — a document keyed to a
-                    // holder but pointing at a shared (":null") slot would render
-                    // outside the checklist and silently leave the cycle.
-                    if (!$newRow->is_per_holder) {
-                        $doc->account_holder_id = null;
-                    }
-                    $doc->save();
-                    continue;
-                }
-
-                // Exclusive to the old type → discard file + row. #191 moved
-                // client docs to the private disk behind DocumentStorageService —
-                // deleteFile() knows both disks, so it replaces the old
-                // Storage::disk('public'/'private') pair.
-                DocumentStorageService::deleteFile($doc->path);
-                $doc->delete();
-            }
+            return $paths;
+        });
+        foreach ($pathsToDelete as $path) {
+            DocumentStorageService::deleteFile($path);
         }
 
         // LF-1460 (revisão A, ronda 3): para lá da fase documental, sem nada
         // para reabrir, o link levaria o cliente a uma secção fechada. O tipo
         // e a limpeza da lista ficam; o pedido só sai com «Reenviar e devolver».
-        if (!$reopened && $proposal->analysisDocsClosedByStage()) {
-            ProposalStatusHistory::create([
-                'proposal_id'        => $proposal->id,
-                'proposal_status_id' => $proposal->proposal_status_id,
-                'user_id'            => Auth::id(),
-                'description'        => 'Tipo de financiamento alterado de «' . ($validated['old_financing_type'] ?: '—')
-                    . '» para «' . ($newType ?: '—') . '»; pedido de documentos não reenviado (a fase de documentos já terminou).',
-            ]);
-
+        if ($closedWithoutReopen) {
             return back()->with('warning', 'Tipo de financiamento guardado. O processo já passou da fase de documentos, por isso o pedido não foi reenviado: '
                 . 'para pedir a nova lista, usa «Reenviar pedido» e devolve o processo a Documentos requisitados.');
-        }
-
-        try {
-            ProposalStatusHistory::create([
-                'proposal_id'        => $proposal->id,
-                'proposal_status_id' => $proposal->proposal_status_id,
-                'user_id'            => Auth::id(),
-                'description'        => 'Tipo de financiamento alterado de «' . ($validated['old_financing_type'] ?: '—')
-                    . '» para «' . ($newType ?: '—') . '»; pedido de documentos reenviado ao cliente com a lista atualizada.',
-            ]);
-        } catch (\Throwable $e) {
-            Log::warning('Failed to write financing-type-change history', [
-                'proposal_id' => $proposal->id,
-                'error'       => $e->getMessage(),
-            ]);
         }
 
         $ok = \App\Services\FundingDocumentRequestService::dispatch(
@@ -4562,6 +4563,24 @@ class ProcessManagementController extends Controller
                         && $this->canEditProposal($proposal, 'stage'),
                     // LF-1460: para lá da fase documental só se reenvia devolvendo.
                     'analysis_closed'             => $proposal->analysisDocsClosedByStage(),
+                    // LF-100475 — documentos ligados à lista de outro tipo (mudança de
+                    // tipo sem reenvio): o tipo antigo, e se este utilizador pode
+                    // reparar com «Reenviar e devolver».
+                    'slots_type_mismatch'         => $slotsTypeMismatch = \App\Services\FundingDocumentRequestService::mismatchedSlotType($proposal),
+                    'can_repair_slots'            => $slotsTypeMismatch !== null
+                        && !empty($proposal->docs_request_token)
+                        && !in_array($proposal->stage, Proposal::CLOSED_STAGES, true)
+                        && $this->canEditProposal($proposal, 'edit_holder')
+                        && $this->canEditProposal($proposal, 'stage')
+                        && $proposal->rgpdFullyAccepted(),
+                    // O motivo verdadeiro quando não se pode reparar (null = pode, ou não há nada a reparar).
+                    'repair_slots_blocked_reason' => $slotsTypeMismatch === null ? null : match (true) {
+                        in_array($proposal->stage, Proposal::CLOSED_STAGES, true) => 'O processo está encerrado.',
+                        empty($proposal->docs_request_token) => 'O pedido de documentos ainda não foi enviado.',
+                        !$proposal->rgpdFullyAccepted() => 'O RGPD não está aceite por todos os titulares.',
+                        !$this->canEditProposal($proposal, 'edit_holder') || !$this->canEditProposal($proposal, 'stage') => 'Só a gestão de crédito o pode corrigir.',
+                        default => null,
+                    },
                     'sent_at_formatted'           => $proposal->docs_request_sent_at?->format('d-m-Y H:i'),
                     'send_failed'                 => (bool) $proposal->docs_request_send_failed,
                     'submitted_at_formatted'      => $proposal->docs_submitted_at?->format('d-m-Y H:i'),
@@ -4936,6 +4955,8 @@ class ProcessManagementController extends Controller
             'canSetBankStages' => $this->canSetBankStages(),
             'canDeleteDocuments' => $this->canEditProposal($proposal, 'delete_document'),
             'canEditFundingDetails' => $this->canEditProposal($proposal, 'funding_details'),
+            // LF-100475 — o tipo fica bloqueado (com a razão) para quem não pode devolver a etapa.
+            'financingTypeLockedReason' => $this->typeChangeLockedByStage($proposal) ? self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL : null,
             // Valor de Aquisição — restricted to the credit-management roles only.
             'canEditAcquisition' => in_array(
                 Auth::user()?->getRoleNames()->first(),
@@ -10849,6 +10870,16 @@ class ProcessManagementController extends Controller
         $fundingProposal = $proposal->proposalDetails;
         $oldType = $fundingProposal->financing_type;
         $oldAcquisition = $fundingProposal->acquisition_value;
+
+        // LF-100475: sem o direito de etapa, o tipo não muda depois da
+        // documentação submetida — nada é gravado (nem as notas nem os valores
+        // deste mesmo envio), para nunca ficar tipo novo com documentos velhos.
+        if (($validated['financing_type'] ?? null) !== $oldType && $this->typeChangeLockedByStage($proposal)) {
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['financing_type' => self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL]);
+            }
+            return response()->json(['success' => false, 'message' => self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL], 422);
+        }
         $fundingProposal->financing_type = $validated['financing_type'] ?? null;
         $fundingProposal->notes = $validated['notes'] ?? null;
         $fundingProposal->down_payment = $validated['down_payment'] ?? null;
@@ -10865,6 +10896,17 @@ class ProcessManagementController extends Controller
         $fundingProposal->acquisition_value = $newAcquisition;
         $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $fundingProposal, $request, $oldType, $oldAcquisition, $newAcquisition) {
             $fundingProposal->save();
+
+            // LF-100475: tipo mudado ANTES de o cliente submeter (pedido feito,
+            // uploads parciais): os uploads ficam nos slots do tipo antigo e a
+            // página do cliente (que lê o tipo atual) contava «0 de N». Re-liga-os
+            // à lista nova na mesma gravação — sem mudar de etapa nem enviar
+            // email; os exclusivos do tipo antigo ficam como anexos, nada se
+            // apaga aqui. Com a documentação submetida/aprovada é o reenvio
+            // (resendDocsForTypeChange) que o faz.
+            if ($oldType !== $fundingProposal->financing_type && !$proposal->docs_submitted_at && !$proposal->docs_approved_at) {
+                \App\Services\FundingDocumentRequestService::relinkSlotDocumentsToCurrentType($proposal, deleteExclusive: false);
+            }
 
             // Log a Valor de Aquisição change to the process history.
             if ((float) $oldAcquisition !== (float) $newAcquisition) {
