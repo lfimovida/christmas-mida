@@ -50,7 +50,7 @@ function NewsContainer() {
                     setCenterIndex(initialCenterIndex);
                 }
             })
-            .catch((error) => console.error("Error fetching news:", error));
+            .catch((error) => console.error("Error fetching news:", error?.message, error?.response?.status));
     }, []);
 
     // Responsive spacing based on screen size

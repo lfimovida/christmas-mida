@@ -85,6 +85,8 @@ class BankChoiceTest extends TestCase
             'proposal_status_id' => $status->id,
             'creator_id'         => $this->creditManager->id,
             'stage'              => $stage,
+            // Fixture anterior ao fluxo de consentimento (o RGPD tem o seu teste: OutgoingSendGuardsTest).
+            'rgpd_consent_flow_exempt' => true,
             'priority'           => 'media',
             'number'             => 'TST-' . uniqid(),
         ]);
@@ -118,6 +120,15 @@ class BankChoiceTest extends TestCase
                 // para a coluna ser COMPARÁVEL e o cenário publicável (H1).
                 'seguro_vida'    => '40,00€',
                 'multirriscos'   => '20,00€',
+            ]);
+            // LF-100234: um banco sem FINE deixou de ser uma opção selecionável.
+            // Este ficheiro testa outras coisas (avanço de etapa, reabertura,
+            // ...) — dar FINE às duas colunas por omissão mantém esses testes a
+            // testar o que sempre testaram.
+            BankFine::create([
+                'proposal_id' => $proposal->id,
+                'bank_name'   => $bank,
+                'path'        => 'test/fake-fine.pdf',
             ]);
         }
 

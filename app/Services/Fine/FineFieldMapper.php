@@ -42,7 +42,12 @@ class FineFieldMapper
     public const DOCUMENT_FIELDS = [
         'mutuante_nome' => 'string',   // 1. Mutuante — Nome
         'moeda' => 'string',           // 3. Moeda do empréstimo
-        'valor_imovel' => 'money',     // 3. Valor do imóvel para efeitos da ficha
+        'valor_imovel' => 'money',     // 3. Preço de aquisição do imóvel (NÃO a avaliação)
+        'valor_avaliacao' => 'money',  // 3. Valor de avaliação do banco — só informativo, nunca vai para o mapa
+        // LF-100380 — finalidade do empréstimo («aquisição», «aquisição e
+        // obras»). Não preenche o mapa: só sugere o nome da oferta quando o
+        // mesmo banco já tem FINE nesse cenário.
+        'finalidade' => 'string',
     ];
 
     /**
@@ -72,6 +77,15 @@ class FineFieldMapper
      * extraction stored before LF-343) arrives as a flat object.
      */
     public const FINE_FIELDS = self::DOCUMENT_FIELDS + self::SCENARIO_FIELDS;
+
+    /**
+     * Fields the model returns as a `parcelas` list that the system sums:
+     * the escritura taxes (LF-100211 N2) and, since LF-100232, the DPA —
+     * each bank bundles a different set of post-escritura costs into it —
+     * and the bank's initial commissions, which the model started returning
+     * as parts too (a real Santander FINE lost its Custos Contratuais 3/3).
+     */
+    public const PARCEL_FIELDS = ['impostos_escritura', 'despesas_escritura', 'comissoes_iniciais'];
 
     /**
      * Map columns that must NEVER be auto-filled from a FINE, whatever the
@@ -212,10 +226,12 @@ class FineFieldMapper
             $conf = null;
             $basis = null;
 
+            $parcels = null;
             if (is_array($entry)) {
                 $rawValue = $entry['value'] ?? null;
                 $conf = isset($entry['confidence']) ? (float) $entry['confidence'] : null;
                 $basis = $entry['basis'] ?? null;
+                $parcels = $entry['parcelas'] ?? null;
             } elseif ($entry !== null) {
                 // Model returned a bare scalar without a confidence wrapper.
                 $rawValue = $entry;
@@ -223,18 +239,72 @@ class FineFieldMapper
 
             $value = $this->normalizeValue($rawValue, $type);
 
+            // Revisão P-1: nenhum montante nem taxa de uma FINE é negativo. Um
+            // traço que chegue ao parser como sinal («– 200.000,00 €») dava
+            // -200 000 € no mapa com confiança 1; fica vazio, para a GC.
+            if (($type === 'money' || $type === 'percent') && $value !== null && (float) $value < 0) {
+                $value = null;
+            }
+
+            // LF-100211 (O2): a value the model DID send but that does not
+            // parse as exactly one number ("30 anos (300 meses)", "3542.02 +
+            // 2000") is dropped, never guessed — and flagged for review.
+            if ($value === null && $rawValue !== null && $rawValue !== '') {
+                $conf = 0.0;
+            }
+
             // The Mapa de Simulações expects MONTHLY insurance premiums (they sit
-            // next to the monthly prestação). The primary fix is the extraction
-            // prompt; this is the safety net: if the model tagged an annual basis,
-            // divide by 12 so an annual "354,14" becomes the ~29,51 monthly value.
-            if ($value !== null && self::isInsuranceField($field) && self::isAnnualBasis($basis)) {
-                $value = round(((float) $value) / 12, 2);
+            // next to the monthly prestação). Since LF-100211 the prompt no longer
+            // asks the model to divide: it returns the document's value and its
+            // basis, and the conversion happens HERE, once.
+            if ($value !== null && self::isInsuranceField($field)) {
+                if (self::isAnnualBasis($basis)) {
+                    if ((float) $value < self::ANNUAL_PREMIUM_FLOOR) {
+                        // Revisão M-4: «anual» num valor que só pode ser mensal —
+                        // o modelo já dividiu e marcou a base do documento.
+                        // Dividir outra vez dava um doze avos. Fica, para rever.
+                        $conf = min($conf ?? 0.0, 0.5);
+                    } else {
+                        $value = round(((float) $value) / 12, 2);
+                    }
+                } elseif (! self::isMonthlyBasis($basis)) {
+                    // Revisão M-4: sem base (ou com uma base descritiva, «anual
+                    // (convertido para mensal)») não se sabe se é mensal — um
+                    // prémio anual entrava no mapa como mensal com confiança
+                    // 1,0. Não se converte; vai para «Rever».
+                    $conf = min($conf ?? 0.0, 0.5);
+                }
+            }
+
+            // LF-100211 (N2): o modelo somava o IMT e os Impostos do Selo e o
+            // total variava 0,1–0,9 % entre execuções, sem aparecer em lado
+            // nenhum do PDF. Agora devolve as parcelas e a soma é feita aqui.
+            $summedParcels = null;
+            if (in_array($field, self::PARCEL_FIELDS, true) && is_array($parcels) && $parcels !== []) {
+                $summedParcels = self::sumParcels($parcels);
+                if ($summedParcels === null) {
+                    // Uma parcela ilegível ou em percentagem: fica o total do
+                    // documento, se o houver (senão vazio), e vai para rever.
+                    $conf = min($conf ?? 0.0, 0.5);
+                } elseif ($value === null) {
+                    $value = $summedParcels;
+                } elseif (abs((float) $value - $summedParcels) > 0.01) {
+                    // Revisão L-14: o total que o DOCUMENTO indica fica; uma soma
+                    // das parcelas que não bate só o assinala para rever.
+                    $conf = min($conf ?? 0.0, 0.5);
+                }
             }
 
             $extracted[$field] = [
                 'value' => $value,
                 'raw' => is_scalar($rawValue) ? (string) $rawValue : null,
             ];
+            if (in_array($field, self::PARCEL_FIELDS, true) && is_array($parcels) && $parcels !== []) {
+                $extracted[$field]['parcelas'] = array_values(array_filter(
+                    array_map(fn ($parcel) => is_array($parcel) ? self::parcelAmount($parcel) : $parcel, $parcels),
+                    'is_scalar'
+                ));
+            }
             $confidence[$field] = $conf !== null ? max(0.0, min(1.0, $conf)) : null;
         }
 
@@ -482,7 +552,7 @@ class FineFieldMapper
         }
 
         return match ($type) {
-            'money' => self::parseNumber($raw),
+            'money' => self::parseMoney($raw),
             'percent' => self::parsePercent($raw),
             'months' => self::parseMonths($raw),
             'years' => self::parseNumber($raw),
@@ -512,8 +582,35 @@ class FineFieldMapper
     /**
      * Parse a PT/EU-formatted number ("150.000,00 €", "150000.00", "3,5") into
      * a float. Ports the frontend's simParseNum so both sides agree.
+     *
+     * LF-100211 (O2) — strict: a string must hold EXACTLY ONE number. It used
+     * to strip every non-digit and glue the rest together, so "30 anos (360
+     * meses)" became 30360 and "3542.02 + 2000" became 3542.022 — silently
+     * wrong numbers on the map. Two numbers now give null. With both separators
+     * the LAST one is the decimal ("200,000.00" is 200000, not 200); a
+     * separator repeated ("1.234.567") is grouping.
      */
     public static function parseNumber($v): ?float
+    {
+        return self::parseStrict($v, false);
+    }
+
+    /**
+     * A money amount. Like parseNumber, plus the PT thousands reading of a
+     * dot-only group ("200.000" is 200 000 €, "1.010" is 1 010 €) — an amount
+     * of money in a FINE is never written with three decimals. A comma-only
+     * group of three ("200,000") could be either convention: null, for review.
+     */
+    public static function parseMoney($v): ?float
+    {
+        if (is_string($v) && preg_match('/^\s*(?:€|EUR)?\s*\d{1,3},\d{3}\s*(?:€|EUR|euros?)?\s*$/iu', $v)) {
+            return null;
+        }
+
+        return self::parseStrict($v, true);
+    }
+
+    private static function parseStrict($v, bool $dotThousands): ?float
     {
         if ($v === null || $v === '') {
             return null;
@@ -521,27 +618,107 @@ class FineFieldMapper
         if (is_int($v) || is_float($v)) {
             return (float) $v;
         }
-
-        $s = preg_replace('/[€%\s]/u', '', (string) $v);
-        $s = str_replace("\u{00A0}", '', $s); // non-breaking spaces
-
-        $hasComma = str_contains($s, ',');
-        $hasDot = str_contains($s, '.');
-
-        if ($hasComma && $hasDot) {
-            // European: dots are thousands, comma is decimal.
-            $s = str_replace('.', '', $s);
-            $s = str_replace(',', '.', $s);
-        } elseif ($hasComma) {
-            $s = str_replace(',', '.', $s);
-        }
-
-        $s = preg_replace('/[^0-9.\-]/', '', $s);
-        if ($s === '' || $s === '-' || $s === '.') {
+        if (! is_scalar($v)) {
             return null;
         }
 
-        return is_numeric($s) ? (float) $s : null;
+        $text = (string) $v;
+
+        // Revisão P-1 / S-1: «rótulo – valor» («Spread – 0,85 %», «Montante -
+        // 200.000,00 €») — fica só o valor, a seguir ao último separador. O
+        // rótulo só pode ter algarismos entre parênteses («(Secção 4) – 0,85 %»);
+        // fora deles («3542.02 + IS – 1600») continuam a ser dois números.
+        if (preg_match_all('/[\p{L})]\s*[\x{2012}\x{2013}-]\s+(?=\d)/u', $text, $separators, PREG_OFFSET_CAPTURE)) {
+            $last = end($separators[0]);
+            preg_match('/[\x{2012}\x{2013}-]/u', $last[0], $dash, PREG_OFFSET_CAPTURE);
+            $label = substr($text, 0, $last[1] + $dash[0][1]);
+            if (! preg_match('/\d/', (string) preg_replace('/\([^)]*\)/u', '', $label))) {
+                $text = substr($text, $last[1] + strlen($last[0]));
+            }
+        }
+
+        // Revisão S-1: um traço tipográfico (U+2012 figura, U+2013 meia-risca)
+        // seguido de espaço é um separador, nunca um sinal («‒ 0,85 %» = 0,85).
+        // O sinal de menos (U+2212) e o hífen continuam a ser sinais.
+        $text = preg_replace('/[\x{2012}\x{2013}]\s+(?=\d)/u', ' ', $text);
+
+        // Revisão L-8: o sinal «−» (U+2212, e os traços que os PDFs usam) e um
+        // sinal separado do número («- 5») são negativos — «-5», não «5».
+        $text = preg_replace(['/[\x{2212}\x{2012}\x{2013}]/u', '/-\s+(?=\d)/u'], ['-', '-'], $text);
+
+        // Grupos numéricos: milhares separados por espaço ("350 000,00") são
+        // UM grupo; tudo o resto que não é dígito/separador separa grupos.
+        preg_match_all(
+            '/-?\d{1,3}(?:[ \x{00A0}\x{202F}]\d{3})+(?:[.,]\d+)?|-?\d[\d.,]*/u',
+            (string) $text,
+            $m
+        );
+        $groups = $m[0];
+        if (count($groups) !== 1) {
+            return null;
+        }
+
+        $s = rtrim(preg_replace('/[ \x{00A0}\x{202F}]/u', '', $groups[0]), '.,');
+        $negative = str_starts_with($s, '-');
+        $s = ltrim($s, '-');
+
+        $commas = substr_count($s, ',');
+        $dots = substr_count($s, '.');
+
+        if ($commas && $dots) {
+            $s = strrpos($s, ',') > strrpos($s, '.')
+                ? str_replace(',', '.', str_replace('.', '', $s))   // PT: 1.234,56
+                : str_replace(',', '', $s);                        // EN: 1,234.56
+        } elseif ($commas > 1) {
+            $s = str_replace(',', '', $s);                         // 1,234,567
+        } elseif ($commas === 1) {
+            $s = str_replace(',', '.', $s);                        // 1234,56
+        } elseif ($dots > 1) {
+            $s = str_replace('.', '', $s);                         // 1.234.567
+        } elseif ($dots === 1 && $dotThousands && preg_match('/^\d{1,3}\.\d{3}$/', $s)) {
+            $s = str_replace('.', '', $s);                         // 200.000 (dinheiro)
+        }
+
+        if ($s === '' || ! is_numeric($s)) {
+            return null;
+        }
+
+        return $negative ? -(float) $s : (float) $s;
+    }
+
+    /** O montante de uma parcela-objeto: `valor`, `value` ou `montante`. */
+    private static function parcelAmount(array $parcel)
+    {
+        return $parcel['valor'] ?? $parcel['value'] ?? $parcel['montante'] ?? null;
+    }
+
+    /**
+     * LF-100211 (N2) — the sum of a list of money parcels, to the cent; null
+     * when any parcel is not exactly one readable amount.
+     */
+    public static function sumParcels(array $parcels): ?float
+    {
+        $total = 0.0;
+        foreach ($parcels as $parcel) {
+            // Revisão L-14: parcelas enviadas como objetos ({descricao, valor}).
+            if (is_array($parcel)) {
+                $parcel = self::parcelAmount($parcel);
+            }
+            // Revisão L-13: uma parcela copiada como TAXA («0,8%») não é
+            // dinheiro — somá-la dava 3542,82€ com confiança 1,0 e o valor do
+            // Selo perdia-se. Não se soma; a GC preenche.
+            if (is_string($parcel) && str_contains($parcel, '%')) {
+                return null;
+            }
+            $n = self::parseMoney($parcel);
+            // Revisão P-1: uma parcela negativa era subtraída ao total.
+            if ($n === null || $n < 0) {
+                return null;
+            }
+            $total += $n;
+        }
+
+        return round($total, 2);
     }
 
     /**
@@ -576,41 +753,83 @@ class FineFieldMapper
     /** Insurance premium fields that the Mapa expects on a MONTHLY basis. */
     public const INSURANCE_FIELDS = ['seguro_vida', 'seguro_multirriscos'];
 
+    /**
+     * Revisão M-4 — abaixo disto um prémio «anual» de multirriscos não é
+     * plausível (5 €/mês): é um valor já mensal com a base do documento. Um
+     * multirriscos de habitação custa tipicamente 100–500 €/ano (8–40 €/mês).
+     */
+    public const ANNUAL_PREMIUM_FLOOR = 60.0;
+
     /** Whether a field is a seguro (insurance) premium normalized to monthly. */
     public static function isInsuranceField(string $field): bool
     {
         return in_array($field, self::INSURANCE_FIELDS, true);
     }
 
-    /** Whether a model-supplied basis tag means the value is stated per year. */
+    /**
+     * Whether a model-supplied basis tag means the value is stated per year.
+     *
+     * LF-100211 (O2) — the tag must BE the basis, not mention it: "anual
+     * (convertido para mensal)" used to match /anual/ and a value the model had
+     * already divided was divided by 12 a second time.
+     */
     public static function isAnnualBasis($basis): bool
     {
-        if (! is_string($basis) || $basis === '') {
-            return false;
-        }
-
-        return (bool) preg_match('/anual|annual|ano|year/iu', $basis);
+        return is_string($basis)
+            && in_array(mb_strtolower(trim($basis)), ['anual', 'annual', 'ano', 'por ano', 'year', 'yearly'], true);
     }
 
-    /** Parse a loan term into whole months. Accepts "360", "30 anos", "360 meses". */
+    /** Whether a basis tag says the value is already monthly. */
+    public static function isMonthlyBasis($basis): bool
+    {
+        return is_string($basis)
+            && in_array(mb_strtolower(trim($basis)), ['mensal', 'monthly', 'mes', 'mês', 'por mês', 'por mes', 'month'], true);
+    }
+
+    /**
+     * Parse a loan term into whole months. Accepts "360", "30 anos", "360 meses".
+     *
+     * LF-100211 (O2) — "30 anos (360 meses)" and "360 meses (30 anos)" are the
+     * same term said twice: 360. When the two disagree ("30 anos (300 meses)")
+     * nothing is guessed — null.
+     */
     public static function parseMonths($v): ?int
     {
         if ($v === null || $v === '') {
             return null;
         }
+        // Revisão L-8: um prazo é sempre positivo — «-12» ou «0» não são prazos.
+        if (is_int($v) || is_float($v)) {
+            return $v > 0 ? (int) round($v) : null;
+        }
 
         $s = mb_strtolower((string) $v);
-        $n = self::parseNumber($s);
-        if ($n === null) {
+        if (preg_match('/[-\x{2212}]\s*\d/u', $s)) {
             return null;
         }
+        $unit = fn (string $pattern) => preg_match_all('/(\d+(?:[.,]\d+)?)\s*' . $pattern . '/u', $s, $m)
+            ? array_map(fn ($n) => (float) str_replace(',', '.', $n), $m[1])
+            : [];
+        $months = $unit('(?:m[eê]s|meses|months?)\b');
+        $years = $unit('(?:anos?|years?)\b');
 
-        // "anos"/"ano"/"year" with no "mes" -> years, convert to months.
-        if (preg_match('/an[eo]s?|year/u', $s) && ! preg_match('/mes|month/u', $s)) {
-            return (int) round($n * 12);
+        if (count($months) > 1 || count($years) > 1) {
+            return null;
+        }
+        if (count($months) === 1) {
+            if (count($years) === 1 && abs($years[0] * 12 - $months[0]) > 0.5) {
+                return null;
+            }
+
+            return $months[0] > 0 ? (int) round($months[0]) : null;
+        }
+        if (count($years) === 1) {
+            return $years[0] > 0 ? (int) round($years[0] * 12) : null;
         }
 
-        return (int) round($n);
+        $n = self::parseNumber($s);
+
+        return $n === null || $n <= 0 ? null : (int) round($n);
     }
 
     /** Mirror of simFmtMoney: "150000,00€" (no thousands separator). */

@@ -1,5 +1,5 @@
 import { router, useForm } from "@inertiajs/react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FaInfoCircle } from "react-icons/fa";
 import SeoHead from "@/Components/SeoHead";
 import ApplicationLogo from "@/Components/ApplicationLogo";
@@ -14,6 +14,26 @@ const SIZE_ERROR_MESSAGE = "O ficheiro não foi carregado corretamente. Verifiqu
 // portals, keyed by the exact required-document title (see the seeder). Add
 // entries here to give step-by-step help + links for other documents too.
 const DOC_INSTRUCTIONS = {
+    // LF-100418 (LF-205) — as Notas do Crédito Pessoal dão o link do formulário
+    // do Banco de Portugal e dizem que se entra com as credenciais do Portal
+    // das Finanças; o subtítulo («No portal do Banco de Portugal.») não levava
+    // o cliente lá. O documento é o mesmo em todos os tipos de financiamento.
+    "Mapa de Responsabilidades do Banco de Portugal": {
+        links: [{ url: "https://www.bportugal.pt/area-cidadao/formulario/227", label: "Banco de Portugal — Mapa de Responsabilidades" }],
+        steps: [
+            "Abre o formulário do Mapa de Responsabilidades no site do Banco de Portugal (ligação abaixo).",
+            "Entra com as tuas credenciais do Portal das Finanças (NIF + senha de acesso).",
+            "Descarrega o mapa em PDF e carrega-o aqui no campo do titular.",
+        ],
+    },
+    "Declaração de IRS + Nota de Liquidação": {
+        links: [{ url: "https://www.portaldasfinancas.gov.pt", label: "Portal das Finanças" }],
+        steps: [
+            "Entra no Portal das Finanças e autentica-te (NIF + senha de acesso ou Chave Móvel Digital).",
+            "Descarrega a última declaração de IRS entregue e a respetiva Nota de Liquidação, em PDF.",
+            "Carrega aqui os dois documentos — podes adicionar vários ficheiros no mesmo campo.",
+        ],
+    },
     "Certidão Predial Negativa – AT": {
         links: [{ url: "https://www.portaldasfinancas.gov.pt", label: "Portal das Finanças" }],
         steps: [
@@ -301,6 +321,100 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
     );
 }
 
+/**
+ * LF-1460 — a secção «Imóvel» da página de documentos. Os ficheiros chegam à
+ * gestora logo que são carregados (não há validação); «Enviar à gestora» só a
+ * avisa de que o cliente terminou.
+ */
+function PropertyDocumentsSection({ token, propertyRequest }) {
+    const [sending, setSending] = useState(false);
+    const [error, setError] = useState(null);
+    const slots = propertyRequest.slots || [];
+    const canUpload = !!propertyRequest.canUpload;
+    const required = slots.filter((s) => s.is_required);
+    const requiredFilled = required.filter((s) => (s.uploaded || []).length > 0).length;
+    const anyFile = slots.some((s) => (s.uploaded || []).length > 0);
+
+    const send = () => {
+        if (sending || !anyFile) return;
+        setSending(true);
+        setError(null);
+        router.post(route("public.docs.property-submit", { token }), {}, {
+            preserveScroll: true,
+            onError: (errors) => setError(errors?.property_submit || "Não foi possível enviar. Tenta novamente."),
+            onFinish: () => setSending(false),
+        });
+    };
+
+    return (
+        <section id="imovel" className="min-w-0 scroll-mt-4 border-2 border-[#E2A90C] rounded-2xl p-3 sm:p-6 my-8">
+            <div className="text-center mb-5">
+                <div className="inline-block bg-[#E2A90C] rounded-full px-6 py-2">
+                    <h3 className="text-black font-black text-lg sm:text-xl">Imóvel</h3>
+                </div>
+                <p className="text-gray-700 mt-3 text-sm sm:text-base">
+                    {propertyRequest.bankName
+                        ? <>Para o <strong>{propertyRequest.bankName}</strong> pedir a avaliação do imóvel, envia-nos os documentos abaixo.</>
+                        : <>Para o banco pedir a avaliação do imóvel, envia-nos os documentos abaixo.</>}
+                    {' '}<span className="text-sm text-gray-500">({requiredFilled} de {required.length} obrigatórios carregados)</span>
+                </p>
+                {propertyRequest.submittedAtFormatted && (
+                    <p className="text-sm text-green-700 mt-2">
+                        ✅ Avisaste a tua gestora em <strong>{propertyRequest.submittedAtFormatted}</strong>. Se faltar algum, podes acrescentá-lo aqui.
+                    </p>
+                )}
+                {!canUpload && propertyRequest.refusal && (
+                    <p className="text-sm text-gray-600 mt-2">{propertyRequest.refusal}</p>
+                )}
+            </div>
+
+            {/* minmax(0,1fr) + min-w-0: um nome de ficheiro comprido não pode
+                alargar o cartão para fora da secção (revisão B, 400px). */}
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+                {slots.map((slot, i) => (
+                    <div key={slot.id} className="min-w-0 bg-white border border-gray-200 rounded-xl p-3 sm:p-4 shadow-sm">
+                        <div className="flex items-start gap-4">
+                            <div className="text-[#E2A90C] font-black text-3xl leading-none flex-shrink-0">{i + 1}</div>
+                            <div className="flex-1 min-w-0">
+                                <h4 className="font-bold text-black text-base">
+                                    {slot.title}
+                                    {!slot.is_required && <span className="ml-2 align-middle text-xs font-semibold text-gray-400">(opcional)</span>}
+                                </h4>
+                                {slot.subtitle && <p className="text-sm text-gray-600 mt-1">{slot.subtitle}</p>}
+                                <div className="mt-3">
+                                    <DocumentUploadSlot
+                                        token={token}
+                                        requiredDocId={slot.id}
+                                        uploaded={slot.uploaded || []}
+                                        disabled={!canUpload}
+                                    />
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                ))}
+            </div>
+
+            {canUpload && (
+                <div className="flex flex-col items-center gap-2 mt-6">
+                    <button
+                        type="button"
+                        onClick={send}
+                        disabled={!anyFile || sending}
+                        className={`px-8 py-3 rounded-full text-sm font-bold transition-colors ${anyFile && !sending ? 'bg-[#E2A90C] text-black hover:bg-[#c8950a]' : 'bg-gray-200 text-gray-500 cursor-not-allowed'}`}
+                    >
+                        {sending ? 'A enviar…' : 'Enviar à gestora'}
+                    </button>
+                    <p className="text-xs text-gray-500 max-w-md text-center">
+                        Os ficheiros ficam guardados assim que os carregas. Quando terminares, avisa a tua gestora.
+                    </p>
+                    {error && <p role="alert" className="text-sm text-red-600 font-semibold">{error}</p>}
+                </div>
+            )}
+        </section>
+    );
+}
+
 export default function DocumentsRequest({
     token,
     financingType,
@@ -308,17 +422,20 @@ export default function DocumentsRequest({
     awaitingRgpdHolders = [],
     isSubmitted,
     isApproved,
+    analysisClosed = false,
     rejectionPending,
     canSubmit,
     hasPending,
     ccMissing,
     submittedAtFormatted,
     approvedAtFormatted,
+    advancedByTeam = false,
     rejectionNote,
     rejectedAtFormatted,
     firstHolder,
     hasSecondHolder,
     requiredDocuments,
+    propertyRequest = null,
 }) {
     // Optional documents (is_required === false) don't count towards the required
     // progress nor trigger the "missing documents" warning — they can still be
@@ -332,14 +449,19 @@ export default function DocumentsRequest({
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [showConfirm, setShowConfirm] = useState(false);
     const [showInfo, setShowInfo] = useState(false);
+    // Recusa do servidor ao submeter (ex.: pedido já encerrado): sem isto o botão
+    // parava de rodar e o cliente não via nada (LF-100470).
+    const [submitError, setSubmitError] = useState(null);
     const missingSlots = Math.max(0, totalSlots - filledSlots);
 
     const postSubmit = () => {
         setShowConfirm(false);
         if (!canSubmit || isSubmitting) return;
         setIsSubmitting(true);
+        setSubmitError(null);
         router.post(route('public.docs.submit', { token }), {}, {
             preserveScroll: true,
+            onError: (errors) => setSubmitError(errors?.submit || 'Não foi possível submeter os documentos. Tenta novamente.'),
             onFinish: () => setIsSubmitting(false),
         });
     };
@@ -360,7 +482,19 @@ export default function DocumentsRequest({
     // A titular without RGPD also freezes it: we may not process his documents
     // before he consents, and the backend refuses uploads and submissions
     // while that is true, so the page must not offer them.
-    const inEditMode = !isApproved && !awaitingRgpd;
+    // LF-1460 (revisão A do #535): com o processo para lá da fase documental a
+    // secção da análise é só de leitura — o servidor recusa upload e submissão.
+    const inEditMode = !isApproved && !awaitingRgpd && !analysisClosed;
+
+    // Revisão B do #535: depois da análise, quem chega aqui vem pelos documentos
+    // do imóvel — a página abre nessa secção e a análise fica numa linha.
+    const focusProperty = !!propertyRequest && !awaitingRgpd && (isApproved || analysisClosed);
+    useEffect(() => {
+        if (!focusProperty) return;
+        try {
+            document.getElementById('imovel')?.scrollIntoView({ block: 'start' });
+        } catch (e) { /* sem scroll, a página continua utilizável */ }
+    }, [focusProperty]);
 
     // "Maria Santos" / "Maria Santos e João Silva"
     const awaitingNames = (awaitingRgpdHolders || []).length > 1
@@ -388,7 +522,7 @@ export default function DocumentsRequest({
                         </h1>
                         <div className="inline-block bg-[#E2A90C] rounded-full px-8 py-3 mt-3">
                             <h2 className="text-black font-black text-xl sm:text-2xl">
-                                Análise de Crédito
+                                {focusProperty ? 'Avaliação do Imóvel' : 'Análise de Crédito'}
                             </h2>
                         </div>
                     </div>
@@ -468,15 +602,37 @@ export default function DocumentsRequest({
                     </div>
                 )}
 
+                {/* LF-1460: análise fechada — numa linha quando a página é do imóvel. */}
+                {focusProperty && (
+                    <p className="text-sm text-green-800 bg-green-50 border border-green-200 rounded-xl px-4 py-2 my-4 text-center">
+                        ✅ {isApproved
+                            ? <>Documentação da análise validada{approvedAtFormatted ? <> em <strong>{approvedAtFormatted}</strong></> : null}.</>
+                            : <>A fase de documentos da análise já terminou.</>}
+                    </p>
+                )}
+
+                {/* Fase documental terminada pela etapa, sem pedido do imóvel. */}
+                {!focusProperty && analysisClosed && !isApproved && !awaitingRgpd && (
+                    <div className="bg-blue-50 border border-blue-200 rounded-2xl p-8 text-center my-8">
+                        <p className="text-3xl mb-4">📁</p>
+                        <h3 className="text-xl font-bold text-blue-800 mb-2">A fase de documentos terminou</h3>
+                        <p className="text-blue-700">
+                            O teu processo já seguiu para a fase seguinte. Se precisares de enviar mais algum documento, fala com a tua gestora.
+                        </p>
+                    </div>
+                )}
+
                 {/* Approved — terminal positive state */}
-                {isApproved && (
+                {isApproved && !focusProperty && (
                     <div className="bg-green-50 border border-green-200 rounded-2xl p-8 text-center my-8">
                         <p className="text-3xl mb-4">✅</p>
                         <h3 className="text-xl font-bold text-green-800 mb-2">
                             Documentação validada
                         </h3>
                         <p className="text-green-700">
-                            A nossa equipa validou a documentação que submeteste em
+                            {advancedByTeam
+                                ? <>A nossa equipa validou a tua documentação em</>
+                                : <>A nossa equipa validou a documentação que submeteste em</>}
                             {' '}<strong>{approvedAtFormatted}</strong>. O teu processo está em análise.
                         </p>
                     </div>
@@ -486,7 +642,7 @@ export default function DocumentsRequest({
                     editable, so this is a non-terminal banner above the upload
                     list (not a read-only end state). Turns amber when the client
                     has uploaded documents that haven't been submitted yet. */}
-                {!isApproved && !awaitingRgpd && isSubmitted && (
+                {!isApproved && !awaitingRgpd && !analysisClosed && isSubmitted && (
                     <div className={`rounded-2xl p-6 text-center my-6 border ${hasPending ? 'bg-amber-50 border-amber-200' : 'bg-blue-50 border-blue-200'}`}>
                         <p className="text-2xl mb-2">{hasPending ? '🕒' : '✅'}</p>
                         <h3 className={`text-lg font-bold mb-1 ${hasPending ? 'text-amber-900' : 'text-blue-800'}`}>
@@ -508,6 +664,13 @@ export default function DocumentsRequest({
                             )}
                         </p>
                     </div>
+                )}
+
+                {/* LF-1460 — secção «Imóvel»: os documentos que o banco precisa
+                    para a avaliação. Outro pedido, com as suas guardas: continua
+                    aberta depois de a documentação da análise estar validada. */}
+                {propertyRequest && !awaitingRgpd && (
+                    <PropertyDocumentsSection token={token} propertyRequest={propertyRequest} />
                 )}
 
                 {/* Edit mode: shown when nothing is submitted (incl. after a rejection) */}
@@ -677,6 +840,9 @@ export default function DocumentsRequest({
                             >
                                 {isSubmitting ? 'A submeter…' : (isSubmitted ? 'Submeter novos documentos' : 'Submeter documentos')}
                             </button>
+                            {submitError && (
+                                <p role="alert" className="text-sm text-red-600 max-w-md text-center font-semibold">{submitError}</p>
+                            )}
                             {ccMissing && (
                                 <p className="text-sm text-red-600 max-w-md text-center font-semibold">
                                     Tens de carregar a <strong>Frente</strong> e o <strong>Verso do Cartão de Cidadão</strong>{hasSecondHolder ? ' de cada titular' : ''} para poderes submeter.
@@ -694,7 +860,7 @@ export default function DocumentsRequest({
                             )}
                             {canSubmit && missingSlots > 0 && (
                                 <p className="text-xs text-gray-500 max-w-md text-center">
-                                    Já podes submeter. Ainda faltam <strong>{missingSlots}</strong> {missingSlots > 1 ? 'documentos' : 'documento'} — podes enviá-los agora ou voltar mais tarde pelo mesmo link.
+                                    Já podes submeter. Ainda {missingSlots === 1 ? 'falta' : 'faltam'} <strong>{missingSlots}</strong> {missingSlots === 1 ? 'documento' : 'documentos'} — podes {missingSlots === 1 ? 'enviá-lo' : 'enviá-los'} agora ou voltar mais tarde pelo mesmo link.
                                 </p>
                             )}
                             {canSubmit && missingSlots === 0 && (
@@ -759,7 +925,7 @@ export default function DocumentsRequest({
                     <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 sm:p-8" onClick={(e) => e.stopPropagation()}>
                         <p className="text-3xl text-center mb-3">📑</p>
                         <h3 className="text-lg font-bold text-black text-center mb-2">
-                            Ainda faltam {missingSlots} {missingSlots > 1 ? 'documentos' : 'documento'}
+                            Ainda {missingSlots === 1 ? 'falta' : 'faltam'} {missingSlots} {missingSlots === 1 ? 'documento' : 'documentos'}
                         </h3>
                         <p className="text-sm text-gray-700 text-center leading-relaxed">
                             Vais submeter <strong>{filledSlots} de {totalSlots}</strong> documentos. A nossa equipa pode começar a analisar já, e podes voltar pelo mesmo link para enviar os restantes mais tarde.

@@ -49,11 +49,11 @@ Route::middleware('auth')->group(function () {
         ->name('verification.notice');
 
     Route::get('verificar-email/{id}/{hash}', VerifyEmailController::class)
-        ->middleware(['signed', 'throttle:6,1'])
+        ->middleware(['signed', 'throttle:email-verification-verify'])
         ->name('verification.verify');
 
     Route::post('email/notificacao-verificacao', [EmailVerificationNotificationController::class, 'store'])
-        ->middleware('throttle:6,1')
+        ->middleware('throttle:email-verification-send')
         ->name('verification.send');
 
     Route::get('confirmar-password', [ConfirmablePasswordController::class, 'show'])

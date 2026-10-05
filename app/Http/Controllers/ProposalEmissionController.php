@@ -9,10 +9,21 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Auth;
 use App\Models\BusinessSector;
 use App\Models\User;
+use Illuminate\Validation\Rule;
 
 
 class ProposalEmissionController extends Controller
 {
+    /**
+     * The sectors this wizard can actually emit: insurance and credit. The
+     * business_sectors table also holds Imobiliário (id 3), which has its own
+     * module; offering it here sent the user into the CREDIT wizard with
+     * sector 3 in the session, and the emission crashed at the very end
+     * (the credit status row does not exist for sector 3) after the whole
+     * form had been filled in.
+     */
+    public const WIZARD_SECTORS = [1, 2];
+
     public function businessSector(): Response
     {
         $user = Auth::user();
@@ -53,7 +64,7 @@ class ProposalEmissionController extends Controller
         }
 
         return Inertia::render('Proposal/BusinessSector', [
-            'sectors' => BusinessSector::all(),
+            'sectors' => BusinessSector::whereIn('id', self::WIZARD_SECTORS)->get(),
             'isCoordinator' => $isCoordinator,
             'users' => $users,
             'selectedCreatorId' => $finalCreatorId !== $user->id ? $finalCreatorId : null
@@ -96,7 +107,9 @@ class ProposalEmissionController extends Controller
         $validated = $request->validate([
             'creator_id' => 'required|integer|exists:users,id',
         ]);
-        
+
+        $this->assertCanIssueAs((int) $validated['creator_id']);
+
         // Store creator_id in session
         session()->put('proposal.creator_id', $validated['creator_id']);
         session()->save(); // Ensure session is saved
@@ -125,6 +138,43 @@ class ProposalEmissionController extends Controller
         return redirect()->route('proposal.business-sector');
     }
 
+    /**
+     * Quem pode emitir uma proposta EM NOME DE outra pessoa.
+     *
+     * Revisão adversarial do LF-100159 (06/09) — a mesma forma do LF-100158,
+     * dois passos irmãos que escrevem a MESMA chave e só um a proteger:
+     * `businessSectorPost()` só aceita `creator_id` a um cargo de coordenação,
+     * mas `selectCreatorPost()` aceitava-o de qualquer utilizador autenticado,
+     * para qualquer id que existisse em `users`. A chave
+     * `proposal.creator_id` é lida por
+     * FundingProposalEmissionController::emitPost e
+     * InsuranceProposalEmissionController ao criar a proposta
+     * (`$proposalDB->creator_id = session()->get('proposal.creator_id', …)`),
+     * ou seja decide a AUTORIA da proposta — e com ela a comissão.
+     *
+     * Deny-by-default, na forma de StaffController::assertCanManageRoleFor:
+     * cada ramo que autoriza faz `return`, a função acaba em `abort()`.
+     *
+     * hasAnyRole() e não `getRoleNames()->first()`: quem acumule o cargo de
+     * coordenação não pode perder a permissão por causa da ordem de seed
+     * (LF-100140). O ramo "sou eu próprio" mantém o passo utilizável por
+     * qualquer perfil que o alcance sem alargar nada.
+     */
+    private function assertCanIssueAs(int $creatorId): void
+    {
+        $user = Auth::user();
+
+        if ($user && (int) $user->id === $creatorId) {
+            return;
+        }
+
+        if ($user?->hasAnyRole(['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])) {
+            return;
+        }
+
+        abort(403, 'Não tem permissão para emitir uma proposta em nome de outra pessoa.');
+    }
+
     public function businessSectorPost(Request $request)
     {
         $user = Auth::user();
@@ -132,8 +182,10 @@ class ProposalEmissionController extends Controller
         $isCoordinator = in_array($userRole, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
         
         $validated = $request->validate([
-            'business_sector' => 'required|integer|exists:business_sectors,id',
+            'business_sector' => ['required', 'integer', Rule::in(self::WIZARD_SECTORS), 'exists:business_sectors,id'],
             'creator_id' => $isCoordinator ? 'nullable|integer|exists:users,id' : 'nullable',
+        ], [
+            'business_sector.in' => 'Este tipo de proposta não se emite aqui. Escolha Seguros ou Financiamentos; o Imobiliário tem o seu próprio módulo.',
         ]);
 
         // If coordinator selected a creator, save it to session
@@ -256,6 +308,21 @@ class ProposalEmissionController extends Controller
             if ($lastStepIndex > 0) {
                 $draftData['previous_route'] = $stepOrder[$lastStepIndex - 1];
             }
+        }
+
+        // LF-100159 (revisão dupla do merge-train) — o rascunho vem do
+        // localStorage do browser, logo do cliente: o `creator_id` que traz
+        // decide a autoria (e a comissão) tal como no selectCreatorPost(), por
+        // isso passa pela mesma regra. Um rascunho do próprio passa sempre.
+        // Normaliza ANTES de verificar e grava o valor normalizado: um "5.9"
+        // passava o (int) como 5 e o MySQL gravava-o como 6 (revisão 3).
+        if (isset($draftData['creator_id']) && $draftData['creator_id'] !== '') {
+            $creatorId = filter_var($draftData['creator_id'], FILTER_VALIDATE_INT);
+            if ($creatorId === false) {
+                abort(422, 'Rascunho com autor inválido.');
+            }
+            $this->assertCanIssueAs($creatorId);
+            $draftData['creator_id'] = $creatorId;
         }
 
         // Restore proposal session

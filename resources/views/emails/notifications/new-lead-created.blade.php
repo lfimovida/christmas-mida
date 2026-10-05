@@ -50,6 +50,21 @@
         </td>
     </tr>
 
+    {{-- ============ BOTÃO ============ --}}
+    @if(!empty($data['detail_url']))
+    <tr>
+        <td align="center" style="padding: 22px 32px 0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                <tr>
+                    <td style="background-color: #E2A90C; border-radius: 30px;">
+                        <a href="{{ $data['detail_url'] }}" style="display: inline-block; padding: 13px 34px; color: #000000; font-size: 14px; font-weight: 900; text-decoration: none;">Ver Lead</a>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+    @endif
+
     <tr>
         <td align="center" style="padding: 20px 32px 0;">
             <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">Por favor, entre em contacto com esta lead o mais breve possível.</p>

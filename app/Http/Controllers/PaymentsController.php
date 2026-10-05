@@ -302,16 +302,22 @@ class PaymentsController extends Controller
 
     public function consultant()
     {
-        $user = Auth::user();
+        // LF-100197 (decisão do André, 29/09) — a Direção Financeira volta a
+        // ver o grupo «Internos», como quem mais abre esta página. Antes era a
+        // única a quem ele era tirado.
         $resultados = $this->getUsersByGroups();
-
-        // If user has FinancialDirector role, exclude 'internos' group
-        if ($user->hasRole('FinancialDirector')) {
-            unset($resultados['groups']['internos']);
-        }
 
         return Inertia::render('Payments/consultant', [
             'resultados' => $resultados
         ]);
+    }
+
+    /**
+     * LF-286 — página «Os meus recibos» do utilizador interno. Os dados vêm de
+     * GET /api/my-salaries, que só devolve os pagamentos do próprio.
+     */
+    public function myReceipts()
+    {
+        return Inertia::render('Payments/MyReceipts');
     }
 }

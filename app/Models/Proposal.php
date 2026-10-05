@@ -37,6 +37,12 @@ class Proposal extends Model
         'bank_selected_at' => 'datetime',
         'banks_responded_by' => 'integer',
         'rgpd_consent_flow_exempt' => 'boolean',
+        // LF-1460 — o pedido dos documentos do imóvel (separado do ciclo docs_*).
+        'property_docs_requested_at' => 'datetime',
+        'property_docs_request_send_failed' => 'boolean',
+        'property_docs_submitted_at' => 'datetime',
+        'property_valuation_requested_at' => 'datetime',
+        'property_valuation_requested_by' => 'integer',
     ];
 
     /**
@@ -76,6 +82,35 @@ class Proposal extends Model
     public const RGPD_PENDING_STAGES = ['Novo', 'RGPD enviado', 'RGPD Submetido'];
 
     /**
+     * Terminal stages — a process that reached one of these is closed and is no
+     * longer waiting on the client for anything. Single source of truth reused by
+     * ProcessManagementController::COMPLETED_STAGES, the docs-refresh window
+     * (LF-299) and the validated-document-removed notice (LF-100101), so a
+     * cancelled process never emails the client "reenvie este documento".
+     */
+    public const COMPLETED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', ...self::WRITE_LOCKED_STAGES];
+
+    /**
+     * LF-100480: etapas em que NENHUMA escrita é aceite (nem ao cliente) — fonte
+     * única de rgpdRefusedWriteRefusal, de canEditProposal e (via
+     * COMPLETED_STAGES, que as contém) de outgoingSendRefusal. As etapas
+     * fechadas continuam a ser as mesmas; as notas internas são a exceção, em
+     * canEditProposal('add_note').
+     */
+    public const WRITE_LOCKED_STAGES = ['Recusado RGPD'];
+
+    /**
+     * LF-100483: etapas finais de que só se sai com confirmação explícita
+     * (kanban e detalhe) — as fechadas menos as de recusa.
+     *
+     * @return array<int, string>
+     */
+    public static function finalStagesRequiringExitConfirmation(): array
+    {
+        return array_values(array_diff(self::COMPLETED_STAGES, self::WRITE_LOCKED_STAGES));
+    }
+
+    /**
      * The documental window (LF-100081, L&F decision 20/08). The client has 30
      * days from the document request to deliver a COMPLETE set; after that the
      * process is cancelled automatically. This replaces the 90-day / 18-reminder
@@ -97,6 +132,60 @@ class Proposal extends Model
      * documentation phase and must never be cancelled by docs:check-expired.
      */
     public const DOCS_WINDOW_STAGES = ['Documentos requisitados', 'Documentos em validação'];
+
+    /**
+     * LF-100450: etapas anteriores ao pedido de documentos. Só um envio feito
+     * a partir delas faz avançar o processo para «Documentos requisitados»;
+     * qualquer outro envio é um reenvio e não mexe na etapa.
+     */
+    public const BEFORE_DOCS_REQUEST_STAGES = ['Novo', 'RGPD enviado', 'RGPD Submetido'];
+
+    /**
+     * Etapas terminais: nunca se «devolve» um processo daqui a Documentos
+     * requisitados (reanimaria um processo fechado).
+     */
+    public const CLOSED_STAGES = self::COMPLETED_STAGES;
+
+    /**
+     * LF-100450: o processo está para lá de «Documentos requisitados» (e ainda
+     * aberto) — o reenvio do pedido de documentos pergunta à gestora se quer
+     * deixar a etapa como está ou devolvê-lo.
+     */
+    public static function stageIsPastDocsRequested(?string $stage): bool
+    {
+        return $stage !== null
+            && $stage !== 'Documentos requisitados'
+            && !in_array($stage, self::BEFORE_DOCS_REQUEST_STAGES, true)
+            && !in_array($stage, self::CLOSED_STAGES, true);
+    }
+
+    /**
+     * LF-1460 (revisão A do #535): a fase documental da análise já acabou para
+     * este processo — está para lá de «Documentos em validação» e ainda aberto
+     * (Documentos Aprovados, simulações, Banco Selecionado, Crédito Aprovado…),
+     * mesmo que a gestora o tenha avançado à mão sem a documentação aprovada.
+     * A página por token deixa então a secção da análise só de leitura: um
+     * «Submeter» dali puxava a etapa para trás, para «Documentos em validação»
+     * (#514 — a etapa nunca recua a partir da página do cliente). Para voltar a
+     * pedir documentos a gestora devolve o processo a «Documentos requisitados».
+     */
+    public const ANALYSIS_CLOSED_RESEND_REFUSAL = 'A fase de documentos deste processo já terminou: um reenvio sem devolver o processo mandava ao cliente um link fechado. Usa «Reenviar e devolver o processo a Documentos requisitados».';
+
+    public function analysisDocsClosedByStage(): bool
+    {
+        return self::stageIsPastDocsRequested($this->stage)
+            && !in_array($this->stage, self::DOCS_WINDOW_STAGES, true);
+    }
+
+    /** LF-1460: a etapa vem depois de $reference na ordem do funil (fechadas excluídas). */
+    public static function stageIsAfter(?string $stage, string $reference): bool
+    {
+        $order = array_keys(self::STAGE_TO_PENDING_SIDE);
+        $at = array_search($stage, $order, true);
+        $ref = array_search($reference, $order, true);
+
+        return $at !== false && $ref !== false && $at > $ref && !in_array($stage, self::CLOSED_STAGES, true);
+    }
 
     public static function pendingSideForStage(?string $stage): ?string
     {
@@ -373,6 +462,80 @@ class Proposal extends Model
     }
 
     /**
+     * A Gestor(a) de Crédito ATRIBUÍDA a este processo de crédito, se ainda for
+     * GC. NULL quando o processo não é de crédito, não tem GC, ou a GC
+     * entretanto perdeu o papel — re-verificação no momento do uso (mesmo
+     * padrão de creditManagerOnCreate): trocada para Inactive na desativação,
+     * deixa de assinar e de dar contactos em nome do processo.
+     *
+     * Query explícita (não acesso lazy) porque preventLazyLoading está ativo
+     * fora de produção e o BaseNotification faz unsetRelations() antes da queue.
+     */
+    public function activeCreditManager(): ?User
+    {
+        $gc = (int) $this->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT
+            ? $this->creditManager()->first()
+            : null;
+
+        return $gc && ProcessAssignmentService::isValidCreditManagerTarget($gc) ? $gc : null;
+    }
+
+    /**
+     * Remetente (From + Reply-To) dos emails que saem EM NOME da GC deste
+     * processo: aos bancos (decisão de 18/08) e ao cliente (decisão do André
+     * de 30/09, revendo a LF-308). É a GC atribuída quando tem um email
+     * válido; NULL = cada chamador cai no seu remetente de recurso (bancos: o
+     * default da app; cliente: config mail.credit_from).
+     */
+    public function creditManagerSender(): ?User
+    {
+        $gc = $this->activeCreditManager();
+        if (!$gc) {
+            return null;
+        }
+
+        // Aparado como no footerContact(): um espaço à volta do endereço não
+        // pode pôr o From nos financiamentos e o Reply-To/rodapé na GC.
+        $gc->email = trim((string) $gc->email);
+
+        return filter_var($gc->email, FILTER_VALIDATE_EMAIL) ? $gc : null;
+    }
+
+    /**
+     * Remetente dos emails de CLIENTE do processo de crédito: a GC atribuída
+     * (creditManagerSender) ou, sem ela, o endereço dos financiamentos
+     * (config mail.credit_from). NULL só quando nem esse está configurado — o
+     * email sai então do remetente default (mail.from).
+     *
+     * @return array{address: string, name: ?string, is_gc: bool}|null
+     */
+    public function clientCreditSender(): ?array
+    {
+        $gc = $this->creditManagerSender();
+        if ($gc) {
+            return ['address' => $gc->email, 'name' => $gc->name, 'is_gc' => true];
+        }
+
+        return self::creditFromFallback();
+    }
+
+    /**
+     * O remetente de recurso dos emails de cliente do crédito (LF-308):
+     * config mail.credit_from. NULL quando o endereço está vazio.
+     *
+     * @return array{address: string, name: ?string, is_gc: bool}|null
+     */
+    public static function creditFromFallback(): ?array
+    {
+        $creditFrom = config('mail.credit_from');
+        if (empty($creditFrom['address'])) {
+            return null;
+        }
+
+        return ['address' => $creditFrom['address'], 'name' => $creditFrom['name'] ?? null, 'is_gc' => false];
+    }
+
+    /**
      * Contactos (telefone + email) a mostrar nos emails de CLIENTE deste
      * processo de crédito (LF-100134): os da Gestor(a) de Crédito ATRIBUÍDA
      * (credit_manager_id — nunca o lookup estrutural legado), com fallback POR
@@ -389,17 +552,7 @@ class Proposal extends Model
     {
         $defaults = config('mail.footer_contacts');
 
-        $gc = (int) $this->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT
-            ? $this->creditManager()->first()
-            : null;
-
-        // Re-verificação no momento do uso (mesmo padrão de
-        // creditManagerOnCreate): se a GC atribuída entretanto perdeu o papel
-        // de GC — p.ex. trocado para Inactive na desativação —, os contactos
-        // dela deixam de valer e caímos nos genéricos da empresa.
-        if ($gc && !ProcessAssignmentService::isValidCreditManagerTarget($gc)) {
-            $gc = null;
-        }
+        $gc = $this->activeCreditManager();
 
         $phone = trim((string) ($gc?->phone_number ?? ''));
         $email = trim((string) ($gc?->email ?? ''));
@@ -726,6 +879,70 @@ class Proposal extends Model
     }
 
     /**
+     * O consentimento foi RETIRADO (ou recusado) neste processo.
+     *
+     * Distinto de `rgpdFullyAccepted()`: esse é false enquanto um titular ainda
+     * não assinou — estado normal, em que a página pública dos documentos ainda
+     * tem de abrir para explicar o que falta. Aqui a pergunta é outra: o titular
+     * já esteve dentro e saiu, o processo foi expurgado e o estado é terminal.
+     * Nada que venha do link público pode voltar a entrar (LF-100200): o
+     * `withdraw()` responde `already_withdrawn` a uma segunda passagem, por isso
+     * um ficheiro que entrasse agora não teria expurgo nenhum à frente.
+     */
+    public function rgpdWithdrawn(): bool
+    {
+        if ($this->stage === 'Recusado RGPD') {
+            return true;
+        }
+
+        // Retirada = assinou e depois saiu. Uma recusa SEM assinatura de um
+        // titular acrescentado a meio (LF-100084) também tem `rejected_at`, mas
+        // o processo continua vivo de propósito (RgpdConsentController::reject)
+        // e os links públicos do 1.º titular têm de continuar a abrir.
+        return $this->proposalRgpdConsents()
+            ->whereNull('superseded_at')
+            ->whereNotNull('signed_at')
+            ->whereNotNull('rejected_at')
+            ->exists();
+    }
+
+    /**
+     * Porque é que NADA pode sair deste processo para o cliente nem para um
+     * banco (LF-100464): o processo já terminou, ou o consentimento RGPD não
+     * está vivo em TODOS os titulares. null = pode seguir.
+     *
+     * Serve os envios que levam dados do cliente a terceiros (dossier aos
+     * bancos, imediato ou agendado, e relatório ao cliente). Os processos
+     * anteriores ao fluxo de consentimento (`rgpd_consent_flow_exempt`, sem
+     * linhas de consentimento) continuam a poder enviar, como no resto da
+     * plataforma; uma retirada/recusa num deles bloqueia na mesma.
+     */
+    /**
+     * LF-100472: «Recusado RGPD» é terminal e o processo foi expurgado — as
+     * escritas que ainda lhe mexiam (notas, que podem seguir ao cliente, e o
+     * gestor do banco) recusam com esta frase. null = pode seguir.
+     */
+    public function rgpdRefusedWriteRefusal(): ?string
+    {
+        return in_array($this->stage, self::WRITE_LOCKED_STAGES, true)
+            ? 'O titular recusou o consentimento RGPD (Recusado RGPD): o processo está fechado e já não aceita alterações nem notas.'
+            : null;
+    }
+
+    public function outgoingSendRefusal(): ?string
+    {
+        if (in_array($this->stage, self::COMPLETED_STAGES, true)) {
+            return 'O processo está fechado (' . $this->stage . '): não é possível enviar emails a partir dele.';
+        }
+
+        if ($this->rgpdWithdrawn() || $this->documentsBlockedByPendingRgpd()) {
+            return 'O consentimento RGPD não está aceite por todos os titulares: não é possível enviar dados do processo.';
+        }
+
+        return null;
+    }
+
+    /**
      * Whether RGPD is CURRENTLY fully accepted for this proposal: there is at
      * least one active (non-superseded) consent, every active consent is signed,
      * and none is rejected/withdrawn. Mirrors the "pendingCount === 0" check in
@@ -840,6 +1057,16 @@ class Proposal extends Model
      * existe para evitar. Um reenvio bem-sucedido limpa a flag e o prazo volta
      * a correr.
      *
+     * The third exception is the post-approval invalidation (LF-1097). When a
+     * GC invalidates a validated document on a process that had already LEFT
+     * the documentation phase, the cycle reopens in "Documentos requisitados"
+     * with a fresh 30-day window — but this is not a client who never
+     * delivered: the bank may already have approved the credit. Cancelling it
+     * over one late correction would close a live deal by cron, so a process
+     * carrying docs_stage_before_invalidation is off the track entirely. It
+     * still receives the reminder ladder; only the deadline threat is dropped,
+     * because this predicate is also what makes that copy truthful.
+     *
      * Requires proposalDetails to be loaded (the slot count reads them).
      *
      * $slotSummary is passed through to documentsSubmissionComplete() by callers
@@ -853,6 +1080,7 @@ class Proposal extends Model
             && $this->docs_request_sent_at !== null
             && !$this->docs_request_send_failed
             && $this->docs_approved_at === null
+            && $this->docs_stage_before_invalidation === null
             && !$nothingOwed;
     }
 
@@ -878,6 +1106,8 @@ class Proposal extends Model
     {
         return Document::where('proposal_id', $this->id)
             ->whereNotNull('funding_required_document_id')
+            // LF-1460: o imóvel é outro pedido, não se submete por aqui.
+            ->outsidePropertySlots()
             ->whereNull('submitted_at')
             ->exists();
     }
@@ -896,8 +1126,8 @@ class Proposal extends Model
         }
 
         $financingType = $details->financing_type;
-        $ccReq = FundingRequiredDocument::forType($financingType ?? '')->where('title', 'Cartão de Cidadão')->first()
-            ?? FundingRequiredDocument::forType('Crédito Pessoal')->where('title', 'Cartão de Cidadão')->first();
+        $ccReq = FundingRequiredDocument::forType($financingType ?? '')->ccSlot()->first()
+            ?? FundingRequiredDocument::forType('Crédito Pessoal')->ccSlot()->first();
         if (!$ccReq) {
             return true; // financing type doesn't request a CC — nothing to enforce
         }
@@ -958,6 +1188,99 @@ class Proposal extends Model
         }
 
         return ['filled' => $filled, 'total' => $total];
+    }
+
+    /** Published checklist metadata, using the panel's category and staff-upload rules. */
+    public function fundingDocumentReview(): array
+    {
+        $details = $this->proposalDetails;
+        if (!($details instanceof FundingProposal)) {
+            return ['checklist' => [], 'other_documents_count' => 0];
+        }
+        $requirements = FundingRequiredDocument::forType((string) $details->financing_type)->get();
+        if ($requirements->isEmpty()) {
+            $requirements = FundingRequiredDocument::forType('Crédito Pessoal')->get();
+        }
+        $holders = $details->accountHolders()->orderByDesc('first_holder')->orderBy('id')->get();
+        $holderIds = $holders->pluck('id');
+        // One batch also covers legacy holder-bound attachments/identification.
+        $documents = Document::whereNull('purged_at')->where(function ($q) use ($holderIds) {
+            $q->where('proposal_id', $this->id)->orWhereIn('account_holder_id', $holderIds);
+        })->get();
+        $slots = $documents->filter(fn ($doc) => (int) $doc->proposal_id === (int) $this->id
+            && $doc->funding_required_document_id !== null && $doc->submitted_at !== null)
+            ->groupBy(fn ($doc) => $doc->funding_required_document_id . ':' . ($doc->account_holder_id ?? 'null'));
+        $identities = $documents->filter(fn ($doc) => $holderIds->contains($doc->account_holder_id)
+            && $doc->document_type === 'cc' && $doc->is_sensitive
+            && (!$doc->identity_document_type || $doc->identity_document_type === 'cc'))->groupBy('account_holder_id');
+        $rows = [];
+        $staffIds = [];
+        foreach ($requirements as $req) {
+            foreach ($req->is_per_holder ? $holders : [null] as $holder) {
+                $holderId = $holder?->id;
+                $files = [];
+                if ($req->isCcSlot() && $holderId) {
+                    foreach ($identities->get($holderId, collect()) as $doc) {
+                        $files[] = ['id' => $doc->id, 'label' => $doc->identityLabel(),
+                            'review_status' => $doc->review_status ?: 'pending', 'outside_cycle' => false];
+                    }
+                }
+                foreach ($slots->get($req->id . ':' . ($holderId ?? 'null'), collect()) as $doc) {
+                    $doc->setRelation('fundingRequiredDocument', $req);
+                    $files[] = ['id' => $doc->id, 'label' => $doc->fieldLabel() ?: $doc->name,
+                        'review_status' => $doc->review_status ?: 'pending', 'outside_cycle' => $doc->created_by !== null];
+                    if ($doc->created_by !== null) {
+                        $staffIds[$doc->id] = true;
+                    }
+                }
+                $rows[] = [
+                    'required_document_id' => $req->id, 'title' => $req->title,
+                    'account_holder_id' => $holderId, 'holder_name' => $holder?->name,
+                    'is_required' => (bool) $req->is_required,
+                    'category_status' => Document::checklistCategoryStatus($files),
+                    // Aggregate both panel entries before deduplicating a legacy CC linked to a slot.
+                    'files' => collect($files)->unique('id')->map(fn ($file) => [
+                        'id' => $file['id'], 'label' => $file['label'],
+                        'status' => Document::checklistFileStatus($file),
+                        'status_origin' => $file['outside_cycle'] ? 'internal_upload' : 'platform_review',
+                    ])->values()->all(),
+                ];
+            }
+        }
+        // Same list as Detail.jsx: holder attachments + staff files in checklist slots, deduplicated.
+        $requirementIds = $requirements->pluck('id');
+        foreach ($documents as $doc) {
+            if ($holderIds->contains($doc->account_holder_id) && $doc->document_type !== 'cc'
+                && ($doc->funding_required_document_id === null
+                    || ($this->docs_submitted_at !== null && $doc->submitted_at !== null
+                        && !$requirementIds->contains($doc->funding_required_document_id)))) {
+                $staffIds[$doc->id] = true;
+            }
+        }
+
+        return ['checklist' => $rows, 'other_documents_count' => count($staffIds)];
+    }
+
+    public function showsOtherDocuments(): bool
+    {
+        return array_key_exists($this->stage, self::STAGE_TO_PENDING_SIDE)
+            && !in_array($this->stage, self::RGPD_PENDING_STAGES, true);
+    }
+
+    /** Same visibility window as the platform's simulation map / submitted FINEs card. */
+    public function showsSimulationMap(): bool
+    {
+        $order = array_keys(self::STAGE_TO_PENDING_SIDE);
+        $index = array_search($this->stage, $order, true);
+        if ($index !== false && self::STAGE_TO_PENDING_SIDE[$this->stage] !== null) {
+            return $index >= array_search('Documentos Aprovados', $order, true);
+        }
+
+        return FundingSimulationMap::where('proposal_id', $this->id)->where(function ($q) {
+            foreach (['mensalidade', 'prestacao', 'spread', 'duracao', 'euribor'] as $column) {
+                $q->orWhereNotNull($column);
+            }
+        })->exists();
     }
 
     /**
@@ -1054,7 +1377,7 @@ class Proposal extends Model
 
         foreach ($requiredDocs as $req) {
             $uploadedForReq = $uploaded->get($req->id) ?? collect();
-            $isCC = $req->title === 'Cartão de Cidadão';
+            $isCC = $req->isCcSlot();
 
             // Staff uploads (created_by set, filed through "Outros Documentos")
             // count as filled — the document IS delivered, so reminders stop
@@ -1229,7 +1552,7 @@ class Proposal extends Model
 
         // Identity CC given at creation shows in the CC slot, so it is validated
         // there too. Same condition as the checklist: a per-holder CC slot.
-        $ccReq = $requiredDocs->firstWhere('title', 'Cartão de Cidadão');
+        $ccReq = $requiredDocs->first(fn ($r) => $r->isCcSlot());
         if ($ccReq && $ccReq->is_per_holder && $holderIds->isNotEmpty()) {
             foreach (Document::whereIn('account_holder_id', $holderIds)
                 ->where('document_type', 'cc')
@@ -1288,6 +1611,35 @@ class Proposal extends Model
             'ready'          => $ready,
             'rejected_items' => $rejectedItems,
         ];
+    }
+
+    /**
+     * LF-299: client-submitted documentation must be refreshed every 3 months.
+     * A funding proposal whose documents were submitted (or approved) more than
+     * 3 months ago is stale — the bank analysis needs current recibos, extratos
+     * and responsabilidades. This returns the date the current submission falls
+     * due for a refresh, anchored on the approval (preferred, it is the moment
+     * the set was accepted) or, before approval, the submission. Null when there
+     * is nothing submitted, or once the process is closed/cancelled.
+     */
+    public function fundingDocsRefreshDueAt(): ?\Carbon\Carbon
+    {
+        // A closed process is not waiting on fresh documents.
+        if (in_array($this->stage, self::COMPLETED_STAGES, true)) {
+            return null;
+        }
+        $anchor = $this->docs_approved_at ?? $this->docs_submitted_at;
+        return $anchor ? $anchor->copy()->addMonths(3) : null;
+    }
+
+    /**
+     * True when the client-submitted documentation is older than 3 months and
+     * has to be re-collected (LF-299).
+     */
+    public function fundingDocsNeedRefresh(): bool
+    {
+        $due = $this->fundingDocsRefreshDueAt();
+        return $due !== null && $due->isPast();
     }
 
     /**

@@ -1,0 +1,167 @@
+[
+  {
+    "name": "funding_deeded_client",
+    "language": "pt_PT",
+    "category": "UTILITY",
+    "parameter_format": "POSITIONAL",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Olá {{1}}, o processo {{2}} foi escriturado com sucesso. Obrigado pela confiança no Grupo L&F.",
+        "example": {
+          "body_text": [
+            [
+              "Ana Silva",
+              "N° GC 5002"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "funding_approved_client",
+    "language": "pt_PT",
+    "category": "UTILITY",
+    "parameter_format": "POSITIONAL",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Olá {{1}}, boas notícias: o crédito do processo {{2}} foi aprovado pelo banco. A equipa de crédito do Grupo L&F entra em contacto para os próximos passos.",
+        "example": {
+          "body_text": [
+            [
+              "Ana Silva",
+              "N° GC 5002"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "funding_documents_approved",
+    "language": "pt_PT",
+    "category": "UTILITY",
+    "parameter_format": "POSITIONAL",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Olá {{1}}, a documentação do seu processo de {{2}} foi validada pela equipa do Grupo L&F. Vamos avançar com a análise e damos notícias em breve.",
+        "example": {
+          "body_text": [
+            [
+              "Ana Silva",
+              "Crédito Habitação"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "funding_documents_rejected",
+    "language": "pt_PT",
+    "category": "UTILITY",
+    "parameter_format": "POSITIONAL",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Olá {{1}}, a documentação do seu processo de {{2}} foi devolvida e precisa de correções. Veja o que corrigir e reenvie aqui: {{3}} Obrigado.",
+        "example": {
+          "body_text": [
+            [
+              "Ana Silva",
+              "Crédito Habitação",
+              "https://lfimovida.pt/publico/docs/exemplo"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "funding_documents_reminder",
+    "language": "pt_PT",
+    "category": "UTILITY",
+    "parameter_format": "POSITIONAL",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Olá {{1}}, continuam em falta documentos no seu processo de {{2}} no Grupo L&F. Pode enviá-los aqui: {{3}} Obrigado.",
+        "example": {
+          "body_text": [
+            [
+              "Ana Silva",
+              "Crédito Habitação",
+              "https://lfimovida.pt/publico/docs/exemplo"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "funding_documents_request",
+    "language": "pt_PT",
+    "category": "UTILITY",
+    "parameter_format": "POSITIONAL",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Olá {{1}}, para avançarmos com a análise do seu processo de {{2}} no Grupo L&F, precisamos dos seus documentos. Envie aqui: {{3}} Obrigado.",
+        "example": {
+          "body_text": [
+            [
+              "João Silva",
+              "Crédito Pessoal",
+              "https://lfimovida.pt/publico/docs/exemplo"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "rgpd_consent_reminder",
+    "language": "pt_PT",
+    "category": "UTILITY",
+    "parameter_format": "POSITIONAL",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Olá {{1}}, falta assinar o seu consentimento RGPD no processo de {{2}} no Grupo L&F. Assine aqui: {{3}} Obrigado.",
+        "example": {
+          "body_text": [
+            [
+              "Ana Silva",
+              "Crédito Habitação",
+              "https://lfimovida.pt/publico/rgpd/exemplo"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "rgpd_consent_request",
+    "language": "pt_PT",
+    "category": "UTILITY",
+    "parameter_format": "POSITIONAL",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Olá {{1}}, {{2}} (Grupo L&F) precisa do seu consentimento RGPD. Assine aqui: {{3}} Obrigado.",
+        "example": {
+          "body_text": [
+            [
+              "Joana Martins",
+              "Mara Silva",
+              "https://lfimovida.pt/publico/rgpd/exemplo"
+            ]
+          ]
+        }
+      }
+    ]
+  }
+]

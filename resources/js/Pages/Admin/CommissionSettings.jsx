@@ -553,7 +553,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                         {/* 6b. Funding annual target */}
                         <Section title="Meta Anual de Financiamentos">
                             <p className="text-xs text-gray-500 mb-4">
-                                Objetivo mostrado na barra de progresso "Financiamentos" da dashboard pessoal.
+                                Objetivo mostrado na barra "Meta de financiamentos" da dashboard pessoal. É comparado com as escrituras dos últimos 12 meses (12 meses móveis), não do ano civil.
                             </p>
                             <div className="space-y-4">
                                 {commissionRoles
@@ -720,7 +720,11 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
 
                 {/* Sticky Save Bar */}
                 {hasChanges && (
-                    <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-50 px-6 py-4">
+                    <div
+                        className="fixed lf-lift-above-cookies left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-50 px-6 py-4"
+                        // Colada ao fundo (base 0); a regra soma-lhe a altura do aviso de cookies.
+                        style={{ "--lf-lift-base": "0px" }}
+                    >
                         <div className="max-w-5xl mx-auto flex items-center justify-between gap-4">
                             <div className="flex items-center gap-3 flex-1">
                                 <span className="text-sm font-medium text-primary">

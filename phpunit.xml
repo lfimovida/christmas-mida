@@ -27,12 +27,37 @@
         </include>
     </source>
     <php>
-        <env name="APP_ENV" value="testing"/>
+        <env name="APP_ENV" value="testing" force="true"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="CACHE_STORE" value="array"/>
-        <!-- <env name="DB_CONNECTION" value="sqlite"/> -->
-        <!-- <env name="DB_DATABASE" value=":memory:"/> -->
+        <!-- LF-1135: a suite corre em máquinas com .env real, e sem isto um
+             teste sobre os valores por omissão do tracking diria antes "esta
+             máquina não tem estas variáveis". force="true" é obrigatório (sem
+             ele o PHPUnit não sobrepõe uma variável já existente) e NÃO CHEGA:
+             o PHPUnit escreve em putenv() e $_ENV, mas uma variável exportada
+             na shell está também em $_SERVER, que o repositório de ambiente do
+             Laravel lê primeiro. Quem garante o caso é o próprio
+             TrackingDefaultsTest, que limpa as três formas; isto fica como
+             primeira linha de defesa para o resto da suite. -->
+        <env name="GOOGLE_ADS_ID" value="" force="true"/>
+        <env name="META_PIXEL_ID" value="" force="true"/>
+        <env name="GOOGLE_ADS_CONVERSION_LABEL" value="" force="true"/>
+        <!-- Defaults only: no force="true", so a worktree or CI job can point
+             DB_DATABASE at its own database via .env.testing or the environment.
+             Tests::guardTestingDatabase() is what keeps a run off the application
+             database; forcing a single name here would instead make concurrent runs
+             share one database and drop each other's schema. -->
+        <!-- LF-100306: DB_HOST/DB_PORT NÃO têm default aqui, de propósito. Um <env>
+             do phpunit.xml, mesmo sem force, é definido antes de o Laravel ler o .env e
+             o .env.testing (que não reescrevem variáveis já definidas): um default aqui
+             ganharia ao host que outra máquina põe nesses ficheiros. O DB_DATABASE acima
+             já se comporta assim (medido a 24/09); só uma variável exportada lhe ganha.
+             Neste servidor a DB de testes é a mida-test-db, e a receita das 5 variáveis
+             está na mensagem com que tests/TestCase.php pára a execução se ela não
+             responder. -->
+        <env name="DB_CONNECTION" value="mysql"/>
+        <env name="DB_DATABASE" value="test_lf_seguros"/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="QUEUE_CONNECTION" value="sync"/>

@@ -9,6 +9,7 @@ import FinancialResponsibilities from "@/Components/Homepage/Responsibilities/To
 import RealEstateResponsibilities from "@/Components/Homepage/Responsibilities/TopLevel/RealEstateResponsibilities";
 import GeneralResponsibilities from "@/Components/Homepage/Responsibilities/TopLevel/GeneralResponsibilities";
 import ResponsibilityButton from "./ResponsibilityButton";
+import { useRouteAccess } from "@/Utils/routeAccess";
 
 export default function ResponsibilitiesContainer({ disableFinancial, user, userRole }) {
     // Set default expanded section for AdministrativeCoordinator
@@ -20,6 +21,14 @@ export default function ResponsibilitiesContainer({ disableFinancial, user, user
     };
 
     const [areaToShow, setAreaToShow] = useState(getDefaultArea());
+
+    // LF-100338 — a «Gestão Imobiliário» só tem os três cartões do imobiliário;
+    // quando a rota de nenhum deles deixa entrar, a área ficava um botão que
+    // abre vazio. Lê a mesma entrada de `routeAccess` que os três cartões.
+    // LF-1166 — the area also holds «Processos de Imobiliário», which roles
+    // without housing management can open (e.g. the Diretora Financeira).
+    const canOpenRealEstateProcesses = useRouteAccess("realEstateProcesses");
+    const hasRealEstateCards = useRouteAccess("housingManagement") || canOpenRealEstateProcesses;
 
     const onButtonClicked = (event) => {
         const currentText = event.target.innerText;
@@ -34,11 +43,16 @@ export default function ResponsibilitiesContainer({ disableFinancial, user, user
 
     // For AdministrativeCoordinator, only show "Área Administrativa" and "Geral"
     // For Coordinator and NationalCoordinator, hide "Gestão Financeira"
+    // NationalCoordinator also has no "Área Administrativa", "Área de Marketing"
+    // or "Geral" — their pages refuse the role too (NationalCoordinatorBlockedRoutes)
     const shouldShowSection = (sectionName) => {
         if (userRole === 'AdministrativeCoordinator') {
             return sectionName === 'Área Administrativa' || sectionName === 'Geral';
         }
-        if (userRole === 'Coordinator' || userRole === 'NationalCoordinator') {
+        if (userRole === 'NationalCoordinator') {
+            return !['Gestão Financeira', 'Área Administrativa', 'Área de Marketing', 'Geral'].includes(sectionName);
+        }
+        if (userRole === 'Coordinator') {
             return sectionName !== 'Gestão Financeira';
         }
         // For CEO and others, show all sections
@@ -99,7 +113,7 @@ export default function ResponsibilitiesContainer({ disableFinancial, user, user
                 />
             )}
 
-            {shouldShowSection('Gestão Imobiliário') && (
+            {shouldShowSection('Gestão Imobiliário') && hasRealEstateCards && (
                 <ResponsibilityButton
                     title="Gestão Imobiliário"
                     onButtonClicked={onButtonClicked}

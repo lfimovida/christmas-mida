@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { Link } from "@inertiajs/react";
+import { Link, usePage } from "@inertiajs/react";
 import { Bar } from "react-chartjs-2";
 import RankingTeam from "./RankingTeam";
 import { IoCaretUpOutline } from "react-icons/io5";
@@ -10,10 +10,13 @@ import UserAvatar from "../UserAvatar";
 const HIDE_WALLET_TOTALS = true;
 
 export default function WalletsDashboard({ resultados }) {
+    // LF-100408 — a lista de apólices (/proposta/revisao) não abre para todos
+    // os papéis que veem as carteiras (o Coordenador Nacional leva 404): sem
+    // acesso à rota, a contagem fica sem link.
+    const canReviewProposals = usePage().props?.routeAccess?.reviewProposals === true;
     const selectedUserIdFromUrl = resultados?.selected_user_id;
     const walletByUser = resultados?.by_user?.wallet_values || [];
     const cancelledWalletByUser = resultados?.by_user?.cancelled_wallet || {};
-    const isAnonymized = resultados?.is_anonymized || false;
 
     // Find user from URL parameter if provided
     const initialSelectedUser = selectedUserIdFromUrl 
@@ -88,12 +91,20 @@ export default function WalletsDashboard({ resultados }) {
                             <p className="text-accent font-black text-2xl sm:text-3xl md:text-4xl break-words">
                                 {(selectedUser.wallet_value ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                             </p>
+                            {/* LF-100407 — a linha «N/A» das apólices sem dono tem id vazio:
+                                um user_id vazio não filtra e abriria a lista de toda a gente. */}
+                            {!selectedUser.id || !canReviewProposals ? (
+                                <p className="text-sm text-primary font-semibold mt-2">
+                                    {selectedUser.policy_count} {selectedUser.policy_count === 1 ? 'apólice' : 'apólices'}
+                                </p>
+                            ) : (
                             <Link
                                 href={route('proposal.review', { user_id: selectedUser.id, start_date: '2000-01-01', end_date: new Date().toISOString().split('T')[0], view: 'policies' })}
                                 className="text-sm text-primary hover:text-accent font-semibold mt-2 cursor-pointer hover:underline inline-block"
                             >
                                 {selectedUser.policy_count} {selectedUser.policy_count === 1 ? 'apólice' : 'apólices'}
                             </Link>
+                            )}
                         </div>
                         
                         <div className="bg-accent-light rounded-2xl p-4 sm:p-6">
@@ -130,7 +141,7 @@ export default function WalletsDashboard({ resultados }) {
                                     <p className="text-orange-600 font-bold text-lg sm:text-xl mb-2">
                                         Carteira Bloqueada
                                     </p>
-                                    {selectedUser.current_api !== undefined && selectedUser.required_api !== undefined && (
+                                    {selectedUser.current_api != null && selectedUser.required_api != null && (
                                         <div className="mt-3">
                                             <div className="w-full bg-gray-200 rounded-full h-4 mb-2">
                                                 <div
@@ -184,6 +195,8 @@ export default function WalletsDashboard({ resultados }) {
                                     {cancelledWalletByUser[selectedUser.id].count} apólices · {(cancelledWalletByUser[selectedUser.id].total_wallet_value ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€ retirados da carteira
                                 </span>
                             </div>
+                            {/* LF-100403 — anonimizado, o servidor não manda as apólices. */}
+                            {cancelledWalletByUser[selectedUser.id].policies.length > 0 && (
                             <div className="overflow-x-auto">
                                 <table className="w-full text-sm">
                                     <thead>
@@ -210,6 +223,7 @@ export default function WalletsDashboard({ resultados }) {
                                     </tbody>
                                 </table>
                             </div>
+                            )}
                         </div>
                     )}
                 </div>
@@ -332,11 +346,8 @@ export default function WalletsDashboard({ resultados }) {
                                 />
                                 <div>
                                     <p className="font-bold text-primary">{user.name}</p>
-                                    {user.email && !isAnonymized && (
+                                    {user.email && (
                                         <p className="text-sm text-gray-600">{user.email}</p>
-                                    )}
-                                    {isAnonymized && (
-                                        <p className="text-sm text-gray-500 italic">Dados anonimizados</p>
                                     )}
                                 </div>
                             </div>

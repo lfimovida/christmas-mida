@@ -44,6 +44,46 @@ class SendScheduledBankDocuments extends Command
                 continue;
             }
 
+            // LF-100464: o que valia quando foi agendado já pode não valer à
+            // hora de sair (processo cancelado/escriturado entretanto, consentimento
+            // retirado). Nada sai, e os ficheiros em espera vão com o agendamento.
+            // LF-100476: um processo de novo na fase documental (devolvido ao
+            // cliente, documento invalidado) não deve mandar o dossier aos bancos.
+            $stageRefused = in_array($proposal->stage, array_merge(
+                \App\Models\Proposal::BEFORE_DOCS_REQUEST_STAGES,
+                \App\Models\Proposal::DOCS_WINDOW_STAGES
+            ), true);
+            $refusal = $stageRefused
+                ? 'O processo está em «' . $proposal->stage . '»: o dossier não segue para os bancos.'
+                : $proposal->outgoingSendRefusal();
+            if ($refusal) {
+                if ($stageRefused) {
+                    try {
+                        \App\Models\ProposalStatusHistory::create([
+                            'proposal_id'        => $proposal->id,
+                            'proposal_status_id' => $proposal->proposal_status_id,
+                            'user_id'            => null,
+                            'description'        => 'Envio agendado recusado: ' . $refusal,
+                        ]);
+                    } catch (\Throwable $e) {
+                        Log::warning('Histórico da recusa do envio agendado não gravado', [
+                            'scheduled_id' => $send->id,
+                            'error'        => $e->getMessage(),
+                        ]);
+                    }
+                }
+                self::releaseAttachments($send);
+                $send->update([
+                    // `failed` e não `cancelled`: é o estado que a caixa dos bancos
+                    // mostra à GC, com o motivo; um `cancelled` desaparecia da
+                    // página e ela julgava o dossier entregue.
+                    'status'      => 'failed',
+                    'attachments' => null,
+                    'error'       => $refusal,
+                ]);
+                continue;
+            }
+
             try {
                 [$sent, $failed, $noDocs, $blocked, $failureReasons] = $controller->dispatchBankDocuments(
                     $proposal,

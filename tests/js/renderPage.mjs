@@ -10,7 +10,8 @@
 import { build } from 'esbuild';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -21,83 +22,124 @@ const root = resolve(here, '..', '..');
 // hrefs, por isso um href inerte chega para renderizar.
 globalThis.route = (name, params) => `/__route__/${name}`;
 
+// As páginas de convidado (GuestLayout → GuestFooter) leem auth e
+// creditIntermediary das props partilhadas (LF-100167); sem eles o rodapé
+// rebenta antes de a página chegar a renderizar.
 const INERTIA_STUB = `
 export const router = { post() {}, get() {}, visit() {} };
-export const usePage = () => ({ props: { errors: {} } });
-export const Link = () => null;
+export const usePage = () => ({ props: {
+    errors: {},
+    auth: { user: null },
+    creditIntermediary: {
+        entity: 'LIBERDADE FINANCEIRA, LDA',
+        nif: '517750201',
+        group: 'GRUPO LIBERDADE FINANCEIRA',
+        bdpRegistrationNumber: '0007611',
+        address: 'Rua João Pinto Delgado, Lote 17, 6.º 9.D, 8500-326 Portimão',
+        addressFull: 'Rua João Pinto Delgado, Lote 17, 6.º 9.D, 8500-326 Portimão',
+        lenders: [],
+        lendersSentence: '',
+    },
+} });
+export const Link = ({ children }) => children ?? null;
 export const Head = () => null;
 // Um formulário inerte: só precisa de renderizar (nada aqui submete).
-export const useForm = (initial = {}) => ({
-    data: initial,
-    setData() {},
-    post() {},
-    patch() {},
-    put() {},
-    delete() {},
-    reset() {},
-    errors: {},
-    processing: false,
-    progress: null,
-    recentlySuccessful: false,
+export const useForm = (data = {}) => ({
+    data, setData() {}, post() {}, get() {}, patch() {}, put() {}, delete() {}, reset() {},
+    errors: {}, processing: false, progress: null, recentlySuccessful: false,
 });
 `;
 
 /**
- * @param {string} pagePath  caminho relativo a resources/js/Pages (ex.: 'Public/BankChoice.jsx')
- * @returns {Promise<Function>} o componente da página
+ * O MÓDULO da página, não só o componente — para os testes que precisam de um
+ * export nomeado (ex.: `serverStateFromResponse`, LF-100281).
+ *
+ * @param {string} pagePath  caminho relativo a resources/js/Pages
+ * @param {{inertiaStub?: string}} [options]
+ * @returns {Promise<Record<string, unknown>>}
  */
-export async function loadPage(pagePath) {
-    return loadFrom(join('resources/js/Pages', pagePath));
+export async function loadPageModule(pagePath, options = {}) {
+    return loadEntry(join(root, 'resources/js/Pages', pagePath), options);
 }
 
 /**
- * O mesmo, para um componente que não é uma página (ex.: um cartão da Academia
- * usado dentro de outro ecrã).
- *
- * @param {string} componentPath  caminho relativo a resources/js
+ * @param {string} pagePath  caminho relativo a resources/js/Pages (ex.: 'Public/BankChoice.jsx')
+ * @param {{inertiaStub?: string}} [options]  inertiaStub: módulo que substitui @inertiajs/react
+ * @returns {Promise<Function>} o componente da página
  */
-export async function loadComponent(componentPath) {
-    return loadFrom(join('resources/js', componentPath));
+export async function loadPage(pagePath, options = {}) {
+    return (await loadPageModule(pagePath, options)).default;
 }
 
-async function loadFrom(entryRelativePath) {
+/**
+ * O mesmo, para um componente que NÃO é uma página: há ecrãs cujo estado só
+ * existe depois de uma chamada à API — os resultados do simulador de saúde, por
+ * exemplo — por isso a página nunca os renderiza estaticamente, mas o componente
+ * recebe a resposta da API tal e qual e pode ser renderizado sozinho
+ * (LF-100172).
+ *
+ * @param {string} componentPath  caminho relativo a resources/js (ex.: 'Components/Simulator/X.jsx')
+ * @param {{inertiaStub?: string}} [options]
+ * @returns {Promise<Function>} o componente
+ */
+export async function loadComponent(componentPath, options = {}) {
+    return (await loadModule(componentPath, options)).default;
+}
+
+/**
+ * O mesmo empacotamento para um módulo qualquer de resources/js — serve para
+ * um componente partilhado cujos exports nomeados também se testam (ex.:
+ * 'Components/ProcessManagement/MessageTextarea.jsx', LF-100174).
+ *
+ * @param {string} modulePath  caminho relativo a resources/js
+ * @param {{inertiaStub?: string}} [options]
+ * @returns {Promise<object>} o módulo inteiro (default + named exports)
+ */
+export async function loadModule(modulePath, options = {}) {
+    return loadEntry(join(root, 'resources/js', modulePath), options);
+}
+
+async function loadEntry(entryPoint, { inertiaStub = INERTIA_STUB } = {}) {
     // O bundle fica DENTRO do projeto (node_modules/.cache): em /tmp o `import`
-    // do node não conseguia resolver o `react` que deixámos externo.
-    const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-    mkdirSync(cache, { recursive: true });
-    const dir = mkdtempSync(join(cache, 'page-'));
+    // do node não conseguia resolver o `react` que deixámos externo. A pasta
+    // apaga-se sozinha no fim do processo (bundleDir, LF-100431).
+    const dir = bundleDir('page-');
     const stub = join(dir, 'inertia-stub.js');
-    writeFileSync(stub, INERTIA_STUB);
+    writeFileSync(stub, inertiaStub);
     const out = join(dir, 'page.mjs');
 
     await build({
-        entryPoints: [join(root, entryRelativePath)],
+        entryPoints: [entryPoint],
         outfile: out,
         bundle: true,
         format: 'esm',
         platform: 'node',
         jsx: 'automatic',
         logLevel: 'silent',
+        // Dependências CommonJS (react-to-print, …) fazem require('react') em
+        // runtime; num bundle ESM isso só existe se o criarmos.
+        banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
         // import.meta.env é do Vite; fora dele não existe.
         define: { 'import.meta.env': '{}' },
         // React fica externo para a página e o renderizador partilharem a mesma
         // instância; o resto (incluindo @/lib/simulationMap) é empacotado, que é
         // exatamente o que se quer verificar.
         external: ['react', 'react-dom', 'react/jsx-runtime'],
+        // Bundled CJS deps (e.g. lucide-react) call require('react'); ESM output
+        // has no require, so give it one that resolves from the project.
+        banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
         alias: {
             '@': join(root, 'resources/js'),
             '@inertiajs/react': stub,
         },
         // Preferir a build ESM de cada pacote: a CJS do lucide-react faz
         // `require('react')`, e o react fica externo — um require dinâmico que
-        // o bundle ESM não sabe resolver (e que, resolvido, daria uma SEGUNDA
-        // instância do React, com os hooks a falhar).
+        // o bundle ESM não sabe resolver (segunda instância do React, hooks a falhar).
         mainFields: ['module', 'main'],
-        loader: { '.jsx': 'jsx', '.js': 'jsx', '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl' },
+        loader: { '.jsx': 'jsx', '.js': 'jsx', '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl', '.webp': 'dataurl' },
     });
 
-    const mod = await import(pathToFileURL(out).href);
-    return mod.default;
+    return import(pathToFileURL(out).href);
 }
 
 /** HTML estático da página com estes props. */

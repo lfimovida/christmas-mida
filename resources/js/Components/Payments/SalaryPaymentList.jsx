@@ -3,7 +3,7 @@ import { Card, CardContent } from '@/Components/ui/card';
 import { Button } from '@/Components/ui/button';
 import DateRangeFilter from '@/Components/Comissoes/DateRangeFilter';
 import SalaryReceiptUploader from './SalaryReceiptUploader';
-import { formatarCurrency } from '@/lib/format-currency';
+import { formatEuros } from '@/lib/realEstateProcess';
 import { Calendar, Download, CheckCircle2, AlertCircle, Plus } from 'lucide-react';
 import { handleToast } from '@/Components/toast';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/Components/ui/dialog';
@@ -307,7 +307,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                                     <div className="text-right">
                                         <p className="text-sm text-gray-600">Valor</p>
                                         <p className="text-lg font-bold text-green-600">
-                                            {formatarCurrency(parseFloat(payment.amount || 0).toFixed(2))}
+                                            {formatEuros(payment.amount)}
                                         </p>
                                     </div>
                                 </div>
@@ -511,7 +511,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                                 <div className="flex justify-between">
                                     <span className="text-sm text-gray-600">Valor:</span>
                                     <span className="text-sm font-semibold text-green-600">
-                                        {formatarCurrency(parseFloat(paymentToMarkPaid.amount || 0).toFixed(2))}
+                                        {formatEuros(paymentToMarkPaid.amount)}
                                     </span>
                                 </div>
                             </div>

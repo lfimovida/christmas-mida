@@ -10,6 +10,25 @@ class Document extends Model
     use HasFactory;
     protected $guarded = [];
 
+    /** The verdict shown by the credit checklist (staff uploads are outside its cycle). */
+    public static function checklistFileStatus(array $file): string
+    {
+        return !empty($file['outside_cycle']) ? 'approved' : ($file['review_status'] ?: 'pending');
+    }
+
+    /** Shared by the process panel and MIDA; presence alone is not approval. */
+    public static function checklistCategoryStatus(array $files): string
+    {
+        $active = array_filter($files, fn ($file) => empty($file['purged']) && empty($file['identity_only']));
+        if (empty($active)) {
+            return 'nao_submetido';
+        }
+        $statuses = array_map([self::class, 'checklistFileStatus'], $active);
+
+        return in_array('rejected', $statuses, true) ? 'rejected'
+            : (in_array('pending', $statuses, true) ? 'pending' : 'approved');
+    }
+
     /**
      * Get the user who created this document
      */
@@ -46,6 +65,22 @@ class Document extends Model
     /**
      * The funding required-document slot this file fills (for client uploads).
      */
+    /**
+     * LF-1460 — tira os ficheiros do pedido de documentos do imóvel de uma
+     * leitura do ciclo da análise (submeter, por submeter, por validar, mudança
+     * de tipo). Estes ficheiros têm `funding_required_document_id`, por isso
+     * qualquer `whereNotNull('funding_required_document_id')` que conte
+     * ficheiros os apanhava — e um ficheiro do imóvel não é um documento da
+     * análise: não se submete, não se valida e não se apaga numa mudança de tipo.
+     */
+    public function scopeOutsidePropertySlots($query)
+    {
+        return $query->where(fn ($q) => $q->whereNull('funding_required_document_id')
+            ->orWhereNotIn('funding_required_document_id', FundingRequiredDocument::query()
+                ->where('kind', FundingRequiredDocument::KIND_PROPERTY)
+                ->select('id')));
+    }
+
     public function fundingRequiredDocument()
     {
         return $this->belongsTo(FundingRequiredDocument::class);
@@ -196,6 +231,24 @@ class Document extends Model
     /**
      * Get the house this document belongs to
      */
+    /**
+     * O processo de imobiliário a que este documento pertence (contrato de
+     * angariação assinado; mais tarde, os documentos do imóvel do processo).
+     */
+    public function realEstateProcess()
+    {
+        return $this->belongsTo(RealEstateProcess::class, 'real_estate_process_id');
+    }
+
+    /**
+     * A linha da checklist de documentos do imóvel que este ficheiro preenche
+     * (LF-100242). Null para tudo o resto — o contrato de angariação incluído.
+     */
+    public function propertyRequiredDocument()
+    {
+        return $this->belongsTo(PropertyRequiredDocument::class, 'property_required_document_id');
+    }
+
     public function house()
     {
         return $this->belongsTo(House::class);
