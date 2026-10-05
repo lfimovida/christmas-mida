@@ -97,9 +97,76 @@ abstract class BaseNotification extends Notification implements ShouldQueue
         // Only send database notifications to User models
         // Email addresses (strings) only get email notifications
         if ($notifiable instanceof \App\Models\User) {
-            return ['mail', 'database'];
+            $channels = ['mail', 'database'];
+            // LF-1468: push em último, para nunca atrasar email nem sininho.
+            if ($this->pushEnabledForType()) {
+                $channels[] = \App\Notifications\Channels\OneSignalChannel::class;
+            }
+            return $channels;
         }
         return ['mail'];
+    }
+
+    /**
+     * LF-1468 — o push (OneSignal) só entra quando o canal pode enviar daqui
+     * (chave + produção, ver OneSignalPushService::ready()) e o tipo está
+     * ligado e com «Push (app móvel)» nas Definições de Email. O ambiente é
+     * testado primeiro: no DEV nem se consulta a base de dados.
+     */
+    protected function pushEnabledForType(): bool
+    {
+        if (! \App\Services\OneSignalPushService::ready()) {
+            return false;
+        }
+
+        return \App\Models\EmailNotificationSetting::query()
+            ->whereHas('notificationType', fn ($q) => $q->where('key', $this->getTypeKey()))
+            ->where('is_enabled', true)
+            ->where('push_enabled', true)
+            ->exists();
+    }
+
+    /**
+     * LF-1468 — título e texto do push. A mesma regra do sininho do WhatsApp
+     * (PR #534): nunca texto do cliente, nomes de titulares nem outros dados
+     * pessoais — o ecrã de bloqueio do telemóvel mostra-o a quem estiver ao
+     * lado. Por isso NÃO se usa o getSubject(): vários assuntos levam o nome do
+     * cliente, do lead ou do consultor. Título = nome do tipo (das Definições
+     * de Email); texto = número do processo, quando há. Quem sobrepõe isto
+     * mantém a regra.
+     *
+     * @return array{title: string, body: string}
+     */
+    public function toPush($notifiable): array
+    {
+        $title = \App\Models\EmailNotificationType::where('key', $this->getTypeKey())->value('name');
+        $number = $this->pushProcessNumber();
+
+        return [
+            'title' => $title ? (string) $title : 'Nova notificação',
+            'body' => $number ? "Processo nº {$number}" : 'Abra a app para ver o detalhe.',
+        ];
+    }
+
+    /**
+     * O número do processo (LFS.MM.NNN ou semelhante), só se tiver a forma de
+     * um número: um valor livre em $data nunca passa para o push.
+     */
+    protected function pushProcessNumber(): ?string
+    {
+        $candidates = [
+            $this->relatedModel instanceof \App\Models\Proposal ? $this->relatedModel->number : null,
+            $this->data['proposal_number'] ?? null,
+            $this->data['process_number'] ?? null,
+        ];
+
+        foreach ($candidates as $candidate) {
+            if (is_scalar($candidate) && preg_match('/^#?[A-Z]{0,5}[.\-\/]?[0-9][0-9A-Z.\-\/]{0,30}$/i', (string) $candidate)) {
+                return (string) $candidate;
+            }
+        }
+
+        return null;
     }
 
     /**
