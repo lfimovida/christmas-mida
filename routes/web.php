@@ -1389,15 +1389,16 @@ Route::middleware('auth')->group(function () {
     // LF-1131) foi retirada: tudo vive no Centro de Leads. Os dois caminhos
     // antigos ficam como redirecionamentos porque há emails internos já
     // enviados com o link do detalhe («Ver Lead»): o índice vai para o Centro
-    // de Leads filtrado pela origem, o detalhe procura a lead migrada pelo id
+    // de Leads em «Todas» (LF-100481: o separador do simulador não existe; a
+    // exportação «Exportar leads do simulador (CSV)» está nessa vista), o detalhe procura a lead migrada pelo id
     // antigo (lead_credit_simulations.legacy_id).
-    Route::get('/admin/leads-simulador', fn () => redirect()->route('leads.index', ['origin' => 'simulador']));
+    Route::get('/admin/leads-simulador', fn () => redirect()->route('leads.index', ['origin' => 'todas']));
     Route::get('/admin/leads-simulador/{legacy}', function (int $legacy) {
         $leadId = \App\Models\LeadCreditSimulation::where('legacy_id', $legacy)->value('lead_id');
 
         return $leadId
             ? redirect()->route('leads.show', $leadId)
-            : redirect()->route('leads.index', ['origin' => 'simulador']);
+            : redirect()->route('leads.index', ['origin' => 'todas']);
     })->whereNumber('legacy');
 
     // Ranking Nacional (DDJ / DE / Consultores × Seguros / Crédito). Everyone sees everyone.

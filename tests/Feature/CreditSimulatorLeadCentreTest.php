@@ -667,7 +667,7 @@ class CreditSimulatorLeadCentreTest extends TestCase
 
         $this->actingAs($ceo)
             ->get('/admin/leads-simulador')
-            ->assertRedirect(route('leads.index', ['origin' => 'simulador']));
+            ->assertRedirect(route('leads.index', ['origin' => 'todas']));
 
         $this->assertNull(app('router')->getRoutes()->getByName('admin.credit-leads.index'));
         $this->assertNull(app('router')->getRoutes()->getByName('admin.credit-leads.export'));
@@ -691,14 +691,14 @@ class CreditSimulatorLeadCentreTest extends TestCase
         // Um id antigo desconhecido (lead apagada antes da migração) cai na listagem.
         $this->actingAs($ceo)
             ->get('/admin/leads-simulador/99999')
-            ->assertRedirect(route('leads.index', ['origin' => 'simulador']));
+            ->assertRedirect(route('leads.index', ['origin' => 'todas']));
     }
 
     // ----------------------------------------------------------- exportação
 
     /**
      * Desde 24/09 («update leads», Ivo) `origin` só aceita Todas / Centro LF /
-     * Microsite: um `?origin=simulador` (marcador antigo) cai em «Todas». O que
+     * Microsite (a exportação aceita ainda `simulador`, só exportação: teste seguinte). Um `?origin=resgatadas` (separador removido) cai em «Todas». O que
      * este teste guarda é só que a origem removida não abre nada a mais: a
      * exportação continua reservada a LEAD_ADMIN_ROLES e ao âmbito do utilizador.
      * (As colunas da simulação: ver o teste seguinte, LF-100481.)
@@ -711,7 +711,7 @@ class CreditSimulatorLeadCentreTest extends TestCase
         // Sem papel de gestão de leads: recusado, com ou sem a origem antiga.
         foreach (['Consultant', 'Trainee'] as $role) {
             $this->actingAs($this->userWithRole($role))
-                ->get(route('leads.export', ['origin' => 'simulador']))
+                ->get(route('leads.export', ['origin' => 'resgatadas']))
                 ->assertForbidden();
         }
 
@@ -719,7 +719,7 @@ class CreditSimulatorLeadCentreTest extends TestCase
         // nada que só a origem antiga abrisse.
         foreach (['CEO', 'CreditManager'] as $role) {
             $response = $this->actingAs($this->userWithRole($role))
-                ->get(route('leads.export', ['origin' => 'simulador']));
+                ->get(route('leads.export', ['origin' => 'resgatadas']));
 
             $response->assertOk();
             $csv = $response->streamedContent();
@@ -734,8 +734,6 @@ class CreditSimulatorLeadCentreTest extends TestCase
     /** A exportação do LF-1131, filtrada pela origem: as colunas de sempre, incluindo o «Pedido» do #267. */
     public function test_the_export_by_origin_carries_the_simulation_columns(): void
     {
-        $this->markTestSkipped('LF-100481: decisão pendente sobre a exportação do simulador (1c2b1133c)');
-
         $this->makeSimulatorLead(
             ['name' => 'Ana Silva', 'email' => 'ana@example.com', 'phone' => '911111111'],
             ['request_call' => true, 'request_email' => false]
