@@ -52,7 +52,7 @@ class SimMapFinePrefillTest extends TestCase
     /** The builder that decides which fields come pre-checked in the dialog. */
     private function buildFieldsBlock(): string
     {
-        return $this->slice('const seededFromProcess = {', 1800);
+        return $this->slice('const seededFromProcess = {', 2600);
     }
 
     /**
@@ -94,7 +94,7 @@ class SimMapFinePrefillTest extends TestCase
     {
         $branch = $this->scenarioTargetBranch();
 
-        $this->assertStringContainsString('fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next })', $branch);
+        $this->assertStringContainsString('fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next, ...scenarioExtra })', $branch);
         $this->assertMatchesRegularExpression(
             "/target\\.kind === 'adopt'[\\s\\S]*target\\.kind === 'new'/",
             $branch,
@@ -113,7 +113,8 @@ class SimMapFinePrefillTest extends TestCase
         // separador não era reconhecido. fineBankOptions: tests/js/fineBankOptions.test.mjs.
         $analyze = $this->slice('const analyzeFineFile = async', 4000);
 
-        $this->assertStringContainsString('const mapBanks = fineBankOptions(scenariosRef.current, activeIdx);', $analyze);
+        // LF-100380: com as FINEs, para uma coluna só de oferta aparecer pelo banco.
+        $this->assertStringContainsString('const mapBanks = fineBankOptions(scenariosRef.current, activeIdx, bankFines);', $analyze);
         $this->assertStringContainsString("for (const b of mapBanks.slice(0, 50)) {", $analyze);
         $this->assertStringContainsString('const columnOptions = mapBanks', $analyze);
         $this->assertStringNotContainsString('for (const b of banks)', $analyze);
@@ -126,7 +127,7 @@ class SimMapFinePrefillTest extends TestCase
         $this->assertSame(2, substr_count($src, 'fineGroupTargets('), 'buildFineGroups and applyFineReview');
         $this->assertStringNotContainsString('scenariosRef.current.find(s => s.type === group.type)', $src);
         $preview = $this->slice('const buildFineGroups = ', 5000);
-        $this->assertStringContainsString('fineGroupTargets(scenariosRef.current, groups, activeIdx)', $preview);
+        $this->assertStringContainsString('fineGroupTargets(scenariosRef.current, groups, activeIdx, scenarioOpts)', $preview);
         $this->assertStringContainsString("isNew: !!group.type && target.kind !== 'existing'", $preview);
     }
 
@@ -147,7 +148,7 @@ class SimMapFinePrefillTest extends TestCase
     public function test_the_checked_default_consults_the_seed_test(): void
     {
         $this->assertMatchesRegularExpression(
-            '/checked:\s*current === \'\'\s*\|\|\s*current == null\s*\|\|\s*isUntouchedSeed\(key, current\)/',
+            '/checked:\s*!conflict\s*&&\s*\(current === \'\'\s*\|\|\s*current == null\s*\|\|\s*isUntouchedSeed\(key, current\)\)/',
             $this->buildFieldsBlock()
         );
     }
@@ -183,5 +184,21 @@ class SimMapFinePrefillTest extends TestCase
             $src,
             'the pre-computed counter is what overcounted; it must not come back'
         );
+    }
+
+    /** LF-100451 — a ligação à UI: o conflito vem do valor do pedido e o aviso do desvio. */
+    public function test_the_acquisition_precedence_and_stale_banner_are_wired(): void
+    {
+        $src = $this->detailSource();
+
+        $this->assertStringContainsString(
+            "key === 'valorAquisicao' ? fineAcquisitionConflict(info.value, defaultAcquisition) : null",
+            $src
+        );
+        $this->assertStringContainsString('f.conflict &&', $src);
+        $this->assertStringContainsString('fica o do pedido', $src);
+        $this->assertStringContainsString('simAcquisitionDrift(scenarios, defaultAcquisition)', $src);
+        $this->assertMatchesRegularExpression('/acquisitionDrift\.length > 0 && \(/', $src);
+        $this->assertStringContainsString('simApplyAcquisition(prev, defaultAcquisition)', $src);
     }
 }

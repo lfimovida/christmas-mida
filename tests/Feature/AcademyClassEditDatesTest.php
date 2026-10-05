@@ -141,7 +141,7 @@ class AcademyClassEditDatesTest extends TestCase
     {
         $user = User::factory()->create();
         $user->assignRole('Trainer');
-        $trainer = AcademyTrainer::create(['user_id' => $user->id, 'is_active' => true]);
+        $trainer = AcademyTrainer::firstOrCreate(['user_id' => $user->id], ['is_active' => true]);
         $class = $this->makeClass(self::SUMMER, $trainer->id);
 
         $this->actingAs($user);

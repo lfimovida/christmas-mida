@@ -64,7 +64,7 @@ class SimMapPayloadCoverageTest extends TestCase
             'multirriscos', 'outras_obrigacoes',
             'custos_operacao', 'impostos_escritura', 'impostos_escritura_comum',
             'impostos_escritura_proprio', 'despesas_totais', 'spread',
-            'euribor', 'scenario_type', 'estrutura_taxa',
+            'euribor', 'scenario_type', 'estrutura_taxa', 'scenario_key',
         ];
         sort($expected);
         $actual = $this->controllerCreateColumns();
@@ -90,6 +90,7 @@ class SimMapPayloadCoverageTest extends TestCase
         $ownedColumnToBuilderToken = [
             'scenario_name'     => 'name:',            // scenario-level name
             'scenario_type'     => 'type: s.type',     // um dos cinco cenários de taxa (#190)
+            'scenario_key'      => 'key: s.key',       // LF-1467: cenário extra do mesmo tipo
             'bank_name'         => 'name: bankName',   // per-bank name
             // LF-100233 — qual BankFine preencheu esta coluna, se alguma.
             'source_bank_fine_id' => 'sourceBankFineId:',

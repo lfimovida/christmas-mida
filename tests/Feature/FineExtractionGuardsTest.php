@@ -20,10 +20,10 @@ use Tests\TestCase;
  *      service.
  *
  *  (b) pdftotext emits one FORM FEED (\x0C) per page, so a scanned / no-text-layer
- *      PDF yields text that is only \x0C characters. PHP's default trim() charlist
- *      omits \x0C, so the "documento digitalizado sem OCR" guard must trim \x0C
- *      explicitly — otherwise it bills a gpt-4o call and marks the extraction
- *      completed with every field blank. We assert the guard fires (RuntimeException)
+ *      PDF yields text that is only \x0C characters. It must never reach the model
+ *      as text (that billed a gpt-4o call that returned every field blank). Since
+ *      LF-100447 such a PDF is read as page images (FineVisionFallbackTest); here
+ *      the page conversion fails, so the GC gets the «sem texto legível» message
  *      and the provider is NEVER called.
  *
  *  (c) A present-but-empty `FINE_LOW_CONFIDENCE_THRESHOLD` is the same trap on the
@@ -139,6 +139,28 @@ class FineExtractionGuardsTest extends TestCase
         $this->assertSame(5, $this->fineConfigWithEmptyEnv('FINE_RATE_LIMIT_MAX_ATTEMPTS')['rate_limit_max_attempts']);
     }
 
+    /**
+     * LF-100447 — as definições da leitura por imagem, com a env
+     * presente-mas-vazia (docker-compose), caem nos valores por omissão; e a
+     * FINE recebe um provider com o tempo limite dela, não os 60 s da Mida.
+     */
+    public function test_vision_settings_with_empty_env_resolve_to_the_defaults(): void
+    {
+        $this->assertSame('pdftoppm', $this->fineConfigWithEmptyEnv('FINE_PDFTOPPM_BIN')['pdftoppm_bin']);
+        $this->assertSame(30, $this->fineConfigWithEmptyEnv('FINE_VISION_MAX_PAGES')['vision_max_pages']);
+        $this->assertSame(1024, $this->fineConfigWithEmptyEnv('FINE_VISION_SCALE_TO')['vision_scale_to']);
+        $this->assertSame(150, $this->fineConfigWithEmptyEnv('FINE_REQUEST_TIMEOUT_SECONDS')['request_timeout_seconds']);
+        $this->assertSame(6, $this->fineConfigWithEmptyEnv('FINE_VISION_MAX_PAGES_PER_PART')['vision_max_pages_per_part']);
+
+        config(['services.fine.request_timeout_seconds' => 137]);
+        $service = app(FineExtractionService::class);
+        $provider = (new \ReflectionProperty($service, 'provider'))->getValue($service);
+        $this->assertSame(137, (new \ReflectionProperty($provider, 'requestTimeoutSeconds'))->getValue($provider));
+        // Âncora: a Mida continua sem tempo limite próprio (60 s).
+        $mida = app(MidaProvider::class);
+        $this->assertNull((new \ReflectionProperty($mida, 'requestTimeoutSeconds'))->getValue($mida));
+    }
+
     /** Revisão L-9: um 0 explícito desliga a espera (com `?:` virava 120/5). */
     public function test_an_explicit_zero_switches_the_rate_limit_wait_off(): void
     {
@@ -169,6 +191,8 @@ class FineExtractionGuardsTest extends TestCase
         file_put_contents($stub, "#!/bin/bash\ncat " . escapeshellarg($fixture) . "\n");
         chmod($stub, 0755);
         config(['services.fine.pdftotext_bin' => $stub]);
+        // LF-100447: a dummy PDF has no pages for pdftoppm either.
+        config(['services.fine.pdftoppm_bin' => '/bin/false']);
 
         $pdf = $dir . '/input.pdf';
         file_put_contents($pdf, '%PDF-1.4 dummy');
@@ -178,9 +202,9 @@ class FineExtractionGuardsTest extends TestCase
 
         try {
             $service->extractFromPdf($pdf);
-            $this->fail('Expected a RuntimeException for a form-feed-only (scanned, no OCR) PDF.');
+            $this->fail('Expected a RuntimeException for a form-feed-only (scanned, no OCR) PDF whose pages cannot be rendered.');
         } catch (RuntimeException $e) {
-            $this->assertStringContainsString('digitalizado sem OCR', $e->getMessage());
+            $this->assertSame(FineExtractionService::UNREADABLE_PDF_MESSAGE, $e->getMessage());
         }
 
         $this->assertSame(0, $provider->calls, 'The provider must NOT be billed for a text-free FINE.');

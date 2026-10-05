@@ -45,6 +45,8 @@ class EmailNotificationType extends Model
         'rgpd_consent_rejected',
         'funding_documents_request',
         'funding_documents_reminder',
+        'funding_property_documents_request',
+        'funding_property_documents_reminder',
         'funding_documents_expired',
         'funding_documents_rejected',
         'funding_document_removed_client',

@@ -331,6 +331,17 @@ class SecondHolderService
 
             self::anonymiseWhatsAppMessages($proposal, $holder);
 
+            // LF-1459: os links «Responder com o documento assinado» deste
+            // titular morrem com ele — sem titular, o que ali entrasse não
+            // teria dono. Só se fecham; o registo do envio fica.
+            \App\Models\ProcessClientEmailLink::where('proposal_id', $proposal->id)
+                ->where('account_holder_id', $holder->id)
+                ->update([
+                    'token'      => null,
+                    'closed_at'  => DB::raw('COALESCE(closed_at, NOW())'),
+                    'updated_at' => now(),
+                ]);
+
             $holder->delete();
 
             // Um processo fechado (ex.: expurgado por retirada) fica fechado:
@@ -426,6 +437,11 @@ class SecondHolderService
     private static function anonymiseWhatsAppMessages(Proposal $proposal, AccountHolder $holder): void
     {
         $placeholder = RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+
+        // Os ficheiros dele na conversa (LF-100371) — o CC fotografado, os
+        // recibos. Um a um e não a pasta: a do processo guarda também os do
+        // titular que fica.
+        WhatsAppMediaService::purgeFilesOfHolder((int) $holder->id);
 
         DB::table('whatsapp_messages')
             ->where('account_holder_id', $holder->id)

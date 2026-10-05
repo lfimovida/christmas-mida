@@ -1,0 +1,243 @@
+<?php
+
+namespace App\Services\ProcessEmail;
+
+use App\Models\ProcessEmail;
+use App\Models\ProcessEmailSummary;
+use App\Models\Proposal;
+use App\Models\User;
+use App\Services\Mida\Contracts\MidaProvider;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Resumo por IA dos emails de um processo num dia (LF-100393).
+ *
+ * Só corre com PROCESS_EMAIL_AI_SUMMARIES ligado E o Azure OpenAI da Mida
+ * configurado; desligado, nenhum dado sai. E só a pedido («Resumir»), nunca
+ * sozinho: cada envio de dados de cliente ao serviço de IA é uma ação de
+ * alguém que vê o processo.
+ *
+ * O QUE É ENVIADO (e é o que o ecrã diz a quem carrega no botão), por email do
+ * dia, no máximo 20: a hora; se foi a gestora que escreveu ou se chegou, e de
+ * que banco quando o remetente é um banco do processo; o assunto sem o token;
+ * o texto, sem as linhas citadas de emails anteriores e cortado a 2 000
+ * caracteres; quantos anexos. Antes de sair, os nomes e NIF dos titulares do
+ * processo, os endereços de email, os NIF (9 algarismos, com ou sem PT e
+ * separadores), os IBAN e os números de telefone são substituídos por
+ * marcadores. Não vão nomes de ficheiros, destinatários, nem o número do
+ * processo.
+ *
+ * O resumo é dado do processo: fica em process_email_summaries e é apagado
+ * na retirada de consentimento (RgpdConsentWithdrawalService).
+ */
+class ProcessEmailSummarizer
+{
+    public const MAX_EMAILS = 20;
+
+    public const MAX_CHARS_PER_EMAIL = 2000;
+
+    public const SYSTEM_PROMPT = 'És assistente de uma gestora de crédito à habitação em Portugal. '
+        . 'Recebes os emails de UM processo de crédito trocados num dia (com bancos, com o cliente ou com colegas). '
+        . 'Escreve em português de Portugal um resumo de 2 a 5 frases curtas: o que cada parte pediu, enviou ou decidiu, '
+        . 'e o que fica pendente e de quem. Só factos que estão nos emails; não inventes valores, prazos nem nomes. '
+        . 'Não repitas marcadores como [email] ou [NIF]. Sem saudações nem conclusões.';
+
+    public function __construct(private readonly MidaProvider $provider)
+    {
+    }
+
+    public static function enabled(): bool
+    {
+        return (bool) config('process_email.ai_summaries')
+            && ! empty(config('services.mida.azure.endpoint'))
+            && ! empty(config('services.mida.azure.api_key'));
+    }
+
+    /**
+     * The emails of a process on a day (application time, Lisbon) that go to
+     * the model: the MAX_EMAILS most recent, oldest first. On a busy day the
+     * latest ones are the ones that matter.
+     */
+    public static function emailsOf(Proposal $proposal, string $day)
+    {
+        return self::dayQuery($proposal, $day)
+            ->orderByDesc('sent_at')
+            ->orderByDesc('id')
+            ->withCount('attachments')
+            ->limit(self::MAX_EMAILS)
+            ->get()
+            ->reverse()
+            ->values();
+    }
+
+    /**
+     * How many emails the day has and the newest id — over ALL of them, not
+     * only the ones summarised, so a summary goes stale when any new email
+     * arrives, even past MAX_EMAILS.
+     *
+     * @return array{count: int, last_id: int}
+     */
+    public static function dayFingerprint(Proposal $proposal, string $day): array
+    {
+        $row = self::dayQuery($proposal, $day)->selectRaw('COUNT(*) AS c, MAX(id) AS m')->first();
+
+        return ['count' => (int) ($row->c ?? 0), 'last_id' => (int) ($row->m ?? 0)];
+    }
+
+    private static function dayQuery(Proposal $proposal, string $day)
+    {
+        $start = Carbon::parse($day)->startOfDay();
+
+        return ProcessEmail::where('proposal_id', $proposal->id)
+            ->whereNull('purged_at')
+            ->where('sent_at', '>=', $start)
+            ->where('sent_at', '<', $start->copy()->addDay());
+    }
+
+    public function summarize(Proposal $proposal, string $day, User $by): ProcessEmailSummary
+    {
+        if (! self::enabled()) {
+            throw ValidationException::withMessages(['summary' => 'Os resumos por IA não estão ligados neste ambiente.']);
+        }
+
+        $emails = self::emailsOf($proposal, $day);
+        if ($emails->isEmpty()) {
+            throw ValidationException::withMessages(['summary' => 'Não há emails deste processo nesse dia.']);
+        }
+        // Taken before the model call: an email arriving meanwhile leaves the
+        // summary stale instead of silently «up to date».
+        $fingerprint = self::dayFingerprint($proposal, $day);
+
+        $response = $this->provider->chat([
+            ['role' => 'system', 'content' => self::SYSTEM_PROMPT],
+            ['role' => 'user', 'content' => self::promptFor($emails, self::holderTerms($proposal))],
+        ]);
+
+        $summary = trim((string) ($response['content'] ?? ''));
+        if ($summary === '') {
+            throw ValidationException::withMessages(['summary' => 'O serviço de IA não devolveu um resumo. Tenta de novo.']);
+        }
+
+        // O modelo demora segundos; o titular pode ter retirado o consentimento
+        // entretanto. Grava-se com a linha do processo bloqueada e a etapa
+        // relida (o padrão do writeUnlessRgpdWithdrawn): ou o resumo existe
+        // antes da retirada e o expurgo apaga-o, ou a retirada acabou primeiro
+        // e o resumo não chega a existir.
+        return DB::transaction(function () use ($proposal, $day, $summary, $fingerprint, $by) {
+            if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
+                throw ValidationException::withMessages(['summary' => 'O titular retirou o consentimento RGPD: o resumo não foi guardado.']);
+            }
+
+            return ProcessEmailSummary::updateOrCreate(
+                ['proposal_id' => $proposal->id, 'day' => Carbon::parse($day)->toDateString()],
+                [
+                    'summary'       => mb_substr($summary, 0, 3000),
+                    'email_count'   => $fingerprint['count'],
+                    'last_email_id' => $fingerprint['last_id'],
+                    'generated_by'  => $by->id,
+                ]
+            );
+        });
+    }
+
+    /** O texto que vai para o modelo — público para o teste dizer o que sai. */
+    /**
+     * Os nomes e NIF dos titulares deste processo, para saírem do texto antes
+     * de ir para o modelo (o resumo não precisa de saber quem é o cliente).
+     *
+     * @return array<int, string>
+     */
+    public static function holderTerms(Proposal $proposal): array
+    {
+        $proposal->loadProposalDetails();
+
+        return collect($proposal->proposalDetails?->accountHolders ?? [])
+            ->flatMap(fn ($h) => [trim((string) $h->name), preg_replace('/\D/', '', (string) $h->nif)])
+            ->filter(fn ($t) => mb_strlen((string) $t) >= 3)
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    public static function promptFor($emails, array $holderTerms = []): string
+    {
+        $blocks = [];
+        foreach ($emails as $email) {
+            $who = $email->direction === ProcessEmail::DIRECTION_OUT
+                ? 'Enviado pela gestora'
+                : ($email->bank_name ? 'Recebido do banco ' . $email->bank_name : 'Recebido de um remetente externo');
+            $subject = trim((string) preg_replace(\App\Services\BankEmailCorrelation::TOKEN_PATTERN, '', (string) $email->subject));
+
+            $lines = [
+                '[' . ($email->sent_at?->format('H:i') ?? '--:--') . '] ' . $who,
+                'Assunto: ' . self::redact($subject, $holderTerms),
+                'Texto: ' . self::redact(mb_substr(self::withoutQuotes((string) $email->body_text), 0, self::MAX_CHARS_PER_EMAIL), $holderTerms),
+            ];
+            if ((int) $email->attachments_count > 0) {
+                $lines[] = 'Anexos: ' . (int) $email->attachments_count;
+            }
+            $blocks[] = implode("\n", $lines);
+        }
+
+        return "Emails do dia:\n\n" . implode("\n\n---\n\n", $blocks);
+    }
+
+    /**
+     * Tira as linhas citadas («> …») e o email anterior que os programas
+     * põem por baixo de uma resposta («Em … escreveu:», «-----Original
+     * Message-----», «De: … Enviado: …»). O resumo é do que ESTE email diz.
+     */
+    public static function withoutQuotes(string $text): string
+    {
+        $out = [];
+        foreach (explode("\n", $text) as $line) {
+            $trim = trim($line);
+            if (preg_match('/^(-{2,}\s*(original message|mensagem original)\s*-{2,}|_{5,})$/i', $trim)
+                || preg_match('/^(em|on)\s.+(escreveu|wrote)\s*:$/iu', $trim)
+                || preg_match('/^(de|from)\s*:\s.+/i', $trim) && $out !== [] && trim(end($out)) === '') {
+                break;
+            }
+            if (str_starts_with($trim, '>')) {
+                continue;
+            }
+            $out[] = $line;
+        }
+
+        return trim(implode("\n", $out));
+    }
+
+    /** Endereços, IBAN, NIF e telefones fora, antes de o texto sair. */
+    public static function redact(string $text, array $holderTerms = []): string
+    {
+        // Os titulares do processo, pelo nome completo e pelo NIF (também com
+        // espaços ou pontos entre os algarismos).
+        foreach ($holderTerms as $term) {
+            if (ctype_digit($term)) {
+                $pattern = '/(?:PT)?' . implode('[ .]?', str_split($term)) . '/i';
+                $text = preg_replace($pattern, '[NIF]', $text) ?? $text;
+            } else {
+                // O nome completo e cada palavra dele com 3+ letras, como
+                // palavra inteira («Ana» não apaga «semana»).
+                // As partículas dos apelidos («dos», «das», «del») não são o nome.
+                $words = array_filter(preg_split('/\s+/u', $term), fn ($w) => mb_strlen($w) >= 3
+                    && ! in_array(mb_strtolower($w), ['dos', 'das', 'del', 'van', 'von'], true));
+                foreach (array_merge([$term], $words) as $piece) {
+                    $text = preg_replace('/(?<!\pL)' . preg_quote($piece, '/') . '(?!\pL)/iu', '[titular]', $text) ?? $text;
+                }
+            }
+        }
+
+        $text = preg_replace('/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/i', '[email]', $text) ?? '';
+        $text = preg_replace('/\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){3,7}(?:[ ]?[A-Z0-9]{1,4})?\b/i', '[IBAN]', $text) ?? '';
+        // Telefone: com o indicativo, ou com os grupos separados («912 345 678»).
+        // Nove algarismos seguidos ficam para a regra seguinte (NIF) — as duas
+        // tapam o número, que é o que conta.
+        $text = preg_replace('/(?:\+|00)351[ ]?\d{3}[ .]?\d{3}[ .]?\d{3}\b|\b[29]\d{2}[ .]\d{3}[ .]\d{3}\b/', '[telefone]', $text) ?? '';
+        // NIF: nove algarismos, com ou sem o prefixo PT do IVA ou separadores.
+        $text = preg_replace('/\b(?:PT[ ]?)?\d{3}[ .]?\d{3}[ .]?\d{3}\b/i', '[NIF]', $text) ?? '';
+
+        return $text;
+    }
+}

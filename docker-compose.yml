@@ -101,6 +101,8 @@ services:
       RV_PASSWORD_VP: ${RV_PASSWORD_VP}
       # Mida (AI agent) — Azure OpenAI. Values set in Coolify per environment.
       MIDA_ENABLED: ${MIDA_ENABLED}
+      # DEV opt-in. Leave false in production; releases are never copied between environments.
+      MIDA_VISUAL_ASSETS_ENABLED: ${MIDA_VISUAL_ASSETS_ENABLED:-false}
       MIDA_PROVIDER: ${MIDA_PROVIDER}
       MIDA_AZURE_ENDPOINT: ${MIDA_AZURE_ENDPOINT}
       MIDA_AZURE_API_KEY: ${MIDA_AZURE_API_KEY}
@@ -121,6 +123,18 @@ services:
       FINE_EXTRACTION_ENABLED: ${FINE_EXTRACTION_ENABLED}
       FINE_LOW_CONFIDENCE_THRESHOLD: ${FINE_LOW_CONFIDENCE_THRESHOLD}
       FINE_PDFTOTEXT_BIN: ${FINE_PDFTOTEXT_BIN}
+      # LF-100447 — OCR local das FINEs com texto ilegível. Interruptor e limites
+      # (EnvDefault: vazio = o valor por omissão de config/services.php).
+      FINE_OCR_ENABLED: ${FINE_OCR_ENABLED}
+      FINE_OCR_CONCURRENCY: ${FINE_OCR_CONCURRENCY}
+      FINE_OCR_MAX_RUNS: ${FINE_OCR_MAX_RUNS}
+      FINE_OCR_BUDGET_SECONDS: ${FINE_OCR_BUDGET_SECONDS}
+      FINE_OCR_SLOT_WAIT_SECONDS: ${FINE_OCR_SLOT_WAIT_SECONDS}
+      FINE_OCR_STEP_TIMEOUT_SECONDS: ${FINE_OCR_STEP_TIMEOUT_SECONDS}
+      FINE_OCR_NICE: ${FINE_OCR_NICE}
+      FINE_OCR_SCALE_TO: ${FINE_OCR_SCALE_TO}
+      FINE_OCR_TMP_DIR: ${FINE_OCR_TMP_DIR}
+      FINE_VISION_AFTER_OCR_SECONDS: ${FINE_VISION_AFTER_OCR_SECONDS}
       # LF-100081 — data de vigência do cancelamento automático da janela de
       # 30 dias. Sem esta variável o comando cai no guarda das 7 dias de folga,
       # que NÃO chega: um processo exatamente no dia 37 fica dentro da folga e
@@ -129,6 +143,29 @@ services:
       # `scheduler` (onde o cron corre de facto) — uma variável que a Coolify
       # guarda mas que o compose não passa nunca chega ao contentor.
       DOCS_CANCEL_NOT_BEFORE: ${DOCS_CANCEL_NOT_BEFORE}
+      # LF-100391 — card no ProjectsTasks por cada ticket. O `app` envia logo
+      # a seguir à resposta; o `scheduler` repete os que falharam
+      # (tickets:sync-projectstasks). Vazias = integração desligada.
+      PROJECTSTASKS_TICKETS_URL: ${PROJECTSTASKS_TICKETS_URL}
+      PROJECTSTASKS_TICKETS_SECRET: ${PROJECTSTASKS_TICKETS_SECRET}
+      PROJECTSTASKS_TICKETS_PROJECT: ${PROJECTSTASKS_TICKETS_PROJECT}
+      # LF-100372 — email dos processos. DESLIGADO por omissão: liga-se com
+      # PROCESS_EMAIL_ENABLED=true. As outras são opcionais (os defaults servem
+      # a produção: mail.lfimovida.pt 993/465, TLS verificado, resumos por IA
+      # DESLIGADOS). Declaradas no `app` (ligar a caixa, responder) e no
+      # `scheduler` (quem lê as caixas).
+      PROCESS_EMAIL_ENABLED: ${PROCESS_EMAIL_ENABLED}
+      PROCESS_EMAIL_IMAP_HOST: ${PROCESS_EMAIL_IMAP_HOST}
+      PROCESS_EMAIL_IMAP_PORT: ${PROCESS_EMAIL_IMAP_PORT}
+      PROCESS_EMAIL_SMTP_HOST: ${PROCESS_EMAIL_SMTP_HOST}
+      PROCESS_EMAIL_SMTP_PORT: ${PROCESS_EMAIL_SMTP_PORT}
+      PROCESS_EMAIL_TLS_VERIFY: ${PROCESS_EMAIL_TLS_VERIFY}
+      PROCESS_EMAIL_DOMAINS: ${PROCESS_EMAIL_DOMAINS}
+      PROCESS_EMAIL_POLL_MINUTES: ${PROCESS_EMAIL_POLL_MINUTES}
+      PROCESS_EMAIL_INITIAL_SYNC_DAYS: ${PROCESS_EMAIL_INITIAL_SYNC_DAYS}
+      PROCESS_EMAIL_AI_SUMMARIES: ${PROCESS_EMAIL_AI_SUMMARIES}
+      PROCESS_EMAIL_MAX_MESSAGE_BYTES: ${PROCESS_EMAIL_MAX_MESSAGE_BYTES}
+      PROCESS_EMAIL_TIMEOUT: ${PROCESS_EMAIL_TIMEOUT}
     volumes:
       - storage:/var/www/html/storage
     depends_on:
@@ -145,6 +182,13 @@ services:
         VITE_SENTRY_ENVIRONMENT: ${VITE_SENTRY_ENVIRONMENT}
         VITE_SENTRY_TRACES_SAMPLE_RATE: ${VITE_SENTRY_TRACES_SAMPLE_RATE}
     restart: unless-stopped
+    # LF-100425 — sem init, o `schedule:work` é o PID 1 e nunca faz wait() aos
+    # órfãos que o kernel lhe entrega: cada tarefa `->runInBackground()` deixa um
+    # zombie (~1/min com o whatsapp:retry-media). Com `init: true` o Docker põe
+    # o tini como PID 1, que os recolhe e passa os sinais ao scheduler (PID 2).
+    # O `app` não precisa: o apache (PID 1) já recolhe os filhos (0 zombies em
+    # contentores com 7 dias de vida, medido a 30/09).
+    init: true
     command: php artisan schedule:work
     environment:
       # Migrações (LF-100121): quem migra é o contentor `app`. Este espera (com
@@ -202,6 +246,29 @@ services:
       # `docs:check-expired` às 07:05, por isso o corte de vigência tem
       # obrigatoriamente de existir aqui.
       DOCS_CANCEL_NOT_BEFORE: ${DOCS_CANCEL_NOT_BEFORE}
+      # LF-100391 — card no ProjectsTasks por cada ticket. O `app` envia logo
+      # a seguir à resposta; o `scheduler` repete os que falharam
+      # (tickets:sync-projectstasks). Vazias = integração desligada.
+      PROJECTSTASKS_TICKETS_URL: ${PROJECTSTASKS_TICKETS_URL}
+      PROJECTSTASKS_TICKETS_SECRET: ${PROJECTSTASKS_TICKETS_SECRET}
+      PROJECTSTASKS_TICKETS_PROJECT: ${PROJECTSTASKS_TICKETS_PROJECT}
+      # LF-100372 — email dos processos. DESLIGADO por omissão: liga-se com
+      # PROCESS_EMAIL_ENABLED=true. As outras são opcionais (os defaults servem
+      # a produção: mail.lfimovida.pt 993/465, TLS verificado, resumos por IA
+      # DESLIGADOS). Declaradas no `app` (ligar a caixa, responder) e no
+      # `scheduler` (quem lê as caixas).
+      PROCESS_EMAIL_ENABLED: ${PROCESS_EMAIL_ENABLED}
+      PROCESS_EMAIL_IMAP_HOST: ${PROCESS_EMAIL_IMAP_HOST}
+      PROCESS_EMAIL_IMAP_PORT: ${PROCESS_EMAIL_IMAP_PORT}
+      PROCESS_EMAIL_SMTP_HOST: ${PROCESS_EMAIL_SMTP_HOST}
+      PROCESS_EMAIL_SMTP_PORT: ${PROCESS_EMAIL_SMTP_PORT}
+      PROCESS_EMAIL_TLS_VERIFY: ${PROCESS_EMAIL_TLS_VERIFY}
+      PROCESS_EMAIL_DOMAINS: ${PROCESS_EMAIL_DOMAINS}
+      PROCESS_EMAIL_POLL_MINUTES: ${PROCESS_EMAIL_POLL_MINUTES}
+      PROCESS_EMAIL_INITIAL_SYNC_DAYS: ${PROCESS_EMAIL_INITIAL_SYNC_DAYS}
+      PROCESS_EMAIL_AI_SUMMARIES: ${PROCESS_EMAIL_AI_SUMMARIES}
+      PROCESS_EMAIL_MAX_MESSAGE_BYTES: ${PROCESS_EMAIL_MAX_MESSAGE_BYTES}
+      PROCESS_EMAIL_TIMEOUT: ${PROCESS_EMAIL_TIMEOUT}
     volumes:
       - storage:/var/www/html/storage
     depends_on:

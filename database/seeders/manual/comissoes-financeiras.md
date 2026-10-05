@@ -13,7 +13,7 @@ Na Página Inicial, na área **Gestão Financeira**, abra o cartão **Comissões
 2. Defina a ordenação em **Ordenar por** e o **Período** (Este Mês, Mês Passado, Este Ano, Ano Passado ou Personalizado).
 3. Refine por **Estado do Recibo** (Todos, Com Recibo, Sem Recibo) e **Estado do Pagamento** (Todos, Pagas, Não Pagas).
 4. Em cada comissão, confirme o período e os valores; para as pendentes, carregue o recibo na zona **Clique ou arraste o recibo aqui** (PDF, JPG ou PNG).
-5. Use o botão **Resumo** para ver o detalhe e o botão **Dívida Cancelados** para a dívida associada ao utilizador.
+5. Use o botão **Resumo** para ver o detalhe e o botão **Gestão de cancelados** para a dívida associada ao utilizador.
 6. Nas comissões já pagas, pode usar **Descarregar Recibo** ou **Reverter para Pendente**.
 
 ## Dicas

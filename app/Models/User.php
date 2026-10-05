@@ -13,6 +13,7 @@ use Spatie\Permission\Traits\HasRoles;
 use App\Notifications\CustomResetPasswordNotification;
 use App\Casts\PasswordCast;
 use App\Models\Supervision;
+use App\Support\AccountDeletionGuard;
 
 
 class User extends Authenticatable
@@ -98,6 +99,7 @@ class User extends Authenticatable
         $wasInactive = $this->exists && $this->hasRole('Inactive');
         $result = $this->spatieAssignRole(...$roles);
         $this->ensureMicrositeSlug();
+        $this->ensureAcademyTrainerRecord();
         $this->endSessionsIfNowInactive($wasInactive);
 
         return $result;
@@ -113,6 +115,7 @@ class User extends Authenticatable
             $this->syncingRoles = false;
         }
         $this->ensureMicrositeSlug();
+        $this->ensureAcademyTrainerRecord();
         $this->endSessionsIfNowInactive($wasInactive);
 
         return $result;
@@ -234,6 +237,26 @@ class User extends Authenticatable
     }
 
     /**
+     * LF-100413 — quem passa a Formador fica logo com o registo AcademyTrainer
+     * (formador_id das turmas, testes e calendário aponta para ele). Antes só
+     * nascia num GET, quando o formador abria as suas páginas. Idempotente:
+     * um registo existente não é tocado.
+     */
+    public function ensureAcademyTrainerRecord(): void
+    {
+        if (! $this->exists || ! $this->hasRole('Trainer')) {
+            return;
+        }
+
+        // Migrações antigas atribuem papéis antes de a tabela existir.
+        if (! \Illuminate\Support\Facades\Schema::hasTable('academy_trainers')) {
+            return;
+        }
+
+        AcademyTrainer::ensureRecordFor($this);
+    }
+
+    /**
      * Give this user a microsite slug if they belong to the selling structure
      * and do not have one yet. Idempotent and safe to call from anywhere.
      * Writes the column directly (no model events) so it cannot interfere
@@ -310,6 +333,12 @@ class User extends Authenticatable
     protected static function boot()
     {
         parent::boot();
+
+        // LF-100432 — `users` é pai, em cascata, de comissões, recibos,
+        // pagamentos e processos. Nenhum caminho apaga uma conta que os tenha.
+        static::deleting(function ($user) {
+            AccountDeletionGuard::assertDeletable($user, ['via' => 'User::deleting']);
+        });
 
         // AGGRESSIVELY prevent password rehashing - this is critical
         static::saving(function ($user) {
@@ -466,23 +495,61 @@ class User extends Authenticatable
     /**
      * Get subordinates at a specific date using supervision history.
      * Falls back to current subordinates() if no supervision records exist.
+     *
+     * Everyone has ONE supervisor at $date (LF-100118): their active Supervision
+     * row — the most recent one if rows overlap — and users.supervisor_id only
+     * when they have no active row at all. The fallback used to take everyone
+     * whose FK named this user, even people whose registo interno put them under
+     * somebody else, so the same person reached the team walk by both paths and
+     * their production was counted twice in the director above. Nobody is their
+     * own subordinate (LF-100119).
      */
     public function subordinatesAt(Carbon $date)
     {
-        $supervisionIds = Supervision::where('supervisor_id', $this->id)
-            ->where('start_date', '<=', $date)
+        $activeRows = fn () => Supervision::where('start_date', '<=', $date)
             ->where(function ($q) use ($date) {
                 $q->whereNull('end_date')
                   ->orWhere('end_date', '>=', $date);
-            })
+            });
+        // A row naming the person as their own supervisor is not evidence of
+        // anyone's team: counting it would take them out of their real
+        // supervisor's team (FK or older row) and drop their production.
+        $activeSupervisions = fn () => $activeRows()
+            ->whereColumn('supervisions.user_id', '<>', 'supervisions.supervisor_id');
+
+        $supervisionIds = $activeSupervisions()
+            ->where('supervisor_id', $this->id)
             ->pluck('user_id')
             ->unique();
 
         if ($supervisionIds->isEmpty()) {
-            return $this->subordinates()->get();
+            $subordinates = $this->subordinates()
+                ->whereNotIn('id', $activeSupervisions()->select('user_id'))
+                ->get();
+        } else {
+            // Ordered oldest first, so the latest active row per person wins the key.
+            $currentSupervisor = $activeSupervisions()
+                ->whereIn('user_id', $supervisionIds)
+                ->orderBy('start_date')
+                ->orderBy('id')
+                ->get(['user_id', 'supervisor_id'])
+                ->pluck('supervisor_id', 'user_id');
+
+            $subordinates = User::whereIn('id', $currentSupervisor->filter(fn ($id) => (int) $id === $this->id)->keys())->get();
         }
 
-        return User::whereIn('id', $supervisionIds)->get();
+        $selfSupervised = $activeRows()
+            ->whereColumn('supervisions.user_id', 'supervisions.supervisor_id')
+            ->whereIn('user_id', $subordinates->pluck('id')->push($this->id))
+            ->pluck('user_id');
+        if ($subordinates->contains('id', $this->id)) {
+            $selfSupervised->push($this->id);
+        }
+        foreach ($selfSupervised->unique() as $userId) {
+            Log::warning("subordinatesAt: user #{$userId} is recorded as their own supervisor at {$date->toDateString()} — ignored (LF-100119).");
+        }
+
+        return $subordinates->reject(fn ($user) => $user->id === $this->id)->values();
     }
 
     public function policies()

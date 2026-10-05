@@ -7,12 +7,14 @@ use App\Services\BankEmailCorrelation;
 use App\Mail\BankRemindersEscalationMail;
 use App\Mail\ProcessDocumentsToBanksMail;
 use App\Models\BankContact;
+use App\Models\ProposalBankManager;
 use App\Models\Proposal;
 use App\Models\ProposalBankResponse;
 use App\Models\ProposalEmailLog;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use App\Support\GcSenderFallback;
 use Illuminate\Support\Facades\Mail;
 
 /**
@@ -161,6 +163,12 @@ class SendDailyBankReminders extends Command
             ->filter(fn ($p) => $p->banks_daily_reminder_time <= $nowHm);
 
         foreach ($due as $proposal) {
+            // LF-100464: com o consentimento retirado/por assinar (a etapa pode
+            // não ter mudado) nem os lembretes seguem para os bancos.
+            if ($proposal->outgoingSendRefusal()) {
+                continue;
+            }
+
             try {
                 $sent = $this->remind($proposal);
                 if ($sent > 0) {
@@ -234,8 +242,8 @@ class SendDailyBankReminders extends Command
 
         // Sender: the process's credit manager, so bank replies land in her
         // inbox (falls back to the app-wide sender when unassigned).
-        $gc = $proposal->creditManager;
-        $senderEmail = ($gc && filter_var($gc->email, FILTER_VALIDATE_EMAIL)) ? $gc->email : null;
+        $gc = $proposal->creditManagerSender();
+        $senderEmail = $gc?->email;
 
         $proposal->loadProposalDetails();
         $holders = $proposal->proposalDetails?->accountHolders;
@@ -248,9 +256,12 @@ class SendDailyBankReminders extends Command
 
         $sent = 0;
         foreach ($outstanding as $log) {
-            // Prefer the bank's current registered email; fall back to the
-            // address the documents were originally sent to.
-            $email = BankContact::where('bank_name', $log->recipient_name)->value('email')
+            // This process's own contact for the bank first (LF-100449: the GC's
+            // correction lives in proposal_bank_managers), then the shared
+            // registry; fall back to the address the documents were sent to.
+            $email = ProposalBankManager::where('proposal_id', $proposal->id)
+                    ->where('bank_name', $log->recipient_name)->value('email')
+                ?: BankContact::where('bank_name', $log->recipient_name)->value('email')
                 ?: $log->recipient_email;
             if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 continue;
@@ -259,22 +270,32 @@ class SendDailyBankReminders extends Command
             try {
                 $messageId = BankEmailCorrelation::messageId($proposal);
 
-                $mail = new ProcessDocumentsToBanksMail(
-                    bankName: $log->recipient_name,
-                    noteText: self::REMINDER_TEXT,
-                    processNumber: $processNumber,
-                    clientName: $firstHolder?->name,
-                    zipPath: null,
-                    zipName: null,
-                    isReminder: true,
-                    subjectOverride: $subject,
-                    outgoingMessageId: $messageId,
-                    keepSubjectNotice: true,
+                // One Mailable per attempt — see GcSenderFallback: a sender
+                // rejection of the GC's own address is retried once from the
+                // financing mailbox.
+                $sendReminder = function (?array $from) use ($log, $processNumber, $firstHolder, $subject, $messageId, $email) {
+                    $mail = new ProcessDocumentsToBanksMail(
+                        bankName: $log->recipient_name,
+                        noteText: self::REMINDER_TEXT,
+                        processNumber: $processNumber,
+                        clientName: $firstHolder?->name,
+                        zipPath: null,
+                        zipName: null,
+                        isReminder: true,
+                        subjectOverride: $subject,
+                        outgoingMessageId: $messageId,
+                        keepSubjectNotice: true,
+                    );
+                    if ($from) {
+                        $mail->from($from['address'], $from['name'])->replyTo($from['address'], $from['name']);
+                    }
+                    Mail::to($email)->send($mail);
+                };
+                GcSenderFallback::send(
+                    $senderEmail ? ['address' => $senderEmail, 'name' => $gc->name] : null,
+                    $sendReminder,
+                    ['proposal_id' => $proposal->id, 'email' => 'bank_daily_reminder', 'bank' => $log->recipient_name],
                 );
-                if ($senderEmail) {
-                    $mail->from($senderEmail, $gc->name)->replyTo($senderEmail, $gc->name);
-                }
-                Mail::to($email)->send($mail);
                 $sent++;
 
                 // Shared writer: never blocks a send that already happened,

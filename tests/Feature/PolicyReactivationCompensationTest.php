@@ -161,6 +161,39 @@ class PolicyReactivationCompensationTest extends TestCase
         $this->assertEqualsWithDelta(100.00, (float) $julyCommission->gross_commission, 0.001, 'Gross must include the reversal');
     }
 
+    /**
+     * LF-100434 (revisões A/B do #494): renumerar a apólice depois de o mês da
+     * devolução ('C') estar PAGO não pode perder a reversão — o histórico é
+     * procurado pelo número actual, por isso o detalhe dos meses pagos tem de
+     * seguir o novo número.
+     */
+    public function test_renumbering_after_the_cancellation_month_is_paid_keeps_the_reversal(): void
+    {
+        $this->seed(\Database\Seeders\RolesSeeder::class);
+        $paid = CommissionStatus::firstWhere('slug', 'paid') ?? CommissionStatus::forceCreate(['name' => 'Pago', 'slug' => 'paid']);
+        $ceo = User::factory()->create(['can_access_insurance' => true]);
+        $ceo->assignRole('CEO');
+
+        $user = $this->makeConsultant();
+        $policy = $this->makeReactivatedPolicy($user, $this->makeInsuranceType());
+        $this->seedPriorCancelledRow($user, $policy, 6, 2026, 100.00);
+        Commission::where('user_id', $user->id)->where('month', 6)->update(['commission_status_id' => $paid->id]);
+
+        $this->actingAs($ceo)
+            ->patch(route('policy.update', $policy->id), ['number' => '07/900099'])
+            ->assertSessionHasNoErrors();
+        $this->assertSame('07/900099', $policy->fresh()->number);
+
+        $summary = (new ConsultantCommission($user, 7, 2026))->calculate();
+        CommissionToDBConverter::saveToDatabase($summary, $user->id);
+
+        $july = Commission::where('user_id', $user->id)->where('month', 7)->where('year', 2026)->first();
+        $this->assertNotNull($july, 'Sem comissão de julho: a reversão perdeu-se com a renumeração.');
+        $reversal = CommissionPolicy::where('commission_id', $july->id)->where('status', 'R')->where('policy_number', '07/900099')->first();
+        $this->assertNotNull($reversal, "Sem linha 'R' depois de renumerar.");
+        $this->assertEqualsWithDelta(100.00, (float) $reversal->total_commission, 0.001);
+    }
+
     public function test_reversal_is_not_double_credited_in_a_later_month(): void
     {
         $user = $this->makeConsultant();

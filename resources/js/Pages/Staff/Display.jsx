@@ -27,6 +27,7 @@ export default function Display({
     inactive_members,
     trainees,
     trainers,
+    designers,
 }) {
     // Ensure all arrays are defined
     const safeArray = (arr) => arr || [];
@@ -55,6 +56,7 @@ export default function Display({
                 ...safeArray(trainers),
                 ...safeArray(trainees),
                 ...safeArray(inactive_members),
+                ...safeArray(designers),
             ],
         },
         { label: "Equipa Interna", members: safeArray(internal_members) },
@@ -76,6 +78,7 @@ export default function Display({
         { label: "Formadores", members: safeArray(trainers) },
         { label: "Formandos", members: safeArray(trainees) },
         { label: "Inativos", members: safeArray(inactive_members) },
+        { label: "Designers 3D", members: safeArray(designers) },
     ];
 
     const isCreditTeamManager = auth.user?.roles?.some(
@@ -171,6 +174,7 @@ export default function Display({
                 {shouldShowCategory(17) && renderTeamSection("Formadores", safeArray(trainers), 17)}
                 {shouldShowCategory(18) && renderTeamSection("Formandos", safeArray(trainees), 18)}
                 {shouldShowCategory(19) && renderTeamSection("Inativos", safeArray(inactive_members), 19)}
+                {shouldShowCategory(20) && renderTeamSection("Designers 3D", safeArray(designers), 20)}
 
                 {/* Show "No users found" if nothing matches the search */}
                 {selectedCategoryIndex !== 0 &&

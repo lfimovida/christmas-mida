@@ -60,6 +60,21 @@ class MidaProcessLinkTest extends TestCase
         $this->assertFalse(DB::table('mida_message_proposals')->where('proposal_id', $other->id)->exists());
     }
 
+    public function test_document_review_links_both_messages_to_the_process(): void
+    {
+        $user = User::factory()->create();
+        $user->assignRole('CEO');
+        $proposal = $this->makeProcess();
+        $this->fakeProvider([
+            $this->toolCall('get_process_documents_status', ['process_id' => $proposal->id]),
+            $this->finalAnswer('Consultei os estados documentais da plataforma.'),
+        ]);
+        $conversation = MidaConversation::create(['user_id' => $user->id, 'title' => 'Revisão documental']);
+        app(MidaChatService::class)->send($conversation, $user, 'Revê os documentos deste processo.');
+
+        $this->assertSame(2, DB::table('mida_message_proposals')->where('proposal_id', $proposal->id)->count());
+    }
+
     public function test_the_process_argument_of_a_write_tool_links_the_turn_too(): void
     {
         $user = User::factory()->create();

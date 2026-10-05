@@ -17,6 +17,7 @@ import { handleToast } from '@/Components/toast';
 import { useCollapseMemory } from '@/lib/collapseMemory';
 import { SINGLE_ICON_DATETIME_INPUT } from '@/Components/ProcessManagement/dateTimeInput';
 import { parseScheduledAt, nextPendingSend, isSendDue } from '@/lib/bankSchedule';
+import { CONTACT_FIELDS, syncContactFields } from '@/lib/bankContactSync';
 import MessageTextarea, { MessagePreview } from '@/Components/ProcessManagement/MessageTextarea';
 
 // Nomes curtos para exibição (o valor real enviado é o bank_name do contacto).
@@ -285,6 +286,8 @@ export default function BanksCommunicationCard({
     // that bank. Re-sync whenever the derived set really changes, preserving
     // any box the GC has since ticked or unticked by hand.
     const touchedBanksRef = useRef(new Set());
+    // bank_name -> Set of contact fields edited by hand and not yet saved.
+    const dirtyFieldsRef = useRef(new Map());
     useEffect(() => {
         setBanks((prev) => {
             const previousById = new Map(prev.map((b) => [b.bank_name, b]));
@@ -297,10 +300,10 @@ export default function BanksCommunicationCard({
 
                 return {
                     ...fresh,
-                    // Keep what she typed into the row…
-                    gestor_nome: before.gestor_nome,
-                    email: before.email,
-                    gestor_contacto: before.gestor_contacto,
+                    // Follow the server's resolved contact (an edit made in the
+                    // Mapa matrix must not be overwritten by a stale value on the
+                    // next send), except a field she is typing in right now.
+                    ...syncContactFields(before, fresh, dirtyFieldsRef.current.get(fresh.bank_name)),
                     // …and her own tick, but never against a bank the server
                     // now says replied or was muted.
                     include: touchedBanksRef.current.has(fresh.bank_name)
@@ -363,8 +366,23 @@ export default function BanksCommunicationCard({
             touchedBanksRef.current.add(b.bank_name);
         }
 
+        // A contact field typed by hand is hers until it is saved: the props
+        // re-sync must not replace it while she is still typing.
+        for (const field of CONTACT_FIELDS) {
+            if (field in patch) {
+                markDirty(b.bank_name, field, true);
+            }
+        }
+
         return { ...b, ...patch };
     }));
+
+    const markDirty = (bankName, field, on) => {
+        const map = dirtyFieldsRef.current;
+        const set = map.get(bankName) || new Set();
+        if (on) set.add(field); else set.delete(field);
+        map.set(bankName, set);
+    };
 
     const recipients = () => banks
         .filter((b) => b.include && b.email.trim())
@@ -431,20 +449,25 @@ export default function BanksCommunicationCard({
 
     const removeUpload = (idx) => setUploads((prev) => prev.filter((_, i) => i !== idx));
 
-    // Os três campos da grelha (gestor, email, contacto) alimentam o cadastro
-    // GLOBAL do banco — o mesmo que um envio persiste e que o mapa de simulação
-    // usa para pré-preencher "Dados do Gestor Responsável". Sem isto o que a GC
-    // escreve aqui só sobrevive se houver um envio a seguir: escrever o nome do
-    // gestor e recarregar a página perdia-o em silêncio.
+    // Os três campos da grelha (gestor, email, contacto) ficam NESTE processo
+    // (proposal_bank_managers) — o mesmo que o mapa de simulação usa para
+    // "Dados do Gestor Responsável". Nunca vão para o cadastro partilhado do
+    // banco (LF-100449): isso mudava o contacto nos processos de todas as
+    // gestoras. Sem gravar ao sair do campo, escrever o nome do gestor e
+    // recarregar a página perdia-o em silêncio.
     const persistBankField = (idx, field) => {
         const bank = banks[idx];
         if (!bank?.id || !canManage) return;
         const saved = (bankContacts || []).find((c) => c.bank_name === bank.bank_name);
         const current = (bank[field] || '').trim();
-        if (((saved?.[field] || '')) === current) return; // sem alteração
-        router.patch(route('bancos-mutuantes.update-gestor', { banco: bank.id }), { [field]: current || null }, {
+        if (((saved?.[field] || '')) === current) { markDirty(bank.bank_name, field, false); return; } // sem alteração
+        router.patch(route('process.update-bank-manager', { id: proposalId }), { bank_name: bank.bank_name, [field]: current || null }, {
             preserveScroll: true,
             preserveState: true,
+            // Saved: from here the card shows what the server resolves (clearing a
+            // field falls back to the shared value instead of staying blank until
+            // a reload).
+            onSuccess: () => markDirty(bank.bank_name, field, false),
             onError: (e) => handleToast({ message: 'Não foi possível guardar', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
         });
     };
@@ -457,6 +480,7 @@ export default function BanksCommunicationCard({
             preserveScroll: true,
             onSuccess: () => {
                 handleToast({ message: successMsg, type: 'success' });
+                dirtyFieldsRef.current.clear(); // o servidor guardou o que seguiu
                 if (resetCompose) {
                     setNote('');
                     setSubject('');
@@ -1129,12 +1153,20 @@ export default function BanksCommunicationCard({
                                 um agendamento bloqueado desaparecia — a linha
                                 ficava 'failed' na base de dados e nada a
                                 mostrava, e a GC assumia que o envio tinha saído. */}
-                            {failedScheduled.map((s) => (
-                                <div key={`failed-${s.id}`} className="flex flex-wrap items-start gap-2 bg-red-50 border border-red-200 text-red-800 rounded-xl px-4 py-3 mb-4">
-                                    <span className="text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap bg-red-100 text-red-700 shrink-0">
-                                        {String(s.error || '').startsWith('Envio bloqueado')
-                                            ? 'Falhou — dossier incompleto'
-                                            : 'Falhou — não enviado'}
+                            {failedScheduled.map((s) => {
+                                // LF-100476: um envio parado de propósito (processo
+                                // devolvido, etapa recuada, documento invalidado)
+                                // fica `failed` na base de dados, mas não é uma falha:
+                                // mostra-se neutro e com o motivo.
+                                const stopped = String(s.error || '').startsWith('Cancelado');
+                                return (
+                                <div key={`failed-${s.id}`} className={`flex flex-wrap items-start gap-2 rounded-xl px-4 py-3 mb-4 border ${stopped ? 'bg-gray-50 border-gray-200 text-gray-700' : 'bg-red-50 border-red-200 text-red-800'}`}>
+                                    <span className={`text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap shrink-0 ${stopped ? 'bg-gray-100 text-gray-700' : 'bg-red-100 text-red-700'}`}>
+                                        {stopped
+                                            ? 'Cancelado'
+                                            : String(s.error || '').startsWith('Envio bloqueado')
+                                                ? 'Falhou — dossier incompleto'
+                                                : 'Falhou — não enviado'}
                                     </span>
                                     <p className="text-sm flex-1 min-w-[12rem]">
                                         O <strong>{s.has_documents ? 'envio de documentação' : 'email personalizado'}</strong>{' '}
@@ -1148,7 +1180,8 @@ export default function BanksCommunicationCard({
                                         {s.error && <> {s.error}</>}
                                     </p>
                                 </div>
-                            ))}
+                                );
+                            })}
 
                             {hasContactedBanks && (
                                 <p className="text-sm text-gray-600 mb-3">
@@ -1170,14 +1203,13 @@ export default function BanksCommunicationCard({
                             )}
 
                             <p className="text-sm text-gray-600 mb-1">Edita a seleção de Bancos que receberá este lembrete:</p>
-                            {/* Mesmos três campos, mesmo cadastro partilhado que
-                                no modal dos documentos — e o mesmo risco de
-                                parecerem locais quando não são. */}
+                            {/* Mesmos três campos que no modal dos documentos: ficam
+                                neste processo (LF-100449). */}
                             <p className="text-xs text-gray-500 mb-3 flex items-start gap-1.5">
                                 <FaExclamationTriangle className="shrink-0 text-accent mt-0.5" />
                                 <span>
-                                    O gestor, email e contacto são do <strong>cadastro partilhado por todos os processos</strong> —
-                                    o que alterares aqui passa a valer para toda a equipa. Podes geri-los em{' '}
+                                    O gestor, email e contacto que alterares aqui <strong>ficam só neste processo</strong>; o
+                                    padrão de cada banco só se altera em{' '}
                                     <a href={route('bancos-mutuantes.index')} className="underline font-semibold" target="_blank" rel="noreferrer">
                                         Bancos Mutuantes
                                     </a>.

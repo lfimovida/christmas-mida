@@ -53,6 +53,9 @@ const CARDS = {
     financialEscriturados: { route: 'financial.escriturados', accessKey: true },
     generateCommissions: { route: 'commissions.generate', card: 'GenerateCommissions' },
     rvsSync: { route: 'rvs.sync', card: 'SincronizacaoRVS' },
+    // LF-100197 — Pagamentos Internos / Consultores.
+    paymentsInternal: { route: 'payments.internal', card: 'InternalPayments' },
+    paymentsConsultant: { route: 'payments.consultant', card: 'ConsultantPayments' },
 };
 
 const keyOf = (name) => CARDS[name].key ?? name;

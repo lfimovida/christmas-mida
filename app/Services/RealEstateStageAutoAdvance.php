@@ -272,4 +272,34 @@ class RealEstateStageAutoAdvance
             default => null,
         };
     }
+
+    /**
+     * LF-100416 — a frase do cartão «Análise de Crédito» quando o processo de
+     * crédito já está aberto e este processo ainda não chegou à etapa do
+     * crédito. Diz a mesma coisa que pendingReason(): antes do CPCV, o passo
+     * manual é «CPCV» (o automatismo nunca salta o CPCV); no CPCV é a etapa do
+     * crédito. O cartão dizia sempre «muda para Processo em Análise de
+     * Crédito», e em «Propostas Recebidas» contradizia o cartão de etapa, que
+     * dizia «CPCV». Null na etapa do crédito, depois dela ou num terminal.
+     */
+    public static function creditOpenHint(RealEstateProcess $process): ?string
+    {
+        $stages = RealEstateProcess::STAGES;
+        $at = array_search($process->stage, $stages, true);
+        $credit = array_search(RealEstateProcess::CREDIT_STAGE, $stages, true);
+        $cpcv = array_search('CPCV', $stages, true);
+
+        if ($at === false || $at >= $credit) {
+            return null;
+        }
+
+        if ($at < $cpcv) {
+            return 'O processo de crédito já está aberto. Passar a «CPCV» é contigo, quando o CPCV avançar'
+                . ($process->auto_advance_enabled
+                    ? '; a seguir o processo avança sozinho para «' . RealEstateProcess::CREDIT_STAGE . '».'
+                    : '; depois disso muda a etapa para «' . RealEstateProcess::CREDIT_STAGE . '».');
+        }
+
+        return 'O processo de crédito já está aberto — muda a etapa deste processo para «' . RealEstateProcess::CREDIT_STAGE . '».';
+    }
 }
