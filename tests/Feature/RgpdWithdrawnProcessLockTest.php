@@ -41,7 +41,6 @@ class RgpdWithdrawnProcessLockTest extends TestCase
     private const WRITES_WITHOUT_THE_LOCK = [
         'addProcessNote'       => 'exceção deliberada do canEditProposal: uma nota depois da retirada é o que o produto permite («o cliente quer tentar daqui a 6 meses») — escrito no corpo do PR',
         'deleteDocument'       => 'apaga; não traz dados novos do cliente',
-        'downloadSelectedDocs' => 'leitura',
         'showDetail'           => 'leitura',
         'quoteLifeInsurance'   => 'simula e devolve o resultado; não escreve no processo',
         'resendDocsRequest'    => 'já recusa pelo rgpdFullyAccepted(), que é falso depois de uma retirada',
@@ -52,6 +51,10 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         'updatePriority'       => 'prioridade — dado do processo',
         'addAccountHolder'     => 'delega no SecondHolderService::add(), que relê a etapa debaixo do bloqueio e recusa (SecondHolderTest::test_adding_a_titular_to_a_process_withdrawn_mid_request_is_refused)',
         'removeAccountHolder'  => 'delega no SecondHolderService::remove(), que relê o processo debaixo do bloqueio e nunca o tira de uma etapa fechada; apagar o titular não traz dados novos',
+        'canWriteToClient'     => 'LF-1459: não é um endpoint, é o predicado de quem pode escrever ao cliente; o envio (ProcessClientEmailController::send) relê o processo com lockForUpdate() e recusa pelo outgoingSendRefusal() antes de gravar (ProcessClientEmailTest::test_closed_or_unconsented_process_refuses_…)',
+        'sendPropertyDocsRequest' => 'LF-1460: recusa pelo PropertyDocumentRequestService::requestRefusal() (rgpdWithdrawn() e RGPD por assinar) antes de qualquer escrita, e o dispatch() volta a perguntar; o email/WhatsApp não se mandam com a linha do processo presa (como o resendDocsRequest)',
+        'sendPropertyDocsReminder' => 'LF-1460: sai no remindRefusal() (as mesmas guardas do pedido, retirada incluída) antes de qualquer escrita, e o sendReminder() volta a perguntar; como o sendDocsReminder, não se prende a linha durante o SMTP',
+        'advanceStaffCompletedDocs' =>'delega no FundingDocumentRequestService::advanceWithoutClientSubmission(), que relê o processo com lockForUpdate() e só escreve em «Documentos requisitados» (a retirada deixa-o em «Recusado RGPD»); o email/WhatsApp saem depois do commit, fora do bloqueio (DocsAdvanceWithoutClientSubmissionTest::test_a_withdrawal_landing_mid_request_writes_nothing)',
     ];
 
     protected function setUp(): void
@@ -593,6 +596,12 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         $proposal = $this->makeProcess('Simulação banco');
         \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['bank_choice_token' => 'btok-vivo-1']);
         $fine = $this->plantFineWithClientData($proposal);
+        // LF-100480: só se serve a FINE de um banco que o Mapa oferece.
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['bank_choice_scenario_index' => 0]);
+        \App\Models\FundingSimulationMap::create([
+            'proposal_id' => $proposal->id, 'scenario_index' => 0, 'scenario_name' => 'Cenário 1', 'scenario_type' => 'variavel_6m',
+            'bank_name' => 'BPI', 'prestacao' => '350,00€', 'duracao' => '30', 'seguro_vida' => '40,00€', 'multirriscos' => '20,00€',
+        ]);
 
         $this->get(route('public.bank-choice.show', 'btok-vivo-1'))->assertOk();
 
@@ -825,6 +834,9 @@ class RgpdWithdrawnProcessLockTest extends TestCase
                 'extraction_id' => $extraction->id,
                 'bank_name'     => 'BPI',
                 'scenario_type' => 'variavel_6m',
+                // LF-100380: substituir é uma escolha explícita da GC.
+                'fine_action'     => 'replace',
+                'replace_fine_id' => $old->id,
             ])
             ->assertOk();
 
@@ -1028,6 +1040,7 @@ class RgpdWithdrawnProcessLockTest extends TestCase
             'title'          => 'Recibos de vencimento',
             'order'          => 1,
             'is_required'    => true,
+            'is_per_holder'  => false,
         ]);
         $this->withdrawRightAfterTheControllerReads($proposal, \App\Http\Controllers\DocumentUploadController::class);
 
@@ -1403,6 +1416,8 @@ class RgpdWithdrawnProcessLockTest extends TestCase
             'business_sector_id' => 2,
             'proposal_status_id' => $status->id,
             'stage'              => $stage,
+            // Fixture anterior ao fluxo de consentimento (o RGPD tem o seu teste: OutgoingSendGuardsTest).
+            'rgpd_consent_flow_exempt' => true,
             'priority'           => 'media',
         ]);
 

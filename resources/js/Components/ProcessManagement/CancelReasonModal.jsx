@@ -24,6 +24,11 @@ export default function CancelReasonModal({
     onConfirm,
     onClose,
     saving = false,
+    // LF-100483: opcional — com `onResendClientEmailChange` aparece a caixa
+    // «Enviar de novo o email ao cliente» (desligada por omissão). Sem ela, o
+    // email desta etapa só sai se ainda não tiver saído para o cliente.
+    resendClientEmail = false,
+    onResendClientEmailChange = null,
 }) {
     if (!open) return null;
 
@@ -56,6 +61,23 @@ export default function CancelReasonModal({
                 <p className="text-xs text-gray-500 mt-1">
                     {(value || '').trim().length} caracteres (mínimo 5)
                 </p>
+                {onResendClientEmailChange && (
+                    <label className="flex items-start gap-2 mt-3 text-sm text-gray-700">
+                        <input
+                            type="checkbox"
+                            className="mt-0.5 rounded border-gray-300"
+                            checked={!!resendClientEmail}
+                            onChange={(e) => onResendClientEmailChange(e.target.checked)}
+                            disabled={saving}
+                        />
+                        <span>
+                            Enviar de novo o email ao cliente
+                            <span className="block text-xs text-gray-500">
+                                Só conta se o cliente já recebeu o email desta etapa; sem isto, não é repetido.
+                            </span>
+                        </span>
+                    </label>
+                )}
                 <div className="flex justify-end gap-2 mt-4">
                     <button
                         type="button"

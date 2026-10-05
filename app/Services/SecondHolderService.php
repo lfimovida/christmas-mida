@@ -265,6 +265,65 @@ class SecondHolderService
     }
 
     /**
+     * LF-100487: the name and address of the titular leaving also sit in the
+     * LF-1459 «email ao cliente» records, outside his own links: the
+     * `recipients` JSON of the email, its «Emails enviados» log rows and the
+     * failure rows. They get the withdrawal's placeholder; the rows, status,
+     * sent_at and message_id stay (the send history survives, the person does not).
+     * Runs before the holder is deleted, while his id and address are known.
+     */
+    private static function purgeClientEmailTraces(Proposal $proposal, AccountHolder $holder): void
+    {
+        $placeholder = RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+
+        $addresses = collect([$holder->email])
+            ->merge(\App\Models\ProcessClientEmailLink::where('proposal_id', $proposal->id)
+                ->where('account_holder_id', $holder->id)->pluck('recipient_email'))
+            ->map(fn ($e) => mb_strtolower(trim((string) $e)))
+            ->filter(fn ($e) => $e !== '' && $e !== mb_strtolower($placeholder))
+            ->unique()->all();
+
+        \App\Models\ProcessClientEmail::where('proposal_id', $proposal->id)->get()
+            ->each(function ($email) use ($holder, $placeholder) {
+                $recipients = $email->recipients;
+                if (!is_array($recipients)) {
+                    return;
+                }
+                $changed = false;
+                foreach ($recipients as $i => $r) {
+                    if (is_array($r) && (int) ($r['holder_id'] ?? 0) === (int) $holder->id) {
+                        $recipients[$i]['email'] = $placeholder;
+                        $recipients[$i]['name']  = $placeholder;
+                        $changed = true;
+                    }
+                }
+                if ($changed) {
+                    $email->forceFill(['recipients' => $recipients])->saveQuietly();
+                }
+            });
+
+        DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->whereIn('email_type_key', [ProcessClientEmailService::TYPE_KEY, \App\Models\ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE])
+            ->orderBy('id')
+            ->each(function ($row) use ($holder, $addresses, $placeholder) {
+                if ($row->email_type_key === ProcessClientEmailService::TYPE_KEY) {
+                    $hit = in_array(mb_strtolower(trim((string) $row->recipient_email)), $addresses, true);
+                } else {
+                    $ctx = json_decode((string) $row->context, true);
+                    $hit = is_array($ctx) && (int) ($ctx['holder_id'] ?? 0) === (int) $holder->id;
+                }
+                if ($hit) {
+                    DB::table('proposal_email_logs')->where('id', $row->id)->update([
+                        'recipient_email' => $placeholder,
+                        'recipient_name'  => $placeholder,
+                        'updated_at'      => now(),
+                    ]);
+                }
+            });
+    }
+
+    /**
      * Remove a titular who was added to a running process, and put the process
      * back where it was.
      *
@@ -330,6 +389,21 @@ class SecondHolderService
                 ->delete();
 
             self::anonymiseWhatsAppMessages($proposal, $holder);
+
+            self::purgeClientEmailTraces($proposal, $holder);
+
+            // LF-1459: os links «Responder com o documento assinado» deste
+            // titular morrem com ele — sem titular, o que ali entrasse não
+            // teria dono. Só se fecham; o registo do envio fica.
+            \App\Models\ProcessClientEmailLink::where('proposal_id', $proposal->id)
+                ->where('account_holder_id', $holder->id)
+                ->update([
+                    'token'           => null,
+                    'recipient_email' => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+                    'recipient_name'  => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+                    'closed_at'       => DB::raw('COALESCE(closed_at, NOW())'),
+                    'updated_at'      => now(),
+                ]);
 
             $holder->delete();
 
@@ -426,6 +500,11 @@ class SecondHolderService
     private static function anonymiseWhatsAppMessages(Proposal $proposal, AccountHolder $holder): void
     {
         $placeholder = RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+
+        // Os ficheiros dele na conversa (LF-100371) — o CC fotografado, os
+        // recibos. Um a um e não a pasta: a do processo guarda também os do
+        // titular que fica.
+        WhatsAppMediaService::purgeFilesOfHolder((int) $holder->id);
 
         DB::table('whatsapp_messages')
             ->where('account_holder_id', $holder->id)

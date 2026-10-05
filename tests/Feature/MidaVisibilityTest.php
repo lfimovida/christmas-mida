@@ -29,14 +29,18 @@ class MidaVisibilityTest extends TestCase
     use RefreshDatabase;
 
     private User $ceo;
+
     private User $marketing;
+
+    private User $designer;
+
     private User $consultant;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        foreach (['CEO', 'SuperAdmin', 'MarketingDirector', 'Consultant'] as $role) {
+        foreach (['CEO', 'SuperAdmin', 'MarketingDirector', '3D Designer', 'Consultant'] as $role) {
             Role::findOrCreate($role, 'web');
         }
 
@@ -51,6 +55,9 @@ class MidaVisibilityTest extends TestCase
 
         $this->marketing = User::factory()->create();
         $this->marketing->assignRole('MarketingDirector');
+
+        $this->designer = User::factory()->create();
+        $this->designer->assignRole('3D Designer');
 
         $this->consultant = User::factory()->create();
         $this->consultant->assignRole('Consultant');
@@ -67,15 +74,57 @@ class MidaVisibilityTest extends TestCase
 
     // ------------------------------------------------------------- RESOLUTION --
 
-    public function test_the_default_list_is_ceo_superadmin_and_marketing_director(): void
+    public function test_the_default_list_includes_the_3d_designer(): void
     {
-        // 11/09 (LF-100209, decisão André): a Diretora de Marketing entrou no
-        // default — é uma das pessoas para quem a Mida foi feita. Mais ninguém.
-        $this->assertSame(['CEO', 'SuperAdmin', 'MarketingDirector'], MidaAccess::visibleRoles());
+        // The visual-assets owner joins the existing CEO, SuperAdmin and
+        // MarketingDirector audience; other roles still remain excluded.
+        $this->assertSame(['CEO', 'SuperAdmin', 'MarketingDirector', '3D Designer'], MidaAccess::visibleRoles());
 
         $this->assertTrue(MidaAccess::allowsUser($this->ceo));
         $this->assertTrue(MidaAccess::allowsUser($this->marketing));
+        $this->assertTrue(MidaAccess::allowsUser($this->designer));
         $this->assertFalse(MidaAccess::allowsUser($this->consultant));
+    }
+
+    public function test_role_migration_extends_only_the_previous_visibility_default(): void
+    {
+        $migration = require database_path('migrations/2026_09_25_120000_add_mida_3d_designer_role.php');
+
+        $this->seedSettings(['CEO', 'SuperAdmin', 'MarketingDirector']);
+        $migration->up();
+        $migration->up();
+        $this->assertSame(MidaAccess::DEFAULT_ROLES, MidaAccess::visibleRoles());
+
+        // O mesmo default gravado noutra ordem (Definições Gerais guarda a
+        // ordem das caixas) também é estendido.
+        $this->seedSettings(['MarketingDirector', 'CEO', 'SuperAdmin']);
+        $migration->up();
+        $this->assertSame(['CEO', 'SuperAdmin', 'MarketingDirector', '3D Designer'], MidaAccess::visibleRoles());
+
+        $this->seedSettings([]);
+        $migration->up();
+        $this->assertSame([], MidaAccess::visibleRoles());
+
+        $this->seedSettings(['CEO', 'Consultant']);
+        $migration->up();
+        $this->assertSame(['CEO', 'Consultant'], MidaAccess::visibleRoles());
+    }
+
+    public function test_the_3d_designer_reaches_mida_but_not_general_settings(): void
+    {
+        $this->actingAs($this->designer)
+            ->getJson('/web-api/mida/conversations')
+            ->assertOk();
+
+        $this->actingAs($this->designer)
+            ->get('/pagina-inicial')
+            ->assertInertia(fn ($page) => $page->where('midaEnabled', true));
+
+        // Negado por omissão (VisualDesignerAccess): o painel e as definições, 403.
+        $this->actingAs($this->designer)->get('/painel')->assertForbidden();
+        $this->actingAs($this->designer)
+            ->get(route('admin.general-settings.index'))
+            ->assertForbidden();
     }
 
     public function test_the_marketing_director_reaches_the_api_and_the_widget_by_default(): void
@@ -133,7 +182,7 @@ class MidaVisibilityTest extends TestCase
     {
         GeneralSetting::where('key', 'mida_visible_roles')->delete();
 
-        $this->assertSame(['CEO', 'SuperAdmin', 'MarketingDirector'], MidaAccess::visibleRoles());
+        $this->assertSame(['CEO', 'SuperAdmin', 'MarketingDirector', '3D Designer'], MidaAccess::visibleRoles());
         $this->assertFalse(MidaAccess::allowsUser($this->consultant));
     }
 

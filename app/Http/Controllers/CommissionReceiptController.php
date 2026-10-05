@@ -216,6 +216,30 @@ class CommissionReceiptController extends Controller
                 }
             }
 
+            // LF-242: when the consultant inserts their own receipt, notify the
+            // Direção Financeira (Liliana, role FinancialDirector) so she can follow
+            // up on the payment. Only fires for the commission owner uploading — not
+            // for a FinancialDirector/CEO managing someone else's receipt.
+            if ((int) $commission->user_id === (int) $user->id) {
+                try {
+                    \App\Services\EmailNotificationService::send('commission_receipt_uploaded', [
+                        'commission_id' => $commission->id,
+                        'consultant_name' => $user->name,
+                        'agent_code' => $user->agent_code,
+                        'month' => $commission->month,
+                        'year' => $commission->year,
+                        'file_name' => $receipt->file_name,
+                        // upload() is also the replace path, so the same email fires again
+                        // when a consultant swaps a wrong PDF for the right one. Tell the
+                        // Direção Financeira which of the two it is — two identical "Novo
+                        // Recibo Inserido" subjects for one commission read as a duplicate.
+                        'is_replacement' => $existingReceipt !== null,
+                    ], $commission);
+                } catch (\Exception $e) {
+                    \Illuminate\Support\Facades\Log::warning('Failed to send commission receipt uploaded notification: ' . $e->getMessage());
+                }
+            }
+
             DB::commit();
 
             return response()->json([
@@ -306,6 +330,18 @@ class CommissionReceiptController extends Controller
         // Check access
         if (!$this->canAccessCommission($commission)) {
             abort(403, 'Unauthorized access to this commission');
+        }
+
+        // LF-100421 — o recibo de uma comissão paga não se apaga: apagar
+        // repunha «Pendente de Recibo» e, tirado o último recibo pago, o mês
+        // deixava de estar fechado e podia ser regenerado. Mesma regra do
+        // upload(). Para desfazer um pagamento há «Marcar como não paga»
+        // (volta a «Pendente de Pagamento», com o recibo).
+        if ($commission->isPaid()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Não é possível apagar o recibo de uma comissão já paga.',
+            ], 400);
         }
 
         $receipt = $commission->receipt;

@@ -289,6 +289,17 @@ class ProposalEmailLog extends Model
     }
 
     /**
+     * LF-100416: o motivo entra a meio de uma frase — seguido de «; » ou do
+     * «. Verifica…» final. Os motivos já vêm com ponto final (o do endereço
+     * inválido, o do relay: «…with message "550 …".»), e a frase lia-se com
+     * «..». Tira-se o ponto do motivo, não o da frase.
+     */
+    private static function withoutFinalStop(string $error): string
+    {
+        return rtrim(trim($error), ". \t\n\r\0\x0B") ?: trim($error);
+    }
+
+    /**
      * One sentence the GC can act on, built from the failures recorded in this
      * request. Null when nothing failed. Used as the 'warning' flash.
      */
@@ -301,7 +312,7 @@ class ProposalEmailLog extends Model
         $parts = [];
         foreach ($failures as $f) {
             $label = self::attemptedTypeName($f['type_key']);
-            $parts[] = '«' . $label . '»' . ($f['email'] ? ' para ' . $f['email'] : '') . ' — ' . $f['error'];
+            $parts[] = '«' . $label . '»' . ($f['email'] ? ' para ' . $f['email'] : '') . ' — ' . self::withoutFinalStop($f['error']);
         }
 
         $plural = count($parts) > 1;

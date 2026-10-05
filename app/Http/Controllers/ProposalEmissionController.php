@@ -9,10 +9,21 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Auth;
 use App\Models\BusinessSector;
 use App\Models\User;
+use Illuminate\Validation\Rule;
 
 
 class ProposalEmissionController extends Controller
 {
+    /**
+     * The sectors this wizard can actually emit: insurance and credit. The
+     * business_sectors table also holds Imobiliário (id 3), which has its own
+     * module; offering it here sent the user into the CREDIT wizard with
+     * sector 3 in the session, and the emission crashed at the very end
+     * (the credit status row does not exist for sector 3) after the whole
+     * form had been filled in.
+     */
+    public const WIZARD_SECTORS = [1, 2];
+
     public function businessSector(): Response
     {
         $user = Auth::user();
@@ -53,7 +64,7 @@ class ProposalEmissionController extends Controller
         }
 
         return Inertia::render('Proposal/BusinessSector', [
-            'sectors' => BusinessSector::all(),
+            'sectors' => BusinessSector::whereIn('id', self::WIZARD_SECTORS)->get(),
             'isCoordinator' => $isCoordinator,
             'users' => $users,
             'selectedCreatorId' => $finalCreatorId !== $user->id ? $finalCreatorId : null
@@ -171,8 +182,10 @@ class ProposalEmissionController extends Controller
         $isCoordinator = in_array($userRole, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
         
         $validated = $request->validate([
-            'business_sector' => 'required|integer|exists:business_sectors,id',
+            'business_sector' => ['required', 'integer', Rule::in(self::WIZARD_SECTORS), 'exists:business_sectors,id'],
             'creator_id' => $isCoordinator ? 'nullable|integer|exists:users,id' : 'nullable',
+        ], [
+            'business_sector.in' => 'Este tipo de proposta não se emite aqui. Escolha Seguros ou Financiamentos; o Imobiliário tem o seu próprio módulo.',
         ]);
 
         // If coordinator selected a creator, save it to session

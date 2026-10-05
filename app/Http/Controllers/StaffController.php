@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\CommissionSetting;
 use App\Models\CommissionType;
+use App\Models\Policy;
 use App\Models\Supervision;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -16,11 +17,14 @@ use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use App\Models\AcademyTrainee;
 use App\Services\ProcessAssignmentService;
 use App\Services\UserPasswordService;
 use App\Models\RoleHistory;
 use App\Models\WalletThresholdHistory;
+use App\Support\VisualDesignerAccess;
 
 class StaffController extends Controller
 {
@@ -40,6 +44,11 @@ class StaffController extends Controller
         'NationalCoordinator' => 3,
         'AdministrativeCoordinator' => 3,
         'Trainer' => 3,
+        // LF-1437 — papel de apoio fora da estrutura comercial (só os modelos 3D
+        // da Mida; negado por omissão em VisualDesignerAccess). Ao nível do
+        // Formador; só o CEO/SuperAdmin o atribui (allowedRoleNamesForCurrentUser).
+        // Nunca chefia equipa.
+        '3D Designer' => 3,
         'NorthCoordinator' => 4,
         'SouthCoordinator' => 4,
         // Gestor(a) de Crédito: below the Super Gestor (CreditManager, rank 2) who
@@ -52,6 +61,44 @@ class StaffController extends Controller
         'RealEstateAgent' => 9,
         'Trainee' => 10,
         'Inactive' => 99,
+    ];
+
+    /**
+     * Roles that are allowed to hold a team (be a hierarchical superior).
+     * Mirrors getAllowedSupervisors(). Any role NOT in this set cannot be the
+     * superior of a team — used by LF-336 to auto-unlink a demoted leader.
+     */
+    private const SUPERVISOR_CAPABLE_ROLES = [
+        'SuperAdmin',
+        'CEO',
+        'OperationsDirector',
+        'NationalCoordinator',
+        'Coordinator',
+        'CreditManager',
+        'CreditTeamManager',
+        'JuniorDistrictDirector',
+        'TeamDirector',
+    ];
+
+    /**
+     * LF-100429 — RGPD (minimização): a Designer 3D é externa e não é paga pela
+     * plataforma, por isso o Registo interno não lhe exige os dados pessoais de
+     * pagamento (data de nascimento, IBAN, NIF) nem o telefone. No registo nem
+     * os grava, nem os da estrutura comercial e das comissões (código de
+     * agente, interno, superior, Gestor(a) de Crédito predefinida): o
+     * formulário esconde-os e um pedido feito à mão não os mete na ficha.
+     * Os outros papéis mantêm as regras de sempre.
+     */
+    private const DESIGNER_OPTIONAL_FIELDS = ['birth_date', 'iban', 'taxpayer_number', 'phone_number'];
+
+    private const DESIGNER_DISCARDED_ON_REGISTER = [
+        'birth_date' => null,
+        'iban' => null,
+        'taxpayer_number' => null,
+        'agent_code' => null,
+        'is_interno' => false,
+        'supervisor_id' => null,
+        'default_credit_manager_id' => null,
     ];
 
     /**
@@ -68,9 +115,13 @@ class StaffController extends Controller
 
         $currentRank = self::ROLE_RANKS[$currentRole] ?? PHP_INT_MAX;
 
+        // LF-1437 — o 3D Designer publica a Mida que toda a gente vê: só o CEO
+        // e o SuperAdmin (os únicos que gerem os assets sem a permissão) o
+        // atribuem, nunca uma direção pelo nível.
         return array_keys(array_filter(
             self::ROLE_RANKS,
-            fn ($rank) => $rank > $currentRank
+            fn ($rank, $name) => $rank > $currentRank && $name !== VisualDesignerAccess::ROLE,
+            ARRAY_FILTER_USE_BOTH
         ));
     }
 
@@ -152,7 +203,13 @@ class StaffController extends Controller
             return;
         }
 
+        $this->assertNoActivePoliciesForDesigner($user, $newRoleName);
+
         $user->syncRoles([$newRoleName]);
+
+        // LF-336: a DE/DDJ/Coordenador demoted to a role that cannot hold a team
+        // must automatically stop being the team's hierarchical superior.
+        $this->detachTeamIfDemoted($user, $oldRoleName, $newRoleName);
 
         if ($oldRoleName === 'Trainee' && in_array($newRoleName, AcademyTrainee::POST_TRAINEE_ROLES, true)) {
             AcademyTrainee::where('user_id', $user->id)
@@ -193,6 +250,147 @@ class StaffController extends Controller
         }
     }
 
+    /**
+     * LF-336: detach a user from their team only when the role change is an ACTUAL
+     * demotion into a role that cannot hold a team.
+     *
+     * Gate on the rank NUMBER (higher = lower authority) using the ROLE_RANKS table:
+     * a PROMOTION into a role that merely happens to be absent from
+     * SUPERVISOR_CAPABLE_ROLES (e.g. TeamDirector -> FinancialDirector, which
+     * outranks a Coordinator) must NEVER wipe the team. Unknown roles rank
+     * PHP_INT_MAX, so an unmapped target never detaches unless the source is also
+     * unmapped.
+     *
+     * Reached only from applyRoleChange(), i.e. from the paths where someone
+     * deliberately changes a role: the staff form (update) and archive(). It is
+     * deliberately NOT wired into syncUserRoleFromHistory() — see the note there
+     * (LF-100429: except a move into 3D Designer, which detaches there too).
+     */
+    private function detachTeamIfDemoted(User $user, ?string $oldRoleName, string $newRoleName): void
+    {
+        if ($oldRoleName === null || $oldRoleName === $newRoleName) {
+            return;
+        }
+
+        $oldRank = self::ROLE_RANKS[$oldRoleName] ?? PHP_INT_MAX;
+        $newRank = self::ROLE_RANKS[$newRoleName] ?? PHP_INT_MAX;
+
+        // LF-1437 — o 3D Designer está acima de DE/DDJ na tabela mas nunca chefia
+        // equipa (e é recusado em quase toda a plataforma): passar a ele desfaz
+        // a equipa como uma despromoção.
+        if (($newRank > $oldRank || $newRoleName === VisualDesignerAccess::ROLE)
+            && !in_array($newRoleName, self::SUPERVISOR_CAPABLE_ROLES, true)) {
+            $this->detachAsSupervisor($user);
+        }
+    }
+
+    /**
+     * LF-100429 — ninguém passa a 3D Designer com apólices ativas em seu nome.
+     *
+     * A carteira (policies.user_id) é o que decide quem recebe os emails de
+     * aniversários dos clientes e das apólices em risco, e a Designer 3D não
+     * pode abrir nada disso na plataforma: ficaria com dados de clientes por
+     * email e com uma carteira que ninguém trabalha. Não há reatribuição de
+     * carteira automática na mudança de papel (nenhuma outra mudança de papel
+     * mexe na carteira, nem o arquivo), por isso a mudança é recusada até as
+     * apólices estarem noutro nome. Os emails também excluem este papel
+     * (SendBirthdayReminders, AtRiskAlertService), para o caso de uma apólice
+     * lhe chegar por outro caminho.
+     *
+     * Só pesa numa MUDANÇA para o papel: quem já é Designer 3D grava a ficha
+     * sem esta verificação.
+     */
+    private function assertNoActivePoliciesForDesigner(User $user, ?string $newRoleName, string $field = 'role_change'): void
+    {
+        if ($newRoleName !== VisualDesignerAccess::ROLE || $user->getRoleNames()->first() === VisualDesignerAccess::ROLE) {
+            return;
+        }
+
+        $active = Policy::where('user_id', $user->id)->whereNull('cancel_date')->count();
+
+        if ($active > 0) {
+            throw ValidationException::withMessages([
+                $field => sprintf(
+                    'Não é possível passar a Designer 3D: tem %d %s em seu nome. Reatribua a carteira a outro consultor primeiro.',
+                    $active,
+                    $active === 1 ? 'apólice ativa' : 'apólices ativas',
+                ),
+            ]);
+        }
+    }
+
+    /** O cargo escolhido no formulário é o 3D Designer (antes da validação: pode ser um id inválido). */
+    private function requestedRoleIsDesigner(Request $request): bool
+    {
+        return $request->filled('role')
+            && Role::where('id', $request->role)->value('name') === VisualDesignerAccess::ROLE;
+    }
+
+    /** LF-100429 — as regras dos dados pessoais da ficha; opcionais só para a Designer 3D. */
+    private function profileFieldRules(bool $isDesigner): array
+    {
+        $rules = [
+            'birth_date' => 'required|date',
+            'iban' => 'required|string',
+            'taxpayer_number' => 'required|string',
+            'phone_number' => 'required|string',
+        ];
+
+        if ($isDesigner) {
+            foreach (self::DESIGNER_OPTIONAL_FIELDS as $field) {
+                $rules[$field] = str_replace('required|', 'nullable|', $rules[$field]);
+            }
+        }
+
+        return $rules;
+    }
+
+    /**
+     * LF-336: remove a user as the hierarchical superior of their whole team.
+     *
+     * Called when a supervisory role is demoted to a role that cannot hold a team.
+     * Two things happen, so nobody has to fix links by hand afterwards:
+     *   1. Every direct subordinate (users.supervisor_id === $user->id) is unlinked.
+     *   2. Every open internal supervision record (registos internos) where this
+     *      user is the supervisor is closed with today's date.
+     *
+     * Uses the query builder for the mass unlink so it stays a single statement and
+     * bypasses the model's save guards. No-op when the user leads no one.
+     */
+    private function detachAsSupervisor(User $user): void
+    {
+        $subordinateIds = User::where('supervisor_id', $user->id)->pluck('id');
+
+        if ($subordinateIds->isNotEmpty()) {
+            User::whereIn('id', $subordinateIds)->update(['supervisor_id' => null]);
+        }
+
+        $closedSupervisions = Supervision::where('supervisor_id', $user->id)
+            ->whereNull('end_date')
+            ->update(['end_date' => Carbon::now()]);
+
+        if ($subordinateIds->isNotEmpty() || $closedSupervisions > 0) {
+            // Log the actual subordinate IDs (not just the count) so the unlink is
+            // reversible — there is otherwise no record of who was detached from whom.
+            Log::info(sprintf(
+                'LF-336: demoted user ID %d unlinked from team — %d subordinate(s) cleared [%s], %d open supervision record(s) closed.',
+                $user->id,
+                $subordinateIds->count(),
+                $subordinateIds->implode(', '),
+                $closedSupervisions
+            ));
+        }
+    }
+
+    /**
+     * LF-100216 — o que sai de cada membro nas props de Staff/Display e dos
+     * seletores de Criar/Editar. É exatamente o que o ecrã lê (MemberDisplay,
+     * PersonSelectorInput): o resto da ficha (NIF, data de nascimento,
+     * telemóvel, morada, email, relação `roles`, …) fica no servidor.
+     * `wallet_value` e `candidate_id` são acrescentados depois, por quem pode.
+     */
+    private const MEMBER_LIST_FIELDS = ['id', 'name', 'photo', 'agent_code', 'role', 'wallet_value', 'candidate_id'];
+
     private function getMembersFromRoles($roles)
     {
         $members = User::role($roles)->with('roles')->get();
@@ -202,6 +400,7 @@ class StaffController extends Controller
             if (!$member->id) {
                 $member->id = $member->getKey();
             }
+            $member->setVisible(self::MEMBER_LIST_FIELDS);
         });
         return $members;
     }
@@ -358,6 +557,7 @@ class StaffController extends Controller
         'Trainee',
         'RealEstateManager',
         'RealEstateAgent',
+        '3D Designer',
     ];
 
     private function getAllowedRolesToRegister()
@@ -450,6 +650,7 @@ class StaffController extends Controller
             $administrative_coordinators = collect();
             $marketing_directors = collect();
             $academy_directors = collect();
+            $designers = collect();
             $credit_managers = collect();
             $internal_members = collect();
             $inactive_members = collect();
@@ -470,6 +671,9 @@ class StaffController extends Controller
             $administrative_coordinators = $this->getMembersFromRoles(['AdministrativeCoordinator']);
             $marketing_directors = $this->getMembersFromRoles(['MarketingDirector']);
             $academy_directors = $this->getMembersFromRoles(['AcademyDirector']);
+            // LF-1437 — sem grupo próprio, uma Designer 3D registada sem «interno»
+            // não aparecia em lado nenhum da Equipa (nem para editar/arquivar).
+            $designers = $this->getMembersFromRoles([VisualDesignerAccess::ROLE]);
             $credit_managers = $this->getMembersFromRoles(['CreditManager']);
             $credit_team_managers = $this->getMembersFromRoles(['CreditTeamManager']);
 
@@ -480,6 +684,7 @@ class StaffController extends Controller
                 if (!$member->id) {
                     $member->id = $member->getKey();
                 }
+                $member->setVisible(self::MEMBER_LIST_FIELDS);
             });
 
             $inactive_members = $this->getMembersFromRoles(['Inactive']);
@@ -494,6 +699,7 @@ class StaffController extends Controller
                 // Get associated trainee and candidate info
                 $trainee = AcademyTrainee::where('user_id', $member->id)->first();
                 $member->candidate_id = $trainee?->candidate_id;
+                $member->setVisible(self::MEMBER_LIST_FIELDS);
             });
 
             // Get trainers
@@ -503,15 +709,27 @@ class StaffController extends Controller
                 if (!$member->id) {
                     $member->id = $member->getKey();
                 }
+                $member->setVisible(self::MEMBER_LIST_FIELDS);
             });
         }
 
         // Get active status for policies
         $activeStatus = \App\Models\PolicyStatus::where('slug', 'active')->first();
 
+        // LF-100196 (decisão do André, 29/09) — o valor de carteira só vai a
+        // quem o pode ver: CEO/SuperAdmin/Direção Financeira de toda a gente,
+        // DE/DDJ só da própria estrutura, os outros papéis de /equipa de
+        // ninguém. Quem não o pode ver nem o recebe calculado — esconder no
+        // ecrã não chegava, a resposta levava-o a todos.
+        $walletValuesFor = \App\Http\Middleware\DashboardAccess::walletValuesFor($user);
+
         // Calculate wallet value for each user
-        $calculateWalletValue = function($users) use ($activeStatus) {
-            return $users->map(function($user) use ($activeStatus) {
+        $calculateWalletValue = function($users) use ($activeStatus, $walletValuesFor) {
+            return $users->map(function($user) use ($activeStatus, $walletValuesFor) {
+                if ($walletValuesFor !== true && ! in_array((int) $user->id, $walletValuesFor, true)) {
+                    return $user;
+                }
+
                 $walletValue = \App\Models\Policy::where('user_id', $user->id)
                     ->where('policy_status_id', $activeStatus->id ?? 0)
                     ->whereNull('cancel_date')
@@ -537,6 +755,7 @@ class StaffController extends Controller
         $administrative_coordinators = $calculateWalletValue($administrative_coordinators);
         $marketing_directors = $calculateWalletValue($marketing_directors);
         $academy_directors = $calculateWalletValue($academy_directors);
+        $designers = $calculateWalletValue($designers);
         $credit_managers = $calculateWalletValue($credit_managers);
         $credit_team_managers = $calculateWalletValue($credit_team_managers ?? collect());
         $internal_members = $calculateWalletValue($internal_members);
@@ -550,7 +769,7 @@ class StaffController extends Controller
             $north_coordinators, $south_coordinators, $ceos, $operations_directors,
             $national_coordinators, $financial_directors, $administrative_coordinators,
             $marketing_directors, $academy_directors, $credit_managers, $credit_team_managers,
-            $internal_members, $inactive_members, $trainees, $trainers] as $members) {
+            $internal_members, $inactive_members, $trainees, $trainers, $designers] as $members) {
             $members->each(fn ($member) => $member->makeHidden(['iban']));
         }
 
@@ -574,6 +793,7 @@ class StaffController extends Controller
             'inactive_members' => $inactive_members,
             'trainees' => $trainees,
             'trainers' => $trainers,
+            'designers' => $designers,
         ]);
         //
     }
@@ -602,14 +822,27 @@ class StaffController extends Controller
             'email' => $request->email ? Str::lower($request->email) : '',
         ]);
 
+        $isDesigner = $this->requestedRoleIsDesigner($request);
+
+        // LF-100429: para a Designer 3D chegam o nome e o email; sem data de
+        // entrada, conta a de hoje (o histórico de cargos precisa de uma). Os
+        // campos que não se gravam também não se validam: um código de agente
+        // repetido, escrito antes de mudar o cargo e agora escondido, não pode
+        // travar o registo.
+        if ($isDesigner) {
+            $request->merge([
+                'register_date' => $request->filled('register_date') ? $request->register_date : Carbon::now()->format('Y-m-d'),
+                'agent_code' => null,
+                'supervisor' => null,
+                'default_credit_manager' => null,
+            ]);
+        }
+
         $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255|unique:' . User::class,
             'role' => ['required', Rule::in($allowed_roles_names->pluck('id')->map(fn($id) => (string)$id)->toArray())],
-            'birth_date' => 'required|date',
-            'iban' => 'required|string',
-            'taxpayer_number' => 'required|string',
-            'phone_number' => 'required|string',
+            ...$this->profileFieldRules($isDesigner),
             'register_date' => 'required|date',
             'agent_code' => 'nullable|string|max:50|unique:users,agent_code',
             'supervisor' => 'nullable|string|exists:users,id',
@@ -650,6 +883,10 @@ class StaffController extends Controller
             'photo' => $photoPath,
         ];
 
+        if ($isDesigner) {
+            $data = array_merge($data, self::DESIGNER_DISCARDED_ON_REGISTER);
+        }
+
         $role_name = Role::where('id', $request->role)->first()->name;
         if ($role_name == 'Consultant') {
             $data['unlock_start_date'] = $request->register_date;
@@ -661,7 +898,7 @@ class StaffController extends Controller
 
         $user = User::create($data);
 
-        if ($request->supervisor) {
+        if ($data['supervisor_id']) {
             Supervision::create([
                 'user_id' => $user->id,
                 'supervisor_id' => $request->supervisor,
@@ -860,7 +1097,43 @@ class StaffController extends Controller
             'canViewProfessional' => $canViewProfessional,
             'canEditRole' => $canEditRole,
             'readOnly' => $readOnly,
+            // LF-336: the confirmation popup only asks about this user's OWN supervisor,
+            // so nothing on screen warns that saving is about to detach their whole team
+            // — irreversibly, and traced only in the log. Both values are computed here
+            // from the same constants the hook uses, so the rank table is never mirrored
+            // in JavaScript.
+            'teamSize' => User::where('supervisor_id', $user->id)->count(),
+            'demotingRoleIds' => $this->demotingRoleIdsFor($user),
         ]);
+    }
+
+    /**
+     * LF-336: role ids that, FOR THIS USER'S CURRENT ROLE, would make
+     * detachTeamIfDemoted() dissolve their team. Used to warn in the UI before saving.
+     * Mirrors that method's condition exactly — change one, change the other.
+     */
+    private function demotingRoleIdsFor(User $user): array
+    {
+        $oldRoleName = $user->getRoleNames()->first();
+        if ($oldRoleName === null) {
+            return [];
+        }
+
+        $oldRank = self::ROLE_RANKS[$oldRoleName] ?? PHP_INT_MAX;
+
+        return Role::all()
+            ->filter(function ($role) use ($oldRoleName, $oldRank) {
+                if ($role->name === $oldRoleName) {
+                    return false;
+                }
+                $newRank = self::ROLE_RANKS[$role->name] ?? PHP_INT_MAX;
+
+                return ($newRank > $oldRank || $role->name === VisualDesignerAccess::ROLE)
+                    && !in_array($role->name, self::SUPERVISOR_CAPABLE_ROLES, true);
+            })
+            ->pluck('id')
+            ->values()
+            ->all();
     }
 
     /**
@@ -1052,10 +1325,7 @@ class StaffController extends Controller
             // caminho completo) mantém o email; o formulário manda-o sempre.
             'email' => ['sometimes', 'required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
             'role' => ['required', Rule::in($allowed_roles_names->pluck('id')->map(fn($id) => (string)$id)->toArray())],
-            'birth_date' => 'required|date',
-            'iban' => 'required|string',
-            'taxpayer_number' => 'required|string',
-            'phone_number' => 'required|string',
+            ...$this->profileFieldRules($this->requestedRoleIsDesigner($request)),
             'register_date' => 'required|date',
             'supervisor' => 'nullable|string|exists:users,id',
             'responsible_person' => 'nullable|string|exists:users,id',
@@ -1069,6 +1339,9 @@ class StaffController extends Controller
             $validationRules['agent_code'] = ['nullable', 'string', 'max:50', Rule::unique('users', 'agent_code')->ignore($user->id)];
         }
         $request->validate($validationRules);
+
+        // Antes de gravar a ficha: uma recusa aqui não pode deixar metade feita.
+        $this->assertNoActivePoliciesForDesigner($user, Role::where('id', $request->role)->value('name'));
 
         Log::info('Validation passed successfully!');
 
@@ -1167,57 +1440,11 @@ class StaffController extends Controller
         // Update supervision if supervisor changed
         $this->recordSupervisionChange($user, $request->supervisor);
 
-        // Update role if changed
-        $oldRole = $user->getRoleNames()->first();
-        if ($oldRole !== $role_name) {
-            $user->syncRoles([$role_name]);
-
-            // When a Trainee is promoted directly from /equipa (skipping the
-            // normal "Concluir" flow in the Academy), close their academy record
-            // so stale "in_training" / "registered" entries do not linger.
-            if ($oldRole === 'Trainee' && in_array($role_name, AcademyTrainee::POST_TRAINEE_ROLES, true)) {
-                AcademyTrainee::where('user_id', $user->id)
-                    ->first()
-                    ?->markCompletedDueToRoleChange();
-            }
-
-            // When someone is promoted TO Trainee (e.g. CEO corrects a mistake
-            // or onboards a user that skipped the candidate flow) make sure the
-            // academy record exists so they appear in /academia/formandos.
-            if ($role_name === 'Trainee') {
-                AcademyTrainee::ensureRecordFor($user);
-            }
-
-            // Close current role history entry and create new one
-            $currentRoleHistory = RoleHistory::where('user_id', $user->id)
-                ->whereNull('end_date')
-                ->first();
-
-            if ($currentRoleHistory) {
-                $currentRoleHistory->update(['end_date' => Carbon::now()->format('Y-m-d')]);
-            }
-
-            RoleHistory::create([
-                'user_id' => $user->id,
-                'role_name' => $role_name,
-                'start_date' => Carbon::now()->format('Y-m-d'),
-                'end_date' => null,
-                'changed_by_user_id' => Auth::id(),
-            ]);
-
-            // Send user role changed notification
-            try {
-                \App\Services\EmailNotificationService::send('user_role_changed', [
-                    'user_id' => $user->id,
-                    'user_name' => $user->name,
-                    'user_email' => $user->email,
-                    'old_role' => $oldRole,
-                    'new_role' => $role_name,
-                ], $user);
-            } catch (\Exception $e) {
-                \Illuminate\Support\Facades\Log::warning('Failed to send user role changed notification: ' . $e->getMessage());
-            }
-        }
+        // Update role if changed. Route through applyRoleChange so the LF-336
+        // demotion hook (detach team) runs here too — an inline syncRoles() here
+        // would silently bypass it. applyRoleChange no-ops when the role is unchanged
+        // and handles the Trainee transitions, role history and notification.
+        $this->applyRoleChange($user, $role_name);
 
         return redirect()->back()->with('success', 'Utilizador atualizado com sucesso!');
     }
@@ -1243,25 +1470,11 @@ class StaffController extends Controller
             return redirect()->back()->withErrors(['error' => 'O papel "Inactive" não foi encontrado.']);
         }
 
-        // Close current role history and create Inactive entry
-        $currentRoleHistory = RoleHistory::where('user_id', $userToArchive->id)
-            ->whereNull('end_date')
-            ->first();
-
-        if ($currentRoleHistory) {
-            $currentRoleHistory->update(['end_date' => Carbon::now()->format('Y-m-d')]);
-        }
-
-        RoleHistory::create([
-            'user_id' => $userToArchive->id,
-            'role_name' => 'Inactive',
-            'start_date' => Carbon::now()->format('Y-m-d'),
-            'end_date' => null,
-            'changed_by_user_id' => Auth::id(),
-        ]);
-
-        // Change user role to Inactive
-        $userToArchive->syncRoles(['Inactive']);
+        // Route through applyRoleChange so archiving a TeamDirector/Coordenador also
+        // detaches their team (LF-336) — the most common real "no longer a leader"
+        // event. It handles the role history close/create and the notification; an
+        // inline syncRoles(['Inactive']) here used to skip the demotion hook entirely.
+        $this->applyRoleChange($userToArchive, 'Inactive');
 
         return redirect()->route('staff')->with('success', 'Utilizador arquivado com sucesso!');
     }
@@ -1289,24 +1502,33 @@ class StaffController extends Controller
             'notes' => 'nullable|string|max:1000',
         ]);
 
-        // If new entry has no end_date, close the current open entry
+        // LF-100429: uma linha aberta passa a ser o cargo atual. Recusa ANTES de
+        // escrever: role_history é MyISAM em dev/prod (dump de prod) e ignora o
+        // ROLLBACK, por isso a transação abaixo é só uma segunda rede (InnoDB).
         if (!$request->end_date) {
-            RoleHistory::where('user_id', $user->id)
-                ->whereNull('end_date')
-                ->update(['end_date' => $request->start_date]);
+            $this->assertNoActivePoliciesForDesigner($user, $request->role_name);
         }
 
-        RoleHistory::create([
-            'user_id' => $user->id,
-            'role_name' => $request->role_name,
-            'start_date' => $request->start_date,
-            'end_date' => $request->end_date,
-            'changed_by_user_id' => Auth::id(),
-            'notes' => $request->notes,
-        ]);
+        DB::transaction(function () use ($request, $user) {
+            // If new entry has no end_date, close the current open entry
+            if (!$request->end_date) {
+                RoleHistory::where('user_id', $user->id)
+                    ->whereNull('end_date')
+                    ->update(['end_date' => $request->start_date]);
+            }
 
-        // Sync user's actual role to the current active role history entry
-        $this->syncUserRoleFromHistory($user);
+            RoleHistory::create([
+                'user_id' => $user->id,
+                'role_name' => $request->role_name,
+                'start_date' => $request->start_date,
+                'end_date' => $request->end_date,
+                'changed_by_user_id' => Auth::id(),
+                'notes' => $request->notes,
+            ]);
+
+            // Sync user's actual role to the current active role history entry
+            $this->syncUserRoleFromHistory($user);
+        });
 
         return redirect()->back()->with('success', 'Histórico de cargo adicionado com sucesso!');
     }
@@ -1327,16 +1549,26 @@ class StaffController extends Controller
             'notes' => 'nullable|string|max:1000',
         ]);
 
-        $roleHistory->update([
-            'role_name' => $request->role_name,
-            'start_date' => $request->start_date,
-            'end_date' => $request->end_date,
-            'changed_by_user_id' => Auth::id(),
-            'notes' => $request->notes,
-        ]);
+        // LF-100429: recusa antes de escrever, como no storeRoleHistory (MyISAM).
+        // Uma linha que fica aberta pode passar a ser o cargo atual; se houver
+        // outra aberta mais recente a verificação é mais estrita do que o
+        // necessário, o que é o lado seguro.
+        if (!$request->end_date) {
+            $this->assertNoActivePoliciesForDesigner($user, $request->role_name);
+        }
 
-        // Sync user's actual role to the current active role history entry
-        $this->syncUserRoleFromHistory($user);
+        DB::transaction(function () use ($request, $user, $roleHistory) {
+            $roleHistory->update([
+                'role_name' => $request->role_name,
+                'start_date' => $request->start_date,
+                'end_date' => $request->end_date,
+                'changed_by_user_id' => Auth::id(),
+                'notes' => $request->notes,
+            ]);
+
+            // Sync user's actual role to the current active role history entry
+            $this->syncUserRoleFromHistory($user);
+        });
 
         return redirect()->back()->with('success', 'Histórico de cargo atualizado com sucesso!');
     }
@@ -1354,10 +1586,13 @@ class StaffController extends Controller
             return redirect()->back()->withErrors(['error' => 'Não é possível remover o cargo atual do utilizador.']);
         }
 
-        $roleHistory->delete();
+        // LF-100429: numa transação, como no storeRoleHistory.
+        DB::transaction(function () use ($user, $roleHistory) {
+            $roleHistory->delete();
 
-        // Sync user's actual role to the current active role history entry
-        $this->syncUserRoleFromHistory($user);
+            // Sync user's actual role to the current active role history entry
+            $this->syncUserRoleFromHistory($user);
+        });
 
         return redirect()->back()->with('success', 'Histórico de cargo removido com sucesso!');
     }
@@ -1417,7 +1652,33 @@ class StaffController extends Controller
         if ($currentRoleHistory) {
             $currentRole = $user->getRoleNames()->first();
             if ($currentRole !== $currentRoleHistory->role_name) {
+                // LF-336: deliberately NOT routed through applyRoleChange (it would
+                // duplicate the history this path writes itself) and deliberately WITHOUT
+                // the team-detach hook. These are the role-history bookkeeping screens:
+                // recording that someone "was a Consultant from 2023" is an archival edit,
+                // not a decision to dissolve their team. With the hook here, that typo
+                // nulled every subordinate's supervisor_id and closed their supervision
+                // records — and correcting the row afterwards did NOT bring the team back,
+                // because moving back up ranks as a promotion and re-links nobody.
+                // The detach belongs to the paths that declare the intent: update() and
+                // archive().
+                //
+                // LF-100429 — exceção: passar a 3D Designer. Aí não é uma correção de
+                // arquivo: a pessoa fica recusada em quase toda a plataforma, e como
+                // superior de uma equipa continuaria a receber os emails «superior»
+                // com os dados dos clientes da equipa. Este caminho faz o mesmo que o
+                // Registo interno (applyRoleChange): recusa com apólices ativas e
+                // desfaz a equipa.
+                $toDesigner = $currentRoleHistory->role_name === VisualDesignerAccess::ROLE;
+                if ($toDesigner) {
+                    $this->assertNoActivePoliciesForDesigner($user, $currentRoleHistory->role_name);
+                }
+
                 $user->syncRoles([$currentRoleHistory->role_name]);
+
+                if ($toDesigner) {
+                    $this->detachAsSupervisor($user);
+                }
             }
         }
     }

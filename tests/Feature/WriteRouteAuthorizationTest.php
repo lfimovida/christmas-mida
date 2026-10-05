@@ -47,7 +47,7 @@ class WriteRouteAuthorizationTest extends TestCase
     private const AUTHENTICATED_ONLY = [
         // --- a própria conta do utilizador ---
         'PATCH perfil' => 'O próprio perfil: ProfileController::update escreve apenas em $request->user().',
-        'DELETE perfil' => 'A própria conta: exige a password atual (regra current_password) antes de apagar.',
+        'DELETE perfil' => 'Recusa sempre (LF-100432, decisão de 30/09): devolve «contacte a administração» e não escreve nada.',
         'PUT password' => 'A própria password: exige a password atual (regra current_password).',
         'POST confirmar-password' => 'Confirmação da password do próprio, revalidada contra o guard web.',
         'POST email/notificacao-verificacao' => 'Reenvio do email de verificação ao próprio; throttle:6,1 na rota.',
@@ -61,6 +61,7 @@ class WriteRouteAuthorizationTest extends TestCase
         'POST analise-performance/pessoal/post' => 'Análise de performance PESSOAL: toda a escrita é chaveada por Auth::user(); não há alvo a autorizar.',
         'POST simulador-credito/simular' => 'LF-264: o simulador interno é para todos os perfis autenticados, como o manual. Sem captura de lead; throttle por utilizador.',
         'POST leads' => 'Criar uma lead é o trabalho normal de qualquer consultor(a). O único campo sensível — o responsável — é validado contra a estrutura de quem cria (validateAssignee).',
+        'POST tickets' => 'LF-100391: qualquer utilizador abre um ticket para si próprio (user_id = o autenticado), sem alvo; throttle por utilizador.',
         'POST web-api/mida/conversations' => 'Abrir uma conversa Mida para si próprio: user_id = Auth::id(), sem alvo externo.',
         'POST api/mock-mode/disable' => 'Desliga o modo simulado da PRÓPRIA sessão (Session::forget); não há alvo nem privilégio a ganhar.',
 

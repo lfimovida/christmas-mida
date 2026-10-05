@@ -2,9 +2,9 @@
 
 namespace App\Mail;
 
+use App\Mail\Concerns\SetsOutgoingMessageId;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
-use Illuminate\Mail\Mailables\Address;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
@@ -16,7 +16,7 @@ use Illuminate\Queue\SerializesModels;
  */
 class ProcessNoteAlertMail extends Mailable
 {
-    use Queueable, SerializesModels;
+    use Queueable, SerializesModels, SetsOutgoingMessageId;
 
     public function __construct(
         public string $noteText,
@@ -32,33 +32,34 @@ class ProcessNoteAlertMail extends Mailable
         // (destinatários internos / parceiro).
         public ?array $footerContact = null,
         // LF-308: true quando o destinatário é o CLIENTE do processo — só essa
-        // perna sai do endereço dos financiamentos; internos/parceiro mantêm o
-        // remetente default.
+        // perna sai em nome da GC (ou dos financiamentos, sem GC);
+        // internos/parceiro mantêm o remetente default.
         public bool $forClient = false,
+        // Remetente da perna do CLIENTE: passar SEMPRE
+        // Proposal::clientCreditSender() (ver ClientReportMail).
+        public ?array $clientSender = null,
+        // LF-100448: our own Message-ID, also recorded on the email log, so a
+        // client's reply (it lands in the GC's mailbox) comes back to the
+        // process through ProcessEmailMatcher.
+        public ?string $outgoingMessageId = null,
     ) {}
 
     public function envelope(): Envelope
     {
-        $creditFrom = config('mail.credit_from');
-
-        // Reply-To = o contacto que ESTE email mostra no rodapé (a GC
-        // atribuída, LF-100134); sem ele o "Responder" ia para a caixa
-        // partilhada dos financiamentos e não para quem o email indica.
-        $replyTo = $this->forClient ? ($this->footerContact['email'] ?? null) : null;
-
+        // Mesmas regras de From/Reply-To do relatório ao cliente.
         return new Envelope(
             subject: "Nova nota no seu processo de crédito {$this->processNumber}",
-            from: $this->forClient && !empty($creditFrom['address'])
-                ? new Address($creditFrom['address'], $creditFrom['name'] ?? null)
-                : null,
-            replyTo: $replyTo && filter_var($replyTo, FILTER_VALIDATE_EMAIL)
-                ? [new Address($replyTo)]
-                : [],
+            from: $this->forClient ? ClientReportMail::clientFrom($this->clientSender) : null,
+            replyTo: $this->forClient ? ClientReportMail::clientReplyTo($this->clientSender, $this->footerContact) : [],
         );
     }
 
     public function content(): Content
     {
+        // Na PROPRIEDADE e não só no with(): as propriedades públicas entram
+        // na view por cima do with() (Mailable::buildViewData).
+        $this->footerContact = ClientReportMail::clientFooterContact($this->footerContact, $this->clientSender);
+
         return new Content(
             view: 'emails.process-note-alert',
             with: [

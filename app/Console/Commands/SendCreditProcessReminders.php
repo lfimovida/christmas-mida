@@ -52,8 +52,9 @@ class SendCreditProcessReminders extends Command
 
         $rgpdSent = $this->sendRgpdReminders($proposalId);
         $docsSent = $this->sendDocsReminders($proposalId);
+        $propertySent = $this->sendPropertyDocsReminders($proposalId);
 
-        $this->info("Sent {$rgpdSent} RGPD reminder(s) and {$docsSent} documents reminder(s).");
+        $this->info("Sent {$rgpdSent} RGPD reminder(s), {$docsSent} documents reminder(s) and {$propertySent} property documents reminder(s).");
 
         return self::SUCCESS;
     }
@@ -199,8 +200,9 @@ class SendCreditProcessReminders extends Command
                     continue;
                 }
 
-                // A resend resets docs_request_sent_at, restarting the 30-day
-                // window — the anchor date in the key keeps cycles apart.
+                // Only a first send, a deliberate return or a resend after a failed
+                // send restarts docs_request_sent_at (LF-100450) — the anchor date
+                // in the key keeps cycles apart.
                 $anchor = $proposal->docs_request_sent_at->format('Ymd');
                 $dedupeKey = "docs_reminder:proposal:{$proposal->id}:anchor:{$anchor}:day:{$day}";
                 if (ProposalEmailLog::where('dedupe_key', $dedupeKey)->exists()) {
@@ -257,6 +259,47 @@ class SendCreditProcessReminders extends Command
                 }
             } catch (\Throwable $e) {
                 Log::error('Failed to send funding documents reminder', [
+                    'proposal_id' => $proposal->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $sent;
+    }
+
+    /**
+     * LF-1460 — documentos do imóvel em falta: um lembrete ao 30.º dia de
+     * calendário depois do pedido (Lisboa), só com o que falta. Sem prazo e sem
+     * cancelamento: este pedido não tem janela que feche o processo. O dia
+     * conta-se a partir do último envio, por isso um reenvio recomeça a contagem.
+     */
+    private function sendPropertyDocsReminders(?int $proposalId): int
+    {
+        $proposals = Proposal::query()
+            ->where('business_sector_id', 2)
+            ->whereNotNull('property_docs_requested_at')
+            ->whereNotIn('stage', self::TERMINAL_STAGES)
+            ->when($proposalId, fn ($q) => $q->where('id', $proposalId))
+            ->get();
+
+        $sent = 0;
+        foreach ($proposals as $proposal) {
+            try {
+                if (\App\Services\PropertyDocumentRequestService::daysSinceRequest($proposal)
+                    !== \App\Services\PropertyDocumentRequestService::REMINDER_DAY) {
+                    continue;
+                }
+
+                // A mesma chave por dia que o «Lembrar cliente» da gestora: o
+                // dia 30 nunca leva dois lembretes.
+                if (\App\Services\PropertyDocumentRequestService::sendReminder($proposal)
+                    === \App\Services\PropertyDocumentRequestService::REMINDER_SENT) {
+                    $sent++;
+                    $this->line("Property docs reminder → proposal {$proposal->id}");
+                }
+            } catch (\Throwable $e) {
+                Log::error('Failed to send property documents reminder', [
                     'proposal_id' => $proposal->id,
                     'error'       => $e->getMessage(),
                 ]);

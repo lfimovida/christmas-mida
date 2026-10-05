@@ -4,8 +4,10 @@ namespace App\Services\Reminders;
 
 use App\Models\PolicyRiskAlert;
 use App\Models\RvsSnapshotReceipt;
+use App\Models\RvsSync;
 use App\Models\User;
 use App\Notifications\PolicyPaymentAtRiskNotification;
+use App\Support\VisualDesignerAccess;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -53,7 +55,7 @@ class AtRiskAlertService
     public const REPORTS = ['cancelled', 'pending_cancellation', 'overdue'];
 
     /**
-     * @return array{notified_users: int, policies: int, unassigned: int, failed_users: int, skipped?: bool, copies?: int, failed_copies?: int, duration_ms?: int}
+     * @return array{notified_users: int, policies: int, unassigned: int, designer_owned?: int, failed_users: int, skipped?: bool, copies?: int, failed_copies?: int, duration_ms?: int}
      */
     public function notifyNewlyAtRisk(?int $syncId = null): array
     {
@@ -83,7 +85,7 @@ class AtRiskAlertService
     }
 
     /**
-     * @return array{notified_users: int, policies: int, unassigned: int, failed_users: int, copies: int, failed_copies: int, duration_ms: int}
+     * @return array{notified_users: int, policies: int, unassigned: int, designer_owned: int, failed_users: int, copies: int, failed_copies: int, duration_ms: int}
      */
     private function notifyUnderLock(?int $syncId, int $started): array
     {
@@ -107,10 +109,19 @@ class AtRiskAlertService
         $failedUsers = 0;
         $copies = 0;
         $failedCopies = 0;
+        $designerOwned = 0;
 
         foreach ($new->groupBy('owner_user_id') as $ownerId => $items) {
             $owner = User::find($ownerId);
             if (! $owner) {
+                continue;
+            }
+
+            // LF-100429 — a Designer 3D (externa, sem acesso às apólices) não
+            // recebe dados de clientes: a apólice conta como sem dono. Sem
+            // registo, por isso quem a receber na reatribuição é avisado.
+            if (VisualDesignerAccess::restricts($owner)) {
+                $designerOwned += $items->count();
                 continue;
             }
 
@@ -160,6 +171,7 @@ class AtRiskAlertService
             'notified_users' => $notifiedUsers,
             'policies'       => $policies,
             'unassigned'     => $unassigned,
+            'designer_owned' => $designerOwned,
             'failed_users'   => $failedUsers,
             'copies'         => $copies,
             'failed_copies'  => $failedCopies,
@@ -169,6 +181,26 @@ class AtRiskAlertService
         Log::info('LF-100307: avisos de apólices em risco após a sincronização RVS', $summary + [
             'rvs_sync_id' => $syncId,
         ]);
+
+        // LF-100416: a contagem fica na própria sincronização. Desde que os
+        // avisos passaram para depois da resposta (LF-100329) ninguém escrevia
+        // rvs_syncs.at_risk_notified e a coluna ficava a 0 com consultores
+        // avisados. Conta os utilizadores avisados (dono da carteira), como o
+        // resumo acima; melhor esforço, porque os avisos já saíram. Uma segunda
+        // passagem para a mesma sincronização (um «terminating» repetido) não
+        // encontra ninguém por avisar: com 0 não se escreve nada (sem a guarda
+        // um update apagava a contagem real — viu-se no teste), e se encontrar
+        // alguém soma-se, em vez de substituir a contagem da primeira.
+        if ($syncId !== null && $notifiedUsers > 0) {
+            try {
+                RvsSync::whereKey($syncId)->increment('at_risk_notified', $notifiedUsers);
+            } catch (\Throwable $e) {
+                Log::warning('LF-100416: contagem de avisos não ficou na sincronização RVS', [
+                    'rvs_sync_id' => $syncId,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
 
         return $summary;
     }

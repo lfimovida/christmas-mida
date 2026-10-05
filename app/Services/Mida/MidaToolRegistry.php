@@ -11,6 +11,7 @@ use App\Models\AcademySchedule;
 use App\Models\AcademyTrainee;
 use App\Models\AcademyTrainer;
 use App\Models\AcademyVideoProgress;
+use App\Models\BankFine;
 use App\Models\CancellationDebtBalance;
 use App\Models\Commission;
 use App\Models\CommissionPolicy;
@@ -27,6 +28,11 @@ use App\Models\Proposal;
 use App\Models\User;
 use App\Services\Reminders\AtRiskPolicyService;
 use App\Services\Reminders\ClientContactVisibility;
+use App\Services\Fine\FineReportWriter;
+use App\Services\SimulationMapService;
+use App\Support\BankNameMatcher;
+use App\Support\ProcessManagementAccess;
+use App\Support\VisualDesignerAccess;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -138,6 +144,9 @@ class MidaToolRegistry
         'Coordinator', 'NationalCoordinator', 'AdministrativeCoordinator',
         'OperationsDirector', 'FinancialDirector',
     ];
+
+    /** LF-100316: the case manager needs lookup for documentary review, not pipeline or notes. */
+    private const PROCESS_LOOKUP_ROLES = [...self::PROCESS_VIEW_ROLES, 'CreditTeamManager'];
 
     /** Roles that can move a process stage / priority / assignment. */
     private const PROCESS_EDIT_ROLES = [
@@ -294,14 +303,16 @@ class MidaToolRegistry
             return [];
         }
 
+        $decoded = json_decode((string) ($result['content'] ?? ''), true);
+        $decoded = is_array($decoded) ? $decoded : [];
+
         if ($argument = self::PROCESS_ARGUMENT[$tool] ?? null) {
-            $id = (int) ($args[$argument] ?? 0);
+            // O processo que a ferramenta RESOLVEU manda sobre o argumento: um
+            // pedido por número («5011») não traz o id interno no argumento.
+            $id = (int) ($decoded['process_id'] ?? 0) ?: (int) ($args[$argument] ?? 0);
 
             return $id > 0 ? [$id] : [];
         }
-
-        $decoded = json_decode((string) ($result['content'] ?? ''), true);
-        $decoded = is_array($decoded) ? $decoded : [];
 
         if (in_array($tool, self::PROCESS_RESULT, true)) {
             $id = (int) ($decoded['process_id'] ?? 0);
@@ -360,15 +371,33 @@ class MidaToolRegistry
     ];
 
     /**
+     * O papel da pessoa está na lista da ferramenta, ou a ferramenta é para
+     * todos ('*'). LF-1437: «para todos» não inclui o 3D Designer, que só
+     * recebe as ferramentas sem dados de negócio (VisualDesignerAccess).
+     */
+    private function userMayUse(string $name, array $tool, User $user): bool
+    {
+        // Para o 3D Designer a lista só estreita, nunca alarga.
+        if (VisualDesignerAccess::restricts($user) && ! VisualDesignerAccess::allowsMidaTool($name)) {
+            return false;
+        }
+        // LF-100316: a revisão documental segue os painéis que o detalhe do processo mostra ao papel.
+        if ($name === 'get_process_documents_status' && ! ProcessManagementAccess::offersDocumentReview($user)) {
+            return false;
+        }
+
+        return $tool['roles'] === '*' || in_array($user->getRoleNames()->first(), $tool['roles'], true);
+    }
+
+    /**
      * OpenAI tool definitions available to this user, filtered by role.
      */
     public function definitionsForUser(User $user): array
     {
-        $role = $user->getRoleNames()->first();
         $defs = [];
 
         foreach ($this->catalog() as $name => $tool) {
-            if ($tool['roles'] === '*' || in_array($role, $tool['roles'], true)) {
+            if ($this->userMayUse($name, $tool, $user)) {
                 $defs[] = ['type' => 'function', 'function' => $tool['def']];
             }
         }
@@ -379,13 +408,12 @@ class MidaToolRegistry
     /** Names of the write tools currently available to this user. */
     public function availableWriteTools(User $user): array
     {
-        $role = $user->getRoleNames()->first();
         $names = [];
         foreach ($this->catalog() as $name => $tool) {
             if (! in_array($name, self::WRITE_TOOLS, true)) {
                 continue;
             }
-            if ($tool['roles'] === '*' || in_array($role, $tool['roles'], true)) {
+            if ($this->userMayUse($name, $tool, $user)) {
                 $names[] = $name;
             }
         }
@@ -416,9 +444,8 @@ class MidaToolRegistry
         );
 
         // Defense in depth: re-check role gating at execution time.
-        $role = $user->getRoleNames()->first();
         $tool = $catalog[$name];
-        if ($tool['roles'] !== '*' && ! in_array($role, $tool['roles'], true)) {
+        if (! $this->userMayUse($name, $tool, $user)) {
             return $this->fail("Não tem permissão para usar a ferramenta '{$name}'.");
         }
 
@@ -548,7 +575,7 @@ class MidaToolRegistry
 
     private function listProcesses(array $args, User $user): array
     {
-        $query = $this->visibleProposalsQuery($user);
+        $query = $this->processLookupQuery($user);
 
         if (! empty($args['stage'])) {
             $query->where('stage', $args['stage']);
@@ -586,10 +613,11 @@ class MidaToolRegistry
 
     private function getProcess(array $args, User $user): array
     {
-        $id = (int) ($args['id'] ?? 0);
-        $proposal = $this->visibleProposalsQuery($user)->find($id);
+        $proposal = $this->processFromArgs($args, 'id', fn () => $this->processLookupQuery($user));
         if (! $proposal) {
-            return $this->fail("Processo {$id} não encontrado ou sem acesso.");
+            $said = trim((string) (($args['process_number'] ?? '') !== '' ? $args['process_number'] : ($args['id'] ?? '')));
+
+            return $this->fail(trim("Processo {$said}") . ' não encontrado ou sem acesso.');
         }
 
         $notes = ProcessNote::where('proposal_id', $proposal->id)
@@ -603,6 +631,8 @@ class MidaToolRegistry
 
         return $this->ok([
             'id' => $proposal->id,
+            // O processo RESOLVIDO: é por ele que a conversa fica ligada (RGPD).
+            'process_id' => $proposal->id,
             'number' => $proposal->number,
             'stage' => $proposal->stage,
             'priority' => $proposal->priority,
@@ -1235,50 +1265,159 @@ class MidaToolRegistry
         ]);
     }
 
-    /** Documental checklist of a credit process: what is still missing. */
+    /** Read-only platform checklist, verdicts and FINE availability; never file contents. */
     private function getProcessDocumentsStatus(array $args, User $user): array
     {
-        $proposal = $this->visibleProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
-        if (! $proposal) {
+        if (!ProcessManagementAccess::offersDocumentReview($user)) {
+            return $this->fail('A plataforma não disponibiliza a revisão documental ao seu perfil.');
+        }
+        $proposal = $this->processFromArgs($args, 'process_id', fn () => ProcessManagementAccess::proposalsQuery($user));
+        if (!$proposal || !ProcessManagementAccess::canViewDocuments($user, $proposal)) {
             return $this->fail('Processo não encontrado ou sem acesso.');
+        }
+        if ($proposal->rgpdWithdrawn()) {
+            return $this->fail('A revisão documental não está disponível após retirada do consentimento RGPD.');
         }
 
         $proposal->loadProposalDetails();
-        $summary = $proposal->fundingDocumentSlotSummary(true);
-        $missing = collect($proposal->fundingMissingDocumentSlots(true))
-            ->map(fn (array $slot) => $slot['label'] ?? $slot['title'])
-            ->take(20)->values();
-
-        $pendingReview = Document::where('proposal_id', $proposal->id)
-            ->whereNotNull('funding_required_document_id')
-            ->where('review_status', 'pending')->count();
+        // Detail.jsx only renders the checklist inside this documentary window.
+        $documentsAvailable = $proposal->showsOtherDocuments() || $proposal->docs_submitted_at
+            || (!$proposal->docs_approved_at && $proposal->docs_last_rejection_at)
+            || ($proposal->proposalDetails?->accountHolders ?? collect())->contains(fn ($holder) => !empty($holder->identity_document_type));
+        $review = $documentsAvailable ? $proposal->fundingDocumentReview() : ['checklist' => [], 'other_documents_count' => 0];
+        $checklist = collect($review['checklist']);
+        $required = $checklist->where('is_required', true);
+        $missing = $required->where('category_status', 'nao_submetido')->map(fn ($row) => $row['title']
+            . ($row['holder_name'] ? ' — ' . $row['holder_name'] : ''))->values();
+        $files = $checklist->flatMap(fn ($row) => array_map(fn ($file) => $file + [
+            'holder_name' => $row['holder_name'], 'required_document_id' => $row['required_document_id'],
+        ], $row['files']))->unique('id');
+        $pending = $files->where('status', 'pending')->values();
+        $rejected = $files->where('status', 'rejected')->values();
+        $approved = $files->where('status', 'approved')->values();
+        $othersAvailable = $proposal->showsOtherDocuments();
 
         return $this->ok([
+            // process_id: o id interno resolvido — é por ele que a conversa fica
+            // ligada ao processo (proposalsTouched), venha o pedido por número ou por ID.
+            'process_id' => $proposal->id,
             'process' => $proposal->number ?? $proposal->id,
             'stage' => $proposal->stage,
-            'slots_filled' => (int) ($summary['filled'] ?? 0),
-            'slots_total' => (int) ($summary['total'] ?? 0),
+            'documents_available' => (bool) $documentsAvailable,
+            'slots_filled' => $documentsAvailable ? $required->count() - $missing->count() : null,
+            'slots_total' => $documentsAvailable ? $required->count() : null,
             'missing_documents' => $missing,
-            'documents_pending_review' => $pendingReview,
+            'checklist' => $checklist->values(),
+            'pending_documents' => $pending,
+            'rejected_documents' => $rejected,
+            'approved_documents' => $approved,
+            'documents_pending_review' => $pending->count(),
+            'other_documents_available' => $othersAvailable,
+            'other_documents_count' => $othersAvailable ? $review['other_documents_count'] : null,
+            'fines' => $this->processFineAvailability($proposal),
             'docs_request_sent_at' => optional($proposal->docs_request_sent_at)->toDateString(),
             'docs_submitted_at' => optional($proposal->docs_submitted_at)->toDateString(),
+            'note' => 'Consulta de estados e metadados da plataforma, sem análise do conteúdo dos ficheiros. '
+                .'Aprovado significa aprovado na plataforma; internal_upload é aprovação implícita de um ficheiro carregado pela equipa, fora do ciclo de validação. '
+                .'Listas vazias significam zero itens nessa categoria; nao_submetido significa requisito sem ficheiro publicado disponível. '
+                .'Uma FINE válida refere-se à associação atual ao banco/cenário, não à validação do seu conteúdo. '
+                .'Secções indisponíveis nesta etapa não foram consultadas.',
         ]);
+    }
+
+    /** O processo pedido por uma ferramenta: `process_number` (o que se diz) ou o campo do id. */
+    private function processFromArgs(array $args, string $idField, callable $scope): ?Proposal
+    {
+        return isset($args['process_number']) && $args['process_number'] !== ''
+            ? self::findProcessByReference($scope, $args['process_number'], byNumberFirst: true)
+            : self::findProcessByReference($scope, $args[$idField] ?? null, byNumberFirst: false);
+    }
+
+    /**
+     * LF-100271 — as gestoras referem-se ao processo pelo NÚMERO («5011», «GC 5011»,
+     * «Processo N° GC 5011», «LFS.09.011»), não pelo id interno. Procura sempre
+     * dentro do âmbito que a ferramenta já usava ($scope devolve essa query):
+     * aceitar o número nunca alarga quem vê o quê.
+     * O campo que o modelo usou diz o que quis: pelo número, o número ganha e o
+     * id é o recurso; pelo id, o contrário (o modelo às vezes põe o número dito
+     * no campo do id). Nunca há ambiguidade a recusar.
+     */
+    public static function findProcessByReference(callable $scope, mixed $reference, bool $byNumberFirst): ?Proposal
+    {
+        $reference = trim((string) $reference);
+        // Prefixos com que se fala do processo: «GC 5011», «processo nº 5011»,
+        // «Processo N° GC 5011» (o ° é o que a própria plataforma imprime), «#5011»,
+        // «Processo nº: 5011».
+        $reference = (string) preg_replace('/^(?:(?:gc|processo|proc\.?|n\.?\s*[º°o]\.?|nr\.?|numero|número)\s*|[#:]\s*)+/iu', '', $reference);
+        $reference = rtrim($reference, " \t.,;:!?");
+        if ($reference === '' || !preg_match('/^[A-Za-z0-9][A-Za-z0-9.\-\/]*$/', $reference)) {
+            return null;
+        }
+
+        $byNumber = fn () => $scope()->where('number', $reference)->first();
+        $byId = fn () => ctype_digit($reference) ? $scope()->whereKey((int) $reference)->first() : null;
+
+        return $byNumberFirst ? ($byNumber() ?? $byId()) : ($byId() ?? $byNumber());
+    }
+
+    private function processFineAvailability(Proposal $proposal): array
+    {
+        $summary = ['applicable' => $proposal->showsSimulationMap(), 'total' => 0,
+            'by_bank_scenario' => [], 'scenarios' => [], 'missing' => []];
+        if (!$summary['applicable']) {
+            return $summary;
+        }
+        // Bulk preload: the existing resolver can reuse these across every scenario.
+        $fines = BankFine::where('proposal_id', $proposal->id)->whereNull('purged_at')
+            ->orderByDesc('id')->get(['id', 'bank_name', 'scenario_type', 'scenario_key', 'offer_label']);
+        $liveById = $fines->keyBy('id');
+        $summary['total'] = $fines->count();
+        $summary['by_bank_scenario'] = $fines->groupBy(fn ($fine) => json_encode([
+            BankNameMatcher::canonical($fine->bank_name ?? ''), $fine->scenario_type,
+        ]))->map(fn ($group) => ['bank' => $group->first()->bank_name,
+            'scenario_type' => $group->first()->scenario_type, 'count' => $group->count()])->values()->all();
+        $writer = app(FineReportWriter::class);
+        foreach (SimulationMapService::scenariosFor($proposal) as $scenario) {
+            $resolved = SimulationMapService::finesForScenario($proposal, $scenario, $fines);
+            $banks = [];
+            foreach ($scenario['banks'] as $bank) {
+                $name = (string) ($bank['bank_name'] ?? '');
+                if ($name === '' || BankNameMatcher::isCurrentLoan($name)
+                    || !$writer->hasOffer($bank)) {
+                    continue;
+                }
+                $valid = isset($resolved[$name]) && SimulationMapService::hasLiveSourceFine($bank, $liveById);
+                $banks[] = ['bank' => $name, 'has_valid_fine' => $valid];
+                if (!$valid) {
+                    $summary['missing'][] = ['bank' => $name, 'scenario_index' => $scenario['index'],
+                        'scenario_type' => $scenario['type']];
+                }
+            }
+            $summary['scenarios'][] = ['index' => $scenario['index'], 'name' => $scenario['name'],
+                // LF-1467: o nome que o cliente vê (um cenário extra tem o seu).
+                'label' => $scenario['type_label'] ?? $scenario['name'],
+                'type' => $scenario['type'], 'banks' => $banks];
+        }
+
+        return $summary;
     }
 
     /** Summary of the FINE (Ficha de Informação Normalizada) read from a process. */
     private function getFineSummary(array $args, User $user): array
     {
-        $proposal = $this->visibleProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
+        $proposal = $this->processFromArgs($args, 'process_id', fn () => $this->visibleProposalsQuery($user));
         if (! $proposal) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
 
         $extractions = FineExtraction::where('proposal_id', $proposal->id)
+            ->whereNotIn('status', [FineExtraction::STATUS_CANCELLED, FineExtraction::STATUS_ABANDONED])
             ->orderBy('scenario_index')->orderByDesc('id')
             ->limit(6)->get();
 
         if ($extractions->isEmpty()) {
             return $this->ok([
+                'process_id' => $proposal->id,
                 'process' => $proposal->number ?? $proposal->id,
                 'returned' => 0,
                 'extractions' => [],
@@ -1306,6 +1445,7 @@ class MidaToolRegistry
         })->values();
 
         return $this->ok([
+            'process_id' => $proposal->id,
             'process' => $proposal->number ?? $proposal->id,
             'returned' => $data->count(),
             'extractions' => $data,
@@ -1939,17 +2079,29 @@ class MidaToolRegistry
         $stage = (string) $args['stage'];
         $reason = trim((string) ($args['cancel_reason'] ?? ''));
         $closing = in_array($stage, self::PROCESS_CLOSING_STAGES, true) && $stage !== $proposal->stage;
+        // LF-100483: sair de Escriturado/Cancelado/Descontinuado exige confirmação
+        // explícita no servidor. A pré-visualização avisa; a chamada confirmada
+        // (depois de o utilizador ver o aviso) leva a flag.
+        $leavingFinal = $stage !== $proposal->stage
+            && in_array($proposal->stage, \App\Models\Proposal::finalStagesRequiringExitConfirmation(), true);
 
         if ($this->isDryRun($args)) {
+            $warnings = array_filter([
+                $leavingFinal
+                    ? 'Vai sair de uma etapa final («'.$proposal->stage.'»): o processo volta a ficar em curso.'
+                    : null,
+                $closing
+                    ? 'FECHA o processo e envia um email ao cliente com este motivo. É uma ação que a aplicação '
+                        .'só permite ao CEO, à Super Gestora e à Gestora de Crédito, e que não se desfaz sozinha.'
+                    : null,
+            ]);
+
             return $this->preview('update_process_stage', array_filter([
                 'process' => $proposal->number ?? $proposal->id,
                 'from' => $proposal->stage,
                 'to' => $stage,
                 'motivo' => $closing ? $reason : null,
-                'atenção' => $closing
-                    ? 'FECHA o processo e envia um email ao cliente com este motivo. É uma ação que a aplicação '
-                        .'só permite ao CEO, à Super Gestora e à Gestora de Crédito, e que não se desfaz sozinha.'
-                    : null,
+                'atenção' => $warnings ? implode(' ', $warnings) : null,
             ], fn ($v) => $v !== null));
         }
 
@@ -1958,6 +2110,7 @@ class MidaToolRegistry
                 $this->makeRequest(array_filter([
                     'stage' => $stage,
                     'cancel_reason' => $reason !== '' ? $reason : null,
+                    'confirm_leave_final' => $leavingFinal ? true : null,
                 ], fn ($v) => $v !== null), $user),
                 $proposal->id
             ),
@@ -2465,10 +2618,15 @@ class MidaToolRegistry
 
     // --------------------------------------------------------------- HELPERS --
 
-    /**
-     * Funding-process visibility, mirroring
-     * ProcessManagementController::getFilteredProposalsQuery().
-     */
+    /** Only the added case-manager lookup uses the platform's assignment scope. */
+    private function processLookupQuery(User $user)
+    {
+        return $user->getRoleNames()->first() === 'CreditTeamManager'
+            ? ProcessManagementAccess::proposalsQuery($user)
+            : $this->visibleProposalsQuery($user);
+    }
+
+    /** Existing MIDA scope, preserved for tools outside documentary review. */
     private function visibleProposalsQuery(User $user)
     {
         $role = $user->getRoleNames()->first();
@@ -2920,7 +3078,7 @@ class MidaToolRegistry
                 ],
             ],
             'list_processes' => [
-                'roles' => self::PROCESS_VIEW_ROLES,
+                'roles' => self::PROCESS_LOOKUP_ROLES,
                 'def' => [
                     'name' => 'list_processes',
                     'description' => 'Lista processos de crédito (gestão de crédito) visíveis para o utilizador, com filtros opcionais. Devolve apenas os processos a que o utilizador tem acesso.',
@@ -2936,14 +3094,16 @@ class MidaToolRegistry
                 ],
             ],
             'get_process' => [
-                'roles' => self::PROCESS_VIEW_ROLES,
+                'roles' => self::PROCESS_LOOKUP_ROLES,
                 'def' => [
                     'name' => 'get_process',
                     'description' => 'Obtém o detalhe de um processo de crédito (etapa, prioridade, responsável, notas recentes) pelo seu ID.',
                     'parameters' => [
                         'type' => 'object',
-                        'required' => ['id'],
-                        'properties' => ['id' => ['type' => 'integer', 'description' => 'ID do processo.']],
+                        'properties' => [
+                            'process_number' => ['type' => 'string', 'description' => 'Número do processo tal como o utilizador o diz ou aparece na plataforma (ex.: 5011, GC 5011, LFS.09.011). Preferir este.'],
+                            'id' => ['type' => 'integer', 'description' => 'ID interno do processo, só quando vier de outra ferramenta.'],
+                        ],
                     ],
                 ],
             ],
@@ -3166,14 +3326,16 @@ class MidaToolRegistry
                 ],
             ],
             'get_process_documents_status' => [
-                'roles' => self::PROCESS_VIEW_ROLES,
+                'roles' => array_values(array_diff(ProcessManagementAccess::ROLES, ['Trainee'])),
                 'def' => [
                     'name' => 'get_process_documents_status',
-                    'description' => 'Estado documental de um processo de crédito: quantos campos do checklist estão preenchidos, que documentos faltam, quantos aguardam validação e as datas de pedido/submissão.',
+                    'description' => 'Consultar APENAS quando o utilizador pedir a revisão documental de um processo de crédito. Devolve checklist e estados em falta, pendente, rejeitado e aprovado na plataforma, FINEs por banco/cenário e casos sem FINE válida, e contagem de Outros Documentos. Read-only: não aprova, rejeita nem analisa o conteúdo dos ficheiros; presença não significa aprovação. Listas vazias significam zero itens; secções indisponíveis não foram consultadas.',
                     'parameters' => [
                         'type' => 'object',
-                        'required' => ['process_id'],
-                        'properties' => ['process_id' => ['type' => 'integer', 'description' => 'ID do processo.']],
+                        'properties' => [
+                            'process_number' => ['type' => 'string', 'description' => 'Número do processo tal como o utilizador o diz ou aparece na plataforma (ex.: 5011, GC 5011, LFS.09.011). Preferir este.'],
+                            'process_id' => ['type' => 'integer', 'description' => 'ID interno do processo, só quando vier de outra ferramenta.'],
+                        ],
                     ],
                 ],
             ],
@@ -3184,8 +3346,10 @@ class MidaToolRegistry
                     'description' => 'Resumo das FINE (Fichas de Informação Normalizada) extraídas de um processo de crédito: banco, cenários com montante, prazo, tipo de taxa, spread, TAN e prestação. Os valores são extraídos automaticamente e carecem de confirmação do gestor de crédito.',
                     'parameters' => [
                         'type' => 'object',
-                        'required' => ['process_id'],
-                        'properties' => ['process_id' => ['type' => 'integer', 'description' => 'ID do processo.']],
+                        'properties' => [
+                            'process_number' => ['type' => 'string', 'description' => 'Número do processo tal como o utilizador o diz ou aparece na plataforma (ex.: 5011, GC 5011, LFS.09.011). Preferir este.'],
+                            'process_id' => ['type' => 'integer', 'description' => 'ID interno do processo, só quando vier de outra ferramenta.'],
+                        ],
                     ],
                 ],
             ],

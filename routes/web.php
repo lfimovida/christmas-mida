@@ -53,7 +53,7 @@ Route::get('/cookies', function () {
 // auth: these pages are shared on social media / WhatsApp.
 Route::get('/consultor/{slug}', [\App\Http\Controllers\MicrositeController::class, 'show'])->name('microsite.show');
 Route::post('/consultor/{slug}/contacto', [\App\Http\Controllers\MicrositeController::class, 'store'])
-    ->middleware('throttle:10,1')
+    ->middleware('throttle:microsite-contact')
     ->name('microsite.store');
 
 Route::get('/imobiliario', [RealEstateController::class, 'index'])->name('real-estate');
@@ -255,7 +255,7 @@ Route::group(['prefix' => 'publico'], function () {
     // withdrawing has to be as easy as giving, and the only withdrawal this page
     // offered cancelled the financing process along with it.
     Route::post('/rgpd/{token}/whatsapp', [\App\Http\Controllers\RgpdConsentController::class, 'updateWhatsAppConsent'])
-        ->middleware('throttle:10,1')
+        ->middleware('throttle:rgpd-whatsapp-consent')
         ->name('public.rgpd.whatsapp');
 
     // RGPD do proprietário num processo de imobiliário (LF-1166) — o mesmo
@@ -312,18 +312,46 @@ Route::group(['prefix' => 'publico'], function () {
 
     // Funding documents upload (token-based, no auth)
     Route::get('/docs/{token}', [\App\Http\Controllers\DocumentUploadController::class, 'show'])->name('public.docs.show');
-    Route::get('/docs/{token}/ver/{documentId}', [\App\Http\Controllers\DocumentUploadController::class, 'viewDocument'])->name('public.docs.view');
+    Route::get('/docs/{token}/ver/{documentId}', [\App\Http\Controllers\DocumentUploadController::class, 'viewDocument'])->name('public.docs.view')
+        ->where('documentId', '[0-9]{1,18}'); // LF-100471: id não numérico/enorme era um 500
     Route::post('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'upload'])->name('public.docs.upload');
     Route::delete('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'deleteUpload'])->name('public.docs.delete');
     Route::post('/docs/{token}/submit', [\App\Http\Controllers\DocumentUploadController::class, 'submit'])->name('public.docs.submit');
+    // LF-1460 — «Enviar à gestora» da secção «Imóvel» (documentos para a avaliação).
+    Route::post('/docs/{token}/imovel/enviar', [\App\Http\Controllers\DocumentUploadController::class, 'submitProperty'])->name('public.docs.property-submit');
+
+    // LF-1459 — «Responder com o documento assinado»: a resposta do cliente
+    // ao email enviado do processo (token, sem login; a mecânica da /docs).
+    // Tecto próprio: é um upload anónimo (ver AppServiceProvider).
+    Route::get('/resposta/{token}', [\App\Http\Controllers\ProcessClientEmailReplyController::class, 'show'])
+        ->name('public.client-email-reply.show');
+    Route::post('/resposta/{token}', [\App\Http\Controllers\ProcessClientEmailReplyController::class, 'upload'])
+        ->middleware('throttle:public-client-email-reply')
+        ->name('public.client-email-reply.upload');
 
     // Bank choice — "Simulações e Comparações" (token-based, no auth; LF-100065)
     Route::get('/escolha/{token}', [\App\Http\Controllers\BankChoiceController::class, 'show'])->name('public.bank-choice.show');
     Route::post('/escolha/{token}/confirmar', [\App\Http\Controllers\BankChoiceController::class, 'choose'])->name('public.bank-choice.choose');
-    Route::get('/escolha/{token}/fine/{fineId}', [\App\Http\Controllers\BankChoiceController::class, 'viewFine'])->name('public.bank-choice.fine');
+    Route::get('/escolha/{token}/fine/{fineId}', [\App\Http\Controllers\BankChoiceController::class, 'viewFine'])->name('public.bank-choice.fine')
+        ->where('fineId', '[0-9]{1,18}'); // LF-100471
 });
 
 Route::middleware('auth')->group(function () {
+    // MIDA visual releases: disabled outside environments that opt in explicitly.
+    Route::get('/mida/visual-assets/current', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'current'])->name('mida.visual-assets.current');
+    Route::get('/mida/visual-assets/{release}/environment/{hash}.glb', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'activeEnvironment'])->whereNumber('release')->name('mida.visual-assets.environment');
+    Route::get('/mida/visual-assets/{release}/{slot}/{hash}.glb', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'activeFile'])->whereNumber('release')->where('slot', 'bust|full')->name('mida.visual-assets.file');
+    Route::prefix('admin/mida-assets')->name('admin.mida-assets.')->group(function () {
+        Route::get('/', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'index'])->name('index');
+        Route::get('/release-options', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'releaseOptions'])->name('release-options');
+        Route::post('/', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'store'])->middleware(['throttle:mida-assets-upload', 'authz:manage'])->name('store');
+        Route::get('/{release}/preview', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'preview'])->whereNumber('release')->name('preview');
+        Route::get('/{release}/files/{slot}/{hash}.glb', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'previewFile'])->whereNumber('release')->name('file');
+        Route::get('/{release}/environment/{hash}.glb', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'previewEnvironment'])->whereNumber('release')->name('environment');
+        Route::post('/{release}/activate', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'activate'])->whereNumber('release')->middleware('authz:manage')->name('activate');
+        Route::delete('/{release}', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'destroy'])->whereNumber('release')->middleware('authz:manage')->name('destroy');
+    });
+
     Route::get('/perfil', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/perfil', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/perfil', [ProfileController::class, 'destroy'])->name('profile.destroy');
@@ -658,6 +686,11 @@ Route::middleware('auth')->group(function () {
         Route::post('/{proposalId}/docs/finalizar', [\App\Http\Controllers\ProcessManagementController::class, 'finalizeDocsValidation'])
             ->middleware('authz:canManageDocsValidation')
             ->name('process.docs.finalize');
+        // LF-100442 — a equipa carregou todos os documentos obrigatórios: a
+        // gestora fecha a fase documental sem esperar pelo «Submeter» do cliente.
+        Route::post('/{proposalId}/docs/avancar', [\App\Http\Controllers\ProcessManagementController::class, 'advanceStaffCompletedDocs'])
+            ->middleware('authz:canManageDocsValidation')
+            ->name('process.docs.advance-staff');
         // Reenviar o email da última devolução, sem mexer no estado do processo.
         Route::post('/{proposalId}/docs/reenviar-devolucao', [\App\Http\Controllers\ProcessManagementController::class, 'resendDocsRejection'])
             ->middleware('authz:canManageDocsValidation')
@@ -667,6 +700,20 @@ Route::middleware('auth')->group(function () {
         Route::post('/{proposalId}/docs/lembrete', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocsReminder'])
             ->middleware('authz:canManageDocsValidation')
             ->name('process.docs.reminder');
+        // LF-1460 — documentos do imóvel para a avaliação: pedir/reenviar,
+        // lembrar o cliente, e o estado «Avaliação pedida em <data>».
+        Route::post('/{proposalId}/imovel/pedido', [\App\Http\Controllers\ProcessManagementController::class, 'sendPropertyDocsRequest'])
+            ->middleware('authz:canManageDocsValidation')
+            ->name('process.property-docs.request');
+        Route::post('/{proposalId}/imovel/lembrete', [\App\Http\Controllers\ProcessManagementController::class, 'sendPropertyDocsReminder'])
+            ->middleware('authz:canManageDocsValidation')
+            ->name('process.property-docs.reminder');
+        Route::post('/{proposalId}/imovel/avaliacao', [\App\Http\Controllers\ProcessManagementController::class, 'markPropertyValuation'])
+            ->middleware('authz:canManageDocsValidation')
+            ->name('process.property-docs.valuation');
+        Route::post('/{proposalId}/imovel/documento', [\App\Http\Controllers\ProcessManagementController::class, 'uploadPropertyDocument'])
+            ->middleware('authz:canManageDocsValidation')
+            ->name('process.property-docs.upload');
         // Painel "Documentos Submetidos pelo Cliente" — ações por seleção (estado por documento).
         Route::post('/{proposalId}/docs/approve-selected', [\App\Http\Controllers\ProcessManagementController::class, 'approveSelectedDocs'])
             ->middleware('authz:canManageDocsValidation')
@@ -697,6 +744,20 @@ Route::middleware('auth')->group(function () {
             ->middleware('authz:canEditProposal')
             ->name('process.delete-document');
 
+        // Ficheiros da conversa WhatsApp (LF-100371): abrir/descarregar e
+        // «Guardar como documento». A autorização é a dos documentos do processo
+        // (canViewProposalDocuments), verificada no controlador.
+        Route::get('/{proposalId}/whatsapp/mensagens/{messageId}/ficheiro', [\App\Http\Controllers\ProcessManagementController::class, 'whatsappMedia'])
+            ->whereNumber('proposalId')
+            ->whereNumber('messageId')
+            ->name('process.whatsapp.media');
+        Route::post('/{proposalId}/whatsapp/mensagens/{messageId}/guardar-documento', [\App\Http\Controllers\ProcessManagementController::class, 'saveWhatsAppMediaAsDocument'])
+            ->whereNumber('proposalId')
+            ->whereNumber('messageId')
+            ->middleware('authz:canViewProposalDocuments,canEditProposal')
+            ->middleware('throttle:process-whatsapp-save-document')
+            ->name('process.whatsapp.media.save-document');
+
         // Throttled since LF-152: a note addressed to the client can now carry a
         // free-text WhatsApp, which is the one action on this page that puts a
         // message on a client's personal handset. Nothing else bounds free text
@@ -704,8 +765,66 @@ Route::middleware('auth')->group(function () {
         // anyone writing notes and far below anything automated.
         Route::post('/{id}/notes', [\App\Http\Controllers\ProcessManagementController::class, 'addProcessNote'])
             ->middleware('authz:canEditProposal')
-            ->middleware('throttle:20,1')
+            ->middleware('throttle:process-notes')
             ->name('process.add-note');
+
+        // LF-1459 — «Enviar email ao cliente» (cartão das notas): o estado do
+        // compositor e o envio, com anexos. Autorização no controlador
+        // (canWriteToClient + a regra dos documentos para os anexos).
+        Route::get('/{id}/email-cliente', [\App\Http\Controllers\ProcessClientEmailController::class, 'state'])
+            ->whereNumber('id')
+            ->name('process.client-email.state');
+        Route::post('/{id}/email-cliente', [\App\Http\Controllers\ProcessClientEmailController::class, 'send'])
+            ->whereNumber('id')
+            ->middleware(['authz:authorizeWriter', 'throttle:process-client-email-send'])
+            ->name('process.client-email.send');
+        Route::post('/{id}/email-cliente/links/{linkId}/fechar', [\App\Http\Controllers\ProcessClientEmailController::class, 'closeLink'])
+            ->whereNumber('id')
+            ->whereNumber('linkId')
+            ->middleware('authz:authorizeWriter')
+            ->name('process.client-email.close-link');
+
+        // LF-100372 + LF-100393 — email dos processos: cada gestora liga a SUA
+        // caixa @lfimovida.pt; os emails de um processo aparecem no detalhe e
+        // na caixa inteligente. Autorização no controlador (ProcessEmailAccess:
+        // a regra dos Bancos Mutuantes), declarada aqui por nome.
+        Route::get('/email', [\App\Http\Controllers\ProcessEmailController::class, 'inbox'])
+            ->name('process-email.inbox');
+        // Testa a palavra-passe no servidor de email: limitado, para a rota não
+        // servir de banco de ensaio de palavras-passe.
+        Route::post('/email/caixa', [\App\Http\Controllers\ProcessEmailController::class, 'connect'])
+            ->middleware(['authz:assertCanUseMailbox', 'throttle:process-email-connect'])
+            ->name('process-email.connect');
+        Route::delete('/email/caixa', [\App\Http\Controllers\ProcessEmailController::class, 'disconnect'])
+            ->middleware('authz:assertCanUseMailbox')
+            ->name('process-email.disconnect');
+        Route::post('/email/caixa/sincronizar', [\App\Http\Controllers\ProcessEmailController::class, 'syncNow'])
+            ->middleware(['authz:assertCanUseMailbox', 'throttle:process-email-sync'])
+            ->name('process-email.sync');
+        Route::post('/email/lidos', [\App\Http\Controllers\ProcessEmailController::class, 'markAllRead'])
+            ->middleware('authz:assertCanUseMailbox')
+            ->name('process-email.read-all');
+        Route::get('/{id}/emails', [\App\Http\Controllers\ProcessEmailController::class, 'thread'])
+            ->whereNumber('id')
+            ->name('process.email.thread');
+        // Um email para fora, da caixa dela: o mesmo teto das notas (LF-152).
+        Route::post('/{id}/emails', [\App\Http\Controllers\ProcessEmailController::class, 'send'])
+            ->whereNumber('id')
+            ->middleware(['authz:authorizeProcess', 'throttle:process-email-send'])
+            ->name('process.email.send');
+        Route::post('/{id}/emails/resumo', [\App\Http\Controllers\ProcessEmailController::class, 'summarize'])
+            ->whereNumber('id')
+            ->middleware(['authz:authorizeProcess', 'throttle:process-email-summarize'])
+            ->name('process.email.summarize');
+        Route::get('/{id}/emails/anexos/{attachmentId}', [\App\Http\Controllers\ProcessEmailController::class, 'attachment'])
+            ->whereNumber('id')
+            ->whereNumber('attachmentId')
+            ->name('process.email.attachment');
+        Route::post('/{id}/emails/anexos/{attachmentId}/documento', [\App\Http\Controllers\ProcessEmailController::class, 'saveAsDocument'])
+            ->whereNumber('id')
+            ->whereNumber('attachmentId')
+            ->middleware('authz:authorizeProcess')
+            ->name('process.email.save-document');
 
         Route::post('/{id}/enviar-aos-bancos', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocumentsToBanks'])
             ->middleware('authz:assertBankManagerProcessScope')
@@ -823,6 +942,13 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/analyze-fine/submit', [\App\Http\Controllers\ProcessManagementController::class, 'submitAnalysedFine'])
             ->middleware('authz:checkBankManagerAccess,assertBankManagerProcessScope')
             ->name('process.fines.submit-analysed');
+
+        // LF-100130 — «Cancelar» no diálogo de revisão: apaga o PDF analisado que
+        // nunca chegou a FINE submetida (a limpeza diária apanha o separador fechado).
+        Route::post('/{id}/analyze-fine/{extractionId}/cancel', [\App\Http\Controllers\ProcessManagementController::class, 'cancelAnalysedFine'])
+            ->whereNumber('extractionId')
+            ->middleware('authz:checkBankManagerAccess,assertBankManagerProcessScope')
+            ->name('process.fines.cancel-analysed');
 
         // Seguro de vida do mapa: SEMPRE simulado por nós (Real Vida), nunca o
         // valor da FINE do banco (Excel linha 340).
@@ -1043,7 +1169,23 @@ Route::middleware('auth')->group(function () {
         Route::get('/export-receipts', [\App\Http\Controllers\SalaryPaymentController::class, 'exportReceipts']);
     });
 
-    Route::group(['prefix' => 'pagamentos'], function () {
+    // LF-286 — o utilizador interno vê os seus pagamentos de salário e descarrega
+    // os seus recibos. Só leitura e só do próprio (o controlador filtra por
+    // user_id = utilizador autenticado); as rotas da DF acima não mudam.
+    Route::get('/pagamentos/meus-recibos', [PaymentsController::class, 'myReceipts'])->name('payments.my-receipts');
+    Route::get('/api/my-salaries', [\App\Http\Controllers\SalaryPaymentController::class, 'myPayments'])->name('salaries.mine');
+    Route::get('/api/my-salaries/{salary}/receipt/download', [\App\Http\Controllers\SalaryPaymentController::class, 'downloadOwnReceipt'])
+        ->where('salary', '[0-9]+')->name('salaries.mine.download');
+
+    // LF-100197 — audiência decidida pelo André (29/09): CEO, SuperAdmin,
+    // Direção Financeira e Coordenação Administrativa. Antes só havia `auth`:
+    // qualquer papel via a lista de internos e de consultores. O cartão da
+    // página inicial e o atalho seguem este `role:` (routeAccess, via
+    // RouteRoleGate). O SuperAdmin e a Coordenação Administrativa abrem as
+    // páginas (a lista de pessoas), mas os dados de salários e comissões por
+    // trás (/api/salaries, commissions.financial) continuam só do CEO e da
+    // Direção Financeira — escolha deliberada, fixada em teste.
+    Route::group(['prefix' => 'pagamentos', 'middleware' => ['role:CEO|SuperAdmin|FinancialDirector|AdministrativeCoordinator']], function () {
         Route::get('/interno', [PaymentsController::class, 'internal'])->name('payments.internal');
         Route::get('/consultor', [PaymentsController::class, 'consultant'])->name('payments.consultant');
     });
@@ -1158,9 +1300,9 @@ Route::middleware('auth')->group(function () {
 // A throttled request gets a 429, which is a non-2xx — Meta's own retry policy
 // then redelivers it, so nothing is lost even if the ceiling is ever touched.
 Route::get('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'verify'])
-    ->middleware('throttle:30,1');
+    ->middleware('throttle:whatsapp-webhook-verify');
 Route::post('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'handle'])
-    ->middleware('throttle:300,1');
+    ->middleware('throttle:whatsapp-webhook-handle');
 
 Route::middleware('auth')->group(function () {
 
@@ -1200,6 +1342,26 @@ Route::middleware('auth')->group(function () {
         Route::get('/manual/{slug}', [\App\Http\Controllers\ManualController::class, 'show'])->name('manual.show');
     });
 
+    // LF-100391 — caixa de tickets. Qualquer utilizador abre um ticket e vê os
+    // seus; SuperAdmin e CEO veem e gerem todos. O ticket de outra pessoa dá
+    // 404 (SupportTicketController::findVisible).
+    Route::middleware('verified')->group(function () {
+        Route::get('/tickets', [\App\Http\Controllers\SupportTicketController::class, 'index'])->name('tickets.index');
+        Route::post('/tickets', [\App\Http\Controllers\SupportTicketController::class, 'store'])
+            ->middleware('throttle:tickets-store')
+            ->name('tickets.store');
+        Route::get('/tickets/{ticket}', [\App\Http\Controllers\SupportTicketController::class, 'show'])->whereNumber('ticket')->name('tickets.show');
+        Route::post('/tickets/{ticket}/respostas', [\App\Http\Controllers\SupportTicketController::class, 'comment'])
+            ->whereNumber('ticket')
+            ->middleware(['authz:findVisible', 'throttle:tickets-comment'])
+            ->name('tickets.comment');
+        Route::get('/tickets/{ticket}/anexo', [\App\Http\Controllers\SupportTicketController::class, 'attachment'])->whereNumber('ticket')->name('tickets.attachment');
+    });
+    Route::group(['prefix' => 'admin/tickets', 'middleware' => ['verified', 'role:SuperAdmin|CEO']], function () {
+        Route::get('/', [\App\Http\Controllers\SupportTicketController::class, 'manage'])->name('admin.tickets.index');
+        Route::patch('/{ticket}', [\App\Http\Controllers\SupportTicketController::class, 'update'])->whereNumber('ticket')->name('admin.tickets.update');
+    });
+
     // LF-264 — simulador de crédito interno: todos os perfis autenticados
     // (como o manual), sem captura de lead.
     Route::middleware('verified')->group(function () {
@@ -1227,15 +1389,16 @@ Route::middleware('auth')->group(function () {
     // LF-1131) foi retirada: tudo vive no Centro de Leads. Os dois caminhos
     // antigos ficam como redirecionamentos porque há emails internos já
     // enviados com o link do detalhe («Ver Lead»): o índice vai para o Centro
-    // de Leads filtrado pela origem, o detalhe procura a lead migrada pelo id
+    // de Leads em «Todas» (LF-100481: o separador do simulador não existe; a
+    // exportação «Exportar leads do simulador (CSV)» está nessa vista), o detalhe procura a lead migrada pelo id
     // antigo (lead_credit_simulations.legacy_id).
-    Route::get('/admin/leads-simulador', fn () => redirect()->route('leads.index', ['origin' => 'simulador']));
+    Route::get('/admin/leads-simulador', fn () => redirect()->route('leads.index', ['origin' => 'todas']));
     Route::get('/admin/leads-simulador/{legacy}', function (int $legacy) {
         $leadId = \App\Models\LeadCreditSimulation::where('legacy_id', $legacy)->value('lead_id');
 
         return $leadId
             ? redirect()->route('leads.show', $leadId)
-            : redirect()->route('leads.index', ['origin' => 'simulador']);
+            : redirect()->route('leads.index', ['origin' => 'todas']);
     })->whereNumber('legacy');
 
     // Ranking Nacional (DDJ / DE / Consultores × Seguros / Crédito). Everyone sees everyone.
@@ -1300,6 +1463,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'index'])->name('admin.required-documents.index');
         Route::match(['put', 'post'], '/', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'update'])->name('admin.required-documents.update');
         Route::post('/confirmar', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'confirm'])->name('admin.required-documents.confirm');
+        // LF-1460 — pedido automático dos documentos do imóvel na escolha do banco.
+        Route::post('/imovel-automatico', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'updatePropertyAutoRequest'])->name('admin.required-documents.property-auto');
     });
 
     // Homepage content routes (CEO and MarketingDirector)

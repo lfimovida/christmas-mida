@@ -260,11 +260,12 @@ class StaffEditSubordinateAccessTest extends TestCase
     {
         $response = $this->actingAs($this->de)->get(route('staff'))->assertOk();
 
-        // Âncora: o subordinado está na lista, com o NIF que a ficha lhe mostra.
+        // Âncora: o subordinado está na lista. (O NIF já não vai: o LF-100216
+        // reduziu cada membro ao que o ecrã lê; a ficha é que o mostra.)
         $response->assertInertia(fn ($page) => $page
             ->component('Staff/Display')
             ->where('consultants', fn ($list) => collect($list)->pluck('name')->contains('Consultor Dentro')));
-        $this->assertStringContainsString($this->inside->taxpayer_number, $response->getContent());
+        $this->assertStringNotContainsString($this->inside->taxpayer_number, $response->getContent());
         $this->assertStringNotContainsString('PT50000201231234567890154', $response->getContent());
 
         // E o CEO, que vê toda a gente, também não recebe IBAN na listagem (não a usa).

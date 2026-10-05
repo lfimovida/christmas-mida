@@ -42,6 +42,18 @@ class DocsReminderTest extends TestCase
     {
         parent::setUp();
 
+        // Relógio fixo para a classe inteira, como o DocsFlowPackageBTest
+        // (LF-100337): os fixtures contam dias com now()->subDays() em
+        // instantes do fuso da aplicação e os lembretes contam-nos no
+        // calendário de Lisboa. Perto da meia-noite de Lisboa, com uma mudança
+        // de hora pelo meio, as duas contas divergem num dia (revisão M da
+        // LF-100415: 6 vermelhos a 03/11 23:30 e a 05/04 00:30). Meio-dia de
+        // Lisboa fica longe de qualquer fronteira.
+        \Illuminate\Support\Carbon::setTestNow(
+            \Illuminate\Support\Carbon::parse('2026-09-24 12:00', \App\Models\Proposal::DOCS_WINDOW_TIMEZONE)
+                ->setTimezone(config('app.timezone'))
+        );
+
         foreach (['CEO', 'CreditManager', 'Consultant'] as $role) {
             Role::findOrCreate($role, 'web');
         }
