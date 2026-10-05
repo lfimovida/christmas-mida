@@ -604,7 +604,10 @@ class DashboardController extends Controller
         // «Recuperados» = policies that became active AGAIN: one row per
         // reactivation in policy_status_histories, written by
         // PolicyReactivationService for both the manual action and the RVS
-        // status sync, dated by effective_date.
+        // status sync, dated by effective_date (the business date).
+        // LF-100262: the RVS import's self-heal of a FALSE cancellation writes
+        // 'active', not 'reactivated' — a policy that never left is not a
+        // recovery, so it is not counted here (nor credited back by LF-150).
         //
         // Until LF-1375 this chart counted every non-cancelled policy by its
         // START month — new business under a heading that says "recovered".

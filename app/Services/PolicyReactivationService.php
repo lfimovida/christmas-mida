@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\CommissionPolicy;
 use App\Models\Policy;
+use App\Models\PolicyPayment;
 use App\Models\PolicyStatus;
 use App\Models\PolicyStatusHistory;
 use App\Models\ProposalStatusHistory;
@@ -26,9 +27,9 @@ class PolicyReactivationService
      * @param  User|null  $actor       who triggered it; null for CLI/system contexts
      * @param  string     $originNote  status-history note describing the origin
      * @param  Carbon|null $effectiveDate  BUSINESS date: the day the policy became active
-     *                                    again. Callers that know it (an imported payment
-     *                                    date) pass it; null means "today", which is the
-     *                                    business date of a manual action. The moment of
+     *                                    again. The anuladas list sync passes
+     *                                    businessDateOfReturn(); null means "today", the
+     *                                    business date of the manual action. The moment of
      *                                    registration is never this field — it is the
      *                                    row's created_at (LF-100262).
      */
@@ -99,6 +100,40 @@ class PolicyReactivationService
         } catch (\Throwable $e) {
             Log::warning('Failed to send policy status changed (reactivate) notification: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * LF-100262 — the day a REALLY cancelled policy became active again, per
+     * the receipts: the period start of the first PAID receipt whose period
+     * starts on/after the cancel date (RVS only bills a period it covers, and
+     * for the xls imports «payment_date» is that same period start anyway).
+     * Paid only: in_collection/overdue receipts linger on genuinely cancelled
+     * policies and prove nothing. No such receipt → $fallback (the sync day:
+     * the first day we know it is back). Never later than $fallback — a
+     * receipt for a future period paid in advance does not postpone a return
+     * we already observed.
+     *
+     * Must be read BEFORE reactivate() clears cancel_date.
+     */
+    public static function businessDateOfReturn(Policy $policy, Carbon $fallback): Carbon
+    {
+        $fallback = $fallback->copy()->startOfDay();
+        if ($policy->cancel_date === null) {
+            return $fallback;
+        }
+
+        $firstPeriod = PolicyPayment::where('policy_id', $policy->id)
+            ->where('payment_status', 'paid')
+            ->whereDate('period_from', '>=', Carbon::parse($policy->cancel_date)->toDateString())
+            ->min('period_from');
+
+        if ($firstPeriod === null) {
+            return $fallback;
+        }
+
+        $date = Carbon::parse($firstPeriod)->startOfDay();
+
+        return $date->lt($fallback) ? $date : $fallback;
     }
 
     /**

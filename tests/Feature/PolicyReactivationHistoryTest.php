@@ -4,6 +4,9 @@ namespace Tests\Feature;
 
 use App\Imports\RealVidaPaymentWriter;
 use App\Models\BusinessSector;
+use App\Models\Commission;
+use App\Models\CommissionPolicy;
+use App\Models\CommissionStatus;
 use App\Models\InsuranceType;
 use App\Models\Policy;
 use App\Models\PolicyPayment;
@@ -11,6 +14,8 @@ use App\Models\PolicyStatus;
 use App\Models\PolicyStatusHistory;
 use App\Models\ProposalStatus;
 use App\Models\User;
+use App\Services\Commissions\CommissionToDBConverter;
+use App\Services\Commissions\ConsultantCommission;
 use App\Services\PolicyReactivationService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -19,10 +24,14 @@ use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * LF-100262 — every reactivation leaves a 'reactivated' row in
- * policy_status_histories, dated by the BUSINESS date (the day the policy
- * became active again), so «Recuperados» on the dashboards counts it in the
- * right month. Registration time lives in created_at.
+ * LF-100262 — «Recuperados» counts REAL recoveries only (André 05/10): a policy
+ * that was considered cancelled and came back, through the anuladas list sync
+ * (rvs:sync-policy-statuses --complete) or the manual route. Each writes ONE
+ * 'reactivated' row dated by the business date; registration time is
+ * created_at. The import's self-heal of a FALSE cancellation (annulled receipt
+ * reissued for a period that still has a live receipt) writes an 'active' row,
+ * which neither the dashboard nor the LF-150 'R' credit reads. Re-runs and
+ * re-imports must not flap.
  */
 class PolicyReactivationHistoryTest extends TestCase
 {
@@ -49,25 +58,30 @@ class PolicyReactivationHistoryTest extends TestCase
                 (new ProposalStatus())->forceFill(['slug' => $slug, 'name' => $name, 'business_sector_id' => $sector])->save();
             }
         }
+        CommissionStatus::firstWhere('slug', 'pending-receipt')
+            ?? CommissionStatus::forceCreate(['name' => 'Pendente de Recibo', 'slug' => 'pending-receipt']);
         $this->type = InsuranceType::forceCreate([
-            'business_sector_id' => 1, 'name' => 'Vida Teste', 'slug' => 'vida-teste', 'rv_code' => 'VT',
+            'business_sector_id' => 1, 'name' => 'Vida Teste', 'slug' => 'vida-teste', 'rv_code' => 'VT', 'acronym' => 'VT',
         ]);
         $this->active = PolicyStatus::firstWhere('slug', 'active')
             ?? PolicyStatus::forceCreate(['name' => 'Ativa', 'slug' => 'active']);
-        // Registration (import / click) happens on 4 Oct; the business events are in Aug/Sep.
+        PolicyStatus::firstWhere('slug', 'cancelled')
+            ?? PolicyStatus::forceCreate(['name' => 'Cancelada', 'slug' => 'cancelled']);
+        // Registration (import / sync / click) happens on 4 Oct; the business events are in Jul–Sep.
         $this->travelTo(Carbon::create(2026, 10, 4, 10, 0, 0));
     }
 
-    private function cancelledPolicy(string $number): Policy
+    /** A policy cancelled by a previous import (cycle stamped, 'cancelled' row). */
+    private function cancelledPolicy(string $number, string $cancelDate = '2026-07-01'): Policy
     {
         $owner = User::factory()->create(['can_access_insurance' => true]);
         $owner->assignRole('Consultant');
         $policy = Policy::create([
             'number' => $number,
             'start_date' => '2025-01-10',
-            'cancel_date' => '2026-07-01',
+            'cancel_date' => $cancelDate,
             'cancellation_cycle_year' => 2026,
-            'cancellation_cycle_month' => 7,
+            'cancellation_cycle_month' => (int) substr($cancelDate, 5, 2),
             'is_reactivated' => false,
             'base_api' => 100,
             'complementary_api' => 0,
@@ -77,114 +91,261 @@ class PolicyReactivationHistoryTest extends TestCase
             'user_id' => $owner->id,
         ]);
         PolicyStatusHistory::create([
-            'policy_id' => $policy->id, 'status' => 'cancelled', 'effective_date' => '2026-07-01',
+            'policy_id' => $policy->id, 'status' => 'cancelled', 'effective_date' => $cancelDate,
+            'notes' => 'RVS import: cancellation',
         ]);
 
         return $policy;
     }
 
-    private function receipt(Policy $policy, string $number, array $extra): array
+    /** A receipt row for one month's period ('2026-08' → 1–31 Aug, due on the 5th). */
+    private function receipt(Policy $policy, string $month, string $status): array
     {
-        return array_merge([
+        $from = Carbon::parse($month . '-01');
+
+        return [
             'policy_id' => $policy->id,
-            'receipt_number' => $number,
-            'period_from' => '2026-08-01',
-            'period_to' => '2026-08-31',
-        ], $extra);
+            'receipt_number' => "R-{$policy->id}-{$month}-{$status}",
+            'period_from' => $from->toDateString(),
+            'period_to' => $from->copy()->endOfMonth()->toDateString(),
+            'due_date' => $from->copy()->addDays(4)->toDateString(),
+            'payment_status' => $status,
+        ] + ($status === 'paid' ? ['payment_date' => $from->toDateString()] : []);
     }
 
-    private function importAnnulledReceipt(Policy $policy): void
+    private function liveReceipt(Policy $policy, string $month): void
+    {
+        PolicyPayment::create($this->receipt($policy, $month, 'paid'));
+    }
+
+    /** Real Vida import of the annulled receipt for $month (the path that stamps cancellations). */
+    private function importAnnulled(Policy $policy, string $month): void
     {
         $stats = [];
         (new RealVidaPaymentWriter(10, 2026))->applyPayment(
-            $policy->fresh(),
-            $this->receipt($policy, 'R-ANNULLED-' . $policy->id, ['payment_status' => 'cancelled', 'due_date' => '2026-08-05']),
-            true,
-            $stats,
+            $policy->fresh(), $this->receipt($policy, $month, 'cancelled'), true, $stats,
         );
     }
 
-    /** Real Vida import of an annulled receipt, while a live (paid) one exists. */
-    private function importLiftingCancellation(Policy $policy): void
+    /** rvs:sync-policy-statuses --complete with a list that no longer has the policy. */
+    private function syncListWithout(): void
     {
-        PolicyPayment::create($this->receipt($policy, 'R-LIVE-' . $policy->id, [
-            'payment_status' => 'paid', 'due_date' => '2026-09-01', 'payment_date' => '2026-09-12',
-        ]));
-        $this->importAnnulledReceipt($policy);
+        $path = tempnam(sys_get_temp_dir(), 'lf100262_') . '.txt';
+        file_put_contents($path, "Apólices anuladas\n99/999999 OUTRO CLIENTE\n");
+        $this->artisan('rvs:sync-policy-statuses', ['file' => $path, '--complete' => true, '--force' => true])
+            ->assertExitCode(0);
+        @unlink($path);
     }
 
-    private function reactivatedRows(Policy $policy)
+    private function rows(Policy $policy, string $status)
     {
-        return PolicyStatusHistory::where('policy_id', $policy->id)->where('status', 'reactivated')->get();
+        return PolicyStatusHistory::where('policy_id', $policy->id)->where('status', $status)->orderBy('id')->get();
     }
 
-    public function test_real_vida_import_lifting_a_cancellation_writes_a_reactivated_row_dated_by_the_payment(): void
+    // --- (1) self-heal of a FALSE cancellation: never a recovery -------------
+
+    public function test_self_heal_of_a_false_cancellation_writes_an_active_row_not_a_reactivation(): void
     {
         $policy = $this->cancelledPolicy('07/910001');
+        $this->liveReceipt($policy, '2026-07'); // reissued July receipt: the cancellation was false
 
-        $this->importLiftingCancellation($policy);
+        $this->importAnnulled($policy, '2026-07');
 
         $this->assertNull($policy->fresh()->cancel_date);
-        $rows = $this->reactivatedRows($policy);
-        $this->assertCount(1, $rows);
-        // Business date = payment_date of the live receipt (12 Sep), not the import day (4 Oct).
-        $this->assertSame('2026-09-12', $rows[0]->effective_date->toDateString());
-        $this->assertSame('2026-10-04', $rows[0]->created_at->toDateString());
+        $this->assertCount(0, $this->rows($policy, 'reactivated'));
+        $active = $this->rows($policy, 'active')->sole();
+        $this->assertSame(PolicyStatusHistory::NOTE_FALSE_CANCELLATION_LIFTED, $active->notes);
+        $this->assertSame('2026-07-01', $active->effective_date->toDateString());
+        // statusAt reads the false cancellation as undone from its own date.
+        $this->assertSame('active', PolicyStatusHistory::statusAt($policy, Carbon::create(2026, 7, 15)));
     }
 
-    public function test_reimporting_the_same_file_writes_no_second_reactivated_row(): void
+    public function test_reimporting_a_self_healed_policy_writes_nothing_more(): void
     {
         $policy = $this->cancelledPolicy('07/910002');
-        $this->importLiftingCancellation($policy);
+        $this->liveReceipt($policy, '2026-07');
 
-        $this->importAnnulledReceipt($policy);
+        foreach (range(1, 3) as $i) {
+            $this->importAnnulled($policy, '2026-07');
+        }
 
-        $this->assertCount(1, $this->reactivatedRows($policy));
+        $this->assertNull($policy->fresh()->cancel_date);
+        $this->assertCount(1, $this->rows($policy, 'cancelled'));
+        $this->assertCount(1, $this->rows($policy, 'active'));
+        $this->assertCount(0, $this->rows($policy, 'reactivated'));
     }
 
-    public function test_a_cancellation_that_is_not_lifted_writes_no_reactivated_row(): void
+    /** Review A of #540: annulled Jan, paid Mar, annulled Jul; files re-imported out of order. */
+    public function test_an_old_annulled_receipt_does_not_lift_a_later_genuine_cancellation(): void
     {
         $policy = $this->cancelledPolicy('07/910003');
+        Policy::whereKey($policy->id)->update(['cancel_date' => null, 'cancellation_cycle_year' => null, 'cancellation_cycle_month' => null]);
+        PolicyStatusHistory::where('policy_id', $policy->id)->delete();
+        $this->liveReceipt($policy, '2026-03');
 
-        $this->importAnnulledReceipt($policy);
+        foreach (range(1, 3) as $i) {
+            $this->importAnnulled($policy, '2026-07');
+            $this->importAnnulled($policy, '2026-01');
+        }
 
-        $this->assertNotNull($policy->fresh()->cancel_date);
-        $this->assertCount(0, $this->reactivatedRows($policy));
+        $this->assertSame('2026-07-05', Carbon::parse($policy->fresh()->cancel_date)->toDateString());
+        $this->assertCount(1, $this->rows($policy, 'cancelled'));
+        $this->assertCount(0, $this->rows($policy, 'active'));
+        $this->assertCount(0, $this->rows($policy, 'reactivated'));
     }
 
-    public function test_service_dates_the_row_by_the_business_date_and_keeps_registration_in_created_at(): void
+    /** Review B of #540, scenario C: a July receipt cannot undo an August cancellation. */
+    public function test_a_live_receipt_before_the_cancellation_does_not_lift_it(): void
     {
-        $policy = $this->cancelledPolicy('07/910004');
+        $policy = $this->cancelledPolicy('07/910004', '2026-08-05');
+        $this->liveReceipt($policy, '2026-07');
 
-        app(PolicyReactivationService::class)->reactivate($policy, null, 'teste', Carbon::create(2026, 9, 3));
+        $this->importAnnulled($policy, '2026-07');
 
-        $row = $this->reactivatedRows($policy)->sole();
-        $this->assertSame('2026-09-03', $row->effective_date->toDateString());
+        $this->assertSame('2026-08-05', Carbon::parse($policy->fresh()->cancel_date)->toDateString());
+        $this->assertCount(0, $this->rows($policy, 'active'));
+    }
+
+    // --- (2) REAL recovery: anuladas list sync / manual route ---------------
+
+    public function test_list_sync_recovery_writes_one_reactivated_row_dated_by_the_first_paid_period_after_the_cancel(): void
+    {
+        $policy = $this->cancelledPolicy('07/910005');
+        $this->liveReceipt($policy, '2026-06'); // before the cancellation: proves nothing
+        $this->liveReceipt($policy, '2026-10'); // a later period
+        $this->liveReceipt($policy, '2026-09'); // first paid period on/after 1 Jul → the return
+
+        $this->syncListWithout();
+
+        $this->assertNull($policy->fresh()->cancel_date);
+        $row = $this->rows($policy, 'reactivated')->sole();
+        $this->assertSame('2026-09-01', $row->effective_date->toDateString());
         $this->assertSame('2026-10-04', $row->created_at->toDateString());
     }
 
-    public function test_service_without_a_known_business_date_uses_today(): void
+    public function test_list_sync_recovery_without_a_paid_receipt_is_dated_the_sync_day(): void
     {
-        $policy = $this->cancelledPolicy('07/910005');
+        $policy = $this->cancelledPolicy('07/910006');
+        PolicyPayment::create($this->receipt($policy, '2026-08', 'overdue')); // lingering, unpaid
 
-        app(PolicyReactivationService::class)->reactivate($policy, null, 'teste');
+        $this->syncListWithout();
 
-        $this->assertSame('2026-10-04', $this->reactivatedRows($policy)->sole()->effective_date->toDateString());
+        $this->assertSame('2026-10-04', $this->rows($policy, 'reactivated')->sole()->effective_date->toDateString());
     }
 
-    public function test_dashboard_recuperados_counts_both_paths_in_the_business_month(): void
+    public function test_rerunning_the_sync_and_reimporting_the_old_cancellation_do_not_flap(): void
     {
-        $viaImport = $this->cancelledPolicy('07/910006');
-        $this->importLiftingCancellation($viaImport); // business date 12 Sep
-        $viaService = $this->cancelledPolicy('07/910007');
+        $policy = $this->cancelledPolicy('07/910007');
+        $this->liveReceipt($policy, '2026-09');
+
+        foreach (range(1, 3) as $i) {
+            $this->syncListWithout();
+            $this->importAnnulled($policy, '2026-07'); // the July cycle re-imported
+        }
+
+        $this->assertNull($policy->fresh()->cancel_date);
+        $this->assertCount(1, $this->rows($policy, 'cancelled'));
+        $this->assertCount(1, $this->rows($policy, 'reactivated'));
+    }
+
+    public function test_a_new_cancellation_after_the_recovery_is_still_stamped(): void
+    {
+        $policy = $this->cancelledPolicy('07/910008');
+        $this->liveReceipt($policy, '2026-08');
+        $this->syncListWithout(); // back on 1 Aug
+
+        $this->importAnnulled($policy, '2026-10'); // genuinely cancelled again in October
+
+        $this->assertSame('2026-10-05', Carbon::parse($policy->fresh()->cancel_date)->toDateString());
+        $this->assertCount(2, $this->rows($policy, 'cancelled'));
+    }
+
+    public function test_manual_reactivation_is_dated_the_day_of_the_action(): void
+    {
+        $this->seed(\Database\Seeders\RolesSeeder::class);
+        $ceo = User::factory()->create(['can_access_insurance' => true]);
+        $ceo->assignRole('CEO');
+        $policy = $this->cancelledPolicy('07/910009');
+
+        $this->actingAs($ceo)->postJson(route('policy.reactivate', $policy->id))->assertOk();
+
+        $this->assertNull($policy->fresh()->cancel_date);
+        $this->assertSame('2026-10-04', $this->rows($policy, 'reactivated')->sole()->effective_date->toDateString());
+    }
+
+    // --- (3) dashboard «Recuperados» ----------------------------------------
+
+    public function test_dashboard_recuperados_counts_real_recoveries_in_the_business_month_and_not_self_heals(): void
+    {
+        $healed = $this->cancelledPolicy('07/910010');
+        $this->liveReceipt($healed, '2026-07');
+        $this->importAnnulled($healed, '2026-07'); // false cancellation: not a recovery
+
+        $viaSync = $this->cancelledPolicy('07/910011');
+        $this->liveReceipt($viaSync, '2026-09');
+        $this->syncListWithout(); // registered 4 Oct, back on 1 Sep
+
+        $viaService = $this->cancelledPolicy('07/910012');
         app(PolicyReactivationService::class)->reactivate($viaService, null, 'teste', Carbon::create(2026, 8, 20));
 
         $ceo = User::factory()->create(['can_access_insurance' => true]);
         $ceo->assignRole('CEO');
 
-        // Registered on 4 Oct, but the recoveries belong to Aug and Sep — not October.
         $this->actingAs($ceo)->get(route('dashboard.analyse'))->assertInertia(fn (Assert $page) => $page
             ->where('resultados.dash.recuperados', [0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0])
         );
+    }
+
+    // --- (4) LF-150 'R' credit ----------------------------------------------
+
+    private function seedJulyClawback(Policy $policy, float $amount): void
+    {
+        $commission = Commission::create([
+            'month' => 7, 'year' => 2026, 'user_id' => $policy->user_id,
+            'commission_status_id' => CommissionStatus::where('slug', 'pending-receipt')->value('id'),
+            'gross_commission' => -$amount, 'net_amount' => -$amount, 'commission_refund_total' => $amount,
+        ]);
+        CommissionPolicy::create([
+            'commission_id' => $commission->id, 'status' => 'C', 'type' => 'P',
+            'policy_number' => $policy->number, 'start_date' => $policy->start_date, 'cancel_date' => '2026-07-01',
+            'nif' => $policy->taxpayer_number, 'insurance_type' => 'VT', 'payment_splitting' => 'Anual',
+            'total_api' => 100, 'total_commission' => $amount, 'charged_base_ammount' => 0, 'base_api' => 100,
+            'base_rate' => 0, 'base_commission' => 0, 'charged_complementary_ammount' => 0, 'complementary_api' => 0,
+            'complementary_rate' => 0, 'complementary_commission' => 0, 'months_paid' => 0, 'user_id' => $policy->user_id,
+        ]);
+    }
+
+    private function octoberReversal(Policy $policy): ?CommissionPolicy
+    {
+        $user = User::find($policy->user_id);
+        CommissionToDBConverter::saveToDatabase((new ConsultantCommission($user, 10, 2026))->calculate(), $user->id);
+        $october = Commission::where('user_id', $user->id)->where('month', 10)->where('year', 2026)->first();
+
+        return $october
+            ? CommissionPolicy::where('commission_id', $october->id)->where('status', 'R')->where('policy_number', $policy->number)->first()
+            : null;
+    }
+
+    public function test_a_self_healed_policy_gets_no_reversal_credit(): void
+    {
+        $policy = $this->cancelledPolicy('07/910013');
+        $this->seedJulyClawback($policy, 100.00);
+        $this->liveReceipt($policy, '2026-07');
+        $this->importAnnulled($policy, '2026-07');
+        $this->assertNull($policy->fresh()->cancel_date, 'precondition: the false cancellation was lifted');
+
+        $this->assertNull($this->octoberReversal($policy), "A self-heal is not a recovery: no 'R' credit.");
+    }
+
+    public function test_a_real_recovery_gets_the_reversal_credit(): void
+    {
+        $policy = $this->cancelledPolicy('07/910014');
+        $this->seedJulyClawback($policy, 100.00);
+        $this->liveReceipt($policy, '2026-09');
+        $this->syncListWithout();
+
+        $reversal = $this->octoberReversal($policy);
+        $this->assertNotNull($reversal, "A real recovery after a 'C' must get its 'R' credit.");
+        $this->assertEqualsWithDelta(100.00, (float) $reversal->total_commission, 0.001);
     }
 }

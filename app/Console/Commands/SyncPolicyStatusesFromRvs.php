@@ -135,10 +135,14 @@ class SyncPolicyStatusesFromRvs extends Command
                     DB::transaction(function () use ($reactivationService, $candidate) {
                         $policy = Policy::with('proposal')->find($candidate->id);
                         if ($policy) {
+                            // LF-100262: dated by the business date (first paid
+                            // receipt after the cancellation, else today), read
+                            // before reactivate() clears cancel_date.
                             $reactivationService->reactivate(
                                 $policy,
                                 null,
-                                'Reativada — saiu da lista de anuladas RVS (sincronização)'
+                                'Reativada — saiu da lista de anuladas RVS (sincronização)',
+                                PolicyReactivationService::businessDateOfReturn($policy, Carbon::now())
                             );
                         }
                     });
