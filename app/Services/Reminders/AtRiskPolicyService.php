@@ -6,6 +6,7 @@ use App\Models\RvsSnapshotReceipt;
 use App\Models\RvsSync;
 use App\Models\User;
 use App\Services\Rvs\RvsSnapshotSync;
+use App\Support\ClientIdentityScrubber;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -426,14 +427,20 @@ class AtRiskPolicyService
 
         $like = '%' . str_replace(['%', '_'], ['\%', '\_'], $term) . '%';
 
+        // LF-100324 — quem não vê o cliente também não pesquisa por ele: um NIF
+        // ou um nome que devolve linhas confirma quem é o tomador tão bem como
+        // mostrá-lo (o mesmo que ProposalsController faz à pesquisa da lista).
+        $byClient = ! ClientContactVisibility::hidesClientIdentity($this->viewer);
+
         $receipts = $this->scoped($ownerUserIds)
             ->when($reports !== null, fn ($q) => $q->whereIn('report', $reports))
             ->tap(fn ($q) => $this->applyOwner($q, $owner))
             ->with('owner:id,name,phone_number')
-            ->where(function ($q) use ($like, $byOwnerName) {
+            ->where(function ($q) use ($like, $byOwnerName, $byClient) {
                 $q->where('policy_number', 'like', $like)
-                    ->orWhere('holder_name', 'like', $like)
-                    ->orWhere('taxpayer_number', 'like', $like)
+                    ->when($byClient, fn ($w) => $w
+                        ->orWhere('holder_name', 'like', $like)
+                        ->orWhere('taxpayer_number', 'like', $like))
                     ->when($byOwnerName, fn ($w) => $w->orWhereHas('owner', fn ($o) => $o->where('name', 'like', $like)));
             })
             ->tap(fn ($q) => $this->orderDeterministically($q))
@@ -471,14 +478,19 @@ class AtRiskPolicyService
             $receipts->pluck('policy_number'),
         );
         $viewer = $this->viewer;
+        // LF-100324 — os Coordenadores nunca veem o cliente: a linha sai sem
+        // nome nem NIF do tomador, pela mesma limpeza que o detalhe da apólice
+        // e a lista de propostas lhes aplicam. No payload e não no JSX: o que
+        // o browser recebe é o que conta.
+        $hidesClient = ClientContactVisibility::hidesClientIdentity($viewer);
 
         return $receipts->groupBy($key)
-            ->map(function (Collection $group) use ($contacts, $visibility, $viewer) {
+            ->map(function (Collection $group) use ($contacts, $visibility, $viewer, $hidesClient) {
                 $worst = $group->first();
                 $contact = $contacts->contact($worst->taxpayer_number, $worst->policy_id, $worst->holder_name);
                 $showsContact = $visibility->allows($viewer, $worst->policy_id, $worst->policy_number, $worst->report);
 
-                return [
+                $row = [
                     'policy_id'      => $worst->policy_id,
                     'policy_number'  => $worst->policy_number,
                     'holder_name'    => $worst->holder_name,
@@ -502,6 +514,8 @@ class AtRiskPolicyService
                     'reference_mb'   => $worst->reference_mb,
                     'situacao'       => $worst->situacao,
                 ];
+
+                return $hidesClient ? ClientIdentityScrubber::withoutClientIdentity($row) : $row;
             })
             ->values();
         // No re-sort: the groups already come out by days_overdue DESC, because

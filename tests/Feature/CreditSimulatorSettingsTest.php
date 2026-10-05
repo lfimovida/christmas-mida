@@ -464,13 +464,68 @@ class CreditSimulatorSettingsTest extends TestCase
             );
     }
 
+    /**
+     * LF-100420 — com a TAEG desligada (o estado de fábrica), o valor nem
+     * sequer viaja nas props: antes lia-se no código-fonte da página, embora o
+     * componente não o desenhasse. Ligada, volta a viajar — é a âncora que
+     * prova que a chave existe e que o que a retira é o interruptor.
+     */
+    public function test_a_disabled_taeg_is_not_sent_to_the_public_page(): void
+    {
+        $page = $this->publicResults()->viewData('page')['props'];
+
+        $this->assertFalse($page['display']['taegEnabled']);
+        $this->assertNotEmpty($page['scenarios']);
+        foreach ($page['scenarios'] as $scenario) {
+            // Âncora: o resto do cenário continua lá.
+            $this->assertNotEmpty($scenario['banks'][0]['prestacao']);
+            $this->assertArrayNotHasKey('taeg', $scenario);
+            $this->assertArrayNotHasKey('taeg_includes', $scenario);
+            $this->assertArrayNotHasKey('taeg_note', $scenario);
+        }
+        $this->assertStringNotContainsString('"taeg"', json_encode($page['scenarios']));
+        // O texto de compliance também não: um exemplo representativo traz, por
+        // natureza, uma TAEG escrita («… TAEG de 4,2 %»).
+        $this->assertSame('', $page['display']['exemploRepresentativo']);
+        $this->assertSame([], $page['display']['taegIncludes']);
+
+        $this->actingAs($this->admin())
+            ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'taeg_exemplo_representativo' => 'Exemplo com TAEG de 4,2 %',
+            ]))
+            ->assertSessionHasNoErrors();
+        $stillHidden = $this->publicResults(['client_email' => 'segunda@example.com'])->viewData('page')['props'];
+        $this->assertFalse($stillHidden['display']['taegEnabled']);
+        $this->assertSame('', $stillHidden['display']['exemploRepresentativo']);
+        $this->assertStringNotContainsString('4,2 %', json_encode($stillHidden));
+
+        $this->actingAs($this->admin())
+            ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'taeg_enabled' => true,
+                'taeg_exemplo_representativo' => 'Exemplo com TAEG de 4,2 %',
+            ]))
+            ->assertSessionHasNoErrors();
+
+        $enabled = $this->publicResults(['client_email' => 'outra@example.com'])->viewData('page')['props'];
+        $this->assertIsFloat($enabled['scenarios'][0]['taeg']);
+        $this->assertNotEmpty($enabled['scenarios'][0]['taeg_includes']);
+        $this->assertSame('Exemplo com TAEG de 4,2 %', $enabled['display']['exemploRepresentativo']);
+        $this->assertNotEmpty($enabled['display']['taegIncludes']);
+    }
+
     public function test_the_configured_charges_change_the_taeg_on_the_public_page(): void
     {
+        // LF-100420 — a TAEG só viaja nas props com o interruptor ligado.
+        $this->actingAs($this->admin())
+            ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload(['taeg_enabled' => true]))
+            ->assertSessionHasNoErrors();
+
         $withDefaults = $this->publicResults()->viewData('page')['props']['scenarios'][0]['taeg'];
         $this->assertIsFloat($withDefaults);
 
         $this->actingAs($this->admin())
             ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'taeg_enabled' => true,
                 'taeg_charges' => [
                     'seguro_vida' => false,
                     'custos_contratuais' => false,
@@ -1212,9 +1267,11 @@ class CreditSimulatorSettingsTest extends TestCase
                 ->where('display.taegEnabled', false)
                 ->where('display.exemploRepresentativo', '')
                 ->has('scenarios', 4)
-                // A TAEG continua a ser CALCULADA — so nao e mostrada. E o
-                // interruptor de apresentacao, nao de calculo.
-                ->whereNot('scenarios.0.taeg', null)
+                ->whereNot('scenarios.0.banks.0.prestacao', '')
+                // LF-100420 — a TAEG continua a ser CALCULADA (o email e o
+                // interno recebem-na), mas com o interruptor desligado já não
+                // viaja para a página pública: lia-se no código-fonte.
+                ->missing('scenarios.0.taeg')
             );
     }
 

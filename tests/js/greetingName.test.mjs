@@ -15,7 +15,8 @@ import assert from 'node:assert';
 import { build } from 'esbuild';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -45,9 +46,7 @@ export default Dropdown;
 globalThis.route = (name) => '/__route__/' + name;
 globalThis.window = { location: { search: '', pathname: '/', origin: 'http://localhost' }, history: { state: {}, replaceState() {} } };
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'greeting-'));
+const dir = bundleDir('greeting-');
 const stub = (name, src) => { const p = join(dir, `${name}.js`); writeFileSync(p, src); return p; };
 const inertia = stub('inertia', INERTIA_STUB);
 const nothing = stub('nothing', NULL_STUB);

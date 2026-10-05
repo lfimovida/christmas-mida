@@ -29,7 +29,9 @@ final class ReviewProposalsAccess
     public const ROLES = [
         'CEO',
         'Coordinator',
-        'NationalCoordinator',
+        // NationalCoordinator is out: the role has no «Área Administrativa»
+        // (where this card lives) and may not open the page by URL either —
+        // see NationalCoordinatorBlockedRoutes.
         'FinancialDirector',
         'AdministrativeCoordinator',
         'TeamDirector',

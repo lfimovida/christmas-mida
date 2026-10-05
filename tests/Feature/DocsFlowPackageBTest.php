@@ -17,8 +17,10 @@ use Database\Seeders\EmailNotificationTypesSeeder;
 use Database\Seeders\FundingRequiredDocumentsSeeder;
 use Database\Seeders\RolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -46,6 +48,14 @@ class DocsFlowPackageBTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        // Relógio fixo para a classe inteira (LF-100337): os fixtures contam
+        // dias com now()->subDays(), em instantes UTC, e o comando conta-os no
+        // calendário de Lisboa. Perto da meia-noite de Lisboa — e no mês a seguir
+        // à mudança para a hora de verão — as duas contas podem divergir num
+        // dia. Meio-dia de Lisboa fica longe de qualquer fronteira; os testes
+        // que exercitam a fronteira fixam o seu próprio instante.
+        $this->freezeLisbon('2026-09-24 12:00');
 
         $this->seed(RolesSeeder::class);
         BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
@@ -334,22 +344,97 @@ class DocsFlowPackageBTest extends TestCase
         $this->assertSame('Cancelado', $this->runExpiry($proposal)->stage);
     }
 
-    public function test_not_before_holds_a_window_that_closed_before_the_cutoff(): void
+    /**
+     * Instantes em que o corte «hoje» é posto à prova. O corte é uma data do
+     * calendário de Lisboa (o comando lê-a em Europe/Lisbon). O ambiente de
+     * testes corre em UTC (APP_TIMEZONE=UTC no .env, date.timezone=UTC no PHP
+     * do host): entre as 00:00 e as 01:00 de Lisboa no horário de verão, a
+     * data UTC ainda é a de ontem — e ontem é precisamente o dia 30 deste
+     * processo. Foi nessa hora que o teste antigo, com o corte escrito com
+     * now() no fuso da app, falhava (LF-100337).
+     *
+     * Em dev a app corre em Europe/Lisbon (medido a 24/09/2026 no contentor:
+     * APP_TIMEZONE=Europe/Lisbon; o Dockerfile fixa date.timezone=Europe/Lisbon),
+     * e aí now() já dá a data de Lisboa: este cenário é do ambiente de testes,
+     * não de produção. O produto nunca deriva o corte de now() — vem sempre do
+     * operador (--not-before ou DOCS_CANCEL_NOT_BEFORE). O teste fica como
+     * guarda de que o corte é lido no calendário de Lisboa qualquer que seja o
+     * fuso da app.
+     */
+    public static function cutoffInstants(): array
     {
+        return [
+            'verão, 00:30 Lisboa (UTC ainda é ontem)' => ['2026-09-24 00:30'],
+            'verão, 00:59 Lisboa (último minuto da hora)' => ['2026-09-24 00:59'],
+            'verão, 01:07 Lisboa (UTC já é hoje)'      => ['2026-09-24 01:07'],
+            'verão, 23:30 Lisboa'                       => ['2026-09-24 23:30'],
+            'inverno, 00:30 Lisboa (UTC = Lisboa)'      => ['2026-12-15 00:30'],
+        ];
+    }
+
+    /**
+     * Fixa o relógio num instante de Lisboa, expresso no fuso da app. Tem de ir
+     * no fuso da app: com um instante em Europe/Lisbon, o
+     * Carbon::createFromFormat dos casts herda esse fuso e as datas lidas da
+     * base de dados mudam de dia.
+     */
+    private function freezeLisbon(string $lisbon): void
+    {
+        Carbon::setTestNow(
+            Carbon::parse($lisbon, Proposal::DOCS_WINDOW_TIMEZONE)->setTimezone(config('app.timezone'))
+        );
+    }
+
+    #[DataProvider('cutoffInstants')]
+    public function test_not_before_holds_a_window_that_closed_before_the_cutoff(string $lisbonNow): void
+    {
+        $this->freezeLisbon($lisbonNow);
+        $todayLisbon = Carbon::now(Proposal::DOCS_WINDOW_TIMEZONE);
         $proposal = $this->makeProcess(day: 31);
 
+        // Âncora: o processo está mesmo no dia 31 e o dia 30 foi ontem, em Lisboa.
+        $this->assertSame(31, $proposal->docsWindowDay());
+        $this->assertSame(
+            $todayLisbon->copy()->subDay()->format('Y-m-d'),
+            $proposal->docsWindowDeadline()->format('Y-m-d')
+        );
+
         // O dia 30 deste processo foi ontem; um corte de vigência marcado para
-        // hoje deixa-o de fora.
+        // hoje (o hoje do cliente, em Lisboa) deixa-o de fora.
         Artisan::call('docs:check-expired', [
             '--proposal'   => $proposal->id,
-            '--not-before' => now()->format('Y-m-d'),
+            '--not-before' => $todayLisbon->format('Y-m-d'),
         ]);
         $this->assertSame('Documentos requisitados', $proposal->fresh()->stage);
 
         // Com o corte antes do prazo, o mesmo processo é cancelado.
         Artisan::call('docs:check-expired', [
             '--proposal'   => $proposal->id,
-            '--not-before' => now()->subDays(10)->format('Y-m-d'),
+            '--not-before' => $todayLisbon->copy()->subDays(10)->format('Y-m-d'),
+        ]);
+        $this->assertSame('Cancelado', $proposal->fresh()->stage);
+    }
+
+    #[DataProvider('cutoffInstants')]
+    public function test_a_cutoff_on_the_deadline_day_itself_still_cancels(string $lisbonNow): void
+    {
+        // «Só cancela janelas cujo dia 30 caia NESSE dia ou depois»: um corte
+        // igual ao dia 30 não retém o processo. É a fronteira que o corte
+        // escrito em UTC atravessava à meia-noite de Lisboa.
+        $this->freezeLisbon($lisbonNow);
+        $todayLisbon = Carbon::now(Proposal::DOCS_WINDOW_TIMEZONE);
+        $proposal = $this->makeProcess(day: 31);
+
+        // Âncora: dia 31, e o dia 30 (o corte) foi ontem no calendário de
+        // Lisboa — calculado aqui à parte, não lido do próprio modelo.
+        $cutoff = $todayLisbon->copy()->subDay()->format('Y-m-d');
+        $this->assertSame(31, $proposal->docsWindowDay());
+        $this->assertSame($cutoff, $proposal->docsWindowDeadline()->format('Y-m-d'));
+        $this->assertSame('Documentos requisitados', $proposal->stage);
+
+        Artisan::call('docs:check-expired', [
+            '--proposal'   => $proposal->id,
+            '--not-before' => $cutoff,
         ]);
         $this->assertSame('Cancelado', $proposal->fresh()->stage);
     }
@@ -522,6 +607,34 @@ class DocsFlowPackageBTest extends TestCase
             $this->slotUpload($proposal, $req, $first),
             $this->slotUpload($proposal, $req, $second),
         ];
+    }
+
+    /** LF-100476: «Finalizar» que devolve o processo pára o envio agendado aos bancos; marcar rejeitado sozinho não devolve. */
+    public function test_finalizing_a_return_cancels_the_pending_bank_send(): void
+    {
+        \Illuminate\Support\Facades\Mail::fake();
+        $proposal = $this->makeProcess(stage: 'Documentos em validação', submitted: true);
+        [$firstDoc] = $this->seedTwoHolderSubmission($proposal);
+        $send = \App\Models\ScheduledBankSend::create([
+            'proposal_id' => $proposal->id, 'note' => 'Agendado', 'scheduled_at' => now()->subMinute(),
+            'recipients' => [['bank_name' => 'BPI', 'email' => 'gestor@bpi-teste.pt']],
+            'document_ids' => [], 'status' => 'pending', 'created_by' => $this->creditManager->id,
+        ]);
+
+        $this->actingAs($this->creditManager)
+            ->post("/processos/{$proposal->id}/docs/reject-selected", [
+                'document_ids' => [$firstDoc->id],
+                'notes'        => [$firstDoc->id => 'O documento está ilegível.'],
+            ])->assertRedirect();
+        $this->assertSame('pending', $send->fresh()->status, 'marcar rejeitado não devolve o processo');
+
+        $this->actingAs($this->creditManager)->post("/processos/{$proposal->id}/docs/finalizar")->assertSessionHasNoErrors();
+
+        $this->assertSame('failed', $send->fresh()->status);
+        $this->assertTrue(ProposalStatusHistory::where('proposal_id', $proposal->id)
+            ->where('description', 'like', '%Envio agendado cancelado por devolução%')->exists());
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
     }
 
     public function test_rejecting_only_one_holder_returns_the_documentation(): void

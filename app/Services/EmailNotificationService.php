@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\EmailNotificationType;
 use App\Models\EmailNotificationSetting;
 use App\Models\User;
+use App\Support\VisualDesignerAccess;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
@@ -293,6 +294,30 @@ class EmailNotificationService
                 break;
         }
 
+        // LF-100152 — rede de segurança. Num tipo que serve o cliente
+        // (EmailNotificationType::CLIENT_FACING_KEYS) o endereço externo entra
+        // SEMPRE, mesmo que a linha gravada diga «só funções» ou «só emails»:
+        // a página já não deixa gravar isso, mas uma linha anterior a esta
+        // correcção (ou escrita por fora da página) não pode transformar o
+        // pedido RGPD num email só para dentro de casa com sent_at preenchido.
+        // Fica um aviso no log porque a configuração foi, nesse ponto, ignorada.
+        if ($dynamicEmail
+            && filter_var($dynamicEmail, FILTER_VALIDATE_EMAIL)
+            && !$setting->includesFormEmail()) {
+            // loadMissing, não acesso preguiçoso: fora de produção o
+            // AppServiceProvider proíbe lazy loading em modelos hidratados em
+            // lote, e uma linha vinda de um ->get() rebentava aqui.
+            $type = $setting->loadMissing('notificationType')->notificationType;
+            if ($type && $type->isClientFacing()) {
+                $recipients[] = $dynamicEmail;
+                Log::warning(
+                    "Email notification '{$type->key}' is client-facing but its recipient configuration does not include the client"
+                    . " (recipient_type '{$setting->recipient_type}', user_related_field '" . ($setting->user_related_field ?? 'null') . "'):"
+                    . ' the client address was added anyway — fix it in Administração → Definições de Email'
+                );
+            }
+        }
+
         // Add the direct supervisor (responsável hierárquico) when enabled. The
         // base person is the notification's main user-related recipient — usually
         // the consultant (creator_id) or policy owner (user_id), and the newly
@@ -326,6 +351,20 @@ class EmailNotificationService
             }
         }
 
+        // LF-100473 — a Gestora de Crédito atribuída ao processo (credit_manager_id)
+        // junta-se aos destinatários já configurados quando o tipo o pede. É
+        // aditivo: não substitui cargos, emails nem user_related_field. Sem
+        // gestora atribuída não acrescenta nada. Nunca para emails ao cliente.
+        if ($setting->include_credit_manager
+            && $relatedModel
+            && $setting->user_related_field !== 'form_email'
+            && !empty($relatedModel->credit_manager_id)) {
+            $creditManager = User::find($relatedModel->credit_manager_id);
+            if ($creditManager) {
+                $recipients[] = $creditManager;
+            }
+        }
+
         // Remove duplicates
         $uniqueRecipients = [];
         $seenEmails = [];
@@ -333,6 +372,15 @@ class EmailNotificationService
         foreach ($recipients as $recipient) {
             if ($recipient instanceof User) {
                 if ($excludeUserId !== null && $recipient->id === $excludeUserId) {
+                    continue;
+                }
+                // LF-100429 — a Designer 3D (externa, recusada nos processos,
+                // apólices e leads) nunca recebe por email um registo de negócio,
+                // mesmo que ainda esteja em seu nome (creator_id, user_id,
+                // assigned_id…) ou que um admin lhe junte o papel. Só os emails
+                // sobre ela própria (o modelo relacionado é ela) lhe chegam.
+                if (VisualDesignerAccess::restricts($recipient)
+                    && !($relatedModel instanceof User && $relatedModel->is($recipient))) {
                     continue;
                 }
                 if (!in_array($recipient->email, $seenEmails)) {

@@ -1,0 +1,205 @@
+<?php
+
+namespace App\Services\ProcessEmail;
+
+use App\Models\BankContact;
+use App\Models\ProcessEmail;
+use App\Models\Proposal;
+use App\Models\ProposalEmailLog;
+use App\Models\User;
+use App\Services\BankEmailCorrelation;
+use App\Support\ProcessEmailAccess;
+
+/**
+ * Decide se um email da caixa de uma gestora é de um processo, e de qual.
+ *
+ * Duas portas, por esta ordem (decisão do André, 29/09):
+ *
+ *  1. Resposta a um email nosso: um Message-ID de In-Reply-To/References que
+ *     está na nossa base — nas linhas que a plataforma escreveu ao enviar
+ *     (proposal_email_logs.message_id, 24 caracteres aleatórios que ninguém
+ *     adivinha) ou num email de processo já guardado. É a mais fiável porque
+ *     ninguém a reescreve à mão. NUNCA se lê o id do processo de dentro do
+ *     Message-ID (BankEmailCorrelation::proposalIdFromMessageId avisa porquê):
+ *     só conta uma linha que existe.
+ *  2. O token `[LF-n]` no assunto (BankEmailCorrelation::TOKEN_PATTERN, a
+ *     mesma autoridade que o escreve).
+ *
+ * Qualquer das duas só vale se a DONA DA CAIXA gere esse processo
+ * (ProcessEmailAccess::allows). Um assunto é texto que qualquer pessoa
+ * escreve: sem esta verificação, «[LF-5001]» num email para a gestora A metia
+ * o email no processo 5001 da gestora B. Um processo com o consentimento RGPD
+ * retirado também não recebe nada.
+ *
+ * Tudo o que não casa fica fora da plataforma — o poller nem chega a pedir o
+ * corpo desses emails ao servidor.
+ */
+class ProcessEmailMatcher
+{
+    /** Webmail público: um domínio destes não identifica um banco. */
+    private const PUBLIC_DOMAINS = [
+        'gmail.com', 'googlemail.com', 'hotmail.com', 'hotmail.pt', 'outlook.com', 'outlook.pt',
+        'live.com', 'live.com.pt', 'msn.com', 'yahoo.com', 'yahoo.com.br', 'icloud.com', 'me.com',
+        'sapo.pt', 'clix.pt', 'netcabo.pt', 'mail.telepac.pt', 'aeiou.pt', 'iol.pt', 'gmx.com', 'gmx.net',
+        'protonmail.com', 'proton.me', 'lfimovida.pt',
+    ];
+
+    /**
+     * @param  array<string, string>  $headers  nome em minúsculas => valor (MimeParser::parseHeaderBlock)
+     * `ours` diz se o id citado é de um email que SAIU de nós (uma linha que a
+     * plataforma escreveu ao enviar, ou um email dela guardado como enviado).
+     * Um id de um email RECEBIDO foi escolhido por quem o mandou: serve para
+     * juntar a conversa ao processo, nunca para afirmar que um banco respondeu.
+     *
+     * @return array{proposal: Proposal, matched_by: string, log: ?ProposalEmailLog, ours: bool}|null
+     */
+    public function match(User $owner, array $headers): ?array
+    {
+        $references = array_values(array_unique(array_merge(
+            MimeParser::messageIds($headers['in-reply-to'] ?? ''),
+            array_reverse(MimeParser::messageIds($headers['references'] ?? ''))
+        )));
+
+        foreach ($this->replyCandidates($references) as [$proposalId, $log, $ours]) {
+            $proposal = Proposal::find($proposalId);
+            if ($this->usable($owner, $proposal)) {
+                return ['proposal' => $proposal, 'matched_by' => ProcessEmail::MATCHED_BY_REPLY, 'log' => $log, 'ours' => $ours];
+            }
+        }
+
+        $subject = MimeParser::decodeHeader($headers['subject'] ?? '');
+        $proposal = $this->proposalForToken(BankEmailCorrelation::processReferenceFromSubject($subject));
+        if ($this->usable($owner, $proposal)) {
+            return ['proposal' => $proposal, 'matched_by' => ProcessEmail::MATCHED_BY_TOKEN, 'log' => null, 'ours' => false];
+        }
+
+        return null;
+    }
+
+    private function usable(User $owner, ?Proposal $proposal): bool
+    {
+        return $proposal !== null
+            && $proposal->stage !== 'Recusado RGPD'
+            && ProcessEmailAccess::allows($owner, $proposal);
+    }
+
+    /**
+     * Os processos a que os ids citados pertencem, pela ordem em que foram
+     * citados (In-Reply-To primeiro, depois References do mais recente para o
+     * mais antigo).
+     *
+     * @param  array<int, string>  $references
+     * @return array<int, array{0: int, 1: ?ProposalEmailLog, 2: bool}>
+     */
+    private function replyCandidates(array $references): array
+    {
+        if ($references === []) {
+            return [];
+        }
+
+        $variants = [];
+        foreach ($references as $id) {
+            $variants[] = $id;
+            $variants[] = '<' . $id . '>';
+        }
+        $logs = ProposalEmailLog::whereIn('message_id', $variants)->get()
+            ->keyBy(fn ($l) => strtolower(trim((string) $l->message_id, '<>')));
+
+        $hashes = array_filter(array_map(fn ($id) => ProcessEmail::hashMessageId($id), $references));
+        // Por hash, os que SAÍRAM primeiro (um id pode estar guardado nos dois
+        // sentidos, em caixas diferentes).
+        $stored = ProcessEmail::whereIn('message_id_hash', $hashes)
+            ->orderByRaw("direction = 'out' ASC")
+            ->orderBy('id')
+            ->get(['proposal_id', 'message_id_hash', 'direction'])
+            ->keyBy('message_id_hash');
+
+        $out = [];
+        foreach ($references as $id) {
+            $key = strtolower($id);
+            if ($log = $logs->get($key)) {
+                $out[] = [(int) $log->proposal_id, $log, true];
+            }
+            if ($row = $stored->get(ProcessEmail::hashMessageId($id))) {
+                $out[] = [(int) $row->proposal_id, null, $row->direction === ProcessEmail::DIRECTION_OUT];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * O processo que um token nomeia: o número, ou «P<id>» num processo ainda
+     * sem número (BankEmailCorrelation::processReference). Um número repetido
+     * (o índice único pode faltar — ver EnsureProcessNumberIndex) não casa com
+     * nenhum: mais vale ficar fora do que cair no processo errado.
+     */
+    public function proposalForToken(?string $reference): ?Proposal
+    {
+        if ($reference === null || $reference === '') {
+            return null;
+        }
+
+        if (preg_match('/^P(\d+)$/i', $reference, $m)) {
+            $proposal = Proposal::where('business_sector_id', 2)->whereKey((int) $m[1])->first();
+
+            return $proposal && trim((string) $proposal->number) === '' ? $proposal : null;
+        }
+
+        $matches = Proposal::where('business_sector_id', 2)->where('number', $reference)->limit(2)->get();
+
+        return $matches->count() === 1 ? $matches->first() : null;
+    }
+
+    /**
+     * O banco que escreveu, se o remetente é de um banco CONTACTADO neste
+     * processo: o domínio do endereço tem de ser o do email para onde a
+     * plataforma mandou os documentos a esse banco, ou o do contacto registado
+     * do banco. Quando o email responde a um envio concreto, é esse banco que
+     * se testa. Webmail público nunca identifica um banco.
+     */
+    public function bankFor(Proposal $proposal, ?string $fromEmail, ?ProposalEmailLog $repliedTo = null): ?string
+    {
+        $domain = self::domainOf($fromEmail);
+        if ($domain === null || in_array($domain, self::PUBLIC_DOMAINS, true)) {
+            return null;
+        }
+
+        $contacted = ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'documents_sent_to_bank')
+            ->get(['recipient_name', 'recipient_email'])
+            ->groupBy('recipient_name');
+
+        $repliedBank = $repliedTo ? ($repliedTo->context['bank_name'] ?? $repliedTo->recipient_name) : null;
+        if ($repliedBank !== null && ! $contacted->has($repliedBank)) {
+            $repliedBank = null;
+        }
+
+        $matches = [];
+        foreach ($contacted as $bankName => $rows) {
+            $domains = $rows->pluck('recipient_email')->map(fn ($e) => self::domainOf($e))->filter()->all();
+            $registered = self::domainOf(BankContact::where('bank_name', $bankName)->value('email'));
+            if ($registered) {
+                $domains[] = $registered;
+            }
+            if (in_array($domain, $domains, true)) {
+                $matches[] = (string) $bankName;
+            }
+        }
+
+        if ($repliedBank !== null && in_array($repliedBank, $matches, true)) {
+            return $repliedBank;
+        }
+
+        // Dois bancos com o mesmo domínio (grupos bancários): não se adivinha.
+        return count($matches) === 1 ? $matches[0] : null;
+    }
+
+    public static function domainOf(?string $email): ?string
+    {
+        $email = mb_strtolower(trim((string) $email));
+        $at = strrpos($email, '@');
+
+        return $at === false ? null : (substr($email, $at + 1) ?: null);
+    }
+}

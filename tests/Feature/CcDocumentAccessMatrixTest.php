@@ -29,11 +29,35 @@ use Tests\TestCase;
  * propostas de SEGUROS aquela função era a decisão de acesso inteira.
  *
  * Resultado: qualquer utilizador autenticado com um cargo fora das três listas
- * — FinancialDirector, OperationsDirector, MarketingDirector, RealEstateAgent,
- * Trainee — carregava ou apagava o CC de QUALQUER proposta de seguros, por id.
+ * — OperationsDirector, MarketingDirector, RealEstateAgent, Trainee —
+ * carregava ou apagava o CC de QUALQUER proposta de seguros, por id.
  *
  * A matriz corre sobre uma proposta de seguros criada por um consultor sem
  * qualquer relação com o utilizador que a pede, que é o caso interessante.
+ *
+ * LF-100123 alargou a matriz aos outros dois chamadores — GET
+ * documentos/cc/{id}/visualizar e /descarregar, que são os caminhos de LEITURA
+ * do Cartão de Cidadão — ao utilizador SEM cargo nenhum
+ * (getRoleNames()->first() === null não é apanhado por nenhum in_array()/===
+ * da função) e ao mesmo cenário num processo de CRÉDITO com utilizadores
+ * INTERNOS, onde o default-deny é a única decisão.
+ *
+ * DECISÃO DO ANDRÉ, 05/09/2026 (LF-100191): a pergunta que o LF-100123 deixou
+ * em aberto — se o default-deny cortou alguém legítimo — tem resposta.
+ * FinancialDirector e CreditTeamManager DEVEM ver os Cartões de Cidadão; o
+ * acesso transversal da direção financeira e da equipa de crédito é
+ * intencional. Os dois passaram do grupo recusado para o autorizado, com o
+ * mesmo alcance do CEO. Todos os outros — OperationsDirector,
+ * MarketingDirector, AcademyDirector, Trainer, NorthCoordinator,
+ * SouthCoordinator, RealEstateAgent, Trainee e o utilizador sem cargo —
+ * continuam recusados, e é isso que a metade de baixo desta matriz garante.
+ *
+ * LF-100415 (decisões do André de 29/09/2026) mudou três coisas aqui: a regra
+ * passou para App\Support\IdentityDocumentAccess e é a mesma nas duas portas;
+ * a CreditTeamManager deixou de ser transversal (só os processos atribuídos a
+ * ela, e nos seguros só com «Acesso a Seguros»); e o is_interno deixou de
+ * decidir — o checkCreditDocumentsAccess() já não existe. A matriz por cargo ×
+ * setor × is_interno está em tests/Feature/IdentityDocumentOneRuleTest.
  */
 class CcDocumentAccessMatrixTest extends TestCase
 {
@@ -155,7 +179,10 @@ class CcDocumentAccessMatrixTest extends TestCase
 
     private function user(string $role, bool $interno = true): User
     {
-        $user = User::factory()->create(['is_interno' => $interno]);
+        // can_access_insurance explícito (LF-100415): a coluna tem default
+        // TRUE na base, mas o modelo que o factory devolve não o relê — e o
+        // actingAs() usa esse modelo, com o atributo a null (= sem seguros).
+        $user = User::factory()->create(['is_interno' => $interno, 'can_access_insurance' => true]);
         $user->assignRole($role);
 
         return $user;
@@ -213,21 +240,22 @@ class CcDocumentAccessMatrixTest extends TestCase
 
     public static function deniedRoles(): array
     {
+        // Decisão do André de 05/09/2026 (LF-100191): FinancialDirector e
+        // CreditTeamManager SAÍRAM desta lista — ver allowedRoles(). Todos os
+        // que aqui ficam continuam recusados; acrescentar um cargo à
+        // allow-list é uma decisão da L&F, escrita no controlador e aqui, e
+        // não algo que aconteça por omissão.
         return [
-            'FinancialDirector'  => ['FinancialDirector'],
             'OperationsDirector' => ['OperationsDirector'],
             'MarketingDirector'  => ['MarketingDirector'],
             'RealEstateAgent'    => ['RealEstateAgent'],
             'Trainee'            => ['Trainee'],
             'AcademyDirector'    => ['AcademyDirector'],
+            'Trainer'            => ['Trainer'],
             // Estes dois nunca estiveram em nenhuma das listas e caíam por
             // baixo autorizados; ficam explicitamente no default-deny.
             'NorthCoordinator'   => ['NorthCoordinator'],
             'SouthCoordinator'   => ['SouthCoordinator'],
-            // A CTM só existe no crédito: numa proposta de SEGUROS o
-            // checkCreditDocumentsAccess é no-op e nada lhe daria scope —
-            // ver os testes de crédito abaixo para o caminho onde ela passa.
-            'CreditTeamManager'  => ['CreditTeamManager'],
         ];
     }
 
@@ -291,6 +319,15 @@ class CcDocumentAccessMatrixTest extends TestCase
             'CEO'                       => ['CEO'],
             'CreditManager'             => ['CreditManager'],
             'AdministrativeCoordinator' => ['AdministrativeCoordinator'],
+            // LF-100191, decisão do André de 05/09/2026: a direção financeira
+            // vê os Cartões de Cidadão de forma transversal — também numa
+            // proposta de SEGUROS sem qualquer ligação a ela, que é a proposta
+            // em que esta matriz corre.
+            'FinancialDirector'         => ['FinancialDirector'],
+            // A CreditTeamManager SAIU daqui na LF-100415 (decisão do André de
+            // 29/09/2026): uma regra para as duas portas, e para a GC essa
+            // regra é só os processos atribuídos a ela. Ver
+            // tests/Feature/IdentityDocumentOneRuleTest.
         ];
     }
 
@@ -366,5 +403,536 @@ class CcDocumentAccessMatrixTest extends TestCase
         )->assertSuccessful();
 
         $this->assertSame(1, Document::where('proposal_id', $proposal->id)->count());
+    }
+
+    // ——— LF-100123: os caminhos de LEITURA (ver e descarregar) ———
+    //
+    // Os quatro chamadores de checkProposalAccess() são upload, delete, view e
+    // download. Até aqui a matriz só cobria os dois de ESCRITA; a exposição que
+    // o cartão descreve é a de leitura — o CC de um cliente, por id, sem
+    // qualquer ligação ao processo. Estes testes fecham essa metade.
+
+    private function viewCc(User $user, Document $document)
+    {
+        return $this->actingAs($user)->get(
+            route('documents.cc.view', ['id' => $document->id])
+        );
+    }
+
+    private function downloadCc(User $user, Document $document)
+    {
+        return $this->actingAs($user)->get(
+            route('documents.cc.download', ['id' => $document->id])
+        );
+    }
+
+    /** @dataProvider deniedRoles */
+    public function test_role_cannot_view_a_cc_document(string $role): void
+    {
+        $document = $this->makeCcDocument();
+
+        $response = $this->viewCc($this->user($role), $document);
+
+        $response->assertNotFound();
+        // Não é só o estado: a recusa não pode trazer o ficheiro no corpo.
+        $this->assertNull($response->headers->get('Content-Disposition'));
+    }
+
+    /** @dataProvider deniedRoles */
+    public function test_role_cannot_download_a_cc_document(string $role): void
+    {
+        $document = $this->makeCcDocument();
+
+        $response = $this->downloadCc($this->user($role), $document);
+
+        $response->assertNotFound();
+        // Não é só o estado: a recusa não pode trazer o ficheiro no corpo.
+        $this->assertNull($response->headers->get('Content-Disposition'));
+    }
+
+    /** Consultor que não é dono e diretor de equipa fora da equipa: 403, não o ficheiro. */
+    public function test_a_scoped_role_outside_its_scope_cannot_read_the_cc(): void
+    {
+        $document = $this->makeCcDocument();
+
+        $this->viewCc($this->user('Consultant', interno: false), $document)->assertForbidden();
+        $this->downloadCc($this->user('TeamDirector', interno: false), $document)->assertForbidden();
+    }
+
+    /** @dataProvider allowedRoles */
+    public function test_role_can_still_read_a_cc_document(string $role): void
+    {
+        $document = $this->makeCcDocument();
+        $user = $this->user($role);
+
+        $view = $this->viewCc($user, $document);
+        $view->assertSuccessful();
+        $this->assertSame('conteudo', $view->streamedContent());
+
+        $this->downloadCc($user, $document)->assertSuccessful();
+    }
+
+    /** O dono do processo lê o CC do seu cliente — é o caminho legítimo. */
+    public function test_the_owning_consultant_can_still_read_the_cc(): void
+    {
+        $document = $this->makeCcDocument();
+
+        $this->viewCc($this->owner, $document)->assertSuccessful();
+        $this->downloadCc($this->owner, $document)->assertSuccessful();
+    }
+
+    // ——— LF-100123: utilizador SEM cargo nenhum ———
+    //
+    // getRoleNames()->first() devolve null e nenhum dos in_array()/=== o
+    // apanha: é exatamente o input que saía por baixo dos três `if`. Um
+    // utilizador sem cargo existe na prática (conta criada antes da
+    // atribuição, ou cargo removido).
+
+    public function test_a_user_with_no_role_at_all_is_refused_everywhere(): void
+    {
+        $nobody = User::factory()->create(['is_interno' => true]);
+        $this->assertTrue($nobody->getRoleNames()->isEmpty());
+
+        $document = $this->makeCcDocument();
+
+        $this->viewCc($nobody, $document)->assertNotFound();
+        $this->downloadCc($nobody, $document)->assertNotFound();
+        $this->deleteDoc($nobody, $document)->assertNotFound();
+        $this->upload($nobody)->assertNotFound();
+
+        $this->assertDatabaseHas('documents', ['id' => $document->id]);
+        $this->assertSame(1, Document::where('proposal_id', $this->proposal->id)->count());
+    }
+
+    // ——— LF-100123: a mesma matriz num processo de CRÉDITO ———
+    //
+    // Estes casos correm com is_interno = true de propósito: até à LF-100415 o
+    // crédito tinha um segundo guard (checkCreditDocumentsAccess) que recusava
+    // quem não era interno, e um cargo INTERNO fora das listas só era parado
+    // pelo default-deny. O guard saiu (o is_interno já não decide o CC); o
+    // default-deny continua a ser o que estes casos provam.
+
+    /** Um CC arquivado num processo de crédito, ligado ao titular da conta. */
+    private function makeCreditCcDocument(Proposal $proposal, \App\Models\AccountHolder $holder): Document
+    {
+        $path = 'proposals/' . $proposal->id . '/cc_' . uniqid() . '.pdf';
+        Storage::disk('private')->put($path, 'conteudo');
+
+        $doc = new Document();
+        $doc->forceFill([
+            'name'                   => 'Cartao de Cidadao.pdf',
+            'path'                   => $path,
+            'size'                   => 8,
+            'proposal_id'            => $proposal->id,
+            'account_holder_id'      => $holder->id,
+            'document_type'          => 'cc',
+            'identity_document_type' => 'cc',
+            'document_side'          => 'front',
+            'is_sensitive'           => true,
+            'review_status'          => 'pending',
+        ])->save();
+
+        return $doc->fresh();
+    }
+
+    /**
+     * @dataProvider deniedInternalRoles
+     */
+    public function test_internal_role_cannot_reach_a_credit_cc_document(string $role): void
+    {
+        $ctm = $this->user('CreditTeamManager');
+        [$proposal, $holder] = $this->makeFundingProposalFor($ctm);
+        $document = $this->makeCreditCcDocument($proposal, $holder);
+
+        $intruder = $this->user($role, interno: true);
+        $this->assertTrue($intruder->is_interno, 'o caso interessante é o utilizador INTERNO');
+
+        $this->viewCc($intruder, $document)->assertNotFound();
+        $this->downloadCc($intruder, $document)->assertNotFound();
+        $this->deleteDoc($intruder, $document)->assertNotFound();
+
+        $this->actingAs($intruder)->post(
+            route('proposals.cc-documents.upload', ['proposalId' => $proposal->id]),
+            [
+                'file'          => UploadedFile::fake()->create('cc.pdf', 10, 'application/pdf'),
+                'titular_type'  => 'account_holder',
+                'titular_id'    => $holder->id,
+                'document_type' => 'cc',
+                'side'          => 'back',
+            ]
+        )->assertNotFound();
+
+        $this->assertDatabaseHas('documents', ['id' => $document->id]);
+        $this->assertSame(1, Document::where('proposal_id', $proposal->id)->count());
+    }
+
+    /**
+     * Cargos internos que não estão em ramo nenhum da regra (antes da LF-100415
+     * o checkCreditDocumentsAccess() deixava-os passar por serem is_interno).
+     *
+     * O FinancialDirector saiu desta lista em 05/09/2026 (decisão do André,
+     * LF-100191): passou a estar na allow-list, e o caso dele no crédito está
+     * agora em test_the_financial_director_reads_a_credit_cc_document().
+     */
+    public static function deniedInternalRoles(): array
+    {
+        return [
+            'MarketingDirector'  => ['MarketingDirector'],
+            'AcademyDirector'    => ['AcademyDirector'],
+            'OperationsDirector' => ['OperationsDirector'],
+            'NorthCoordinator'   => ['NorthCoordinator'],
+            'SouthCoordinator'   => ['SouthCoordinator'],
+            'Trainer'            => ['Trainer'],
+        ];
+    }
+
+    /** A GC do processo continua a LER o CC do seu processo de crédito (LF-148). */
+    public function test_the_ctm_still_reads_the_cc_of_her_own_credit_process(): void
+    {
+        $ctm = $this->user('CreditTeamManager');
+        [$proposal, $holder] = $this->makeFundingProposalFor($ctm);
+        $document = $this->makeCreditCcDocument($proposal, $holder);
+
+        $this->viewCc($ctm, $document)->assertSuccessful();
+        $this->downloadCc($ctm, $document)->assertSuccessful();
+    }
+
+    /** E o CEO lê em qualquer setor. */
+    public function test_the_ceo_still_reads_a_credit_cc_document(): void
+    {
+        $ctm = $this->user('CreditTeamManager');
+        [$proposal, $holder] = $this->makeFundingProposalFor($ctm);
+        $document = $this->makeCreditCcDocument($proposal, $holder);
+
+        $this->viewCc($this->user('CEO'), $document)->assertSuccessful();
+        $this->downloadCc($this->user('SuperAdmin'), $document)->assertSuccessful();
+    }
+
+    // ——— LF-100191: a decisão do André no caminho de CRÉDITO ———
+
+    /**
+     * A direção financeira lê o CC de um processo de crédito com que não tem
+     * ligação nenhuma — e COM is_interno = false, que é o ponto do teste.
+     *
+     * Até à LF-100415 isto dependia de um ramo explícito à frente do portão
+     * is_interno do crédito (a coluna entrou com ->default(false) e nunca foi
+     * preenchida para trás). Desde a decisão 3 do André (29/09/2026) o
+     * is_interno não decide o CC de ninguém; o teste fica como guarda de que
+     * não volta a decidir o da direção financeira.
+     */
+    public function test_the_financial_director_reads_a_credit_cc_document(): void
+    {
+        $ctm = $this->user('CreditTeamManager');
+        [$proposal, $holder] = $this->makeFundingProposalFor($ctm);
+        $document = $this->makeCreditCcDocument($proposal, $holder);
+
+        $fd = $this->user('FinancialDirector', interno: false);
+        $this->assertFalse((bool) $fd->is_interno, 'o caso interessante é o is_interno por preencher');
+
+        $view = $this->viewCc($fd, $document);
+        $view->assertSuccessful();
+        $this->assertSame('conteudo', $view->streamedContent());
+
+        $this->downloadCc($fd, $document)->assertSuccessful();
+    }
+
+    /** E na escrita também: carrega e apaga o CC do processo de crédito. */
+    public function test_the_financial_director_writes_on_a_credit_cc_document(): void
+    {
+        $ctm = $this->user('CreditTeamManager');
+        [$proposal, $holder] = $this->makeFundingProposalFor($ctm);
+        $document = $this->makeCreditCcDocument($proposal, $holder);
+
+        $fd = $this->user('FinancialDirector', interno: false);
+
+        $this->actingAs($fd)->post(
+            route('proposals.cc-documents.upload', ['proposalId' => $proposal->id]),
+            [
+                'file'          => UploadedFile::fake()->create('cc.pdf', 10, 'application/pdf'),
+                'titular_type'  => 'account_holder',
+                'titular_id'    => $holder->id,
+                'document_type' => 'cc',
+                'side'          => 'back',
+            ]
+        )->assertSuccessful();
+
+        $this->deleteDoc($fd, $document)->assertSuccessful();
+        $this->assertDatabaseMissing('documents', ['id' => $document->id]);
+    }
+
+    /**
+     * Uma GC INTERNA que não está atribuída ao processo alcançava o CC de
+     * qualquer processo de crédito, pelo fallback genérico is_interno. Esse
+     * fallback acabou na LF-100415 (decisão do André de 29/09/2026: a GC só
+     * nos processos atribuídos a ela, nas duas portas). A âncora é
+     * test_the_ctm_still_reads_the_cc_of_her_own_credit_process.
+     */
+    public function test_an_internal_ctm_outside_her_assignment_is_refused_in_credit(): void
+    {
+        $owner = $this->user('CreditTeamManager');
+        [$proposal, $holder] = $this->makeFundingProposalFor($owner);
+        $document = $this->makeCreditCcDocument($proposal, $holder);
+
+        $this->viewCc($owner, $document)->assertSuccessful();
+
+        $other = $this->user('CreditTeamManager', interno: true);
+
+        $this->viewCc($other, $document)->assertForbidden();
+        $this->downloadCc($other, $document)->assertForbidden();
+    }
+
+    /**
+     * Uma GC fora da sua atribuição leva 403 no crédito — marcada como
+     * externa ou interna (ver o teste anterior): desde a LF-100415 a GC só
+     * abre os processos atribuídos a ela, e o is_interno não conta.
+     */
+    public function test_an_external_ctm_outside_her_assignment_is_still_refused_in_credit(): void
+    {
+        $owner = $this->user('CreditTeamManager');
+        [$proposal, $holder] = $this->makeFundingProposalFor($owner);
+        $document = $this->makeCreditCcDocument($proposal, $holder);
+
+        $external = $this->user('CreditTeamManager', interno: false);
+
+        $this->viewCc($external, $document)->assertForbidden();
+        $this->downloadCc($external, $document)->assertForbidden();
+        $this->assertDatabaseHas('documents', ['id' => $document->id]);
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // Revisão adversarial do #288 (06/09/2026)
+    //
+    // A matriz acima cria os utilizadores com is_interno = true (o default do
+    // helper user()). Na base de dados a coluna entrou com ->default(false) e
+    // nunca foi preenchida para trás — o próprio PR usa esse argumento para pôr
+    // o FinancialDirector à frente do portão is_interno. Logo, as linhas reais
+    // do pessoal parecem-se com interno: false, e não com as do factory: metade
+    // da matriz estava a ser provada com uma distribuição que produção não tem.
+    // Estes casos correm a matriz com a distribuição de produção.
+    // ═══════════════════════════════════════════════════════════════════
+
+    /**
+     * Os cargos autorizados leem o CC de seguros com a distribuição de
+     * produção (is_interno = false). Desde a LF-100415 o is_interno não entra
+     * na conta em setor nenhum.
+     *
+     * @dataProvider allowedRoles
+     */
+    public function test_allowed_role_reads_an_insurance_cc_with_the_production_default_of_is_interno(string $role): void
+    {
+        $document = $this->makeCcDocument();
+        $user = $this->user($role, interno: false);
+
+        $this->viewCc($user, $document)->assertSuccessful();
+        $this->downloadCc($user, $document)->assertSuccessful();
+    }
+
+    /**
+     * Os cargos transversais — sem scope de atribuição — chegam ao CC de um
+     * processo de crédito com a caixa is_interno por ticar. No #288 o
+     * SuperAdmin ficou de fora e caía no abort(403) do antigo guard do
+     * crédito; desde a LF-100415 esse guard não existe e o is_interno não
+     * decide o CC de ninguém.
+     *
+     * @dataProvider crossSectorRoles
+     */
+    public function test_cross_sector_role_reads_a_credit_cc_with_the_production_default_of_is_interno(string $role): void
+    {
+        $ctm = $this->user('CreditTeamManager');
+        [$proposal, $holder] = $this->makeFundingProposalFor($ctm);
+        $document = $this->makeCreditCcDocument($proposal, $holder);
+
+        $user = $this->user($role, interno: false);
+        $this->assertFalse((bool) $user->is_interno);
+
+        $view = $this->viewCc($user, $document);
+        $view->assertSuccessful();
+        $this->assertSame('conteudo', $view->streamedContent());
+
+        $this->downloadCc($user, $document)->assertSuccessful();
+    }
+
+    /**
+     * Os cargos que não têm scope próprio em lado nenhum: transversais aos
+     * dois setores por decisão escrita (CEO/CreditManager de sempre,
+     * FinancialDirector desde 05/09/2026, AdministrativeCoordinator desde a
+     * LF-100415, 29/09/2026), e o SuperAdmin porque vê tudo em toda a
+     * aplicação.
+     *
+     * A CreditTeamManager NÃO está aqui de propósito: tem scope de atribuição
+     * nos dois setores — ver test_an_external_ctm_outside_her_assignment_is_still_refused_in_credit().
+     */
+    public static function crossSectorRoles(): array
+    {
+        return [
+            'SuperAdmin'        => ['SuperAdmin'],
+            'CEO'               => ['CEO'],
+            'CreditManager'     => ['CreditManager'],
+            'FinancialDirector' => ['FinancialDirector'],
+            // LF-100415 (decisão do André, 29/09/2026).
+            'AdministrativeCoordinator' => ['AdministrativeCoordinator'],
+        ];
+    }
+
+    /**
+     * O AdministrativeCoordinator num processo de CRÉDITO com a caixa
+     * is_interno por ticar — o estado de produção — levava 403 do antigo
+     * checkCreditDocumentsAccess(). O André respondeu à pergunta que este
+     * teste pinava (LF-100415, 29/09/2026): sim, e o is_interno deixa de
+     * decidir o acesso ao CC. A âncora de recusa no mesmo documento é o
+     * consultor externo, que continua fora do crédito.
+     */
+    public function test_an_external_administrative_coordinator_reads_a_credit_cc(): void
+    {
+        $ctm = $this->user('CreditTeamManager');
+        [$proposal, $holder] = $this->makeFundingProposalFor($ctm);
+        $document = $this->makeCreditCcDocument($proposal, $holder);
+
+        $consultant = $this->user('Consultant', interno: false);
+        $this->viewCc($consultant, $document)->assertForbidden();
+
+        $ac = $this->user('AdministrativeCoordinator', interno: false);
+
+        $this->viewCc($ac, $document)->assertSuccessful();
+        $this->downloadCc($ac, $document)->assertSuccessful();
+    }
+
+    /**
+     * O alargamento de 05/09 tinha dado à CreditTeamManager qualquer CC de
+     * seguros, mesmo marcada como EXTERNA — nos seguros não havia portão
+     * is_interno. A LF-100415 (decisão do André de 29/09/2026) fechou-o: nos
+     * seguros a GC só abre as propostas dela, e só com «Acesso a Seguros».
+     * A direção financeira, transversal, é a âncora na mesma proposta.
+     */
+    public function test_an_external_ctm_no_longer_reaches_an_insurance_cc_that_is_not_hers(): void
+    {
+        $document = $this->makeCcDocument();
+
+        $externalCtm = $this->user('CreditTeamManager', interno: false);
+        $externalFd  = $this->user('FinancialDirector', interno: false);
+
+        $this->viewCc($externalFd, $document)->assertSuccessful();
+        $this->viewCc($externalCtm, $document)->assertForbidden();
+        $this->downloadCc($externalCtm, $document)->assertForbidden();
+    }
+
+    /**
+     * Um Document sem proposta — o CC de um candidato da Academia
+     * (candidate_id), um documento de um imóvel, uma peça da biblioteca — pedido
+     * nas rotas de CC. $document->proposal é null e os dois guards recebem um
+     * parâmetro tipado como Proposal: o TypeError não é uma Exception, escapa ao
+     * catch(\Exception) do controlador e sai 500.
+     *
+     * Duas coisas erradas: os guards nunca chegam a correr (a recusa por
+     * omissão não decide nada) e o 500 distingue «id existe mas não é de
+     * proposta» de «id não existe», que é o oráculo de existência que o 404 do
+     * default-deny se dá ao trabalho de não dar.
+     */
+    public function test_a_cc_route_refuses_a_document_that_has_no_proposal(): void
+    {
+        $path = 'candidates/cc_' . uniqid() . '.pdf';
+        Storage::disk('private')->put($path, 'conteudo');
+
+        $orphan = new Document();
+        $orphan->forceFill([
+            'name'                   => 'Cartao de Cidadao.pdf',
+            'path'                   => $path,
+            'size'                   => 8,
+            'document_type'          => 'cc',
+            'identity_document_type' => 'cc',
+            'is_sensitive'           => true,
+        ])->save();
+
+        $this->viewCc($this->user('MarketingDirector'), $orphan->fresh())->assertNotFound();
+        $this->downloadCc($this->user('MarketingDirector'), $orphan->fresh())->assertNotFound();
+        $this->deleteDoc($this->user('MarketingDirector'), $orphan->fresh())->assertNotFound();
+
+        // Um cargo da allow-list também não pode passar: sem proposta não há
+        // nada a autorizar, e sem a guarda o apagar saía 500 com a mensagem.
+        $ceo = $this->user('CEO');
+        $this->viewCc($ceo, $orphan->fresh())->assertNotFound();
+        $this->downloadCc($ceo, $orphan->fresh())->assertNotFound();
+        $this->deleteDoc($ceo, $orphan->fresh())->assertNotFound();
+        $this->assertDatabaseHas('documents', ['id' => $orphan->id]);
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // A SEGUNDA PORTA: /documentos/{id}/ver e /documentos/{id}/descarregar
+    //
+    // O mesmo ficheiro — a mesma linha da tabela documents — também é servido
+    // pelo DocumentsController, que decide por canAccessDocument() /
+    // userCanSeeProposal() e NÃO por esta matriz. A CCDocumentDisplay.jsx usa
+    // as duas rotas lado a lado (:192 — o CC que o cliente carregou no slot
+    // «Documentos pedidos» vai pela rota genérica; :294 idem), por isso não é
+    // teórico.
+    //
+    // As duas listas não coincidem, e divergem nos DOIS sentidos. Fica pinado
+    // aqui para que a decisão do André seja avaliada nas duas portas.
+    // ═══════════════════════════════════════════════════════════════════
+
+    /**
+     * O OperationsDirector é um dos que «continuam recusados» na rota de CC, e
+     * até à LF-100415 lia o MESMO Cartão de Cidadão pela rota genérica (o
+     * atalho $isAdmin do canAccessDocument()). Agora as duas portas recusam.
+     * Âncora: o consultor dono da proposta lê pela rota genérica.
+     */
+    public function test_a_role_denied_on_the_cc_route_is_denied_on_the_generic_route_too(): void
+    {
+        $document = $this->makeCcDocument();
+
+        $this->actingAs($this->owner)
+            ->get(route('documents.view', $document->id))
+            ->assertSuccessful();
+
+        $od = $this->user('OperationsDirector');
+
+        $this->viewCc($od, $document)->assertNotFound();
+
+        $this->actingAs($od)
+            ->get(route('documents.view', $document->id))
+            ->assertForbidden();
+    }
+
+    /**
+     * E ao contrário: a CreditTeamManager, fora da atribuição, era aceite na
+     * rota de CC e recusada na genérica. Com a LF-100415 as duas recusam.
+     */
+    public function test_a_ctm_outside_her_assignment_is_refused_on_both_routes(): void
+    {
+        $document = $this->makeCcDocument();
+        $ctm = $this->user('CreditTeamManager');
+
+        $this->viewCc($ctm, $document)->assertForbidden();
+
+        $this->actingAs($ctm)
+            ->get(route('documents.view', $document->id))
+            ->assertForbidden();
+    }
+
+    /**
+     * LF-100200 (varredura do #309, 28/09): o mesmo carregamento num processo
+     * retirado — já expurgado — é recusado e não deixa nada no disco. O
+     * controlo é test_the_ctm_still_uploads_on_her_own_credit_process: a mesma
+     * CTM, o mesmo pedido, processo vivo.
+     */
+    public function test_no_cc_is_stored_on_a_process_withdrawn_from_rgpd(): void
+    {
+        $ctm = $this->user('CreditTeamManager');
+        [$proposal, $holder] = $this->makeFundingProposalFor($ctm);
+        Proposal::whereKey($proposal->id)->update(['stage' => 'Recusado RGPD']);
+
+        $this->actingAs($ctm)->post(
+            route('proposals.cc-documents.upload', ['proposalId' => $proposal->id]),
+            [
+                'file'          => UploadedFile::fake()->create('cc.pdf', 10, 'application/pdf'),
+                'titular_type'  => 'account_holder',
+                'titular_id'    => $holder->id,
+                'document_type' => 'cc',
+                'side'          => 'front',
+            ]
+        )->assertForbidden();
+
+        $this->assertSame(0, Document::where('proposal_id', $proposal->id)->count());
+        $this->assertSame([], Storage::disk('private')->allFiles());
     }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Mail;
 
+use App\Mail\Concerns\SetsOutgoingMessageId;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Attachment;
@@ -26,7 +27,7 @@ use Illuminate\Queue\SerializesModels;
  */
 class ProcessDocumentsToBanksMail extends Mailable
 {
-    use Queueable, SerializesModels;
+    use Queueable, SerializesModels, SetsOutgoingMessageId;
 
     public function __construct(
         public string $bankName,
@@ -76,25 +77,6 @@ class ProcessDocumentsToBanksMail extends Mailable
                 'keepSubjectNotice'  => $this->keepSubjectNotice,
             ],
         );
-    }
-
-    /**
-     * Set on the message before it leaves, instead of letting the transport
-     * generate one we would then have to scrape back out.
-     */
-    public function build(): static
-    {
-        if ($this->outgoingMessageId) {
-            $this->withSymfonyMessage(function ($message) {
-                $headers = $message->getHeaders();
-                if ($headers->has('Message-ID')) {
-                    $headers->remove('Message-ID');
-                }
-                $headers->addIdHeader('Message-ID', $this->outgoingMessageId);
-            });
-        }
-
-        return $this;
     }
 
     public function attachments(): array

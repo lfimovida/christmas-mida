@@ -6,6 +6,8 @@ use App\Models\Proposal;
 use App\Models\ProposalEmailLog;
 use App\Models\ProposalRgpdConsent;
 use App\Services\EmailNotificationService;
+use App\Services\WhatsAppService;
+use App\Support\FinancingType;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
@@ -50,8 +52,9 @@ class SendCreditProcessReminders extends Command
 
         $rgpdSent = $this->sendRgpdReminders($proposalId);
         $docsSent = $this->sendDocsReminders($proposalId);
+        $propertySent = $this->sendPropertyDocsReminders($proposalId);
 
-        $this->info("Sent {$rgpdSent} RGPD reminder(s) and {$docsSent} documents reminder(s).");
+        $this->info("Sent {$rgpdSent} RGPD reminder(s), {$docsSent} documents reminder(s) and {$propertySent} property documents reminder(s).");
 
         return self::SUCCESS;
     }
@@ -138,6 +141,26 @@ class SendCreditProcessReminders extends Command
                     $consent->client_email
                 );
 
+                // Same nudge on WhatsApp (LF-152). Outside the $ok guard on
+                // purpose: the two channels are independent, and a holder whose
+                // email bounces is exactly the one for whom WhatsApp is worth
+                // having — the same reasoning dispatchForHolder already applies
+                // to the original request.
+                //
+                // No deadline in the message: a template has a FIXED number of
+                // variables and cannot drop one, but `expires` is false for a
+                // titular added mid-process, who has no deadline to be told about.
+                $financingLabel = FinancingType::labelOrGeneric($proposal->proposalDetails?->financing_type);
+                WhatsAppService::sendToHolder(
+                    $consent->accountHolder,
+                    $proposal,
+                    'rgpd_consent_reminder',
+                    [$consent->client_name, WhatsAppService::processLabel($financingLabel, $proposal), $signingUrl],
+                    "Olá {$consent->client_name}, falta assinar o seu consentimento RGPD no processo de "
+                        . WhatsAppService::processLabel($financingLabel, $proposal)
+                        . " no Grupo L&F. Assine aqui: {$signingUrl} Obrigado.",
+                );
+
                 if ($ok) {
                     $sent++;
                     $this->line("RGPD reminder (day {$day}) → proposal {$proposal->id}, {$consent->client_email}");
@@ -177,8 +200,9 @@ class SendCreditProcessReminders extends Command
                     continue;
                 }
 
-                // A resend resets docs_request_sent_at, restarting the 30-day
-                // window — the anchor date in the key keeps cycles apart.
+                // Only a first send, a deliberate return or a resend after a failed
+                // send restarts docs_request_sent_at (LF-100450) — the anchor date
+                // in the key keeps cycles apart.
                 $anchor = $proposal->docs_request_sent_at->format('Ymd');
                 $dedupeKey = "docs_reminder:proposal:{$proposal->id}:anchor:{$anchor}:day:{$day}";
                 if (ProposalEmailLog::where('dedupe_key', $dedupeKey)->exists()) {
@@ -227,12 +251,55 @@ class SendCreditProcessReminders extends Command
                     $firstHolder->email
                 );
 
+                self::sendDocumentsReminderWhatsApp($proposal, $firstHolder, $details);
+
                 if ($ok) {
                     $sent++;
                     $this->line("Docs reminder (day {$day}) → proposal {$proposal->id}, {$firstHolder->email}");
                 }
             } catch (\Throwable $e) {
                 Log::error('Failed to send funding documents reminder', [
+                    'proposal_id' => $proposal->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $sent;
+    }
+
+    /**
+     * LF-1460 — documentos do imóvel em falta: um lembrete ao 30.º dia de
+     * calendário depois do pedido (Lisboa), só com o que falta. Sem prazo e sem
+     * cancelamento: este pedido não tem janela que feche o processo. O dia
+     * conta-se a partir do último envio, por isso um reenvio recomeça a contagem.
+     */
+    private function sendPropertyDocsReminders(?int $proposalId): int
+    {
+        $proposals = Proposal::query()
+            ->where('business_sector_id', 2)
+            ->whereNotNull('property_docs_requested_at')
+            ->whereNotIn('stage', self::TERMINAL_STAGES)
+            ->when($proposalId, fn ($q) => $q->where('id', $proposalId))
+            ->get();
+
+        $sent = 0;
+        foreach ($proposals as $proposal) {
+            try {
+                if (\App\Services\PropertyDocumentRequestService::daysSinceRequest($proposal)
+                    !== \App\Services\PropertyDocumentRequestService::REMINDER_DAY) {
+                    continue;
+                }
+
+                // A mesma chave por dia que o «Lembrar cliente» da gestora: o
+                // dia 30 nunca leva dois lembretes.
+                if (\App\Services\PropertyDocumentRequestService::sendReminder($proposal)
+                    === \App\Services\PropertyDocumentRequestService::REMINDER_SENT) {
+                    $sent++;
+                    $this->line("Property docs reminder → proposal {$proposal->id}");
+                }
+            } catch (\Throwable $e) {
+                Log::error('Failed to send property documents reminder', [
                     'proposal_id' => $proposal->id,
                     'error'       => $e->getMessage(),
                 ]);
@@ -282,6 +349,32 @@ class SendCreditProcessReminders extends Command
      * is_returned + rejection_lines carry the corrections the devolution email
      * already asked for, so every reminder in that window repeats them.
      */
+    /**
+     * The funding_documents_reminder WhatsApp message, shared by this command
+     * and the staff-triggered reminder on the proposal detail page — the same
+     * reason documentsReminderPayload() is shared: the two entry points must
+     * never end up telling the client different things.
+     *
+     * No deadline and no missing-document list in the message. A template has a
+     * FIXED number of variables and cannot drop one, and the deadline does not
+     * always apply (docsWindowExpires()); the list is what the link is for.
+     */
+    public static function sendDocumentsReminderWhatsApp(Proposal $proposal, $firstHolder, $details): void
+    {
+        $financingLabel = FinancingType::labelOrGeneric($details?->financing_type);
+        $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+
+        WhatsAppService::sendToHolder(
+            $firstHolder,
+            $proposal,
+            'funding_documents_reminder',
+            [$firstHolder?->name, WhatsAppService::processLabel($financingLabel, $proposal), $uploadUrl],
+            "Olá {$firstHolder?->name}, continuam em falta documentos no seu processo de "
+                . WhatsAppService::processLabel($financingLabel, $proposal)
+                . " no Grupo L&F. Pode enviá-los aqui: {$uploadUrl} Obrigado.",
+        );
+    }
+
     public static function documentsReminderPayload(
         Proposal $proposal,
         $firstHolder,

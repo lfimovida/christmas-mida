@@ -1,4 +1,4 @@
-import { router } from "@inertiajs/react";
+import { router, usePage } from "@inertiajs/react";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import ProductionChart from "@/Components/Dashboard/ProductionChart";
 // Kept: the "Produção Pessoal Mensal" charts are hidden further down, ready to
@@ -18,7 +18,8 @@ import {
 import { IoIosCheckmarkCircle } from "react-icons/io";
 import { MdCancel } from "react-icons/md";
 import { TbClockHour9Filled } from "react-icons/tb";
-import { format, startOfMonth, endOfMonth } from "date-fns";
+import { format, parseISO, startOfMonth, endOfMonth } from "date-fns";
+import { formatDatePt } from "@/lib/formatPtDate";
 import FilterBadge from "@/Components/Dashboard/FilterBadge";
 import InfoTip from "@/Components/InfoTip";
 
@@ -30,8 +31,10 @@ const PERIOD_NOTE = "Por defeito conta o mês atual; «Desde sempre» retira o l
 const HINTS = {
     wallet:
         "Soma da API (base + complementar) de todas as tuas apólices sem data de cancelamento, desde a data de início da tua carteira, sem limite de período. O valor à direita é o limiar de desbloqueio da carteira pessoal (20 000 API por defeito; pode ter um valor individual). O desbloqueio propriamente dito é calculado na geração de comissões sobre os 12 meses a partir dessa data — por isso a barra pode encher antes de a carteira desbloquear.",
-    fundingTarget:
-        "Soma do valor das escrituras registadas pela Direção Financeira em teu nome no ano civil em curso, comparada com a meta anual da L&F de financiamentos (375 000 € por defeito). Escrituras feitas mas ainda por registar não entram.",
+    // Names the first day of the window when the server sends it (LF-1390:
+    // 12 meses móveis, decided by André on 21/09/2026).
+    fundingTarget: (from) =>
+        `Soma do valor das escrituras registadas pela Direção Financeira em teu nome nos últimos 12 meses (12 meses móveis${from ? `, desde ${formatDatePt(parseISO(from))}` : ""}), comparada com a meta de financiamentos da L&F para 12 meses (375 000 € por defeito). Cada escritura conta durante um ano a partir da sua data, por isso a barra não volta a zero em janeiro. Escrituras feitas mas ainda por registar não entram.`,
     activePolicies:
         `Apólices tuas no estado «Ativa» e sem data de cancelamento. Período pela data de início da apólice. ${PERIOD_NOTE}`,
     cancelledPolicies:
@@ -177,7 +180,11 @@ export default function PersonalDashboard({ resultados }) {
     // it defaults to the whole team, so a personal count of 5 opened a list of 6.
     // The status id pre-selects the list's own status filter, so "Canceladas"
     // lands on cancelled policies rather than on everything.
-    const policiesLink = (policyStatusId = null) => route('proposal.review', {
+    // No link where «Rever Propostas» refuses the viewer (the Coordenador
+    // Nacional — NationalCoordinatorBlockedRoutes): the counter stays, unlinked.
+    const canReview = usePage().props?.routeAccess?.reviewProposals !== false;
+
+    const policiesLink = (policyStatusId = null) => canReview && route('proposal.review', {
         view: 'policies',
         user_id: resultados?.viewer_id,
         ...(policyStatusId ? { policy_status_id: policyStatusId } : {}),
@@ -189,7 +196,7 @@ export default function PersonalDashboard({ resultados }) {
     // expands — see ProposalStatus::PENDING_FILTER_VALUE. Like every other
     // counter here it carries the period, which periodParams() renders as the
     // month or as the unbounded range the picker labels "Desde sempre".
-    const proposalsLink = (statusId = null) => route('proposal.review', {
+    const proposalsLink = (statusId = null) => canReview && route('proposal.review', {
         user_id: resultados?.viewer_id,
         ...(statusId ? { status_id: statusId } : {}),
         ...periodParams('insurance_proposals'),
@@ -322,12 +329,13 @@ export default function PersonalDashboard({ resultados }) {
             </div>
 
             <div className="mt-6 sm:mt-8 md:mt-10 w-full h-full flex flex-col items-center" data-dashboard-card="Meta de financiamentos">
-                {/* "Anual" is now true: the value on the left is the deeds of
-                    the current calendar year (DashboardController::index scopes
-                    the sum since LF-1390), measured against the annual_amount
-                    setting getFundingAnnualTarget() resolves. Before that the
-                    sum was every deed ever, and the caption deliberately avoided
-                    the word. */}
+                {/* The value on the left is the deeds of the last 12 rolling
+                    months (DashboardController::index, LF-1390 — André's
+                    decision of 21/09/2026, replacing the calendar year),
+                    measured against the annual_amount setting
+                    getFundingAnnualTarget() resolves. The caption says "12
+                    meses" rather than "anual" so nobody reads it as
+                    January–December. */}
                 {/* Same rule as the wallet bar: once the target is met it stops
                     being a target, so it moves off the bar and into the
                     sentence. Left where it was, the question "quanto te falta?"
@@ -336,13 +344,13 @@ export default function PersonalDashboard({ resultados }) {
                 <span className="inline-flex items-center gap-1.5">
                     {fundingReached ? (
                         <span className="text-center text-xs text-green-600 font-bold">
-                            ✓ Meta anual da L&amp;F de financiamentos atingida — {maxValueFunding.toLocaleString("de-DE")} €
+                            ✓ Meta da L&amp;F de financiamentos dos últimos 12 meses atingida — {maxValueFunding.toLocaleString("de-DE")} €
                         </span>
                     ) : (
-                        <span className="text-center text-xs">Quanto te falta para atingir a meta anual da L&amp;F de financiamentos</span>
+                        <span className="text-center text-xs">Quanto te falta para atingir a meta da L&amp;F de financiamentos dos últimos 12 meses</span>
                     )}
                     <InfoTip label='O que conta em "Meta de financiamentos"' side="bottom">
-                        {HINTS.fundingTarget}
+                        {HINTS.fundingTarget(resultados?.funding?.from)}
                     </InfoTip>
                 </span>
                 <div className="mt-5 relative w-full h-8 sm:h-10 rounded-full bg-secondary">

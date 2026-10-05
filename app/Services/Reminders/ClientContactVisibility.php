@@ -31,6 +31,10 @@ use Illuminate\Support\Facades\DB;
  *      «overdue» lá guardado pode ter semanas e o recibo já estar pago (em dev,
  *      a 23/09: 11 apólices em cobrança ganhavam o telefone só por isso). Esses
  *      dois estados vêm apenas do snapshot, que é a fotografia actual;
+ *      2b. um recibo que a Real Vida já mostrou ANULADO numa sincronização
+ *      (rvs_cancelled_receipts, LF-100330) — o mesmo «para sempre» para o
+ *      recibo anulado que sai do snapshot antes de um fecho de comissões o
+ *      escrever em policy_payments; sem isto perdia-se;
  *   3. a apólice está anulada na plataforma (cancel_date preenchida).
  *
  * «Em cobrança» e «cobrado» não são razão. O aniversário é razão por si
@@ -66,13 +70,23 @@ class ClientContactVisibility
     /** @var array<string,true> */
     private array $policyNumbers = [];
 
+    /**
+     * LF-100324 — este papel não vê o cliente de todo: nem contacto, nem nome,
+     * nem NIF. É a mesma lista que tira o contacto (NEVER_ROLES), não uma
+     * segunda: quem nunca vê o telefone também não recebe quem é o tomador.
+     */
+    public static function hidesClientIdentity(?User $viewer): bool
+    {
+        return $viewer !== null && $viewer->hasAnyRole(self::NEVER_ROLES);
+    }
+
     /** O que o papel do utilizador decide antes de olhar para a apólice. */
     public static function roleVerdict(?User $viewer): ?bool
     {
         if (! $viewer) {
             return null;
         }
-        if ($viewer->hasAnyRole(self::NEVER_ROLES)) {
+        if (self::hidesClientIdentity($viewer)) {
             return false;
         }
         if ($viewer->hasAnyRole(self::FULL_ACCESS_ROLES)) {
@@ -124,6 +138,15 @@ class ClientContactVisibility
                     ->get(['policies.id', 'policies.number'])
                     ->each(fn ($r) => $v->mark((int) $r->id, $r->number));
             }
+
+            // 2b. Recibo visto anulado numa sincronização RVS (fica para sempre).
+            DB::table('rvs_cancelled_receipts')
+                ->where(fn ($q) => $q
+                    ->when($ids->isNotEmpty(), fn ($w) => $w->orWhereIn('policy_id', $ids->all()))
+                    ->when($numbers->isNotEmpty(), fn ($w) => $w->orWhereIn('policy_number', $numbers->all())))
+                ->distinct()
+                ->get(['policy_id', 'policy_number'])
+                ->each(fn ($r) => $v->mark($r->policy_id ? (int) $r->policy_id : null, $r->policy_number));
 
             // 1. Recibo no snapshot RVS num dos relatórios com razão.
             DB::table('rvs_snapshot_receipts')

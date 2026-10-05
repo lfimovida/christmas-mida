@@ -403,14 +403,14 @@ class FineSubmissionStorageTest extends TestCase
         $bank = BankContact::create(['bank_name' => 'Banco Teste']);
         $proposal = $this->makeCreditProposal($this->makeUser('Consultant'));
 
-        $submit = function () use ($proposal, $bank) {
+        $submit = function (array $choice = []) use ($proposal, $bank) {
             $extractionId = $this->actingAs($this->analyst())->post(
                 route('process.analyze-fine', $proposal->id),
                 ['fine' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf'), 'bank_contact_id' => $bank->id]
             )->json('extraction_id');
             return $this->actingAs($this->analyst())->postJson(
                 route('process.fines.submit-analysed', $proposal->id),
-                ['extraction_id' => $extractionId, 'bank_contact_id' => $bank->id]
+                ['extraction_id' => $extractionId, 'bank_contact_id' => $bank->id] + $choice
             );
         };
 
@@ -418,7 +418,8 @@ class FineSubmissionStorageTest extends TestCase
         $oldFine = BankFine::findOrFail($first->json('bank_fine.id'));
         $oldPath = $oldFine->path;
 
-        $second = $submit();
+        // LF-100380: substituir é uma escolha da GC no diálogo, não automático.
+        $second = $submit(['fine_action' => 'replace', 'replace_fine_id' => $oldFine->id]);
 
         // One row for the bank, and it is the NEW one; the old file is gone.
         $this->assertSame(1, BankFine::where('proposal_id', $proposal->id)->count());
@@ -661,6 +662,14 @@ class FineSubmissionStorageTest extends TestCase
             ['file' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf')]
         );
         $fine = BankFine::where('proposal_id', $proposal->id)->firstOrFail();
+        // LF-100480: só se serve a FINE de um banco que o Mapa oferece.
+        $proposal->forceFill(['bank_choice_scenario_index' => 0])->save();
+        $fine->forceFill(['bank_name' => 'CGD'])->save();
+        \App\Models\FundingSimulationMap::create([
+            'proposal_id' => $proposal->id, 'scenario_index' => 0, 'scenario_name' => 'Cenário 1',
+            'scenario_type' => $fine->scenario_type,
+            'bank_name' => $fine->bank_name, 'prestacao' => '350,00€', 'duracao' => '30', 'seguro_vida' => '40,00€', 'multirriscos' => '20,00€',
+        ]);
 
         $response = $this->get(route('public.bank-choice.fine', [
             'token'  => $proposal->bank_choice_token,
@@ -961,13 +970,13 @@ class FineSubmissionStorageTest extends TestCase
             route('process.analyze-fine', $proposal->id),
             ['fine' => UploadedFile::fake()->create('v1.pdf', 10, 'application/pdf'), 'bank_name' => 'Banco Teste']
         )->json('extraction_id');
-        $this->actingAs($analyst)->postJson(route('process.fines.submit-analysed', $proposal->id), ['extraction_id' => $first, 'bank_name' => 'Banco Teste'])->assertStatus(200);
+        $firstFine = $this->actingAs($analyst)->postJson(route('process.fines.submit-analysed', $proposal->id), ['extraction_id' => $first, 'bank_name' => 'Banco Teste'])->assertStatus(200)->json('bank_fine.id');
 
         $second = $this->actingAs($analyst)->post(
             route('process.analyze-fine', $proposal->id),
             ['fine' => UploadedFile::fake()->create('v2.pdf', 10, 'application/pdf'), 'bank_name' => 'Banco Teste']
         )->json('extraction_id');
-        $this->actingAs($analyst)->postJson(route('process.fines.submit-analysed', $proposal->id), ['extraction_id' => $second, 'bank_name' => 'Banco Teste'])->assertStatus(200);
+        $this->actingAs($analyst)->postJson(route('process.fines.submit-analysed', $proposal->id), ['extraction_id' => $second, 'bank_name' => 'Banco Teste', 'fine_action' => 'replace', 'replace_fine_id' => $firstFine])->assertStatus(200);
 
         $this->assertSame(1, BankFine::where('proposal_id', $proposal->id)->count());
         $this->assertNull(FineExtraction::findOrFail($first)->stored_path);

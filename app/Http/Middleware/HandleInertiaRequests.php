@@ -2,7 +2,11 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\Features;
 use App\Support\MidaAccess;
+use App\Support\MidaVisualAssets;
+use App\Support\RouteRoleGate;
+use App\Support\VisualDesignerAccess;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -18,7 +22,7 @@ class HandleInertiaRequests extends Middleware
     /**
      * Determine the current asset version.
      */
-    public function version(Request $request): string|null
+    public function version(Request $request): ?string
     {
         return parent::version($request);
     }
@@ -41,6 +45,7 @@ class HandleInertiaRequests extends Middleware
         // capabilities from the environment (MIDA_AVATAR_ROLES / MIDA_VOICE_ROLES).
         // Both are false whenever $midaEnabled is — a capability never opens the door.
         $midaAvatar = $midaEnabled && MidaAccess::avatarForUser($user, $request);
+        $designer = VisualDesignerAccess::restricts($user);
         $midaVoice = $midaEnabled && MidaAccess::voiceForUser($user, $request);
 
         return [
@@ -61,15 +66,66 @@ class HandleInertiaRequests extends Middleware
             // rota devolvia 404). Nem em `auth` nem em `can`: há páginas que
             // substituem esses props pela sua própria forma (as de leads mandam
             // um `can` delas), e um prop partilhado substituído desaparece.
-            'routeAccess' => [
+            //
+            // LF-100338 — cada entrada chama a guarda da SUA rota (a função ou a
+            // declaração `role:` que a rota usa), nunca uma lista escrita aqui.
+            // HomepageCardRouteCoherenceTest percorre todas as entradas × todos
+            // os papéis e faz o GET da rota: uma entrada nova sem rota no mapa
+            // do teste pára-o.
+            //
+            // LF-1437 — o 3D Designer é recusado em todas estas rotas
+            // (RestrictVisualDesigner): nenhum cartão lhe é oferecido.
+            'routeAccess' => array_map(fn ($allowed) => $designer ? false : $allowed, [
                 'reviewProposals' => \App\Support\ReviewProposalsAccess::allows($user),
+                // Ranking / Documentos / Calendário / Leads: open to everyone except the
+                // Coordenador Nacional (same answer as their routes' middleware).
+                'ranking' => \App\Support\NationalCoordinatorBlockedRoutes::allows($user),
+                'documents' => \App\Support\NationalCoordinatorBlockedRoutes::allows($user),
+                'calendar' => \App\Support\NationalCoordinatorBlockedRoutes::allows($user),
+                'dashboardLeads' => \App\Support\NationalCoordinatorBlockedRoutes::allows($user),
+                // LF-100326 — Casas / Configurações / Estatísticas do Imobiliário
+                // (as três rotas têm o mesmo middleware; os três cartões leem esta).
+                'housingManagement' => \App\Support\HousingManagementAccess::allows($user),
+                'processes' => \App\Support\ProcessManagementAccess::allows($user),
+                // LF-1166 — Processos de Imobiliário (the route's own guard).
+                'realEstateProcesses' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
+                'commissionsFinancial' => \App\Http\Controllers\ComissoesController::canOpenFinancial($user),
+                'dashboardTeam' => \App\Http\Controllers\DashboardController::canOpenTeamTab($user, 'team'),
+                'pdeadsEligible' => RouteRoleGate::allows($user, 'pdeads.eligible'),
+                'financialEscriturados' => RouteRoleGate::allows($user, 'financial.escriturados'),
+                'generateCommissions' => RouteRoleGate::allows($user, 'commissions.generate'),
+                'rvsSync' => RouteRoleGate::allows($user, 'rvs.sync'),
+                // LF-100197 — Pagamentos Internos / Consultores (o `role:` das rotas).
+                'paymentsInternal' => RouteRoleGate::allows($user, 'payments.internal'),
+                'paymentsConsultant' => RouteRoleGate::allows($user, 'payments.consultant'),
+                // LF-100372 — o envelope do topo (caixa inteligente): a mesma
+                // guarda da rota process-email.inbox.
+                'processEmail' => \App\Support\ProcessEmailAccess::canUseMailbox($user),
+            ]),
+            // Card audiences narrower than their routes. Mida navigation reads
+            // these same decisions; they are not authorization for the routes.
+            'homepageNavigation' => [
+                'atRiskPolicies' => \App\Support\HomepageNavigationAccess::atRiskPolicies($user),
+                'personalCommissions' => \App\Support\HomepageNavigationAccess::personalCommissions($user),
+                'leadCentre' => \App\Support\HomepageNavigationAccess::leadCentre($user),
             ],
+            // Emails de processo por ler na caixa da própria gestora (o número
+            // no envelope). Só se conta para quem tem o envelope.
+            'processEmailUnread' => $user && \App\Support\ProcessEmailAccess::canUseMailbox($user)
+                ? \App\Http\Controllers\ProcessEmailController::unreadCount($user)
+                : 0,
             // LF-100308 — desenha o cartão «Registos Internos» e o botão «Criar
             // user». A MESMA função que guarda /equipa/criar, para o botão nunca
             // aparecer a quem a rota recusa. Fora de `auth` porque há páginas
             // que substituem esse prop.
             'canRegisterStaff' => StaffManagementAccess::canRegister($user),
             'unreadNotificationsCount' => $user ? $user->unreadNotifications->count() : 0,
+            // LF-1437 — o 3D Designer só chega às rotas de VisualDesignerAccess;
+            // o cabeçalho esconde-lhe as notícias e o sino.
+            'restrictedToVisualAssets' => $designer,
+            // LF-100391 — as categorias do «Novo ticket» da barra de topo (a
+            // janela vive no layout, em todas as páginas autenticadas).
+            'ticketCategories' => $user ? \App\Http\Controllers\SupportTicketController::categoryOptions() : [],
             // LF-100276 (adenda) — QUEM está autenticado, como um escalar estável.
             //
             // Existe para quem vive FORA do <App> e tem de saber que a PESSOA
@@ -93,6 +149,12 @@ class HandleInertiaRequests extends Middleware
             // This user's role gets the 3D avatar (otherwise the widget shows the static portrait
             // and never fetches the three.js chunk).
             'midaAvatar' => $midaAvatar,
+            'midaVisualAssetsEnabled' => (bool) config('services.mida.visual_assets_enabled'),
+            'suppressMidaMount' => $request->routeIs('admin.mida-assets.preview'),
+            'midaVisualAssets' => fn () => $midaAvatar && ! $request->routeIs('admin.mida-assets.preview')
+                ? MidaVisualAssets::activeUrls() : null,
+            'canManageMidaVisualAssets' => (bool) ($user && config('services.mida.visual_assets_enabled')
+                && ($user->hasAnyRole(['CEO', 'SuperAdmin']) || $user->can('manage mida visual assets'))),
             // This user's role gets the voice: microphone + read-aloud controls.
             'midaVoice' => $midaVoice,
             // Azure Speech tier available (key configured) → the voice, where the role has one,
@@ -105,6 +167,10 @@ class HandleInertiaRequests extends Middleware
                 // mesmo tempo houve uma consequência que quem gravou tem de
                 // ver (ex.: alterar a tabela de IMT remove a confirmação da
                 // L&F). Nem 'success' nem 'error' dizem isso.
+                // LF-100146 usa o mesmo canal: ex. uma devolução registada
+                // enquanto o email ao cliente falhou a validação — sem isto
+                // teria de mentir (success) ou acusar uma falha que não
+                // aconteceu (error).
                 'warning' => $request->session()->get('warning'),
                 // Which banks a partial send reached and which it did not, so
                 // the box can untick the ones that already have the documents
@@ -125,6 +191,24 @@ class HandleInertiaRequests extends Middleware
             'objectiveShortcuts' => $user && $request->routeIs('dashboard*')
                 ? app(\App\Services\FeatureUsage\ShortcutService::class)->topKeys($user)
                 : null,
+            // LF-100124 — the gated /painel/* panels this user can NOT open,
+            // read from DashboardAccess's own route→roles map so a homepage
+            // card and the gate can never disagree. DashboardCard and
+            // ContractsCard render nothing for a denied target instead of
+            // leading to "Acesso Negado". Homepage only — the only page that
+            // draws those cards; null everywhere else.
+            // Route::has(): o mapa pode classificar uma rota antes de ela
+            // existir (uma rota que chega noutro PR em voo — ver o comentário
+            // de 'dashboard.close'). Nomear ao cliente uma rota que não existe
+            // não esconde cartão nenhum e rebenta em quem tente route($nome).
+            'deniedDashboardPanels' => $user && $request->routeIs('homepage')
+                ? array_keys(array_filter(
+                    DashboardAccess::ROUTE_ROLES,
+                    fn (array $roles, string $name) => \Illuminate\Support\Facades\Route::has($name)
+                        && ! $user->hasAnyRole($roles),
+                    ARRAY_FILTER_USE_BOTH
+                ))
+                : null,
             // LF-100167: the credit-intermediation legal disclosure, from
             // config/credit_intermediary.php — the same source the email footer
             // reads. GuestFooter and CreditIntermediationDisclosure render it
@@ -138,6 +222,16 @@ class HandleInertiaRequests extends Middleware
             // this card exists to prevent. It is a static array with no query
             // behind it, so there is nothing to defer.
             'creditIntermediary' => \App\Support\CreditIntermediary::all(),
+            // The real-estate counterpart: the footer variant of the public
+            // real-estate pages reads its contacts and disclosure from here.
+            'realEstateMediator' => \App\Support\RealEstateMediator::all(),
+            // LF-100260: flags por ambiente (EXPERIMENTAL_FEATURES na Coolify,
+            // ligada em dev, ausente em produção). O frontend lê-as por
+            // useFeatures(); o backend por Features::experimental() — a mesma
+            // resposta nos dois lados, por construção.
+            'features' => [
+                'experimental' => Features::experimental(),
+            ],
         ];
     }
 }

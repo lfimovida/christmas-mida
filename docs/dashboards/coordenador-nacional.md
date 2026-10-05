@@ -41,8 +41,9 @@ Convenções (iguais ao consultor): **período por defeito** = mês atual
 (`applyDateRange`); «Desde sempre» (`period=all`) retira o limite; cada
 bloco tem o seu seletor de datas que prevalece. **Atribuição de crédito** =
 `assigned_id ?? creator_id`. **Atribuição de seguros** = `policies.user_id` /
-`proposals.creator_id`. **Rede** = `scope_ids` = todos os ids do papel; em
-«Com equipa» cada pessoa soma também a sua estrutura (`subtreeByRoot`).
+`proposals.creator_id`. **Rede** = `scope_ids` = todos os ids do papel, e cada pessoa conta só a
+própria produção: os separadores de rede nunca somam a estrutura (só o
+separador Equipa o faz, com `subtreeByRoot`).
 
 ## Verificação
 
@@ -80,7 +81,7 @@ Não há utilizadores `NationalCoordinator` em dev (0; há 1 CEO, 1 DDJ, 4 DE,
 | Produção · Seguros (gráfico) | `policies` · rede · ativas · sem `cancel_date` · `YEAR(start_date) = ano` · `SUM(API)` por mês. | sim — 2026: jan 2 293,93 · fev 1 288,32 · mar 2 570,98 · abr 5 039,07 · mai 4 134,24 · jun 3 954,68 · jul 3 743,97 (total 23 025,19 = SQL) | Líquida de cancelamentos. |
 | Produção · Financiamentos (gráfico) | `fundings` · rede · `YEAR(deed_date) = ano` · `SUM(deed_amount)` por mês. | sim — 2026: mar 283 500 · abr 133 278,81 · mai 350 000 · jul 74 860,56 (total 841 639,37 = SQL) | |
 | Produção por consultor (lista) | `SUM(API)` / `SUM(deed_amount)` por `user_id` na rede, no período do bloco «Apólices» / «Escrituras», ordenada; os sem produção contam-se («Outros N …»). | sim (definição lida; soma por pessoa das mesmas linhas dos contadores) | Com 377 pessoas a lista só mostra quem produziu. |
-| Individual / Com equipa | **Não existe nos separadores de rede.** | — | O carrossel já tem TODOS os detentores do papel, por isso «Com equipa» só podia acrescentar pessoas de **outros** papéis: em dev o único DDJ está debaixo de um consultor, e um clique levava «todos os consultores da L&F» de 907 para 969 apólices ativas — os separadores C's e DDJ's deixavam de ser disjuntos. O interruptor fica escondido e um `team_scope=team` escrito à mão é ignorado. Nos dashboards de ramo (DE, DDJ, Coordinator, CEO) continua igual. |
+| Individual / Com equipa | **Já não existe em lado nenhum** (saiu no #367). Nos separadores de rede cada pessoa conta só por si, sem chip; um `team_scope` escrito à mão é ignorado. | — | O carrossel já tem TODOS os detentores do papel, por isso somar a estrutura só podia acrescentar pessoas de **outros** papéis: em dev o único DDJ está debaixo de um consultor, e isso levava «todos os consultores da L&F» de 907 para 969 apólices ativas — os separadores C's e DDJ's deixavam de ser disjuntos. No separador Equipa a estrutura conta sempre, com o chip «Inclui a estrutura» quando alguém do carrossel tem gente abaixo (LF-100336). |
 
 ### Separador DE's (todos os Diretores de Equipa — 4 em dev)
 
@@ -116,7 +117,7 @@ mesmos contadores, mesmos tooltips. Diferenças para um coordenador:
 | Cartão | Para o Coordenador Nacional |
 |---|---|
 | Carteira pessoal (barra API) | Mesmo limiar da linha Consultant (20 000 API, ou valor individual). Mas `WalletUnlockVerifier::supportsRole()` só conhece Consultant e TeamDirector: a flag `wallet_unlocked` de um coordenador **nunca é escrita automaticamente** — a barra pode encher e dizer sempre «por desbloquear». Ver perguntas. |
-| Meta de financiamentos | `getFundingAnnualTarget('NationalCoordinator')` → 375 000 € por defeito (não há linha própria em `commission_settings`). Ver perguntas. |
+| Meta de financiamentos | Escrituras próprias dos **últimos 12 meses móveis** (mesmo cálculo do consultor, LF-1390) contra `getFundingAnnualTarget('NationalCoordinator')` → 375 000 € por defeito (não há linha própria em `commission_settings`). Ver perguntas. |
 | Top 3 Seguros / Financiamentos | Grupo «Toda a rede comercial» (DDJ + DE + consultores, mês anterior). O coordenador lê o pódio mas nunca aparece nele. |
 
 ## «Mais >>» — as listas que cada contador abre
@@ -227,7 +228,7 @@ escapado a uma correção escrita para isto mesmo):
 | `reviewFundingProposal` / `…Post` | `abort(404)` para os coordenadores — fora de alcance |
 | `cancelInsuranceProposal`, `reactivateInsuranceProposal`, `delete*` | só AdministrativeCoordinator / CEO |
 | `ProposalEmissionController` | fluxo de criação: são dados da própria sessão, não de clientes de terceiros |
-| `DashboardController::wallets()` | já anonimiza para os quatro papéis de coordenador |
+| `DashboardController::wallets()` | desde o LF-100408 (decisão do André, 29/09) **não** anonimiza: a coordenação vê nomes reais, só da sua rede (o Coordenador Nacional a rede de produção da empresa — consultores, DE e DDJ, sem o CEO nem outros coordenadores —, os outros a subárvore — `walletScopeIds()`), num separador «Carteiras»; a contagem de apólices não é link para ele, porque /proposta/revisao lhe dá 404 |
 | `DashboardController::production()` | **corrigido aqui**: dizia `=== 'Coordinator'`, por isso um Coordenador Nacional que escrevesse `/painel/producao` via nomes completos e emails de colegas onde o regional vê o primeiro nome. São dados de pessoal, não de clientes, e a página não tem separador em nenhum dashboard — mas o URL é alcançável |
 | `ProcessManagementController` (crédito) | monta o payload à mão e já anonimiza email, telefone e NIF dos titulares para os quatro papéis — **mas** (a) envia `birth_date` sem condição (`:3233`), (b) anonimiza o nome com `explode(' ', $name)[0] . ' (Anónimo)'`, o padrão que aqui foi substituído por uma constante justamente por deixar passar o primeiro nome verdadeiro, e (c) **procura por nome de titular** (`:1954`), o mesmo oráculo descrito acima. É a superfície do LF-100236 (`task15` reescreve este ficheiro), por isso fica **assinalado para esse card** em vez de corrigido aqui |
 
@@ -285,7 +286,8 @@ quiser coordenadores a reatribuir, volta em card próprio.
 4. **Anonimização no payload** (nome e NIF do tomador) e **fim da
    reatribuição** para os papéis de coordenador — ver a secção anterior.
 5. **«Com equipa» desligado nos separadores de rede** — mantinha as contas
-   disjuntas (ver a tabela do C's).
+   disjuntas (ver a tabela do C's). *(Depois o #367 tirou o interruptor de
+   todo.)*
 6. **«Mais >>» com marcador `scope=network`** em vez de enumerar todos os ids
    no URL.
 
@@ -311,6 +313,7 @@ quiser coordenadores a reatribuir, volta em card próprio.
    próprio do papel — o mesmo que faziam antes.
 7. **Reatribuição pelo coordenador** — retirada (ver acima). Se era
    intencional, é um card próprio para a repor.
-7. As perguntas do LF-1390 (ano civil vs 12 meses, carteira sem janela,
-   propostas «Cancelada», funil de propostas, produção líquida) aplicam-se
-   igualmente.
+7. As perguntas do LF-1390 (carteira sem janela, propostas «Cancelada»,
+   funil de propostas, produção líquida) aplicam-se igualmente. A de «ano
+   civil vs 12 meses» foi decidida pelo André a 21/09/2026: 12 meses móveis,
+   já aplicado a este Pessoal.

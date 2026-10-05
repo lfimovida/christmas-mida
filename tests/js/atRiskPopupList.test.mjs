@@ -10,7 +10,8 @@
 import assert from 'node:assert';
 import { build } from 'esbuild';
 import React from 'react';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { render, act } from './reactHarness.mjs';
@@ -27,9 +28,7 @@ export const Head = () => null;
 
 globalThis.route = (name) => '/__route__/' + name;
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'atrisk-list-'));
+const dir = bundleDir('atrisk-list-');
 const stub = join(dir, 'inertia-stub.js');
 writeFileSync(stub, INERTIA_STUB);
 const out = join(dir, 'popup.mjs');
@@ -124,6 +123,20 @@ test('«Fechar» numa linha tira só essa; com uma só volta ao pop-up em destaq
     assert.ok(textOf(tree).includes('7/100003'), 'mas a última continua');
     assert.strictEqual(buttons(tree, 'Fechar tudo').length, 0);
     assert.strictEqual(buttons(tree, 'Fechar').length, 1);
+});
+
+test('cada linha tem a cor do seu nível; a caixa não herda o vermelho do cancelado', () => {
+    const RED = '#E5382F';
+    const tree = mount([policy(1, { level: 5 }), policy(2, { level: 3 }), policy(3, { level: 1 })]);
+    const [cancelled, late21, late] = rows(tree);
+
+    assert.ok(cancelled.props.style.background.includes(RED), 'o cancelado é vermelho');
+    assert.ok(!late21.props.style.background.includes(RED), 'o atraso ≥21 dias não é vermelho');
+    assert.ok(!late.props.style.background.includes(RED), 'o atraso inicial não é vermelho');
+    assert.notStrictEqual(late21.props.style.background, late.props.style.background, 'níveis diferentes, cores diferentes');
+
+    const dialog = all(tree, (n) => n.props?.role === 'dialog')[0];
+    assert.ok(!dialog.props.style.background.includes(RED), 'a caixa da lista é neutra');
 });
 
 test('as fechadas hoje não voltam', () => {

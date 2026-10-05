@@ -20,10 +20,12 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use App\Exceptions\InsurerHttpException;
 use App\Exceptions\InsurerRejectedSimulationException;
+use App\Exceptions\InsurerNotConfiguredException;
 use App\Exceptions\InsurerUnavailableException;
 use App\Services\CreditSimulatorSettings;
 use App\Services\Insurance\HealthPlanPremium;
 use App\Services\Insurance\PersonalAccidentsPremium;
+use App\Services\Insurance\RealVidaCredentials;
 use App\Services\Insurance\ProductLimits;
 use App\Services\LeadCaptureService;
 use App\Services\MockModeService;
@@ -413,6 +415,16 @@ class SimulateController extends Controller
             ], 422);
         }
 
+        if ($e instanceof InsurerNotConfiguredException) {
+            // LF-100406: não houve pedido nenhum. O WARNING já saiu (um por
+            // dia, em RealVidaCredentials); um ERROR por visita era o ruído
+            // que este card tira.
+            return response()->json([
+                'success' => false,
+                'error'   => self::INSURER_UNAVAILABLE_MESSAGE,
+            ], 503);
+        }
+
         if ($e instanceof InsurerUnavailableException) {
             // LOW-3: avaria do fornecedor — fica no log, não vai para o
             // GlitchTip (ver o docblock da excepção).
@@ -785,20 +797,15 @@ class SimulateController extends Controller
         // Use different credentials based on API type. The values come from
         // config/services.php (real_vida.vh / real_vida.vp), which is where the
         // RV_USERNAME*/RV_PASSWORD* env vars are read — env() here would return
-        // null under `config:cache` (LF-100177).
-        if ($apiType === 'vh') {
-            // VH uses different credentials
-            $username = config('services.real_vida.vh.username');
-            $password = config('services.real_vida.vh.password');
-        } else {
-            // VP, Saúde, Acidentes Pessoais use the same credentials
-            $username = config('services.real_vida.vp.username');
-            $password = config('services.real_vida.vp.password');
-        }
+        // null under `config:cache` (LF-100177). VP, Saúde e Acidentes Pessoais
+        // partilham o conjunto `vp`.
+        // LF-100406: sem credenciais, InsurerNotConfiguredException AQUI, antes
+        // de qualquer pedido para fora (o `try` abaixo só trata do pedido).
+        $set = RealVidaCredentials::for($apiType === 'vh' ? 'vh' : 'vp');
 
         $credentials = [
-            'Username' => $username,
-            'Password' => $password,
+            'Username' => $set['username'],
+            'Password' => $set['password'],
         ];
 
         try {
@@ -1768,6 +1775,13 @@ class SimulateController extends Controller
                 'success' => false,
                 'error' => 'Failed to fetch professions: ' . $errorMessage,
             ], $response->status());
+        } catch (InsurerNotConfiguredException) {
+            // LF-100406: sem credenciais não se pede nada à Real Vida; o
+            // WARNING já saiu. A página mostra o toast de erro que já tinha.
+            return response()->json([
+                'success' => false,
+                'error' => self::INSURER_UNAVAILABLE_MESSAGE,
+            ], 503);
         } catch (\Exception $e) {
             Log::error("Personal Accidents Professions Exception: " . $e->getMessage(), [
                 'trace' => $e->getTraceAsString()
@@ -1828,6 +1842,13 @@ class SimulateController extends Controller
                 'success' => false,
                 'error' => 'Failed to fetch questions: ' . $errorMessage,
             ], $response->status());
+        } catch (InsurerNotConfiguredException) {
+            // LF-100406: sem credenciais não se pede nada à Real Vida; o
+            // WARNING já saiu. A página mostra o toast de erro que já tinha.
+            return response()->json([
+                'success' => false,
+                'error' => self::INSURER_UNAVAILABLE_MESSAGE,
+            ], 503);
         } catch (\Exception $e) {
             Log::error("Personal Accidents Questions Exception: " . $e->getMessage(), [
                 'trace' => $e->getTraceAsString()
@@ -2531,8 +2552,29 @@ class SimulateController extends Controller
             })
             ->firstOrFail();
 
+        // LF-100331 — uma simulação feita a partir de um microsite guarda o
+        // slug do consultor no form_data (?consultor={slug}, LF-100313). O
+        // slug não é um dado do cliente nem se lê: sai da lista de campos e
+        // volta como o NOME do consultor. Esta vista é um registo interno:
+        // quem pediu a simulação foi aquele consultor, por isso o nome
+        // resolve-se SÓ pelo slug (único na tabela), mesmo que ele já não
+        // venda; micrositeConsultorActive diz se o microsite ainda está vivo
+        // (hasLiveMicrosite, a regra da página pública). Slug desconhecido →
+        // sem linha. Só a resposta muda; a BD fica como está.
+        $formData = is_array($simulation->form_data) ? $simulation->form_data : [];
+        $slug = $formData['consultor'] ?? null;
+        $micrositeAgent = is_string($slug) && $slug !== ''
+            ? \App\Models\User::where('microsite_slug', $slug)->first()
+            : null;
+        if (array_key_exists('consultor', $formData)) {
+            unset($formData['consultor']);
+            $simulation->form_data = $formData;
+        }
+
         return Inertia::render('Simulations/View', [
             'simulation' => $simulation,
+            'micrositeConsultorName' => $micrositeAgent?->name,
+            'micrositeConsultorActive' => (bool) $micrositeAgent?->hasLiveMicrosite(),
         ]);
     }
 

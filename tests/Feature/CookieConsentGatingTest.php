@@ -46,19 +46,19 @@ class CookieConsentGatingTest extends TestCase
         $this->assertStringContainsString("config('tracking.meta_pixel_id')", $blade);
     }
 
-    public function test_tag_ids_are_configurable_and_default_to_the_previously_inlined_ones(): void
+    public function test_tag_ids_default_to_empty_so_a_missing_variable_never_means_production(): void
     {
-        // Defaults preserved so no environment needs changing for the existing
-        // tags to keep working once consent is given.
-        //
-        // Asserted against the DEFAULT written in the config file, not against
-        // the resolved value: this very PR tells you to set these variables on
-        // dev/staging, and reading config() here would fail the moment anyone
-        // follows that advice.
+        // LF-1135 — these defaults WERE the production IDs, "so no environment
+        // needs changing". A default applies exactly where the variable is
+        // absent, which is a fresh staging or a local copy — the environments
+        // that must never touch the real Ads account. On lf-mida, which sets
+        // none of the three, the defaults won and a staging page view reached
+        // production tags.
         $config = $this->trackingConfig();
 
-        $this->assertStringContainsString("env('GOOGLE_ADS_ID', 'AW-17872324702')", $config);
-        $this->assertStringContainsString("env('META_PIXEL_ID', '2216717332158595')", $config);
+        $this->assertStringContainsString("env('GOOGLE_ADS_ID', '')", $config);
+        $this->assertStringContainsString("env('META_PIXEL_ID', '')", $config);
+        $this->assertStringContainsString("env('GOOGLE_ADS_CONVERSION_LABEL', '')", $config);
     }
 
     public function test_both_trackers_are_injected_only_behind_the_marketing_gate(): void
@@ -128,12 +128,18 @@ class CookieConsentGatingTest extends TestCase
             );
         }
 
-        // Same reasoning as the tag-id test: the default in the file, not the
-        // value this environment happens to resolve.
-        $this->assertStringContainsString(
-            "env('GOOGLE_ADS_CONVERSION_LABEL', 'WvvWCIiG_-gbEN6QmMpC')",
-            $this->trackingConfig(),
-        );
+        // And the config file carries no production identifier either: the
+        // conversion label is as much a production credential as the container
+        // ID (LF-1135).
+        $config = $this->trackingConfig();
+
+        foreach (['AW-', 'WvvWCIiG', '2216717332158595'] as $literal) {
+            $this->assertStringNotContainsString(
+                $literal,
+                $config,
+                'config/tracking.php must not carry production tag identifiers.',
+            );
+        }
     }
 
     public function test_the_consent_store_denies_every_optional_category_until_asked(): void

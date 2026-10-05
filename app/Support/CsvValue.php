@@ -74,6 +74,14 @@ class CsvValue
             return $string;
         }
 
+        // A bare negative number («-5000,00», «-2.13») is not a formula, and the
+        // plica turned it into text the spreadsheet could not add up (the
+        // LF-100244 offer register). Only digits and one decimal separator
+        // qualify: «-1+1» still gets the plica.
+        if (preg_match('/^-\d+([.,]\d+)?$/', $string)) {
+            return $string;
+        }
+
         if (in_array($string[0], self::DANGEROUS_PREFIXES, true)) {
             return "'" . $string;
         }

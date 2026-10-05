@@ -9,6 +9,7 @@ import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluat
 import EvaluationAnalysisCard from "../ResponsibilityCards/EvaluationAnalysis";
 import SimulateCard from "../ResponsibilityCards/Simulate";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
+import RealEstateProcessesCard from "../ResponsibilityCards/RealEstateProcesses";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowup";
@@ -20,6 +21,7 @@ export default function CoordinatorResponsibilities({ user }) {
             {<NationalRankingCard invertColors />}
             <SimulateCard invertColors />
             <ProcessManagementCard invertColors />
+            <RealEstateProcessesCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
             {<RecruitmentCard user={user} invertColors />}

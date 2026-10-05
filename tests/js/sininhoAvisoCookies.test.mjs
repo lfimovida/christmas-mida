@@ -18,7 +18,8 @@
 import assert from 'node:assert';
 import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,9 +36,7 @@ try {
     process.exit(1);
 }
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'sininho-'));
+const dir = bundleDir('sininho-');
 
 const cssOut = join(dir, 'app.css');
 execFileSync(
@@ -274,6 +273,98 @@ for (const [largura, altura] of [[1024, 800], [1366, 768]]) {
         await page.close();
     });
 }
+
+// LF-100418 (resto da LF-100327) — no telemóvel o aviso (377 px a 390×844)
+// tapava a 1.ª notificação: título e centro devolviam o aviso. Duas alavancas,
+// só abaixo de 640 px e só com o aviso aberto: o herói desce ao mínimo de 180
+// px (fica com a altura do conteúdo, 250) e os dois botões de decisão
+// partilham uma linha. A 390×700 e abaixo o aviso continua a tapar: o limite
+// de 62vh do aviso é quem manda aí, e a reserva do body deixa descer.
+for (const [largura, altura] of [[390, 844], [414, 896]]) {
+    await test(`${largura}×${altura}: a 1.ª notificação fica acima do aviso e recebe o clique`, async () => {
+        const page = await abrir(largura, altura);
+        const m = await medir(page);
+        const b = await page.evaluate((AVISO) => {
+            const botoes = [...document.querySelector(AVISO).querySelectorAll('button')];
+            const r = (texto) => botoes.find((x) => x.textContent.trim() === texto).getBoundingClientRect();
+            return { rejeitar: r('Rejeitar não essenciais'), aceitar: r('Aceitar todos') };
+        }, AVISO);
+        console.log(
+            `     herói ${Math.round(m.heroi)} / notificação ${Math.round(m.linhaTopo)}–${Math.round(m.linhaFundo)} / ` +
+                `aviso desde ${Math.round(m.avisoTopo)} (altura ${Math.round(m.avisoAltura)}) / ` +
+                `título → ${m.noTitulo}, centro → ${m.noCentro}`,
+        );
+
+        // Âncora positiva: o aviso está à vista e marcou o <html>.
+        assert.ok(m.marca && m.avisoAltura > 200, 'o aviso está à vista');
+
+        // Os dois botões de decisão na mesma linha e com o mesmo tamanho.
+        assert.strictEqual(Math.round(b.rejeitar.top), Math.round(b.aceitar.top), '«Rejeitar» e «Aceitar» na mesma linha');
+        assert.strictEqual(b.rejeitar.height, b.aceitar.height, '«Rejeitar» e «Aceitar» com a mesma altura');
+        assert.strictEqual(b.rejeitar.width, b.aceitar.width, '«Rejeitar» e «Aceitar» com a mesma largura');
+
+        assert.ok(m.heroi < 300, `o herói devia encolher com o aviso aberto (${m.heroi} px)`);
+        assert.strictEqual(m.noTitulo, 'linha', `no título da notificação está "${m.noTitulo}"`);
+        assert.strictEqual(m.noCentro, 'linha', `no centro da notificação está "${m.noCentro}"`);
+
+        await page.mouse.click(m.centro.x, m.centro.y);
+        const visitas = await page.evaluate(() => window.__VISITS__ || []);
+        assert.strictEqual(visitas.length, 1, `o clique na notificação devia navegar (visitas: ${JSON.stringify(visitas)})`);
+        assert.strictEqual(visitas[0].url, '/__route__/reminders.at-risk');
+
+        await page.close();
+    });
+}
+
+// Revisão do #467 — o mesmo tamanho para «Rejeitar» e «Aceitar» até à ponta
+// estreita (320 px), onde os dois rótulos partem em duas linhas.
+for (const [largura, altura] of [[320, 568], [360, 740]]) {
+    await test(`${largura}×${altura}: «Rejeitar» e «Aceitar» na mesma linha e com o mesmo tamanho`, async () => {
+        const page = await abrir(largura, altura);
+        const b = await page.evaluate((AVISO) => {
+            const botoes = [...document.querySelector(AVISO).querySelectorAll('button')];
+            const r = (texto) => botoes.find((x) => x.textContent.trim() === texto).getBoundingClientRect();
+            return { rejeitar: r('Rejeitar não essenciais'), aceitar: r('Aceitar todos') };
+        }, AVISO);
+        // Âncora: os dois botões estão desenhados.
+        assert.ok(b.rejeitar.width > 50 && b.aceitar.width > 50, 'os dois botões estão à vista');
+        assert.strictEqual(Math.round(b.rejeitar.top), Math.round(b.aceitar.top), '«Rejeitar» e «Aceitar» na mesma linha');
+        assert.strictEqual(b.rejeitar.height, b.aceitar.height, 'mesma altura');
+        assert.strictEqual(b.rejeitar.width, b.aceitar.width, 'mesma largura');
+        await page.close();
+    });
+}
+
+await test('390×844: feita a escolha, o herói volta aos 300 px', async () => {
+    const page = await abrir(390, 844);
+    // Âncora: com o aviso aberto o herói está encolhido.
+    const antes = await page.evaluate(() => document.querySelector('header').getBoundingClientRect().height);
+    assert.ok(antes < 300, `com o aviso aberto o herói devia estar encolhido (${antes} px)`);
+    await page.getByRole('button', { name: 'Aceitar todos' }).click();
+    await page.waitForTimeout(300);
+    const depois = await page.evaluate(() => ({
+        heroi: document.querySelector('header').getBoundingClientRect().height,
+        marca: document.documentElement.classList.contains('lf-cookie-notice-open'),
+    }));
+    assert.strictEqual(depois.marca, false, 'a marca do aviso saiu');
+    assert.strictEqual(Math.round(depois.heroi), 300, `sem aviso o herói volta aos 300 px (${depois.heroi})`);
+    await page.close();
+});
+
+await test('390×844: com «Personalizar» os botões voltam à coluna', async () => {
+    const page = await abrir(390, 844);
+    await page.getByRole('button', { name: 'Personalizar' }).click();
+    await page.waitForTimeout(300);
+    // Âncora: as categorias estão mesmo abertas.
+    assert.ok(await page.getByText('Estritamente Necessários', { exact: true }).isVisible(), 'as categorias estão abertas');
+    const tops = await page.evaluate((AVISO) => {
+        const botoes = [...document.querySelector(AVISO).querySelectorAll('button')];
+        const t = (texto) => Math.round(botoes.find((x) => x.textContent.trim() === texto).getBoundingClientRect().top);
+        return { rejeitar: t('Rejeitar não essenciais'), aceitar: t('Aceitar todos') };
+    }, AVISO);
+    assert.ok(tops.aceitar > tops.rejeitar, 'com as categorias abertas «Aceitar» fica por baixo de «Rejeitar»');
+    await page.close();
+});
 
 await browser.close();
 servidor.close();

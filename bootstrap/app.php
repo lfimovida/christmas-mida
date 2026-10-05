@@ -75,9 +75,19 @@ return Application::configure(basePath: dirname(__DIR__))
 
             // RGPD consent token endpoint (public, no session)
             'publico/rgpd/*',
+
+            // WhatsApp delivery-status webhook (Meta signs its POSTs; the
+            // controller verifies X-Hub-Signature-256) — LF-152.
+            'webhooks/whatsapp',
         ]);
 
         $middleware->web(append: [
+            // LF-100349 — um Inactive (arquivado) com sessão aberta ou cookie
+            // «lembrar-me» é desligado aqui, em QUALQUER rota web, antes de o
+            // Inertia partilhar dados com ele.
+            \App\Http\Middleware\EnsureUserIsActive::class,
+            // LF-1437 — o «3D Designer» é negado por omissão (VisualDesignerAccess).
+            \App\Http\Middleware\RestrictVisualDesigner::class,
             \App\Http\Middleware\HandleInertiaRequests::class,
             \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
             // \App\Http\Middleware\EnsureProposalSessionExists::class,
@@ -90,8 +100,22 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\EnsureApiSession::class, // Ensure session is available for API routes
             \Illuminate\Routing\Middleware\ThrottleRequests::class . ':api', // Rate limiting
             \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class, // For session-based API auth (Sanctum)
+            // LF-100349 — as rotas `auth:web` do grupo api (/api/news,
+            // /api/commission-policies, /api/commission-summary, mock-mode)
+            // também autenticam pela sessão: um Inactive não passa delas.
+            \App\Http\Middleware\EnsureUserIsActive::class,
+            // LF-1437 — as rotas auth:web do grupo api (comissões, salários,
+            // notícias) também ficam fora do alcance do «3D Designer».
+            \App\Http\Middleware\RestrictVisualDesigner::class,
             \Illuminate\Routing\Middleware\SubstituteBindings::class, // Model binding
         ]);
+
+        // LF-1437 — a recusa do «3D Designer» corre antes do model binding:
+        // um 403 igual para todas as rotas, sem consultar o recurso pedido.
+        $middleware->prependToPriorityList(
+            before: \Illuminate\Routing\Middleware\SubstituteBindings::class,
+            prepend: \App\Http\Middleware\RestrictVisualDesigner::class,
+        );
 
         $middleware->group('guest', [
             \App\Http\Middleware\RedirectIfAuthenticated::class,
@@ -105,7 +129,14 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'staff.access' => \App\Http\Middleware\StaffManagementAccess::class,
             'insurance.access' => \App\Http\Middleware\CanAccessInsurance::class,
+            'dashboard.access' => \App\Http\Middleware\DashboardAccess::class,
             'role' => \App\Http\Middleware\RoleMiddleware::class,
+            // LF-100159 — declara que a autorização desta rota vive no
+            // controlador porque depende do recurso. Não autoriza nada; torna a
+            // superfície de escrita auditável em `route:list` e é verificada
+            // estaticamente por Tests\Feature\WriteRouteAuthorizationTest.
+            'authz' => \App\Http\Middleware\AuthorizedInController::class,
+            'national-coordinator.blocked' => \App\Http\Middleware\BlockNationalCoordinator::class,
         ]);
     })
 
@@ -200,6 +231,7 @@ return Application::configure(basePath: dirname(__DIR__))
             // OTHER oversized upload (documents, avatar, microsite, leads…)
             // must NOT be told the academy number — give it a generic message.
             $isAcademyUpload = $request->is('academia/modulos', 'academia/modulos/*');
+            $isMidaUpload = $request->is('admin/mida-assets') && $request->isMethod('post');
 
             if ($isAcademyUpload) {
                 $limitMb = \App\Support\UploadLimit::effectiveVideoUploadMb();
@@ -212,9 +244,13 @@ return Application::configure(basePath: dirname(__DIR__))
             // Inertia request: 303 back to the referring page. The session is
             // NOT started at this point (the exception fires in global
             // middleware), so flash/withErrors would be silently lost — for the
-            // academy upload the error travels as an `upload_error` query flag
-            // instead, which the Create/Edit pages render as a banner.
+            // academy and MIDA uploads the error travels as an `upload_error`
+            // query flag instead, which their pages render as a banner.
             if ($request->header('X-Inertia')) {
+                if ($isMidaUpload) {
+                    return redirect()->route('admin.mida-assets.index', ['upload_error' => 1], 303);
+                }
+
                 // Never redirect to the raw, client-controlled Referer (open
                 // redirect). Constrain the target to an in-app URL, falling
                 // back to a safe named route when the Referer is off-host.
@@ -278,6 +314,31 @@ return Application::configure(basePath: dirname(__DIR__))
 
                 $title = $titles[$status] ?? 'Ocorreu um Erro';
                 $message = $messages[$status] ?? 'Não foi possível processar o pedido.';
+
+                // Um 403 com mensagem escrita à mão é para ser LIDO. Trocá-la
+                // pela genérica fazia com que «o titular retirou o consentimento
+                // RGPD» (LF-100200) chegasse ao ecrã como «não tem permissão» —
+                // indistinguível de um problema de permissões, e a escolha das
+                // palavras não servia para nada. As mensagens de 403 desta
+                // aplicação são todas texto pt-PT para o utilizador (papéis,
+                // âmbito, estado do processo); nenhuma interpola dados.
+                //
+                // Mas por ADESÃO, não por omissão: quem escreve a recusa marca-a
+                // com o cabeçalho `X-Refusal-Reason`. O handler apanha TODOS os
+                // 403 da aplicação, e 51 das 118 mensagens distintas de
+                // `abort(403, …)` ainda estão em inglês (LF-100226) — deixar
+                // passar qualquer uma punha inglês num ecrã pt-PT, que é o
+                // contrário do que esta mudança quer. A classe exata é o segundo
+                // cinto: o `abort()` do Laravel lança um HttpException
+                // exatamente desta classe, e as bibliotecas lançam subclasses
+                // suas (UnauthorizedException do spatie, AccessDeniedHttpException
+                // das políticas), que assim nunca passam a sua mensagem.
+                if ($status === 403
+                    && $e::class === \Symfony\Component\HttpKernel\Exception\HttpException::class
+                    && ($e->getHeaders()['X-Refusal-Reason'] ?? null) === '1'
+                    && trim((string) $e->getMessage()) !== '') {
+                    $message = $e->getMessage();
+                }
 
                 if ($request->expectsJson() || $request->is('api/*')) {
                     return response()->json(['message' => $message], $status);

@@ -12,6 +12,18 @@ use App\Services\MockModeService;
 
 class ComissoesController extends Controller
 {
+    /**
+     * LF-100338 — quem entra em «Comissões» (financeira). A mesma regra
+     * decide se o cartão da página inicial é desenhado (routeAccess.
+     * commissionsFinancial): o SuperAdmin via o cartão e levava 403.
+     */
+    public const FINANCIAL_ROLES = ['FinancialDirector', 'CEO'];
+
+    public static function canOpenFinancial(?\App\Models\User $user): bool
+    {
+        return $user !== null && $user->hasAnyRole(self::FINANCIAL_ROLES);
+    }
+
     public function __invoke()
     {
         $user = Auth::user();
@@ -214,7 +226,7 @@ class ComissoesController extends Controller
         $user = Auth::user();
         
         // Financial role and CEO can access
-        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
+        if (! self::canOpenFinancial($user)) {
             abort(403, 'Only financial role and CEO can access this page');
         }
 
@@ -335,9 +347,17 @@ class ComissoesController extends Controller
                 return [
                     'id' => $commission->id,
                     'user_id' => $commission->user_id,
-                    'user_name' => $commission->user->name,
-                    'user_email' => $commission->user->email,
-                    'agent_code' => $commission->user->agent_code,
+                    // Defensive parity guard, mirroring ceoDebug()'s ?-> usage: never
+                    // let a null user fatal the whole listing. Note: commissions.user_id
+                    // is an ON DELETE CASCADE FK, so a null user is actually unreachable
+                    // unless prod's FK is somehow missing — this is hardening, not a
+                    // confirmed repro. LF-272's reported 27/07 500 has a SEPARATE cause
+                    // (most likely the pre-14/07 listing timeout — a cPanel gateway 500
+                    // with no Laravel exception — since fixed by 313622b40); do NOT treat
+                    // this guard as closing LF-272.
+                    'user_name' => $commission->user->name ?? '(utilizador removido)',
+                    'user_email' => $commission->user->email ?? null,
+                    'agent_code' => $commission->user->agent_code ?? null,
                     'month' => $commission->month,
                     'year' => $commission->year,
                     'status' => $commission->commissionStatus->slug ?? 'pending-receipt',

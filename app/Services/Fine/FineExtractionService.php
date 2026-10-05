@@ -3,6 +3,7 @@
 namespace App\Services\Fine;
 
 use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\MidaProviderException;
 use App\Support\BankNameMatcher;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -16,6 +17,11 @@ use Symfony\Component\Process\Process;
  * Pipeline: PDF -> plain text (pdftotext -layout) -> Azure OpenAI (the same
  * deployment Mida uses — no second AI stack) with a strict-JSON prompt built
  * from the canonical FINE schema -> FineFieldMapper normalization + column map.
+ *
+ * LF-100447 — when the text layer is unreadable (FineTextLayer: empty, scanned,
+ * or Type 3 fonts without ToUnicode that come out as scrambled letters) the
+ * pages go to the same deployment as JPEG images instead (pdftoppm), with the
+ * same system prompt and the same JSON contract.
  */
 class FineExtractionService
 {
@@ -24,6 +30,21 @@ class FineExtractionService
 
     /** LF-100211 (S1) — a extração não encontrou nenhum dos números de uma FINE. */
     public const NOT_A_FINE_MESSAGE = 'Este PDF não parece uma FINE — não foi encontrado montante, prazo, taxa nem prestação. Confirma o ficheiro.';
+
+    /** O modelo não devolveu JSON que se leia. */
+    public const INVALID_RESPONSE_MESSAGE = 'O serviço de IA não devolveu um resultado válido para a FINE.';
+
+    /**
+     * LF-100447 — nem o texto nem as imagens das páginas deram uma FINE: o que
+     * a GC pode fazer a seguir.
+     */
+    public const UNREADABLE_PDF_MESSAGE = 'O PDF da FINE não tem texto legível e não foi possível lê-lo como imagem; peça a FINE original ao banco ou preencha o Mapa à mão.';
+
+    /**
+     * LF-100447 — a leitura por imagem esbarrou no limite por minuto do
+     * serviço de IA (as páginas como imagem gastam muito mais do que o texto).
+     */
+    public const VISION_RATE_LIMITED_MESSAGE = 'O PDF da FINE não tem texto legível e a leitura das páginas como imagem esbarrou no limite de utilização do serviço de IA. Tenta novamente dentro de um minuto; se voltar a falhar, peça a FINE original ao banco ou preencha o Mapa à mão.';
 
     /**
      * Os campos sem os quais nenhuma FINE existe: montante, prazo, as taxas
@@ -36,6 +57,10 @@ class FineExtractionService
      * CGD, o Crédito Agrícola ou o Montepio (ver BankNameMatcher::ALIASES).
      */
     private const AMBIGUOUS_BANK_NAMES = ['caixa'];
+
+    /** Palavras de FINE no texto do OCR a partir das quais um «não é FINE» ainda se confirma pelas imagens. */
+    private const OCR_ANCHORS_TO_RETRY = 3;
+
 
     public function __construct(
         private readonly MidaProvider $provider,
@@ -54,13 +79,40 @@ class FineExtractionService
             throw new RuntimeException('Ficheiro FINE não encontrado ou ilegível.');
         }
 
+        $started = microtime(true);
+        // Páginas de clientes que um crash deixou em /tmp (OCR e imagens): varre-se
+        // a cada extração, não só quando o OCR corre.
+        FineOcr::sweepStale();
         $text = $this->pdfToText($absolutePath);
-        // pdftotext emits a FORM FEED (\x0C) per page, so a no-text-layer/scanned
-        // PDF yields only \x0C characters. PHP's default trim charlist omits \x0C,
-        // so it must be added explicitly or this "sem OCR" guard never fires and we
-        // bill a gpt-4o call that returns every field blank.
-        if (trim($text, " \t\n\r\0\x0B\x0C") === '') {
-            throw new RuntimeException('Não foi possível extrair texto do PDF da FINE (documento vazio ou digitalizado sem OCR).');
+
+        // LF-100447 — o texto só serve se se ler. Um PDF digitalizado sem OCR dá
+        // só form feeds; um PDF impresso pelo PDFCreator/Ghostscript com fontes
+        // Type 3 sem ToUnicode dá letras trocadas. Nos dois casos as páginas
+        // leem-se como imagem: vão ao mesmo modelo, com o mesmo contrato JSON.
+        $layer = FineTextLayer::assess($text);
+        $path = 'text';
+        if (! $layer['usable']) {
+            Log::warning('FINE extraction: unreadable text layer — trying local OCR', [
+                'text_chars' => mb_strlen($text),
+            ] + $layer);
+
+            // Primeiro o OCR local (rápido, um só pedido ao modelo); só se não
+            // der texto que se leia é que as páginas vão como imagens.
+            $ocrText = (new FineOcr())->searchableText($absolutePath, fn (string $ocrPdf) => $this->pdfToText($ocrPdf));
+            $ocrLayer = $ocrText === null ? null : FineTextLayer::assess($ocrText);
+            if ($ocrLayer === null || ! $ocrLayer['usable']) {
+                Log::warning('FINE extraction: OCR gave no usable text — reading the pages as images', [
+                    'ocr' => $ocrLayer === null ? 'failed' : $ocrLayer['reason'],
+                    'seconds' => round(microtime(true) - $started, 1),
+                ]);
+                $this->assertTimeForImages($started);
+
+                return $this->extractFromImages($absolutePath);
+            }
+
+            $text = $ocrText;
+            $layer = $ocrLayer;
+            $path = 'ocr';
         }
 
         // Real bank FINEs are 18–29 pages / ~50k–125k chars and the offer table,
@@ -73,10 +125,300 @@ class FineExtractionService
             $text = mb_substr($text, 0, $maxChars);
         }
 
-        $response = $this->provider->chat([
+        Log::info('FINE extraction: ' . $path . ' path', ['text_chars' => mb_strlen($text)] + $layer);
+
+        $messages = [
             ['role' => 'system', 'content' => $this->systemPrompt()],
             ['role' => 'user', 'content' => $this->userPrompt($text)],
+        ];
+
+        if ($path === 'text') {
+            return $this->extract($messages, ['path' => 'text', 'text_chars' => strlen($text)]);
+        }
+
+        // O OCR pode ter lido mal uma FINE verdadeira: se o modelo não devolveu
+        // JSON, ou o texto tem cara de FINE (3+ palavras de FINE) e mesmo assim
+        // não deu nenhum número, ainda se tentam as páginas como imagem. Um texto
+        // sem palavras de FINE é outro documento: NOT_A_FINE, sem gastar uma
+        // segunda leitura (e sem a mensagem de «ilegível», que seria falsa).
+        try {
+            return $this->extract($messages, ['path' => 'ocr', 'text_chars' => strlen($text)]);
+        } catch (RuntimeException $e) {
+            $retry = $e->getMessage() === self::INVALID_RESPONSE_MESSAGE
+                || ($e->getMessage() === self::NOT_A_FINE_MESSAGE && $layer['anchors'] >= self::OCR_ANCHORS_TO_RETRY);
+            if (! $retry) {
+                throw $e;
+            }
+            $this->assertTimeForImages($started);
+            Log::warning('FINE extraction: OCR text gave no FINE — reading the pages as images');
+
+            return $this->extractFromImages($absolutePath);
+        }
+    }
+
+    /**
+     * Passados FINE_VISION_AFTER_OCR_SECONDS desde o início da extração já não
+     * cabe uma leitura por imagem (2–4 min) nos 300 s do pedido web: antes de
+     * esperar por ela, a GC fica com a mensagem que diz o que fazer.
+     */
+    private function assertTimeForImages(float $started): void
+    {
+        $elapsed = microtime(true) - $started;
+        if ($elapsed > (int) config('services.fine.vision_after_ocr_seconds', 90)) {
+            Log::warning('FINE extraction: no time left for the images', ['seconds' => round($elapsed, 1)]);
+
+            throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE);
+        }
+    }
+
+    /**
+     * LF-100447 — o caminho por imagem: as páginas em JPEG, como partes de
+     * imagem da mesma mensagem, ao mesmo deployment. Uma falha que seja da
+     * leitura (as páginas não se converteram, o modelo não devolveu JSON ou não
+     * encontrou nenhum número de FINE) dá a mensagem que diz à GC o que fazer;
+     * 429, ligação, resposta cortada e bancos diferentes ficam com a sua.
+     */
+    private function extractFromImages(string $absolutePath): array
+    {
+        $images = $this->pdfToImages($absolutePath);
+        $parts = $this->visionParts(count($images));
+
+        try {
+            if (count($parts) === 1) {
+                return $this->extract([
+                    ['role' => 'system', 'content' => $this->systemPrompt()],
+                    ['role' => 'user', 'content' => $this->imageContent($images, 0, count($images))],
+                ], ['path' => 'vision', 'pages' => count($images), 'parts' => 1, 'image_bytes' => array_sum(array_map('strlen', $images))]);
+            }
+
+            return $this->extractInParts($images, $parts);
+        } catch (MidaProviderException $e) {
+            // Cada página conta ~1250 tokens na quota por minuto do deployment:
+            // uma FINE longa pode não caber nela de todo, e «tenta dentro de um
+            // minuto» sozinho mandava a GC repetir sem fim.
+            if ($e->status === 429) {
+                Log::warning('FINE vision: rate limited', ['pages' => count($images), 'parts' => count($parts)]);
+                throw new MidaProviderException(self::VISION_RATE_LIMITED_MESSAGE, 429);
+            }
+
+            throw $e;
+        } catch (RuntimeException $e) {
+            if (in_array($e->getMessage(), [self::NOT_A_FINE_MESSAGE, self::INVALID_RESPONSE_MESSAGE], true)) {
+                throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE, 0, $e);
+            }
+
+            throw $e;
+        }
+    }
+
+    /** A mensagem de utilizador com as páginas [$from, $to) como imagens. */
+    private function imageContent(array $images, int $from, int $to, ?array $previous = null): array
+    {
+        $count = $to - $from;
+        $intro = 'O texto deste PDF não se consegue extrair (fontes sem mapa de caracteres ou páginas digitalizadas). ';
+        if ($previous === null && $from === 0) {
+            $intro .= 'Seguem as ' . $count . ' páginas da FINE como imagens, pela ordem do documento. '
+                . 'Lê-as e devolve o JSON com os campos extraídos.';
+        } else {
+            $intro .= 'A FINE é lida por partes, porque as páginas todas não cabem num só pedido. '
+                . 'Seguem as páginas ' . ($from + 1) . ' a ' . $to . ' como imagens'
+                . ($from > 0 ? ' (a primeira repete a última da parte anterior, para não cortar uma tabela)' : '') . '.';
+            if ($previous !== null) {
+                $intro .= "\n\nJá foi extraído das páginas anteriores (JSON):\n"
+                    . json_encode(['fields' => $previous], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+                    . "\n\nDevolve o JSON COMPLETO atualizado. Mantém tal e qual todos os valores já extraídos: "
+                    . 'NUNCA substituas nem apagues um valor já encontrado. Preenche apenas os campos que estão a null ou em falta, '
+                    . 'e acrescenta (depois dos existentes, sem reordenar) os cenários que estas páginas descrevam e ainda não estejam no JSON. '
+                    . 'Um campo que estas páginas não mostram fica como está (ou null); não inventes.';
+            }
+        }
+
+        $content = [['type' => 'text', 'text' => $intro]];
+        for ($i = $from; $i < $to; $i++) {
+            $content[] = [
+                'type' => 'image_url',
+                'image_url' => ['url' => 'data:image/jpeg;base64,' . base64_encode($images[$i]), 'detail' => 'high'],
+            ];
+        }
+
+        return $content;
+    }
+
+    /**
+     * Estima os tokens de entrada (páginas + prompt + resposta máxima, que a
+     * quota por minuto do Azure reserva à cabeça) e devolve as partes em que
+     * a FINE se lê: UMA se cabe em FINE_VISION_MAX_INPUT_TOKENS, senão
+     * intervalos [de, até) de páginas que se sobrepõem numa página.
+     *
+     * Nenhuma parte leva mais do que FINE_VISION_MAX_PAGES_PER_PART páginas,
+     * mesmo que no orçamento coubessem mais: em dev a 01/10 (novobanco, 27
+     * pp.), 20 imagens num só pedido voltaram vazias e 3 páginas leram-se bem.
+     *
+     * @return list<array{0:int,1:int}>
+     */
+    private function visionParts(int $pages): array
+    {
+        $perPage = max(1, (int) config('services.fine.vision_tokens_per_page', 1250));
+        $budget = max(1, (int) config('services.fine.vision_max_input_tokens', 36000));
+        $maxTokens = max(0, (int) config('services.fine.max_tokens', 4000));
+        $fixed = (int) ceil(strlen($this->systemPrompt()) / 3) + 400 + $maxTokens;
+        // Mínimo 2, pela sobreposição de uma página (com 1 a janela nunca avançava).
+        $perPart = max(2, (int) config('services.fine.vision_max_pages_per_part', 6));
+
+        if ($pages <= $perPart && $pages * $perPage + $fixed <= $budget) {
+            return [[0, $pages]];
+        }
+
+        // Da segunda parte em diante vai também o JSON já extraído (no máximo
+        // uma resposta, ou seja, $maxTokens). Pelo menos 2 páginas por parte,
+        // senão a sobreposição de uma página nunca avançava.
+        $capacity = min($perPart, max(2, intdiv($budget - $fixed - $maxTokens, $perPage)));
+
+        $parts = [];
+        for ($start = 0; ; $start = $end - 1) {
+            $end = min($pages, $start + $capacity);
+            $parts[] = [$start, $end];
+            if ($end >= $pages) {
+                return $parts;
+            }
+        }
+    }
+
+    /**
+     * LF-100447 — a FINE em partes: cada uma recebe o JSON da anterior e só
+     * o completa. Em série (a quota por minuto do Azure repõe-se; o 429 já
+     * espera no provider). Qualquer parte que falhe falha a extração toda:
+     * nunca uma FINE meio preenchida.
+     */
+    private function extractInParts(array $images, array $parts): array
+    {
+        $previous = null;
+        $last = null;
+        $tokens = ['prompt_tokens' => 0, 'completion_tokens' => 0];
+
+        foreach ($parts as $index => [$from, $to]) {
+            $last = $this->callModel([
+                ['role' => 'system', 'content' => $this->systemPrompt()],
+                ['role' => 'user', 'content' => $this->imageContent($images, $from, $to, $previous)],
+            ], ['path' => 'vision', 'part' => $index + 1, 'parts' => count($parts), 'pages' => $to - $from]);
+
+            $fields = self::unifyScenariosKey($last['fields']);
+            if ($previous !== null) {
+                // Rede de segurança do «nunca substituas»: o prompt pede-o, isto garante-o.
+                $fields = self::keepFound($previous, $fields);
+            }
+            $previous = $fields;
+            $tokens['prompt_tokens'] += (int) ($last['response']['prompt_tokens'] ?? 0);
+            $tokens['completion_tokens'] += (int) ($last['response']['completion_tokens'] ?? 0);
+        }
+
+        return $this->finish($previous, json_encode(['fields' => $previous], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $tokens, [
+            'path' => 'vision', 'pages' => count($images), 'parts' => count($parts),
+            'image_bytes' => array_sum(array_map('strlen', $images)),
         ]);
+    }
+
+    /** O mapper aceita `scenarios` como `cenarios`; entre partes tem de ser uma só chave. */
+    private static function unifyScenariosKey(array $fields): array
+    {
+        if (isset($fields['scenarios']) && is_array($fields['scenarios'])) {
+            $existing = isset($fields['cenarios']) && is_array($fields['cenarios']) ? $fields['cenarios'] : [];
+            $fields['cenarios'] = array_merge(array_values($existing), array_values($fields['scenarios']));
+            unset($fields['scenarios']);
+        }
+
+        return $fields;
+    }
+
+    /**
+     * $next com tudo o que $previous já tinha (valor não vazio) reposto: um
+     * campo `{value, confidence}` já encontrado nunca muda; objetos juntam-se
+     * chave a chave; nas listas (cenários) cada elemento anterior casa com o
+     * de $next do mesmo `tipo_cenario` (ou, se nenhum tem tipo, da mesma
+     * posição) — nunca só pela posição, que misturava as taxas de ofertas
+     * diferentes quando o modelo reordenava —, e o que a parte acrescentou
+     * vem depois. Um cenário que a parte não repete fica como estava.
+     */
+    private static function keepFound(mixed $previous, mixed $next): mixed
+    {
+        if (! is_array($previous)) {
+            return $previous === null || $previous === '' ? $next : $previous;
+        }
+        if (array_key_exists('value', $previous)) {
+            $found = $previous['value'] !== null && $previous['value'] !== '';
+
+            return $found ? $previous : (is_array($next) ? $next : $previous);
+        }
+        if (! is_array($next)) {
+            return $previous;
+        }
+
+        if (array_is_list($previous)) {
+            $next = array_is_list($next) ? $next : [];
+            $type = static fn (mixed $item): ?string => is_array($item) && is_scalar($item['tipo_cenario']['value'] ?? null)
+                ? (string) $item['tipo_cenario']['value'] : null;
+
+            $used = [];
+            $merged = [];
+            foreach ($previous as $i => $item) {
+                $match = null;
+                foreach ($next as $j => $candidate) {
+                    if (isset($used[$j])) {
+                        continue;
+                    }
+                    $sameType = $type($item) !== null && $type($item) === $type($candidate);
+                    $samePosition = $type($item) === null && $type($candidate) === null && $i === $j;
+                    if ($sameType || $samePosition) {
+                        $match = $j;
+                        break;
+                    }
+                }
+                if ($match === null) {
+                    $merged[] = $item;
+
+                    continue;
+                }
+                $used[$match] = true;
+                $merged[] = self::keepFound($item, $next[$match]);
+            }
+            foreach ($next as $j => $candidate) {
+                if (! isset($used[$j])) {
+                    $merged[] = $candidate;
+                }
+            }
+
+            return $merged;
+        }
+
+        foreach ($previous as $key => $value) {
+            $next[$key] = self::keepFound($value, $next[$key] ?? null);
+        }
+
+        return $next;
+    }
+
+    /**
+     * Uma chamada ao modelo e tudo o que vem depois, igual para o texto e para
+     * as imagens. $context vai para o log (contagens, nunca conteúdo).
+     */
+    private function extract(array $messages, array $context): array
+    {
+        $call = $this->callModel($messages, $context);
+
+        return $this->finish($call['fields'], $call['raw'], [
+            'prompt_tokens' => $call['response']['prompt_tokens'] ?? null,
+            'completion_tokens' => $call['response']['completion_tokens'] ?? null,
+        ], $context);
+    }
+
+    /**
+     * Uma chamada ao modelo: a resposta, cortada ou não, e o JSON descodificado.
+     *
+     * @return array{fields: array, raw: string, response: array}
+     */
+    private function callModel(array $messages, array $context): array
+    {
+        $response = $this->provider->chat($messages);
 
         $raw = (string) ($response['content'] ?? '');
 
@@ -87,23 +429,33 @@ class FineExtractionService
             Log::error('FINE extraction truncated by the model output limit', [
                 'completion_tokens' => $response['completion_tokens'] ?? null,
                 'raw_chars' => strlen($raw),
-            ]);
+            ] + $context);
             throw new RuntimeException('A resposta do serviço de IA foi cortada antes do fim (a FINE tem mais cenários do que o limite de resposta permite). Avisa a equipa técnica — limite FINE_MAX_TOKENS.');
         }
 
-        $fields = $this->decodeStrictJson($raw);
+        return ['fields' => $this->decodeStrictJson($raw), 'raw' => $raw, 'response' => $response];
+    }
 
+    /** Tudo o que vem depois do modelo: normalizar, exigir uma FINE, registar. */
+    private function finish(array $fields, string $raw, array $tokens, array $context): array
+    {
         $normalized = $this->mapper->normalize($fields);
 
         // LF-100211 (S1): um PDF que não é uma FINE (processo 215, stress test
         // de 10/09) voltava como SUCESSO com todos os campos vazios, e o diálogo
         // oferecia «Aplicar e submeter FINE» sobre nada.
         if (! self::hasKeyFineField($normalized)) {
-            Log::warning('FINE extraction: no key FINE field found — not a FINE?', ['text_chars' => strlen($text)]);
+            Log::warning('FINE extraction: no key FINE field found — not a FINE?', $context);
             throw new RuntimeException(self::NOT_A_FINE_MESSAGE);
         }
 
+        Log::info('FINE extraction completed', $context + $tokens);
+
         $normalized['raw_response'] = $raw;
+        // De onde veio o texto que o modelo leu: text (camada de texto do PDF),
+        // ocr (reconhecimento de texto local) ou vision (páginas como imagem).
+        // Só para o ecrã de revisão avisar a GC; não entra no prompt nem no mapper.
+        $normalized['source'] = $context['path'] ?? 'text';
 
         return $normalized;
     }
@@ -146,11 +498,68 @@ class FineExtractionService
         try {
             $process->mustRun();
         } catch (ProcessFailedException $e) {
-            Log::error('FINE pdftotext failed', ['error' => $e->getMessage()]);
+            // Só o código de saída: a mensagem da exceção traz o stdout (o texto da FINE).
+            Log::error('FINE pdftotext failed', ['exit_code' => $process->getExitCode()]);
             throw new RuntimeException('Falha ao converter o PDF da FINE em texto. Verifique que o Poppler está instalado no servidor (apt install poppler-utils).');
         }
 
         return $process->getOutput();
+    }
+
+    /**
+     * LF-100447 — as páginas do PDF em JPEG (pdftoppm, do poppler-utils, como o
+     * pdftotext), no máximo FINE_VISION_MAX_PAGES. `-scale-to` fixa o lado
+     * maior em píxeis, seja qual for o tamanho da página: o gpt-4o reduz uma
+     * imagem «high» até o lado menor ter 768 px, por isso uma A4 a 1024 px
+     * (724 × 1024, 4 blocos de 512 ≈ 765 tokens) já é quase a resolução que o
+     * modelo usa — mais píxeis só gastam quota por minuto.
+     *
+     * @return list<string> o conteúdo de cada JPEG, pela ordem das páginas
+     */
+    private function pdfToImages(string $absolutePath): array
+    {
+        $bin = (string) config('services.fine.pdftoppm_bin', 'pdftoppm') ?: 'pdftoppm';
+        $maxPages = max(1, (int) config('services.fine.vision_max_pages', 30));
+        $scaleTo = max(256, (int) config('services.fine.vision_scale_to', 1024));
+
+        $dir = sys_get_temp_dir() . '/fine_vision_' . bin2hex(random_bytes(8));
+        if (! mkdir($dir, 0700)) {
+            throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE);
+        }
+
+        try {
+            $process = new Process([
+                $bin, '-jpeg', '-jpegopt', 'quality=80', '-scale-to', (string) $scaleTo,
+                '-f', '1', '-l', (string) $maxPages, $absolutePath, $dir . '/p',
+            ]);
+            $process->setTimeout(120);
+
+            try {
+                $process->mustRun();
+            } catch (ProcessFailedException $e) {
+                Log::error('FINE pdftoppm failed', ['exit_code' => $process->getExitCode()]);
+                throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE);
+            }
+
+            $files = glob($dir . '/p-*.jpg') ?: [];
+            sort($files, SORT_NATURAL);
+            $images = array_map(fn (string $file) => (string) file_get_contents($file), $files);
+        } finally {
+            foreach (glob($dir . '/*') ?: [] as $file) {
+                @unlink($file);
+            }
+            @rmdir($dir);
+        }
+
+        if ($images === []) {
+            Log::error('FINE pdftoppm produced no pages');
+            throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE);
+        }
+        if (count($images) >= $maxPages) {
+            Log::warning('FINE vision: page cap reached — later pages not sent', ['max_pages' => $maxPages]);
+        }
+
+        return $images;
     }
 
     /**
@@ -201,15 +610,12 @@ class FineExtractionService
         }
 
         if ($documents === []) {
-            // Início E fim: um JSON que começa bem e não descodifica está quase
-            // sempre cortado — só o fim o mostra.
+            // Só contagens: a resposta do modelo tem dados do cliente (RGPD).
             Log::error('FINE extraction returned non-JSON', [
                 'chars' => strlen($raw),
                 'json_error' => json_last_error_msg(),
-                'head' => mb_substr($raw, 0, 300),
-                'tail' => mb_substr($raw, -300),
             ]);
-            throw new RuntimeException('O serviço de IA não devolveu um resultado válido para a FINE.');
+            throw new RuntimeException(self::INVALID_RESPONSE_MESSAGE);
         }
 
         if (count($documents) > 1) {
@@ -643,6 +1049,8 @@ Estrutura da resposta (UMA FINE):
     "mutuante_nome": { "value": ..., "confidence": ... },
     "moeda": { "value": ..., "confidence": ... },
     "valor_imovel": { "value": ..., "confidence": ... },
+    "valor_avaliacao": { "value": ..., "confidence": ... },
+    "finalidade": { "value": ..., "confidence": ... },
     "cenarios": [
       {
         "tipo_cenario": { "value": "variavel_6m", "confidence": 0.9 },
@@ -662,7 +1070,18 @@ escrevas dois objetos seguidos.
 Campos ao nível do documento (iguais para todos os cenários):
 - mutuante_nome: nome do banco/mutuante (Secção 1)
 - moeda: moeda do empréstimo (ex.: EUR)
-- valor_imovel: valor (ou valor presumido) do imóvel (Secção 3), valor numérico
+- valor_imovel: o PREÇO de aquisição do imóvel (Secção 3: «valor de aquisição»,
+  «preço de compra»), valor numérico. NUNCA o valor de avaliação do banco:
+  muitas FINEs trazem os dois («Valor de aquisição 90.000» e «Valor estimado de
+  avaliação 155.000») e o valor_imovel é o primeiro. Se o documento só indicar o
+  valor de avaliação e nenhum preço de aquisição, valor_imovel é null (a
+  avaliação vai só para valor_avaliacao)
+- valor_avaliacao: o valor de avaliação / valor estimado de avaliação do imóvel
+  feita pelo banco, valor numérico; null se o documento não o indicar. Nunca
+  repitas aqui o preço de aquisição
+- finalidade: a finalidade do empréstimo tal como o documento a indica, em
+  poucas palavras (ex.: "Aquisição de habitação própria permanente", "Aquisição
+  e obras", "Construção"); null se o documento não a indicar
 
 Campos de CADA cenário (usa exatamente estas chaves):
 - tipo_cenario: um de "variavel_6m", "variavel_12m", "mista", "fixa", "outros"
@@ -736,6 +1155,27 @@ PROMPT;
 
     private function userPrompt(string $text): string
     {
-        return "Texto integral da FINE:\n\n" . $text . "\n\nDevolve o JSON com os campos extraídos.";
+        return "Texto integral da FINE:\n\n" . $text . self::outorgaNote($text) . "\n\nDevolve o JSON com os campos extraídos.";
+    }
+
+    /**
+     * LF-100447 (seguimento) — as FINEs impressas do portal do novobanco listam,
+     * em «A transmissão do imóvel está sujeita a impostos e outros custos», uma
+     * linha «Outorga: <valor>» que não está em nenhuma secção da FINE. Sem
+     * ajuda o modelo não a punha em despesas_escritura (e, no texto do OCR,
+     * apanhava no lugar uma frase solta sobre emolumentos e a comissão de
+     * estudo). A nota só vai quando o texto TEM essa linha, por isso o prompt
+     * de qualquer outra FINE fica exatamente como estava.
+     */
+    public static function outorgaNote(string $text): string
+    {
+        if (! preg_match('/(?:^|\f)[ \t]*Outorga[ \t]*:[ \t]*\d[\d .]*,\d{2}[ \t]*€/mu', $text)) {
+            return '';
+        }
+
+        return "\n\nNota: este texto traz, na lista de impostos e outros custos da transmissão do imóvel, uma linha «Outorga: <valor>». "
+            . 'Essa linha é a despesa da escritura (DPA): copia-a como parcela de despesas_escritura. '
+            . 'Os impostos (IMT, Imposto do Selo) continuam em impostos_escritura, como acima. '
+            . 'Uma frase solta sobre emolumentos («reduzidos em X se…») ou uma comissão de estudo, dossier ou avaliação NÃO é parcela de despesas_escritura.';
     }
 }
