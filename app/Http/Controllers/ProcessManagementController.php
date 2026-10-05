@@ -248,7 +248,7 @@ class ProcessManagementController extends Controller
         // record. Locking down edits keeps the funnel coherent with the audit
         // trail. Notes stay editable so the consultant can record follow-up
         // (e.g. "client wants to retry in 6 months").
-        if ($proposal && $proposal->stage === 'Recusado RGPD' && $action !== 'add_note') {
+        if ($proposal && $proposal->rgpdRefusedWriteRefusal() && $action !== 'add_note') {
             return false;
         }
 
@@ -8405,6 +8405,11 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
 
+        // LF-100480: «Recusado RGPD» é terminal — nada se grava.
+        if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
+            abort(403, $refusal, self::REFUSAL_REASON_HEADER);
+        }
+
         if ($responded) {
             $proposal->banks_responded_at = now();
             $proposal->banks_responded_by = Auth::id();
@@ -8590,6 +8595,11 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
 
+        // LF-100480: «Recusado RGPD» é terminal — nada se grava.
+        if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
+            abort(403, $refusal, self::REFUSAL_REASON_HEADER);
+        }
+
         if (!$muted) {
             $row = \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
                 ->where('bank_name', $data['bank_name'])
@@ -8634,6 +8644,11 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
+
+        // LF-100480: «Recusado RGPD» é terminal — nada se grava.
+        if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
+            abort(403, $refusal, self::REFUSAL_REASON_HEADER);
+        }
         $time = $data['time'] ?? null;
         $wasArmed = (bool) $proposal->banks_auto_reminders_enabled;
 
@@ -12853,6 +12868,11 @@ class ProcessManagementController extends Controller
             abort(403, 'Não tens permissão para associar o Parceiro de Negócio neste processo.');
         }
 
+        // LF-100480: «Recusado RGPD» é terminal — nada se grava.
+        if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
+            abort(403, $refusal, self::REFUSAL_REASON_HEADER);
+        }
+
         $newPartner = null;
         if (!empty($validated['new_partner']['email'])) {
             // Memória de contactos: o email é a chave natural — associar "o
@@ -12931,6 +12951,11 @@ class ProcessManagementController extends Controller
 
         if (!$this->canAssignGc($proposal)) {
             abort(403, 'Não tens permissão para atribuir a Gestor(a) de Crédito neste processo.');
+        }
+
+        // LF-100480: «Recusado RGPD» é terminal — nada se grava.
+        if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
+            abort(403, $refusal, self::REFUSAL_REASON_HEADER);
         }
 
         // Assignable targets are the Super Gestor(a) de Crédito and every Gestor(a)
