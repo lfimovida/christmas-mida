@@ -38,10 +38,17 @@ export default function ResendDocsRequestModal({ open, stage, onlyReturn: onlyRe
                 aria-labelledby="resend-docs-title"
             >
                 <h3 id="resend-docs-title" className="text-lg font-bold text-gray-900 mb-2">Reenviar pedido de documentos</h3>
-                <p className="text-sm text-gray-600 mb-4">
-                    Este processo está em <strong>{stage}</strong>, para lá de «Documentos requisitados».
-                    O cliente recebe de novo o pedido com a mesma ligação. O que queres fazer à etapa?
-                </p>
+                {slotsMismatchType ? (
+                    <p className="text-sm text-gray-600 mb-4">
+                        Este processo está em <strong>{stage}</strong>. O cliente recebe de novo o pedido, com a lista
+                        do tipo atual e a mesma ligação.
+                    </p>
+                ) : (
+                    <p className="text-sm text-gray-600 mb-4">
+                        Este processo está em <strong>{stage}</strong>, para lá de «Documentos requisitados».
+                        O cliente recebe de novo o pedido com a mesma ligação. O que queres fazer à etapa?
+                    </p>
+                )}
                 {slotsMismatchType && (
                     <p className="text-sm text-amber-800 bg-amber-50 rounded-md px-3 py-2 mb-4">
                         O tipo mudou de «{slotsMismatchType}» sem o pedido ser reenviado. Os documentos que também
