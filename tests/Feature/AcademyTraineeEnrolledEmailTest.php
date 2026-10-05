@@ -115,7 +115,7 @@ class AcademyTraineeEnrolledEmailTest extends TestCase
         Notification::fake();
         $trainerUser = User::factory()->create();
         $trainerUser->assignRole('Trainer');
-        $trainer = AcademyTrainer::create(['user_id' => $trainerUser->id]);
+        $trainer = AcademyTrainer::firstOrCreate(['user_id' => $trainerUser->id]); // assignRole('Trainer') já cria o registo (LF-100413)
         $class = $this->makeClass('scheduled', null, $trainer->id);
         $ana = $this->makeTrainee('ana.formanda@invalid.example');
 
