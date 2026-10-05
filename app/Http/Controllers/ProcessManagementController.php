@@ -4564,6 +4564,14 @@ class ProcessManagementController extends Controller
                         && $this->canEditProposal($proposal, 'edit_holder')
                         && $this->canEditProposal($proposal, 'stage')
                         && $proposal->rgpdFullyAccepted(),
+                    // O motivo verdadeiro quando não se pode reparar (null = pode, ou não há nada a reparar).
+                    'repair_slots_blocked_reason' => $slotsTypeMismatch === null ? null : match (true) {
+                        in_array($proposal->stage, Proposal::CLOSED_STAGES, true) => 'O processo está encerrado.',
+                        empty($proposal->docs_request_token) => 'O pedido de documentos ainda não foi enviado.',
+                        !$proposal->rgpdFullyAccepted() => 'O RGPD não está aceite por todos os titulares.',
+                        !$this->canEditProposal($proposal, 'edit_holder') || !$this->canEditProposal($proposal, 'stage') => 'Só a gestão de crédito o pode corrigir.',
+                        default => null,
+                    },
                     'sent_at_formatted'           => $proposal->docs_request_sent_at?->format('d-m-Y H:i'),
                     'send_failed'                 => (bool) $proposal->docs_request_send_failed,
                     'submitted_at_formatted'      => $proposal->docs_submitted_at?->format('d-m-Y H:i'),
@@ -10864,6 +10872,17 @@ class ProcessManagementController extends Controller
         $fundingProposal->acquisition_value = $newAcquisition;
         $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $fundingProposal, $request, $oldType, $oldAcquisition, $newAcquisition) {
             $fundingProposal->save();
+
+            // LF-100475: tipo mudado ANTES de o cliente submeter (pedido feito,
+            // uploads parciais): os uploads ficam nos slots do tipo antigo e a
+            // página do cliente (que lê o tipo atual) contava «0 de N». Re-liga-os
+            // à lista nova na mesma gravação — sem mudar de etapa nem enviar
+            // email; os exclusivos do tipo antigo ficam como anexos, nada se
+            // apaga aqui. Com a documentação submetida/aprovada é o reenvio
+            // (resendDocsForTypeChange) que o faz.
+            if ($oldType !== $fundingProposal->financing_type && !$proposal->docs_submitted_at && !$proposal->docs_approved_at) {
+                \App\Services\FundingDocumentRequestService::relinkSlotDocumentsToCurrentType($proposal, deleteExclusive: false);
+            }
 
             // Log a Valor de Aquisição change to the process history.
             if ((float) $oldAcquisition !== (float) $newAcquisition) {

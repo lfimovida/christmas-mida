@@ -364,6 +364,57 @@ class TypeChangeReopenStageRightTest extends TestCase
         $this->assertSame($before, $this->sideEffects($proposal));
     }
 
+    public function test_return_is_refused_when_docs_are_submitted_and_the_slots_already_match_the_type(): void
+    {
+        [$proposal] = $this->makeProcess('Simulação banco');
+        $gc = tap(User::factory()->create())->assignRole('CreditTeamManager');
+        $proposal->forceFill(['assigned_id' => $gc->id])->save();
+        $this->attachDocs($proposal, 'Nova Aquisição', ['Cartão de Cidadão', 'Extratos bancários']);
+        $proposal = $proposal->fresh();
+        $this->assertNull(\App\Services\FundingDocumentRequestService::mismatchedSlotType($proposal));
+        $before = $this->sideEffects($proposal);
+
+        $this->actingAs($gc)->post(
+            route('process.docs-request.resend', ['proposalId' => $proposal->id]),
+            ['return_to_docs_requested' => true]
+        )->assertSessionHasErrors('docs_resend');
+
+        $this->assertSame($before, $this->sideEffects($proposal), 'no mismatch: nothing to repair, so nothing changes');
+    }
+
+    public function test_a_type_change_before_submission_relinks_the_partial_uploads_without_moving_the_stage(): void
+    {
+        [$proposal, $consultant] = $this->makeProcess('Documentos requisitados', 'Consultant', approved: false);
+        $this->attachDocs($proposal, 'Transferência', ['Cartão de Cidadão', 'Extratos bancários']);
+        $stageBefore = $proposal->fresh()->stage;
+        $emails = ProposalEmailLog::where('proposal_id', $proposal->id)->count();
+
+        $this->saveType($proposal, $consultant, 'Crédito Pessoal')->assertSessionHasNoErrors();
+
+        $fresh = $proposal->fresh();
+        $this->assertSame('Crédito Pessoal', $fresh->proposalDetails()->first()->financing_type);
+        $this->assertSame($stageBefore, $fresh->stage);
+        $this->assertNull($fresh->docs_submitted_at);
+        $this->assertSame($emails, ProposalEmailLog::where('proposal_id', $proposal->id)->count(), 'no email');
+        $this->assertNull(\App\Services\FundingDocumentRequestService::mismatchedSlotType($fresh), 'uploads follow the new type');
+        $newIds = FundingRequiredDocument::forType('Crédito Pessoal')->pluck('id')->all();
+        $this->assertSame(
+            Document::where('proposal_id', $proposal->id)->whereIn('funding_required_document_id', $newIds)->count(),
+            Document::where('proposal_id', $proposal->id)->whereNotNull('funding_required_document_id')->count()
+        );
+        $this->assertSame(2, Document::where('proposal_id', $proposal->id)->count(), 'nothing deleted');
+    }
+
+    public function test_the_repair_banner_gives_the_real_reason_when_it_cannot_be_repaired(): void
+    {
+        [$proposal, $gc] = $this->makeHalfState();
+        $proposal->forceFill(['stage' => 'Cancelado'])->save();
+
+        $this->actingAs($gc)->get("/processos/detalhe/{$proposal->id}")->assertInertia(fn ($page) => $page
+            ->where('proposal.docsRequest.can_repair_slots', false)
+            ->where('proposal.docsRequest.repair_slots_blocked_reason', 'O processo está encerrado.'));
+    }
+
     // ---- (c) «Reenviar e devolver» ----------------------------------------------
 
     public static function approvedStages(): array
