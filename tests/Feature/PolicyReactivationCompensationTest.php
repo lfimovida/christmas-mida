@@ -252,8 +252,13 @@ class PolicyReactivationCompensationTest extends TestCase
      * A policy that cancels, reactivates, cancels AGAIN and reactivates again
      * must have BOTH devolutions compensated — driven off the history timeline,
      * not the is_reactivated boolean (which resets to false on each cancel).
+     *
+     * Same amounts whether each reactivation is dated on its own day or both
+     * land on the same day (review E of #540, LOW: the net is of all R).
+     *
+     * @dataProvider reactivationClocks
      */
-    public function test_second_cancel_reactivate_cycle_is_also_compensated(): void
+    public function test_second_cancel_reactivate_cycle_is_also_compensated(bool $sameDay): void
     {
         $user = $this->makeConsultant();
         $type = $this->makeInsuranceType();
@@ -276,12 +281,12 @@ class PolicyReactivationCompensationTest extends TestCase
         $service = app(PolicyReactivationService::class);
 
         // ---- Cycle 1: cancel in May (devolution 100), reactivate, generate June.
-        // Each reactivation is dated the day of the action (LF-100262 reads
-        // the C's of the cycle the latest reactivation closes), so the clock
-        // follows the story: back on 1 Jun, cancelled again 10 Jul, back on 1 Aug.
+        // Each reactivation is dated the day of the action: either the clock
+        // follows the story (back on 1 Jun, cancelled again 10 Jul, back on
+        // 1 Aug) or both reactivations are dated the same day (1 Aug).
         $this->cancelPolicy($policy, '2026-05-10');
         $this->seedPriorCancelledRow($user, $policy, 5, 2026, 100.00, '2026-05-10');
-        $this->travelTo(Carbon::create(2026, 6, 1, 10));
+        $this->travelTo($sameDay ? Carbon::create(2026, 8, 1, 10) : Carbon::create(2026, 6, 1, 10));
         $service->reactivate($policy->fresh(), $user, 'Reativada — teste ciclo 1');
 
         $june = (new ConsultantCommission($user, 6, 2026))->calculate();
@@ -309,14 +314,18 @@ class PolicyReactivationCompensationTest extends TestCase
         CommissionToDBConverter::saveToDatabase($august, $user->id);
         $augustCommission = Commission::where('user_id', $user->id)->where('month', 8)->where('year', 2026)->first();
 
-        // Net for August = the C of the cycle the 1 Aug reactivation closes (80);
-        // the May C was settled by the June R.
+        // Net for August = C(100 + 80) - R(100 from June) = 80.
         $this->assertEqualsWithDelta(
             80.00,
             (float) CommissionPolicy::where('commission_id', $augustCommission->id)->where('status', 'R')->sum('total_commission'),
             0.001,
             'Second devolution must also be reversed'
         );
+    }
+
+    public static function reactivationClocks(): array
+    {
+        return ['each on its own day' => [false], 'both on the same day' => [true]];
     }
 
     /** Mimic a cancellation: cache columns + a 'cancelled' history row. */

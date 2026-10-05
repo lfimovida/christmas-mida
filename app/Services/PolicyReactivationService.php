@@ -104,13 +104,20 @@ class PolicyReactivationService
 
     /**
      * LF-100262 — the day a REALLY cancelled policy became active again, per
-     * the receipts: the period start of the first PAID receipt whose period
-     * starts on/after the first day of the cancel month (RVS only bills a period it covers, and
-     * for the xls imports «payment_date» is that same period start anyway).
-     * Paid only: in_collection/overdue receipts linger on genuinely cancelled
-     * policies and prove nothing. No such receipt → $fallback (the sync day:
-     * the first day we know it is back). Never later than $fallback — a
-     * receipt for a future period paid in advance does not postpone a return
+     * the receipts, and never before its own cancellation (review E of #540,
+     * MED-2: a return dated before the 'cancelled' row would read as
+     * cancelled forever in statusAt(), open no wallet catch-up and count the
+     * recovery in the wrong month).
+     *
+     * A PAID receipt proves the return when it covers a period that starts
+     * on/after the cancellation, or when it is for the cancel month and was
+     * paid AFTER the cancellation (a list-sync cancellation is dated the sync
+     * day, mid-month; that month's receipt paid later means it came back that
+     * month — dated the cancel day). A receipt already paid before the
+     * cancellation proves nothing. Paid only: in_collection/overdue receipts
+     * linger on genuinely cancelled policies. No such receipt → $fallback
+     * (the sync day: the first day we know it is back). Never later than
+     * $fallback — a future period paid in advance does not postpone a return
      * we already observed.
      *
      * Must be read BEFORE reactivate() clears cancel_date.
@@ -121,22 +128,26 @@ class PolicyReactivationService
         if ($policy->cancel_date === null) {
             return $fallback;
         }
+        $cancel = Carbon::parse($policy->cancel_date)->startOfDay();
 
         $firstPeriod = PolicyPayment::where('policy_id', $policy->id)
             ->where('payment_status', 'paid')
-            // From the START of the cancel month: a list-sync cancellation is
-            // dated the sync day (and a receipt's due date may follow its
-            // period start), so a paid receipt for that same month counts.
-            ->whereDate('period_from', '>=', Carbon::parse($policy->cancel_date)->startOfMonth()->toDateString())
+            ->whereDate('period_from', '>=', $cancel->toDateString())
             ->min('period_from');
+        $paidAfterInCancelMonth = PolicyPayment::where('policy_id', $policy->id)
+            ->where('payment_status', 'paid')
+            ->whereDate('period_from', '>=', $cancel->copy()->startOfMonth()->toDateString())
+            ->whereDate('period_from', '<', $cancel->toDateString())
+            ->whereDate('payment_date', '>', $cancel->toDateString())
+            ->exists();
 
-        if ($firstPeriod === null) {
-            return $fallback;
-        }
+        $date = $paidAfterInCancelMonth
+            ? $cancel
+            : ($firstPeriod !== null ? Carbon::parse($firstPeriod)->startOfDay() : $fallback);
 
-        $date = Carbon::parse($firstPeriod)->startOfDay();
+        $date = $date->lt($fallback) ? $date : $fallback;
 
-        return $date->lt($fallback) ? $date : $fallback;
+        return $date->lt($cancel) ? $cancel : $date;
     }
 
     /**

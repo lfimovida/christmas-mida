@@ -454,6 +454,70 @@ class PolicyReactivationHistoryTest extends TestCase
         $this->assertNull($this->octoberReversal($policy));
     }
 
+    /**
+     * Review E of #540 (MED-1): two REAL cycles. Cancelled 10 May (C 100),
+     * back 1 Jun, cancelled 10 Jul (C 80), back 1 Aug. Whether or not a run
+     * fell inside the short June window to emit the first R, the consultant
+     * ends at zero: R 100 in June + R 80 in August, or R 180 in August.
+     *
+     * @dataProvider firstReversalEmitted
+     */
+    public function test_two_real_cycles_are_credited_in_full_even_when_the_first_r_was_never_emitted(bool $juneRun): void
+    {
+        $policy = $this->cancelledPolicy('07/910027', '2026-05-10');
+        $this->seedClawback($policy, 5, 100.00, '2026-05-10');
+        $this->backOn($policy, '2026-06-01');
+        if ($juneRun) {
+            $this->assertEqualsWithDelta(100.00, (float) $this->reversalIn($policy, 6)?->total_commission, 0.001);
+        }
+
+        $this->cancelOn($policy, '2026-07-10');
+        $this->seedClawback($policy, 7, 80.00, '2026-07-10');
+        $this->backOn($policy, '2026-08-01');
+
+        $this->assertEqualsWithDelta($juneRun ? 80.00 : 180.00, (float) $this->reversalIn($policy, 8)?->total_commission, 0.001);
+    }
+
+    public static function firstReversalEmitted(): array
+    {
+        return ['June run emitted R 100' => [true], 'no run while active' => [false]];
+    }
+
+    /**
+     * Only a FALSE cancellation's C is left out: real cycle (R never emitted),
+     * then a false July cancellation (C 80, lifted), then a real August one
+     * (C 70), back 1 Sep → 100 + 70.
+     */
+    public function test_only_the_false_cancellation_clawback_is_left_out_of_the_reversal(): void
+    {
+        $policy = $this->cancelledPolicy('07/910028', '2026-05-10');
+        $this->seedClawback($policy, 5, 100.00, '2026-05-10');
+        $this->backOn($policy, '2026-06-01');
+
+        PolicyStatusHistory::create(['policy_id' => $policy->id, 'status' => 'cancelled', 'effective_date' => '2026-07-05']);
+        PolicyStatusHistory::create(['policy_id' => $policy->id, 'status' => 'active', 'effective_date' => '2026-07-05',
+            'notes' => PolicyStatusHistory::NOTE_FALSE_CANCELLATION_LIFTED]);
+        $this->seedClawback($policy, 7, 80.00, '2026-07-05');
+
+        $this->cancelOn($policy, '2026-08-10');
+        $this->seedClawback($policy, 8, 70.00, '2026-08-10');
+        $this->backOn($policy, '2026-09-01');
+
+        $this->assertEqualsWithDelta(170.00, (float) $this->octoberReversal($policy)?->total_commission, 0.001);
+    }
+
+    private function backOn(Policy $policy, string $date): void
+    {
+        $policy->update(['cancel_date' => null, 'cancellation_cycle_year' => null, 'cancellation_cycle_month' => null]);
+        PolicyStatusHistory::create(['policy_id' => $policy->id, 'status' => 'reactivated', 'effective_date' => $date]);
+    }
+
+    private function cancelOn(Policy $policy, string $date): void
+    {
+        $policy->update(['cancel_date' => $date, 'cancellation_cycle_year' => 2026, 'cancellation_cycle_month' => (int) substr($date, 5, 2)]);
+        PolicyStatusHistory::create(['policy_id' => $policy->id, 'status' => 'cancelled', 'effective_date' => $date]);
+    }
+
     private function reversalIn(Policy $policy, int $month): ?CommissionPolicy
     {
         $user = User::find($policy->user_id);
@@ -524,16 +588,36 @@ class PolicyReactivationHistoryTest extends TestCase
 
     // --- (6) business date of a list-sync recovery --------------------------
 
-    /** Cancelled 5 Jul, paid July receipt: back on 1 Jul (start of the cancel month), not later. */
-    public function test_a_paid_receipt_for_the_cancellation_month_dates_the_return(): void
+    /** Cancelled 5 Jul, the July receipt paid on 20 Jul: back that month, dated the cancel day (never before it). */
+    public function test_a_receipt_for_the_cancellation_month_paid_after_it_dates_the_return_on_the_cancel_day(): void
     {
         $policy = $this->cancelledPolicy('07/910021', '2026-07-05');
-        $this->liveReceipt($policy, '2026-07');
+        PolicyPayment::create(['payment_date' => '2026-07-20'] + $this->receipt($policy, '2026-07', 'paid'));
         $this->liveReceipt($policy, '2026-08');
 
         $this->syncListWithout();
 
-        $this->assertSame('2026-07-01', $this->rows($policy, 'reactivated')->sole()->effective_date->toDateString());
+        $this->assertSame('2026-07-05', $this->rows($policy, 'reactivated')->sole()->effective_date->toDateString());
+        $this->assertSame('active', PolicyStatusHistory::statusAt($policy, Carbon::create(2026, 7, 15)));
+    }
+
+    /**
+     * Review E of #540 (MED-2, E8): list cancellation on 10 Jun while the June
+     * receipt was ALREADY paid; back in September. The return is the September
+     * receipt, never 1 Jun (before its own cancellation).
+     */
+    public function test_a_receipt_paid_before_the_cancellation_does_not_date_the_return(): void
+    {
+        $policy = $this->cancelledPolicy('07/910026', '2026-06-10');
+        $this->liveReceipt($policy, '2026-06'); // paid 1 Jun, before the cancellation
+        $this->liveReceipt($policy, '2026-09');
+
+        $this->syncListWithout();
+
+        $this->assertSame('2026-09-01', $this->rows($policy, 'reactivated')->sole()->effective_date->toDateString());
+        $this->assertSame('cancelled', PolicyStatusHistory::statusAt($policy, Carbon::create(2026, 7, 15)));
+        $this->assertSame('active', PolicyStatusHistory::statusAt($policy, Carbon::create(2026, 9, 15)));
+        $this->assertCount(4, PolicyStatusHistory::getMissedWalletMonths($policy, Carbon::create(2026, 10, 31)), 'Jun, Jul, Aug, Sep');
     }
 
     /** A future period paid in advance does not postpone a return already observed on the sync day. */
