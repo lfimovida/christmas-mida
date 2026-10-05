@@ -750,6 +750,18 @@ class ProcessManagementController extends Controller
         // Reopening is the one case where the process goes back to "Documentos
         // requisitados" (as reject() does): the documents have to be sent again.
         $reopened = (bool) ($proposal->docs_submitted_at || $proposal->docs_approved_at);
+
+        // LF-100475: reabrir devolve a etapa, e isso é mudar a etapa — exige o
+        // mesmo direito que mudá-la à mão (o Consultor dono tem 'funding_details'
+        // mas não 'stage'). Recusa-se ANTES de tocar em nada: o tipo já ficou
+        // guardado, mas documentos, aprovação e etapa ficam como estavam.
+        // Só quando a etapa de facto se moveria (past «Documentos requisitados»).
+        if ($reopened
+            && Proposal::stageIsPastDocsRequested($proposal->stage)
+            && !$this->canEditProposal($proposal, 'stage')) {
+            return back()->withErrors(['docs_resend' => 'O tipo foi guardado, mas reabrir a documentação devolve o processo a «Documentos requisitados» '
+                . 'e só quem pode alterar a etapa o pode fazer. Pede à gestão de crédito para reenviar o pedido de documentos.']);
+        }
         if ($reopened) {
             $proposal->docs_submitted_at = null;
             $proposal->docs_approved_at = null;

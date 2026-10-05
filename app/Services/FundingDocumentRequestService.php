@@ -73,6 +73,13 @@ class FundingDocumentRequestService
         if ($advances) {
             $proposal->docs_request_sent_at = now();
             $proposal->stage = 'Documentos requisitados';
+            // LF-100475: a deliberate return reopens the cycle, so an approval
+            // from before it cannot survive (same as invalidateApproved() and
+            // the type change do). Left set, submitForReview() treated the
+            // client's next submission as «already approved» and ignored it.
+            if ($isReturn) {
+                $proposal->docs_approved_at = null;
+            }
             // A process sent back from beyond the documentation phase (a bank
             // may already have approved it) must not land on the auto-cancel
             // track: keep where it was, exactly as invalidateApproved() does
