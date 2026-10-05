@@ -12,6 +12,7 @@ import ActiveListFilters from "@/Components/ProcessManagement/ActiveListFilters"
 import { handleToast } from "@/Components/toast";
 // LF-1374 — a navegação da área de crédito leva consigo o estreitamento do URL atual.
 import { creditRoute } from "@/lib/creditListScope";
+import { isLeavingFinalStage, leaveFinalStageMessage } from '@/Utils/finalStages';
 
 // Priority Icon Components for Cards
 function PriorityHighIconCard({ className = "" }) {
@@ -528,6 +529,11 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
     };
 
     const patchStage = (consultant, newStage, extra = {}, callbacks = {}) => {
+        // LF-100483: sair de uma etapa final pede confirmação (o servidor recusa sem ela).
+        if (isLeavingFinalStage(consultant.stage, newStage)) {
+            if (!window.confirm(leaveFinalStageMessage(consultant.stage))) return;
+            extra = { ...extra, confirm_leave_final: true };
+        }
         router.patch(route('process.update-stage', { id: consultant.id }), {
             stage: newStage,
             ...extra,

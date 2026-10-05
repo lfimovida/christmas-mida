@@ -5455,7 +5455,8 @@ class ProcessManagementController extends Controller
         Proposal $proposal,
         $firstHolder,
         ?string $oldStage,
-        ?string $newStage
+        ?string $newStage,
+        array $skippedTypes = []
     ): void {
         if (! $firstHolder) {
             return;
@@ -5464,7 +5465,7 @@ class ProcessManagementController extends Controller
         $clientName = $firstHolder->name;
         $processNumber = 'N° GC ' . ($proposal->number ?: $proposal->id);
 
-        if ($newStage === 'Crédito Aprovado' && $oldStage !== 'Crédito Aprovado') {
+        if ($newStage === 'Crédito Aprovado' && $oldStage !== 'Crédito Aprovado' && ! in_array('funding_approved_client', $skippedTypes, true)) {
             \App\Services\WhatsAppService::sendToHolder(
                 $firstHolder,
                 $proposal,
@@ -5474,7 +5475,7 @@ class ProcessManagementController extends Controller
             );
         }
 
-        if ($newStage === 'Escriturado' && $oldStage !== 'Escriturado') {
+        if ($newStage === 'Escriturado' && $oldStage !== 'Escriturado' && ! in_array('funding_deeded_client', $skippedTypes, true)) {
             \App\Services\WhatsAppService::sendToHolder(
                 $firstHolder,
                 $proposal,
@@ -5542,6 +5543,10 @@ class ProcessManagementController extends Controller
 
         $this->rejectBankStageForNonCreditRole($oldStage, $newStage);
 
+        // LF-100483: sair de uma etapa final pede confirmação explícita — antes
+        // de qualquer efeito (o reenvio do RGPD logo abaixo já envia email).
+        $this->requireConfirmationToLeaveFinalStage($request, $oldStage, $newStage);
+
         $this->rejectIfAutoManagedTarget($proposal, $newStage);
         $this->rejectIfEscrituradoWithoutDocs($proposal, $newStage);
 
@@ -5577,6 +5582,10 @@ class ProcessManagementController extends Controller
             $proposal->save();
         });
 
+        // LF-100483: a mudança manual deixa a mesma linha de histórico que as
+        // automáticas (quem, de → para).
+        $this->recordManualStageChange($proposal, $oldStage, $newStage);
+
         // LF-100476: recuar à mão para antes da fase dos bancos também pára o
         // envio agendado — senão sairia com o dossier velho quando o processo
         // voltasse a avançar.
@@ -5584,6 +5593,7 @@ class ProcessManagementController extends Controller
 
         // Send email notification
         $clientEmailTypes = [];
+        $skippedClientTypes = [];
         try {
             $proposal->loadProposalDetails();
             $holders = $proposal->proposalDetails?->accountHolders;
@@ -5616,8 +5626,7 @@ class ProcessManagementController extends Controller
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
-                    \App\Services\EmailNotificationService::send('funding_cancelled_client', $cancelData, $proposal, $firstHolder->email);
-                    $clientEmailTypes[] = 'funding_cancelled_client';
+                    $this->sendClientStageEmail($proposal, 'funding_cancelled_client', $cancelData, $firstHolder, $clientEmailTypes, $skippedClientTypes);
                 }
             }
 
@@ -5625,13 +5634,9 @@ class ProcessManagementController extends Controller
             // alerta interno acima e o cliente ficava a saber pelo consultor.
             //
             // O guard no oldStage evita o reenvio ao RE-GRAVAR um processo que
-            // já está em 'Crédito Aprovado'. Limitação conhecida: se o processo
-            // recuar de etapa e voltar a avançar, o cliente recebe o email outra
-            // vez — não há marca persistida de "já avisado". É o mesmo
-            // comportamento do funding_deeded_client e do
-            // funding_cancelled_client; se algum dia isto incomodar, a correção
-            // é uma coluna do tipo funding_approved_notified_at aplicada aos
-            // três de uma vez, e não só a este.
+            // já está em 'Crédito Aprovado'; recuar e voltar a avançar também
+            // não reenvia (LF-100483: sendClientStageEmail consulta o registo
+            // de emails e deixa uma linha no histórico).
             if ($newStage === 'Crédito Aprovado' && $oldStage !== 'Crédito Aprovado') {
                 $approvedData = [
                     'proposal_id'     => $proposal->id,
@@ -5643,8 +5648,7 @@ class ProcessManagementController extends Controller
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
-                    \App\Services\EmailNotificationService::send('funding_approved_client', $approvedData, $proposal, $firstHolder->email);
-                    $clientEmailTypes[] = 'funding_approved_client';
+                    $this->sendClientStageEmail($proposal, 'funding_approved_client', $approvedData, $firstHolder, $clientEmailTypes, $skippedClientTypes);
                 }
             }
 
@@ -5663,8 +5667,7 @@ class ProcessManagementController extends Controller
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
-                    \App\Services\EmailNotificationService::send('funding_deeded_client', $deededData, $proposal, $firstHolder->email);
-                    $clientEmailTypes[] = 'funding_deeded_client';
+                    $this->sendClientStageEmail($proposal, 'funding_deeded_client', $deededData, $firstHolder, $clientEmailTypes, $skippedClientTypes);
                 }
             }
 
@@ -5672,7 +5675,7 @@ class ProcessManagementController extends Controller
             // call, because this whole block is duplicated verbatim between
             // updateStage and updateStageFromDetail — adding six lines twice per
             // type would have doubled a duplication that already exists.
-            $this->sendClientStageWhatsApp($proposal, $firstHolder, $oldStage, $newStage);
+            $this->sendClientStageWhatsApp($proposal, $firstHolder, $oldStage, $newStage, $skippedClientTypes);
         } catch (\Exception $e) {
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
         }
@@ -5759,6 +5762,10 @@ class ProcessManagementController extends Controller
 
         $this->rejectBankStageForNonCreditRole($oldStage, $newStage);
 
+        // LF-100483: sair de uma etapa final pede confirmação explícita — antes
+        // de qualquer efeito (o reenvio do RGPD logo abaixo já envia email).
+        $this->requireConfirmationToLeaveFinalStage($request, $oldStage, $newStage);
+
         $this->rejectIfAutoManagedTarget($proposal, $newStage);
         $this->rejectIfEscrituradoWithoutDocs($proposal, $newStage);
 
@@ -5794,6 +5801,10 @@ class ProcessManagementController extends Controller
             $proposal->save();
         });
 
+        // LF-100483: a mudança manual deixa a mesma linha de histórico que as
+        // automáticas (quem, de → para).
+        $this->recordManualStageChange($proposal, $oldStage, $newStage);
+
         // LF-100476: recuar à mão para antes da fase dos bancos também pára o
         // envio agendado — senão sairia com o dossier velho quando o processo
         // voltasse a avançar.
@@ -5801,6 +5812,7 @@ class ProcessManagementController extends Controller
 
         // Send email notification
         $clientEmailTypes = [];
+        $skippedClientTypes = [];
         try {
             $proposal->loadProposalDetails();
             $holders = $proposal->proposalDetails?->accountHolders;
@@ -5833,8 +5845,7 @@ class ProcessManagementController extends Controller
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
-                    \App\Services\EmailNotificationService::send('funding_cancelled_client', $cancelData, $proposal, $firstHolder->email);
-                    $clientEmailTypes[] = 'funding_cancelled_client';
+                    $this->sendClientStageEmail($proposal, 'funding_cancelled_client', $cancelData, $firstHolder, $clientEmailTypes, $skippedClientTypes);
                 }
             }
 
@@ -5842,13 +5853,9 @@ class ProcessManagementController extends Controller
             // alerta interno acima e o cliente ficava a saber pelo consultor.
             //
             // O guard no oldStage evita o reenvio ao RE-GRAVAR um processo que
-            // já está em 'Crédito Aprovado'. Limitação conhecida: se o processo
-            // recuar de etapa e voltar a avançar, o cliente recebe o email outra
-            // vez — não há marca persistida de "já avisado". É o mesmo
-            // comportamento do funding_deeded_client e do
-            // funding_cancelled_client; se algum dia isto incomodar, a correção
-            // é uma coluna do tipo funding_approved_notified_at aplicada aos
-            // três de uma vez, e não só a este.
+            // já está em 'Crédito Aprovado'; recuar e voltar a avançar também
+            // não reenvia (LF-100483: sendClientStageEmail consulta o registo
+            // de emails e deixa uma linha no histórico).
             if ($newStage === 'Crédito Aprovado' && $oldStage !== 'Crédito Aprovado') {
                 $approvedData = [
                     'proposal_id'     => $proposal->id,
@@ -5860,8 +5867,7 @@ class ProcessManagementController extends Controller
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
-                    \App\Services\EmailNotificationService::send('funding_approved_client', $approvedData, $proposal, $firstHolder->email);
-                    $clientEmailTypes[] = 'funding_approved_client';
+                    $this->sendClientStageEmail($proposal, 'funding_approved_client', $approvedData, $firstHolder, $clientEmailTypes, $skippedClientTypes);
                 }
             }
 
@@ -5880,8 +5886,7 @@ class ProcessManagementController extends Controller
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
-                    \App\Services\EmailNotificationService::send('funding_deeded_client', $deededData, $proposal, $firstHolder->email);
-                    $clientEmailTypes[] = 'funding_deeded_client';
+                    $this->sendClientStageEmail($proposal, 'funding_deeded_client', $deededData, $firstHolder, $clientEmailTypes, $skippedClientTypes);
                 }
             }
 
@@ -5889,7 +5894,7 @@ class ProcessManagementController extends Controller
             // call, because this whole block is duplicated verbatim between
             // updateStage and updateStageFromDetail — adding six lines twice per
             // type would have doubled a duplication that already exists.
-            $this->sendClientStageWhatsApp($proposal, $firstHolder, $oldStage, $newStage);
+            $this->sendClientStageWhatsApp($proposal, $firstHolder, $oldStage, $newStage, $skippedClientTypes);
         } catch (\Exception $e) {
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
         }
@@ -5904,6 +5909,76 @@ class ProcessManagementController extends Controller
         }
 
         return redirect()->back()->with('success', 'Stage updated successfully');
+    }
+
+    /**
+     * LF-100483: etapas finais de que se sai com confirmação — as fechadas
+     * (COMPLETED_STAGES) menos as de recusa (WRITE_LOCKED_STAGES), que já têm
+     * a sua própria guarda. Fonte única: Proposal.
+     */
+    private function requireConfirmationToLeaveFinalStage(Request $request, ?string $oldStage, string $newStage): void
+    {
+        if ($oldStage === $newStage
+            || !in_array($oldStage, Proposal::finalStagesRequiringExitConfirmation(), true)
+            || $request->boolean('confirm_leave_final')) {
+            return;
+        }
+
+        throw \Illuminate\Validation\ValidationException::withMessages([
+            'confirm_leave_final' => 'O processo está em «' . $oldStage . '». Sair desta etapa?',
+            'stage'               => 'O processo está em «' . $oldStage . '». Sair desta etapa? É preciso confirmar.',
+        ]);
+    }
+
+    /** LF-100483: «Etapa alterada de X para Y por <nome>» no histórico do processo. */
+    private function recordManualStageChange(Proposal $proposal, ?string $oldStage, string $newStage): void
+    {
+        $this->writeStageHistory(
+            $proposal,
+            'Etapa alterada de «' . ($oldStage ?: '—') . '» para «' . $newStage . '» por ' . (auth()->user()?->name ?: 'utilizador') . '.'
+        );
+    }
+
+    private function writeStageHistory(Proposal $proposal, string $description): void
+    {
+        try {
+            \App\Models\ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => auth()->id(),
+                'description'        => $description,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to write stage history', ['proposal_id' => $proposal->id, 'error' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * LF-100483: envia o email ao cliente de uma etapa (aprovado / escriturado /
+     * cancelado) UMA vez por processo: se o registo de emails já tem esse tipo
+     * enviado, a re-entrada na etapa não o repete — fica uma linha no histórico.
+     * (Os emails à equipa seguem as Definições e continuam a sair.)
+     */
+    private function sendClientStageEmail(Proposal $proposal, string $typeKey, array $data, $holder, array &$clientEmailTypes, array &$skippedClientTypes): void
+    {
+        $sentAt = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', $typeKey)
+            ->whereNotNull('sent_at')
+            ->min('sent_at');
+
+        if ($sentAt) {
+            $skippedClientTypes[] = $typeKey;
+            $this->writeStageHistory(
+                $proposal,
+                'Email ao cliente não reenviado (já enviado em ' . \Illuminate\Support\Carbon::parse($sentAt)->format('d/m/Y H:i') . '): '
+                . \App\Models\ProposalEmailLog::attemptedTypeName($typeKey) . '.'
+            );
+
+            return;
+        }
+
+        \App\Services\EmailNotificationService::send($typeKey, $data, $proposal, $holder->email);
+        $clientEmailTypes[] = $typeKey;
     }
 
     /**

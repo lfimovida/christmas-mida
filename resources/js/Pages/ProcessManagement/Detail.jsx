@@ -90,6 +90,7 @@ import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/Proces
 // LF-1374 — a navegação da área de crédito leva consigo o estreitamento do URL atual.
 import { creditRoute } from "@/lib/creditListScope";
 import { BANK_STAGE_LOCKED_TITLE, canSelectStage, isBankStageLocked } from "@/lib/processStageRights";
+import { isLeavingFinalStage, leaveFinalStageMessage } from '@/Utils/finalStages';
 
 // RGPD per-holder status pill shown next to each holder card.
 // Data-driven: the consent prop is null when no record exists yet (legacy case
@@ -8066,6 +8067,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     };
 
     const submitStageUpdate = (extraPayload = {}) => {
+        // LF-100483: sair de uma etapa final pede confirmação (o servidor recusa sem ela).
+        if (isLeavingFinalStage(proposal?.stage, currentStage) && !extraPayload.confirm_leave_final) {
+            if (!window.confirm(leaveFinalStageMessage(proposal.stage))) {
+                setCurrentStage(proposal.stage);
+                return;
+            }
+            extraPayload = { ...extraPayload, confirm_leave_final: true };
+        }
         setIsSaving(true);
         router.patch(route('process.update-stage-detail', { id: proposal.id }), {
             stage: currentStage,

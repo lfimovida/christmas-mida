@@ -100,6 +100,17 @@ class Proposal extends Model
     public const WRITE_LOCKED_STAGES = ['Recusado RGPD'];
 
     /**
+     * LF-100483: etapas finais de que só se sai com confirmação explícita
+     * (kanban e detalhe) — as fechadas menos as de recusa.
+     *
+     * @return array<int, string>
+     */
+    public static function finalStagesRequiringExitConfirmation(): array
+    {
+        return array_values(array_diff(self::COMPLETED_STAGES, self::WRITE_LOCKED_STAGES));
+    }
+
+    /**
      * The documental window (LF-100081, L&F decision 20/08). The client has 30
      * days from the document request to deliver a COMPLETE set; after that the
      * process is cancelled automatically. This replaces the 90-day / 18-reminder
