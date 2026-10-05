@@ -4828,17 +4828,22 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                             key={bankIndex}
                                             type="text"
                                             value={activeScenario.rates[rate.key]?.[bankIndex] || ''}
-                                            onChange={(e) => setActive(s => {
-                                                const previous = s.rates[rate.key][bankIndex];
-                                                s.rates[rate.key][bankIndex] = e.target.value;
-                                                // LF-100484: o texto da estrutura acompanha o spread.
-                                                if (rate.key === 'spread' && s.rates.estruturaTaxa) {
-                                                    s.rates.estruturaTaxa[bankIndex] = simSyncRateStructure(s.rates.estruturaTaxa[bankIndex], previous, e.target.value);
-                                                }
-                                            })}
+                                            onChange={(e) => setActive(s => { s.rates[rate.key][bankIndex] = e.target.value; })}
+                                            // LF-100484: o spread que o campo tinha ao entrar fica no
+                                            // próprio input; ao sair, o texto da estrutura acompanha-o.
+                                            onFocus={rate.key === 'spread' ? (e) => { e.currentTarget.dataset.focusValue = e.currentTarget.value; } : undefined}
                                             // A estrutura da taxa é texto livre; as outras linhas
                                             // são percentagens e formatam-se ao sair do campo.
-                                            onBlur={rate.kind === 'text' ? undefined : () => setActive(s => { s.rates[rate.key][bankIndex] = simFmtPct(s.rates[rate.key][bankIndex]); })}
+                                            onBlur={rate.kind === 'text' ? undefined : (e) => {
+                                                const onFocusValue = e.currentTarget.dataset.focusValue;
+                                                setActive(s => {
+                                                    if (rate.key === 'spread' && s.rates.estruturaTaxa && onFocusValue !== undefined) {
+                                                        s.rates.estruturaTaxa[bankIndex] = simSyncRateStructure(s.rates.estruturaTaxa[bankIndex], onFocusValue, s.rates.spread[bankIndex]);
+                                                    }
+                                                    s.rates[rate.key][bankIndex] = simFmtPct(s.rates[rate.key][bankIndex]);
+                                                });
+                                                delete e.currentTarget.dataset.focusValue;
+                                            }}
                                             placeholder={rate.kind === 'text' ? 'Ex.: Fixa 24 meses a 3,1%, depois Euribor 6M + 0,9%' : undefined}
                                             className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
                                         />

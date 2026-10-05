@@ -860,7 +860,7 @@ export default function DocumentsRequest({
                             )}
                             {canSubmit && missingSlots > 0 && (
                                 <p className="text-xs text-gray-500 max-w-md text-center">
-                                    Já podes submeter. Ainda {missingSlots === 1 ? 'falta' : 'faltam'} <strong>{missingSlots}</strong> {missingSlots === 1 ? 'documento' : 'documentos'} — podes enviá-los agora ou voltar mais tarde pelo mesmo link.
+                                    Já podes submeter. Ainda {missingSlots === 1 ? 'falta' : 'faltam'} <strong>{missingSlots}</strong> {missingSlots === 1 ? 'documento' : 'documentos'} — podes {missingSlots === 1 ? 'enviá-lo' : 'enviá-los'} agora ou voltar mais tarde pelo mesmo link.
                                 </p>
                             )}
                             {canSubmit && missingSlots === 0 && (
