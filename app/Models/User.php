@@ -13,6 +13,7 @@ use Spatie\Permission\Traits\HasRoles;
 use App\Notifications\CustomResetPasswordNotification;
 use App\Casts\PasswordCast;
 use App\Models\Supervision;
+use App\Support\AccountDeletionGuard;
 
 
 class User extends Authenticatable
@@ -88,18 +89,171 @@ class User extends Authenticatable
      */
     public function assignRole(...$roles)
     {
+        // Dentro de syncRoles: o spatie tira os papéis e chama este método;
+        // o estado «antes» já foi lido lá fora (aqui seria sempre «sem papel»,
+        // e um re-arquivo contaria como passagem a Inactive).
+        if ($this->syncingRoles) {
+            return $this->spatieAssignRole(...$roles);
+        }
+
+        $wasInactive = $this->exists && $this->hasRole('Inactive');
         $result = $this->spatieAssignRole(...$roles);
         $this->ensureMicrositeSlug();
+        $this->ensureAcademyTrainerRecord();
+        $this->endSessionsIfNowInactive($wasInactive);
 
         return $result;
     }
 
     public function syncRoles(...$roles)
     {
-        $result = $this->spatieSyncRoles(...$roles);
+        $wasInactive = $this->exists && $this->hasRole('Inactive');
+        $this->syncingRoles = true;
+        try {
+            $result = $this->spatieSyncRoles(...$roles);
+        } finally {
+            $this->syncingRoles = false;
+        }
         $this->ensureMicrositeSlug();
+        $this->ensureAcademyTrainerRecord();
+        $this->endSessionsIfNowInactive($wasInactive);
 
         return $result;
+    }
+
+    /** LF-100349 — true enquanto o spatie syncRoles chama o assignRole. */
+    private bool $syncingRoles = false;
+
+    /**
+     * LF-100349 — no momento em que um utilizador PASSA a Inactive (arquivar,
+     * mudança de papel na ficha, histórico de papéis: todas as vias passam
+     * por assignRole/syncRoles), as sessões dele acabam e o cookie
+     * «lembrar-me» deixa de valer. O middleware EnsureUserIsActive recusa-o
+     * de qualquer forma; isto fecha a porta também do lado do servidor.
+     */
+    private function endSessionsIfNowInactive(bool $wasInactive): void
+    {
+        if ($wasInactive || ! $this->exists || ! $this->hasRole('Inactive')) {
+            return;
+        }
+
+        $this->endAllSessions();
+    }
+
+    /**
+     * Apaga as sessões guardadas deste utilizador (só existe registo por
+     * utilizador com o driver `database`, o de dev e o do docker-compose) e
+     * roda o remember_token, o que invalida todos os cookies «lembrar-me»
+     * já emitidos (o SessionGuard compara o token do cookie com o da BD).
+     */
+    public function endAllSessions(): void
+    {
+        if (config('session.driver') === 'database') {
+            \Illuminate\Support\Facades\DB::connection(config('session.connection'))
+                ->table(config('session.table', 'sessions'))
+                ->where('user_id', $this->getKey())
+                ->delete();
+        }
+
+        $this->forceFill(['remember_token' => \Illuminate\Support\Str::random(60)])->saveQuietly();
+    }
+
+    /**
+     * LF-100331 — este utilizador tem um microsite vivo: tem slug, tem um
+     * papel da estrutura comercial (MICROSITE_ROLES) e não é Inactive.
+     *
+     * É a ÚNICA regra: a página pública (findMicrositeAgent → 404), a posse das
+     * simulações feitas a partir dela e o link do backoffice (micrositeUrl)
+     * passam todos por aqui, para que o link nunca aponte para uma página que
+     * recusa. Arquivar faz syncRoles(['Inactive']), que já tira o papel
+     * comercial, mas um utilizador com Inactive E um papel comercial
+     * (atribuição por assignRole, importação) passava a guarda dos papéis
+     * (revisão do #381). O login recusa quem tem Inactive, seja qual for o
+     * resto (LoginRequest); o microsite e as leads seguem a mesma regra.
+     */
+    public function hasLiveMicrosite(): bool
+    {
+        return (bool) $this->microsite_slug
+            && $this->hasAnyRole(self::MICROSITE_ROLES)
+            && ! $this->hasRole('Inactive');
+    }
+
+    /**
+     * O URL público do microsite deste utilizador (/consultor/{slug}), ou null
+     * se não tiver um microsite vivo (hasLiveMicrosite: a mesma regra com que
+     * a página pública decide servir ou dar 404), por isso um link devolvido
+     * aqui nunca abre num 404.
+     */
+    public function micrositeUrl(): ?string
+    {
+        if (! $this->hasLiveMicrosite()) {
+            return null;
+        }
+
+        return route('microsite.show', ['slug' => $this->microsite_slug]);
+    }
+
+    /**
+     * LF-100313 — o dono de um microsite a partir do slug público, ou null.
+     *
+     * É a ÚNICA guarda do slug: serve a página do microsite
+     * (MicrositeController::resolveAgent, que dá 404 com null) e decide a quem
+     * pertence uma simulação pública feita a partir dele (?consultor={slug}),
+     * que com null cai no cesto central. A regra é hasLiveMicrosite (slug,
+     * papel MICROSITE_ROLES, não Inactive) — um slug antigo de quem saiu da
+     * venda (Inactive, back-office) não gera leads para ninguém. O cliente só manda
+     * o slug; o utilizador é sempre resolvido aqui, nunca a partir de um id.
+     */
+    public static function findMicrositeAgent(mixed $slug): ?self
+    {
+        if (! is_string($slug) || trim($slug) === '') {
+            return null;
+        }
+
+        $agent = static::where('microsite_slug', $slug)->first();
+
+        return $agent && $agent->hasLiveMicrosite() ? $agent : null;
+    }
+
+    /**
+     * LF-100313 — o número deste utilizador pronto para https://wa.me/{n}:
+     * só dígitos, com o indicativo 351 quando o número tem os 9 dígitos de um
+     * número português (a mesma normalização do BirthdayPopup), e sem o «00»
+     * internacional, que o wa.me não aceita. null quando o perfil não tem um
+     * número utilizável — quem chama decide o recurso.
+     */
+    public function whatsappNumber(): ?string
+    {
+        $digits = preg_replace('/\D/', '', (string) $this->phone_number);
+        if (str_starts_with($digits, '00')) {
+            $digits = substr($digits, 2);
+        }
+        if (strlen($digits) === 9) {
+            $digits = '351' . $digits;
+        }
+
+        // E.164: no máximo 15 dígitos; menos de 10 não é um número completo.
+        return strlen($digits) >= 10 && strlen($digits) <= 15 ? $digits : null;
+    }
+
+    /**
+     * LF-100413 — quem passa a Formador fica logo com o registo AcademyTrainer
+     * (formador_id das turmas, testes e calendário aponta para ele). Antes só
+     * nascia num GET, quando o formador abria as suas páginas. Idempotente:
+     * um registo existente não é tocado.
+     */
+    public function ensureAcademyTrainerRecord(): void
+    {
+        if (! $this->exists || ! $this->hasRole('Trainer')) {
+            return;
+        }
+
+        // Migrações antigas atribuem papéis antes de a tabela existir.
+        if (! \Illuminate\Support\Facades\Schema::hasTable('academy_trainers')) {
+            return;
+        }
+
+        AcademyTrainer::ensureRecordFor($this);
     }
 
     /**
@@ -150,6 +304,11 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        // LF-100339: só é escrito (registo, importação, seeders); nenhum guard,
+        // rota ou ecrã o lê. Não tem de sair em nenhum payload que leve o
+        // modelo inteiro. IBAN e NIF ficam de fora de propósito: a ficha e a
+        // listagem da equipa usam-nos, e o IBAN já é filtrado por papel (PR #387).
+        'api_token',
     ];
 
     /**
@@ -174,6 +333,12 @@ class User extends Authenticatable
     protected static function boot()
     {
         parent::boot();
+
+        // LF-100432 — `users` é pai, em cascata, de comissões, recibos,
+        // pagamentos e processos. Nenhum caminho apaga uma conta que os tenha.
+        static::deleting(function ($user) {
+            AccountDeletionGuard::assertDeletable($user, ['via' => 'User::deleting']);
+        });
 
         // AGGRESSIVELY prevent password rehashing - this is critical
         static::saving(function ($user) {
@@ -330,23 +495,61 @@ class User extends Authenticatable
     /**
      * Get subordinates at a specific date using supervision history.
      * Falls back to current subordinates() if no supervision records exist.
+     *
+     * Everyone has ONE supervisor at $date (LF-100118): their active Supervision
+     * row — the most recent one if rows overlap — and users.supervisor_id only
+     * when they have no active row at all. The fallback used to take everyone
+     * whose FK named this user, even people whose registo interno put them under
+     * somebody else, so the same person reached the team walk by both paths and
+     * their production was counted twice in the director above. Nobody is their
+     * own subordinate (LF-100119).
      */
     public function subordinatesAt(Carbon $date)
     {
-        $supervisionIds = Supervision::where('supervisor_id', $this->id)
-            ->where('start_date', '<=', $date)
+        $activeRows = fn () => Supervision::where('start_date', '<=', $date)
             ->where(function ($q) use ($date) {
                 $q->whereNull('end_date')
                   ->orWhere('end_date', '>=', $date);
-            })
+            });
+        // A row naming the person as their own supervisor is not evidence of
+        // anyone's team: counting it would take them out of their real
+        // supervisor's team (FK or older row) and drop their production.
+        $activeSupervisions = fn () => $activeRows()
+            ->whereColumn('supervisions.user_id', '<>', 'supervisions.supervisor_id');
+
+        $supervisionIds = $activeSupervisions()
+            ->where('supervisor_id', $this->id)
             ->pluck('user_id')
             ->unique();
 
         if ($supervisionIds->isEmpty()) {
-            return $this->subordinates()->get();
+            $subordinates = $this->subordinates()
+                ->whereNotIn('id', $activeSupervisions()->select('user_id'))
+                ->get();
+        } else {
+            // Ordered oldest first, so the latest active row per person wins the key.
+            $currentSupervisor = $activeSupervisions()
+                ->whereIn('user_id', $supervisionIds)
+                ->orderBy('start_date')
+                ->orderBy('id')
+                ->get(['user_id', 'supervisor_id'])
+                ->pluck('supervisor_id', 'user_id');
+
+            $subordinates = User::whereIn('id', $currentSupervisor->filter(fn ($id) => (int) $id === $this->id)->keys())->get();
         }
 
-        return User::whereIn('id', $supervisionIds)->get();
+        $selfSupervised = $activeRows()
+            ->whereColumn('supervisions.user_id', 'supervisions.supervisor_id')
+            ->whereIn('user_id', $subordinates->pluck('id')->push($this->id))
+            ->pluck('user_id');
+        if ($subordinates->contains('id', $this->id)) {
+            $selfSupervised->push($this->id);
+        }
+        foreach ($selfSupervised->unique() as $userId) {
+            Log::warning("subordinatesAt: user #{$userId} is recorded as their own supervisor at {$date->toDateString()} — ignored (LF-100119).");
+        }
+
+        return $subordinates->reject(fn ($user) => $user->id === $this->id)->values();
     }
 
     public function policies()

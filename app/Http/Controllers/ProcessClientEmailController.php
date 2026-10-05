@@ -1,0 +1,587 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Mail\ProcessClientEmailMail;
+use App\Models\Document;
+use App\Models\ProcessClientEmail;
+use App\Models\ProcessClientEmailAttachment;
+use App\Models\ProcessClientEmailLink;
+use App\Models\Proposal;
+use App\Models\ProposalEmailLog;
+use App\Services\BankEmailCorrelation;
+use App\Services\DocumentStorageService;
+use App\Services\EmailNotificationService;
+use App\Services\MockModeService;
+use App\Services\ProcessClientEmailService;
+use App\Support\GcSenderFallback;
+use App\Support\ProcessManagementAccess;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * «Enviar email ao cliente» a partir do processo de crédito (LF-1459).
+ *
+ * Em qualquer etapa, com anexos (carregados na hora ou documentos do
+ * processo), aos titulares e, em cópia, ao consultor responsável. O email leva
+ * o botão «Responder com o documento assinado» (ProcessClientEmailReply-
+ * Controller, sem login, por token).
+ *
+ * Guardas, todas no servidor (o compositor só as mostra):
+ *  - quem pode escrever ao cliente: ProcessManagementController::
+ *    canWriteToClient (abre o processo e pode pôr nele uma nota);
+ *  - o tipo «Email ao cliente a partir do processo» ligado em Definições de
+ *    Email (regra da casa: nenhum email sai sem passar por lá);
+ *  - processo fechado ou sem RGPD aceite por todos os titulares: a mesma
+ *    recusa dos envios aos bancos e do relatório (Proposal::
+ *    outgoingSendRefusal, #513/#515) — nada é gravado nem enviado;
+ *  - um documento do processo só segue anexado se quem envia o pode ver
+ *    (ProcessClientEmailService::attachableDocuments) e, com o consultor em
+ *    cópia, se também ele o pode ver.
+ */
+class ProcessClientEmailController extends Controller
+{
+    private function authorizeWriter($id): Proposal
+    {
+        if (! ProcessManagementAccess::allows(Auth::user())) {
+            abort(404);
+        }
+        MockModeService::ensureNotMockMode();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail((int) $id);
+        if (! (new ProcessManagementController())->canWriteToClient($proposal)) {
+            abort(403, 'Sem permissão para escrever ao cliente neste processo.');
+        }
+
+        return $proposal;
+    }
+
+    /** Porque é que nada pode sair agora deste processo para o cliente, ou null. */
+    private static function refusal(Proposal $proposal): ?string
+    {
+        if (! EmailNotificationService::isEnabled(ProcessClientEmailService::TYPE_KEY)) {
+            return 'O envio de emails ao cliente a partir do processo está desligado em Administração → Definições de Email.';
+        }
+
+        return $proposal->outgoingSendRefusal();
+    }
+
+    /** Validar documentos e fechar links: a gestão de crédito (a regra do canManageDocsValidation). */
+    private static function canManageLinks($user, Proposal $proposal): bool
+    {
+        $role = $user->getRoleNames()->first();
+
+        return in_array($role, ['CreditManager', 'CEO'], true)
+            || ($role === 'CreditTeamManager' && ProcessManagementAccess::proposalAssignedToGc($proposal, $user));
+    }
+
+    /** O estado de um link, como a gestora o vê (open | expired | closed). */
+    public static function linkState(ProcessClientEmailLink $link, Proposal $proposal, ?ProcessClientEmail $email = null): string
+    {
+        return match (true) {
+            $link->closed_at !== null, $link->token === null, ($email?->purged_at) !== null => 'closed',
+            in_array($proposal->stage, Proposal::COMPLETED_STAGES, true) => 'closed',
+            $link->expired() => 'expired',
+            default => 'open',
+        };
+    }
+
+    /**
+     * «Fechar link»: a gestora dá a resposta de um titular por terminada — a
+     * página passa a dizer que o link já não está ativo.
+     */
+    public function closeLink(Request $request, $id, $linkId): JsonResponse
+    {
+        $proposal = $this->authorizeWriter($id);
+        if (! self::canManageLinks(Auth::user(), $proposal)) {
+            abort(403, 'Só a gestão de crédito fecha os links de resposta.');
+        }
+
+        $link = ProcessClientEmailLink::where('proposal_id', $proposal->id)->findOrFail((int) $linkId);
+        if ($link->closed_at === null) {
+            $link->update(['closed_at' => now(), 'closed_by' => Auth::id()]);
+        }
+
+        return response()->json(['success' => true, 'message' => 'Link de resposta fechado.']);
+    }
+
+    private static function processLabel(Proposal $proposal): string
+    {
+        return $proposal->number ?: ('GC ' . $proposal->id);
+    }
+
+    /** O estado do compositor e os emails já enviados (JSON, pedido pelo cartão). */
+    public function state(Request $request, $id): JsonResponse
+    {
+        $proposal = $this->authorizeWriter($id);
+        $user = Auth::user();
+
+        $canViewDocuments = ProcessManagementAccess::canViewDocuments($user, $proposal);
+        $recipients = ProcessClientEmailService::recipientOptions($proposal);
+        $holderLabels = ProcessClientEmailService::holderLabels($recipients);
+
+        $documents = ProcessClientEmailService::attachableDocuments($user, $proposal)
+            ->map(fn (Document $d) => [
+                'id'    => $d->id,
+                'label' => ProcessClientEmailService::documentLabel($d, $holderLabels),
+                'size'  => (int) $d->size,
+            ])->values()->all();
+
+        $sender = $proposal->clientCreditSender();
+        $canValidate = self::canManageLinks($user, $proposal);
+
+        $emails = ProcessClientEmail::where('proposal_id', $proposal->id)
+            ->where('status', ProcessClientEmail::STATUS_SENT)
+            ->with(['attachments.document', 'sender', 'links'])
+            ->orderByDesc('sent_at')
+            ->limit(30)
+            ->get()
+            ->map(function (ProcessClientEmail $e) use ($proposal, $canViewDocuments, $canValidate) {
+                $sent = $e->attachments->whereIn('source', [ProcessClientEmailAttachment::SOURCE_UPLOAD, ProcessClientEmailAttachment::SOURCE_DOCUMENT]);
+
+                return [
+                    'id'         => $e->id,
+                    'subject'    => $e->subject,
+                    'sent_at'    => $e->sent_at?->format('d-m-Y H:i'),
+                    'sent_by'    => $e->sender?->name,
+                    'to'         => collect($e->recipients ?? [])->map(fn ($r) => ($r['cc'] ?? false ? 'Cópia: ' : '') . ($r['name'] ?: $r['email']))->values()->all(),
+                    'attachments_count' => $sent->count(),
+                    'attachments' => $canViewDocuments ? $sent->map(fn ($a) => $a->original_name ?: 'Anexo')->values()->all() : [],
+                    // Um link por titular, cada um com o que esse titular devolveu.
+                    'links' => $e->links->where('status', ProcessClientEmailLink::STATUS_SENT)->values()->map(function (ProcessClientEmailLink $l) use ($e, $proposal, $canViewDocuments, $canValidate) {
+                        $replies = $e->attachments
+                            ->where('source', ProcessClientEmailAttachment::SOURCE_REPLY)
+                            ->where('process_client_email_link_id', $l->id)
+                            ->filter(fn ($a) => $a->document);
+                        $state = self::linkState($l, $proposal, $e);
+
+                        return [
+                            'id'          => $l->id,
+                            'recipient'   => $l->recipient_name ?: $l->recipient_email,
+                            'state'       => $state,
+                            'expires_at'  => $l->expires_at?->format('d-m-Y'),
+                            'last_reply_at' => $l->last_reply_at?->format('d-m-Y H:i'),
+                            'files_count' => (int) $l->files_count,
+                            'can_close'   => $canValidate && $state === 'open',
+                            'documents'   => $canViewDocuments ? $replies->map(fn ($a) => [
+                                'id'            => $a->document->id,
+                                'name'          => $a->document->name,
+                                'review_status' => $a->document->purged_at ? 'purged' : ($a->document->review_status ?: 'pending'),
+                                'view_url'      => $a->document->purged_at ? null : $a->document->viewUrl(),
+                            ])->values()->all() : [],
+                        ];
+                    })->all(),
+                ];
+            })->values()->all();
+
+        return response()->json([
+            'refusal'          => self::refusal($proposal),
+            'subject_default'  => 'Processo nº ' . self::processLabel($proposal) . ' — ',
+            'sender'           => $sender ? ['name' => $sender['name'] ?? null, 'address' => $sender['address'], 'is_gc' => (bool) ($sender['is_gc'] ?? false)] : null,
+            'recipients'       => $recipients,
+            'can_attach_documents' => $canViewDocuments,
+            'documents'        => $documents,
+            'limits'           => [
+                'label'          => ProcessClientEmailService::limitsLabel(),
+                'max_file_bytes' => ProcessClientEmailService::MAX_FILE_KB * 1024,
+                'max_total_bytes' => ProcessClientEmailService::MAX_TOTAL_BYTES,
+                'max_files'      => ProcessClientEmailService::MAX_FILES,
+                'accept'         => '.pdf,.jpg,.jpeg,.png',
+            ],
+            'reply_days'       => ProcessClientEmailLink::REPLY_DAYS,
+            // Para o aviso no compositor (consultor em cópia + documentos que
+            // ele não vê); o servidor recusa na mesma no envio.
+            'consultant_document_ids' => ($consultantUser = ! empty($recipients['consultant']['id']) ? \App\Models\User::find($recipients['consultant']['id']) : null)
+                ? ProcessClientEmailService::attachableDocuments($consultantUser, $proposal)->pluck('id')->values()->all()
+                : [],
+            'can_validate'     => $canValidate && $canViewDocuments,
+            'emails'           => $emails,
+        ]);
+    }
+
+    public function send(Request $request, $id): JsonResponse
+    {
+        $proposal = $this->authorizeWriter($id);
+        $user = Auth::user();
+
+        $data = $request->validate([
+            'to'             => 'required|array|min:1|max:2',
+            'to.*'           => 'required|string|in:holder1,holder2',
+            'cc_consultant'  => 'nullable|boolean',
+            'subject'        => 'required|string|max:200',
+            'body'           => 'required|string|max:10000',
+            'files'          => 'nullable|array|max:' . ProcessClientEmailService::MAX_FILES,
+            'files.*'        => 'file|mimes:' . ProcessClientEmailService::MIMES . '|max:' . ProcessClientEmailService::MAX_FILE_KB,
+            'document_ids'   => 'nullable|array|max:' . ProcessClientEmailService::MAX_FILES,
+            'document_ids.*' => 'integer|distinct',
+        ], [
+            'to.required'   => 'Escolhe pelo menos um titular.',
+            'to.min'        => 'Escolhe pelo menos um titular.',
+            'subject.required' => 'Escreve o assunto.',
+            'body.required' => 'Escreve a mensagem.',
+            'files.max'     => 'No máximo ' . ProcessClientEmailService::MAX_FILES . ' anexos por email.',
+            'files.*.mimes' => 'Os anexos têm de ser PDF, JPG ou PNG.',
+            'files.*.max'   => 'Cada anexo pode ter até 10 MB.',
+            'files.*.file'  => 'Um dos anexos não chegou inteiro. Tenta de novo.',
+        ]);
+
+        // Ficheiros ao cliente seguem a regra dos documentos do processo, como o
+        // anexo de WhatsApp nas notas (addProcessNote): o Consultor e a rede
+        // externa escrevem ao cliente, mas só texto (revisão A do #529).
+        if ($request->hasFile('files') && ! ProcessManagementAccess::canViewDocuments($user, $proposal)) {
+            abort(403, 'Não tem permissão para enviar ficheiros neste processo.');
+        }
+
+        if ($refusal = self::refusal($proposal)) {
+            throw ValidationException::withMessages(['send' => $refusal]);
+        }
+
+        // Destinatários: só os do processo, com email válido.
+        $options = ProcessClientEmailService::recipientOptions($proposal);
+        $to = [];
+        foreach (array_unique($data['to']) as $key) {
+            $holder = $options[$key] ?? null;
+            if (! $holder) {
+                throw ValidationException::withMessages(['to' => 'Este processo não tem ' . ($key === 'holder2' ? '2.º' : '1.º') . ' titular.']);
+            }
+            if (! $holder['email']) {
+                throw ValidationException::withMessages(['to' => 'O ' . $holder['label'] . ' não tem um email válido no processo. Corrige-o antes de enviar.']);
+            }
+            $to[] = ['email' => $holder['email'], 'name' => $holder['name'], 'kind' => $key, 'cc' => false, 'holder_id' => $holder['id']];
+        }
+        $cc = [];
+        $consultant = null;
+        if (! empty($data['cc_consultant'])) {
+            $c = $options['consultant'];
+            if (! $c || ! $c['email']) {
+                throw ValidationException::withMessages(['cc_consultant' => 'O processo não tem consultor responsável com email válido.']);
+            }
+            $consultant = \App\Models\User::find($c['id']);
+            $cc[] = ['email' => $c['email'], 'name' => $c['name'], 'kind' => 'consultant', 'cc' => true];
+        }
+
+        // Documentos do processo: cada id tem de estar na lista de quem envia.
+        $documentIds = array_values(array_unique(array_map('intval', $data['document_ids'] ?? [])));
+        $documents = collect();
+        if ($documentIds) {
+            $allowed = ProcessClientEmailService::attachableDocuments($user, $proposal)->keyBy('id');
+            foreach ($documentIds as $docId) {
+                if (! $allowed->has($docId)) {
+                    abort(403, 'Não tens acesso a um dos documentos escolhidos, ou ele não é deste processo.');
+                }
+                $documents->push($allowed->get($docId));
+            }
+
+            // O consultor em cópia recebe os anexos: um documento que ele não
+            // pode ver no processo não lhe chega por email.
+            if ($consultant) {
+                $consultantAllowed = ProcessClientEmailService::attachableDocuments($consultant, $proposal)->keyBy('id');
+                if ($documents->contains(fn ($d) => ! $consultantAllowed->has($d->id))) {
+                    throw ValidationException::withMessages(['cc_consultant' => 'O consultor não pode ver os documentos do processo que escolheste: tira-o da cópia ou não anexes esses documentos.']);
+                }
+            }
+        }
+
+        // Os bytes dos documentos do processo, lidos antes de gravar seja o que for.
+        $holderLabels = ProcessClientEmailService::holderLabels($options);
+        $documentFiles = [];
+        foreach ($documents as $doc) {
+            try {
+                $stream = DocumentStorageService::getFileStream($doc);
+            } catch (\Throwable $e) {
+                Log::warning('Documento do processo não pôde ser lido para o email ao cliente', ['document_id' => $doc->id, 'error' => $e->getMessage()]);
+                throw ValidationException::withMessages(['document_ids' => 'O ficheiro de «' . ProcessClientEmailService::documentLabel($doc, $holderLabels) . '» não está disponível no servidor. Tira-o dos anexos.']);
+            }
+            $documentFiles[] = [
+                'document' => $doc,
+                'name'     => ProcessClientEmailService::documentAttachmentName($doc),
+                'mime'     => $stream['mime_type'],
+                'contents' => $stream['contents'],
+            ];
+        }
+
+        $uploads = $request->file('files', []);
+        $total = array_sum(array_map(fn ($f) => strlen($f['contents']), $documentFiles))
+            + array_sum(array_map(fn ($f) => (int) $f->getSize(), $uploads));
+        if ($total > ProcessClientEmailService::MAX_TOTAL_BYTES) {
+            throw ValidationException::withMessages(['files' => 'Os anexos somam mais de 20 MB. Tira algum ou envia em dois emails.']);
+        }
+
+        // Duplo clique: o mesmo email a chegar duas vezes em poucos segundos
+        // não pode pôr duas mensagens iguais na caixa do cliente (a reserva
+        // dos envios aos bancos, #513). A reserva é largada se o envio falhar
+        // (abaixo), por isso o segundo pedido só ouve «em curso» enquanto o
+        // primeiro ainda pode sair — nunca «enviado» sobre um envio que falhou.
+        $claim = 'client_email_claim:' . $proposal->id . ':' . sha1(json_encode([
+            $data['subject'], $data['body'], $to, $cc, $documentIds,
+            array_map(fn ($f) => [$f->getClientOriginalName(), $f->getSize()], $uploads),
+        ]));
+        if (! Cache::add($claim, true, now()->addSeconds(20))) {
+            return response()->json(['success' => false, 'in_progress' => true, 'message' => 'Este email já está a ser enviado (envio em curso): não foi repetido. Vê o resultado no cartão dentro de instantes.'], 409);
+        }
+
+        // O registo e os ficheiros entram debaixo do bloqueio do processo,
+        // como os anexos aos bancos: ou entram antes de uma retirada RGPD e o
+        // expurgo apanha-os, ou a retirada acabou primeiro e nada entra.
+        $writtenPaths = [];
+        try {
+            [$email, $uploadFiles] = DB::transaction(function () use ($proposal, $user, $data, $to, $cc, $uploads, $documents, &$writtenPaths) {
+                $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+                if (! $locked || ($refusal = $locked->outgoingSendRefusal())) {
+                    throw ValidationException::withMessages(['send' => $refusal ?? 'Processo não encontrado.']);
+                }
+
+                $email = ProcessClientEmail::create([
+                    'proposal_id'      => $proposal->id,
+                    'user_id'          => $user->id,
+                    'subject'          => trim($data['subject']),
+                    'body'             => $data['body'],
+                    'recipients'       => array_merge($to, $cc),
+                    'status'           => ProcessClientEmail::STATUS_SENDING,
+                    // O Message-ID da cópia ao consultor; cada titular tem o seu.
+                    'message_id'       => $cc ? BankEmailCorrelation::messageId($proposal) : null,
+                ]);
+
+                // Um link por titular destinatário.
+                foreach ($to as $r) {
+                    $email->links()->create([
+                        'proposal_id'       => $proposal->id,
+                        'account_holder_id' => $r['holder_id'],
+                        'recipient_email'   => $r['email'],
+                        'recipient_name'    => $r['name'],
+                        'status'            => ProcessClientEmailLink::STATUS_SENDING,
+                        'message_id'        => BankEmailCorrelation::messageId($proposal),
+                        'token'             => ProcessClientEmailLink::generateUniqueToken(),
+                        'expires_at'        => now()->addDays(ProcessClientEmailLink::REPLY_DAYS)->endOfDay(),
+                    ]);
+                }
+
+                $files = [];
+                foreach ($uploads as $file) {
+                    $stored = ProcessClientEmailService::storeUpload($proposal, $email, $file);
+                    $writtenPaths[] = $stored['path'];
+                    $email->attachments()->create([
+                        'proposal_id'   => $proposal->id,
+                        'source'        => ProcessClientEmailAttachment::SOURCE_UPLOAD,
+                        'path'          => $stored['path'],
+                        'original_name' => $stored['name'],
+                        'mime'          => $stored['mime'],
+                        'size'          => $stored['size'],
+                    ]);
+                    $files[] = ['name' => $stored['name'], 'mime' => $stored['mime'], 'contents' => file_get_contents($file->getRealPath())];
+                }
+                foreach ($documents as $doc) {
+                    $email->attachments()->create([
+                        'proposal_id'   => $proposal->id,
+                        'source'        => ProcessClientEmailAttachment::SOURCE_DOCUMENT,
+                        'document_id'   => $doc->id,
+                        'original_name' => ProcessClientEmailService::documentAttachmentName($doc),
+                        'mime'          => DocumentStorageService::mimeFor($doc),
+                        'size'          => $doc->size,
+                    ]);
+                }
+
+                return [$email, $files];
+            });
+        } catch (\Throwable $e) {
+            Cache::forget($claim);
+            // A transação desfez as linhas; um ficheiro já escrito não volta
+            // com o rollback.
+            ProcessClientEmailService::deletePaths($writtenPaths);
+            if ($e instanceof ValidationException) {
+                throw $e;
+            }
+            Log::error('Falha ao preparar o email ao cliente', ['proposal_id' => $proposal->id, 'error' => $e->getMessage()]);
+
+            throw ValidationException::withMessages(['files' => 'Não foi possível guardar os anexos. Nada foi enviado — tenta de novo.']);
+        }
+
+        $files = array_merge(
+            $uploadFiles,
+            array_map(fn ($f) => ['name' => $f['name'], 'mime' => $f['mime'], 'contents' => $f['contents']], $documentFiles)
+        );
+
+        $sender = $proposal->clientCreditSender();
+        $footerContact = $proposal->footerContact();
+        $processNumber = self::processLabel($proposal);
+        $gcSender = ! empty($sender['is_gc']) ? $sender : null;
+        $deliver = function (array $toRecipients, ?string $replyUrl, ?string $deadline, string $messageId, ?string $copyFor = null) use ($email, $files, $processNumber, $footerContact, $sender, $gcSender, $proposal) {
+            GcSenderFallback::send(
+                $gcSender,
+                fn (?array $from) => Mail::send(new ProcessClientEmailMail(
+                    subjectLine: $email->subject,
+                    bodyText: $email->body,
+                    processNumber: $processNumber,
+                    toRecipients: $toRecipients,
+                    files: $files,
+                    replyUrl: $replyUrl,
+                    replyDeadline: $deadline,
+                    footerContact: $footerContact,
+                    clientSender: $from ?? $sender,
+                    outgoingMessageId: $messageId,
+                    copyFor: $copyFor,
+                )),
+                ['proposal_id' => $proposal->id, 'email' => ProcessClientEmailService::TYPE_KEY],
+            );
+        };
+
+        // Uma retirada RGPD pode terminar DEPOIS do commit acima e a meio dos
+        // envios (não se prende a linha do processo durante o SMTP). Relê-se
+        // antes de cada envio — o que ainda não saiu já não sai — e tudo o que
+        // se escreve a seguir sobre o titular (registo, falha) segue a regra do
+        // logBankEmail: o que o expurgo deixaria de pé, mais nada.
+        $withdrawn = fn (): bool => (bool) $proposal->fresh()?->rgpdWithdrawn();
+
+        // Um email por titular, cada um com o SEU link de resposta: um link
+        // partilhado deixava o primeiro a responder fechar a porta ao outro.
+        $delivered = [];
+        $failed = [];
+        $firstError = null;
+        $stoppedByWithdrawal = false;
+        foreach ($email->links()->get() as $link) {
+            if ($stoppedByWithdrawal || $withdrawn()) {
+                $stoppedByWithdrawal = true;
+                $link->update(['status' => ProcessClientEmailLink::STATUS_FAILED, 'token' => null, 'error' => null]);
+                continue;
+            }
+            try {
+                $deliver(
+                    [['email' => $link->recipient_email, 'name' => $link->recipient_name]],
+                    route('public.client-email-reply.show', ['token' => $link->token]),
+                    $link->expires_at->format('d-m-Y'),
+                    $link->message_id,
+                );
+                $link->update(['status' => ProcessClientEmailLink::STATUS_SENT]);
+                $delivered[] = $link;
+            } catch (\Throwable $e) {
+                $firstError ??= $e;
+                Log::warning('Email ao cliente a partir do processo não saiu para um titular', ['proposal_id' => $proposal->id, 'link_id' => $link->id]);
+                $gone = $withdrawn();
+                // O link de um email que não saiu não pode abrir. A mensagem do
+                // relay pode citar o endereço: com a retirada feita, não fica.
+                $link->update(['status' => ProcessClientEmailLink::STATUS_FAILED, 'token' => null, 'error' => $gone ? null : mb_substr($e->getMessage(), 0, 500)]);
+                if (! $gone) {
+                    ProposalEmailLog::recordClientFailure($proposal, ProcessClientEmailService::TYPE_KEY, $link->recipient_email, $link->recipient_name, $e->getMessage(), $email->subject);
+                }
+                $failed[] = $link->recipient_name ?: $link->recipient_email;
+            }
+        }
+        ProposalEmailLog::takeRecordedFailures($proposal->id);
+        $gone = $withdrawn();
+
+        if ($delivered === []) {
+            Cache::forget($claim);
+
+            // Nada saiu: os ficheiros carregados não ficam a ocupar o disco, e
+            // a falha fica onde a equipa a procura (LF-1133: o aviso no
+            // processo e «Emails enviados»).
+            ProcessClientEmailService::deleteUploads($email);
+            $email->update(['status' => ProcessClientEmail::STATUS_FAILED, 'error' => $gone ? null : mb_substr($firstError?->getMessage() ?? '', 0, 500)]);
+
+            if ($stoppedByWithdrawal || $gone) {
+                throw ValidationException::withMessages(['send' => 'O email NÃO foi enviado: o consentimento RGPD foi retirado entretanto.']);
+            }
+
+            $why = $firstError ? ProcessManagementController::bankSenderRejectionMessage($firstError, $sender['address'] ?? null) : null;
+
+            throw ValidationException::withMessages(['send' => 'O email NÃO foi enviado: ' . ($why ?: 'o servidor de email recusou a mensagem. Tenta de novo dentro de instantes.')]);
+        }
+
+        $email->update(['status' => ProcessClientEmail::STATUS_SENT, 'sent_at' => now()]);
+
+        // «Emails enviados» e, desde o LF-100448, o fio do «Email do
+        // processo» (separador do cliente): uma linha por destinatário, com o
+        // Message-ID desse email — é por ele que a resposta por email volta ao
+        // processo. A linha do tempo (LF-100452) lê esta mesma tabela.
+        foreach ($delivered as $link) {
+            self::logSent($proposal, $email, ['email' => $link->recipient_email, 'name' => $link->recipient_name, 'cc' => false], count($files), $link->message_id, $withdrawn());
+        }
+
+        // A cópia ao consultor: um email à parte, SEM link de resposta (quem
+        // responde pelo link é o cliente). Falhar a cópia não desfaz o envio.
+        $warnings = [];
+        if ($failed) {
+            $warnings[] = 'Não saiu para ' . implode(' e ', $failed) . ' (ver «Emails enviados»).';
+        }
+        if ($stoppedByWithdrawal) {
+            $warnings[] = 'O consentimento RGPD foi retirado a meio do envio: o resto não saiu.';
+        }
+        foreach ($cc as $r) {
+            if ($withdrawn()) {
+                break;
+            }
+            try {
+                $deliver([['email' => $r['email'], 'name' => $r['name']]], null, null, $email->message_id, implode(' e ', array_map(fn ($l) => $l->recipient_name ?: $l->recipient_email, $delivered)));
+                self::logSent($proposal, $email, $r, count($files), $email->message_id, $withdrawn());
+            } catch (\Throwable $e) {
+                Log::warning('Cópia ao consultor do email ao cliente não saiu', ['proposal_id' => $proposal->id]);
+                $warnings[] = 'A cópia ao consultor não saiu.';
+            }
+        }
+
+        Log::info('Email ao cliente enviado a partir do processo', [
+            'proposal_id' => $proposal->id,
+            'email_id'    => $email->id,
+            'holders'     => count($delivered),
+            'attachments' => count($files),
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'id'      => $email->id,
+            'message' => 'Email enviado ao cliente.',
+            'warning' => $warnings ? implode(' ', $warnings) : null,
+        ]);
+    }
+
+    /**
+     * Best effort, como o logProcessNoteEmail: o registo nunca desfaz um envio
+     * que saiu. Com a retirada RGPD já feita ($withdrawn), escreve-se o que o
+     * anonymiseEmailLogs() deixaria de pé (a regra do logBankEmail): sem
+     * assunto, sem texto, e o destinatário titular substituído.
+     */
+    private static function logSent(Proposal $proposal, ProcessClientEmail $email, array $recipient, int $attachments, ?string $messageId, bool $withdrawn = false): void
+    {
+        $context = [
+            'body_preview'      => ProcessManagementController::emailBodyPreview($email->body, 200),
+            'is_manual'         => true,
+            'has_documents'     => $attachments > 0,
+            'attachments_count' => $attachments,
+            'client_email_id'   => $email->id,
+            'cc'                => (bool) ($recipient['cc'] ?? false),
+        ];
+        $subject = $email->subject;
+        $address = $recipient['email'];
+        $name = $recipient['name'] ?? null;
+        if ($withdrawn) {
+            $context = array_intersect_key($context, array_flip(\App\Services\RgpdConsentWithdrawalService::EMAIL_LOG_KEEP_CONTEXT_KEYS));
+            $subject = \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+            // LF-100487: também a cópia ao consultor (Cc) sai sem endereço nem nome.
+            $address = \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+            $name = \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+        }
+
+        try {
+            $log = ProposalEmailLog::create([
+                'proposal_id'     => $proposal->id,
+                'email_type_key'  => ProcessClientEmailService::TYPE_KEY,
+                'recipient_email' => $address,
+                'recipient_name'  => $name,
+                'subject'         => $subject,
+                'context'         => $context,
+                'sent_at'         => now(),
+            ]);
+            if ($messageId && ! $withdrawn) {
+                ProposalEmailLog::whereKey($log->id)->update(['message_id' => $messageId, 'sent_at' => $log->sent_at]);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Falha ao registar o email ao cliente em «Emails enviados»', ['proposal_id' => $proposal->id, 'error' => $e->getMessage()]);
+        }
+    }
+}

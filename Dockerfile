@@ -23,6 +23,10 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY vite.config.js tailwind.config.js postcss.config.js jsconfig.json components.json ./
 COPY resources/ ./resources/
+# The Vite bundle (Mida avatar, FileSaver, charts) exceeds Node's default
+# ~2 GB old-space ceiling inside the build container — without this the prod
+# image build OOMs at Mark-Compact (seen 18/09). The build hosts have 8 GB.
+ENV NODE_OPTIONS=--max-old-space-size=4096
 RUN npm run build
 
 FROM composer:2 AS vendor
@@ -51,9 +55,15 @@ FROM php:8.2-apache
 # commission_source=pdf path (RVS Extrato PDF parser). Prod runs on Bluehost (not
 # this image) with commission_source=xls, so it never needs pdftotext — the PDF
 # path fail-fasts there if ever invoked. Still excluded: wkhtmltopdf, libreoffice.
+# tesseract-ocr + tesseract-ocr-por (LF-100447): local OCR of FINE PDFs whose text
+# layer is unreadable (Type 3 fonts, scans) — ~25 MB installed, tesseract-ocr pulls
+# the eng/osd data as hard dependencies. Without them FineOcr fails and the pages
+# are read as images instead (slower), so a missing binary degrades, never breaks.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ghostscript \
         poppler-utils \
+        tesseract-ocr \
+        tesseract-ocr-por \
         libicu-dev \
         libzip-dev \
         libgmp-dev \

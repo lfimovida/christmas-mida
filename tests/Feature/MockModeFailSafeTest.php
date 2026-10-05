@@ -266,4 +266,50 @@ class MockModeFailSafeTest extends TestCase
         $this->assertSame([], Storage::disk('private')->allFiles());
         $this->assertSame(0, \App\Models\CommissionReceipt::where('commission_id', $commission->id)->count());
     }
+    /**
+     * Apagar um documento REAL do painel do processo (processos/documents/{id}).
+     * O Formando só tem documentos de exercício (mock_doc_…); um id real era
+     * apanhado pelo fail-safe e saía como 500. Passou a ser 404, como o
+     * documento de exercício que não é dele — e o documento fica.
+     */
+    public function test_a_trainee_deleting_a_real_process_document_gets_a_404_not_a_500(): void
+    {
+        Storage::fake('private');
+        $proposal = $this->makeCreditProposal();
+        $doc = new \App\Models\Document();
+        $doc->forceFill(['name' => 'Recibo.pdf', 'path' => 'proposals/' . $proposal->id . '/recibo.pdf', 'size' => 10, 'proposal_id' => $proposal->id])->save();
+
+        $this->actingAs($this->makeUser('Trainee'))
+            ->deleteJson(route('process.delete-document', ['documentId' => $doc->id]))
+            ->assertNotFound();
+        $this->assertDatabaseHas('documents', ['id' => $doc->id]);
+
+        // Âncora: a mesma rota apaga-o a quem pode (a Gestão de Crédito).
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->deleteJson(route('process.delete-document', ['documentId' => $doc->id]))
+            ->assertSuccessful();
+        $this->assertDatabaseMissing('documents', ['id' => $doc->id]);
+    }
+
+    /**
+     * Abrir o detalhe de um processo REAL (/processos/detalhe/{id}). Um
+     * Formando só tem processos de exercício (mock_process_…); um id real era
+     * apanhado pelo fail-safe e saía como 500. Passou a ser 404, como o
+     * processo de exercício que não é dele (e como o apagar de documentos).
+     */
+    public function test_a_trainee_opening_a_real_process_detail_gets_a_404_not_a_500(): void
+    {
+        // A página de detalhe resolve nomes de cargos: precisa do conjunto real.
+        $this->seed(\Database\Seeders\RolesSeeder::class);
+        $proposal = $this->makeCreditProposal();
+
+        $this->actingAs($this->makeUser('Trainee'))
+            ->get("/processos/detalhe/{$proposal->id}")
+            ->assertNotFound();
+
+        // Âncora: a mesma página abre a quem a pode ver.
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->get("/processos/detalhe/{$proposal->id}")
+            ->assertOk();
+    }
 }

@@ -97,7 +97,7 @@ export default function CEODebugCommissionList({
             {/* Quick Actions */}
             <div className="flex justify-end">
                 <a href={route('cancellation-debt.import')}>
-                    <Button variant="outline" size="sm" className="text-orange-600 border-orange-300 hover:bg-orange-50">
+                    <Button variant="outline" size="sm" className="text-orange-600 border-orange-300 hover:bg-orange-50" title="Dívida, fundo de retenção e total a receber" aria-label="Gestão de cancelados: dívida, fundo de retenção e total a receber">
                         <AlertCircle size={14} className="mr-1" />
                         Importar Dívida de Cancelados
                     </Button>
@@ -358,9 +358,9 @@ export default function CEODebugCommissionList({
                                                 </Button>
                                             </ViewMoreCommission>
                                             <a href={route('cancellation-debt.page', commission.user_id)}>
-                                                <Button variant="outline" size="sm" className="text-orange-600 border-orange-300 hover:bg-orange-50">
+                                                <Button variant="outline" size="sm" className="text-orange-600 border-orange-300 hover:bg-orange-50" title="Dívida, fundo de retenção e total a receber" aria-label="Gestão de cancelados: dívida, fundo de retenção e total a receber">
                                                     <AlertCircle size={14} className="mr-1" />
-                                                    Dívida Cancelados
+                                                    Gestão de cancelados
                                                 </Button>
                                             </a>
                                         </div>

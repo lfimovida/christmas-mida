@@ -35,6 +35,7 @@ export default function FinancialResponsibilities({ isOpen, userRole }) {
                 <DashboardCard
                     title="Financiamentos Escriturados"
                     specificRoute="financial.escriturados"
+                    accessKey="financialEscriturados"
                 />
                 <ConsultantPaymentsCard
                     title={<>Pagamentos<br></br>Consultores</>}

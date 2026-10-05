@@ -186,10 +186,18 @@ class ProposalRgpdConsent extends Model
      * holder who has decided would both re-open a settled record and put a
      * confusing message in his inbox.
      */
+    /**
+     * @param  \App\Models\WhatsAppMessage|null  $whatsapp  Out-param: the ledger
+     *         row when the WhatsApp half was actually attempted, null when a gate
+     *         refused it. By reference and optional so existing callers stay as
+     *         they are — only the "Reenviar" button needs to tell the gestor
+     *         which channels the client was actually written to.
+     */
     public static function dispatchForHolder(
         \App\Models\Proposal $proposal,
         AccountHolder $holder,
-        ?int $consultantId = null
+        ?int $consultantId = null,
+        &$whatsapp = null
     ): self {
         $active = self::where('proposal_id', $proposal->id)
             ->where('account_holder_id', $holder->id)
@@ -219,12 +227,41 @@ class ProposalRgpdConsent extends Model
             ]);
         }
 
+        // WhatsApp goes out HERE, and not in dispatchForProposal's loop where it
+        // used to sit (LF-152). That loop runs for every holder regardless of
+        // what this method decided, so the send survived the early return above
+        // — the one that exists precisely so a holder who has already SIGNED, or
+        // REFUSED, is not asked again. A person who had refused the RGPD was
+        // still receiving "precisa do seu consentimento RGPD, assine aqui" with
+        // a live signing link. Past that guard, this consent is genuinely
+        // pending and has just been (re)sent, which is exactly when the client
+        // should hear about it.
+        //
+        // Being here also fixes the reverse: resendRgpdForHolder ("Enviar novo
+        // pedido"), the resend on stage change and SecondHolderService all call
+        // this method directly, so before this move they sent email only.
+        //
+        // Deliberately BEFORE the email-validity check below: the two channels
+        // are independent, and a holder whose email is unusable is precisely the
+        // one for whom WhatsApp is worth having.
+        $whatsapp = self::sendRgpdWhatsApp($proposal, $holder, $consent);
+
         if (!filter_var($holder->email, FILTER_VALIDATE_EMAIL)) {
             $consent->update(['sent_at' => null]);
             \Illuminate\Support\Facades\Log::warning('RGPD consent NOT sent — invalid email for holder', [
                 'proposal_id' => $proposal->id,
                 'holder_id'   => $holder->id,
             ]);
+            // LF-1133: o estado 'email_invalid' do titular já o diz no cartão;
+            // isto põe a mesma falha no histórico do processo, ao lado das
+            // outras, para que "Emails enviados" nunca minta por omissão.
+            ProposalEmailLog::recordClientFailure(
+                $proposal,
+                'rgpd_consent_request',
+                $holder->email,
+                $holder->name,
+                \App\Models\ProposalEmailLog::invalidAddressReason($holder->email)
+            );
 
             return $consent->fresh();
         }
@@ -261,6 +298,66 @@ class ProposalRgpdConsent extends Model
         }
 
         return $consent->fresh();
+    }
+
+    /**
+     * Send the RGPD consent request over WhatsApp for one holder (LF-152).
+     *
+     * Best-effort and fully gated inside WhatsAppService — the feature flag, the
+     * admin's channel choice, the holder's opt-in and the Meta credentials are
+     * all checked there, so this is a no-op in every environment that has not
+     * deliberately turned the channel on. sendToHolder() owns the try/catch, so
+     * a WhatsApp problem can never abort a consent dispatch.
+     *
+     * The signing URL is rebuilt from the consent token because dispatchForHolder
+     * owns the per-holder URL.
+     */
+    private static function sendRgpdWhatsApp(
+        \App\Models\Proposal $proposal,
+        AccountHolder $holder,
+        self $consent
+    ): ?\App\Models\WhatsAppMessage {
+        $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
+
+        // Template slot {{2}}. Two deliberate choices here:
+        //
+        // responsibleConsultant() (assignee ?? creator) and not creator: it is
+        // what the rest of the app means by "consultor responsável", and on a
+        // reassigned process the bare creator named the wrong person on WhatsApp
+        // while the email named the right one.
+        //
+        // The fallback is load-bearing, not defensive. A public funding
+        // submission has creator_id = null by design (FinanciamentoController:
+        // "Public form, no creator"), and WhatsAppService refuses outright to
+        // send a template with an empty slot — so without this, EVERY process
+        // born on the public form had its RGPD WhatsApp silently refused, which
+        // is precisely the case the client opt-in on that form exists to serve.
+        //
+        // "a equipa de crédito" and not the company name: the approved template
+        // body already reads "{{2}} (Grupo L&F)", so the literal would render
+        // "Grupo L&F (Grupo L&F) precisa do seu consentimento".
+        $consultant = $proposal->responsibleConsultant()?->name ?? 'a equipa de crédito';
+
+        return \App\Services\WhatsAppService::sendToHolder(
+            $holder,
+            $proposal,
+            'rgpd_consent_request',
+            [
+                $consent->client_name,
+                $consultant,
+                $signingUrl,
+            ],
+            // Snapshot of the Meta template body, using all THREE variables in
+            // order ({{1}} name, {{2}} consultant, {{3}} link) — the approved
+            // template has to use them all. Short on purpose.
+            //
+            // This is the ledger's record of what the client was actually sent,
+            // so it has to match the APPROVED template character for character —
+            // including the trailing "Obrigado.", which is not decoration: Meta
+            // refuses a template whose body ends in a variable, so every approved
+            // template of ours that ends in a link carries a closing word.
+            "Olá {$consent->client_name}, {$consultant} (Grupo L&F) precisa do seu consentimento RGPD. Assine aqui: {$signingUrl} Obrigado.",
+        );
     }
 
     /**

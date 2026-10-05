@@ -97,6 +97,22 @@ export default function BankChoice({
     const activeFines = activeScenario?.finesByBank || {};
     // LF-1090: só há "cenário" a nomear quando existe mais do que um preenchido.
     const activeLabel = scenarioList.length > 1 ? (activeScenario?.label ?? null) : null;
+    // Um banco tem FINE quando o nome da coluna é uma chave de activeFines
+    // (LF-100234: usado tanto na nota de "total incompleto" como no portão de
+    // seleção, para nunca poderem divergir sobre qual banco tem FINE).
+    // LF-100380: pela COLUNA (nome sem espaços à volta, em maiúsculas — a
+    // mesma comparação de SimulationMapService::selectableBanksInScenario), não
+    // pelo banco: «CGD» e «CGD – Aquisição + obras» são duas ofertas, cada uma
+    // com a sua FINE, e a canónica deixava uma coluna sem FINE usar a da outra.
+    const colKey = (name) => String(name ?? "").trim().toUpperCase();
+    const bankHasFine = (bankName) =>
+        Object.keys(activeFines || {}).some((k) => colKey(k) === colKey(bankName));
+    // LF-1467: o «Ver FINE» só existe numa coluna com números, mas um banco que
+    // JÁ enviou a FINE e cuja coluna está vazia não é «ainda não enviou a FINE»
+    // na nota do total incompleto: aí conta qualquer FINE do banco nesta aba.
+    const bankSentFine = (bankName) => Array.isArray(activeScenario?.banksWithFine)
+        ? activeScenario.banksWithFine.some((k) => colKey(k) === colKey(bankName))
+        : bankHasFine(bankName);
 
     // Estado do editor a partir do payload do backend (mesma conversão do mapa
     // interno) e tabela totalmente calculada para a vista ativa.
@@ -104,9 +120,14 @@ export default function BankChoice({
         () => (activeScenario ? simScenarioFromBackend(activeScenario, activeScenario.loan_amount || "") : null),
         [activeScenario]
     );
+    // A nota do "total incompleto" diz "ainda não enviou a FINE" aos bancos
+    // sem FINE associada, em vez de pedir à GC que complete campos que não
+    // tem (08/09).
     const table = useMemo(
-        () => (scenarioState ? simBuildView(scenarioState, view) : null),
-        [scenarioState, view]
+        () => (scenarioState
+            ? simBuildView(scenarioState, view, { hasFine: bankSentFine })
+            : null),
+        [scenarioState, view, activeFines]
     );
 
     const banks = table?.banks || [];
@@ -134,7 +155,11 @@ export default function BankChoice({
     // "Atual" ficaria clicável aqui e rejeitada do outro lado.
     const isPseudoBank = (bank) =>
         String(bank || "").trim().toUpperCase() === String(pseudoBank || "").trim().toUpperCase();
-    const selectable = (bank) => !locked && !isPseudoBank(bank) && bankHasValue(bank);
+    // Um banco sem FINE não é uma opção a escolher (LF-100234) — a nota de
+    // "total incompleto" já avisa disso, mas até aqui continuava clicável. O
+    // servidor recusa a escolha pela mesma ausência em
+    // SimulationMapService::finesForScenario().
+    const selectable = (bank) => !locked && !isPseudoBank(bank) && bankHasValue(bank) && bankHasFine(bank);
 
     const confirmChoice = () => {
         setConfirmOpen(false);
@@ -491,7 +516,7 @@ export default function BankChoice({
                 </div>
             </div>
 
-            <GuestFooter />
+            <GuestFooter variant="credit" />
 
             {/* Dialog de confirmação — nunca window.confirm. */}
             {confirmOpen && (

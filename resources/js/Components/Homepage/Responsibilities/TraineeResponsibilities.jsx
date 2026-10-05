@@ -5,7 +5,7 @@ import {
     PersonIcon
 } from "@/Components/Icons";
 import ResponsibilityCard from "../ResponsibilityCard";
-import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
+import SimulateCard from "../ResponsibilityCards/Simulate";
 
 /**
  * Área do Formando (XD "Formando - Homepage" → "NAVEGA AQUI"): O Meu
@@ -52,7 +52,7 @@ export default function TraineeResponsibilities() {
                 onClick={route("academy.trainee.contract")}
                 invertColors
             />
-            <CreditSimulatorCard invertColors />
+            <SimulateCard invertColors />
         </div>
     );
 }

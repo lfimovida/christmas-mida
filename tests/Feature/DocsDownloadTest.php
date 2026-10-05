@@ -42,7 +42,7 @@ class DocsDownloadTest extends TestCase
 
         foreach ([
             'CEO', 'CreditManager', 'Consultant',
-            'TeamDirector', 'NationalCoordinator', 'OperationsDirector',
+            'TeamDirector', 'NationalCoordinator', 'OperationsDirector', 'FinancialDirector',
         ] as $role) {
             Role::findOrCreate($role, 'web');
         }
@@ -238,39 +238,48 @@ class DocsDownloadTest extends TestCase
     }
 
     /**
-     * O aperto não pode fechar quem já via tudo: getFilteredProposalsQuery() dá
-     * visibilidade total ao Diretor de Operações e ao Diretor Financeiro, e o
-     * download acompanha a listagem.
+     * LF-100446 — por cargo, nunca pelo is_interno: o Diretor Financeiro (vê
+     * todos os processos, cargo transversal da regra do CC) descarrega com a
+     * caixa a 0 ou a 1; o Diretor de Operações fica de fora com a caixa a 0 ou
+     * a 1 (em prod não a tem: não perde nada que tivesse).
      */
-    public function test_an_operations_director_can_still_download_any_process(): void
+    public function test_the_financial_director_downloads_any_process_and_the_operations_director_does_not(): void
     {
-        $proposal = $this->makeProcess();
-        $doc = $this->makeDocument($proposal, $this->holders($proposal)[0], 'Recibos de vencimento');
+        foreach ([false, true] as $interno) {
+            $proposal = $this->makeProcess();
+            $doc = $this->makeDocument($proposal, $this->holders($proposal)[0], 'Recibos de vencimento');
 
-        $director = User::factory()->create(['is_interno' => true]);
-        $director->assignRole('OperationsDirector');
+            $fd = User::factory()->create(['is_interno' => $interno]);
+            $fd->assignRole('FinancialDirector');
+            $this->actingAs($fd)->get($this->url($proposal, [$doc->id]))->assertOk();
 
-        $this->actingAs($director)
-            ->get($this->url($proposal, [$doc->id]))
-            ->assertOk();
+            $od = User::factory()->create(['is_interno' => $interno]);
+            $od->assignRole('OperationsDirector');
+            $this->actingAs($od)->get($this->url($proposal, [$doc->id]))->assertForbidden();
+        }
     }
 
-    /** E o Diretor de Equipa continua a poder descarregar o processo da SUA equipa. */
-    public function test_a_team_director_can_download_a_process_of_their_own_team(): void
+    /**
+     * LF-100446: nem o Diretor de Equipa interno leva o ZIP do processo da SUA
+     * equipa — a rede comercial não vê a documentação do crédito (como o CC).
+     */
+    public function test_a_team_director_cannot_download_a_process_of_their_own_team(): void
     {
-        $director = User::factory()->create(['is_interno' => true]);
-        $director->assignRole('TeamDirector');
+        foreach ([false, true] as $interno) {
+            $director = User::factory()->create(['is_interno' => $interno]);
+            $director->assignRole('TeamDirector');
 
-        $consultant = User::factory()->create(['is_interno' => false, 'supervisor_id' => $director->id]);
-        $consultant->assignRole('Consultant');
+            $consultant = User::factory()->create(['is_interno' => false, 'supervisor_id' => $director->id]);
+            $consultant->assignRole('Consultant');
 
-        $proposal = $this->makeProcess();
-        $proposal->update(['creator_id' => $consultant->id]);
-        $doc = $this->makeDocument($proposal, $this->holders($proposal)[0], 'Recibos de vencimento');
+            $proposal = $this->makeProcess();
+            $proposal->update(['creator_id' => $consultant->id]);
+            $doc = $this->makeDocument($proposal, $this->holders($proposal)[0], 'Recibos de vencimento');
 
-        $this->actingAs($director)
-            ->get($this->url($proposal, [$doc->id]))
-            ->assertOk();
+            $this->actingAs($director)
+                ->get($this->url($proposal, [$doc->id]))
+                ->assertForbidden();
+        }
     }
 
     /** ids are scoped to the proposal in the URL, never trusted as given. */

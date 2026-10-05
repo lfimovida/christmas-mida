@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\ManualArticle;
+use App\Models\ManualArticleTombstone;
 use App\Models\Role;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Log;
@@ -35,16 +36,37 @@ class ManualArticlesSeeder extends Seeder
     }
 
     /**
-     * firstOrCreate a stub by slug, then (re)sync its roles. Idempotent:
-     * an existing article keeps its body/title/etc. — only roles are synced.
+     * Find the stub by seed_slug (create it if missing and not tombstoned),
+     * then (re)sync its roles. Idempotent:
+     * an existing article keeps its body/title/etc. — only roles are synced,
+     * and not even those once the article was edited in /admin/manual.
      */
     private function seedArticle(array $entry): void
     {
         $isGeneral = (bool) ($entry['is_general'] ?? false);
 
-        $article = ManualArticle::firstOrCreate(
-            ['slug' => $entry['slug']],
+        // LF-100441: o artigo da matriz é o que tem este seed_slug, mesmo que o
+        // admin lhe tenha mudado o slug. Um apagado no admin (lápide) não volta.
+        if (ManualArticleTombstone::where('seed_slug', $entry['slug'])->exists()) {
+            return;
+        }
+
+        $article = ManualArticle::where('seed_slug', $entry['slug'])->first();
+
+        if (! $article && ManualArticle::where('slug', $entry['slug'])->exists()) {
+            // O slug está ocupado por um artigo criado no admin (sem seed_slug):
+            // é da equipa. Criar outro com o mesmo slug seria um duplicado.
+            Log::info('ManualArticlesSeeder: slug ocupado por um artigo do admin, não se cria o stub', [
+                'slug' => $entry['slug'],
+            ]);
+
+            return;
+        }
+
+        $article ??= ManualArticle::create(
             [
+                'slug' => $entry['slug'],
+                'seed_slug' => $entry['slug'],
                 'title' => $entry['title'],
                 'category' => $entry['category'],
                 'feature_key' => $entry['feature_key'] ?? null,
@@ -56,6 +78,13 @@ class ManualArticlesSeeder extends Seeder
                 'order' => $entry['order'] ?? 0,
             ]
         );
+
+        // LF-100437: corre em CADA arranque (docker/entrypoint.sh). Os papéis
+        // de um artigo editado em /admin/manual (admin_edited_at, que só o
+        // controlador grava) são os que a L&F escolheu — não se reescrevem.
+        if ($article->admin_edited_at !== null) {
+            return;
+        }
 
         // Resolve role names to ids; skip any that do not exist.
         $roleIds = [];
@@ -92,7 +121,7 @@ class ManualArticlesSeeder extends Seeder
             ['feature_key' => 'DashboardCard', 'title' => 'Dashboard', 'category' => 'Gestão', 'slug' => 'dashboard', 'roles' => ['AdministrativeCoordinator', 'Consultant', 'CreditManager', 'CreditTeamManager', 'FinancialDirector', 'JuniorDistrictDirector', 'MarketingDirector', 'TeamDirector', 'Trainee', 'CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Painel de indicadores com uma visão geral da atividade consoante a área do utilizador.'],
             ['feature_key' => 'DocumentsCard', 'title' => 'Documentos', 'category' => 'Geral', 'slug' => 'documentos', 'roles' => ['AdministrativeCoordinator', 'Consultant', 'CreditManager', 'CreditTeamManager', 'FinancialDirector', 'JuniorDistrictDirector', 'MarketingDirector', 'TeamDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Acesso aos documentos pessoais e ficheiros partilhados na aplicação.'],
             ['feature_key' => 'CalendarCard', 'title' => 'Calendário', 'category' => 'Geral', 'slug' => 'calendario', 'roles' => ['AdministrativeCoordinator', 'Consultant', 'CreditManager', 'CreditTeamManager', 'FinancialDirector', 'JuniorDistrictDirector', 'MarketingDirector', 'TeamDirector', 'Trainee', 'CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Calendário pessoal para consultar e gerir eventos e compromissos.'],
-            ['feature_key' => 'ReviewProposalsCard', 'title' => 'Rever Propostas', 'category' => 'Seguros', 'slug' => 'rever-propostas', 'roles' => ['AdministrativeCoordinator', 'Consultant', 'CreditTeamManager', 'FinancialDirector', 'JuniorDistrictDirector', 'TeamDirector', 'Trainee', 'CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Análise e revisão das propostas de seguro submetidas.'],
+            ['feature_key' => 'ReviewProposalsCard', 'title' => 'Rever Propostas', 'category' => 'Seguros', 'slug' => 'rever-propostas', 'roles' => ['AdministrativeCoordinator', 'Consultant', 'CreditTeamManager', 'FinancialDirector', 'JuniorDistrictDirector', 'TeamDirector', 'Trainee', 'CEO', 'Coordinator'], 'summary' => 'Análise e revisão das propostas de seguro submetidas.'],
             ['feature_key' => 'StaffRegistrationsCard', 'title' => 'Registos Internos', 'category' => 'Comercial', 'slug' => 'registos-internos', 'roles' => ['AdministrativeCoordinator', 'FinancialDirector', 'JuniorDistrictDirector', 'MarketingDirector', 'TeamDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator'], 'summary' => 'Registo e gestão dos colaboradores internos da estrutura comercial.'],
             ['feature_key' => 'DocumentsManagementCard', 'title' => 'Gerir Documentos', 'category' => 'Administração', 'slug' => 'gerir-documentos', 'roles' => ['AdministrativeCoordinator', 'CEO', 'SuperAdmin', 'OperationsDirector'], 'summary' => 'Gestão dos documentos disponibilizados aos utilizadores da aplicação.'],
             ['feature_key' => 'SimulateCard', 'title' => 'Simular', 'category' => 'Seguros', 'slug' => 'simular', 'roles' => ['AdministrativeCoordinator', 'Consultant', 'CreditTeamManager', 'JuniorDistrictDirector', 'TeamDirector', 'Trainee', 'CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Criação de novas simulações de seguro para os clientes.'],
@@ -103,6 +132,9 @@ class ManualArticlesSeeder extends Seeder
             ['feature_key' => 'NationalRankingCard', 'title' => 'Ranking Nacional', 'category' => 'Gestão', 'slug' => 'ranking-nacional', 'roles' => ['AdministrativeCoordinator', 'Consultant', 'CreditManager', 'CreditTeamManager', 'FinancialDirector', 'JuniorDistrictDirector', 'MarketingDirector', 'TeamDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Ranking nacional de desempenho dos consultores e equipas.'],
             ['feature_key' => 'PostTrainingFollowupCard', 'title' => 'Acompanhamento Pós-Formação', 'category' => 'Academia', 'slug' => 'acompanhamento-pos-formacao', 'roles' => ['AcademyDirector', 'JuniorDistrictDirector', 'TeamDirector', 'CEO', 'SuperAdmin'], 'summary' => 'Acompanhamento dos formandos após a conclusão da formação.'],
             ['feature_key' => 'SimulationsCard', 'title' => 'Ver Simulações', 'category' => 'Seguros', 'slug' => 'ver-simulacoes', 'roles' => ['Consultant', 'CreditTeamManager', 'Trainee', 'CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Consulta do histórico de simulações de seguro efetuadas.'],
+            ['feature_key' => null, 'title' => 'Centro de Leads', 'category' => 'Comercial', 'slug' => 'centro-de-leads', 'roles' => ['Consultant', 'CreditTeamManager', 'JuniorDistrictDirector', 'TeamDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'MarketingDirector'], 'summary' => 'Quadro Kanban das leads: origens, estados, conversão em proposta e Centro de Leads da L&F.'],
+            ['feature_key' => null, 'title' => 'Simuladores públicos (site)', 'category' => 'Comercial', 'slug' => 'simuladores-publicos', 'roles' => ['Consultant', 'CreditTeamManager', 'JuniorDistrictDirector', 'TeamDirector', 'Trainee', 'CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'MarketingDirector'], 'summary' => 'Como funcionam os simuladores do site: resultados sem contacto, pedido de contacto e NIF opcional.'],
+            ['feature_key' => null, 'title' => 'Consentimento de marketing', 'category' => 'Marketing', 'slug' => 'consentimento-marketing', 'roles' => ['MarketingDirector', 'CEO', 'SuperAdmin', 'OperationsDirector'], 'summary' => 'Registo de consentimentos, double opt-in, anulação (unsubscribe) e banner de cookies.'],
             ['feature_key' => 'PerformanceEvaluationCard', 'title' => 'Avaliação de Performance', 'category' => 'Gestão', 'slug' => 'avaliacao-de-performance', 'roles' => ['Consultant', 'CreditTeamManager', 'JuniorDistrictDirector', 'TeamDirector', 'Trainee', 'CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Análise do desempenho individual e da equipa.'],
             ['feature_key' => 'CreditCard', 'title' => 'Comissões', 'category' => 'Financeiro', 'slug' => 'comissoes', 'roles' => ['Consultant', 'CreditTeamManager', 'JuniorDistrictDirector', 'TeamDirector', 'Trainee'], 'summary' => 'Consulta das comissões do consultor e respetivo detalhe.'],
             ['feature_key' => 'MyPostTrainingFollowupCard', 'title' => 'O Meu Acompanhamento Pós-Formação', 'category' => 'Academia', 'slug' => 'meu-acompanhamento-pos-formacao', 'roles' => ['Consultant', 'JuniorDistrictDirector', 'TeamDirector'], 'summary' => 'Área pessoal de acompanhamento pós-formação do utilizador.'],
@@ -140,7 +172,7 @@ class ManualArticlesSeeder extends Seeder
             ['feature_key' => 'RealEstateSettingsCard', 'title' => 'Configurações Imobiliário', 'category' => 'Imobiliário', 'slug' => 'configuracoes-imobiliario', 'roles' => ['MarketingDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Definições da área de imobiliário.'],
             ['feature_key' => 'RealEstateAnalyticsCard', 'title' => 'Estatísticas Imobiliário', 'category' => 'Imobiliário', 'slug' => 'estatisticas-imobiliario', 'roles' => ['MarketingDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Estatísticas e análise de desempenho da área imobiliária.'],
             ['feature_key' => 'CustomerSupportCard', 'title' => 'Apoio ao Cliente', 'category' => 'Comercial', 'slug' => 'apoio-ao-cliente', 'roles' => ['CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Gestão dos pedidos de apoio ao cliente.'],
-            ['feature_key' => 'ContractsCard', 'title' => 'Contratos', 'category' => 'Seguros', 'slug' => 'contratos', 'roles' => ['CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Consulta e gestão dos contratos de seguro.'],
+            ['feature_key' => 'ContractsCard', 'title' => 'Contratos', 'category' => 'Seguros', 'slug' => 'contratos', 'roles' => ['CEO', 'SuperAdmin'], 'summary' => 'Consulta e gestão dos contratos de seguro.'],
             ['feature_key' => 'DelayedPaymentsCard', 'title' => 'Pagamentos em Atraso', 'category' => 'Financeiro', 'slug' => 'pagamentos-em-atraso', 'roles' => ['CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Acompanhamento dos pagamentos em atraso.'],
             ['feature_key' => 'GeneralSettingsCard', 'title' => 'Configurações Gerais', 'category' => 'Administração', 'slug' => 'configuracoes-gerais', 'roles' => ['CEO', 'SuperAdmin'], 'summary' => 'Configurações gerais e transversais da aplicação.'],
             ['feature_key' => 'ClassesCard', 'title' => 'Turmas', 'category' => 'Academia', 'slug' => 'turmas', 'roles' => ['CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Gestão das turmas de formação da Academia.'],

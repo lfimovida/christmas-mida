@@ -66,6 +66,9 @@ class BirthdayReminderService
                     // reminder_logs.client_nif column).
                     'client_key'    => $nif !== '' ? $nif : 'p' . $policy->proposal_id,
                     'name'          => $resolved['name'] ?: $policy->holder_name,
+                    // The Real Vida name, which can be fuller than the one typed
+                    // in the proposal — the homepage pop-up picks the fuller one.
+                    'holder_name'   => $policy->holder_name,
                     'client_phone'  => $resolved['phone'] ?? null,
                     'birth_date'    => $birth->format('Y-m-d'),
                     'policies'      => [],
@@ -89,7 +92,7 @@ class BirthdayReminderService
      */
     public function upcoming(?int $days = null, ?Carbon $from = null): Collection
     {
-        $days = $days ?? (int) config('reminders.birthday.upcoming_window_days', 60);
+        $days = $days ?? (int) config('reminders.birthday.upcoming_window_days', 15);
         $today = ($from ?? Carbon::now($this->tz()))->copy()->startOfDay();
         $limit = $today->copy()->addDays($days);
 
@@ -203,7 +206,7 @@ class BirthdayReminderService
         return [$nifMap, $proposalMap];
     }
 
-    protected function parseBirthDate(?string $value): ?Carbon
+    public function parseBirthDate(?string $value): ?Carbon
     {
         $value = trim((string) $value);
         if ($value === '') {

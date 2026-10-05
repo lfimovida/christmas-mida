@@ -7,6 +7,7 @@ use App\Models\FundingRequiredDocument;
 use App\Models\Proposal;
 use App\Services\DocumentStorageService;
 use App\Services\FundingDocumentRequestService;
+use App\Services\PropertyDocumentRequestService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
@@ -14,12 +15,93 @@ use Inertia\Inertia;
 class DocumentUploadController extends Controller
 {
     /**
+     * O link público morre com a retirada de consentimento (LF-100200).
+     *
+     * As guardas desta página são o `docs_approved_at` e o
+     * `documentsBlockedByPendingRgpd()`, e a segunda é FALSA depois de uma
+     * retirada: `pendingRgpdHolderNames()` pergunta se o consentimento foi
+     * ASSINADO, e um consentimento retirado foi — o `rejected_at` não entra
+     * nessa conta. O link que está no email do cliente continuava, por isso, a
+     * aceitar ficheiros para um processo já expurgado; e como o `withdraw()`
+     * responde `already_withdrawn` a uma segunda passagem, nada voltaria a
+     * apagá-los.
+     *
+     * Não se usa aqui o `rgpdFullyAccepted()`: esse também é falso ANTES de o
+     * titular assinar, e nesse caso a página tem mesmo de abrir para lhe dizer
+     * o que falta (é o que o `documentsBlockedByPendingRgpd()` trata). A
+     * pergunta desta guarda é outra — o titular esteve dentro e saiu.
+     *
+     * 404, e não uma mensagem: depois do expurgo não há processo para explicar.
+     */
+    private static function abortIfRgpdWithdrawn(Proposal $proposal): void
+    {
+        if ($proposal->rgpdWithdrawn()) {
+            abort(404);
+        }
+    }
+
+    /**
+     * A mesma guarda dentro da escrita, debaixo do bloqueio da linha do
+     * processo — o withdraw() bloqueia a mesma linha à entrada. Sem isto, um
+     * carregamento que leu o processo antes do commit da retirada guardava o
+     * documento depois da varredura, sem expurgo nenhum à frente.
+     *
+     * A escrita recebe a cópia BLOQUEADA ($locked) e é sobre ela que decide:
+     * o $proposal do controlador foi lido no início do pedido e pode já estar
+     * desatualizado — ex.: a gestão aprovou a documentação entretanto
+     * (LF-100442, «Avançar sem submissão do cliente»).
+     */
+    private static function underRgpdLock(Proposal $proposal, callable $write): mixed
+    {
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($proposal, $write) {
+            $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+            if (! $locked || $locked->rgpdWithdrawn()) {
+                abort(404);
+            }
+
+            return $write($locked);
+        });
+    }
+
+    /**
+     * LF-100470: um processo que já terminou não volta à vida por um link antigo.
+     * O submit ressuscitava Cancelado/Descontinuado/Escriturado para «Documentos
+     * em validação» e avisava a gestora. A resposta é a mesma de um pedido já
+     * encerrado: volta à página com um erro, sem mexer na etapa nem mandar emails.
+     */
+    private static function closedRequestRefusal(Proposal $proposal, string $key = 'submit'): ?\Illuminate\Http\RedirectResponse
+    {
+        if (in_array($proposal->stage, Proposal::COMPLETED_STAGES, true)) {
+            return back()->withErrors([$key => 'Este pedido já foi encerrado. Se precisares de ajuda, fala com o teu consultor.']);
+        }
+
+        return null;
+    }
+
+    /**
+     * LF-1460 (revisão A do #535): com o processo para lá da fase documental
+     * (ex.: «Banco Selecionado», ou avançado à mão sem aprovação) a secção da
+     * análise é só de leitura. Um upload + «Submeter» dali devolvia o processo
+     * a «Documentos em validação» — a etapa nunca recua a partir da página do
+     * cliente (#514). A secção «Imóvel» tem as suas próprias guardas.
+     */
+    private static function analysisClosedRefusal(Proposal $proposal, string $key = 'file'): ?\Illuminate\Http\RedirectResponse
+    {
+        if ($proposal->analysisDocsClosedByStage()) {
+            return back()->withErrors([$key => 'A fase de documentos do teu processo já terminou. Se precisares de enviar mais algum documento, fala com a tua gestora.']);
+        }
+
+        return null;
+    }
+
+    /**
      * Public page where the client uploads requested documents.
      * Authenticated by the unique token in the URL.
      */
     public function show(string $token)
     {
         $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
+        self::abortIfRgpdWithdrawn($proposal);
         $proposal->loadProposalDetails();
 
         $details = $proposal->proposalDetails;
@@ -100,7 +182,8 @@ class DocumentUploadController extends Controller
         // The Cartão de Cidadão is mandatory — block submission until each holder
         // has one (on file or uploaded).
         $ccMet = $proposal->ccRequirementMet();
-        $canSubmit = !$isApproved && $ccMet && !$awaitingRgpd
+        $analysisClosed = $proposal->analysisDocsClosedByStage();
+        $canSubmit = !$isApproved && !$analysisClosed && $ccMet && !$awaitingRgpd
             && ($hasPending || (!$isSubmitted && $proposal->fundingClientFilledSlotCount() >= 1));
 
         // Per-holder Cartão de Cidadão identity docs (given at creation). These
@@ -136,7 +219,7 @@ class DocumentUploadController extends Controller
         ])->values()->all();
 
         $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $uploads, $ccIdentityByHolder, $mapUploads, $viewUrl) {
-            $isIdentityReq = $req->title === 'Cartão de Cidadão';
+            $isIdentityReq = $req->isCcSlot();
             $slots = [];
             if ($req->is_per_holder) {
                 foreach ($holders as $holder) {
@@ -203,12 +286,17 @@ class DocumentUploadController extends Controller
             'awaitingRgpdHolders' => $pendingRgpdHolders,
             'isSubmitted'    => $isSubmitted,
             'isApproved'     => $isApproved,
+            // LF-1460: fase documental terminada pela etapa — secção só de leitura.
+            'analysisClosed' => $analysisClosed,
             'rejectionPending' => $rejectionPending,
             'canSubmit'      => $canSubmit,
             'hasPending'     => $hasPending,
             'ccMissing'      => !$ccMet,
             'submittedAtFormatted' => $proposal->docs_submitted_at?->format('d-m-Y H:i'),
             'approvedAtFormatted'  => $proposal->docs_approved_at?->format('d-m-Y H:i'),
+            // LF-100442 — the team closed the documentation without the
+            // client's "Submeter": the page must not tell him he submitted it.
+            'advancedByTeam'       => FundingDocumentRequestService::advancedByTeam($proposal),
             'rejectionNote'        => $proposal->docs_last_rejection_note,
             'rejectedAtFormatted'  => $proposal->docs_last_rejection_at?->format('d-m-Y H:i'),
             'firstHolder'    => $firstHolder ? [
@@ -217,7 +305,49 @@ class DocumentUploadController extends Controller
             ] : null,
             'hasSecondHolder' => $secondHolder !== null,
             'requiredDocuments' => $requiredDocsPayload,
+            // LF-1460 — secção «Imóvel»: só existe depois de o pedido sair.
+            'propertyRequest' => self::propertyRequestPayload($proposal, $viewUrl),
         ]);
+    }
+
+    /**
+     * LF-1460 — a secção «Imóvel» da página: as linhas da lista com os
+     * ficheiros que o cliente já carregou, e se pode carregar agora (as
+     * mesmas guardas do upload). null enquanto o pedido não tiver saído.
+     */
+    private static function propertyRequestPayload(Proposal $proposal, callable $viewUrl): ?array
+    {
+        if ($proposal->property_docs_requested_at === null) {
+            return null;
+        }
+
+        $refusal = PropertyDocumentRequestService::pageRefusal($proposal);
+
+        return [
+            'canUpload'            => $refusal === null,
+            'refusal'              => $refusal,
+            'requestedAtFormatted' => $proposal->property_docs_requested_at->format('d-m-Y'),
+            'submittedAtFormatted' => $proposal->property_docs_submitted_at?->format('d-m-Y H:i'),
+            'bankName'             => $proposal->selected_bank_name,
+            'slots'                => collect(PropertyDocumentRequestService::slotStates($proposal))->map(fn ($state) => [
+                'id'          => $state['slot']->id,
+                'title'       => $state['slot']->title,
+                'subtitle'    => $state['slot']->subtitle,
+                'is_required' => (bool) $state['slot']->is_required,
+                'uploaded'    => $state['files']->map(fn ($d) => [
+                    'id'                    => $d->id,
+                    'submitted'             => true,
+                    'is_identity'           => false,
+                    'name'                  => $d->name,
+                    'view_url'              => $viewUrl($d->id),
+                    'uploaded_at_formatted' => $d->created_at?->format('d-m-Y H:i'),
+                    // 'approved' = já seguiu para o banco: a página fecha-o.
+                    'review_status'         => $d->review_status ?: 'pending',
+                    'review_note'           => null,
+                    'staff_upload'          => $d->created_by !== null,
+                ])->values()->all(),
+            ])->values()->all(),
+        ];
     }
 
     /**
@@ -244,6 +374,7 @@ class DocumentUploadController extends Controller
     public function viewDocument(string $token, int $documentId)
     {
         $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
+        self::abortIfRgpdWithdrawn($proposal);
         $proposal->loadProposalDetails();
         $holderIds = $proposal->proposalDetails?->accountHolders()->pluck('id') ?? collect();
 
@@ -282,6 +413,24 @@ class DocumentUploadController extends Controller
     public function upload(Request $request, string $token)
     {
         $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
+        self::abortIfRgpdWithdrawn($proposal);
+
+        // LF-1460 — a secção «Imóvel» é outro pedido, com as suas guardas: o
+        // processo já tem a documentação da análise aprovada quando o banco é
+        // escolhido, e isso não pode fechar esta secção.
+        $slotId = $request->input('required_document_id');
+        if (is_numeric($slotId) && ($slot = FundingRequiredDocument::find((int) $slotId)) && $slot->isPropertySlot()) {
+            return $this->uploadProperty($request, $proposal, $slot);
+        }
+
+        // Num processo fechado também não se aceitam ficheiros novos (dados
+        // sensíveis que ninguém vai rever). Apagar continua permitido.
+        if ($closed = self::closedRequestRefusal($proposal, 'file')) {
+            return $closed;
+        }
+        if ($closed = self::analysisClosedRefusal($proposal)) {
+            return $closed;
+        }
 
         // The link stays editable until approval — partial submissions don't lock
         // it, so the client can keep adding documents across visits.
@@ -325,26 +474,128 @@ class DocumentUploadController extends Controller
 
         $requiredDoc = FundingRequiredDocument::findOrFail($validated['required_document_id']);
 
-        try {
-            FundingDocumentRequestService::storeUploadedDocument(
-                $request->file('file'),
-                $proposal,
-                $requiredDoc,
-                $validated['account_holder_id'] ?? null,
-                $validated['cc_side'] ?? null
-            );
-        } catch (\Throwable $e) {
-            Log::error('Failed to store funding document upload', [
-                'proposal_id'  => $proposal->id,
-                'required_doc' => $requiredDoc->id,
-                'error'        => $e->getMessage(),
+        // LF-100480: o slot tem de ser DESTE processo (o tipo de financiamento
+        // dele, com a mesma lista de recurso da página), e um slot por titular
+        // exige o titular. Antes aceitava-se um slot de outro tipo (o ficheiro
+        // ficava arquivado fora do ciclo de validação) ou um CC sem titular.
+        $financingType = (string) ($proposal->proposalDetails?->financing_type ?? '');
+        $slotIds = FundingRequiredDocument::forType($financingType)->pluck('id');
+        if ($slotIds->isEmpty()) {
+            $slotIds = FundingRequiredDocument::forType('Crédito Pessoal')->pluck('id');
+        }
+        if (! $slotIds->contains($requiredDoc->id)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'required_document_id' => 'Este documento não faz parte do pedido deste processo.',
             ]);
-            return back()->withErrors(['file' => 'Falha ao guardar o ficheiro. Tenta novamente.']);
+        }
+        if (($requiredDoc->is_per_holder || $requiredDoc->isCcSlot()) && empty($validated['account_holder_id'])) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'account_holder_id' => 'Indica de que titular é este documento.',
+            ]);
         }
 
-        // Note: no auto-submit. The client must explicitly click "Submeter
-        // documentos" via submit() below — that's what triggers staff review.
-        return back();
+        return self::underRgpdLock($proposal, function (Proposal $locked) use ($request, $proposal, $requiredDoc, $validated) {
+            if ($closed = self::analysisClosedRefusal($locked)) {
+                return $closed;
+            }
+            // Relido debaixo do bloqueio: a aprovação pode ter entrado depois
+            // da verificação acima.
+            if ($locked->docs_approved_at !== null) {
+                return back()->withErrors(['file' => 'A documentação já foi aprovada. Não é possível alterar.']);
+            }
+            // O mesmo para o RGPD: um 2.º titular acrescentado a meio do pedido
+            // ainda não consentiu.
+            if ($locked->documentsBlockedByPendingRgpd()) {
+                return back()->withErrors([
+                    'file' => 'Ainda falta a assinatura do RGPD de ' . self::holderList($locked)
+                        . '. Assim que estiver assinada, podes voltar a carregar documentos.',
+                ]);
+            }
+
+            try {
+                FundingDocumentRequestService::storeUploadedDocument(
+                    $request->file('file'),
+                    $proposal,
+                    $requiredDoc,
+                    $validated['account_holder_id'] ?? null,
+                    $validated['cc_side'] ?? null
+                );
+            } catch (\Throwable $e) {
+                Log::error('Failed to store funding document upload', [
+                    'proposal_id'  => $proposal->id,
+                    'required_doc' => $requiredDoc->id,
+                    'error'        => $e->getMessage(),
+                ]);
+                return back()->withErrors(['file' => 'Falha ao guardar o ficheiro. Tenta novamente.']);
+            }
+
+            // Note: no auto-submit. The client must explicitly click "Submeter
+            // documentos" via submit() below — that's what triggers staff review.
+            return back();
+        });
+    }
+
+    /**
+     * LF-1460 — um ficheiro para uma linha da secção «Imóvel». As mesmas
+     * guardas da página (retirada → 404 antes daqui; fechado; RGPD pendente),
+     * relidas debaixo do bloqueio do processo; nunca toca no ciclo da análise.
+     */
+    private function uploadProperty(Request $request, Proposal $proposal, FundingRequiredDocument $slot)
+    {
+        if ($refusal = PropertyDocumentRequestService::pageRefusal($proposal)) {
+            return back()->withErrors(['file' => $refusal]);
+        }
+
+        $request->validate([
+            'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:16384', // 16MB
+        ], [
+            'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+        ]);
+
+        return self::underRgpdLock($proposal, function (Proposal $locked) use ($request, $slot) {
+            if ($refusal = PropertyDocumentRequestService::pageRefusal($locked)) {
+                return back()->withErrors(['file' => $refusal]);
+            }
+
+            try {
+                PropertyDocumentRequestService::storeUpload($request->file('file'), $locked, $slot);
+            } catch (\Throwable $e) {
+                Log::error('Failed to store property document upload', [
+                    'proposal_id'  => $locked->id,
+                    'required_doc' => $slot->id,
+                    'error'        => $e->getMessage(),
+                ]);
+
+                return back()->withErrors(['file' => 'Falha ao guardar o ficheiro. Tenta novamente.']);
+            }
+
+            return back();
+        });
+    }
+
+    /**
+     * LF-1460 — «Enviar à gestora» da secção «Imóvel»: regista e avisa a
+     * equipa. Não muda a etapa nem toca em docs_submitted_at/docs_approved_at.
+     */
+    public function submitProperty(string $token)
+    {
+        $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
+        self::abortIfRgpdWithdrawn($proposal);
+
+        if ($refusal = PropertyDocumentRequestService::pageRefusal($proposal)) {
+            return back()->withErrors(['property_submit' => $refusal]);
+        }
+
+        return self::underRgpdLock($proposal, function (Proposal $locked) {
+            if ($refusal = PropertyDocumentRequestService::pageRefusal($locked)) {
+                return back()->withErrors(['property_submit' => $refusal]);
+            }
+            if (! PropertyDocumentRequestService::submit($locked)) {
+                return back()->withErrors(['property_submit' => 'Carrega pelo menos 1 documento do imóvel para poderes enviar.']);
+            }
+
+            return back();
+        });
     }
 
     /**
@@ -355,10 +606,44 @@ class DocumentUploadController extends Controller
     public function deleteUpload(Request $request, string $token)
     {
         $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
+        self::abortIfRgpdWithdrawn($proposal);
+
+        // LF-1460 — um ficheiro da secção «Imóvel» segue as guardas dessa
+        // secção, não a aprovação da análise.
+        $propertyDoc = is_numeric($request->input('document_id'))
+            ? Document::where('id', (int) $request->input('document_id'))
+                ->where('proposal_id', $proposal->id)
+                ->whereIn('funding_required_document_id', FundingRequiredDocument::query()->propertySlots()->select('id'))
+                ->first()
+            : null;
+        if ($propertyDoc) {
+            if ($refusal = PropertyDocumentRequestService::pageRefusal($proposal)) {
+                return back()->withErrors(['file' => $refusal]);
+            }
+            if ($refusal = PropertyDocumentRequestService::clientDeleteRefusal($propertyDoc)) {
+                return back()->withErrors(['file' => $refusal]);
+            }
+
+            return self::underRgpdLock($proposal, function (Proposal $locked) use ($propertyDoc) {
+                if ($refusal = PropertyDocumentRequestService::pageRefusal($locked)) {
+                    return back()->withErrors(['file' => $refusal]);
+                }
+                $current = Document::whereKey($propertyDoc->id)->lockForUpdate()->first();
+                if (! $current || ($refusal = PropertyDocumentRequestService::clientDeleteRefusal($current)) !== null) {
+                    return back()->withErrors(['file' => $refusal ?? 'Documento não encontrado.']);
+                }
+                DocumentStorageService::deleteDocument($current);
+
+                return back();
+            });
+        }
 
         // Editable until approval (partial submissions don't lock the link).
         if ($proposal->docs_approved_at !== null) {
             return back()->withErrors(['file' => 'A documentação já foi aprovada. Não é possível alterar.']);
+        }
+        if ($closed = self::analysisClosedRefusal($proposal)) {
+            return $closed;
         }
 
         $validated = $request->validate([
@@ -386,14 +671,47 @@ class DocumentUploadController extends Controller
             return back()->withErrors(['file' => 'Documento não encontrado.']);
         }
 
+        $refusal = self::deleteRefusal($document);
+        if ($refusal !== null) {
+            return back()->withErrors(['file' => $refusal]);
+        }
+
+        // Relido debaixo do bloqueio do processo — o mesmo que a aprovação e o
+        // «Avançar sem submissão» (LF-100442) tomam: sem isto, um CC que a
+        // gestora validou entre a leitura acima e o apagamento era apagado de
+        // um processo já aprovado, sem ninguém saber.
+        return self::underRgpdLock($proposal, function (Proposal $locked) use ($document) {
+            if ($closed = self::analysisClosedRefusal($locked)) {
+                return $closed;
+            }
+            if ($locked->docs_approved_at !== null) {
+                return back()->withErrors(['file' => 'A documentação já foi aprovada. Não é possível alterar.']);
+            }
+
+            $current = Document::whereKey($document->id)->lockForUpdate()->first();
+            if (!$current) {
+                return back()->withErrors(['file' => 'Documento não encontrado.']);
+            }
+            $refusal = self::deleteRefusal($current);
+            if ($refusal !== null) {
+                return back()->withErrors(['file' => $refusal]);
+            }
+
+            DocumentStorageService::deleteDocument($current);
+
+            return back();
+        });
+    }
+
+    /** Porque é que o cliente não pode apagar este documento, ou null se pode. */
+    private static function deleteRefusal(Document $document): ?string
+    {
         // A document the credit team has already approved is a decision taken on
         // this side: removing it here is a hard delete, the slot would go back to
         // "Não submetido" and nobody would be told. Rejected ones stay removable
         // on purpose — replacing them is exactly what the client was asked to do.
         if ($document->review_status === 'approved') {
-            return back()->withErrors([
-                'file' => 'Este ficheiro já está em análise pela nossa equipa e não pode ser removido. Se precisares de enviar outra versão, usa «Adicionar mais».',
-            ]);
+            return 'Este ficheiro já está em análise pela nossa equipa e não pode ser removido. Se precisares de enviar outra versão, usa «Adicionar mais».';
         }
 
         // Same protection for a file the team filed through "Outros Documentos"
@@ -402,14 +720,10 @@ class DocumentUploadController extends Controller
         // client hard-delete it here would silently undo the team's work and
         // reopen the slot in the reminders.
         if ($document->created_by !== null) {
-            return back()->withErrors([
-                'file' => 'Este ficheiro foi adicionado pela nossa equipa e não pode ser removido aqui. Se não corresponder ao pedido, fala com o teu consultor.',
-            ]);
+            return 'Este ficheiro foi adicionado pela nossa equipa e não pode ser removido aqui. Se não corresponder ao pedido, fala com o teu consultor.';
         }
 
-        DocumentStorageService::deleteDocument($document);
-
-        return back();
+        return null;
     }
 
     /**
@@ -420,6 +734,14 @@ class DocumentUploadController extends Controller
     public function submit(string $token)
     {
         $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
+        self::abortIfRgpdWithdrawn($proposal);
+
+        if ($closed = self::closedRequestRefusal($proposal)) {
+            return $closed;
+        }
+        if ($closed = self::analysisClosedRefusal($proposal, 'submit')) {
+            return $closed;
+        }
 
         if ($proposal->docs_approved_at) {
             return back()->withErrors(['submit' => 'A documentação já foi aprovada.']);
@@ -448,8 +770,31 @@ class DocumentUploadController extends Controller
             return back()->withErrors(['submit' => 'Não há documentos novos para submeter. Carrega pelo menos 1 documento.']);
         }
 
-        FundingDocumentRequestService::submitForReview($proposal);
+        return self::underRgpdLock($proposal, function (Proposal $locked) {
+            // LF-100442: a gestão pode ter avançado a documentação (aprovando-a)
+            // entre a leitura do início do pedido e este bloqueio. Com a cópia
+            // antiga, o submitForReview() via docs_approved_at vazio e voltava a
+            // pôr o processo em «Documentos em validação», com a aprovação já
+            // gravada, uma linha «Cliente submeteu» e a GC notificada.
+            if ($closed = self::closedRequestRefusal($locked)) {
+                return $closed;
+            }
+            if ($closed = self::analysisClosedRefusal($locked, 'submit')) {
+                return $closed;
+            }
+            if ($locked->docs_approved_at) {
+                return back()->withErrors(['submit' => 'A documentação já foi aprovada.']);
+            }
+            if ($locked->documentsBlockedByPendingRgpd()) {
+                return back()->withErrors([
+                    'submit' => 'Ainda falta a assinatura do RGPD de ' . self::holderList($locked)
+                        . '. Assim que estiver assinada, podes submeter a documentação.',
+                ]);
+            }
 
-        return back();
+            FundingDocumentRequestService::submitForReview($locked);
+
+            return back();
+        });
     }
 }

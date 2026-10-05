@@ -1,5 +1,26 @@
 <?php
 
+use App\Support\EnvDefault;
+use Illuminate\Support\Env;
+
+/*
+ * LF-100406 — a específica (_VH/_VP) se tiver conteúdo, senão a geral. Vazia OU
+ * só com espaços conta como não definida: um espaço colado na Coolify não pode
+ * esconder as credenciais gerais. Lê-se a string CRUA do ambiente (não o
+ * env()/EnvDefault, que converte "true"/"false"/"null"): uma credencial é
+ * sempre texto e sai tal e qual, sem trim nem conversões.
+ */
+$realVida = static function (string $specific, string $general): ?string {
+    foreach ([$specific, $general] as $var) {
+        $value = Env::getRepository()->get($var);
+        if (filled($value)) {
+            return (string) $value;
+        }
+    }
+
+    return null;
+};
+
 return [
 
     /*
@@ -38,17 +59,23 @@ return [
      * incomparável que este PR corrige (H1), mas em todos os processos ao mesmo
      * tempo. É uma mina, não uma questão de estilo.
      *
-     * Os pares _VH/_VP recuam para as credenciais gerais quando não existem,
-     * exatamente como sempre fizeram.
+     * Os pares _VH/_VP recuam para as credenciais gerais quando não existem.
+     * LF-100406: pelo $realVida do topo (vazio conta como não definido), porque o docker-compose passa os quatro
+     * _VH/_VP como string VAZIA quando não estão definidos na Coolify — com
+     * env() o recuo nunca acontecia e as cotações saíam com credenciais vazias.
+     * Sem nenhuma das duas, fica null e o RealVidaCredentials recusa ir lá fora.
+     * ATENÇÃO: o docker-compose.yml só passa os quatro _VH/_VP; RV_USERNAME e
+     * RV_PASSWORD só chegam ao contentor se a Coolify os injectar por outra via
+     * (confirmar com printenv antes de contar com o recuo).
      */
     'real_vida' => [
         'vh' => [
-            'username' => env('RV_USERNAME_VH', env('RV_USERNAME')),
-            'password' => env('RV_PASSWORD_VH', env('RV_PASSWORD')),
+            'username' => $realVida('RV_USERNAME_VH', 'RV_USERNAME'),
+            'password' => $realVida('RV_PASSWORD_VH', 'RV_PASSWORD'),
         ],
         'vp' => [
-            'username' => env('RV_USERNAME_VP', env('RV_USERNAME')),
-            'password' => env('RV_PASSWORD_VP', env('RV_PASSWORD')),
+            'username' => $realVida('RV_USERNAME_VP', 'RV_USERNAME'),
+            'password' => $realVida('RV_PASSWORD_VP', 'RV_PASSWORD'),
         ],
     ],
 
@@ -60,27 +87,111 @@ return [
     ],
 
     'pdf_compression' => [
+        // LF-100120 (revisão HIGH-3) — env() de propósito: vazia continua DESLIGADA,
+        // como hoje. O serviço reescreve o PDF carregado NO SÍTIO (8 chamadores,
+        // incluindo documentos de clientes): o /ebook reamostra digitalizações a
+        // 150 dpi e o pdfwrite invalida assinaturas digitais. Ligar a compressão é
+        // uma decisão própria — define-se PDF_COMPRESSION_ENABLED explicitamente.
+        // Razão em EMPTY_IS_NOT_UNSET, tests/Unit/ComposeEnvDefaultsTest.php.
         'enabled' => env('PDF_COMPRESSION_ENABLED', true),
-        'gs_binary' => env('GS_BINARY', '/bin/gs'),
+        'gs_binary' => EnvDefault::get('GS_BINARY', '/bin/gs'),
         'gs_preset' => env('GS_PRESET', '/ebook'),
     ],
 
     // Mida — internal AI agent for LF Seguros staff. Backed by Azure OpenAI.
     // Disabled unless explicitly enabled AND a provider key/endpoint is set, so
     // the widget never renders in environments that aren't wired up.
+    // LF-100391 — cada ticket da plataforma cria (e acompanha) um card no
+    // ProjectsTasks. Inerte enquanto o URL ou o segredo estiverem vazios: sem
+    // eles nada sai da plataforma. O segredo é o TICKETS_INGEST_SECRET do
+    // quadro; nunca vive no repositório.
+    'projectstasks' => [
+        'tickets_url' => EnvDefault::get('PROJECTSTASKS_TICKETS_URL'),
+        'tickets_secret' => EnvDefault::get('PROJECTSTASKS_TICKETS_SECRET'),
+        'tickets_project' => EnvDefault::get('PROJECTSTASKS_TICKETS_PROJECT', 'lf-seguros'),
+    ],
+
     'mida' => [
-        'enabled' => env('MIDA_ENABLED', false),
-        'provider' => env('MIDA_PROVIDER', 'azure'),
+        'enabled' => EnvDefault::get('MIDA_ENABLED', false),
+        'visual_assets_enabled' => EnvDefault::get('MIDA_VISUAL_ASSETS_ENABLED', false),
+        'provider' => EnvDefault::get('MIDA_PROVIDER', 'azure'),
         // When on, Mida knows her own origin story (created by Francisco with
         // his daughter Luana's help) and tells it when asked where she came
         // from. Flag-gated so it can be turned on/off per environment.
         'origin_story' => env('MIDA_ORIGIN_STORY', false),
 
+        // Quem, de entre quem VÊ a Mida (Definições Gerais → «Quem vê a Mida»),
+        // tem também o avatar 3D e a voz (microfone + leitura em voz alta).
+        // Listas de cargos Spatie separadas por vírgula, definidas na Coolify por
+        // ambiente. Só contam para quem já passa a lista de visibilidade: um
+        // cargo aqui que não vê a Mida continua sem a ver.
+        // `?:` e não o default do env(): a Coolify passa uma variável não
+        // definida como "", e o default do env() só vale para chave AUSENTE —
+        // sem isto um deploy sem a variável deixava toda a gente sem avatar/voz.
+        // Valor literal `none` = ninguém (a única forma de desligar de todo).
+        'avatar_roles' => env('MIDA_AVATAR_ROLES') ?: 'CEO,MarketingDirector,3D Designer',
+        'voice_roles' => env('MIDA_VOICE_ROLES') ?: 'CEO,MarketingDirector',
+
+        // Azure Speech (wave 2): neural pt-PT voice + cloud recognition for the
+        // avatar. Separate resource from the OpenAI one (lf-mida-speech, LF tenant).
+        // Enabled implicitly when a key is present; the browser only ever gets a
+        // 10-minute token minted by MidaController::speechToken.
+        'speech' => [
+            // `?:` not the env default: Coolify passes an unset compose var as "",
+            // and env()'s default only applies to a MISSING key (see FINE_PDFTOTEXT_BIN).
+            'key' => env('MIDA_SPEECH_KEY') ?: null,
+            'region' => env('MIDA_SPEECH_REGION') ?: 'swedencentral',
+            'voice' => env('MIDA_SPEECH_VOICE') ?: 'pt-PT-RaquelNeural',
+            // Optional emotion style (mstts:express-as). Only some voices support one — the
+            // MAI-Voice-2 family does, the plain pt-PT neural voices do not, and sending a style
+            // a voice does not know makes Azure fall back to neutral rather than fail.
+            'style' => env('MIDA_SPEECH_STYLE') ?: null,
+
+            // Voices offered in Definições Gerais, keyed by option id — two options can share the
+            // same Azure voice with different prosody, which is the only expressive control the
+            // pt-PT voices accept.
+            //
+            // Only European Portuguese NATIVE voices are listed on purpose. The high-definition
+            // multilingual voices sound far more alive but speak Brazilian Portuguese, which is
+            // wrong for L&F. Microsoft's single new-generation pt-PT voice (Rui) is male, so there
+            // is no natural-sounding female pt-PT option today; these are the best available.
+            'voices' => [
+                'fernanda_warm' => [
+                    'label' => 'Fernanda — ritmo e tom ajustados (recomendada)',
+                    'voice' => 'pt-PT-FernandaNeural',
+                    'rate' => '-4%',
+                    'pitch' => '+6%',
+                    'styles' => [],
+                ],
+                'fernanda' => [
+                    'label' => 'Fernanda — natural',
+                    'voice' => 'pt-PT-FernandaNeural',
+                    'rate' => '+2%',
+                    'pitch' => '0%',
+                    'styles' => [],
+                ],
+                'raquel_warm' => [
+                    'label' => 'Raquel — ritmo e tom ajustados',
+                    'voice' => 'pt-PT-RaquelNeural',
+                    'rate' => '-4%',
+                    'pitch' => '+8%',
+                    'styles' => [],
+                ],
+                'raquel' => [
+                    'label' => 'Raquel — natural',
+                    'voice' => 'pt-PT-RaquelNeural',
+                    'rate' => '+2%',
+                    'pitch' => '0%',
+                    'styles' => [],
+                ],
+            ],
+        ],
+
         'azure' => [
             'endpoint' => env('MIDA_AZURE_ENDPOINT'),
             'api_key' => env('MIDA_AZURE_API_KEY'),
-            'deployment' => env('MIDA_AZURE_DEPLOYMENT', 'gpt-4-1'),
-            'api_version' => env('MIDA_AZURE_API_VERSION', '2024-10-21'),
+            'deployment' => EnvDefault::get('MIDA_AZURE_DEPLOYMENT', 'gpt-4-1'),
+            'api_version' => EnvDefault::get('MIDA_AZURE_API_VERSION', '2024-10-21'),
             // Embeddings deployment for the product-docs knowledge base. Shares
             // the same endpoint / api_key / api_version as the chat deployment.
             'embedding_deployment' => env('MIDA_AZURE_EMBEDDING_DEPLOYMENT', 'text-embedding-3-small'),
@@ -98,11 +209,221 @@ return [
             'min_score' => (float) env('MIDA_MANUAL_MIN_SCORE', 0.25),
         ],
 
+        // Diário da República: official daily RSS/PDF feeds, filtered through
+        // an explicit LF relevance policy before any document is downloaded.
+        'dre' => [
+            'feeds' => [
+                [
+                    'key' => 'series_i',
+                    'url' => env('MIDA_DRE_SERIES_I_FEED_URL', 'https://files.diariodarepublica.pt/rss/serie1.xml'),
+                    'series' => 'I',
+                    'part' => null,
+                ],
+                [
+                    'key' => 'series_ii_e',
+                    'url' => env('MIDA_DRE_SERIES_II_E_FEED_URL', 'https://files.diariodarepublica.pt/rss/serie2&parte=e.xml'),
+                    'series' => 'II',
+                    'part' => 'E',
+                ],
+            ],
+            'pdftotext_bin' => trim((string) env('MIDA_DRE_PDFTOTEXT_BIN')) ?: 'pdftotext',
+            'max_pdf_bytes' => (int) env('MIDA_DRE_MAX_PDF_BYTES', 15 * 1024 * 1024),
+            'timeout_seconds' => (int) env('MIDA_DRE_TIMEOUT_SECONDS', 30),
+            'connect_timeout_seconds' => (int) env('MIDA_DRE_CONNECT_TIMEOUT_SECONDS', 10),
+            'top_k' => (int) env('MIDA_DRE_TOP_K', 5),
+            'min_score' => (float) env('MIDA_DRE_MIN_SCORE', 0.25),
+            // These are LF defaults, intentionally isolated from the parser and
+            // sync pipeline so they can later be replaced per company.
+            'relevance' => [
+                'series_i' => [
+                    'allowed_document_types' => [
+                        'Lei', 'Decreto-Lei', 'Decreto Regulamentar', 'Portaria',
+                        'Resolução do Conselho de Ministros', 'Lei Orgânica',
+                    ],
+                    // The RSS concatenates issuer and summary without a field
+                    // separator. Only exact, known prefixes are extracted.
+                    'origin_institutions' => [
+                        'Presidência do Conselho de Ministros',
+                        'Assembleia da República',
+                        'Finanças',
+                    ],
+                    'topics' => [
+                        'insurance' => [
+                            'atividade seguradora', 'empresas de seguros', 'contrato de seguro',
+                            'contratos de seguro', 'distribuição de seguros', 'mediação de seguros',
+                            'mediador de seguros', 'resseguro', 'fundos de pensões',
+                            'seguro obrigatório', 'seguros obrigatórios', 'seguro de vida',
+                            'seguro de responsabilidade civil',
+                        ],
+                        'credit' => [
+                            'intermediação de crédito', 'intermediário de crédito',
+                            'intermediários de crédito', 'crédito aos consumidores',
+                            'contratos de crédito', 'crédito à habitação', 'crédito hipotecário',
+                        ],
+                        'banking_finance' => [
+                            'instituições de crédito', 'cliente bancário', 'clientes bancários',
+                            'serviços de pagamento', 'contas de pagamento', 'depósitos bancários',
+                        ],
+                        'real_estate' => [
+                            'mediação imobiliária', 'mediador imobiliário', 'atividade imobiliária',
+                            'angariação imobiliária',
+                        ],
+                        'consumer_protection' => [
+                            'proteção do consumidor', 'defesa do consumidor',
+                            'livro de reclamações', 'resolução alternativa de litígios de consumo',
+                        ],
+                        'aml_cft' => [
+                            'branqueamento de capitais', 'financiamento do terrorismo',
+                        ],
+                        'data_protection' => [
+                            'regulamento geral sobre a proteção de dados', 'proteção de dados pessoais',
+                            'tratamento de dados pessoais', 'rgpd',
+                        ],
+                    ],
+                ],
+                'series_ii_e' => [
+                    'institutions' => [
+                        'Autoridade de Supervisão de Seguros e Fundos de Pensões' => [
+                            'category' => 'asf_regulatory_act',
+                            'allowed_document_types' => ['Norma Regulamentar', 'Declaração de Retificação'],
+                            'required_terms' => ['norma regulamentar'],
+                            'excluded_terms' => [],
+                        ],
+                        'Banco de Portugal' => [
+                            'category' => 'bdp_regulatory_act',
+                            'allowed_document_types' => ['Aviso', 'Declaração de Retificação'],
+                            'required_terms' => [
+                                'regulamenta', 'regime jurídico', 'regime aplicável', 'requisitos',
+                                'intermediação de crédito', 'intermediários de crédito',
+                                'crédito aos consumidores', 'crédito à habitação', 'cliente bancário',
+                                'clientes bancários', 'serviços de pagamento', 'deveres de informação',
+                                'branqueamento de capitais', 'financiamento do terrorismo',
+                                'altera o aviso do banco de portugal',
+                                'procede à alteração do aviso do banco de portugal',
+                                'retifica o aviso do banco de portugal',
+                            ],
+                            'excluded_terms' => [
+                                'entrada em circulação', 'moeda corrente comemorativa',
+                                'moeda de coleção', 'procedimento concursal', 'período experimental',
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+
+        // Official regulatory sources added after the DRE pilot. Discovery is
+        // source-specific; extraction, idempotent persistence and search are shared.
+        'external' => [
+            'pdftotext_bin' => trim((string) env('MIDA_EXTERNAL_PDFTOTEXT_BIN')) ?: 'pdftotext',
+            'max_listing_bytes' => (int) env('MIDA_EXTERNAL_MAX_LISTING_BYTES', 4 * 1024 * 1024),
+            'max_pdf_bytes' => (int) env('MIDA_EXTERNAL_MAX_PDF_BYTES', 20 * 1024 * 1024),
+            'timeout_seconds' => (int) env('MIDA_EXTERNAL_TIMEOUT_SECONDS', 30),
+            'connect_timeout_seconds' => (int) env('MIDA_EXTERNAL_CONNECT_TIMEOUT_SECONDS', 10),
+            'top_k' => (int) env('MIDA_EXTERNAL_TOP_K', 5),
+            'min_score' => (float) env('MIDA_EXTERNAL_MIN_SCORE', 0.25),
+            // BLOCKED, verified 2026-09-21: every path on www.asf.com.pt, robots.txt
+            // and sitemap.xml included, answers HTTP 200 with an F5/Shape ("TSPD")
+            // JavaScript bot-defense interstitial. ASF documents an RSS service,
+            // but no server-to-server endpoint usable by this backend is currently
+            // configured. We do not work around the shield; these URLs remain ready
+            // for allowlisting or another officially authorised channel.
+            'asf' => [
+                'listing_urls' => [
+                    'https://www.asf.com.pt/regula%C3%A7%C3%A3o/empresas-de-seguros/regime-comportamental',
+                    'https://www.asf.com.pt/regula%C3%A7%C3%A3o/empresas-de-seguros/distribui%C3%A7%C3%A3o-de-seguros-e-resseguros',
+                    'https://www.asf.com.pt/constitui%C3%A7%C3%A3o-e-funcionamento-dos-fundos-de-pens%C3%B5es-e-entidades-de-fundos-de-pens%C3%B5es',
+                ],
+            ],
+            // BLOCKED, verified 2026-09-21: www.bportugal.pt and
+            // clientebancario.bportugal.pt answer HTTP 403 with a Cloudflare managed
+            // challenge (Cf-Mitigated: challenge) on the pages needed for discovery.
+            // BPstat is out of scope by product decision. Same rule as ASF: the shield
+            // is not bypassed; an official feed/API/manifest can be configured later.
+            'bdp' => [
+                'listing_url' => 'https://www.bportugal.pt/publicacoes',
+            ],
+            // The only one of the three reachable server-to-server: official HTML
+            // listings linking straight to the PDFs under /impic/assets/.
+            'impic' => [
+                'listing_urls' => [
+                    'https://www.impic.pt/impic/pt-pt/circulares-e-informacoes/circulares-informativas',
+                    'https://www.impic.pt/impic/pt-pt/circulares-e-informacoes/orientacoes-genericas',
+                ],
+            ],
+        ],
+
         'max_tokens' => (int) env('MIDA_MAX_TOKENS', 2048),
         'temperature' => (float) env('MIDA_TEMPERATURE', 0.4),
         // Hard ceilings on the agentic tool loop (mirrors TheCalendar guardrails).
         'max_tool_iterations' => (int) env('MIDA_MAX_TOOL_ITERATIONS', 6),
         'timeout_seconds' => (int) env('MIDA_TIMEOUT_SECONDS', 90),
+    ],
+
+    // WhatsApp Business Platform — Meta Cloud API (graph.facebook.com).
+    // Outbound transactional channel (LF-152 Phase 1). INERT without
+    // credentials: the WhatsAppService sends NOTHING unless the credentials are
+    // set, the admin switch on /admin/definicoes-email is on (GeneralSetting
+    // `whatsapp_enabled`) AND the target client has opted in.
+    'whatsapp' => [
+        'phone_number_id' => env('WHATSAPP_PHONE_NUMBER_ID'),
+        'token' => env('WHATSAPP_TOKEN'),
+        'api_version' => env('WHATSAPP_API_VERSION', 'v21.0'),
+        // Locale of the Meta-approved templates (templates are per-locale).
+        'language' => env('WHATSAPP_TEMPLATE_LANGUAGE', 'pt_PT'),
+        // App secret used to verify inbound webhook signatures (X-Hub-Signature-256).
+        'app_secret' => env('WHATSAPP_APP_SECRET'),
+        // Token echoed back during Meta's webhook verification handshake (GET).
+        'verify_token' => env('WHATSAPP_VERIFY_TOKEN'),
+        // How long an inbound message we could not attach to a process is kept
+        // in `whatsapp_unmatched_messages` before `whatsapp:purge-unmatched`
+        // deletes it. Those rows hold a stranger's phone number and whatever he
+        // typed, with no consent behind either, so the default is deliberately
+        // short: 90 days is long enough for someone to notice a client writing
+        // from a new number and fix the contact on the process, and short
+        // enough that the table never becomes a quiet archive of other people's
+        // messages. Raise it only with a reason.
+        'unmatched_retention_days' => (int) env('WHATSAPP_UNMATCHED_RETENTION_DAYS', 90),
+        // Maps our notification type keys → Meta-approved template names.
+        //
+        // Single source of truth: templateName() and the Email/Email+WhatsApp
+        // selector on /admin/definicoes-email both read this same array, so a
+        // type only becomes routable through WhatsApp once it has a line here —
+        // and the admin toggle appears the moment it does.
+        //
+        // This list is deliberately NOT shown to the credit team. It used to be
+        // printed in the process conversation panel, where eight Meta template
+        // names answered an integration question nobody on that screen had
+        // asked. If it is ever surfaced again, the place is /admin.
+        //
+        // An entry whose template is NOT yet approved on the WABA is inert but
+        // noisy: the send is refused and logged ("No WhatsApp template mapped"
+        // is the missing-entry case; an unapproved NAME comes back from Meta as
+        // an error on the ledger row). The channel toggle is per type, so the
+        // safe order is: approve on Meta → turn the type's channel to "both".
+        'templates' => [
+            // Phase 1 — approved and in use.
+            'rgpd_consent_request' => env('WHATSAPP_TEMPLATE_RGPD_CONSENT', 'rgpd_consent_request'),
+            'funding_documents_request' => env('WHATSAPP_TEMPLATE_DOCS_REQUEST', 'funding_documents_request'),
+
+            // The rest of the client-facing credit flow. Each has a trigger
+            // point wired; each still needs L&F to create and get the template
+            // approved on their own Meta account (guia-app-whatsapp, Passo 13)
+            // before the admin routes the type through WhatsApp.
+            'rgpd_consent_reminder' => env('WHATSAPP_TEMPLATE_RGPD_REMINDER', 'rgpd_consent_reminder'),
+            'funding_documents_reminder' => env('WHATSAPP_TEMPLATE_DOCS_REMINDER', 'funding_documents_reminder'),
+            'funding_documents_rejected' => env('WHATSAPP_TEMPLATE_DOCS_REJECTED', 'funding_documents_rejected'),
+            'funding_documents_approved' => env('WHATSAPP_TEMPLATE_DOCS_APPROVED', 'funding_documents_approved'),
+            'funding_approved_client' => env('WHATSAPP_TEMPLATE_CREDIT_APPROVED', 'funding_approved_client'),
+            'funding_deeded_client' => env('WHATSAPP_TEMPLATE_DEEDED', 'funding_deeded_client'),
+
+            // LF-1460 — documentos do imóvel para a avaliação. Os templates
+            // ainda têm de ser criados e aprovados na Meta pela L&F; até lá o
+            // canal destes tipos fica em «Email» (o envio é recusado e só fica
+            // no log), exatamente como os restantes desta lista.
+            'funding_property_documents_request' => env('WHATSAPP_TEMPLATE_PROPERTY_DOCS_REQUEST', 'funding_property_documents_request'),
+            'funding_property_documents_reminder' => env('WHATSAPP_TEMPLATE_PROPERTY_DOCS_REMINDER', 'funding_property_documents_reminder'),
+        ],
     ],
 
     // Correlação dos emails com os bancos (LF-100095 / LF-1094 / LF-1095).
@@ -120,13 +441,36 @@ return [
     // Mida Azure OpenAI deployment for extraction — no separate AI stack. Inert
     // until FINE_EXTRACTION_ENABLED is on AND Mida's Azure endpoint/key are set.
     'fine' => [
-        'enabled' => env('FINE_EXTRACTION_ENABLED', false),
+        'enabled' => EnvDefault::get('FINE_EXTRACTION_ENABLED', false),
         // Confidence below this threshold flags a field for GC review in the UI.
         // `?:` (not the env default) so a present-but-empty env — docker-compose
         // passing `FINE_LOW_CONFIDENCE_THRESHOLD: ${...}` when unset expands to
         // "" and `(float) "" === 0.0`, which would silently flag NOTHING (0 is
         // not nullish, so the controller/Detail.jsx fallbacks never rescue it).
         'low_confidence_threshold' => (float) (env('FINE_LOW_CONFIDENCE_THRESHOLD') ?: 0.7),
+        // LF-1165 — limite de tokens da RESPOSTA do modelo na extração da FINE,
+        // separado do da Mida (MIDA_MAX_TOKENS, 2048). Uma FINE com vários
+        // cenários produz um JSON bem maior.
+        // LF-100211 (R1) — 4000, não 16000: o Azure desconta `max_tokens` da
+        // quota por minuto ANTES de responder, e 16000 + um prompt de 20–30k
+        // passava sozinho os 30k TPM do deployment de dev (429 na chamada
+        // seguinte durante ~87 s). Medido a 10/09: ≈ 100 + 310 tokens por
+        // cenário (1 cenário ≈ 420, 5 cenários 1 631); 4000 cobre ~12 cenários
+        // e a resposta cortada continua a dar o erro explícito.
+        // `?:` pela mesma razão do threshold acima (env presente-mas-vazio).
+        'max_tokens' => (int) (env('FINE_MAX_TOKENS') ?: 4000),
+        // LF-100211 (R1) — só a FINE espera mais tempo por um 429 (a Mida fica
+        // com 3 × Retry-After): até este total de espera, cada espera = a maior
+        // indicação do Azure (Retry-After / x-ratelimit-reset-*) + jitter, e no
+        // máximo este número de pedidos. Cabe no pedido web (Apache Timeout 300).
+        // Revisão L-9: `is_numeric` e não `?:` — com `?:` um 0 explícito (desligar
+        // a espera) virava o valor por omissão; vazio continua a dar o omisso.
+        'rate_limit_budget_seconds' => is_numeric(env('FINE_RATE_LIMIT_BUDGET_SECONDS')) ? (int) env('FINE_RATE_LIMIT_BUDGET_SECONDS') : 120,
+        'rate_limit_max_attempts' => is_numeric(env('FINE_RATE_LIMIT_MAX_ATTEMPTS')) ? (int) env('FINE_RATE_LIMIT_MAX_ATTEMPTS') : 5,
+        // LF-100211 (N1) — extração determinística: com a temperatura da Mida
+        // (0.4) a mesma FINE mudava de spread/TAN entre execuções (2 de 8 FINEs
+        // reais no stress test de 10/09). Vazio → 0.
+        'temperature' => (float) (env('FINE_TEMPERATURE') ?: 0),
         // Path to the pdftotext binary (poppler-utils). Text extraction step.
         // `?:` (not the env default) so an env that is present-but-empty — e.g.
         // docker-compose passing `FINE_PDFTOTEXT_BIN: ${FINE_PDFTOTEXT_BIN}`
@@ -140,6 +484,71 @@ return [
         // 200k chars is ~50k tokens worst case, well inside gpt-4o's 128k window
         // (~$0.06–0.12/call); the cap only guards against pathological uploads.
         'max_chars' => (int) env('FINE_MAX_CHARS', 200000),
+        // LF-100447 — quando o texto do PDF não se lê (vazio, digitalizado, ou
+        // fontes Type 3 sem ToUnicode que dão letras trocadas), as páginas vão
+        // ao modelo como imagens. pdftoppm é do mesmo poppler-utils que o
+        // pdftotext; `?:` pela mesma razão do pdftotext_bin.
+        'pdftoppm_bin' => trim((string) env('FINE_PDFTOPPM_BIN')) ?: 'pdftoppm',
+        // Páginas enviadas no máximo (as FINEs reais têm 18–29). Cada página A4
+        // a 1024 px ≈ 765 tokens de entrada: 30 páginas ≈ 23k tokens, que contam
+        // para a quota por minuto do deployment como o texto conta.
+        'vision_max_pages' => is_numeric(env('FINE_VISION_MAX_PAGES')) ? max(1, (int) env('FINE_VISION_MAX_PAGES')) : 30,
+        // Lado maior de cada página, em píxeis (ver FineExtractionService::pdfToImages).
+        'vision_scale_to' => is_numeric(env('FINE_VISION_SCALE_TO')) ? max(256, (int) env('FINE_VISION_SCALE_TO')) : 1024,
+        // Tokens de entrada que UM pedido de imagens pode pedir (páginas + prompt +
+        // resposta máxima, que o Azure reserva à cabeça na quota por minuto). Se a
+        // FINE não couber, lê-se em partes sequenciais, cada uma a completar o
+        // JSON da anterior. Medido em dev (01/10): ~900 tokens reais por página a
+        // 1024 px, mas o Azure reserva ~1250.
+        'vision_max_input_tokens' => is_numeric(env('FINE_VISION_MAX_INPUT_TOKENS')) ? max(1000, (int) env('FINE_VISION_MAX_INPUT_TOKENS')) : 36000,
+        'vision_tokens_per_page' => is_numeric(env('FINE_VISION_TOKENS_PER_PAGE')) ? max(1, (int) env('FINE_VISION_TOKENS_PER_PAGE')) : 1250,
+        // Páginas no máximo em CADA pedido de imagens (FINE_VISION_MAX_PAGES_PER_PART):
+        // em dev a 01/10, 20 imagens num só pedido voltaram vazias (chars 0) e 3
+        // páginas leram-se bem — por isso cada parte leva poucas, mesmo que no
+        // orçamento coubessem mais. Mínimo 2, pela sobreposição de uma página.
+        'vision_max_pages_per_part' => is_numeric(env('FINE_VISION_MAX_PAGES_PER_PART')) ? max(2, (int) env('FINE_VISION_MAX_PAGES_PER_PART')) : 6,
+        // Tempo máximo de UM pedido ao Azure na FINE (a Mida fica com 60 s): o
+        // modelo demora mais a ler 30 imagens do que 100k caracteres de texto.
+        'request_timeout_seconds' => is_numeric(env('FINE_REQUEST_TIMEOUT_SECONDS')) ? max(10, (int) env('FINE_REQUEST_TIMEOUT_SECONDS')) : 150,
+        // LF-100447 (seguimento) — OCR local antes da leitura por imagens: quando
+        // o texto não se lê, as páginas passam por pdftoppm + tesseract e o texto
+        // segue pelo caminho de uma FINE legível (um só pedido ao modelo). Só se
+        // o OCR falhar, passar o orçamento de tempo ou der texto ilegível é que
+        // as páginas vão como imagens. EnvDefault pela mesma razão do `?:` acima.
+        // "0", "false", "off" e "no" desligam o OCR; qualquer outra coisa deixa-o ligado.
+        'ocr_enabled' => filter_var(EnvDefault::get('FINE_OCR_ENABLED', true), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true,
+        'tesseract_bin' => trim((string) EnvDefault::get('FINE_TESSERACT_BIN')) ?: 'tesseract',
+        'pdfinfo_bin' => trim((string) EnvDefault::get('FINE_PDFINFO_BIN')) ?: 'pdfinfo',
+        'pdfunite_bin' => trim((string) EnvDefault::get('FINE_PDFUNITE_BIN')) ?: 'pdfunite',
+        'ocr_lang' => trim((string) EnvDefault::get('FINE_OCR_LANG')) ?: 'por',
+        // Lado maior da página renderizada, em píxeis (2400 ≈ A4 a 200 dpi, ~15 s
+        // para 27 páginas Type 3). É um limite de píxeis e não uma resolução: uma
+        // página enorme (planta, A0) custava gigabytes de memória a 200 dpi.
+        'ocr_scale_to' => max(600, (int) EnvDefault::get('FINE_OCR_SCALE_TO', 2400)),
+        // Processos de render/OCR ao mesmo tempo NUM pedido (cada um usa 1 CPU):
+        // por omissão metade dos CPUs da máquina, no máximo 6 (dev: 12 CPUs -> 6;
+        // a caixa de produção tem 4 -> 2).
+        'ocr_concurrency' => max(1, (int) EnvDefault::get('FINE_OCR_CONCURRENCY', fn () => max(1, min(6, intdiv(\App\Services\Fine\FineOcr::cpuCount(), 2))))),
+        // OCRs ao mesmo tempo no servidor, entre pedidos. Sem lugar livre em 10 s,
+        // lêem-se as páginas como imagens.
+        'ocr_max_runs' => max(1, (int) EnvDefault::get('FINE_OCR_MAX_RUNS', 2)),
+        // Orçamento de tempo de TODO o OCR; passado, lê-se como imagens. Fica bem
+        // abaixo dos 300 s do pedido web: o modelo ainda demora a seguir.
+        'ocr_budget_seconds' => max(1, (int) EnvDefault::get('FINE_OCR_BUDGET_SECONDS', 60)),
+        // Segundos a esperar por um lugar de OCR (ver ocr_max_runs) antes de desistir.
+        'ocr_slot_wait_seconds' => max(0, (int) EnvDefault::get('FINE_OCR_SLOT_WAIT_SECONDS', 10)),
+        // Tempo máximo de UM passo (render ou OCR de uma página); o orçamento acima
+        // é o de todo o OCR.
+        'ocr_step_timeout_seconds' => max(1, (int) EnvDefault::get('FINE_OCR_STEP_TIMEOUT_SECONDS', 60)),
+        // Depois destes segundos desde o início da extração (espera por lugar, OCR e
+        // pedido ao modelo incluídos) já não se tenta a leitura por imagem, depois
+        // de um OCR que falhou ou de um texto de OCR sem FINE: ela leva 2–4 min e
+        // o pedido web tem 300 s. Mais vale a mensagem que diz o que fazer.
+        'vision_after_ocr_seconds' => max(0, (int) EnvDefault::get('FINE_VISION_AFTER_OCR_SECONDS', 90)),
+        // Diretório do OCR (páginas de clientes, 0700); vazio = o /tmp do sistema.
+        'ocr_tmp_dir' => trim((string) EnvDefault::get('FINE_OCR_TMP_DIR')),
+        // `nice` dos processos de OCR (0 = sem nice).
+        'ocr_nice' => max(0, min(19, (int) EnvDefault::get('FINE_OCR_NICE', 10))),
     ],
 
 ];

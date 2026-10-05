@@ -2,6 +2,7 @@
 
 namespace App\Services\Fine;
 
+use App\Models\BankFine;
 use App\Models\Proposal;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\SimulationMapService;
@@ -93,9 +94,42 @@ class FineReportWriter
     public const DIFERENCA_PRESTACAO_LABEL =
         'Diferença de prestação mensal face à prestação atual (calculada pelo sistema — compara SÓ prestações; não inclui seguros, que a coluna «ATUAL» não traz)';
 
+    /**
+     * LF-100211 (T1) — linha enviada, em transferência, para um banco cuja
+     * prestação o sistema NÃO pode comparar com a atual (falta a prestação do
+     * banco ou a da coluna «ATUAL»). Sem ela o modelo, a quem o sistema pede a
+     * comparação, fazia a subtração sozinho e a guarda de proveniência rejeitava
+     * o rascunho em todas as regenerações.
+     */
+    public const SEM_COMPARACAO_LABEL =
+        'Comparação com a prestação atual: NÃO FORNECIDA pelo sistema — não compares prestações nem escrevas qualquer diferença para este banco';
+
     /** Boilerplate process costs of a transferência (real-report constants). */
     private const CUSTO_CERTIDAO_PERMANENTE = '15,00€';
     private const CUSTO_LEVANTAMENTO_HIPOTECA = '50,00€';
+
+    /**
+     * Revisão C-1 — o ponto 5 da estrutura. No processo 214 (nenhum Seguro de
+     * Vida no mapa) o rascunho aceite dizia «O valor do Seguro de Vida junto da
+     * L&F fica em 50€/mês» — inventado. A frase só é pedida quando algum banco
+     * enviado tem valor; sem nenhum, o modelo é mandado omiti-la.
+     */
+    private const REGRA_SEGURO_VIDA = '5. Seguro de Vida: UMA frase com o valor mensal ("O valor do Seguro de Vida
+   junto da L&F fica em S€/mês."), respeitando o rótulo recebido (regra 2), só com
+   os valores das linhas de Seguro de Vida que recebes. Se o valor diferir entre
+   bancos, indica cada valor; um banco sem essa linha não tem valor.';
+
+    /**
+     * Revisão C-2 — no processo 214 o rascunho pôs um só «Valor de Aquisição:
+     * 260.000€» (o da CGD) por cima dos seis bancos, com o BPI a 100.000€ e a UCI
+     * a 400.000€. O PHP decide se há um valor comum.
+     */
+    public const VALOR_AQUISICAO_COMUM_LABEL = 'VALOR DE AQUISIÇÃO (igual em todos os bancos — escreve-o UMA vez)';
+    public const VALOR_AQUISICAO_DIFERE_LABEL = 'VALOR DE AQUISIÇÃO: DIFERENTE entre bancos — indica-o SÓ no parágrafo de cada banco, com o valor desse banco (ex.: "No Banco X, com um valor de aquisição de N€, o montante de empréstimo simulado é de M€, …"); NUNCA escrevas um Valor de Aquisição comum';
+
+    private const REGRA_SEM_SEGURO_VIDA = '5. Seguro de Vida: NENHUM banco tem valor de Seguro de Vida no mapa — NÃO
+   escrevas nenhuma frase sobre o Seguro de Vida (nem valor, nem estimativa, nem
+   «a confirmar»).';
 
     public function __construct(
         private readonly MidaProvider $provider,
@@ -145,7 +179,46 @@ class FineReportWriter
             throw new RuntimeException('O cenário só tem a coluna «ATUAL» preenchida — não há bancos propostos para o relatório.');
         }
 
+        // LF-100211 (B1): uma coluna só com os valores herdados do processo
+        // (aquisição / empréstimo) é um banco SEM oferta. Enviá-la ao modelo
+        // deixava-o decidir se contava como «banco proposto» — a lista de
+        // bancos do rascunho mudava de execução para execução (7/27 no stress
+        // test de 10/09) e chegou a nomear 6 bancos para 1 oferta.
+        $banks = array_values(array_filter($banks, fn (array $bank) => $this->hasOffer($bank)));
+        if (empty($banks)) {
+            throw new RuntimeException('Nenhum banco deste cenário tem uma oferta no mapa (prestação, prazo, taxas ou custos) — não há nada para o relatório.');
+        }
+
+        // LF-100233 — um banco cuja FINE de origem foi entretanto apagada
+        // (deleteFine nunca toca no mapa: a GC pode ter corrigido valores à
+        // mão) não pode seguir para o cliente como se essa FINE ainda a
+        // sustentasse. As células do mapa mantêm-se; o banco é excluído deste
+        // rascunho e o nome fica em $excludedBanks para o aviso na página.
+        $excludedBanks = [];
+        // Uma FINE expurgada (RGPD) já não sustenta nada: conta como apagada,
+        // como no finesForScenario e na lista «FINEs submetidas».
+        // LF-100380: e uma FINE que a GC passou para outro banco já não é a
+        // desta coluna (como no finesForScenario).
+        $liveFines = BankFine::where('proposal_id', $proposal->id)->whereNull('purged_at')->get(['id', 'bank_name', 'offer_label'])->keyBy('id');
+        $banks = array_values(array_filter($banks, function (array $bank) use ($liveFines, &$excludedBanks) {
+            if (SimulationMapService::hasLiveSourceFine($bank, $liveFines)) {
+                return true;
+            }
+            $excludedBanks[] = (string) ($bank['bank_name'] ?? '');
+            return false;
+        }));
+        if (empty($banks)) {
+            throw new RuntimeException('Todos os bancos deste cenário perderam a FINE que sustentava a oferta — reveja o mapa antes de gerar o relatório.');
+        }
+
         $isTransfer = $this->isTransfer($proposal, $current !== null);
+
+        // Revisão M-5: o sentido de cada comparação que o prompt vai levar, para
+        // a guarda do texto (assertNoSavingsClaim) saber o que o modelo PODE dizer.
+        $currentPrestacao = $current ? $this->mapNumber($current['prestacao'] ?? null) : null;
+        $directions = $isTransfer
+            ? array_map(fn (array $bank) => $this->prestacaoDirection($currentPrestacao, $this->mapNumber($bank['prestacao'] ?? null)), $banks)
+            : [];
 
         // Deterministic lowest-recurring-monthly-cost pick, computed WITHIN this
         // scenario over the PROPOSED banks only. Audit metadata — NEVER in the
@@ -155,11 +228,26 @@ class FineReportWriter
         $userPrompt = $this->userPrompt($scenario, $banks, $current, $isTransfer);
 
         $response = $this->provider->chat([
-            ['role' => 'system', 'content' => $this->systemPrompt()],
+            ['role' => 'system', 'content' => $this->systemPrompt($this->hasLifeInsuranceValue($banks))],
             ['role' => 'user', 'content' => $userPrompt],
         ]);
 
+        // LF-100211 (S2): um rascunho cortado pelo limite de resposta acabava a
+        // meio de uma frase e seguia como bom. Como na extração da FINE, falha.
+        if (($response['finish_reason'] ?? 'stop') === 'length') {
+            throw new RuntimeException('O rascunho da Mida foi cortado antes do fim (limite de resposta). Gera de novo; se voltar a acontecer, avisa a equipa técnica — limite MIDA_MAX_TOKENS.');
+        }
+
         $modelDraft = trim((string) ($response['content'] ?? ''));
+        if ($modelDraft === '') {
+            throw new RuntimeException('A Mida não devolveu texto para o relatório. Tenta novamente.');
+        }
+        // Revisão C-3: resíduos de markdown que o prompt já proíbe.
+        $modelDraft = $this->withoutMarkdownResidue($modelDraft);
+        // LF-100211 (B1): o enquadramento é do sistema; um que o modelo tenha
+        // escrito à mesma sai, para não ficar duplicado.
+        $modelDraft = $this->withoutModelEnquadramento($modelDraft);
+        // Revisão M-2: um texto que era SÓ o enquadramento fica vazio.
         if ($modelDraft === '') {
             throw new RuntimeException('A Mida não devolveu texto para o relatório. Tenta novamente.');
         }
@@ -168,23 +256,195 @@ class FineReportWriter
         // reports are strictly factual; the choice is the client's.
         $this->assertNoRecommendation($modelDraft);
 
+        // Revisão M-5: desde a T1 o valor absoluto da diferença também vai para
+        // uma prestação SUPERIOR — a guarda de números aceitava «uma poupança
+        // de 48,49€» sobre uma prestação mais alta. As palavras também contam.
+        $this->assertNoSavingsClaim($modelDraft, $directions);
+
         // Staging bug 28/08 (proposal 131): every €-amount in the draft must be
         // a number we actually sent the model — a draft quoting any other value
         // (invented, summed, or lifted from a cell we deliberately withheld) is
         // rejected on the same 422 path as the recommendation guard.
-        $this->assertNumericProvenance($modelDraft, $userPrompt);
+        $this->assertNumericProvenance($modelDraft, $userPrompt, $isTransfer);
+
+        // Revisão C-2: valores de aquisição diferentes → nunca um valor comum.
+        if (! $isTransfer && $this->acquisitionLine($banks) === self::VALOR_AQUISICAO_DIFERE_LABEL) {
+            $this->assertAcquisitionPerBank($modelDraft, $banks);
+        }
 
         // The fixed closing (anexos, Multirriscos, "meras simulações", 30 days —
         // and the transferência process costs) is bound deterministically in
         // PHP, not trusted to the model.
-        $draft = $modelDraft . $this->closingBlock($isTransfer, count($banks), $this->hasOurInsurance($banks));
+        $draft = $this->enquadramento($isTransfer, $banks) . "\n\n"
+            . $modelDraft
+            . $this->closingBlock($isTransfer, count($banks), $this->hasOurInsurance($banks));
 
         return [
             'draft' => $draft,
             'recommendation' => $recommendation,
             'scenario_index' => (int) ($scenario['index'] ?? 0),
             'model' => $this->provider->name(),
+            // LF-100233 — bancos excluídos por terem perdido a FINE de origem;
+            // o controlador devolve isto para o aviso na página do processo.
+            'excluded_banks' => $excludedBanks,
         ];
+    }
+
+    /**
+     * Map cells that make a column a bank OFFER: only cells that come from THIS
+     * bank's offer. The process seeds (loan_amount, valor_aquisicao), the
+     * legacy valor_credito and per-column metadata do not.
+     *
+     * Revisão M-3: IMT/Imposto do Selo não dependem do banco e o editor tem a
+     * ação «copiar para as outras colunas» nessa célula (e os mapas LF-1150
+     * materializam o valor comum em todas as linhas); o seguro de vida é o
+     * nosso, o multirriscos e o total não identificam uma oferta. Uma coluna só
+     * com esses valores voltava a entrar no relatório como banco proposto. Por
+     * isso é mais estrita do que o simColumnIsFilled do editor, que responde a
+     * outra pergunta («esta coluna tem valores que a FINE vai substituir?»).
+     */
+    private const OFFER_FIELDS = [
+        'prestacao', 'duracao', 'spread', 'euribor', 'estrutura_taxa',
+        'outras_obrigacoes', 'custos_operacao',
+    ];
+
+    /**
+     * LF-100211 (B1) — a column is an offer when at least one offer cell holds
+     * something other than blank or zero (the editor saves empty totals as 0).
+     */
+    public function hasOffer(array $bank): bool
+    {
+        foreach (self::OFFER_FIELDS as $field) {
+            $raw = $bank[$field] ?? null;
+            if ($raw === null || trim((string) $raw) === '') {
+                continue;
+            }
+            $n = $this->mapNumber($raw);
+            if ($n === null) {
+                // Revisão L-12: «-» ou «n/d» numa célula de número não é uma
+                // oferta; texto só conta na estrutura da taxa, ou quando tem
+                // algarismos («35 anos (420 meses)»).
+                if ($field === 'estrutura_taxa' || preg_match('/\d/', (string) $raw)) {
+                    return true;
+                }
+                continue;
+            }
+            if (abs($n) >= 0.005) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * LF-100211 (B1) — the opening sentence of the real reports, written HERE
+     * from the columns actually sent, so the list of banks is the same on every
+     * generation.
+     */
+    private function enquadramento(bool $isTransfer, array $banks): string
+    {
+        $names = array_values(array_unique(array_filter(array_map(
+            fn (array $bank) => $this->sanitize($bank['bank_name'] ?? '', 60),
+            $banks
+        ), fn (string $name) => $name !== '')));
+
+        $list = count($names) > 1
+            ? implode(', ', array_slice($names, 0, -1)) . ' e ' . end($names)
+            : ($names[0] ?? '');
+
+        $opening = $isTransfer
+            ? 'No seguimento da sua solicitação de simulação para a transferência do seu crédito habitação, '
+            : 'No seguimento da sua solicitação de simulação para o financiamento, ';
+
+        if (count($names) > 1) {
+            return $opening . "enviamos as FINEs, que demonstram as análises efetuadas pelos Bancos: {$list}.";
+        }
+
+        return $opening . 'enviamos a FINE, que demonstra a análise efetuada pelo Banco ' . ($list !== '' ? $list : 'proposto') . '.';
+    }
+
+    /**
+     * Revisão C-3 — os rascunhos de Nova Aquisição traziam markdown que o prompt
+     * proíbe: espaços no fim da linha (quebras de linha forçadas) e marcadores
+     * «- Banco X:» no início da linha (e, revisão T-2, títulos, negrito e
+     * backticks). Corre ANTES das guardas. No email ficam linhas simples. Um hífen a
+     * meio da linha («Banco CGD - 135.000,00€») não é tocado.
+     */
+    private function withoutMarkdownResidue(string $draft): string
+    {
+        $draft = (string) preg_replace('/[ \t\x{00A0}]+$/mu', '', $draft);
+        // Revisão T-2: títulos («### Banco CGD»), **negrito**, __negrito__ e
+        // `código`. Um * ou _ sozinho (dentro de uma palavra) fica.
+        $draft = (string) preg_replace('/^[ \t]*#{1,6}[ \t]+/mu', '', $draft);
+        $draft = (string) preg_replace('/\*\*(?=\S)(.+?)(?<=\S)\*\*/u', '$1', $draft);
+        $draft = (string) preg_replace('/(?<![\p{L}\p{N}_])__(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])/u', '$1', $draft);
+        $draft = str_replace('`', '', $draft);
+
+        return (string) preg_replace('/^[ \t]*[-*\x{2022}][ \t]+/mu', '', $draft);
+    }
+
+    /**
+     * Drop an enquadramento sentence the model wrote anyway (it is told not
+     * to), when the text starts with the formula.
+     *
+     * Revisão M-2: a versão anterior ia, em modo /s, até ao primeiro fim de
+     * frase seguido de maiúscula OU ao fim do texto — com uma lista ou uma
+     * continuação em minúscula apagava os parágrafos dos bancos e o rascunho
+     * passava. Agora: só a PRIMEIRA linha, até ao primeiro `.`/`!`/`?` seguido
+     * de espaço (ou `:` no fim da linha, ou o fim da linha), e NUNCA por cima de
+     * um algarismo — com um número antes do fim da frase não se tira nada.
+     */
+    private function withoutModelEnquadramento(string $draft): string
+    {
+        if (! preg_match('/\A\s*No seguimento da sua solicitação/u', $draft)) {
+            return $draft;
+        }
+
+        $start = strlen($draft) - strlen(ltrim($draft));
+        $newline = strpos($draft, "\n", $start);
+        $line = substr($draft, $start, $newline === false ? null : $newline - $start);
+
+        // Revisão R-3: o fim da primeira frase é um `.`/`!`/`?` seguido de
+        // espaço (ou do fim da linha) que NÃO fecha uma abreviatura — uma letra
+        // sozinha («S.A.», «n.º») ou Lda, Sr, Sra, Dr, Dra, ex, etc. Sem fim de
+        // frase, conta a linha inteira (revisão R-7).
+        // Revisão Q-4: `;` também fecha a frase — «enviamos a FINE da CGD; o BPI
+        // ainda não respondeu…» saía inteira.
+        $sentence = $line;
+        if (preg_match_all('/[.!?;](?=\s|$)/u', $line, $ends, PREG_OFFSET_CAPTURE)) {
+            foreach ($ends[0] as [, $offset]) {
+                if (preg_match('/(?:^|[^\p{L}])(?:\p{L}|Lda|Sr|Sra|Dr|Dra|ex|etc)$/iu', substr($line, 0, $offset))) {
+                    continue;
+                }
+                $sentence = substr($line, 0, $offset + 1);
+                break;
+            }
+        }
+
+        // Nunca por cima de um algarismo (revisão M-2).
+        if (preg_match('/\d/', $sentence)) {
+            return $draft;
+        }
+
+        // Revisão Q-4: uma frase com uma negação ou uma recusa («não enviamos a
+        // FINE do BPI porque o banco recusou o crédito») é conteúdo, não a fórmula.
+        if (preg_match('/(?<!\p{L})n[ãa]o(?!\p{L})|recus/u', mb_strtolower($sentence))) {
+            return $draft;
+        }
+
+        // Revisão R-3: só sai a FÓRMULA — a frase que o sistema já escreve
+        // («… enviamos a(s) FINE(s) …») ou uma introdução de lista terminada em
+        // «:» («… seguem os valores:»). Uma primeira frase com conteúdo próprio
+        // («… ambas em taxa mista e sem comissão de dossier») fica para a GC.
+        $flat = $this->norm($sentence);
+        $isFormula = (str_contains($flat, 'enviamos') && str_contains($flat, 'fine'))
+            || str_ends_with(rtrim($sentence), ':');
+        if (! $isFormula) {
+            return $draft;
+        }
+
+        return ltrim(substr($draft, $start + strlen($sentence)));
     }
 
     /**
@@ -302,14 +562,14 @@ class FineReportWriter
      * (calibration 28/08) plus the hard rules, so a drifting model cannot
      * reintroduce the forbidden output.
      */
-    public function systemPrompt(): string
+    public function systemPrompt(bool $hasLifeInsurance = true): string
     {
-        return <<<'PROMPT'
+        $prompt = <<<'PROMPT'
 És a Mida, a assistente da L&F Imóvida. Escreves o RASCUNHO do relatório de
 simulações que segue por email ao cliente de um processo de crédito à
 habitação. Português de Portugal, tom formal simples, PROSA CORRIDA de email —
 sem tabelas, sem markdown, sem títulos; a única lista permitida é a dos custos
-de escritura, com travessões. O texto é um RASCUNHO — a Gestora de Crédito
+de escritura, uma linha por banco, sem marcadores. O texto é um RASCUNHO — a Gestora de Crédito
 revê-o e edita-o antes de qualquer envio.
 
 FONTE DOS DADOS — REGRA ABSOLUTA:
@@ -347,8 +607,12 @@ REGRAS OBRIGATÓRIAS (não as podes violar):
    diferença compara PRESTAÇÕES e mais nada: NÃO lhe chames "poupança", nem
    "poupança mensal", nem digas que o cliente passa a pagar menos X por mês. Os
    seguros não entram nela, e a coluna «ATUAL» do mapa não traz o que o cliente
-   paga hoje de seguros, por isso a poupança total é desconhecida. Escreve
-   "uma prestação inferior em X€" ou "uma diferença de prestação de X€".
+   paga hoje de seguros, por isso a poupança total é desconhecida. A linha diz
+   o sentido: com INFERIOR escreve "uma prestação inferior em X€", com SUPERIOR
+   "uma prestação superior em X€", com IGUAL "a mesma prestação" — ou, em
+   qualquer caso, "uma diferença de prestação de X€". Se a linha disser que a
+   comparação NÃO foi fornecida, NÃO compares a prestação desse banco com a
+   atual, nem por palavras nem com números.
 6. RÓTULOS: cada valor chega numa linha com o seu rótulo e SÓ pode ser usado
    com o significado EXATO desse rótulo — NUNCA apresentes o número de uma
    linha sob outro conceito (uma prestação nunca é o montante do empréstimo,
@@ -371,22 +635,21 @@ REGRAS OBRIGATÓRIAS (não as podes violar):
    não consta dos dados é rejeitado e tens de o escrever de novo.
 
 ESTRUTURA DO EMAIL (segue-a por esta ordem; omite o que não tiver dados):
-1. Enquadramento, uma frase, LOGO NO INÍCIO: em aquisição, "No seguimento da sua
-   solicitação de simulação para o financiamento, enviamos as FINEs, que
-   demonstram as análises efetuadas pelos Bancos: X, Y e Z."; em transferência,
-   "No seguimento da sua solicitação de simulação para a transferência do seu
-   crédito habitação, enviamos a FINE, que demonstra a análise efetuada pelo
-   Banco X." Usa os nomes dos bancos propostos tal como constam do cenário.
-2. Só em AQUISIÇÃO: o valor de aquisição ("Valor de Aquisição: 350.000€"). Se o
-   valor variar entre bancos, indica o valor respetivo antes do parágrafo de
-   cada banco.
+1. Enquadramento: NÃO o escrevas. A frase "No seguimento da sua solicitação de
+   simulação…", com a lista dos bancos propostos, é posta pelo sistema antes do
+   teu texto — os bancos são exatamente os que recebes em BANCOS PROPOSTOS.
+2. Só em AQUISIÇÃO: o valor de aquisição. Com a linha "VALOR DE AQUISIÇÃO (igual
+   em todos os bancos…)", escreve-o UMA vez ("Valor de Aquisição: 350.000€"). Com
+   a linha "VALOR DE AQUISIÇÃO: DIFERENTE entre bancos…", NUNCA escrevas um valor
+   de aquisição comum: indica o de cada banco no parágrafo desse banco ("No Banco
+   X, com um valor de aquisição de N€, …").
 3. UM parágrafo por banco proposto, fórmula fixa: o montante de empréstimo
    simulado pelo Banco X, a prestação mensal, o prazo da simulação e a
    ESTRUTURA da taxa POR EXTENSO (ex.: "com uma taxa mista, fixa durante 2 anos
    a 2,8%, passando depois a taxa variável indexada à Euribor a 6 meses com um
    spread de 0,75%").
 4. Só em AQUISIÇÃO: os custos de escritura por banco, em lista curta ("O valor
-   aproximado a pagar de Escritura é o seguinte:" seguido de "- Banco X: N€"),
+   aproximado a pagar de Escritura é o seguinte:" seguido de uma linha por banco, "Banco X: N€", sem marcador),
    apenas para os bancos com valor no mapa. O N€ de cada banco é EXATAMENTE o
    valor da linha "Valor aproximado a pagar de Escritura" desse banco — já vem
    somado pelo sistema; NUNCA o calcules tu a partir das parcelas (regra 7).
@@ -397,24 +660,25 @@ ESTRUTURA DO EMAIL (segue-a por esta ordem; omite o que não tiver dados):
    impostos (IMT e Imposto do Selo) sobre o valor de aquisição vão numa frase
    À PARTE, como valor adicional — nunca somados ao de Escritura nem descritos
    como se já lá estivessem dentro.
-5. Seguro de Vida: UMA frase com o valor mensal ("O valor do Seguro de Vida
-   junto da L&F fica em S€/mês."), respeitando o rótulo recebido (regra 2). Se o
-   valor diferir entre bancos, indica cada valor.
+__REGRA_SEGURO_VIDA__
 6. Só em TRANSFERÊNCIA: a comparação com a situação atual — a prestação atual, a
-   prestação proposta e a diferença de prestação calculada pelo sistema, se
-   fornecida (regra 5: é uma diferença de PRESTAÇÕES, nunca uma "poupança").
+   prestação proposta e a diferença de prestação calculada pelo sistema, SÓ para
+   os bancos que a tenham (regra 5: é uma diferença de PRESTAÇÕES, nunca uma
+   "poupança"; sem essa linha não há comparação).
    Se o nome do banco atual não constar dos dados, escreve "no banco atual".
 NÃO escrevas saudação: NUNCA comeces com "Caro(a) Cliente", "Cara Cliente",
 "Caros Clientes", "Exmo(a). Sr(a)." nem qualquer outro cumprimento — o modelo de
 email que envia o relatório já sauda o cliente, e uma saudação no rascunho
-ficaria duplicada. O teu texto começa DIRETAMENTE na frase de enquadramento
-("No seguimento da sua solicitação…").
+ficaria duplicada. O teu texto começa DIRETAMENTE no ponto 2 da estrutura (em
+transferência, no ponto 3) — o enquadramento já está escrito pelo sistema.
 NÃO escrevas fecho, despedida, assinatura nem referências aos anexos — o fecho
 (anexos, Seguro Multirriscos, validade de 30 dias) é acrescentado
 automaticamente pelo sistema a seguir ao teu texto.
 
 Devolve APENAS o texto do email, sem JSON, sem blocos de código markdown.
 PROMPT;
+
+        return str_replace('__REGRA_SEGURO_VIDA__', $hasLifeInsurance ? self::REGRA_SEGURO_VIDA : self::REGRA_SEM_SEGURO_VIDA, $prompt);
     }
 
     /**
@@ -444,7 +708,29 @@ PROMPT;
             $lines[] = '';
         }
 
+        if (! $isTransfer) {
+            $acquisition = $this->acquisitionLine($banks);
+            if ($acquisition !== null) {
+                $lines[] = $acquisition;
+                $lines[] = '';
+            }
+        }
+
         $lines[] = 'BANCOS PROPOSTOS:';
+        // LF-100380: duas propostas do mesmo banco («CGD» e «CGD – Aquisição +
+        // obras») são duas colunas. O texto tem de dizer de qual fala, pelo
+        // nome exato da coluna — senão o valor de uma parece ser da outra.
+        $byBank = [];
+        foreach ($banks as $bank) {
+            $byBank[BankNameMatcher::canonical((string) ($bank['bank_name'] ?? ''))][] = $this->sanitize($bank['bank_name'] ?? '', 60);
+        }
+        foreach ($byBank as $code => $names) {
+            if ($code !== '' && count($names) > 1) {
+                // Sem algarismos próprios: um número na linha passava a ser um
+                // número «do mapa» para o assertNumericProvenance (revisão r3 N3).
+                $lines[] = 'Atenção: há mais do que uma proposta do mesmo banco (' . implode(' e ', array_map(fn ($n) => "«{$n}»", $names)) . '). Refere cada uma SEMPRE pelo nome exato da coluna.';
+            }
+        }
         foreach ($banks as $bank) {
             $lines[] = '- Banco: ' . $this->sanitize($bank['bank_name'] ?? 's/ nome', 60);
             foreach ($this->rowLines($this->rowsFor($bank, includeAcquisition: ! $isTransfer)) as $line) {
@@ -470,20 +756,408 @@ PROMPT;
             // the very H1 error this batch removes. And the page no longer
             // offers the rival figure: with H1 the ATUAL column has no
             // comparable total at all while its insurance cells are blank.
-            if ($isTransfer && $currentPrestacao !== null) {
-                $prestacao = $this->mapNumber($bank['prestacao'] ?? null);
-                if ($prestacao !== null && $prestacao < $currentPrestacao) {
-                    $lines[] = '    ' . self::DIFERENCA_PRESTACAO_LABEL . ': '
-                        . $this->money($currentPrestacao - $prestacao)
-                        . ' (de ' . $this->money($currentPrestacao)
-                        . ' para ' . $this->money($prestacao) . ')';
-                }
+            //
+            // LF-100211 (T1): a linha só era enviada quando a prestação
+            // proposta era MENOR. O prompt continua a pedir a comparação, por
+            // isso num processo com a proposta igual ou superior (processo 263,
+            // stress test 10/09) o modelo subtraía sozinho e a guarda rejeitava
+            // o rascunho 3 em 3 vezes. Agora vai SEMPRE uma linha: a diferença
+            // em valor absoluto com o sentido dito por extenso, ou a proibição
+            // explícita quando falta uma das prestações.
+            if ($isTransfer) {
+                $lines[] = '    ' . $this->prestacaoComparisonLine(
+                    $currentPrestacao,
+                    $this->mapNumber($bank['prestacao'] ?? null),
+                );
             }
         }
         $lines[] = '';
         $lines[] = 'Escreve o rascunho do email seguindo TODAS as regras e a estrutura do sistema.';
 
         return implode("\n", $lines);
+    }
+
+    /**
+     * Revisão C-2 — a linha do Valor de Aquisição de uma aquisição: comum (com o
+     * valor) quando todos os bancos que o têm têm o MESMO — um banco sem valor não
+     * contradiz os outros; senão a instrução de o dar por banco. null quando
+     * nenhum banco o tem.
+     */
+    private function acquisitionLine(array $banks): ?string
+    {
+        $values = array_map(fn (array $bank) => $this->mapNumber($bank['valor_aquisicao'] ?? null), $banks);
+        $known = array_values(array_filter($values, fn (?float $value) => $value !== null));
+        if ($known === []) {
+            return null;
+        }
+
+        $distinct = array_unique(array_map(fn (float $value) => number_format($value, 2, '.', ''), $known));
+        if (count($distinct) === 1) {
+            foreach ($banks as $i => $bank) {
+                if ($values[$i] !== null) {
+                    return self::VALOR_AQUISICAO_COMUM_LABEL . ': ' . $this->sanitize($bank['valor_aquisicao'], 60);
+                }
+            }
+        }
+
+        return self::VALOR_AQUISICAO_DIFERE_LABEL;
+    }
+
+    /**
+     * Revisão C-2 / T-1 / U-1 — com valores de aquisição diferentes, cada
+     * «valor de aquisição N» do rascunho tem de ser o valor do(s) banco(s) a que
+     * se refere. O banco resolve-se por esta ordem:
+     *  1. os bancos da mesma frase (todos têm de bater, revisão V-3); senão um só
+     *     banco na mesma linha ou no mesmo parágrafo — o parágrafo nunca vale
+     *     para uma linha que é só o valor («Valor de Aquisição: N€», V-2);
+     *  2. numa linha sem banco, um título logo acima («Banco CA:», ou só o nome);
+     *  3. senão, os parágrafos de banco que se lhe seguem — uma linha sem banco a
+     *     seguir a uma de banco é a continuação do parágrafo (V-2) — até à
+     *     próxima menção do valor de aquisição, a um bloco sem banco depois de
+     *     uma linha em branco, a uma linha com vários bancos ou a uma
+     *     introdução «…:»; N tem de ser o valor de TODOS esses bancos;
+     *  4. senão, a linha anterior com um só banco (o valor no fim do bloco).
+     * Os bancos contam pelo nome da coluna ou pelos aliases do BankNameMatcher;
+     * um «Caixa» sozinho não é nenhum. Sem banco, lê-se como um valor comum. Na
+     * dúvida rejeita-se: a GC gera de novo, e um número errado em silêncio
+     * chegava ao cliente.
+     *
+     * Chrome (staging ccd1ba9a9, processo 214): «Valor de Aquisição: 250.000€»
+     * numa linha própria antes do parágrafo do banco. Revisão U-1: aceitar quando
+     * o banco anterior OU o seguinte batia deixava passar 260.000€ por cima do
+     * parágrafo do BPI (100.000€).
+     */
+    private function assertAcquisitionPerBank(string $modelDraft, array $banks): void
+    {
+        $lines = preg_split('/\R/u', $modelDraft);
+        $paragraphOf = [];
+        $paragraphs = [];
+        foreach ($lines as $i => $line) {
+            if (trim($line) === '') {
+                continue;
+            }
+            $current = isset($paragraphOf[$i - 1]) ? $paragraphOf[$i - 1] : count($paragraphs);
+            $paragraphs[$current][] = $line;
+            $paragraphOf[$i] = $current;
+        }
+
+        foreach ($lines as $i => $line) {
+            if (! isset($paragraphOf[$i])) {
+                continue;
+            }
+            foreach (preg_split('/[.!?;](?=\s)/u', $line) as $sentence) {
+                $amount = $this->acquisitionAmount($sentence);
+                if ($amount === []) {
+                    continue;
+                }
+
+                $resolved = $this->acquisitionBanks($lines, $i, $sentence, implode("\n", $paragraphs[$paragraphOf[$i]]), $banks);
+                if ($resolved === null) {
+                    throw new RuntimeException('A Mida escreveu um Valor de Aquisição comum, mas o valor difere entre bancos — o rascunho foi rejeitado. Gera o rascunho de novo.');
+                }
+
+                foreach ($resolved as $index) {
+                    $matches = false;
+                    // LF-100380: «CGD» sozinho, com duas propostas da CGD no
+                    // mapa, pode ser qualquer uma delas — o valor tem de ser o
+                    // de uma das colunas desse banco (nunca um valor inventado).
+                    // …e, quando a mesma menção designou várias colunas do mesmo
+                    // banco (todas renomeadas, «CGD» sozinho), qualquer uma delas.
+                    $code = BankNameMatcher::canonical((string) ($banks[$index]['bank_name'] ?? ''));
+                    $group = array_filter($resolved, fn ($i) => BankNameMatcher::canonical((string) ($banks[$i]['bank_name'] ?? '')) === $code);
+                    foreach (array_unique(array_merge($this->sameBankColumns($banks, $index), count($group) > 1 ? $group : [])) as $sibling) {
+                        $value = $this->mapNumber($banks[$sibling]['valor_aquisicao'] ?? null);
+                        foreach ($amount as $candidate) {
+                            $matches = $matches || ($value !== null && abs($value - $candidate) < 0.005);
+                        }
+                    }
+                    if (! $matches) {
+                        throw new RuntimeException('A Mida escreveu um Valor de Aquisição que não é o do Banco '
+                            . $this->sanitize($banks[$index]['bank_name'] ?? '', 60)
+                            . ' no mapa — o rascunho foi rejeitado. Gera o rascunho de novo.');
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Revisão U-1 / V-2 / V-3 — os bancos cujo Valor de Aquisição a frase da
+     * linha $i afirma (todos têm de bater), pela ordem de assertAcquisitionPerBank;
+     * null sem banco.
+     */
+    private function acquisitionBanks(array $lines, int $i, string $sentence, string $paragraph, array $banks): ?array
+    {
+        // 1. Os bancos da mesma frase — todos (V-3: «No CA e no Bankinter, com um valor de aquisição de 250.000€»).
+        $inSentence = $this->banksNamedIn($sentence, $banks);
+        if ($inSentence !== []) {
+            return $inSentence;
+        }
+        $inLine = $this->banksNamedIn($lines[$i], $banks);
+        if (count($inLine) === 1) {
+            return $inLine;
+        }
+        if ($inLine !== []) {
+            return null;
+        }
+        // V-2: uma linha que é só o valor não herda o banco das linhas do parágrafo abaixo dela.
+        if (count(preg_split('/\s+/u', trim($lines[$i]))) > 6) {
+            $inParagraph = $this->banksNamedIn($paragraph, $banks);
+            if (count($inParagraph) === 1) {
+                return $inParagraph;
+            }
+        }
+
+        $previous = null;
+        for ($j = $i - 1; $j >= 0; $j--) {
+            if (trim($lines[$j]) !== '') {
+                $previous = $lines[$j];
+                break;
+            }
+        }
+
+        // 2. Um título logo acima.
+        if ($previous !== null && $this->isBankHeading($previous, $banks)) {
+            return $this->banksNamedIn($previous, $banks);
+        }
+
+        // 3. Os parágrafos de banco que se seguem (V-2: com ou sem linhas em branco,
+        //    e com a continuação do parágrafo numa linha sem banco).
+        $run = [];
+        $crossedBlank = false;
+        for ($j = $i + 1; $j < count($lines); $j++) {
+            $trimmed = trim($lines[$j]);
+            if ($trimmed === '') {
+                $crossedBlank = true;
+                continue;
+            }
+            if (preg_match('/valor\s+de\s+aquisi/iu', $lines[$j])) {
+                break;
+            }
+            $named = $this->banksNamedIn($lines[$j], $banks);
+            if (count($named) > 1 || ($named === [] && str_ends_with($trimmed, ':'))) {
+                break;
+            }
+            if ($named === []) {
+                // Continuação do parágrafo do banco; um bloco sem banco acaba a sequência.
+                if ($run === [] || $crossedBlank) {
+                    break;
+                }
+                continue;
+            }
+            $run[] = $named[0];
+            $crossedBlank = false;
+        }
+        if ($run !== []) {
+            return array_values(array_unique($run));
+        }
+
+        // 4. A linha anterior com um só banco.
+        $named = $previous === null ? [] : $this->banksNamedIn($previous, $banks);
+
+        return count($named) === 1 ? $named : null;
+    }
+
+    /** Revisão U-1 — «Banco CA:» ou só o nome do banco: curta, um só banco. */
+    private function isBankHeading(string $line, array $banks): bool
+    {
+        $named = $this->banksNamedIn($line, $banks);
+        $trimmed = trim($line);
+        if (count($named) !== 1 || count(preg_split('/\s+/u', $trimmed)) > 8) {
+            return false;
+        }
+
+        return str_ends_with($trimmed, ':')
+            || in_array(BankNameMatcher::normalize($trimmed), $this->bankForms($banks[$named[0]]), true);
+    }
+
+    /**
+     * Revisão C-2 / F-1 / V-1 — o valor que a frase DÁ como Valor de Aquisição
+     * (as leituras do número), ou [] quando não dá nenhum:
+     *  - F-1: «os impostos … sobre o valor de aquisição» (imposto, IMT, Selo ou
+     *    taxa antes, na mesma oração) não é um Valor de Aquisição;
+     *  - V-1: é o primeiro montante depois da frase, na mesma frase, desde que
+     *    entre os dois não haja o rótulo de outro valor (prestação, montante,
+     *    empréstimo, impostos, comissão, custos, seguro, TAN, spread, prazo…).
+     *    Um banco pelo meio («O valor de aquisição do Banco BPI é de 250.000€»)
+     *    não impede — resolve o banco. A janela «colada» da F-2 dava estas frases
+     *    como «sem valor» e deixava passar números errados. «…para o mesmo valor
+     *    de aquisição, com uma prestação mensal de 372,13€» continua sem valor;
+     *  - ou um montante logo antes («250.000€ de valor de aquisição»).
+     * Montante: um número seguido de €/EUR/euros ou com 4+ algarismos («24 meses»
+     * não é).
+     */
+    private function acquisitionAmount(string $sentence): array
+    {
+        $phrase = 'valor\s+de\s+aquisi\p{L}*';
+        if (! preg_match("/{$phrase}/iu", $sentence, $mention, PREG_OFFSET_CAPTURE)) {
+            return [];
+        }
+        $clauses = preg_split('/[,;:]/u', substr($sentence, 0, $mention[0][1]));
+        if (preg_match('/impost|\bimt\b|\bselo\b|\btaxa/u', $this->norm((string) end($clauses)))) {
+            return [];
+        }
+
+        $number = '(?<![\p{L}\d])(?:\d{1,3}(?:[ \x{00A0}\x{202F}]\d{3})+(?:[.,]\d+)?|\d[\d.,\x{00A0}\x{202F}]*)';
+        $after = substr($sentence, $mention[0][1] + strlen($mention[0][0]));
+        if (preg_match_all("/{$number}(?=(\s*(?:€|EUR\b|euros?\b))?)/iu", $after, $numbers, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+            foreach ($numbers as $match) {
+                [$raw, $offset] = $match[0];
+                $isAmount = ($match[1][0] ?? '') !== '' || strlen((string) preg_replace('/\D/', '', $raw)) >= 4;
+                if (! $isAmount) {
+                    continue;
+                }
+                if (preg_match('/presta|mensalidade|montante|emprest|financiamento|impost|\bimt\b|\bselo\b|comiss|\bcustos?\b|despesa|seguro|\btan\b|\btaeg\b|spread|prazo/u', $this->norm(substr($after, 0, $offset)))) {
+                    break;
+                }
+
+                return $this->numberCandidates($raw);
+            }
+        }
+
+        $before = "/({$number})\s*(?:€|EUR|euros?)?\s+de\s+{$phrase}/iu";
+
+        return preg_match($before, $sentence, $found) ? $this->numberCandidates($found[1]) : [];
+    }
+
+    /**
+     * LF-100380 — as colunas que uma menção da coluna $index pode designar: ela
+     * própria e, quando é a coluna PRINCIPAL de um banco com mais propostas no
+     * mapa (a menção foi só «CGD»), também as outras colunas desse banco. Uma
+     * coluna de proposta a mais («CGD – Obras») só responde por si.
+     */
+    private function sameBankColumns(array $banks, int $index): array
+    {
+        $name = (string) ($banks[$index]['bank_name'] ?? '');
+        $code = BankNameMatcher::canonical($name);
+        if ($code === '' || ! isset(BankNameMatcher::lookup()[BankNameMatcher::normalize($name)])) {
+            return [$index];
+        }
+        $out = [];
+        foreach ($banks as $i => $bank) {
+            if (BankNameMatcher::canonical((string) ($bank['bank_name'] ?? '')) === $code) {
+                $out[] = $i;
+            }
+        }
+
+        return $out;
+    }
+
+    /** LF-100380 — o banco tem uma coluna cujo cabeçalho é SÓ o banco («CGD»)? */
+    private function bankHasBareColumn(array $banks, string $code): bool
+    {
+        foreach ($banks as $bank) {
+            $name = (string) ($bank['bank_name'] ?? '');
+            if (BankNameMatcher::canonical($name) === $code && isset(BankNameMatcher::lookup()[BankNameMatcher::normalize($name)])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Revisão C-2 — o nome da coluna e os aliases do BankNameMatcher, normalizados. */
+    private function bankForms(array $bank): array
+    {
+        $name = (string) ($bank['bank_name'] ?? '');
+        $forms = [BankNameMatcher::normalize($name)];
+        foreach (BankNameMatcher::ALIASES[BankNameMatcher::canonical($name)] ?? [] as $alias) {
+            $forms[] = BankNameMatcher::normalize($alias);
+        }
+
+        return array_values(array_filter(array_unique($forms)));
+    }
+
+    /**
+     * Revisão C-2 — índices dos bancos nomeados no texto, pelo nome da coluna ou por um alias.
+     *
+     * LF-100380: duas ofertas do mesmo banco são duas colunas («CGD» e «CGD –
+     * Aquisição + obras») e o «cgd» da primeira está DENTRO do nome da segunda.
+     * Uma menção só conta para um banco quando não faz parte de uma menção mais
+     * longa de outra coluna — senão «CGD – Aquisição + obras» nomeava as duas e
+     * o valor de aquisição de uma era exigido à outra.
+     */
+    private function banksNamedIn(string $text, array $banks): array
+    {
+        $flat = ' ' . BankNameMatcher::normalize($text) . ' ';
+        // Uma coluna de oferta a mais («CGD – Aquisição + obras») ao lado de
+        // outra do mesmo banco só responde pelo seu nome completo: «CGD» ou
+        // «Caixa Geral» sozinhos são a coluna principal do banco.
+        $canonicals = array_map(fn (array $bank) => BankNameMatcher::canonical((string) ($bank['bank_name'] ?? '')), $banks);
+        $shared = array_count_values(array_filter($canonicals, fn ($c) => $c !== ''));
+        // [índice do banco, início, fim] de cada menção encontrada.
+        $spans = [];
+        foreach ($banks as $index => $bank) {
+            $own = BankNameMatcher::normalize((string) ($bank['bank_name'] ?? ''));
+            // Só quando o banco TEM uma coluna que é só o banco («CGD»): com as
+            // duas renomeadas («CGD – Aquisição» / «CGD – Aquisição + obras»),
+            // «CGD» sozinho pode ser qualquer uma (revisão r10 F3).
+            $isExtraOffer = ($shared[$canonicals[$index]] ?? 0) > 1 && $own !== '' && ! isset(BankNameMatcher::lookup()[$own])
+                && $this->bankHasBareColumn($banks, $canonicals[$index]);
+            foreach ($isExtraOffer ? [$own] : $this->bankForms($bank) as $form) {
+                $needle = ' ' . $form . ' ';
+                for ($at = strpos($flat, $needle); $at !== false; $at = strpos($flat, $needle, $at + 1)) {
+                    $spans[] = [$index, $at, $at + strlen($needle)];
+                }
+            }
+        }
+
+        $found = [];
+        foreach ($spans as [$index, $start, $end]) {
+            if (in_array($index, $found, true)) {
+                continue;
+            }
+            $inside = false;
+            foreach ($spans as [$other, $otherStart, $otherEnd]) {
+                if ($other !== $index && $otherStart <= $start && $otherEnd >= $end && ($otherEnd - $otherStart) > ($end - $start)) {
+                    $inside = true;
+                    break;
+                }
+            }
+            if (! $inside) {
+                $found[] = $index;
+            }
+        }
+        sort($found);
+
+        return $found;
+    }
+
+    /** INFERIOR / SUPERIOR / IGUAL da prestação proposta face à atual; null sem as duas. */
+    private function prestacaoDirection(?float $current, ?float $proposed): ?string
+    {
+        if ($current === null || $proposed === null) {
+            return null;
+        }
+
+        $diff = round($current - $proposed, 2);
+
+        return match (true) {
+            abs($diff) < 0.005 => 'IGUAL',
+            $diff > 0 => 'INFERIOR',
+            default => 'SUPERIOR',
+        };
+    }
+
+    /**
+     * LF-100211 (T1) — a comparação de UM banco com a prestação atual, sempre
+     * calculada aqui: diferença em valor absoluto + sentido (INFERIOR, SUPERIOR
+     * ou IGUAL), nunca «poupança». Sem as duas prestações, a proibição.
+     */
+    private function prestacaoComparisonLine(?float $current, ?float $proposed): string
+    {
+        if ($current === null || $proposed === null) {
+            return self::SEM_COMPARACAO_LABEL;
+        }
+
+        $diff = round($current - $proposed, 2);
+        $direction = $this->prestacaoDirection($current, $proposed);
+
+        return self::DIFERENCA_PRESTACAO_LABEL . ': '
+            . $this->money(abs($diff))
+            . ' (de ' . $this->money($current)
+            . ' para ' . $this->money($proposed) . ')'
+            . " — prestação proposta {$direction} à atual";
     }
 
     /**
@@ -724,6 +1398,19 @@ PROMPT;
      * Seguro de Vida (LF-1099) — a frase "enviamos em anexo a simulação do
      * Seguro de Vida" só entra no fecho quando o anexo vai mesmo existir.
      */
+    /** Revisão C-1: algum banco enviado ao modelo tem valor de Seguro de Vida no mapa? */
+    private function hasLifeInsuranceValue(array $banks): bool
+    {
+        foreach ($banks as $bank) {
+            $value = $this->mapNumber($bank['seguro_vida'] ?? null);
+            if ($value !== null && abs($value) >= 0.005) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function hasOurInsurance(array $banks): bool
     {
         foreach ($banks as $bank) {
@@ -747,7 +1434,11 @@ PROMPT;
                 . 'o pagamento da Certidão Permanente, no valor de ' . self::CUSTO_CERTIDAO_PERMANENTE
                 . ', e o levantamento da hipoteca junto do banco atual, com um custo aproximado de '
                 . self::CUSTO_LEVANTAMENTO_HIPOTECA . '.';
-            $paragraphs[] = 'Em anexo segue a FINE com a simulação, para que possa verificar todos os pormenores.';
+            // Revisão L-11: com mais do que um banco o enquadramento já fala em
+            // «FINEs» — o fecho concorda em número.
+            $paragraphs[] = $bankCount > 1
+                ? 'Em anexo seguem as FINEs com as simulações, para que possa verificar todos os pormenores.'
+                : 'Em anexo segue a FINE com a simulação, para que possa verificar todos os pormenores.';
         } else {
             $paragraphs[] = ($bankCount > 1
                     ? 'Em anexo seguem as FINEs das simulações, para que possa verificar todos os pormenores'
@@ -827,6 +1518,70 @@ PROMPT;
     }
 
     /**
+     * Revisão M-5 — a diferença de prestação nunca é uma «poupança» (os seguros
+     * que o cliente paga hoje não constam do mapa; regra 5 do prompt), e quando
+     * NENHUM banco tem prestação inferior à atual o rascunho não pode dizer que
+     * alguma é mais baixa. Com sentidos misturados (um INFERIOR e outro
+     * SUPERIOR) as palavras não se atribuem a um banco sem ler as frases, por
+     * isso aí só vale a regra da «poupança».
+     *
+     * @param  list<?string>  $directions  one per proposed bank (transfer only)
+     */
+    private function assertNoSavingsClaim(string $draft, array $directions): void
+    {
+        $flat = $this->norm($draft);
+
+        // Revisão R-1: nomes de produtos («conta poupança», «Plano Poupança
+        // Reforma») que a GC escreve na estrutura da taxa não são uma poupança.
+        $withoutProducts = preg_replace('/\b(?:contas?|planos?|depositos?|seguros?)\s+(?:de\s+)?poupanca(?:\s+reforma)?\b|\bpoupanca\s+reforma\b/u', ' ', $flat);
+        if (preg_match('/poupan|\bpoupa(?:r|m|mos|ra)?\b/u', (string) $withoutProducts)) {
+            throw new RuntimeException('A Mida chamou «poupança» à diferença de prestação — o relatório compara só prestações (os seguros atuais não constam do mapa). Gera o rascunho de novo.');
+        }
+
+        // Revisão N-1: as palavras só contam quando falam da PRESTAÇÃO (ou do
+        // que o cliente paga). «Um spread inferior de 0,65%», «mais ou menos
+        // 50,00€» e «ao menos» são factos — rejeitá-los recriava o ciclo da T1.
+        // Entre a prestação e a palavra: no máximo 3 palavras, e nunca spread,
+        // TAN, taxa, Euribor ou comissão.
+        $known = array_values(array_filter($directions));
+        if ($known !== [] && ! in_array('INFERIOR', $known, true)) {
+            // Revisão Q-1: outro atributo como sujeito — «TAN inferior», «um
+            // prazo menor», «comissão de dossier inferior», «o custo da avaliação
+            // é mais barato», «paga menos de spread» — é um facto, não a prestação.
+            $other = '(?:spread|tan|taxas?|euribor|prazos?|comiss\w*|custos?|avalia\w*)\b';
+            // Dentro da oração: nunca por cima de `,` `;` `.` (a prestação só
+            // continua depois de uma vírgula num «, que …»).
+            $sep = '[^\w,;.]+';
+            $sepPrestacao = '(?:[^\w,;.]+|,\s*(?=que\b))+';
+            $gap = fn (string $separator) => "(?:(?!{$other})\\w+{$separator}){0,3}?";
+            $lowerPrestacao = [
+                // a prestação … inferior / mais baixa / menor
+                "/\\b(?:presta\\w*|mensalidade\\w*){$sepPrestacao}{$gap($sepPrestacao)}(?:inferior|mais\\s+baix|menor)/u" => false,
+                // inferior / mais baixa / menor … prestação: o sujeito da oração conta
+                "/\\b(?:inferior|mais\\s+baix\\w*|menor){$sep}{$gap($sep)}(?:presta|mensalidade)/u" => true,
+                // pagar menos — mas não «paga menos de spread»
+                "/\\bpag\\w*\\s+(?:\\w+\\s+){0,2}?menos\\b(?!\\s+de\\s+{$other})/u" => false,
+                // prestação … mais barata, ou mais barata … prestação (sem «custo»)
+                "/\\b(?:presta\\w*|mensalidade\\w*){$sep}{$gap($sep)}mais\\s+barat|\\bmais\\s+barat\\w*{$sep}{$gap($sep)}(?:presta|mensalidade)/u" => false,
+            ];
+            foreach ($lowerPrestacao as $pattern => $subjectCounts) {
+                if (! preg_match_all($pattern, $flat, $matches, PREG_OFFSET_CAPTURE)) {
+                    continue;
+                }
+                foreach ($matches[0] as [, $offset]) {
+                    if ($subjectCounts) {
+                        $clauses = preg_split('/[,;.]/u', substr($flat, 0, $offset));
+                        if (preg_match("/\\b{$other}/u", (string) end($clauses))) {
+                            continue;
+                        }
+                    }
+                    throw new RuntimeException('A Mida escreveu que a prestação proposta é mais baixa, mas nenhuma é inferior à atual — o rascunho foi rejeitado. Gera o rascunho de novo.');
+                }
+            }
+        }
+    }
+
+    /**
      * Numeric-provenance guard (staging bug 28/08, proposal 131): every
      * €-amount in the model's draft must be a number we actually SENT it — a
      * value from the forwarded scenario lines (the user prompt is exactly that
@@ -840,7 +1595,7 @@ PROMPT;
      * interpretations (numberCandidates) on BOTH sides and compared with a
      * cent tolerance.
      */
-    private function assertNumericProvenance(string $modelDraft, string $userPrompt): void
+    private function assertNumericProvenance(string $modelDraft, string $userPrompt, bool $isTransfer = false): void
     {
         $allowed = [];
         preg_match_all('/\d[\d.,]*/u', $userPrompt, $promptTokens);
@@ -849,29 +1604,151 @@ PROMPT;
                 $allowed[] = $n;
             }
         }
+        // Revisão C-1: os custos do processo de transferência (Certidão
+        // Permanente 15,00€, levantamento da hipoteca 50,00€) eram permitidos
+        // sempre — num processo de Nova Aquisição sem Seguro de Vida deixaram
+        // passar «Seguro de Vida … 50€/mês». Só valem numa TRANSFERÊNCIA e na
+        // frase que fala da certidão, do levantamento ou da hipoteca.
+        $processCosts = [];
         foreach ([self::CUSTO_CERTIDAO_PERMANENTE, self::CUSTO_LEVANTAMENTO_HIPOTECA] as $constant) {
             foreach ($this->numberCandidates($constant) as $n) {
-                $allowed[] = $n;
+                $processCosts[] = $n;
             }
         }
+        $isProcessCost = function (string $raw, int $offset) use ($isTransfer, $processCosts, $modelDraft): bool {
+            if (! $isTransfer) {
+                return false;
+            }
+            $isCost = false;
+            foreach ($this->numberCandidates($raw) as $candidate) {
+                foreach ($processCosts as $cost) {
+                    $isCost = $isCost || abs($cost - $candidate) < 0.005;
+                }
+            }
 
-        // €-amounts in the draft: digits (with PT separators / NBSP thousands,
-        // but no plain spaces, so unrelated numbers never merge) followed by €.
-        preg_match_all('/(\d[\d.,\x{00A0}\x{202F}]*)\s*€/u', $modelDraft, $draftTokens);
+            return $isCost && preg_match('/certid|levantamento|hipotec/u', $this->norm($this->sentenceAt($modelDraft, $offset))) === 1;
+        };
 
-        foreach ($draftTokens[1] as $raw) {
-            $ok = false;
+        // LF-100211 (O3): um número é UM grupo — milhares com espaço
+        // ("350 000") só em grupos de 3 algarismos, para números vizinhos não
+        // se juntarem; NBSP/espaço fino como antes.
+        $number = '\d{1,3}(?:[ \x{00A0}\x{202F}]\d{3})+(?:[.,]\d+)?|\d[\d.,\x{00A0}\x{202F}]*';
+
+        $isAllowed = function (string $raw) use ($allowed): bool {
             foreach ($this->numberCandidates($raw) as $candidate) {
                 foreach ($allowed as $a) {
                     if (abs($a - $candidate) < 0.005) {
-                        $ok = true;
-                        break 2;
+                        return true;
                     }
                 }
             }
-            if (! $ok) {
+
+            return false;
+        };
+
+        // Revisão L-16: «951,6€» por 951,59€ — um valor permitido arredondado a
+        // uma casa decimal (só quando o número escrito tem UMA casa).
+        $isRounded = function (string $raw) use ($allowed): bool {
+            if (! preg_match('/\d[.,]\d$/', trim($raw))) {
+                return false;
+            }
+            foreach ($this->numberCandidates($raw) as $candidate) {
+                foreach ($allowed as $a) {
+                    if (abs(round($a, 1) - $candidate) < 0.005) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+
+        // Revisão L-16: a conversão meses → anos só vale para os meses das
+        // linhas de prazo e de estrutura da taxa, e só para anos INTEIROS — o
+        // ×12 genérico deixava passar «0,5 anos» com qualquer «6» e «2 anos»
+        // com qualquer «24».
+        $termMonths = [];
+        foreach (explode("\n", $userPrompt) as $line) {
+            if (preg_match('/^\s*(?:Prazo \/ duração|Estrutura da taxa):/u', $line)) {
+                preg_match_all('/(\d+)\s*mes(?:es)?\b/iu', $line, $monthTokens);
+                foreach ($monthTokens[1] as $months) {
+                    $termMonths[] = (float) $months;
+                }
+            }
+        }
+        $isYearsOfTermMonths = function (string $raw) use ($termMonths): bool {
+            foreach ($this->numberCandidates($raw) as $candidate) {
+                if (abs($candidate - round($candidate)) < 0.001 && in_array($candidate * 12, $termMonths)) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+
+        // €-amounts: the number before € / EUR / euros, or after € / EUR
+        // (antes só «dígitos€» — «€ 999,99», «999,99 euros» e «999,99 EUR»
+        // passavam sem verificação).
+        preg_match_all("/(?:€|\bEUR\b)\s*({$number})|({$number})\s*(?:€|\bEUR\b|\beuros?\b)/iu", $modelDraft, $money, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+        foreach ($money as $match) {
+            [$raw, $offset] = isset($match[1]) && $match[1][1] >= 0 ? $match[1] : $match[2];
+            if (! $isAllowed($raw) && ! $isRounded($raw) && ! $isProcessCost($raw, $offset)) {
                 throw new RuntimeException(
                     'A Mida escreveu um valor (' . trim($raw, " .,") . '€) que não consta do cenário aprovado do mapa — o rascunho foi rejeitado. Gera o rascunho de novo.'
+                );
+            }
+        }
+
+        // Taxas: uma percentagem inventada (TAN, spread) é tão grave como um €.
+        preg_match_all("/({$number})\s*%/u", $modelDraft, $percents);
+        // Revisão L-16: «100% do capital», e as taxas legais do Imposto do Selo
+        // (0,6% sobre o crédito, 0,8% sobre a aquisição) quando o cenário traz a
+        // linha dos impostos/escritura, não são números do mapa mas são factos.
+        $standardRates = str_contains($userPrompt, 'Imposto do Selo') ? [100.0, 0.6, 0.8] : [100.0];
+        $isStandardRate = function (string $raw) use ($standardRates): bool {
+            foreach ($this->numberCandidates($raw) as $candidate) {
+                foreach ($standardRates as $rate) {
+                    if (abs($candidate - $rate) < 0.0001) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+        foreach ($percents[1] as $raw) {
+            if (! $isAllowed($raw) && ! $isStandardRate($raw)) {
+                throw new RuntimeException(
+                    'A Mida escreveu uma taxa (' . trim($raw, " .,") . '%) que não consta do cenário aprovado do mapa — o rascunho foi rejeitado. Gera o rascunho de novo.'
+                );
+            }
+        }
+
+        // Prazos em anos: o número de anos do mapa, ou meses do mapa escritos
+        // em anos ("Fixa 24 meses" → "fixa durante 2 anos" — conversão de
+        // unidade que o próprio prompt exemplifica, não aritmética inventada).
+        preg_match_all("/({$number})\s*anos?\b/iu", $modelDraft, $years, PREG_OFFSET_CAPTURE);
+        foreach ($years[1] as [$raw, $offset]) {
+            // Revisão L-16: uma IDADE («titular com 35 anos», «35 anos de
+            // idade») não é um prazo.
+            // Revisão P-2: só com uma pista EXPLÍCITA de idade. «com»/«tem»
+            // sozinhos deixavam passar prazos inventados («um crédito com 40
+            // anos de prazo», «o empréstimo tem 45 anos»); e a oração que fala
+            // de prazo, empréstimo, crédito ou taxa continua a ser verificada.
+            // O offset do regex está sempre numa fronteira de carácter; o
+            // mb_strcut recuava o início para uma e deixava cair o espaço final.
+            $before = mb_strtolower(mb_substr(substr($modelDraft, 0, $offset), -40));
+            $after = mb_strtolower(mb_substr(substr($modelDraft, $offset + strlen($raw)), 0, 64));
+            $clauseAfter = preg_split('/[.,;:!?\n]/u', $after)[0];
+            $isAge = preg_match('/^\s*anos?\s+de\s+idade/u', $after)
+                || (preg_match('/(?:\bidade\s+(?:de\s+)?|\b(?:titular|cliente|proponente)(?:e?s)?\s+(?:com|tem)\s*)$/u', $before)
+                    && ! preg_match('/prazo|empr[eé]stimo|cr[eé]dito|taxa|dura[cç][aã]o/u', $clauseAfter));
+            if ($isAge) {
+                continue;
+            }
+            if (! $isAllowed($raw) && ! $isYearsOfTermMonths($raw)) {
+                throw new RuntimeException(
+                    'A Mida escreveu um prazo (' . trim($raw, " .,") . ' anos) que não consta do cenário aprovado do mapa — o rascunho foi rejeitado. Gera o rascunho de novo.'
                 );
             }
         }
@@ -937,6 +1814,21 @@ PROMPT;
     }
 
     /** Lowercase ASCII-flattened form for tolerant substring matching. */
+    /** Revisão C-1: a frase do texto que contém o byte $offset (fins: `.`/`!`/`?`/`;` + espaço, ou mudança de linha). */
+    private function sentenceAt(string $text, int $offset): string
+    {
+        $before = substr($text, 0, $offset);
+        $start = 0;
+        if (preg_match_all('/[.!?;](?=\s)|\n/u', $before, $ends, PREG_OFFSET_CAPTURE)) {
+            $last = end($ends[0]);
+            $start = $last[1] + strlen($last[0]);
+        }
+        $after = substr($text, $offset);
+        $end = preg_match('/[.!?;](?=\s|$)|\n/u', $after, $next, PREG_OFFSET_CAPTURE) ? $next[0][1] : strlen($after);
+
+        return substr($before, $start) . substr($after, 0, $end);
+    }
+
     private function norm(?string $text): string
     {
         $s = mb_strtolower(trim((string) $text));

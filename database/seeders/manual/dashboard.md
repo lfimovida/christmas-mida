@@ -10,7 +10,7 @@ Na Área de Gestão da Página Inicial, através do cartão "Dashboard" (caminho
 
 ## Passo a passo
 1. Escolha o separador de topo consoante o que quer analisar: **Pessoal**, **Equipa**, **Análise**, **Leads**, **Contratos**, **Cobranças**, **Pagamentos**, **Despesas**, **Total**, **Crédito**, **Produção**, entre outros.
-2. Consulte as barras de progresso, como a **carteira pessoal** e a **meta de financiamentos**, para ver quanto falta para atingir os objetivos.
+2. Consulte as barras de progresso, como a **carteira pessoal** e a **meta de financiamentos** (conta as escrituras dos últimos 12 meses — 12 meses móveis, não o ano civil), para ver quanto falta para atingir os objetivos.
 3. Alterne entre **Seguros** e **Financiamentos** para mudar o tipo de produção em análise.
 4. Defina o período com o botão do **mês corrente** ou do **histórico completo**, ou use o intervalo de datas apresentado.
 5. Analise os blocos de **Apólices** (Ativas, Canceladas) e **Propostas** (Recusadas, Pendentes); em cada valor, use **Mais >>** para abrir a lista detalhada.

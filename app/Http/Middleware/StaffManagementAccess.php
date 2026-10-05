@@ -2,12 +2,51 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\User;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 class StaffManagementAccess
 {
+    /** Quem entra na gestão de staff (/equipa). Também lido pelo mapa da Mida. */
+    public const ROLES = [
+        'CEO',
+        'OperationsDirector',
+        'NationalCoordinator',
+        'AdministrativeCoordinator',
+        'TeamDirector',
+        'JuniorDistrictDirector',
+        'FinancialDirector',
+        'CreditTeamManager',
+    ];
+
+    /**
+     * LF-100308 — quem pode REGISTAR utilizadores (GET /equipa/criar e o POST).
+     *
+     * É a única lista: a rota recusa (403) quem não está aqui, e o cartão
+     * «Registos Internos» e o botão «Criar user» são desenhados a partir do
+     * prop partilhado `canRegisterStaff`, que chama canRegister(). O DE e o
+     * DDJ ficaram de fora: continuam a ver a sua equipa e a gerir os cargos
+     * dos seus subordinados, mas quem entra na rede entra pelo recrutamento
+     * (candidato → Academia, LF-1398), não por um registo interno.
+     */
+    public const REGISTER_ROLES = [
+        'CEO',
+        'OperationsDirector',
+        'NationalCoordinator',
+        'AdministrativeCoordinator',
+        'FinancialDirector',
+    ];
+
+    private const REGISTER_ROUTES = ['staff.create', 'staff.store'];
+
+    /** União de papéis (hasAnyRole): um segundo papel nunca tira o acesso. */
+    public static function canRegister(?User $user): bool
+    {
+        return $user !== null && $user->hasAnyRole(self::REGISTER_ROLES);
+    }
+
     /**
      * Handle an incoming request.
      *
@@ -21,24 +60,17 @@ class StaffManagementAccess
             return redirect()->route('login');
         }
 
-        // Define roles that have access to staff management
-        $allowedRoles = [
-            'CEO',
-            'OperationsDirector',
-            'NationalCoordinator',
-            'AdministrativeCoordinator',
-            'TeamDirector',
-            'JuniorDistrictDirector',
-            'FinancialDirector',
-            'CreditTeamManager',
-        ];
-
         // Check if user has any of the allowed roles
-        $hasAccess = $user->hasAnyRole($allowedRoles);
+        $hasAccess = $user->hasAnyRole(self::ROLES);
 
         if (!$hasAccess) {
             // Redirect unauthorized users to dashboard with error message
             return redirect()->route('dashboard')->with('error', 'Não tem permissão para aceder à gestão de staff.');
+        }
+
+        // LF-100308 — o formulário de criação e a criação em si: só REGISTER_ROLES.
+        if (in_array($request->route()?->getName(), self::REGISTER_ROUTES, true) && !self::canRegister($user)) {
+            abort(403, 'Não tem permissão para registar utilizadores.');
         }
 
         // CreditTeamManager has read-only access to the staff index only

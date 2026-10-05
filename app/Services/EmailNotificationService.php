@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\EmailNotificationType;
 use App\Models\EmailNotificationSetting;
 use App\Models\User;
+use App\Support\VisualDesignerAccess;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
@@ -76,6 +77,32 @@ class EmailNotificationService
                 return false;
             }
 
+            // O endereço externo passado pelo processo (form_email) é o do
+            // cliente. Comparado normalizado porque getRecipients() pode
+            // tê-lo deduplicado contra um User com o mesmo email.
+            $dynamicAddress = ($dynamicEmail && filter_var($dynamicEmail, FILTER_VALIDATE_EMAIL))
+                ? mb_strtolower(trim($dynamicEmail))
+                : null;
+
+            // LF-1133: um endereço de cliente que nem sequer valida é uma falha
+            // de entrega como qualquer outra — a coluna `email` do titular é
+            // NOT NULL, por isso lixo como "sem email" ou "joao@" é real. Até
+            // aqui getRecipients() deixava-o cair em silêncio e o processo lia
+            // "o cliente foi avisado". Fica registado no histórico do processo
+            // e o envio conta como falhado para o cliente (o retorno abaixo).
+            $dynamicInvalid = $relatedModel instanceof \App\Models\Proposal
+                && $dynamicEmail !== null
+                && $dynamicAddress === null;
+            if ($dynamicInvalid) {
+                \App\Models\ProposalEmailLog::recordClientFailure(
+                    $relatedModel,
+                    $typeKey,
+                    $dynamicEmail,
+                    null,
+                    \App\Models\ProposalEmailLog::invalidAddressReason($dynamicEmail)
+                );
+            }
+
             // Determine recipients
             $recipients = self::getRecipients($setting, $relatedModel, $dynamicEmail, $excludeUserId);
 
@@ -91,17 +118,10 @@ class EmailNotificationService
                 return false;
             }
 
-            // O endereço externo passado pelo processo (form_email) é o do
-            // cliente. Comparado normalizado porque getRecipients() pode
-            // tê-lo deduplicado contra um User com o mesmo email.
-            $dynamicAddress = ($dynamicEmail && filter_var($dynamicEmail, FILTER_VALIDATE_EMAIL))
-                ? mb_strtolower(trim($dynamicEmail))
-                : null;
-
             // Send notifications
             $delivered = 0;
             $failed = 0;
-            $dynamicFailed = false;
+            $dynamicFailed = $dynamicInvalid;
             $dynamicAddressed = false;
 
             foreach ($recipients as $recipient) {
@@ -131,6 +151,21 @@ class EmailNotificationService
                     $failed++;
                     if ($isDynamic) {
                         $dynamicFailed = true;
+                        // LF-1133: a falha para o CLIENTE deixa rasto no
+                        // histórico do processo (endereço, tipo de email e
+                        // mensagem do relay) — é o que a Gestora de Crédito vê
+                        // no processo, em vez de uma linha num log de servidor
+                        // a que não tem acesso. Vale para envios manuais e
+                        // para o scheduler: ambos passam por aqui.
+                        if ($relatedModel instanceof \App\Models\Proposal) {
+                            \App\Models\ProposalEmailLog::recordClientFailure(
+                                $relatedModel,
+                                $typeKey,
+                                $address,
+                                $recipient instanceof User ? $recipient->name : null,
+                                $e->getMessage()
+                            );
+                        }
                     }
                     Log::error("Failed to send notification '{$typeKey}' to recipient: " . ($recipient instanceof User ? $recipient->email : $recipient), [
                         'error' => $e->getMessage(),
@@ -259,6 +294,30 @@ class EmailNotificationService
                 break;
         }
 
+        // LF-100152 — rede de segurança. Num tipo que serve o cliente
+        // (EmailNotificationType::CLIENT_FACING_KEYS) o endereço externo entra
+        // SEMPRE, mesmo que a linha gravada diga «só funções» ou «só emails»:
+        // a página já não deixa gravar isso, mas uma linha anterior a esta
+        // correcção (ou escrita por fora da página) não pode transformar o
+        // pedido RGPD num email só para dentro de casa com sent_at preenchido.
+        // Fica um aviso no log porque a configuração foi, nesse ponto, ignorada.
+        if ($dynamicEmail
+            && filter_var($dynamicEmail, FILTER_VALIDATE_EMAIL)
+            && !$setting->includesFormEmail()) {
+            // loadMissing, não acesso preguiçoso: fora de produção o
+            // AppServiceProvider proíbe lazy loading em modelos hidratados em
+            // lote, e uma linha vinda de um ->get() rebentava aqui.
+            $type = $setting->loadMissing('notificationType')->notificationType;
+            if ($type && $type->isClientFacing()) {
+                $recipients[] = $dynamicEmail;
+                Log::warning(
+                    "Email notification '{$type->key}' is client-facing but its recipient configuration does not include the client"
+                    . " (recipient_type '{$setting->recipient_type}', user_related_field '" . ($setting->user_related_field ?? 'null') . "'):"
+                    . ' the client address was added anyway — fix it in Administração → Definições de Email'
+                );
+            }
+        }
+
         // Add the direct supervisor (responsável hierárquico) when enabled. The
         // base person is the notification's main user-related recipient — usually
         // the consultant (creator_id) or policy owner (user_id), and the newly
@@ -292,6 +351,20 @@ class EmailNotificationService
             }
         }
 
+        // LF-100473 — a Gestora de Crédito atribuída ao processo (credit_manager_id)
+        // junta-se aos destinatários já configurados quando o tipo o pede. É
+        // aditivo: não substitui cargos, emails nem user_related_field. Sem
+        // gestora atribuída não acrescenta nada. Nunca para emails ao cliente.
+        if ($setting->include_credit_manager
+            && $relatedModel
+            && $setting->user_related_field !== 'form_email'
+            && !empty($relatedModel->credit_manager_id)) {
+            $creditManager = User::find($relatedModel->credit_manager_id);
+            if ($creditManager) {
+                $recipients[] = $creditManager;
+            }
+        }
+
         // Remove duplicates
         $uniqueRecipients = [];
         $seenEmails = [];
@@ -299,6 +372,15 @@ class EmailNotificationService
         foreach ($recipients as $recipient) {
             if ($recipient instanceof User) {
                 if ($excludeUserId !== null && $recipient->id === $excludeUserId) {
+                    continue;
+                }
+                // LF-100429 — a Designer 3D (externa, recusada nos processos,
+                // apólices e leads) nunca recebe por email um registo de negócio,
+                // mesmo que ainda esteja em seu nome (creator_id, user_id,
+                // assigned_id…) ou que um admin lhe junte o papel. Só os emails
+                // sobre ela própria (o modelo relacionado é ela) lhe chegam.
+                if (VisualDesignerAccess::restricts($recipient)
+                    && !($relatedModel instanceof User && $relatedModel->is($recipient))) {
                     continue;
                 }
                 if (!in_array($recipient->email, $seenEmails)) {

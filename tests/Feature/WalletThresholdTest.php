@@ -129,14 +129,21 @@ class WalletThresholdTest extends TestCase
             ->assertOk();
     }
 
-    public function test_wallets_page_accessible_by_consultant(): void
+    /**
+     * LF-100124 — este teste afirmava o contrário: que um Consultant abria
+     * /painel/carteiras. Não era uma decisão de produto, era o furo de acesso
+     * escrito como expectativa. A página mostra o valor de carteira de TODA a
+     * empresa, utilizador a utilizador; a audiência está em
+     * DashboardAccess::ROUTE_ROLES e um Consultant não lhe pertence.
+     */
+    public function test_wallets_page_rejects_consultant(): void
     {
         $user = User::factory()->create();
         $user->assignRole('Consultant');
 
         $this->actingAs($user)
             ->get(route('dashboard.wallets'))
-            ->assertOk();
+            ->assertForbidden();
     }
 
     // -------------------------------------------------------

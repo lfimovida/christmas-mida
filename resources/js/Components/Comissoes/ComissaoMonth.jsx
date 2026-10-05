@@ -9,7 +9,6 @@ import { useState } from "react";
 import { FileX, FolderPlus, Save, X, AlertCircle } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Skeleton } from "../ui/skeleton";
-import { TabContentGroup } from "./tabContentGroupList";
 import { TabContentMonthlySummaries } from "./TabContentMonthlySummaries";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { formatarCurrency } from "@/lib/format-currency";
@@ -131,7 +130,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
             // Mostrar alguma notificação de sucesso aqui
             handleToast({ message: 'Agrupamento criado com sucesso!', type: 'success', description: 'Acesse a guia Meus Grupos para ver o agrupamento.' });
         } catch (error) {
-            console.error("Erro ao criar agrupamento:", error);
+            console.error("Erro ao criar agrupamento:", error?.message, error?.response?.status);
             // Mostrar notificação de erro
         } finally {
             setIsLoadingComission(false);
