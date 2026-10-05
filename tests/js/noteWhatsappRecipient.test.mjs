@@ -12,7 +12,7 @@ const src = readFileSync(new URL('../../resources/js/Pages/ProcessManagement/Det
 const composer = src.slice(src.indexOf('function ProcessNotesCard('), src.indexOf('// ---- Simulation Map helpers'));
 
 test('o seletor só aparece quando a nota segue ao cliente por WhatsApp ou email', () => {
-    assert.match(composer, /const showRecipient = assign\.cliente && \(channels\.email \|\| channels\.whatsapp\) && recipients\.length > 0/);
+    assert.match(composer, /const showRecipient = assign\.cliente && \(channels\.email \|\| channels\.whatsapp \|\| \(whatsappDisabled && holderId !== defaultRecipientId\)\) && recipients\.length > 0/);
     assert.match(composer, /\{showRecipient && \(/);
     assert.match(composer, /data-testid="note-recipient"/);
 });
@@ -38,4 +38,13 @@ test('a via WhatsApp segue o estado de resposta do titular escolhido', () => {
 
 test('a lista de notas mostra o destinatário', () => {
     assert.match(composer, /note\.recipient_label \? ` \(\$\{note\.recipient_label\}\)` : ''/);
+});
+
+test('o seletor não desaparece com um titular sem consentimento escolhido (estado preso)', () => {
+    // O WhatsApp desmarca-se sozinho para o titular escolhido; o seletor tem de
+    // continuar visível enquanto o titular não predefinido está escolhido.
+    assert.match(composer, /whatsappDisabled && holderId !== defaultRecipientId/);
+    // E o motivo aparece junto do seletor, com o titular nomeado.
+    assert.match(composer, /data-testid="note-recipient-hint"/);
+    assert.match(composer, /WhatsApp indisponível para o \{selectedRecipient\.label\}: \{whatsappReplyHint\(selectedRecipient\)\}/);
 });

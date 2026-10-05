@@ -170,14 +170,86 @@ class ProcessNoteWhatsAppRecipientTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_second_holder_on_his_own_number_who_wrote_in_is_still_refused_without_consent(): void
+    {
+        // Chega ao portão do consentimento (escreveu do seu número), que só o
+        // 1.º titular tem: optInFor não pode dá-lo ao 2.º noutro número.
+        [$p, $one, $two] = $this->couple('913 456 789');
+        WhatsAppMessage::create([
+            'direction' => 'inbound', 'wa_message_id' => 'wamid.X' . uniqid(), 'phone' => '+351913456789',
+            'body' => 'Olá', 'status' => 'received', 'proposal_id' => $p->id, 'account_holder_id' => $two->id,
+            'created_at' => now()->subMinutes(5), 'updated_at' => now()->subMinutes(5),
+        ]);
+
+        $this->assertSame('no_opt_in', \App\Services\WhatsAppService::replyStateFor($p, $two)['state']);
+        $this->note($p, ['holder_id' => $two->id])->assertSessionHas('warning');
+
+        $this->assertSame(0, WhatsAppMessage::where('direction', 'outbound')->count());
+        Http::assertNothingSent();
+    }
+
+    public function test_a_refused_whatsapp_copy_is_not_labelled_as_sent_by_whatsapp(): void
+    {
+        [$p, $one, $two] = $this->couple('913 456 789');
+        $this->inbound($p, $one, now()->subMinutes(5));
+
+        $this->note($p, ['holder_id' => $two->id, 'note' => 'Recusada'])->assertSessionHas('warning');
+
+        $note = \App\Models\ProcessNote::where('note', 'Recusada')->first();
+        $this->assertNotContains('whatsapp', $note->delivery_channels ?? []);
+        $this->assertNull($note->recipient_holder_id);
+    }
+
     public function test_email_copy_follows_the_explicit_holder_too(): void
     {
         \Illuminate\Support\Facades\Mail::fake();
+        (new \Database\Seeders\EmailNotificationTypesSeeder())->run();
         [$p, $one, $two] = $this->couple();
 
         $this->note($p, ['holder_id' => $two->id, 'delivery_channels' => ['email']])->assertSessionHasNoErrors();
 
         $this->assertDatabaseHas('process_notes', ['proposal_id' => $p->id, 'recipient_holder_id' => $two->id]);
+        \Illuminate\Support\Facades\Mail::assertSent(\App\Mail\ProcessNoteAlertMail::class, fn ($mail) => $mail->hasTo($two->email));
+        \Illuminate\Support\Facades\Mail::assertNotSent(\App\Mail\ProcessNoteAlertMail::class, fn ($mail) => $mail->hasTo($one->email));
+    }
+
+    public function test_a_coordinator_sees_the_holder_label_without_the_name(): void
+    {
+        [$p, $one, $two] = $this->couple();
+        $this->note($p, ['holder_id' => $two->id, 'note' => 'Olá dois', 'delivery_channels' => ['email']]);
+
+        $this->seed(\Database\Seeders\RolesSeeder::class);
+        $this->flushHeaders();
+        $coord = User::factory()->create(['is_interno' => true]);
+        $coord->assignRole('NationalCoordinator');
+        // Na hierarquia do coordenador: é o criador do processo.
+        $p->forceFill(['creator_id' => $coord->id])->save();
+
+        $props = $this->actingAs($coord)
+            ->get(route('process.detail', ['processId' => $p->id]))
+            ->assertOk()
+            ->viewData('page')['props']['proposal'];
+
+        $note = collect($props['process_notes'])->firstWhere('note', 'Olá dois');
+        $this->assertSame('2.º titular', $note['recipient_label']);
+        $this->assertNull($props['whatsappMeta']['recipients'][1]['name']);
+    }
+
+    public function test_the_panel_reply_state_agrees_with_the_composer_on_a_shared_number(): void
+    {
+        [$p, $one, $two] = $this->couple();
+        // O inbound do número partilhado ficou no 2.º titular.
+        $this->inbound($p, $two, now()->subMinutes(5));
+
+        $this->seed(\Database\Seeders\RolesSeeder::class);
+        $this->flushHeaders();
+        $meta = $this->actingAs($this->user('CEO'))
+            ->get(route('process.detail', ['processId' => $p->id]))
+            ->assertOk()
+            ->viewData('page')['props']['proposal']['whatsappMeta'];
+
+        $this->assertSame('ok', $meta['reply_state']);
+        $this->assertSame('ok', $meta['recipients'][0]['reply_state']);
     }
 
     public function test_the_detail_page_offers_both_holders_and_labels_the_shared_number(): void

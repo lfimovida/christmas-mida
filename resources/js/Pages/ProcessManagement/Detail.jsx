@@ -2593,7 +2593,10 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     };
 
     // O seletor aparece quando a nota segue ao cliente por WhatsApp ou email.
-    const showRecipient = assign.cliente && (channels.email || channels.whatsapp) && recipients.length > 0;
+    // Fica visível também enquanto um titular não predefinido está escolhido e o
+    // WhatsApp se desmarcou sozinho (sem consentimento): sem seletor, a escolha
+    // ficava escondida e o WhatsApp cinzento sem saída.
+    const showRecipient = assign.cliente && (channels.email || channels.whatsapp || (whatsappDisabled && holderId !== defaultRecipientId)) && recipients.length > 0;
 
     const assignedTo = () => {
         const tokens = [];
@@ -2860,6 +2863,11 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                             <option key={r.id} value={String(r.id)}>{r.label}{r.name ? ` ${r.name}` : ''}</option>
                                         ))}
                                     </select>
+                                    {selectedRecipient && selectedRecipient.reply_state !== 'ok' && (
+                                        <p className="text-xs text-amber-700" data-testid="note-recipient-hint">
+                                            WhatsApp indisponível para o {selectedRecipient.label}: {whatsappReplyHint(selectedRecipient)}
+                                        </p>
+                                    )}
                                     {selectedRecipient && (
                                         <p className="text-xs text-gray-600">
                                             {channels.whatsapp && <span>WhatsApp: {selectedRecipient.phone || 'sem telefone'}</span>}

@@ -4023,7 +4023,7 @@ class ProcessManagementController extends Controller
             ->with('user')
             ->orderBy('created_at', 'desc')
             ->get()
-            ->map(function ($note) use ($noteRoleInfo, $noteRecipientHolders) {
+            ->map(function ($note) use ($noteRoleInfo, $noteRecipientHolders, $isCoordinator) {
                 $info = $noteRoleInfo($note->user);
                 return [
                     'id' => $note->id,
@@ -4032,7 +4032,8 @@ class ProcessManagementController extends Controller
                     'delivery_channels' => $note->delivery_channels ?? [],
                     // LF-100467: a quem do casal a nota ao cliente foi dirigida.
                     'recipient_label' => ($h = $noteRecipientHolders->get($note->recipient_holder_id))
-                        ? (($h->first_holder ? '1.º titular' : '2.º titular') . ' ' . $h->name)
+                        // Coordenadores veem os titulares anonimizados: só o rótulo.
+                        ? (($h->first_holder ? '1.º titular' : '2.º titular') . ($isCoordinator ? '' : ' ' . $h->name))
                         : null,
                     'user' => [
                         'id' => $note->user->id,
@@ -4845,7 +4846,13 @@ class ProcessManagementController extends Controller
             // client's last inbound message) and, when it may not, why — so the
             // UI can hint that only approved templates remain available.
             'whatsappMeta' => (function () use ($proposal, $canViewDocuments, $isCoordinator) {
-                $state = \App\Services\WhatsAppService::replyStateFor($proposal);
+                // LF-100467: o mesmo estado por titular do compositor (o
+                // predefinido, o 1.º), para o painel e o compositor concordarem.
+                $state = \App\Services\WhatsAppService::replyStateFor($proposal, \App\Services\WhatsAppService::defaultRecipientFor($proposal));
+                if ($state['state'] === 'no_conversation' && \App\Services\WhatsAppService::lastInboundFor($proposal)) {
+                    // Só o 2.º titular escreveu, noutro número.
+                    $state = ['state' => 'second_holder_only', 'window_expires_at' => null];
+                }
 
                 // The OTHER live processes reachable on the same number.
                 //
@@ -7404,6 +7411,18 @@ class ProcessManagementController extends Controller
                 ]);
                 $whatsappProblem = 'erro inesperado ao enviar por WhatsApp';
             }
+        }
+
+        // LF-100467: a nota diz «Via: WhatsApp» só se a mensagem saiu mesmo;
+        // recusada (consentimento, janela, Meta), grava-se a via realmente usada.
+        if ($whatsappRequested && !$whatsappWentOut) {
+            $usedChannels = array_values(array_diff($processNote->delivery_channels ?? [], ['whatsapp']));
+            $processNote->forceFill([
+                'delivery_channels' => $usedChannels ?: null,
+                'recipient_holder_id' => array_intersect(['email', 'whatsapp'], $usedChannels) !== []
+                    ? $processNote->recipient_holder_id
+                    : null,
+            ])->save();
         }
 
         // Alerta "Site" (in-app / sino) — para o interlocutor interno, que tem
