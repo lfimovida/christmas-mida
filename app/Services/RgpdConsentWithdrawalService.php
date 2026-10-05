@@ -1199,7 +1199,11 @@ class RgpdConsentWithdrawalService
 
                 // A row whose recipient IS the client loses the recipient as
                 // well; a row addressed to a bank keeps it.
-                if (in_array(mb_strtolower(trim((string) $row->recipient_email)), $clientEmails, true)) {
+                // LF-100487: every row of the LF-1459 client email goes too,
+                // whatever the recipient kind — the consultant's cc copy ties
+                // the client's process to a named address just the same.
+                if ($row->email_type_key === \App\Services\ProcessClientEmailService::TYPE_KEY
+                    || in_array(mb_strtolower(trim((string) $row->recipient_email)), $clientEmails, true)) {
                     $update['recipient_email'] = self::PURGED_PLACEHOLDER;
                     $update['recipient_name']  = self::PURGED_PLACEHOLDER;
                 }
