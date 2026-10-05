@@ -241,7 +241,7 @@ class ClosedProcessRemainingGuardsTest extends TestCase
             ->where('kind', '!=', FundingRequiredDocument::KIND_PROPERTY)->firstOrFail();
 
         // âncora: o slot do próprio tipo aceita
-        $this->publicUpload($proposal, $own, $holder->id)->assertSuccessful();
+        $this->publicUpload($proposal, $own, $holder->id)->assertRedirect()->assertSessionHasNoErrors();
         $before = Document::where('proposal_id', $proposal->id)->count();
 
         $this->publicUpload($proposal, $foreign, $holder->id)->assertStatus(422);
