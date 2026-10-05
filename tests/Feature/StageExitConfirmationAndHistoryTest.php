@@ -159,14 +159,17 @@ class StageExitConfirmationAndHistoryTest extends TestCase
         $proposal = $this->makeProposal('Escriturado');
 
         $this->actingAs($this->gestoraDeCredito())
-            ->patchJson(route('process.update-stage', ['id' => $proposal->id]), ['stage' => 'Documentos Aprovados'])
+            ->patchJson(route('process.update-stage', ['id' => $proposal->id]), ['stage' => 'Simulação banco'])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['confirm_leave_final']);
         $this->assertSame('Escriturado', $proposal->fresh()->stage);
 
+        // «Simulação banco» is not auto-managed: the only thing that can refuse
+        // it here is the final-stage confirmation (a review found the old
+        // target 'Documentos Aprovados' refused by rejectIfAutoManagedTarget).
         $this->actingAs($this->gestoraDeCredito())
-            ->patchJson(route('process.update-stage-detail', ['id' => $proposal->id]), ['stage' => 'Documentos Aprovados'])
-            ->assertStatus(422);
+            ->patch(route('process.update-stage-detail', ['id' => $proposal->id]), ['stage' => 'Simulação banco'])
+            ->assertSessionHasErrors('confirm_leave_final');
         $this->assertSame('Escriturado', $proposal->fresh()->stage);
         $this->assertCount(0, $this->histories($proposal));
     }
@@ -286,5 +289,136 @@ class StageExitConfirmationAndHistoryTest extends TestCase
         $this->moveToStage($proposal, 'Documentos Aprovados')->assertSuccessful();
 
         $this->assertCount(0, $this->histories($proposal));
+    }
+
+    private function logClientEmail(Proposal $proposal, string $type, ?string $stage, string $subject = 'x', string $to = self::CLIENT_EMAIL): void
+    {
+        ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => $type,
+            'recipient_email' => $to, 'subject' => $subject,
+            'context' => $stage ? ['new_stage' => $stage] : null,
+            'sent_at' => now()->subDay(),
+        ]);
+    }
+
+    public function test_the_log_records_the_stage_the_client_email_was_sent_for(): void
+    {
+        Mail::fake();
+        $this->seedType('funding_deeded_client');
+        $proposal = $this->makeProposal('Escrituras Agendada');
+
+        $this->moveToStage($proposal, 'Escriturado')->assertSuccessful();
+
+        $row = ProposalEmailLog::where('proposal_id', $proposal->id)->where('email_type_key', 'funding_deeded_client')->first();
+        $this->assertSame('Escriturado', $row?->context['new_stage'] ?? null);
+    }
+
+    public function test_cancelled_then_discontinued_tells_the_client_both_times(): void
+    {
+        Notification::fake();
+        $this->seedType('funding_cancelled_client');
+        $proposal = $this->makeProposal('Simulação banco');
+        $this->logClientEmail($proposal, 'funding_cancelled_client', 'Cancelado');
+
+        $this->moveToStage($proposal, 'Descontinuado', ['cancel_reason' => 'o cliente desistiu da compra'])->assertSuccessful();
+
+        Notification::assertSentOnDemand(\App\Notifications\FundingCancelledClientNotification::class);
+        $this->assertFalse($this->histories($proposal)->contains(fn ($d) => str_contains($d, 'não reenviado')));
+    }
+
+    public function test_reentering_cancelado_does_not_resend_the_cancel_email(): void
+    {
+        Notification::fake();
+        $this->seedType('funding_cancelled_client');
+        $proposal = $this->makeProposal('Simulação banco');
+        $this->logClientEmail($proposal, 'funding_cancelled_client', 'Cancelado');
+
+        $this->moveToStage($proposal, 'Cancelado', ['cancel_reason' => 'o cliente desistiu da compra'])->assertSuccessful();
+
+        Notification::assertSentOnDemandTimes(\App\Notifications\FundingCancelledClientNotification::class, 0);
+        $this->assertTrue($this->histories($proposal)->contains(fn ($d) => str_contains($d, 'não reenviado')));
+    }
+
+    /** Rows written before the stage was logged: the subject says which stage it was. */
+    public function test_a_legacy_discontinued_row_does_not_block_a_cancel_email(): void
+    {
+        Notification::fake();
+        $this->seedType('funding_cancelled_client');
+        $proposal = $this->makeProposal('Simulação banco');
+        $this->logClientEmail($proposal, 'funding_cancelled_client', null, 'O teu financiamento foi descontinuado');
+
+        $this->moveToStage($proposal, 'Cancelado', ['cancel_reason' => 'o cliente desistiu da compra'])->assertSuccessful();
+
+        Notification::assertSentOnDemand(\App\Notifications\FundingCancelledClientNotification::class);
+    }
+
+    public function test_a_staff_copy_of_the_client_type_does_not_count_as_sent_to_the_client(): void
+    {
+        Notification::fake();
+        $this->seedType('funding_deeded_client');
+        $proposal = $this->makeProposal('Escrituras Agendada');
+        $this->logClientEmail($proposal, 'funding_deeded_client', 'Escriturado', 'x', 'gestora@example.invalid');
+
+        $this->moveToStage($proposal, 'Escriturado')->assertSuccessful();
+
+        Notification::assertSentOnDemand(FundingDeededClientNotification::class);
+    }
+
+    public function test_the_explicit_resend_flag_sends_again_and_says_so_in_the_history(): void
+    {
+        Notification::fake();
+        $this->seedType('funding_deeded_client');
+        $user = $this->gestoraDeCredito();
+        $proposal = $this->makeProposal('Escrituras Agendada');
+        $this->logClientEmail($proposal, 'funding_deeded_client', 'Escriturado');
+
+        $this->actingAs($user)
+            ->patch(route('process.update-stage-detail', ['id' => $proposal->id]), ['stage' => 'Escriturado', 'resend_client_email' => true])
+            ->assertSessionHasNoErrors();
+
+        Notification::assertSentOnDemand(FundingDeededClientNotification::class);
+        $this->assertTrue($this->histories($proposal)->contains(
+            fn ($d) => str_contains($d, 'Email ao cliente reenviado a pedido de ' . $user->name)
+        ));
+        $this->assertFalse($this->histories($proposal)->contains(fn ($d) => str_contains($d, 'não reenviado')));
+    }
+
+    /**
+     * Mida drives the same route: the preview warns that the move leaves a
+     * final stage, and the confirmed call carries confirm_leave_final — without
+     * it every Mida move out of Escriturado/Cancelado/Descontinuado failed.
+     */
+    public function test_mida_warns_in_the_preview_and_confirms_on_the_real_call(): void
+    {
+        Notification::fake();
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+        $proposal = $this->makeProposal('Escriturado');
+        $this->actingAs($ceo);
+        $registry = app(\App\Services\Mida\MidaToolRegistry::class);
+
+        $preview = $registry->execute('update_process_stage', ['process_id' => $proposal->id, 'stage' => 'Simulação banco'], $ceo);
+        $this->assertTrue($preview['ok'], $preview['content']);
+        $this->assertStringContainsString('Vai sair de uma etapa final («Escriturado»)', $preview['content']);
+        $this->assertSame('Escriturado', $proposal->fresh()->stage);
+
+        $done = $registry->execute('update_process_stage', ['process_id' => $proposal->id, 'stage' => 'Simulação banco', 'dry_run' => false], $ceo);
+        $this->assertTrue($done['ok'], $done['content']);
+        $this->assertSame('Simulação banco', $proposal->fresh()->stage);
+    }
+
+    public function test_mida_preview_has_no_final_stage_warning_for_an_ordinary_move(): void
+    {
+        Notification::fake();
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+        $proposal = $this->makeProposal('Documentos Aprovados');
+        $this->actingAs($ceo);
+
+        $preview = app(\App\Services\Mida\MidaToolRegistry::class)
+            ->execute('update_process_stage', ['process_id' => $proposal->id, 'stage' => 'Simulação banco'], $ceo);
+
+        $this->assertTrue($preview['ok'], $preview['content']);
+        $this->assertStringNotContainsString('etapa final', $preview['content']);
     }
 }

@@ -401,4 +401,47 @@ class WhatsAppCreditFlowTemplatesTest extends TestCase
         $bare = new Proposal();
         $this->assertSame('Crédito Habitação', WhatsAppService::processLabel('Crédito Habitação', $bare));
     }
+
+    /**
+     * LF-100483: the WhatsApp follows the client email's rule — re-entering a
+     * stage whose client email already went to the holder sends neither; the
+     * explicit «enviar de novo» sends both.
+     */
+    public function test_reentering_a_stage_already_notified_skips_the_whatsapp_too(): void
+    {
+        [$proposal] = $this->makeProcess();
+        $proposal->forceFill(['number' => '5002', 'stage' => 'Banco Selecionado'])->save();
+        \App\Models\ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => 'funding_approved_client',
+            'recipient_email' => 'ana@teste.pt', 'subject' => 'x',
+            'context' => ['new_stage' => 'Crédito Aprovado'], 'sent_at' => now()->subDay(),
+        ]);
+
+        $this->actingAs($this->consultant)->patch(
+            route('process.update-stage', $proposal->id),
+            ['stage' => 'Crédito Aprovado']
+        );
+
+        $this->assertSame('Crédito Aprovado', $proposal->fresh()->stage);
+        Http::assertSentCount(0);
+    }
+
+    public function test_the_explicit_resend_also_resends_the_whatsapp(): void
+    {
+        [$proposal] = $this->makeProcess();
+        $proposal->forceFill(['number' => '5002', 'stage' => 'Banco Selecionado'])->save();
+        \App\Models\ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => 'funding_approved_client',
+            'recipient_email' => 'ana@teste.pt', 'subject' => 'x',
+            'context' => ['new_stage' => 'Crédito Aprovado'], 'sent_at' => now()->subDay(),
+        ]);
+
+        $this->actingAs($this->consultant)->patch(
+            route('process.update-stage', $proposal->id),
+            ['stage' => 'Crédito Aprovado', 'resend_client_email' => true]
+        );
+
+        Http::assertSentCount(1);
+        $this->assertSame(['Ana Ferreira', 'N° GC 5002'], $this->paramsOfCall(0));
+    }
 }

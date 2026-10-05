@@ -5647,7 +5647,7 @@ class ProcessManagementController extends Controller
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
-                    $this->sendClientStageEmail($proposal, 'funding_cancelled_client', $cancelData, $firstHolder, $clientEmailTypes, $skippedClientTypes);
+                    $this->sendClientStageEmail($proposal, 'funding_cancelled_client', $cancelData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
                 }
             }
 
@@ -5669,7 +5669,7 @@ class ProcessManagementController extends Controller
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
-                    $this->sendClientStageEmail($proposal, 'funding_approved_client', $approvedData, $firstHolder, $clientEmailTypes, $skippedClientTypes);
+                    $this->sendClientStageEmail($proposal, 'funding_approved_client', $approvedData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
                 }
             }
 
@@ -5688,7 +5688,7 @@ class ProcessManagementController extends Controller
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
-                    $this->sendClientStageEmail($proposal, 'funding_deeded_client', $deededData, $firstHolder, $clientEmailTypes, $skippedClientTypes);
+                    $this->sendClientStageEmail($proposal, 'funding_deeded_client', $deededData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
                 }
             }
 
@@ -5866,7 +5866,7 @@ class ProcessManagementController extends Controller
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
-                    $this->sendClientStageEmail($proposal, 'funding_cancelled_client', $cancelData, $firstHolder, $clientEmailTypes, $skippedClientTypes);
+                    $this->sendClientStageEmail($proposal, 'funding_cancelled_client', $cancelData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
                 }
             }
 
@@ -5888,7 +5888,7 @@ class ProcessManagementController extends Controller
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
-                    $this->sendClientStageEmail($proposal, 'funding_approved_client', $approvedData, $firstHolder, $clientEmailTypes, $skippedClientTypes);
+                    $this->sendClientStageEmail($proposal, 'funding_approved_client', $approvedData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
                 }
             }
 
@@ -5907,7 +5907,7 @@ class ProcessManagementController extends Controller
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
-                    $this->sendClientStageEmail($proposal, 'funding_deeded_client', $deededData, $firstHolder, $clientEmailTypes, $skippedClientTypes);
+                    $this->sendClientStageEmail($proposal, 'funding_deeded_client', $deededData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
                 }
             }
 
@@ -5976,30 +5976,89 @@ class ProcessManagementController extends Controller
 
     /**
      * LF-100483: envia o email ao cliente de uma etapa (aprovado / escriturado /
-     * cancelado) UMA vez por processo: se o registo de emails já tem esse tipo
-     * enviado, a re-entrada na etapa não o repete — fica uma linha no histórico.
+     * cancelado / descontinuado) UMA vez por etapa: se o registo de emails já
+     * tem esse tipo enviado AO CLIENTE (não às cópias da equipa) para a MESMA
+     * etapa, a re-entrada não o repete — fica uma linha no histórico.
+     * `funding_cancelled_client` serve Cancelado, Descontinuado e Recusado RGPD,
+     * por isso a chave é tipo + etapa, não só o tipo.
+     * `resend_client_email` no pedido força o envio (e deixa linha no histórico).
      * (Os emails à equipa seguem as Definições e continuam a sair.)
      */
-    private function sendClientStageEmail(Proposal $proposal, string $typeKey, array $data, $holder, array &$clientEmailTypes, array &$skippedClientTypes): void
+    private function sendClientStageEmail(Proposal $proposal, string $typeKey, array $data, $holder, array &$clientEmailTypes, array &$skippedClientTypes, bool $resend = false): void
     {
-        $sentAt = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
-            ->where('email_type_key', $typeKey)
-            ->whereNotNull('sent_at')
-            ->min('sent_at');
+        $stage = (string) ($data['new_stage'] ?? '');
+        $sentAt = $this->clientStageEmailSentAt($proposal, $typeKey, $stage, $holder->email);
 
         if ($sentAt) {
-            $skippedClientTypes[] = $typeKey;
-            $this->writeStageHistory(
-                $proposal,
-                'Email ao cliente não reenviado (já enviado em ' . \Illuminate\Support\Carbon::parse($sentAt)->format('d/m/Y H:i') . '): '
-                . \App\Models\ProposalEmailLog::attemptedTypeName($typeKey) . '.'
-            );
+            if ($resend) {
+                $this->writeStageHistory(
+                    $proposal,
+                    'Email ao cliente reenviado a pedido de ' . (auth()->user()?->name ?: 'utilizador')
+                    . ' (já tinha sido enviado em ' . $sentAt->format('d/m/Y H:i') . '): '
+                    . \App\Models\ProposalEmailLog::attemptedTypeName($typeKey) . '.'
+                );
+            } else {
+                $skippedClientTypes[] = $typeKey;
+                $this->writeStageHistory(
+                    $proposal,
+                    'Email ao cliente não reenviado (já enviado em ' . $sentAt->format('d/m/Y H:i') . '): '
+                    . \App\Models\ProposalEmailLog::attemptedTypeName($typeKey) . '.'
+                );
 
-            return;
+                return;
+            }
         }
 
         \App\Services\EmailNotificationService::send($typeKey, $data, $proposal, $holder->email);
         $clientEmailTypes[] = $typeKey;
+    }
+
+    /**
+     * LF-100483: quando foi enviado ao cliente (endereço do titular) o email
+     * deste tipo para esta etapa. A etapa vem do contexto do registo
+     * (`new_stage`, gravado pelo LogProposalEmail); nos registos anteriores a
+     * isso deduz-se do tipo e, no cancelado, do assunto (que diz
+     * «cancelado» / «descontinuado» / «recusado»).
+     */
+    private function clientStageEmailSentAt(Proposal $proposal, string $typeKey, string $stage, ?string $recipient): ?\Illuminate\Support\Carbon
+    {
+        if (! $recipient) {
+            return null;
+        }
+
+        $rows = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', $typeKey)
+            ->where('recipient_email', $recipient)
+            ->whereNotNull('sent_at')
+            ->orderBy('sent_at')
+            ->get(['sent_at', 'context', 'subject']);
+
+        foreach ($rows as $row) {
+            if ($this->clientStageEmailStage($typeKey, $row) === $stage) {
+                return \Illuminate\Support\Carbon::parse($row->sent_at);
+            }
+        }
+
+        return null;
+    }
+
+    private function clientStageEmailStage(string $typeKey, \App\Models\ProposalEmailLog $row): ?string
+    {
+        $fromContext = is_array($row->context) ? ($row->context['new_stage'] ?? null) : null;
+        if (is_string($fromContext) && $fromContext !== '') {
+            return $fromContext;
+        }
+
+        return match ($typeKey) {
+            'funding_approved_client' => 'Crédito Aprovado',
+            'funding_deeded_client'   => 'Escriturado',
+            'funding_cancelled_client' => match (true) {
+                str_contains(mb_strtolower((string) $row->subject), 'descontinuado') => 'Descontinuado',
+                str_contains(mb_strtolower((string) $row->subject), 'recusado')      => 'Recusado RGPD',
+                default                                                                => 'Cancelado',
+            },
+            default => null,
+        };
     }
 
     /**

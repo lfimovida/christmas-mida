@@ -1252,7 +1252,10 @@ function PendingSideCard({ pendingSide, isManual = false, canEdit = false, onSel
 }
 
 // Process Stage Card Component
-function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange, onSave, isSaving = false, canEdit = true, canSetFinalStage = false, canSetBankStages = false, isLegacyProcess = false }) {
+// LF-100483: etapas de destino que enviam email ao cliente sem passar pelo modal do motivo.
+const STAGES_WITH_CLIENT_EMAIL_NO_REASON = ['Crédito Aprovado', 'Escriturado'];
+
+function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange, onSave, isSaving = false, canEdit = true, canSetFinalStage = false, canSetBankStages = false, isLegacyProcess = false, resendClientEmail = false, onResendClientEmailChange = null }) {
     // "Novo" and "RGPD Submetido" are transient/legacy under the new flow
     // (fresh proposals never rest at those stages — see ProposalStatusHistory
     // for the RGPD-complete audit instead). We hide them as DESTINATIONS, but
@@ -1366,6 +1369,27 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
                     );
                 })}
             </div>
+            {/* LF-100483: estas etapas enviam um email ao cliente uma vez; ao
+                voltar a elas só se repete se for pedido aqui. (Cancelado e
+                Descontinuado pedem-no no modal do motivo.) */}
+            {canEdit && onResendClientEmailChange && currentStage !== persistedStage
+                && STAGES_WITH_CLIENT_EMAIL_NO_REASON.includes(currentStage) && (
+                <label className="flex items-start gap-2 mb-3 text-sm text-gray-700">
+                    <input
+                        type="checkbox"
+                        className="mt-0.5 rounded border-gray-300"
+                        checked={!!resendClientEmail}
+                        onChange={(e) => onResendClientEmailChange(e.target.checked)}
+                        disabled={isSaving}
+                    />
+                    <span>
+                        Enviar de novo o email ao cliente
+                        <span className="block text-xs text-gray-500">
+                            Só conta se o cliente já recebeu o email desta etapa; sem isto, não é repetido.
+                        </span>
+                    </span>
+                </label>
+            )}
             {canEdit && (
                 <button
                     onClick={onSave}
@@ -8014,6 +8038,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
     const [cancelReasonModalOpen, setCancelReasonModalOpen] = useState(false);
     const [cancelReason, setCancelReason] = useState('');
+    // LF-100483: «Enviar de novo o email ao cliente» (desligado por omissão).
+    const [resendClientEmail, setResendClientEmail] = useState(false);
 
     // Documentation returned and not yet re-submitted. The panel stays up in this
     // window — the documents and their verdicts are exactly what the client has
@@ -8103,16 +8129,26 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
     const handleStageChange = (stage) => {
         setCurrentStage(stage);
+        setResendClientEmail(false);
     };
 
     const submitStageUpdate = (extraPayload = {}) => {
         // LF-100483: sair de uma etapa final pede confirmação (o servidor recusa sem ela).
         if (isLeavingFinalStage(proposal?.stage, currentStage) && !extraPayload.confirm_leave_final) {
             if (!window.confirm(leaveFinalStageMessage(proposal.stage))) {
+                // Recusou: nada foi enviado. Repõe a etapa e fecha o modal do
+                // motivo — deixá-lo aberto com a etapa reposta fazia o
+                // «Confirmar» seguinte gravar a mesma etapa e mostrar sucesso.
                 setCurrentStage(proposal.stage);
+                setCancelReasonModalOpen(false);
+                setCancelReason('');
+                setResendClientEmail(false);
                 return;
             }
             extraPayload = { ...extraPayload, confirm_leave_final: true };
+        }
+        if (resendClientEmail && !('resend_client_email' in extraPayload)) {
+            extraPayload = { ...extraPayload, resend_client_email: true };
         }
         setIsSaving(true);
         router.patch(route('process.update-stage-detail', { id: proposal.id }), {
@@ -8134,6 +8170,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 }
                 setCancelReasonModalOpen(false);
                 setCancelReason('');
+                setResendClientEmail(false);
             },
             onError: (errors) => {
                 console.error('Error saving stage:', Object.keys(errors ?? {}).join(', '));
@@ -8147,7 +8184,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         + '\n\nPretende reenviar o pedido?'
                     );
                     if (proceed) {
-                        submitStageUpdate({ confirm_resend_rgpd: true });
+                        // Mantém o resto do pedido (confirm_leave_final, motivo,
+                        // reenvio) — sem isto a saída da etapa final perguntava duas vezes.
+                        submitStageUpdate({ ...extraPayload, confirm_resend_rgpd: true });
                     }
                     return;
                 }
@@ -8692,6 +8731,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             canSetFinalStage={effectivePermissions.canSetFinalStage}
                                             canSetBankStages={effectivePermissions.canSetBankStages}
                                             isLegacyProcess={!!proposal?.isLegacyProcess}
+                                            resendClientEmail={resendClientEmail}
+                                            onResendClientEmailChange={setResendClientEmail}
                                         />
                                     </div>
                                 </div>
@@ -9004,8 +9045,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             value={cancelReason}
                             onChange={setCancelReason}
                             onConfirm={handleConfirmCancelReason}
-                            onClose={() => { setCancelReasonModalOpen(false); setCancelReason(''); }}
+                            onClose={() => { setCancelReasonModalOpen(false); setCancelReason(''); setResendClientEmail(false); }}
                             saving={isSaving}
+                            resendClientEmail={resendClientEmail}
+                            onResendClientEmailChange={setResendClientEmail}
                         />
 
                         {/* Process Notes Section */}
