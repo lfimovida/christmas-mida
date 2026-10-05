@@ -226,30 +226,56 @@ class CoordinatorProductionScopeTest extends TestCase
     // Carteiras e Produção: a rede toda, sem o CEO
     // -------------------------------------------------------------------
 
-    public function test_every_coordinator_sees_the_whole_network_wallet_without_the_ceo(): void
+    public function test_the_national_coordinator_sees_the_whole_network_wallet_without_the_ceo(): void
     {
-        foreach (ProductionScope::COORDINATOR_ROLES as $role) {
-            $viewer = $this->viewerWith($role);
-            $wallets = $this->resultados($this->open($viewer, 'dashboard.wallets'));
+        // LF-100408: só o Coordenador Nacional lê a carteira da rede inteira.
+        $viewer = $this->viewerWith('NationalCoordinator');
+        $wallets = $this->resultados($this->open($viewer, 'dashboard.wallets'));
 
+        $ids = collect($wallets['by_user']['wallet_values'])->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+        // Âncora positiva: as DUAS estruturas estão lá, e a soma é a da rede.
+        $this->assertContains($this->consultantA->id, $ids, 'falta a estrutura do coordenador');
+        $this->assertContains($this->consultantB->id, $ids, 'falta a outra estrutura');
+        $this->assertMoney(self::NETWORK_API, $wallets['global']['portfolio_value'], 'carteira global');
+        $this->assertMoney(self::NETWORK_WP, $wallets['global']['total_expected_payments'], 'pagamentos de carteira');
+        $this->assertArrayHasKey($this->consultantA->id, $wallets['by_user']['cancelled_wallet'], 'canceladas da rede');
+
+        // E o CEO não.
+        $this->assertNotContains($this->ceo->id, $ids, 'a produção pessoal do CEO apareceu na carteira');
+        $this->assertNotContains(
+            $this->ceo->id,
+            collect($wallets['by_user']['expected_payments'])->pluck('id')->map(fn ($id) => (int) $id)->all(),
+            'pagamentos de carteira do CEO'
+        );
+        $this->assertArrayNotHasKey($this->ceo->id, $wallets['by_user']['cancelled_wallet'], 'canceladas do CEO');
+    }
+
+    public function test_the_other_coordinators_see_only_their_own_subtree_wallet_without_the_ceo(): void
+    {
+        // Coordenador, Norte e Sul: a subárvore própria (LF-100408), nunca a
+        // outra estrutura, e o CEO fica fora em qualquer caso.
+        foreach (['Coordinator', 'NorthCoordinator', 'SouthCoordinator'] as $role) {
+            $viewer = $this->viewerWith($role);
+            $own = $role === 'Coordinator' ? $this->consultantA : $this->user("Subordinado {$role}", 'Consultant', $viewer);
+            if ($role !== 'Coordinator') {
+                $this->policy($own, $this->day(), 33);
+            }
+            $expected = $role === 'Coordinator' ? 100.0 : 33.0;
+
+            $wallets = $this->resultados($this->open($viewer, 'dashboard.wallets'));
             $ids = collect($wallets['by_user']['wallet_values'])->pluck('id')->map(fn ($id) => (int) $id)->all();
 
-            // Âncora positiva: as DUAS estruturas estão lá, e a soma é a da rede.
-            $this->assertContains($this->consultantA->id, $ids, "{$role}: falta a estrutura do próprio");
-            $this->assertContains($this->consultantB->id, $ids, "{$role}: falta a outra estrutura");
-            $this->assertMoney(self::NETWORK_API, $wallets['global']['portfolio_value'], "{$role}: carteira global");
-            $this->assertMoney(self::NETWORK_WP, $wallets['global']['total_expected_payments'], "{$role}: pagamentos de carteira");
-            $this->assertArrayHasKey($this->consultantA->id, $wallets['by_user']['cancelled_wallet'], "{$role}: canceladas da rede");
+            $this->assertContains($own->id, $ids, "{$role}: falta a estrutura do próprio");
+            $this->assertMoney($expected, $wallets['global']['portfolio_value'], "{$role}: carteira da subárvore");
+            $this->assertMoney(0, $wallets['global']['total_expected_payments'], "{$role}: sem pagamentos de outra estrutura");
 
-            // E o CEO não.
+            // A outra estrutura (consultora B, equipa do CEO) está ausente.
+            $this->assertNotContains($this->consultantB->id, $ids, "{$role}: apareceu a outra estrutura");
+            $this->assertNotContains($this->teamDirector->id, $ids, "{$role}: apareceu a equipa do CEO");
             $this->assertNotContains($this->ceo->id, $ids, "{$role}: a produção pessoal do CEO apareceu na carteira");
-            $this->assertNotContains(
-                $this->ceo->id,
-                collect($wallets['by_user']['expected_payments'])->pluck('id')->map(fn ($id) => (int) $id)->all(),
-                "{$role}: pagamentos de carteira do CEO"
-            );
             $this->assertArrayNotHasKey($this->ceo->id, $wallets['by_user']['cancelled_wallet'], "{$role}: canceladas do CEO");
-            $this->assertTrue($wallets['is_anonymized'], "{$role}: a carteira de rede é anónima para coordenadores");
+            $this->assertArrayNotHasKey($this->consultantB->id, $wallets['by_user']['cancelled_wallet'], "{$role}: canceladas da outra estrutura");
         }
     }
 
@@ -266,21 +292,28 @@ class CoordinatorProductionScopeTest extends TestCase
         }
     }
 
-    public function test_a_coordinator_asking_for_the_ceo_by_url_gets_the_network_instead(): void
+    public function test_a_coordinator_asking_for_the_ceo_by_url_stays_in_scope(): void
     {
-        // Âncora: o mesmo pedido para um consultor devolve esse consultor.
-        $other = $this->resultados($this->open($this->coordinator, 'dashboard.production', ['user_id' => $this->consultantB->id]));
-        $this->assertSame($this->consultantB->id, $other['selected_user']['id']);
-        $this->assertMoney(2500, $this->thisMonth($other['production']['insurance']['yearly']), 'produção da consultora B');
+        // Produção (LF-100403): a coordenação não escolhe pessoas por URL; o
+        // id é ignorado e a produção é sempre a da rede, sem o CEO.
+        foreach ([$this->consultantB->id, $this->ceo->id] as $asked) {
+            $production = $this->resultados($this->open($this->coordinator, 'dashboard.production', ['user_id' => $asked]));
+            $this->assertNull($production['selected_user']);
+            $this->assertNull($production['selected_user_id']);
+            $this->assertMoney(self::NETWORK_API, $this->thisMonth($production['production']['insurance']['yearly']), 'continua na rede, sem o CEO');
+        }
 
-        $production = $this->resultados($this->open($this->coordinator, 'dashboard.production', ['user_id' => $this->ceo->id]));
-        $this->assertNull($production['selected_user']);
-        $this->assertNull($production['selected_user_id']);
-        $this->assertMoney(self::NETWORK_API, $this->thisMonth($production['production']['insurance']['yearly']), 'cai no «Todos» da rede');
+        // Carteiras (LF-100408): a subárvore própria seleciona por URL; o CEO
+        // e quem está fora da subárvore não selecionam ninguém.
+        $inside = $this->resultados($this->open($this->coordinator, 'dashboard.wallets', ['user_id' => $this->consultantA->id]));
+        $this->assertSame($this->consultantA->id, $inside['selected_user_id']);
+        $this->assertSame($this->consultantA->id, $inside['selected_user']['id']);
 
-        $wallets = $this->resultados($this->open($this->coordinator, 'dashboard.wallets', ['user_id' => $this->ceo->id]));
-        $this->assertNull($wallets['selected_user']);
-        $this->assertNull($wallets['selected_user_id']);
+        foreach ([$this->ceo->id, $this->consultantB->id] as $asked) {
+            $wallets = $this->resultados($this->open($this->coordinator, 'dashboard.wallets', ['user_id' => $asked]));
+            $this->assertNull($wallets['selected_user']);
+            $this->assertNull($wallets['selected_user_id']);
+        }
     }
 
     // -------------------------------------------------------------------
@@ -432,7 +465,6 @@ class CoordinatorProductionScopeTest extends TestCase
         $this->assertContains($this->ceo->id, $ids);
         $this->assertMoney(self::ALL_API, $wallets['global']['portfolio_value'], 'carteira do CEO');
         $this->assertMoney(self::ALL_WP, $wallets['global']['total_expected_payments'], 'pagamentos de carteira do CEO');
-        $this->assertFalse($wallets['is_anonymized']);
 
         $production = $this->resultados($this->open($this->ceo, 'dashboard.production'))['production'];
         $this->assertMoney(self::ALL_API, $this->thisMonth($production['insurance']['yearly']), 'seguros do CEO');
