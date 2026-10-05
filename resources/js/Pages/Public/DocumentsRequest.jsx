@@ -860,7 +860,7 @@ export default function DocumentsRequest({
                             )}
                             {canSubmit && missingSlots > 0 && (
                                 <p className="text-xs text-gray-500 max-w-md text-center">
-                                    Já podes submeter. Ainda faltam <strong>{missingSlots}</strong> {missingSlots > 1 ? 'documentos' : 'documento'} — podes enviá-los agora ou voltar mais tarde pelo mesmo link.
+                                    Já podes submeter. Ainda {missingSlots === 1 ? 'falta' : 'faltam'} <strong>{missingSlots}</strong> {missingSlots === 1 ? 'documento' : 'documentos'} — podes enviá-los agora ou voltar mais tarde pelo mesmo link.
                                 </p>
                             )}
                             {canSubmit && missingSlots === 0 && (
@@ -925,7 +925,7 @@ export default function DocumentsRequest({
                     <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 sm:p-8" onClick={(e) => e.stopPropagation()}>
                         <p className="text-3xl text-center mb-3">📑</p>
                         <h3 className="text-lg font-bold text-black text-center mb-2">
-                            Ainda faltam {missingSlots} {missingSlots > 1 ? 'documentos' : 'documento'}
+                            Ainda {missingSlots === 1 ? 'falta' : 'faltam'} {missingSlots} {missingSlots === 1 ? 'documento' : 'documentos'}
                         </h3>
                         <p className="text-sm text-gray-700 text-center leading-relaxed">
                             Vais submeter <strong>{filledSlots} de {totalSlots}</strong> documentos. A nossa equipa pode começar a analisar já, e podes voltar pelo mesmo link para enviar os restantes mais tarde.
