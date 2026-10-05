@@ -337,9 +337,11 @@ class SecondHolderService
             \App\Models\ProcessClientEmailLink::where('proposal_id', $proposal->id)
                 ->where('account_holder_id', $holder->id)
                 ->update([
-                    'token'      => null,
-                    'closed_at'  => DB::raw('COALESCE(closed_at, NOW())'),
-                    'updated_at' => now(),
+                    'token'           => null,
+                    'recipient_email' => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+                    'recipient_name'  => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+                    'closed_at'       => DB::raw('COALESCE(closed_at, NOW())'),
+                    'updated_at'      => now(),
                 ]);
 
             $holder->delete();

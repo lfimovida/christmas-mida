@@ -692,6 +692,9 @@ class ProcessClientEmailTest extends TestCase
         $link = ProcessClientEmailLink::where('account_holder_id', $h2->id)->sole();
         $this->assertNull($link->token);
         $this->assertNotNull($link->closed_at);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $link->recipient_email);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $link->recipient_name);
+        $this->assertSame($h1->email, ProcessClientEmailLink::where('account_holder_id', $h1->id)->value('recipient_email'));
         $this->get(route('public.client-email-reply.show', ['token' => $token]))->assertNotFound();
         $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => [$this->upload()]])->assertNotFound();
         $this->assertSame(0, Document::where('document_type', 'client_signed_reply')->count());
@@ -907,6 +910,38 @@ class ProcessClientEmailTest extends TestCase
         $other = ProcessClientEmail::where('proposal_id', $kept[0]->id)->sole();
         $this->assertNull($other->purged_at);
         Storage::disk('private')->assertExists(ProcessClientEmailAttachment::where('proposal_id', $kept[0]->id)->value('path'));
+    }
+
+    public function test_withdrawal_purges_the_consultant_cc_copy_row_address_and_name(): void
+    {
+        [$p, , , $consent] = $this->process();
+        $this->send($this->gc, $p, ['to' => ['holder1'], 'cc_consultant' => true])->assertOk();
+        $copy = ProposalEmailLog::where('proposal_id', $p->id)->where('recipient_email', $this->consultant->email)->first();
+        $this->assertNotNull($copy, 'a cópia ao consultor ficou registada');
+
+        $result = RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $result);
+
+        $this->assertSame(0, ProposalEmailLog::where('proposal_id', $p->id)->where('recipient_email', $this->consultant->email)->count());
+        $copy = $copy->fresh();
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $copy->recipient_email);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $copy->recipient_name);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $copy->subject);
+        $this->assertStringNotContainsString($this->consultant->name, json_encode(ProposalEmailLog::where('proposal_id', $p->id)->get()->toArray()));
+    }
+
+    public function test_a_withdrawal_mid_send_also_scrubs_the_consultant_cc_row(): void
+    {
+        [$p] = $this->process();
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $p->id)->update(['stage' => 'Recusado RGPD']);
+        $email = ProcessClientEmail::create(['proposal_id' => $p->id, 'subject' => 'x', 'body' => 'y', 'status' => 'sent']);
+        $m = new \ReflectionMethod(\App\Http\Controllers\ProcessClientEmailController::class, 'logSent');
+        $m->setAccessible(true);
+        $m->invoke(null, $p, $email, ['email' => $this->consultant->email, 'name' => $this->consultant->name, 'cc' => true], 0, null, true);
+
+        $row = ProposalEmailLog::where('proposal_id', $p->id)->sole();
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $row->recipient_email);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $row->recipient_name);
     }
 
     public function test_a_failed_send_leaves_no_files_and_a_red_line(): void
