@@ -435,14 +435,14 @@ class PolicyReactivationHistoryTest extends TestCase
 
     /**
      * A false cancellation in the SAME month as the recovery's business date
-     * (back on 1 Jul, falsely cancelled 20 Jul, clawed back in August) sits
-     * after the recovery. When the August C carries no cancel_date it is dated
-     * by its commission month (1 Aug), outside the [cancelled, active] window
-     * of 20 Jul; only "latest row is 'active'" then refuses the 'R'.
+     * (back on 1 Jul, falsely cancelled 20 Jul) sits after the recovery. A C
+     * with no cancel_date clawed in the July run is dated by its commission
+     * month (1 Jul): inside the recovery month, outside the [cancelled, active]
+     * window of 20 Jul; only "latest row is 'active'" then refuses the 'R'.
      *
      * @dataProvider falseClawbackCancelDates
      */
-    public function test_a_self_heal_in_the_recovery_month_gets_no_reversal_credit(?string $falseCancelDate): void
+    public function test_a_self_heal_in_the_recovery_month_gets_no_reversal_credit(?string $falseCancelDate, int $clawbackMonth): void
     {
         $policy = $this->cancelledPolicy('07/910025', '2026-06-05');
         $this->seedClawback($policy, 6, 100.00, '2026-06-05');
@@ -453,7 +453,7 @@ class PolicyReactivationHistoryTest extends TestCase
         PolicyStatusHistory::create(['policy_id' => $policy->id, 'status' => 'cancelled', 'effective_date' => '2026-07-20']);
         PolicyStatusHistory::create(['policy_id' => $policy->id, 'status' => 'active', 'effective_date' => '2026-07-20',
             'notes' => PolicyStatusHistory::NOTE_FALSE_CANCELLATION_LIFTED]);
-        $this->seedClawback($policy, 8, 100.00, $falseCancelDate);
+        $this->seedClawback($policy, $clawbackMonth, 100.00, $falseCancelDate);
 
         $this->assertNull($this->octoberReversal($policy));
     }
@@ -524,7 +524,7 @@ class PolicyReactivationHistoryTest extends TestCase
 
     public static function falseClawbackCancelDates(): array
     {
-        return ['C dated 20 Jul' => ['2026-07-20'], 'C without cancel_date' => [null]];
+        return ['August C dated 20 Jul' => ['2026-07-20', 8], 'July C without cancel_date' => [null, 7]];
     }
 
     private function reversalIn(Policy $policy, int $month): ?CommissionPolicy
