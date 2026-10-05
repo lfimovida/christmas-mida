@@ -24,6 +24,32 @@ class FundingRequiredDocument extends Model
     /** O título com que o pedido nasce; depois disso pode mudar em admin. */
     public const CC_TITLE = 'Cartão de Cidadão';
 
+    /**
+     * LF-1460 — os documentos do imóvel que o banco pede para a avaliação.
+     *
+     * Vivem nesta tabela (a mesma página por token, o mesmo armazenamento, o
+     * mesmo ecrã de Administração), mas são um SEGUNDO pedido, separado do
+     * ciclo dos documentos da análise: `kind = 'imovel'` marca-os e o
+     * `financing_type` é o literal '*' (uma lista só, para todos os tipos com
+     * imóvel). O '*' nunca é igual a um tipo real, por isso todas as leituras
+     * da lista da análise (`forType()`, `where('financing_type', …)`) continuam
+     * a não os ver — é isso que impede que contem para a submissão, para os
+     * lembretes ou para a validação dos documentos da análise.
+     */
+    public const KIND_PROPERTY = 'imovel';
+
+    public const PROPERTY_LIST_TYPE = '*';
+
+    /** A lista inicial (Liliana, 02/10/2026). O CPCV é opcional: há clientes que o assinam, outros não. */
+    public const PROPERTY_INITIAL_LIST = [
+        ['title' => 'Plantas do Imóvel',        'subtitle' => 'Planta de arquitetura ou planta cadastral da casa.',             'is_required' => true],
+        ['title' => 'Licença de Utilização',    'subtitle' => 'Emitida pela Câmara Municipal.',                                 'is_required' => true],
+        ['title' => 'CPCV',                     'subtitle' => 'Contrato-Promessa de Compra e Venda, se já foi assinado.',       'is_required' => false],
+        ['title' => 'Certificado Energético',   'subtitle' => 'Certificado emitido pela ADENE (SCE).',                          'is_required' => true],
+        ['title' => 'Certidão Permanente',      'subtitle' => 'Certidão do registo predial (predialonline.pt), atualizada.',    'is_required' => true],
+        ['title' => 'Caderneta Predial',        'subtitle' => 'Emitida pelo Portal das Finanças, atualizada.',                  'is_required' => true],
+    ];
+
     protected static function booted(): void
     {
         // Um pedido criado com o título do CC (seeder, Admin → Documentos
@@ -51,6 +77,17 @@ class FundingRequiredDocument extends Model
     public function scopeCcSlot($query)
     {
         return $query->where('kind', self::KIND_CC);
+    }
+
+    public function isPropertySlot(): bool
+    {
+        return $this->kind === self::KIND_PROPERTY;
+    }
+
+    /** A lista dos documentos do imóvel (LF-1460), pela ordem do ecrã. */
+    public function scopePropertySlots($query)
+    {
+        return $query->where('kind', self::KIND_PROPERTY)->orderBy('order')->orderBy('id');
     }
 
     public function uploadedDocuments()

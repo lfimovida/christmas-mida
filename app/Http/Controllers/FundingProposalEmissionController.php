@@ -282,6 +282,18 @@ class FundingProposalEmissionController extends Controller
 
         $steps = $proposal['steps'];
 
+        // This endpoint emits CREDIT proposals only. A session left with another
+        // sector (a draft started as Imobiliário, or any stale step) used to die
+        // at the status lookup below with a 500 after the whole form was filled
+        // in; say what happened instead and keep the user's session intact.
+        if ((int) ($steps['proposal.business-sector']['business_sector'] ?? 0) !== \App\Services\ProcessAssignmentService::SECTOR_CREDIT) {
+            $message = 'Esta proposta foi iniciada noutro tipo de negócio e não pode ser emitida como financiamento. Volte ao início, escolha «Financiamentos» e preencha de novo.';
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['general' => $message]);
+            }
+            return response()->json(['error' => $message], 422);
+        }
+
         // Validate CC document uploads when mandatory (funding-specific flag).
         if (\App\Models\GeneralSetting::isCCUploadMandatoryFunding()) {
             $ccDocuments = $proposal['cc_documents'] ?? [];

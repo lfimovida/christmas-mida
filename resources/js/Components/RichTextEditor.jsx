@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import ReactQuill from "react-quill";
 import "react-quill/dist/quill.snow.css";
 import TitleWithErrorInput from "./TitleWithErrorInput";
+import { markUnsavedInput } from "@/lib/chunkReload";
 
 export default function RichTextEditor({
     value,
@@ -15,6 +16,13 @@ export default function RichTextEditor({
     ...props
 }) {
     const quillRef = useRef(null);
+
+    // LF-1433 — o Quill nem sempre dispara `input` nativo (Enter, colar,
+    // formatação): avisa a guarda do chunk obsoleto de que há texto por guardar.
+    const handleChange = (content, delta, source, editor) => {
+        if (source === "user") markUnsavedInput();
+        onChange?.(content, delta, source, editor);
+    };
 
     const modules = {
         toolbar: [
@@ -53,7 +61,7 @@ export default function RichTextEditor({
                     ref={quillRef}
                     theme="snow"
                     value={value || ""}
-                    onChange={onChange}
+                    onChange={handleChange}
                     modules={modules}
                     formats={formats}
                     readOnly={disabled}

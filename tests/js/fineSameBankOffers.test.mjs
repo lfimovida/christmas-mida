@@ -147,7 +147,8 @@ test('nota «sem FINE» do PDF: por coluna, como na página do cliente', () => {
 
 test('o diálogo pergunta substituir / novo cenário e não submete sem escolha', () => {
     assert.match(detail, /Substituir a FINE existente/);
-    assert.match(detail, /Criar um novo cenário de comparação/);
+    assert.match(detail, /Nova coluna neste cenário/);
+    assert.match(detail, /<strong>Novo cenário<\/strong>/);
     assert.match(detail, /data-testid="fine-conflict-choice"/);
     // Sem FINE principal no lugar (foi apagada), a nova pode ser a principal.
     assert.match(detail, /Submeter como a FINE principal do banco/);

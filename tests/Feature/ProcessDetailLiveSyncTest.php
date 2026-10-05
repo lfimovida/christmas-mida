@@ -369,7 +369,7 @@ class ProcessDetailLiveSyncTest extends TestCase
 
         // As quatro que a validação do #193 apanhou em falta, nomeadas para que
         // uma remoção distraída não passe só porque a lista continua grande.
-        foreach (['bankChoice', 'banksAutoRemindersEnabled', 'banksFirstSentAt', 'canSendDocumentsToBanks'] as $name) {
+        foreach (['bankChoice', 'banksAutoRemindersEnabled', 'banksFirstSentAt', 'canSendDocumentsToBanks', 'bankContacts'] as $name) {
             $this->assertContains($name, $listed, "'{$name}' tem de continuar sincronizada.");
         }
     }
@@ -425,5 +425,40 @@ class ProcessDetailLiveSyncTest extends TestCase
             $this->stateRevision($proposal),
             'Uma mexida no cadastro partilhado tem de ser vista pela sentinela.'
         );
+    }
+
+    /**
+     * LF-100449: o contacto de um banco corrigido NESTE processo noutra sessão
+     * (matriz do Mapa) tem de mexer a assinatura e de vir num partial reload na
+     * prop `bankContacts` — a que o cartão dos bancos e o modal de envio leem.
+     * Se faltar uma das metades, a outra sessão envia para o email antigo e
+     * reescreve o override.
+     */
+    public function test_a_process_bank_contact_edit_moves_the_revision_and_reaches_the_bank_card_on_a_partial_reload(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+        \App\Models\BankContact::updateOrCreate(['bank_name' => 'CGD'], ['email' => 'partilhado@cgd.pt']);
+        $revisionBefore = $this->stateRevision($proposal);
+
+        \App\Models\ProposalBankManager::create([
+            'proposal_id' => $proposal->id,
+            'bank_name'   => 'CGD',
+            'email'       => 'corrigido@cgd.pt',
+        ]);
+
+        $this->assertNotSame($revisionBefore, $this->stateRevision($proposal));
+
+        $response = $this->actingAs($this->creditManager)
+            ->withHeaders([
+                'X-Inertia'                   => 'true',
+                'X-Inertia-Version'           => Inertia::getVersion(),
+                'X-Inertia-Partial-Component' => 'ProcessManagement/Detail',
+                'X-Inertia-Partial-Data'      => 'bankContacts,stateRevision',
+            ])
+            ->get("/processos/detalhe/{$proposal->id}");
+
+        $response->assertOk();
+        $cgd = collect($response->json('props.bankContacts'))->firstWhere('bank_name', 'CGD');
+        $this->assertSame('corrigido@cgd.pt', $cgd['email']);
     }
 }

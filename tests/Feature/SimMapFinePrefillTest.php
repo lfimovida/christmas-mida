@@ -94,7 +94,7 @@ class SimMapFinePrefillTest extends TestCase
     {
         $branch = $this->scenarioTargetBranch();
 
-        $this->assertStringContainsString('fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next })', $branch);
+        $this->assertStringContainsString('fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next, ...scenarioExtra })', $branch);
         $this->assertMatchesRegularExpression(
             "/target\\.kind === 'adopt'[\\s\\S]*target\\.kind === 'new'/",
             $branch,
@@ -127,7 +127,7 @@ class SimMapFinePrefillTest extends TestCase
         $this->assertSame(2, substr_count($src, 'fineGroupTargets('), 'buildFineGroups and applyFineReview');
         $this->assertStringNotContainsString('scenariosRef.current.find(s => s.type === group.type)', $src);
         $preview = $this->slice('const buildFineGroups = ', 5000);
-        $this->assertStringContainsString('fineGroupTargets(scenariosRef.current, groups, activeIdx)', $preview);
+        $this->assertStringContainsString('fineGroupTargets(scenariosRef.current, groups, activeIdx, scenarioOpts)', $preview);
         $this->assertStringContainsString("isNew: !!group.type && target.kind !== 'existing'", $preview);
     }
 

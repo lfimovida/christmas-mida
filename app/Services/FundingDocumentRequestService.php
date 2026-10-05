@@ -17,20 +17,36 @@ use Illuminate\Support\Str;
 class FundingDocumentRequestService
 {
     /**
-     * Dispatch the docs-request email to the 1st holder and transition the
-     * proposal to "Documentos requisitados". Best-effort: a send failure does
-     * NOT block the stage transition — it just sets the `docs_request_send_failed`
-     * flag so the consultant can resend from the proposal detail UI.
-     */
-    /**
+     * Dispatch the docs-request email to the 1st holder. Best-effort: a send
+     * failure does NOT block the stage transition — it just sets the
+     * `docs_request_send_failed` flag so the consultant can resend from the
+     * proposal detail UI.
+     *
+     * LF-100450: only the FIRST send (from Novo / RGPD enviado / RGPD Submetido)
+     * moves the process to "Documentos requisitados" and starts the client's
+     * window. Any later send is a resend: the same link goes out again and
+     * stage, docs_request_sent_at and pending_side stay as they are.
+     * $returnToDocsRequested is the gestora's explicit choice to also pull a
+     * process that is past that stage back to it (restarting the window); it is
+     * ignored for a process that is not past it, or already closed.
+     * $restartWindow re-stamps docs_request_sent_at without touching the stage.
+     *
      * @param  \App\Models\WhatsAppMessage|null  $whatsapp  Out-param: the ledger
      *         row when the WhatsApp half was actually attempted, null when a gate
      *         refused it. Optional and by reference so the existing callers are
      *         untouched — only the resend button needs to report which channels
      *         the client was actually written to.
      */
-    public static function dispatch(Proposal $proposal, &$whatsapp = null): bool
+    public static function dispatch(Proposal $proposal, &$whatsapp = null, bool $returnToDocsRequested = false, ?\App\Models\User $by = null, bool $restartWindow = false): bool
     {
+        $oldStage = $proposal->stage;
+        // A send that never reached the client (flag raised) was not a delivery:
+        // the window has not really started, so the next successful send starts it.
+        $previousSendFailed = (bool) $proposal->docs_request_send_failed;
+        $isFirstSend = in_array($oldStage, Proposal::BEFORE_DOCS_REQUEST_STAGES, true);
+        $isReturn = $returnToDocsRequested && Proposal::stageIsPastDocsRequested($oldStage);
+        $advances = $isFirstSend || $isReturn;
+
         $proposal->loadProposalDetails();
         $details = $proposal->proposalDetails;
         if (!$details) {
@@ -54,8 +70,30 @@ class FundingDocumentRequestService
         if (empty($proposal->docs_request_token)) {
             $proposal->docs_request_token = self::generateUniqueToken();
         }
-        $proposal->docs_request_sent_at = now();
-        $proposal->stage = 'Documentos requisitados';
+        if ($advances) {
+            $proposal->docs_request_sent_at = now();
+            $proposal->stage = 'Documentos requisitados';
+            // LF-100475: a deliberate return reopens the cycle, so an approval
+            // from before it cannot survive (same as invalidateApproved() and
+            // the type change do). Left set, submitForReview() treated the
+            // client's next submission as «already approved» and ignored it.
+            if ($isReturn) {
+                $proposal->docs_approved_at = null;
+            }
+            // A process sent back from beyond the documentation phase (a bank
+            // may already have approved it) must not land on the auto-cancel
+            // track: keep where it was, exactly as invalidateApproved() does
+            // (LF-1097); approve() puts it back there.
+            if ($isReturn && !in_array($oldStage, Proposal::DOCS_WINDOW_STAGES, true) && $oldStage !== 'Documentos Aprovados') {
+                $proposal->docs_stage_before_invalidation = $oldStage;
+            }
+        } elseif ($proposal->docs_request_sent_at === null || $previousSendFailed || $restartWindow) {
+            // Stage untouched, but the clock starts now when: legacy row with a
+            // token but no timestamp; the previous send failed (the client never
+            // received it, and the flag that held the cron is about to clear);
+            // or the request itself changed (new document list after a type change).
+            $proposal->docs_request_sent_at = now();
+        }
 
         $documents = FundingRequiredDocument::forType($details->financing_type ?? '')->get();
         // Same fallback as the public page — if the proposal has no
@@ -89,6 +127,12 @@ class FundingDocumentRequestService
 
         $proposal->docs_request_send_failed = !$emailSent;
         $proposal->save();
+
+        // LF-100476: a deliberate return puts the client back on the documents,
+        // so a dossier scheduled for the banks must not leave behind his back.
+        // `failed` (not `cancelled`) is the state the banks box shows the GC,
+        // with the reason; a plain resend never touches the schedule.
+        $cancelledSends = $isReturn ? self::cancelPendingBankSends($proposal, $by, 'Cancelado: o processo foi devolvido a Documentos requisitados.') : 0;
 
         // Also send the docs request via WhatsApp when the channel is enabled +
         // the 1st holder opted in (LF-152). Best-effort, fully gated inside the
@@ -138,43 +182,61 @@ class FundingDocumentRequestService
                 . " no Grupo L&F, precisamos dos seus documentos. Envie aqui: {$uploadUrl} Obrigado.",
         );
 
-        // Audit the RGPD-complete milestone in ProposalStatusHistory. We
-        // deliberately don't write "RGPD Submetido" to the stage column (it
-        // would be overwritten by the line above), so the history table is the
-        // single source of truth for "all holders accepted RGPD".
-        try {
-            \App\Models\ProposalStatusHistory::create([
-                'proposal_id'        => $proposal->id,
-                'proposal_status_id' => $proposal->proposal_status_id,
-                'user_id'            => $proposal->creator_id,
-                'description'        => 'Todos os titulares aceitaram o RGPD; pedido de documentos enviado.',
-            ]);
-        } catch (\Throwable $e) {
-            Log::warning('Failed to write RGPD-complete history entry', [
-                'proposal_id' => $proposal->id,
-                'error'       => $e->getMessage(),
-            ]);
+        // Audit trail. The first send is also the "RGPD complete" milestone: we
+        // deliberately don't write "RGPD Submetido" to the stage column (it would
+        // be overwritten above), so the history table is the single source of
+        // truth for "all holders accepted RGPD". A resend says so instead — it
+        // must not claim an acceptance that did not just happen.
+        $lines = [$isFirstSend
+            ? 'Todos os titulares aceitaram o RGPD; pedido de documentos enviado.'
+            : 'Pedido de documentos reenviado'];
+        if ($isReturn) {
+            $lines[] = 'Processo devolvido a Documentos requisitados por ' . ($by?->name ?? 'utilizador desconhecido');
+        }
+        if ($cancelledSends > 0) {
+            $lines[] = $cancelledSends === 1
+                ? '1 envio agendado aos bancos foi cancelado porque o processo foi devolvido a Documentos requisitados.'
+                : $cancelledSends . ' envios agendados aos bancos foram cancelados porque o processo foi devolvido a Documentos requisitados.';
+        }
+        foreach ($lines as $line) {
+            try {
+                \App\Models\ProposalStatusHistory::create([
+                    'proposal_id'        => $proposal->id,
+                    'proposal_status_id' => $proposal->proposal_status_id,
+                    'user_id'            => $isFirstSend ? $proposal->creator_id : ($by?->id ?? $proposal->creator_id),
+                    'description'        => $line,
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to write docs-request history entry', [
+                    'proposal_id' => $proposal->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
         }
 
         if (!$emailSent) {
-            Log::warning('Docs request email NOT sent — flag raised, stage still advanced', [
+            Log::warning('Docs request email NOT sent — flag raised', [
                 'proposal_id' => $proposal->id,
             ]);
         }
 
         // Notify creator about the consolidated transition (RGPD Submetido → Documentos requisitados),
-        // collapsing two stage notifications into one for inbox sanity.
+        // collapsing two stage notifications into one for inbox sanity. A resend
+        // that leaves the stage alone has no transition to announce.
+        if (!$advances) {
+            return $emailSent;
+        }
         try {
             // Encaminha pela gestão central de Definições de Email: o serviço
             // resolve o criador (creator_id) e outros destinatários configurados
             // e respeita o toggle is_enabled do tipo 'funding_stage_changed'.
             EmailNotificationService::send('funding_stage_changed', [
-                'old_stage'       => 'RGPD enviado',
+                'old_stage'       => $isReturn ? $oldStage : 'RGPD enviado',
                 'new_stage'       => 'Documentos requisitados',
                 'proposal_id'     => $proposal->id,
                 'proposal_number' => $proposal->number ?? null,
                 'client_name'     => $firstHolder->name,
-            ], $proposal);
+            ], $proposal, null, $by?->id);
         } catch (\Throwable $e) {
             Log::warning('Failed to notify creator of Documentos requisitados stage', [
                 'proposal_id' => $proposal->id,
@@ -270,6 +332,7 @@ class FundingDocumentRequestService
         // submission. Until this runs they stay invisible to the credit team.
         $publishedCount = Document::where('proposal_id', $proposal->id)
             ->whereNotNull('funding_required_document_id')
+            ->outsidePropertySlots() // LF-1460: o imóvel é outro pedido
             ->whereNull('submitted_at')
             ->update(['submitted_at' => now()]);
 
@@ -567,6 +630,7 @@ class FundingDocumentRequestService
         // presses "Submeter documentos" (submitForReview).
         $unsubmitted = Document::where('proposal_id', $proposal->id)
             ->whereNotNull('funding_required_document_id')
+            ->outsidePropertySlots() // LF-1460
             ->whereNull('submitted_at')
             ->whereNull('purged_at')
             ->count();
@@ -593,6 +657,8 @@ class FundingDocumentRequestService
     {
         $slotFiles = Document::where('proposal_id', $proposal->id)
             ->whereNotNull('funding_required_document_id')
+            // LF-1460: os documentos do imóvel não passam pela validação.
+            ->outsidePropertySlots()
             ->whereNotNull('submitted_at')
             ->whereNull('created_by')
             ->whereNull('purged_at')
@@ -997,7 +1063,166 @@ class FundingDocumentRequestService
         );
     }
 
-    private static function generateUniqueToken(): string
+    /**
+     * LF-100476: the ONE gesture that stops a dossier scheduled for the banks
+     * when the process goes back to the client (return to «Documentos
+     * requisitados», rejection returned by the GC, validated document
+     * invalidated, financing-type reopen). Marks the pending sends `failed`
+     * with the reason (the state the banks box shows the GC; `cancelled`
+     * vanished from the page and she took the dossier for delivered), frees
+     * their parked attachments and writes «Envio agendado cancelado por
+     * devolução» into the process history when $writeHistory (callers that already
+     * write their own line for the event pass false: one line per event).
+     * Returns how many it stopped.
+     */
+    public static function cancelPendingBankSends(Proposal $proposal, ?\App\Models\User $by, string $reason, bool $writeHistory = false): int
+    {
+        $count = DB::transaction(function () use ($proposal, $reason) {
+            $pending = \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
+                ->where('status', 'pending')
+                ->lockForUpdate()
+                ->get();
+            foreach ($pending as $send) {
+                \App\Http\Controllers\ProcessManagementController::deleteBankEmailAttachments($send->attachments);
+            }
+            if ($pending->isNotEmpty()) {
+                \App\Models\ScheduledBankSend::whereIn('id', $pending->pluck('id'))->update([
+                    'status'      => 'failed',
+                    'attachments' => null,
+                    'error'       => $reason,
+                ]);
+            }
+
+            return $pending->count();
+        });
+
+        if ($count > 0 && $writeHistory) {
+            try {
+                \App\Models\ProposalStatusHistory::create([
+                    'proposal_id'        => $proposal->id,
+                    'proposal_status_id' => $proposal->proposal_status_id,
+                    'user_id'            => $by?->id,
+                    'description'        => 'Envio agendado cancelado por devolução (' . $count . '). ' . $reason,
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to write scheduled-send cancellation history', [
+                    'proposal_id' => $proposal->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $count;
+    }
+
+    /**
+     * The required-document rows of the analysis list a type is served. A type
+     * with no list of its own («Crédito ao Consumo», legacy free-text types) gets
+     * the «Crédito Pessoal» list, exactly as the client page, the validation
+     * summary and the request email do.
+     */
+    public static function requiredRowsForType(?string $financingType): \Illuminate\Support\Collection
+    {
+        $rows = FundingRequiredDocument::forType((string) $financingType)->get();
+
+        return $rows->isEmpty() ? FundingRequiredDocument::forType('Crédito Pessoal')->get() : $rows;
+    }
+
+    /**
+     * LF-100475: client documents still linked to the analysis slots of ANOTHER
+     * type than the process now has. That is the half-state a type change by a
+     * user without the stage right left behind before LF-100475 (the type saved,
+     * the re-link never ran): the checklist reads the current type, so those
+     * documents fall into «Outros documentos» while the approval still stands.
+     *
+     * @return string|null the other type (the first one found), null when every
+     *                     slot document belongs to the current list
+     */
+    public static function mismatchedSlotType(Proposal $proposal): ?string
+    {
+        $proposal->loadProposalDetails();
+        $currentIds = self::requiredRowsForType($proposal->proposalDetails?->financing_type)->pluck('id')->all();
+
+        $foreignSlotIds = Document::where('proposal_id', $proposal->id)
+            ->whereNotNull('funding_required_document_id')
+            ->outsidePropertySlots()
+            ->whereNotIn('funding_required_document_id', $currentIds)
+            ->pluck('funding_required_document_id')
+            ->unique()
+            ->all();
+
+        if ($foreignSlotIds === []) {
+            return null;
+        }
+
+        return FundingRequiredDocument::whereIn('id', $foreignSlotIds)->orderBy('id')->value('financing_type') ?? '—';
+    }
+
+    /**
+     * Re-link the client's documents to the analysis slots of the process's
+     * CURRENT type (LF-298). A document whose slot title also exists in the new
+     * list is kept and pointed at the new row (the client does not submit it
+     * again); per-holder vs shared follows the new row. A document whose slot is
+     * exclusive to the other type is deleted ($deleteExclusive, the type-change
+     * flow) or kept as an ad-hoc attachment with no slot (the LF-100475 repair:
+     * nobody chose to discard those files there). Property documents (LF-1460)
+     * never depend on the type and are never touched. Ad-hoc attachments
+     * (no slot) are always kept.
+     *
+     * Only database writes happen here, so the caller can run it inside its
+     * transaction; the files of the deleted rows come back to be removed AFTER
+     * the commit (a rolled-back delete must not have lost the file).
+     *
+     * @return list<string> storage paths to delete once the transaction commits
+     */
+    public static function relinkSlotDocumentsToCurrentType(Proposal $proposal, bool $deleteExclusive): array
+    {
+        $proposal->loadProposalDetails();
+        $newRows = self::requiredRowsForType($proposal->proposalDetails?->financing_type);
+        $newRowByTitle = $newRows->keyBy('title');
+
+        $slotDocs = Document::where('proposal_id', $proposal->id)
+            ->whereNotNull('funding_required_document_id')
+            ->outsidePropertySlots()
+            ->whereNotIn('funding_required_document_id', $newRows->pluck('id')->all())
+            ->get();
+
+        $oldTitleById = FundingRequiredDocument::whereIn(
+            'id',
+            $slotDocs->pluck('funding_required_document_id')->unique()->all()
+        )->get()->keyBy('id')->map(fn ($r) => $r->title);
+
+        $pathsToDelete = [];
+        foreach ($slotDocs as $doc) {
+            $title = $oldTitleById[$doc->funding_required_document_id] ?? null;
+            $newRow = $title !== null ? $newRowByTitle->get($title) : null;
+
+            if ($newRow) {
+                $doc->funding_required_document_id = $newRow->id;
+                // A document keyed to a holder but pointing at a shared slot
+                // would render outside the checklist and leave the cycle.
+                if (!$newRow->is_per_holder) {
+                    $doc->account_holder_id = null;
+                }
+                $doc->save();
+                continue;
+            }
+
+            if ($deleteExclusive) {
+                if ($doc->path) {
+                    $pathsToDelete[] = $doc->path;
+                }
+                $doc->delete();
+            } else {
+                $doc->funding_required_document_id = null;
+                $doc->save();
+            }
+        }
+
+        return $pathsToDelete;
+    }
+
+    public static function generateUniqueToken(): string
     {
         do {
             $token = Str::random(64);

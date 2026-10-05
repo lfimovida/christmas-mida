@@ -1,10 +1,24 @@
 @extends('emails.layouts.gold-email')
 
-@section('title', ($data['reason'] ?? null) === 'client_explicit' ? 'Cliente recusou o RGPD' : 'Consentimento RGPD expirado')
-@section('preheader', 'O consentimento RGPD não foi obtido e a proposta foi recusada.')
+@section('title', match ($data['reason'] ?? null) {
+    'client_explicit' => 'Cliente recusou o RGPD',
+    'client_withdrew_post_acceptance' => 'Cliente retirou o RGPD',
+    'late_addition_explicit' => 'Titular acrescentado recusou o RGPD',
+    default => 'Consentimento RGPD expirado',
+})
+@section('preheader', match ($data['reason'] ?? null) {
+    'late_addition_explicit' => 'Um titular acrescentado recusou o RGPD; o processo mantém-se.',
+    'client_withdrew_post_acceptance' => 'O cliente retirou o consentimento RGPD; os dados foram removidos e a proposta recusada.',
+    default => 'O consentimento RGPD não foi obtido e a proposta foi recusada.',
+})
 
 @section('content')
-    @php $isExplicit = ($data['reason'] ?? null) === 'client_explicit'; @endphp
+    @php
+        $reason = $data['reason'] ?? null;
+        $isWithdrawn = $reason === 'client_withdrew_post_acceptance';
+        $isLate = $reason === 'late_addition_explicit';
+        $isExplicit = $reason === 'client_explicit' || $isLate;
+    @endphp
 
     {{-- ============ TÍTULO ============ --}}
     <tr>
@@ -14,7 +28,7 @@
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
                 <tr>
                     <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
-                        <span style="color: #000000; font-size: 22px; font-weight: 900;">{{ $isExplicit ? 'Recusado' : 'Expirado' }}</span>
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">{{ $isWithdrawn ? 'Retirado' : ($isExplicit ? 'Recusado' : 'Expirado') }}</span>
                     </td>
                 </tr>
             </table>
@@ -31,7 +45,11 @@
                             O cliente
                             @if(!empty($data['client_name']))<strong>{{ $data['client_name'] }}</strong>@endif
                             @if(!empty($data['client_email']))({{ $data['client_email'] }})@endif
-                            @if($isExplicit)
+                            @if($isWithdrawn)
+                                <strong>retirou</strong> o consentimento RGPD que já tinha dado.
+                            @elseif($isLate)
+                                (titular acrescentado a meio do processo) recusou o consentimento RGPD através do link enviado.
+                            @elseif($isExplicit)
                                 recusou explicitamente o consentimento RGPD através do link enviado.
                             @else
                                 não confirmou o consentimento RGPD nos 7 dias após a emissão da proposta.
@@ -52,7 +70,7 @@
                         <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
                             @if(!empty($data['proposal_number']) || !empty($data['proposal_id']))<strong>Processo:</strong> {{ !empty($data['proposal_number']) ? $data['proposal_number'] : '#'.$data['proposal_id'] }}<br>@endif
                             @if(!empty($data['sent_at']))<strong>Pedido enviado em:</strong> {{ $data['sent_at'] }}<br>@endif
-                            @if(!empty($data['rejected_at']))<strong>{{ $isExplicit ? 'Recusada em:' : 'Expirada em:' }}</strong> {{ $data['rejected_at'] }}@endif
+                            @if(!empty($data['rejected_at']))<strong>{{ $isWithdrawn ? 'Retirado em:' : ($isLate ? 'Recusado em:' : ($isExplicit ? 'Recusada em:' : 'Expirada em:')) }}</strong> {{ $data['rejected_at'] }}@endif
                         </td>
                     </tr>
                 </table>
@@ -64,7 +82,16 @@
     <tr>
         <td align="center" style="padding: 18px 32px 0;">
             <p style="margin: 0; color: #888888; font-size: 13px; line-height: 1.6;">
-                A proposta foi automaticamente marcada como <strong>Recusada (RGPD não aceite)</strong>. Podes alterar o estado no detalhe da proposta caso pretendas iniciar um novo processo com o cliente.
+                @if($isWithdrawn)
+                    A proposta foi marcada como <strong>Recusada (RGPD não aceite)</strong> e os dados pessoais e documentos do cliente foram removidos. Não há nada a recuperar neste processo.
+                    @if(!empty($data['had_bank_simulations']))
+                        <strong>Atenção:</strong> já tinham sido contactados bancos sobre este cliente. Eles podem ter guardado uma cópia; se o cliente pedir o apagamento junto deles, tens de os contactar tu.
+                    @endif
+                @elseif($isLate)
+                    O processo <strong>não foi encerrado</strong>: continua onde estava, à espera de decisão. Remove o titular acrescentado para retomar, ou corrige os dados dele e envia novo pedido.
+                @else
+                    A proposta foi automaticamente marcada como <strong>Recusada (RGPD não aceite)</strong>. Podes alterar o estado no detalhe da proposta caso pretendas iniciar um novo processo com o cliente.
+                @endif
             </p>
         </td>
     </tr>

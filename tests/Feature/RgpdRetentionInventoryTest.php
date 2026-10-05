@@ -96,6 +96,10 @@ class RgpdRetentionInventoryTest extends TestCase
         'process_emails'            => "DB::table('process_emails')",
         'process_email_attachments' => "DB::table('process_email_attachments')",
         'process_email_summaries'   => "DB::table('process_email_summaries')->where('proposal_id', \$proposal->id)->delete();",
+        // LF-1459 — email ao cliente a partir do processo (purgeFor, chamado por purgeDocuments).
+        'process_client_emails' => "ProcessClientEmailService::purgeFor(\$proposal)",
+        'process_client_email_links' => "ProcessClientEmailService::purgeFor(\$proposal)",
+        'process_client_email_attachments' => "ProcessClientEmailService::purgeFor(\$proposal)",
     ];
 
     /**
@@ -108,6 +112,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'simulação de seguro do relatório' => 'purgeClientReportInsurance',
         'FINEs (submetidas e analisadas)' => 'ProcessManagementController::purgeFines',
         'anexos dos emails dos processos' => 'AttachmentStore::purgeFilesFor',
+        'anexos carregados nos emails ao cliente (LF-1459)' => 'ProcessClientEmailService::purgeFor($proposal)',
         'ficheiros da conversa WhatsApp (LF-100371)' => 'WhatsAppMediaService::purgeFilesFor((int) $proposal->id)',
     ];
 
@@ -278,6 +283,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'bank_fines.original_name'                   => 'expurgada (purgeFines)',
         'bank_fines.bank_name'                       => 'mantida: que banco apresentou a FINE',
         'bank_fines.scenario_type'                   => 'mantida: que cenário de taxa',
+        'bank_fines.scenario_key'                    => 'mantida: chave opaca (ULID) do cenário extra, sem dados pessoais',
         'bank_fines.offer_label'                     => 'expurgada (purgeFines): nome da oferta, texto livre da GC',
         'documents.name'                             => 'expurgada (purgeDocuments)',
         'documents.path'                             => 'expurgada (purgeDocuments)',
@@ -296,6 +302,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'funding_proposals.financing_type'           => 'mantida: que tipo de crédito — facto do processo',
         'funding_simulation_maps.scenario_name'      => 'linha apagada (deleteSimulationMaps)',
         'funding_simulation_maps.scenario_type'      => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.scenario_key'       => 'linha apagada (deleteSimulationMaps)',
         'funding_simulation_maps.loan_amount'        => 'linha apagada (deleteSimulationMaps)',
         'funding_simulation_maps.valor_aquisicao'    => 'linha apagada (deleteSimulationMaps)',
         'funding_simulation_maps.bank_name'          => 'linha apagada (deleteSimulationMaps)',
@@ -434,6 +441,23 @@ class RgpdRetentionInventoryTest extends TestCase
         'process_email_attachments.status'           => 'mantida: fica «purged»',
         'process_email_attachments.refusal_reason'   => 'mantida: código fixo do motivo da recusa',
         'process_email_summaries.summary'            => 'linha apagada (purgeProcessEmails)',
+        // --- LF-1459: email ao cliente a partir do processo ---
+        'process_client_emails.subject'                              => self::PURGED_TEXT . ' (ProcessClientEmailService::purgeFor): fica o marcador de expurgo',
+        'process_client_emails.body'                                 => 'expurgada (purgeFor): passa a NULL',
+        'process_client_emails.recipients'                           => 'expurgada (purgeFor): passa a NULL (emails e nomes dos destinatários, titulares e consultor)',
+        'process_client_emails.status'                               => 'mantida: sending/sent/failed, o facto do envio',
+        'process_client_emails.error'                                => 'expurgada (purgeFor): passa a NULL (o erro do SMTP pode citar o endereço)',
+        'process_client_emails.message_id'                           => 'mantida: identificador técnico (lf.{processo}.{aleatório}@domínio), sem dados da pessoa — só serve para uma resposta antiga voltar ao processo',
+        'process_client_email_links.recipient_email'                 => self::PURGED_TEXT . ' (purgeFor)',
+        'process_client_email_links.recipient_name'                  => self::PURGED_TEXT . ' (purgeFor)',
+        'process_client_email_links.status'                          => 'mantida: sending/sent/failed, o facto do envio',
+        'process_client_email_links.error'                           => 'expurgada (purgeFor): passa a NULL',
+        'process_client_email_links.message_id'                      => 'mantida: identificador técnico (lf.{processo}.{aleatório}@domínio), sem dados da pessoa',
+        'process_client_email_links.token'                           => 'expurgada (purgeFor): passa a NULL — sem token a página /docs de resposta deixa de existir; o link fica também fechado (closed_at)',
+        'process_client_email_attachments.source'                    => 'mantida: upload/document/reply, de onde veio o ficheiro',
+        'process_client_email_attachments.path'                      => self::PURGED_TEXT . ' (purgeFor: passa a NULL; o ficheiro carregado sai do disco com a pasta do processo, deleteFilesFor)',
+        'process_client_email_attachments.original_name'             => self::PURGED_TEXT . ' (purgeFor: passa a NULL)',
+        'process_client_email_attachments.mime'                      => 'mantida: que tipo de ficheiro era',
         // --- ficheiros da conversa WhatsApp (LF-100371) ---
         'whatsapp_messages.media_path'               => 'expurgada (anonymiseWhatsAppMessages; o ficheiro sai com WhatsAppMediaService::purgeFilesFor)',
         'whatsapp_messages.media_original_name'      => 'expurgada (anonymiseWhatsAppMessages): o nome que o cliente deu ao ficheiro',

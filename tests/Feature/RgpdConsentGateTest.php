@@ -377,8 +377,14 @@ class RgpdConsentGateTest extends TestCase
     {
         $proposal = $this->makeProcess('Documentos requisitados');
 
+        // LF-100480: um slot por titular (o CC, por exemplo) exige o titular; o comum não.
+        $shared = FundingRequiredDocument::create([
+            'financing_type' => 'Crédito Pessoal', 'title' => 'Comprovativo comum', 'order' => 99,
+            'is_required' => false, 'is_per_holder' => false,
+        ]);
+
         $this->post(route('public.docs.upload', ['token' => $proposal->docs_request_token]), [
-            'required_document_id' => $this->firstRequirement()->id,
+            'required_document_id' => $shared->id,
             'file'                 => UploadedFile::fake()->create('extrato.pdf', 10, 'application/pdf'),
         ])->assertSessionHasNoErrors();
 

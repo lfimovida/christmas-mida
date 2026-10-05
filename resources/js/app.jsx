@@ -13,10 +13,20 @@ import CookieConsentBanner from '@/Components/CookieConsent/CookieConsentBanner'
 import { initTracking, setTrackingAuthenticated } from './lib/tracking';
 import { handleToast } from '@/Components/toast';
 import { makeInertiaExceptionHandler } from './lib/networkError';
+import { installChunkReload, guardPageResolve } from '@/lib/chunkReload';
 import { initLivePageProps, getLivePageProps, subscribeLivePageProps } from '@/lib/livePageProps';
 
 // Only initialise Glitchtip outside of local — set VITE_SENTRY_ENVIRONMENT to
 // development|production on the dev/prod servers to opt in.
+// LF-1433 — aba aberta antes de um deploy pede chunks com hash que já não existem.
+const handledChunkErrors = new WeakSet();
+const chunkReload = installChunkReload({
+    onInfo: (result, error) => {
+        if (error && typeof error === 'object') handledChunkErrors.add(error);
+        Sentry.addBreadcrumb({ category: 'chunk-reload', level: 'info', message: `chunk obsoleto: ${result}` });
+    },
+});
+
 if (
     import.meta.env.VITE_SENTRY_DSN &&
     import.meta.env.VITE_SENTRY_ENVIRONMENT &&
@@ -27,6 +37,12 @@ if (
         environment: import.meta.env.VITE_SENTRY_ENVIRONMENT,
         release: import.meta.env.VITE_SENTRY_RELEASE || undefined,
         tracesSampleRate: Number(import.meta.env.VITE_SENTRY_TRACES_SAMPLE_RATE ?? 0.1),
+        // LF-1433 — o chunk obsoleto tratado pela guarda (recarregar/aviso) não
+        // é um erro; se a guarda desistiu (mesmo chunk já recarregado) o evento passa.
+        beforeSend: (event, hint) => {
+            const original = hint?.originalException;
+            return original && typeof original === 'object' && handledChunkErrors.has(original) ? null : event;
+        },
     });
 }
 
@@ -71,7 +87,10 @@ const appName = import.meta.env.VITE_APP_NAME || 'Grupo L&F';
 
 createInertiaApp({
     title: (title) => title ? `${appName} - ${title}` : appName,
-    resolve: (name) => resolvePageComponent(`./Pages/${name}.jsx`, import.meta.glob('./Pages/**/*.jsx')),
+    resolve: guardPageResolve(
+        (name) => resolvePageComponent(`./Pages/${name}.jsx`, import.meta.glob('./Pages/**/*.jsx')),
+        chunkReload.run,
+    ),
     setup({ el, App, props }) {
         const root = createRoot(el);
 

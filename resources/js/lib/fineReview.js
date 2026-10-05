@@ -1,5 +1,5 @@
 // LF-100211 — a revisão de uma FINE no Mapa de Simulações, sem React.
-import { simParseNum, simFmtMoney, simScenarioIsFilled, simColumnIsFilled, simBankCanonical, simBankIsCurrentLoan, simBankNormalize, simScenarioLike, SIM_BANK_ALIASES } from "./simulationMap.js";
+import { simParseNum, simFmtMoney, simScenarioIsFilled, simColumnIsFilled, simBankCanonical, simBankIsCurrentLoan, simBankNormalize, simScenarioLike, simScenarioTypeLabel, simScenarioLabels, SIM_BANK_ALIASES } from "./simulationMap.js";
 
 /**
  * Revisão O-1 — o separador de destino de cada bloco (cenário) de uma FINE,
@@ -14,19 +14,42 @@ import { simParseNum, simFmtMoney, simScenarioIsFilled, simColumnIsFilled, simBa
  *  - senão, um separador sem tipo e ainda vazio (o ativo primeiro), adotado;
  *  - senão, um separador novo (idx -1).
  *
- * @returns {Array<{kind: "existing"|"adopt"|"new", idx: number}>}
+ * LF-1467 — `options` ({ scenarioType, newScenario, targetKey }) descreve o que a
+ * GC escolheu para a FINE em revisão: o bloco do seu tipo vai para um cenário
+ * NOVO (`newScenario`, devolvido com `extra: true`) ou para o cenário extra
+ * com essa chave (`targetKey`). Os cenários extra nunca são apanhados pela
+ * regra «n-ésimo separador do tipo»: só entra neles quem os escolhe.
+ *
+ * @returns {Array<{kind: "existing"|"adopt"|"new", idx: number, extra?: boolean}>}
  */
-export function fineGroupTargets(scenarios = [], groups = [], activeIdx = 0) {
+export function fineGroupTargets(scenarios = [], groups = [], activeIdx = 0, options = {}) {
     const types = scenarios.map(s => s?.type || null);
+    const keyed = scenarios.map(s => !!s?.key);
     const used = new Set();
-    const canAdopt = (i) => i >= 0 && i < scenarios.length && !used.has(i) && !types[i] && !simScenarioIsFilled(scenarios[i]);
+    const canAdopt = (i) => i >= 0 && i < scenarios.length && !used.has(i) && !types[i] && !keyed[i] && !simScenarioIsFilled(scenarios[i]);
+    const wanted = options?.scenarioType || null;
+    let primaryDone = false;
 
     return groups.map((group) => {
+        // O bloco do tipo que a GC confirmou no diálogo é o da FINE em revisão.
+        const isPrimary = !primaryDone && (group?.type || null) === wanted && (options?.newScenario || options?.targetKey);
+        if (isPrimary) {
+            if (options.newScenario) {
+                primaryDone = true;
+                return { kind: "new", idx: -1, extra: true };
+            }
+            const at = scenarios.findIndex((s, i) => s?.key === options.targetKey && (s?.type || null) === wanted && !used.has(i));
+            if (at >= 0) {
+                primaryDone = true;
+                used.add(at);
+                return { kind: "existing", idx: at };
+            }
+        }
         if (!group?.type) {
             used.add(activeIdx);
             return { kind: "existing", idx: activeIdx };
         }
-        let idx = types.findIndex((type, i) => type === group.type && !used.has(i));
+        let idx = types.findIndex((type, i) => type === group.type && !keyed[i] && !used.has(i));
         if (idx >= 0) {
             used.add(idx);
             return { kind: "existing", idx };
@@ -93,8 +116,8 @@ export function fineBankOptions(scenarios = [], activeIdx = 0, fines = []) {
  * com a aquisição/empréstimo do processo, o relatório desse separador ficava
  * sem a situação atual com que comparar.
  */
-export function fineNewScenario(source, type, { isTransfer = false, seeds = null, scenarios = [] } = {}) {
-    const tab = simScenarioLike(source, type, (name) => simBankIsCurrentLoan(name));
+export function fineNewScenario(source, type, { isTransfer = false, seeds = null, scenarios = [], key = null, name = "" } = {}) {
+    const tab = simScenarioLike(source, type, (bankName) => simBankIsCurrentLoan(bankName), { key, name });
     if (!isTransfer) return tab;
 
     let donor = null;
@@ -173,7 +196,7 @@ export function fineOfferColumnName(bankName, label) {
  * do banco, ou o nome que designa o mesmo banco (canonicamente) — uma coluna
  * renomeada («CGD – AQUISIÇÃO») continua a ser a CGD (revisão r10 F1).
  */
-export function fineSlotConflicts(fines = [], { bankContactId = null, bankName = "", scenarioType = null } = {}) {
+export function fineSlotConflicts(fines = [], { bankContactId = null, bankName = "", scenarioType = null, scenarioKey = null } = {}) {
     const type = scenarioType || null;
     const code = simBankCanonical(bankName);
     return (fines || []).filter((f) => {
@@ -181,7 +204,9 @@ export function fineSlotConflicts(fines = [], { bankContactId = null, bankName =
             || (code !== "" && simBankCanonical(f.bank_name) === code);
         // «BCP ATUAL» nunca partilha o lugar das ofertas do BCP (revisão r11 M1).
         return sameBank && simBankIsCurrentLoan(f.bank_name) === simBankIsCurrentLoan(bankName)
-            && (f.scenario_type || null) === type;
+            && (f.scenario_type || null) === type
+            // LF-1467: um cenário extra do mesmo tipo é outro lugar.
+            && (f.scenario_key || null) === (scenarioKey || null);
     });
 }
 
@@ -206,6 +231,42 @@ export function fineDefaultOfferLabel(bankName, purpose, conflicts = []) {
         candidate = `${base.slice(0, FINE_OFFER_LABEL_MAX - 5)} (${n})`;
     }
     return candidate;
+}
+
+/**
+ * LF-1467 — o nome sugerido para um NOVO CENÁRIO: «<tipo de taxa> <n>», com n
+ * a seguir aos cenários desse tipo que o mapa já tem («Taxa mista 2»). Nunca o
+ * nome de um separador que já existe.
+ */
+export function fineDefaultScenarioName(scenarios = [], type = null) {
+    const base = simScenarioTypeLabel(type) || "Cenário";
+    const taken = new Set(simScenarioLabels(scenarios).map((l) => simBankNormalize(l)));
+    let n = (scenarios || []).filter((s) => (s?.type || null) === (type || null)).length + 1;
+    while (taken.has(simBankNormalize(`${base} ${n}`)) && n < 99) n++;
+    const candidate = `${base} ${n}`;
+    return candidate.slice(0, FINE_OFFER_LABEL_MAX);
+}
+
+/**
+ * LF-1467 — os separadores onde uma FINE deste tipo pode entrar: o cenário de
+ * sempre (o 1.º sem chave, valor '') e cada cenário extra (pela chave). Os
+ * outros separadores sem chave do mesmo tipo não são escolhíveis — a regra
+ * «n-ésimo separador do tipo» continua a ser a de antes, e dois valores ''
+ * repetidos davam uma chave React duplicada e a mesma rota.
+ */
+export function fineTargetScenarioOptions(scenarios = [], type = null) {
+    const out = [];
+    let baseSeen = false;
+    (scenarios || []).forEach((s, idx) => {
+        if ((s?.type || null) !== (type || null)) return;
+        if (s?.key) {
+            out.push({ key: s.key, idx });
+        } else if (!baseSeen) {
+            baseSeen = true;
+            out.push({ key: "", idx });
+        }
+    });
+    return out;
 }
 
 /**
@@ -255,6 +316,9 @@ export function fineTargetColumnIndex(scenario, bankName, { fineId = null, offer
 
 /** A FINE serve este separador? (a mesma regra do finesForScenario) */
 function fineFitsScenario(fine, scenario) {
+    // LF-1467: as FINEs de um cenário extra só servem esse cenário, e um cenário
+    // extra só tem as suas (mesma chave; NULL = o cenário de sempre).
+    if ((fine?.scenario_key || null) !== (scenario?.key || null)) return false;
     return !fine?.scenario_type || (!!scenario?.type && fine.scenario_type === scenario.type);
 }
 
@@ -267,7 +331,9 @@ function fineFitsScenario(fine, scenario) {
 export function fineColumnHasFine(fines = [], columnName = "", scenario = null) {
     // A mesma tolerância de sempre desta nota: num separador sem tipo, qualquer
     // FINE do banco conta.
-    const live = (fines || []).filter((f) => !f?.scenario_type || !scenario?.type || f.scenario_type === scenario.type);
+    // LF-1467: e só as do mesmo cenário extra (ou as sem chave, no de sempre).
+    const live = (fines || []).filter((f) => (f?.scenario_key || null) === (scenario?.key || null)
+        && (!f?.scenario_type || !scenario?.type || f.scenario_type === scenario.type));
     const norm = simBankNormalize(columnName);
     if (live.some((f) => f.offer_label && simBankNormalize(f.offer_label) === norm)) return true;
     const code = simBankCanonical(columnName);
@@ -325,6 +391,22 @@ export function fineColumnOfferCaption(banks = [], index = 0) {
     const offer = name.match(/\s[–-]\s(.+)$/);
     if (offer) return offer[1].trim();
     return fineIsBareBankHeader(name) ? 'principal' : name;
+}
+
+/**
+ * Aviso (não bloqueante) do diálogo de revisão quando a FINE não foi lida da
+ * camada de texto do PDF (`ocr` = reconhecimento de texto local, `vision` =
+ * páginas lidas como imagem). Uma só mensagem para os dois; null para uma FINE
+ * lida do texto (ou uma resposta antiga sem `source`).
+ */
+export const FINE_SOURCE_WARNING_TITLE = 'Atenção: esta FINE foi lida a partir de imagem e pode ter números errados.';
+export const FINE_SOURCE_WARNING_BODY = 'Confira todos os valores com o documento antes de aplicar. Se houver dúvidas, peça ao banco a FINE original.';
+
+export function fineSourceWarning(source) {
+    if (source === 'ocr' || source === 'vision') {
+        return { title: FINE_SOURCE_WARNING_TITLE, body: FINE_SOURCE_WARNING_BODY };
+    }
+    return null;
 }
 
 /**

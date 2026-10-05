@@ -382,6 +382,15 @@ class StaffController extends Controller
         }
     }
 
+    /**
+     * LF-100216 — o que sai de cada membro nas props de Staff/Display e dos
+     * seletores de Criar/Editar. É exatamente o que o ecrã lê (MemberDisplay,
+     * PersonSelectorInput): o resto da ficha (NIF, data de nascimento,
+     * telemóvel, morada, email, relação `roles`, …) fica no servidor.
+     * `wallet_value` e `candidate_id` são acrescentados depois, por quem pode.
+     */
+    private const MEMBER_LIST_FIELDS = ['id', 'name', 'photo', 'agent_code', 'role', 'wallet_value', 'candidate_id'];
+
     private function getMembersFromRoles($roles)
     {
         $members = User::role($roles)->with('roles')->get();
@@ -391,6 +400,7 @@ class StaffController extends Controller
             if (!$member->id) {
                 $member->id = $member->getKey();
             }
+            $member->setVisible(self::MEMBER_LIST_FIELDS);
         });
         return $members;
     }
@@ -674,6 +684,7 @@ class StaffController extends Controller
                 if (!$member->id) {
                     $member->id = $member->getKey();
                 }
+                $member->setVisible(self::MEMBER_LIST_FIELDS);
             });
 
             $inactive_members = $this->getMembersFromRoles(['Inactive']);
@@ -688,6 +699,7 @@ class StaffController extends Controller
                 // Get associated trainee and candidate info
                 $trainee = AcademyTrainee::where('user_id', $member->id)->first();
                 $member->candidate_id = $trainee?->candidate_id;
+                $member->setVisible(self::MEMBER_LIST_FIELDS);
             });
 
             // Get trainers
@@ -697,6 +709,7 @@ class StaffController extends Controller
                 if (!$member->id) {
                     $member->id = $member->getKey();
                 }
+                $member->setVisible(self::MEMBER_LIST_FIELDS);
             });
         }
 

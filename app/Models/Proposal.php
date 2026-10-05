@@ -37,6 +37,12 @@ class Proposal extends Model
         'bank_selected_at' => 'datetime',
         'banks_responded_by' => 'integer',
         'rgpd_consent_flow_exempt' => 'boolean',
+        // LF-1460 — o pedido dos documentos do imóvel (separado do ciclo docs_*).
+        'property_docs_requested_at' => 'datetime',
+        'property_docs_request_send_failed' => 'boolean',
+        'property_docs_submitted_at' => 'datetime',
+        'property_valuation_requested_at' => 'datetime',
+        'property_valuation_requested_by' => 'integer',
     ];
 
     /**
@@ -82,7 +88,27 @@ class Proposal extends Model
      * (LF-299) and the validated-document-removed notice (LF-100101), so a
      * cancelled process never emails the client "reenvie este documento".
      */
-    public const COMPLETED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+    public const COMPLETED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', ...self::WRITE_LOCKED_STAGES];
+
+    /**
+     * LF-100480: etapas em que NENHUMA escrita é aceite (nem ao cliente) — fonte
+     * única de rgpdRefusedWriteRefusal, de canEditProposal e (via
+     * COMPLETED_STAGES, que as contém) de outgoingSendRefusal. As etapas
+     * fechadas continuam a ser as mesmas; as notas internas são a exceção, em
+     * canEditProposal('add_note').
+     */
+    public const WRITE_LOCKED_STAGES = ['Recusado RGPD'];
+
+    /**
+     * LF-100483: etapas finais de que só se sai com confirmação explícita
+     * (kanban e detalhe) — as fechadas menos as de recusa.
+     *
+     * @return array<int, string>
+     */
+    public static function finalStagesRequiringExitConfirmation(): array
+    {
+        return array_values(array_diff(self::COMPLETED_STAGES, self::WRITE_LOCKED_STAGES));
+    }
 
     /**
      * The documental window (LF-100081, L&F decision 20/08). The client has 30
@@ -106,6 +132,60 @@ class Proposal extends Model
      * documentation phase and must never be cancelled by docs:check-expired.
      */
     public const DOCS_WINDOW_STAGES = ['Documentos requisitados', 'Documentos em validação'];
+
+    /**
+     * LF-100450: etapas anteriores ao pedido de documentos. Só um envio feito
+     * a partir delas faz avançar o processo para «Documentos requisitados»;
+     * qualquer outro envio é um reenvio e não mexe na etapa.
+     */
+    public const BEFORE_DOCS_REQUEST_STAGES = ['Novo', 'RGPD enviado', 'RGPD Submetido'];
+
+    /**
+     * Etapas terminais: nunca se «devolve» um processo daqui a Documentos
+     * requisitados (reanimaria um processo fechado).
+     */
+    public const CLOSED_STAGES = self::COMPLETED_STAGES;
+
+    /**
+     * LF-100450: o processo está para lá de «Documentos requisitados» (e ainda
+     * aberto) — o reenvio do pedido de documentos pergunta à gestora se quer
+     * deixar a etapa como está ou devolvê-lo.
+     */
+    public static function stageIsPastDocsRequested(?string $stage): bool
+    {
+        return $stage !== null
+            && $stage !== 'Documentos requisitados'
+            && !in_array($stage, self::BEFORE_DOCS_REQUEST_STAGES, true)
+            && !in_array($stage, self::CLOSED_STAGES, true);
+    }
+
+    /**
+     * LF-1460 (revisão A do #535): a fase documental da análise já acabou para
+     * este processo — está para lá de «Documentos em validação» e ainda aberto
+     * (Documentos Aprovados, simulações, Banco Selecionado, Crédito Aprovado…),
+     * mesmo que a gestora o tenha avançado à mão sem a documentação aprovada.
+     * A página por token deixa então a secção da análise só de leitura: um
+     * «Submeter» dali puxava a etapa para trás, para «Documentos em validação»
+     * (#514 — a etapa nunca recua a partir da página do cliente). Para voltar a
+     * pedir documentos a gestora devolve o processo a «Documentos requisitados».
+     */
+    public const ANALYSIS_CLOSED_RESEND_REFUSAL = 'A fase de documentos deste processo já terminou: um reenvio sem devolver o processo mandava ao cliente um link fechado. Usa «Reenviar e devolver o processo a Documentos requisitados».';
+
+    public function analysisDocsClosedByStage(): bool
+    {
+        return self::stageIsPastDocsRequested($this->stage)
+            && !in_array($this->stage, self::DOCS_WINDOW_STAGES, true);
+    }
+
+    /** LF-1460: a etapa vem depois de $reference na ordem do funil (fechadas excluídas). */
+    public static function stageIsAfter(?string $stage, string $reference): bool
+    {
+        $order = array_keys(self::STAGE_TO_PENDING_SIDE);
+        $at = array_search($stage, $order, true);
+        $ref = array_search($reference, $order, true);
+
+        return $at !== false && $ref !== false && $at > $ref && !in_array($stage, self::CLOSED_STAGES, true);
+    }
 
     public static function pendingSideForStage(?string $stage): ?string
     {
@@ -827,6 +907,42 @@ class Proposal extends Model
     }
 
     /**
+     * Porque é que NADA pode sair deste processo para o cliente nem para um
+     * banco (LF-100464): o processo já terminou, ou o consentimento RGPD não
+     * está vivo em TODOS os titulares. null = pode seguir.
+     *
+     * Serve os envios que levam dados do cliente a terceiros (dossier aos
+     * bancos, imediato ou agendado, e relatório ao cliente). Os processos
+     * anteriores ao fluxo de consentimento (`rgpd_consent_flow_exempt`, sem
+     * linhas de consentimento) continuam a poder enviar, como no resto da
+     * plataforma; uma retirada/recusa num deles bloqueia na mesma.
+     */
+    /**
+     * LF-100472: «Recusado RGPD» é terminal e o processo foi expurgado — as
+     * escritas que ainda lhe mexiam (notas, que podem seguir ao cliente, e o
+     * gestor do banco) recusam com esta frase. null = pode seguir.
+     */
+    public function rgpdRefusedWriteRefusal(): ?string
+    {
+        return in_array($this->stage, self::WRITE_LOCKED_STAGES, true)
+            ? 'O titular recusou o consentimento RGPD (Recusado RGPD): o processo está fechado e já não aceita alterações nem notas.'
+            : null;
+    }
+
+    public function outgoingSendRefusal(): ?string
+    {
+        if (in_array($this->stage, self::COMPLETED_STAGES, true)) {
+            return 'O processo está fechado (' . $this->stage . '): não é possível enviar emails a partir dele.';
+        }
+
+        if ($this->rgpdWithdrawn() || $this->documentsBlockedByPendingRgpd()) {
+            return 'O consentimento RGPD não está aceite por todos os titulares: não é possível enviar dados do processo.';
+        }
+
+        return null;
+    }
+
+    /**
      * Whether RGPD is CURRENTLY fully accepted for this proposal: there is at
      * least one active (non-superseded) consent, every active consent is signed,
      * and none is rejected/withdrawn. Mirrors the "pendingCount === 0" check in
@@ -990,6 +1106,8 @@ class Proposal extends Model
     {
         return Document::where('proposal_id', $this->id)
             ->whereNotNull('funding_required_document_id')
+            // LF-1460: o imóvel é outro pedido, não se submete por aqui.
+            ->outsidePropertySlots()
             ->whereNull('submitted_at')
             ->exists();
     }

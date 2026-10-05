@@ -351,6 +351,20 @@ class EmailNotificationService
             }
         }
 
+        // LF-100473 — a Gestora de Crédito atribuída ao processo (credit_manager_id)
+        // junta-se aos destinatários já configurados quando o tipo o pede. É
+        // aditivo: não substitui cargos, emails nem user_related_field. Sem
+        // gestora atribuída não acrescenta nada. Nunca para emails ao cliente.
+        if ($setting->include_credit_manager
+            && $relatedModel
+            && $setting->user_related_field !== 'form_email'
+            && !empty($relatedModel->credit_manager_id)) {
+            $creditManager = User::find($relatedModel->credit_manager_id);
+            if ($creditManager) {
+                $recipients[] = $creditManager;
+            }
+        }
+
         // Remove duplicates
         $uniqueRecipients = [];
         $seenEmails = [];

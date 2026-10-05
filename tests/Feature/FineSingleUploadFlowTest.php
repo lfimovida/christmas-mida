@@ -296,7 +296,7 @@ class FineSingleUploadFlowTest extends TestCase
     public function test_a_fine_created_tab_only_keeps_the_current_loan_column(): void
     {
         $this->assertStringContainsString(
-            'fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next })',
+            'fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next, ...scenarioExtra })',
             $this->detailSource()
         );
     }

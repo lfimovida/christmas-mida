@@ -1369,7 +1369,7 @@ class MidaToolRegistry
         }
         // Bulk preload: the existing resolver can reuse these across every scenario.
         $fines = BankFine::where('proposal_id', $proposal->id)->whereNull('purged_at')
-            ->orderByDesc('id')->get(['id', 'bank_name', 'scenario_type', 'offer_label']);
+            ->orderByDesc('id')->get(['id', 'bank_name', 'scenario_type', 'scenario_key', 'offer_label']);
         $liveById = $fines->keyBy('id');
         $summary['total'] = $fines->count();
         $summary['by_bank_scenario'] = $fines->groupBy(fn ($fine) => json_encode([
@@ -1394,6 +1394,8 @@ class MidaToolRegistry
                 }
             }
             $summary['scenarios'][] = ['index' => $scenario['index'], 'name' => $scenario['name'],
+                // LF-1467: o nome que o cliente vê (um cenário extra tem o seu).
+                'label' => $scenario['type_label'] ?? $scenario['name'],
                 'type' => $scenario['type'], 'banks' => $banks];
         }
 
@@ -1409,6 +1411,7 @@ class MidaToolRegistry
         }
 
         $extractions = FineExtraction::where('proposal_id', $proposal->id)
+            ->whereNotIn('status', [FineExtraction::STATUS_CANCELLED, FineExtraction::STATUS_ABANDONED])
             ->orderBy('scenario_index')->orderByDesc('id')
             ->limit(6)->get();
 
@@ -2076,17 +2079,29 @@ class MidaToolRegistry
         $stage = (string) $args['stage'];
         $reason = trim((string) ($args['cancel_reason'] ?? ''));
         $closing = in_array($stage, self::PROCESS_CLOSING_STAGES, true) && $stage !== $proposal->stage;
+        // LF-100483: sair de Escriturado/Cancelado/Descontinuado exige confirmação
+        // explícita no servidor. A pré-visualização avisa; a chamada confirmada
+        // (depois de o utilizador ver o aviso) leva a flag.
+        $leavingFinal = $stage !== $proposal->stage
+            && in_array($proposal->stage, \App\Models\Proposal::finalStagesRequiringExitConfirmation(), true);
 
         if ($this->isDryRun($args)) {
+            $warnings = array_filter([
+                $leavingFinal
+                    ? 'Vai sair de uma etapa final («'.$proposal->stage.'»): o processo volta a ficar em curso.'
+                    : null,
+                $closing
+                    ? 'FECHA o processo e envia um email ao cliente com este motivo. É uma ação que a aplicação '
+                        .'só permite ao CEO, à Super Gestora e à Gestora de Crédito, e que não se desfaz sozinha.'
+                    : null,
+            ]);
+
             return $this->preview('update_process_stage', array_filter([
                 'process' => $proposal->number ?? $proposal->id,
                 'from' => $proposal->stage,
                 'to' => $stage,
                 'motivo' => $closing ? $reason : null,
-                'atenção' => $closing
-                    ? 'FECHA o processo e envia um email ao cliente com este motivo. É uma ação que a aplicação '
-                        .'só permite ao CEO, à Super Gestora e à Gestora de Crédito, e que não se desfaz sozinha.'
-                    : null,
+                'atenção' => $warnings ? implode(' ', $warnings) : null,
             ], fn ($v) => $v !== null));
         }
 
@@ -2095,6 +2110,7 @@ class MidaToolRegistry
                 $this->makeRequest(array_filter([
                     'stage' => $stage,
                     'cancel_reason' => $reason !== '' ? $reason : null,
+                    'confirm_leave_final' => $leavingFinal ? true : null,
                 ], fn ($v) => $v !== null), $user),
                 $proposal->id
             ),

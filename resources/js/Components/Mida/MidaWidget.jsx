@@ -760,6 +760,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                     </button>
                 )}
                 <textarea
+                    data-lf-draft
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={onKeyDown}

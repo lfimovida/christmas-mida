@@ -82,7 +82,7 @@ export default function SimuladorIndisponivel({ creditDisclosure = {} }) {
                     </div>
                 </section>
             </div>
-            <GuestFooter />
+            <GuestFooter variant="credit" />
         </>
     );
 }

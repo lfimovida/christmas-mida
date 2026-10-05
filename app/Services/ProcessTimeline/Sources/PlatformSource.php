@@ -87,6 +87,15 @@ final class PlatformSource extends TimelineSource
                 $badges[] = 'Dia ' . $ctx['reminder_day'] . (isset($ctx['days_left']) ? ' · faltam ' . $ctx['days_left'] . ((int) $ctx['days_left'] === 1 ? ' dia' : ' dias') : '');
             }
 
+            // LF-100483 (#548): o email de etapa grava a etapa em context.new_stage.
+            if (is_string($ctx['new_stage'] ?? null) && $ctx['new_stage'] !== '') {
+                $badges[] = 'Etapa: ' . $ctx['new_stage'];
+            }
+            // LF-1459: o email ao cliente (um registo por destinatário); a cópia vai marcada.
+            if ($ctx['cc'] ?? false) {
+                $badges[] = 'Cópia';
+            }
+
             return $this->item($l->id, 'out', $l->sent_at, [
                 'author'     => ['name' => 'Plataforma', 'role' => 'Automático', 'kind' => 'system'],
                 'title'      => $title,

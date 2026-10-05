@@ -397,6 +397,9 @@ export default function ClientSubmittedDocsCard({
     returnedAt = null,
     returnedNote = null,
     canResendReturn = false,
+    canRemind = true,
+    reminderOpen: reminderOpenProp,
+    onReminderOpenChange,
     onResendReturn = null,
     resendingReturn = false,
     // Documentos que o cliente ainda não entregou, nas mesmas palavras que o
@@ -500,7 +503,11 @@ export default function ClientSubmittedDocsCard({
     const [reminding, setReminding] = useState(false);
     // Confirmação antes de enviar o lembrete: é um email para o cliente e a
     // equipa tem de ver a quem vai e o que lhe vai ser pedido.
-    const [reminderOpen, setReminderOpen] = useState(false);
+    // LF-1461: a faixa do cartão do titular abre este mesmo diálogo (estado
+    // controlado de fora quando vem por props).
+    const [reminderOpenLocal, setReminderOpenLocal] = useState(false);
+    const reminderOpen = reminderOpenProp ?? reminderOpenLocal;
+    const setReminderOpen = (v) => { setReminderOpenLocal(v); onReminderOpenChange?.(v); };
     const [deleteTarget, setDeleteTarget] = useState(null);
     const [deleting, setDeleting] = useState(false);
     // LF-1097 — invalidação de um documento validado (pós-aprovação): o
@@ -1040,7 +1047,7 @@ export default function ClientSubmittedDocsCard({
                                 falta. Não aparece no estado devolvido: aí o que
                                 o cliente tem de fazer é corrigir, e essa
                                 mensagem é a do email de devolução. */}
-                            {canManage && !isReturned && missingDocuments.length > 0 && onSendReminder && (
+                            {canManage && canRemind && !isReturned && missingDocuments.length > 0 && onSendReminder && (
                                 <button
                                     type="button"
                                     onClick={() => setReminderOpen(true)}

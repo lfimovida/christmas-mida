@@ -85,6 +85,10 @@ class ProcessManagementController extends Controller
         'Documentos requisitados'  => 'Este estado é definido automaticamente quando todos os titulares aceitam o RGPD. Para o atingir, garante que o pedido RGPD foi enviado e aceite por todos os titulares.',
         'Documentos em validação'  => 'Este estado é definido automaticamente quando o cliente termina a submissão dos documentos. Move-se quando o gestor de crédito aprova ou rejeita.',
         'Documentos Aprovados'     => 'Este estado é definido automaticamente quando o gestor de crédito aprova a documentação submetida pelo cliente.',
+        // LF-100479: só o BankChoiceController a escreve, quando o cliente confirma
+        // o banco na página pública. À mão ficava «Banco Selecionado» com
+        // selected_bank_name a null — uma escolha do cliente simulada.
+        'Banco Selecionado'        => 'Este estado é definido automaticamente quando o cliente confirma o banco escolhido na página que lhe enviaste.',
     ];
 
     private function rejectIfAutoManagedTarget(Proposal $proposal, string $newStage): void
@@ -97,6 +101,13 @@ class ProcessManagementController extends Controller
         // automation to bypass — staff manage these stages manually, so the
         // lock doesn't apply to them.
         if (!$proposal->isManagedByOnlineDocsFlow()) {
+            return;
+        }
+        // LF-100479: «Banco Selecionado» só se recusa enquanto não há escolha real
+        // do cliente (selected_bank_name nulo). Com o banco gravado — a escolha
+        // chegou com o processo ainda em Documentos Aprovados, ou o CEO corrige
+        // «Crédito Aprovado» — a gestão de crédito pode pôr a etapa à mão.
+        if ($newStage === 'Banco Selecionado' && !empty($proposal->selected_bank_name)) {
             return;
         }
         if (array_key_exists($newStage, self::AUTO_MANAGED_STAGES)) {
@@ -214,6 +225,20 @@ class ProcessManagementController extends Controller
         };
     }
 
+    /**
+     * LF-1459 — quem pode «Enviar email ao cliente» a partir do processo: quem
+     * o abre (o mesmo âmbito do detalhe) e pode pôr nele uma nota — escrever
+     * ao cliente já era isso (a nota ao Cliente por email sai pelo mesmo
+     * remetente). Anexar documentos do processo é outra pergunta, com a regra
+     * dos documentos (ProcessClientEmailService::attachableDocuments).
+     */
+    public function canWriteToClient(Proposal $proposal): bool
+    {
+        return ProcessManagementAccess::allows(Auth::user())
+            && $this->getFilteredProposalsQuery()->whereKey($proposal->id)->exists()
+            && $this->canEditProposal($proposal, 'add_note');
+    }
+
     private function canEditProposal($proposal, $action = null): bool
     {
         $user = Auth::user();
@@ -223,7 +248,7 @@ class ProcessManagementController extends Controller
         // record. Locking down edits keeps the funnel coherent with the audit
         // trail. Notes stay editable so the consultant can record follow-up
         // (e.g. "client wants to retry in 6 months").
-        if ($proposal && $proposal->stage === 'Recusado RGPD' && $action !== 'add_note') {
+        if ($proposal && $proposal->rgpdRefusedWriteRefusal() && $action !== 'add_note') {
             return false;
         }
 
@@ -607,8 +632,19 @@ class ProcessManagementController extends Controller
             abort(403, 'Não tens permissão para esta acção nesta proposta.');
         }
 
-        if ($proposal->docs_submitted_at) {
-            return back()->withErrors(['docs_resend' => 'A documentação já foi submetida pelo cliente.']);
+        // LF-100475 — reparação: documentos ligados à lista de OUTRO tipo (o
+        // tipo mudou sem o reenvio, antes do LF-100475). Aí a submissão é de
+        // uma lista que já não é a do processo, por isso «Reenviar e devolver»
+        // é permitido mesmo com docs_submitted_at: re-liga, reabre e reenvia.
+        $mismatchedType = \App\Services\FundingDocumentRequestService::mismatchedSlotType($proposal);
+        $validated = $request->validate(['return_to_docs_requested' => 'nullable|boolean']);
+        $returnToDocsRequested = (bool) ($validated['return_to_docs_requested'] ?? false);
+        $repairSlots = $mismatchedType !== null && $returnToDocsRequested;
+
+        if ($proposal->docs_submitted_at && !$repairSlots) {
+            return back()->withErrors(['docs_resend' => $mismatchedType !== null
+                ? 'Os documentos submetidos estão ligados à lista de «' . $mismatchedType . '», que já não é o tipo do processo. Usa «Reenviar e devolver» para os ligar à lista atual e pedir o que falta.'
+                : 'A documentação já foi submetida pelo cliente. Se faltam documentos, usa «Lembrar cliente» (envia só o que falta e o link do cliente volta a aceitar esses documentos).']);
         }
 
         // Never (re)send a documents request unless RGPD is currently accepted by
@@ -618,8 +654,60 @@ class ProcessManagementController extends Controller
             return back()->withErrors(['docs_resend' => 'O RGPD não está aceite por todos os titulares — não é possível enviar o pedido de documentos.']);
         }
 
+        // LF-100450: um reenvio não muda a etapa. Só devolve o processo a
+        // «Documentos requisitados» (e reinicia a janela do cliente) quando a
+        // gestora o pede de forma explícita e o processo está para lá dessa etapa.
+        // ($returnToDocsRequested vem validado acima.)
+
+        // Devolver muda a etapa: exige o mesmo direito que mudar a etapa à mão
+        // (o Consultor tem 'stage' restrito e não a pode mexer por aqui).
+        if ($returnToDocsRequested && !$this->canEditProposal($proposal, 'stage')) {
+            abort(403, 'Não tens permissão para alterar a etapa deste processo.');
+        }
+
+        // Um processo encerrado não volta a receber o pedido de documentos.
+        if (in_array($proposal->stage, Proposal::CLOSED_STAGES, true)) {
+            return back()->withErrors(['docs_resend' => 'O processo está encerrado — não é possível reenviar o pedido de documentos.']);
+        }
+
+        // LF-1460 (revisão A, ronda 3): para lá da fase documental a página por
+        // token tem a análise fechada — um «Reenviar apenas» mandava ao cliente
+        // um link que lhe diz que a fase terminou. Só «Reenviar e devolver».
+        if (!$returnToDocsRequested && $proposal->analysisDocsClosedByStage()) {
+            return back()->withErrors(['docs_resend' => Proposal::ANALYSIS_CLOSED_RESEND_REFUSAL]);
+        }
+
+        // LF-100475 — a reparação, numa só escrita: re-liga os documentos à
+        // lista do tipo atual (os exclusivos do outro tipo ficam como anexos
+        // sem slot — nada se apaga aqui), reabre como a invalidação (sem
+        // submissão nem aprovação) e regista-o. dispatch() devolve a etapa.
+        if ($mismatchedType !== null) {
+            $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $mismatchedType) {
+                $reopened = (bool) ($proposal->docs_submitted_at || $proposal->docs_approved_at);
+                \App\Services\FundingDocumentRequestService::relinkSlotDocumentsToCurrentType($proposal, deleteExclusive: false);
+                if ($reopened) {
+                    $proposal->docs_submitted_at = null;
+                    $proposal->docs_approved_at = null;
+                    $proposal->save();
+                }
+                ProposalStatusHistory::create([
+                    'proposal_id'        => $proposal->id,
+                    'proposal_status_id' => $proposal->proposal_status_id,
+                    'user_id'            => Auth::id(),
+                    'description'        => 'Documentos ligados de novo à lista de «' . ($proposal->proposalDetails?->financing_type ?: '—')
+                        . '» (estavam na de «' . $mismatchedType . '», de uma mudança de tipo sem reenvio)'
+                        . ($reopened ? '; documentação reaberta e pedido reenviado ao cliente.' : '; pedido reenviado ao cliente.'),
+                ]);
+            });
+        }
+
         $docsWhatsApp = null;
-        $ok = \App\Services\FundingDocumentRequestService::dispatch($proposal, $docsWhatsApp);
+        $ok = \App\Services\FundingDocumentRequestService::dispatch(
+            $proposal,
+            $docsWhatsApp,
+            $returnToDocsRequested,
+            Auth::user()
+        );
 
         // dispatch() returns the EMAIL result, and the WhatsApp half is sent
         // outside that guard — so "email failed" never meant "the client got
@@ -648,6 +736,24 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * LF-100475: mudar o tipo com documentação submetida (ou aprovada) reabre-a
+     * e devolve o processo a «Documentos requisitados» — é mudar a etapa. Quem
+     * não tem o direito de etapa (o Consultor dono tem 'funding_details' mas não
+     * 'stage') não pode mudar o tipo nesse caso: recusa-se a mudança em si, antes
+     * de gravar, em vez de a deixar a meio (tipo novo, documentos no tipo antigo).
+     * Só quando a etapa de facto se moveria.
+     */
+    public const TYPE_CHANGE_STAGE_LOCKED_REFUSAL = 'Só a gestão de crédito pode mudar o tipo depois da documentação submetida: '
+        . 'mudar o tipo reabre a documentação e devolve o processo a «Documentos requisitados».';
+
+    private function typeChangeLockedByStage(Proposal $proposal): bool
+    {
+        return ($proposal->docs_submitted_at || $proposal->docs_approved_at)
+            && Proposal::stageIsPastDocsRequested($proposal->stage)
+            && !$this->canEditProposal($proposal, 'stage');
+    }
+
+    /**
      * Resend the docs-request email after the financing_type changed, so the
      * client gets the document list matching the corrected type. Triggered from
      * the proposal detail when staff edit the type and confirm the resend.
@@ -667,6 +773,10 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canEditProposal($proposal, 'funding_details')) {
             abort(403, 'Não tens permissão para esta acção nesta proposta.');
+        }
+
+        if (in_array($proposal->stage, Proposal::CLOSED_STAGES, true)) {
+            return back()->withErrors(['docs_resend' => 'O processo está encerrado — não é possível reenviar o pedido de documentos.']);
         }
 
         // Defensive: nothing to resend if the docs request never went out. In
@@ -689,92 +799,68 @@ class ProcessManagementController extends Controller
         $newType = $proposal->proposalDetails?->financing_type;
 
         // Reopen the upload if the client had already submitted / it was approved.
-        if ($proposal->docs_submitted_at || $proposal->docs_approved_at) {
-            $proposal->docs_submitted_at = null;
-            $proposal->docs_approved_at = null;
-            $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal) {
-            $proposal->save();
-        });
+        // Reopening is the one case where the process goes back to "Documentos
+        // requisitados" (as reject() does): the documents have to be sent again.
+        $reopened = (bool) ($proposal->docs_submitted_at || $proposal->docs_approved_at);
+
+        // LF-100475: the type change itself is refused in updateFundingDetails
+        // for a user without the stage right, so the UI never gets here. This
+        // is the guard for a direct POST: refuse before writing anything.
+        if ($this->typeChangeLockedByStage($proposal)) {
+            return back()->withErrors(['docs_resend' => self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL]);
         }
 
-        // The type changed. LF-298: a document the client already submitted that
-        // is ALSO required by the new type must be kept — only documents whose
-        // slot is exclusive to the old type are removed. The required-document
-        // rows are per-type (same title exists once per financing_type), so a
-        // kept document is RE-LINKED to the new type's matching slot; otherwise
-        // its FK would still point at the old type and it would fall out of the
-        // validation cycle into "Outros documentos". Genuine ad-hoc attachments
-        // (no slot, funding_required_document_id NULL) are always kept.
-        if (($validated['old_financing_type'] ?? null) !== $newType) {
-            // Titles required by the NEW type → the new required-document ROW
-            // (its id AND is_per_holder). Keyed by title, which is the natural
-            // cross-type identity of a slot.
-            $newRows = \App\Models\FundingRequiredDocument::forType((string) $newType)->get();
-            // A type with no list of its own («Crédito ao Consumo», legacy free-text
-            // types) is served the «Crédito Pessoal» list everywhere else — the
-            // client page, the validation summary, the request email. Without the
-            // same fallback here every submitted document looked exclusive to the
-            // old type and was deleted, while the new checklist asked for the very
-            // same documents again.
-            if ($newRows->isEmpty()) {
-                $newRows = \App\Models\FundingRequiredDocument::forType('Crédito Pessoal')->get();
+        $oldTypeLabel = ($validated['old_financing_type'] ?? null) ?: '—';
+        $closedWithoutReopen = !$reopened && $proposal->analysisDocsClosedByStage();
+
+        // LF-100475: reopen, re-link and the history line are one write — a
+        // failure half-way leaves none of them (the old code saved the reopen
+        // first and could stop with the documents still on the old type's
+        // slots). Files of deleted rows go only after the commit.
+        $pathsToDelete = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $reopened, $validated, $newType, $oldTypeLabel, $closedWithoutReopen) {
+            if ($reopened) {
+                $proposal->docs_submitted_at = null;
+                $proposal->docs_approved_at = null;
+                $proposal->save();
             }
-            $newRowByTitle = $newRows->keyBy('title');
 
-            $slotDocs = \App\Models\Document::where('proposal_id', $proposal->id)
-                ->whereNotNull('funding_required_document_id')
-                ->get();
+            // The type changed. LF-298: a document the client already submitted
+            // that is ALSO required by the new type is kept and RE-LINKED to the
+            // new type's slot; only documents exclusive to the old type go.
+            $paths = ($validated['old_financing_type'] ?? null) !== $newType
+                ? \App\Services\FundingDocumentRequestService::relinkSlotDocumentsToCurrentType($proposal, deleteExclusive: true)
+                : [];
 
-            // Old slot id → title, to decide what each existing document was for.
-            $oldTitleById = \App\Models\FundingRequiredDocument::whereIn(
-                'id',
-                $slotDocs->pluck('funding_required_document_id')->unique()->all()
-            )->get()->keyBy('id')->map(fn ($r) => $r->title);
-
-            foreach ($slotDocs as $doc) {
-                $title = $oldTitleById[$doc->funding_required_document_id] ?? null;
-                $newRow = $title !== null ? $newRowByTitle->get($title) : null;
-
-                // Still required by the new type → keep it, re-linked to the new
-                // slot. The client does not have to submit it again.
-                if ($newRow) {
-                    $doc->funding_required_document_id = $newRow->id;
-                    // If the slot is per-holder in one type but not the other, the
-                    // account_holder_id has to follow — a document keyed to a
-                    // holder but pointing at a shared (":null") slot would render
-                    // outside the checklist and silently leave the cycle.
-                    if (!$newRow->is_per_holder) {
-                        $doc->account_holder_id = null;
-                    }
-                    $doc->save();
-                    continue;
-                }
-
-                // Exclusive to the old type → discard file + row. #191 moved
-                // client docs to the private disk behind DocumentStorageService —
-                // deleteFile() knows both disks, so it replaces the old
-                // Storage::disk('public'/'private') pair.
-                DocumentStorageService::deleteFile($doc->path);
-                $doc->delete();
-            }
-        }
-
-        try {
             ProposalStatusHistory::create([
                 'proposal_id'        => $proposal->id,
                 'proposal_status_id' => $proposal->proposal_status_id,
                 'user_id'            => Auth::id(),
-                'description'        => 'Tipo de financiamento alterado de «' . ($validated['old_financing_type'] ?: '—')
-                    . '» para «' . ($newType ?: '—') . '»; pedido de documentos reenviado ao cliente com a lista atualizada.',
+                'description'        => 'Tipo de financiamento alterado de «' . $oldTypeLabel . '» para «' . ($newType ?: '—') . '»; '
+                    . ($closedWithoutReopen
+                        ? 'pedido de documentos não reenviado (a fase de documentos já terminou).'
+                        : 'pedido de documentos reenviado ao cliente com a lista atualizada.'),
             ]);
-        } catch (\Throwable $e) {
-            Log::warning('Failed to write financing-type-change history', [
-                'proposal_id' => $proposal->id,
-                'error'       => $e->getMessage(),
-            ]);
+
+            return $paths;
+        });
+        foreach ($pathsToDelete as $path) {
+            DocumentStorageService::deleteFile($path);
         }
 
-        $ok = \App\Services\FundingDocumentRequestService::dispatch($proposal);
+        // LF-1460 (revisão A, ronda 3): para lá da fase documental, sem nada
+        // para reabrir, o link levaria o cliente a uma secção fechada. O tipo
+        // e a limpeza da lista ficam; o pedido só sai com «Reenviar e devolver».
+        if ($closedWithoutReopen) {
+            return back()->with('warning', 'Tipo de financiamento guardado. O processo já passou da fase de documentos, por isso o pedido não foi reenviado: '
+                . 'para pedir a nova lista, usa «Reenviar pedido» e devolve o processo a Documentos requisitados.');
+        }
+
+        $ok = \App\Services\FundingDocumentRequestService::dispatch(
+            $proposal,
+            returnToDocsRequested: $reopened,
+            by: Auth::user(),
+            restartWindow: true
+        );
 
         if (!$ok) {
             return back()->withErrors(['docs_resend' => 'Não foi possível reenviar o pedido de documentos. Verifica a configuração de email.']);
@@ -845,12 +931,24 @@ class ProcessManagementController extends Controller
             // the 30-day window and re-armed the automatic cancellation, and the
             // note is the only thing telling the client what to correct. If the
             // email did not go out, say so instead of claiming otherwise.
+            // LF-100476: devolver ao cliente também pára o dossier agendado.
+            \App\Services\FundingDocumentRequestService::cancelPendingBankSends($proposal, Auth::user(), 'Cancelado: documentação devolvida ao cliente.', true);
+
             return $clientNotified
                 ? back()->with('success', 'Documentação devolvida ao cliente. Cliente foi notificado.')
                 : back()->with('warning', 'Documentação devolvida ao cliente, mas NÃO foi possível enviar o email — verifica o email do 1.º titular. O prazo de 30 dias recomeçou: contacta o cliente e usa "Reenviar email de devolução".');
         }
 
         if ($summary['ready'] === 'approve') {
+            // LF-100480: o Cartão de Cidadão (frente e verso de CADA titular) é o
+            // único documento de identificação obrigatório — sem ele não se
+            // aprova nem se avisa o cliente de que a documentação está validada.
+            if (! $proposal->ccRequirementMet()) {
+                return back()->withErrors([
+                    'docs_validate' => 'Falta o Cartão de Cidadão (frente e verso) de pelo menos um titular — a documentação só pode ser aprovada quando estiver completo.',
+                ]);
+            }
+
             $ok = \App\Services\FundingDocumentRequestService::approve($proposal, Auth::user(), $clientNotified);
 
             if (!$ok) {
@@ -968,6 +1066,157 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * LF-1460 — «Pedir documentos do imóvel» / «Reenviar»: o mesmo pedido que
+     * sai sozinho na escolha do banco, pela mão da gestora (o caminho quando
+     * Administração o pôs manual, ou quando o email não chegou). Não muda a
+     * etapa nem o ciclo dos documentos da análise.
+     */
+    public function sendPropertyDocsRequest(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode pedir os documentos do imóvel.');
+        }
+
+        if ($refusal = \App\Services\PropertyDocumentRequestService::requestRefusal($proposal)) {
+            return back()->withErrors(['property_docs' => $refusal]);
+        }
+
+        $whatsapp = null;
+        $wasSent = $proposal->property_docs_requested_at !== null;
+        $ok = \App\Services\PropertyDocumentRequestService::dispatch($proposal, Auth::user(), $whatsapp);
+
+        if (!$ok) {
+            if ($whatsapp?->status === 'sent') {
+                return back()->with('warning', 'O email do pedido dos documentos do imóvel não saiu, mas o cliente recebeu-o por WhatsApp.');
+            }
+            $why = \App\Models\ProposalEmailLog::failureWarning(
+                \App\Models\ProposalEmailLog::takeRecordedFailures($proposal->id)
+            );
+
+            return back()->withErrors(['property_docs' => $why
+                ?: 'Não foi possível enviar o pedido dos documentos do imóvel. Verifica o email do 1.º titular e as Definições de Email.']);
+        }
+
+        return back()->with('success', ($wasSent ? 'Pedido dos documentos do imóvel reenviado' : 'Pedido dos documentos do imóvel enviado')
+            . ($whatsapp?->status === 'sent' ? ' por email e WhatsApp.' : ' por email.'));
+    }
+
+    /**
+     * LF-1460 — «Lembrar cliente (N em falta)» dos documentos do imóvel: a
+     * mecânica do LF-1461 (só o que falta, email + WhatsApp, um por dia).
+     */
+    public function sendPropertyDocsReminder(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode enviar lembretes ao cliente.');
+        }
+
+        if ($refusal = \App\Services\PropertyDocumentRequestService::remindRefusal($proposal)) {
+            return back()->withErrors(['property_docs' => $refusal]);
+        }
+
+        // Uma chave por processo e por dia, partilhada com o cron do dia 30, e
+        // a reivindicação atómica do LF-1461 — vivem no serviço.
+        try {
+            $result = \App\Services\PropertyDocumentRequestService::sendReminder($proposal, Auth::user());
+        } catch (\Throwable $e) {
+            Log::error('Lembrete manual dos documentos do imóvel falhou', ['proposal_id' => $proposal->id, 'error' => $e->getMessage()]);
+
+            return back()->withErrors(['property_docs' => 'Não foi possível enviar o lembrete. Tenta novamente.']);
+        }
+
+        if ($result === \App\Services\PropertyDocumentRequestService::REMINDER_ALREADY) {
+            return back()->withErrors(['property_docs' => 'Já foi enviado um lembrete dos documentos do imóvel a este cliente hoje.']);
+        }
+        if ($result !== \App\Services\PropertyDocumentRequestService::REMINDER_SENT) {
+            return back()->withErrors(['property_docs' => 'O lembrete não saiu. Verifica o email do 1.º titular e as Definições de Email.']);
+        }
+
+        return back()->with('success', 'Lembrete dos documentos do imóvel enviado ao cliente.');
+    }
+
+    /**
+     * LF-1460 — «Avaliação pedida em <data>»: o estado que a gestora marca
+     * dentro de «Banco Selecionado» (sem etapa nova — Q2 do cartão). Não muda
+     * a etapa.
+     */
+    public function markPropertyValuation(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode marcar a avaliação.');
+        }
+
+        // Revisão B do #535: a data é a do pedido ao banco (por omissão hoje),
+        // nunca no futuro — no calendário de Lisboa.
+        $validated = $request->validate([
+            'requested' => 'required|boolean',
+            'requested_on' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:' . now(Proposal::DOCS_WINDOW_TIMEZONE)->toDateString()],
+        ], [
+            'requested_on.before_or_equal' => 'A data do pedido de avaliação não pode ser no futuro.',
+        ]);
+        $requestedAt = !empty($validated['requested_on'])
+            ? \Illuminate\Support\Carbon::parse($validated['requested_on'] . ' 12:00', Proposal::DOCS_WINDOW_TIMEZONE)
+            : null;
+
+        if ($refusal = \App\Services\PropertyDocumentRequestService::valuationRefusal($proposal)) {
+            return back()->withErrors(['property_valuation' => $refusal]);
+        }
+
+        // Relido debaixo do bloqueio: a retirada pode ter fechado o processo
+        // entre a guarda acima e esta escrita.
+        $this->writeUnlessRgpdWithdrawn($proposal, fn () => \App\Services\PropertyDocumentRequestService::markValuationRequested(
+            $proposal, Auth::user(), (bool) $validated['requested'], $requestedAt
+        ));
+
+        return back()->with('success', $validated['requested'] ? 'Avaliação marcada como pedida.' : 'Marcação da avaliação retirada.');
+    }
+
+    /**
+     * LF-1460 (revisão B do #535) — a gestora arquiva um documento do imóvel
+     * que o cliente lhe mandou por outra via. Conta como recebido (a linha sai
+     * de «Em falta», o cliente deixa de ser lembrado). Mesmo acesso do pedido.
+     */
+    public function uploadPropertyDocument(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode carregar documentos do imóvel.');
+        }
+
+        $validated = $request->validate([
+            'required_document_id' => 'required|integer',
+            'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:16384',
+        ], [
+            'file.max' => 'O ficheiro não pode exceder 16MB.',
+        ]);
+
+        $slot = FundingRequiredDocument::query()->propertySlots()->whereKey((int) $validated['required_document_id'])->first();
+        if (!$slot) {
+            return back()->withErrors(['property_docs' => 'Esse documento não pertence à lista do imóvel.']);
+        }
+        if ($refusal = \App\Services\PropertyDocumentRequestService::staffUploadRefusal($proposal)) {
+            return back()->withErrors(['property_docs' => $refusal]);
+        }
+
+        $this->writeUnlessRgpdWithdrawn($proposal, fn () => \App\Services\PropertyDocumentRequestService::staffUpload(
+            $request->file('file'), $proposal, $slot, Auth::user()
+        ));
+
+        return back()->with('success', "«{$slot->title}» carregado no processo.");
+    }
+
+    /**
      * Staff-triggered "documentos em falta" reminder — the same email the daily
      * cron sends, on demand. It exists because a partial submission can sit for
      * weeks: the client sent some documents, the process moved to validation and
@@ -989,6 +1238,10 @@ class ProcessManagementController extends Controller
 
         if (empty($proposal->docs_request_token)) {
             return back()->withErrors(['docs_reminder' => 'Este processo ainda não tem pedido de documentos enviado.']);
+        }
+        // LF-100470: um processo fechado não recebe lembretes de documentos.
+        if (in_array($proposal->stage, Proposal::COMPLETED_STAGES, true)) {
+            return back()->withErrors(['docs_reminder' => 'O processo está fechado (' . $proposal->stage . '): não se enviam lembretes ao cliente.']);
         }
         if ($proposal->docs_approved_at) {
             return back()->withErrors(['docs_reminder' => 'A documentação já foi aprovada.']);
@@ -1350,7 +1603,7 @@ class ProcessManagementController extends Controller
                 ])->save();
 
                 $clientNotified = \App\Services\FundingDocumentRequestService::notifyRejection($locked, $aggregatedNote);
-                $cancelledSends = $this->cancelPendingBankSends($locked);
+                $cancelledSends = \App\Services\FundingDocumentRequestService::cancelPendingBankSends($locked, $actor, 'Cancelado: documento invalidado com a devolução em curso.');
 
                 $label = \App\Models\FundingRequiredDocument::find($document->funding_required_document_id)?->title
                     ?? $document->name;
@@ -1418,7 +1671,7 @@ class ProcessManagementController extends Controller
                 return ['error' => 'Não foi possível invalidar o documento.'];
             }
 
-            $cancelledSends = $this->cancelPendingBankSends($locked);
+            $cancelledSends = \App\Services\FundingDocumentRequestService::cancelPendingBankSends($locked, $actor, 'Cancelado: um documento do processo foi invalidado.');
 
             $restoredStage = $locked->docs_stage_before_invalidation;
 
@@ -1500,38 +1753,6 @@ class ProcessManagementController extends Controller
         return count($rejectedItems) > 0
             ? $this->buildRejectionNote($rejectedItems)
             : (string) $proposal->docs_last_rejection_note;
-    }
-
-    /**
-     * Cancels the process's pending scheduled bank sends and returns how many.
-     *
-     * Used when a document is invalidated (LF-1097): a send scheduled while the
-     * documentation was approved still carries that document, and neither the
-     * cron (banks:send-scheduled) nor dispatchBankDocuments() looks at the
-     * approval. The card that offered the cancel button is hidden once the
-     * stage is back in the docs phase, so the GC could no longer stop it
-     * herself. Same gesture as cancelScheduledBankSend().
-     */
-    private function cancelPendingBankSends(Proposal $proposal): int
-    {
-        $pending = \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
-            ->where('status', 'pending')
-            ->lockForUpdate()
-            ->get();
-        if ($pending->isEmpty()) {
-            return 0;
-        }
-
-        foreach ($pending as $send) {
-            self::deleteBankEmailAttachments($send->attachments);
-        }
-        \App\Models\ScheduledBankSend::whereIn('id', $pending->pluck('id'))->update([
-            'status'      => 'cancelled',
-            'attachments' => null,
-            'error'       => 'Cancelado automaticamente: um documento do processo foi invalidado.',
-        ]);
-
-        return $pending->count();
     }
 
     /**
@@ -1828,6 +2049,45 @@ class ProcessManagementController extends Controller
     {
         $user_role = Auth::user()->getRoleNames()->first();
         return in_array($user_role, ['CreditManager', 'CEO', 'CreditTeamManager']);
+    }
+
+    /**
+     * LF-100462 (decisão do André, 03/10, opção A) — as etapas do banco são da
+     * gestão de crédito. «Crédito Aprovado» escreve ao cliente («Boas notícias:
+     * o teu crédito foi aprovado») e a rede comercial (TeamDirector, JDD,
+     * Coordenadores) conseguia pô-la à mão: quem dizia ao cliente que o crédito
+     * estava aprovado era quem não falou com o banco.
+     *
+     * Só a mudança À MÃO (updateStage / updateStageFromDetail, e a Mida, que
+     * passa por updateStage). As transições automáticas — primeiro envio aos
+     * bancos, relatório ao cliente, escolha do banco pelo cliente — escrevem a
+     * etapa noutro sítio e não passam por aqui.
+     */
+    private const BANK_STAGES = [
+        'Simulação banco',
+        'Simulação de Bancos Enviada',
+        'Crédito Aprovado',
+        'Escrituras Agendada',
+    ];
+
+    /** Same three roles that may close a process: CEO, Super Gestor(a), Gestor(a) de Crédito. */
+    private function canSetBankStages(): bool
+    {
+        return $this->canSetFinalStage();
+    }
+
+    private function rejectBankStageForNonCreditRole(?string $oldStage, string $newStage): void
+    {
+        // Re-gravar a etapa que o processo já tem não muda nada (LF-100416) e
+        // não envia nada — não há razão para o recusar.
+        if ($oldStage === $newStage || !in_array($newStage, self::BANK_STAGES, true)) {
+            return;
+        }
+        if (!$this->canSetBankStages()) {
+            // X-Refusal-Reason: a frase chega ao ecrã em vez da genérica
+            // «não tem permissão» (ver bootstrap/app.php).
+            abort(403, 'Apenas o CEO, a Super Gestor(a) de Crédito e a Gestor(a) de Crédito podem pôr um processo em «' . $newStage . '».', ['X-Refusal-Reason' => '1']);
+        }
     }
 
     /**
@@ -4270,6 +4530,56 @@ class ProcessManagementController extends Controller
             // upload token) carries client-side PII access — it shares the
             // visibility rule with the other proposal documents instead of
             // leaking into the Inertia payload of every staff role.
+            // LF-1460 — o pedido dos documentos do imóvel (avaliação bancária)
+            // e o estado «Avaliação pedida em <data>». As flags can_* vêm das
+            // MESMAS funções que as rotas usam, para o botão e a recusa não
+            // poderem divergir.
+            'propertyDocsRequest' => (function () use ($proposal, $canViewDocuments) {
+                if (!$canViewDocuments || (int) $proposal->business_sector_id !== 2) {
+                    return null;
+                }
+                $service = \App\Services\PropertyDocumentRequestService::class;
+                $canManage = $this->canManageDocsValidation($proposal);
+                $requestRefusal = $service::requestRefusal($proposal);
+                $remindRefusal = $service::remindRefusal($proposal);
+                $valuationRefusal = $service::valuationRefusal($proposal);
+                $valuationBy = $proposal->property_valuation_requested_by
+                    ? User::find($proposal->property_valuation_requested_by)
+                    : null;
+
+                return [
+                    'applies'                => \App\Support\FinancingType::involvesProperty($proposal->proposalDetails?->financing_type),
+                    'auto_enabled'           => $service::autoRequestEnabled(),
+                    'requested_at_formatted' => $proposal->property_docs_requested_at?->format('d-m-Y H:i'),
+                    'send_failed'            => (bool) $proposal->property_docs_request_send_failed,
+                    'submitted_at_formatted' => $proposal->property_docs_submitted_at?->format('d-m-Y H:i'),
+                    'valuation_requested_at_formatted' => $proposal->property_valuation_requested_at?->copy()->setTimezone(Proposal::DOCS_WINDOW_TIMEZONE)->format('d-m-Y'),
+                    'valuation_requested_by_name'      => $valuationBy?->name,
+                    'can_request'            => $canManage && $requestRefusal === null,
+                    'request_refusal'        => $requestRefusal,
+                    'can_remind'             => $canManage && $remindRefusal === null,
+                    'remind_refusal'         => $remindRefusal,
+                    'can_mark_valuation'     => $canManage && $valuationRefusal === null,
+                    'can_upload'             => $canManage && $service::staffUploadRefusal($proposal) === null,
+                    'valuation_requested_on' => $proposal->property_valuation_requested_at?->copy()->setTimezone(Proposal::DOCS_WINDOW_TIMEZONE)->format('Y-m-d'),
+                    'today'                  => now(Proposal::DOCS_WINDOW_TIMEZONE)->toDateString(),
+                    'missing_documents'      => $proposal->property_docs_requested_at ? $service::missingRequired($proposal) : [],
+                    'slots'                  => collect($service::slotStates($proposal))->map(fn ($state) => [
+                        'required_document_id' => $state['slot']->id,
+                        'title'                => $state['slot']->title,
+                        'subtitle'             => $state['slot']->subtitle,
+                        'is_required'          => (bool) $state['slot']->is_required,
+                        'files'                => $state['files']->map(fn ($doc) => [
+                            'id'      => $doc->id,
+                            'name'    => $doc->name,
+                            'url'     => $doc->viewUrl(),
+                            'size'    => $doc->size,
+                            'purged'  => $doc->purged_at !== null,
+                            'uploaded_at_formatted' => $doc->created_at?->format('d-m-Y H:i'),
+                        ])->values()->all(),
+                    ])->values()->all(),
+                ];
+            })(),
             'docsRequest' => (function () use ($proposal, $canViewDocuments) {
                 if (!$canViewDocuments) {
                     return null;
@@ -4347,6 +4657,30 @@ class ProcessManagementController extends Controller
                     // Whether RGPD is currently accepted by all holders. The UI uses
                     // this to only offer a docs-request resend when consent is live.
                     'rgpd_accepted'               => $proposal->rgpdFullyAccepted(),
+                    // LF-100450: past «Documentos requisitados» the resend asks
+                    // the gestora whether to also send the process back.
+                    'resend_asks_stage'           => Proposal::stageIsPastDocsRequested($proposal->stage)
+                        && $this->canEditProposal($proposal, 'stage'),
+                    // LF-1460: para lá da fase documental só se reenvia devolvendo.
+                    'analysis_closed'             => $proposal->analysisDocsClosedByStage(),
+                    // LF-100475 — documentos ligados à lista de outro tipo (mudança de
+                    // tipo sem reenvio): o tipo antigo, e se este utilizador pode
+                    // reparar com «Reenviar e devolver».
+                    'slots_type_mismatch'         => $slotsTypeMismatch = \App\Services\FundingDocumentRequestService::mismatchedSlotType($proposal),
+                    'can_repair_slots'            => $slotsTypeMismatch !== null
+                        && !empty($proposal->docs_request_token)
+                        && !in_array($proposal->stage, Proposal::CLOSED_STAGES, true)
+                        && $this->canEditProposal($proposal, 'edit_holder')
+                        && $this->canEditProposal($proposal, 'stage')
+                        && $proposal->rgpdFullyAccepted(),
+                    // O motivo verdadeiro quando não se pode reparar (null = pode, ou não há nada a reparar).
+                    'repair_slots_blocked_reason' => $slotsTypeMismatch === null ? null : match (true) {
+                        in_array($proposal->stage, Proposal::CLOSED_STAGES, true) => 'O processo está encerrado.',
+                        empty($proposal->docs_request_token) => 'O pedido de documentos ainda não foi enviado.',
+                        !$proposal->rgpdFullyAccepted() => 'O RGPD não está aceite por todos os titulares.',
+                        !$this->canEditProposal($proposal, 'edit_holder') || !$this->canEditProposal($proposal, 'stage') => 'Só a gestão de crédito o pode corrigir.',
+                        default => null,
+                    },
                     'sent_at_formatted'           => $proposal->docs_request_sent_at?->format('d-m-Y H:i'),
                     'send_failed'                 => (bool) $proposal->docs_request_send_failed,
                     'submitted_at_formatted'      => $proposal->docs_submitted_at?->format('d-m-Y H:i'),
@@ -4372,6 +4706,16 @@ class ProcessManagementController extends Controller
                         fn ($slot) => $slot['label'],
                         $proposal->fundingMissingDocumentSlots(true)
                     ),
+                    // LF-1461: the banner/panel «Lembrar cliente» is offered only
+                    // when sendDocsReminder() would not refuse — same guards.
+                    'can_remind'                  => $this->canManageDocsValidation($proposal)
+                        && !empty($proposal->docs_request_token)
+                        && !in_array($proposal->stage, Proposal::COMPLETED_STAGES, true)
+                        && !$proposal->docs_approved_at
+                        && !(!$proposal->docs_submitted_at && $proposal->docs_last_rejection_at)
+                        && $proposal->rgpdFullyAccepted()
+                        && $proposal->fundingMissingDocumentSlots(true) !== []
+                        && $docsFirstHolder && filter_var($docsFirstHolder->email, FILTER_VALIDATE_EMAIL) !== false,
                     // Recipient of every client-facing email on this process.
                     'client_name'                 => $docsFirstHolder?->name,
                     'client_email'                => $docsFirstHolder?->email,
@@ -4707,8 +5051,12 @@ class ProcessManagementController extends Controller
             'canEditPendingSide' => $this->canEditProposal($proposal, 'pending_side'),
             'canEditSimulationMap' => $this->canEditProposal($proposal, 'simulation_map'),
             'canSetFinalStage' => $this->canSetFinalStage(),
+            // LF-100462 — Simulação banco … Escrituras Agendada só para a gestão de crédito.
+            'canSetBankStages' => $this->canSetBankStages(),
             'canDeleteDocuments' => $this->canEditProposal($proposal, 'delete_document'),
             'canEditFundingDetails' => $this->canEditProposal($proposal, 'funding_details'),
+            // LF-100475 — o tipo fica bloqueado (com a razão) para quem não pode devolver a etapa.
+            'financingTypeLockedReason' => $this->typeChangeLockedByStage($proposal) ? self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL : null,
             // Valor de Aquisição — restricted to the credit-management roles only.
             'canEditAcquisition' => in_array(
                 Auth::user()?->getRoleNames()->first(),
@@ -4719,6 +5067,8 @@ class ProcessManagementController extends Controller
             'canAddAccountHolder' => $this->canAddAccountHolder($proposal)
                 && !in_array($proposal->stage, \App\Services\SecondHolderService::BLOCKED_STAGES, true),
             'canAddProcessNote' => $this->canEditProposal($proposal, 'add_note'),
+            // LF-1459 — «Enviar email ao cliente» no cartão das notas.
+            'canSendClientEmail' => $this->canWriteToClient($proposal),
             'canUploadDocuments' => $this->canEditProposal($proposal, 'upload_document'),
             'canViewDocuments' => $canViewDocuments,
             'canReassign' => $canReassign,
@@ -4856,7 +5206,7 @@ class ProcessManagementController extends Controller
             // and the components stay unaware of it — the server refuses a
             // disallowed recipient anyway (assertRecipientsAllowedForFinancingType),
             // this is what stops the GC being offered the choice at all.
-            'bankContacts' => $this->bankContactsFor($proposal),
+            'bankContacts' => $this->bankContactsResolvedFor($proposal),
             'bankSendDraft' => \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->first(),
             // scheduled_at is formatted here on purpose: Eloquent's JSON
             // serialization converts datetimes to UTC ISO strings, so a reminder
@@ -4980,14 +5330,20 @@ class ProcessManagementController extends Controller
             })(),
             // LF-100232 — each bank's DPA parts, shown under its DPA cell.
             'dpaCompositions' => (object) \App\Services\CreditSimulatorSettings::dpaCompositionsByBank(),
-            'bankFines' => \App\Models\BankFine::where('proposal_id', $proposal->id)
+            'bankFines' => (function () use ($proposal) {
+                // LF-1467: nome de cada cenário extra do mapa, pela chave.
+                $extraScenarioNames = \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
+                    ->whereNotNull('scenario_key')->orderBy('id')
+                    ->pluck('scenario_name', 'scenario_key')->all();
+
+                return \App\Models\BankFine::where('proposal_id', $proposal->id)
                 // Uma FINE expurgada (LF-100183) já não tem ficheiro nem nome:
                 // listá-la seria uma linha "Removido" com um link para bytes
                 // que já não existem. A linha fica na base de dados para a
                 // auditoria, fora da lista de trabalho.
                 ->whereNull('purged_at')
                 ->orderBy('created_at')
-                ->get(['id', 'bank_contact_id', 'bank_name', 'scenario_type', 'offer_label', 'original_name', 'path', 'created_at'])
+                ->get(['id', 'bank_contact_id', 'bank_name', 'scenario_type', 'scenario_key', 'offer_label', 'original_name', 'path', 'created_at'])
                 ->map(fn ($f) => [
                     'id' => $f->id,
                     'bank_contact_id' => $f->bank_contact_id,
@@ -4995,6 +5351,10 @@ class ProcessManagementController extends Controller
                     // LF-100181: uma FINE por banco POR CENÁRIO; a lista tem de
                     // dizer qual, senão duas FINEs do mesmo banco são iguais.
                     'scenario_type' => $f->scenario_type,
+                    // LF-1467: o cenário EXTRA (NULL = o de sempre do tipo).
+                    'scenario_key' => $f->scenario_key,
+                    // LF-1467: o nome do cenário extra, para a lista dizer em qual está.
+                    'scenario_name' => $f->scenario_key ? ($extraScenarioNames[$f->scenario_key] ?? null) : null,
                     'scenario_label' => \App\Support\SimulationScenarioType::label($f->scenario_type),
                     // LF-100380: a oferta, quando o banco tem mais do que uma
                     // neste cenário — é também o cabeçalho da coluna no mapa.
@@ -5003,7 +5363,8 @@ class ProcessManagementController extends Controller
                     // Authenticated stream, not a public /storage URL (LF-100074).
                     'url' => route('process.fines.view', ['id' => $proposal->id, 'fineId' => $f->id]),
                     'created_at' => $f->created_at,
-                ])->values(),
+                ])->values();
+            })(),
             'clientReport' => (function () use ($proposal) {
                 $r = \App\Models\ProposalClientReport::where('proposal_id', $proposal->id)->first();
                 // LF-1146 — a simulação de seguro que a GC carregou (se
@@ -5178,6 +5539,19 @@ class ProcessManagementController extends Controller
      * Update proposal stage (drag-and-drop)
      */
     /**
+     * LF-100476: a manual move back to a stage before the bank phase cancels the
+     * pending scheduled sends (same helper as every other return path).
+     */
+    private function cancelBankSendsOnStageRollback(Proposal $proposal, string $newStage): void
+    {
+        if (in_array($newStage, array_merge(Proposal::BEFORE_DOCS_REQUEST_STAGES, Proposal::DOCS_WINDOW_STAGES), true)) {
+            \App\Services\FundingDocumentRequestService::cancelPendingBankSends(
+                $proposal, Auth::user(), 'Cancelado: etapa recuada para «' . $newStage . '».', true
+            );
+        }
+    }
+
+    /**
      * The two client-facing stage messages on WhatsApp: "crédito aprovado" and
      * "escriturado" (LF-152).
      *
@@ -5204,7 +5578,8 @@ class ProcessManagementController extends Controller
         Proposal $proposal,
         $firstHolder,
         ?string $oldStage,
-        ?string $newStage
+        ?string $newStage,
+        array $skippedTypes = []
     ): void {
         if (! $firstHolder) {
             return;
@@ -5213,7 +5588,7 @@ class ProcessManagementController extends Controller
         $clientName = $firstHolder->name;
         $processNumber = 'N° GC ' . ($proposal->number ?: $proposal->id);
 
-        if ($newStage === 'Crédito Aprovado' && $oldStage !== 'Crédito Aprovado') {
+        if ($newStage === 'Crédito Aprovado' && $oldStage !== 'Crédito Aprovado' && ! in_array('funding_approved_client', $skippedTypes, true)) {
             \App\Services\WhatsAppService::sendToHolder(
                 $firstHolder,
                 $proposal,
@@ -5223,7 +5598,7 @@ class ProcessManagementController extends Controller
             );
         }
 
-        if ($newStage === 'Escriturado' && $oldStage !== 'Escriturado') {
+        if ($newStage === 'Escriturado' && $oldStage !== 'Escriturado' && ! in_array('funding_deeded_client', $skippedTypes, true)) {
             \App\Services\WhatsAppService::sendToHolder(
                 $firstHolder,
                 $proposal,
@@ -5289,6 +5664,12 @@ class ProcessManagementController extends Controller
             abort(403, 'Apenas o CEO, a Super Gestor(a) de Crédito e a Gestor(a) de Crédito podem fechar um processo.');
         }
 
+        $this->rejectBankStageForNonCreditRole($oldStage, $newStage);
+
+        // LF-100483: sair de uma etapa final pede confirmação explícita — antes
+        // de qualquer efeito (o reenvio do RGPD logo abaixo já envia email).
+        $this->requireConfirmationToLeaveFinalStage($request, $oldStage, $newStage);
+
         $this->rejectIfAutoManagedTarget($proposal, $newStage);
         $this->rejectIfEscrituradoWithoutDocs($proposal, $newStage);
 
@@ -5324,8 +5705,18 @@ class ProcessManagementController extends Controller
             $proposal->save();
         });
 
+        // LF-100483: a mudança manual deixa a mesma linha de histórico que as
+        // automáticas (quem, de → para).
+        $this->recordManualStageChange($proposal, $oldStage, $newStage);
+
+        // LF-100476: recuar à mão para antes da fase dos bancos também pára o
+        // envio agendado — senão sairia com o dossier velho quando o processo
+        // voltasse a avançar.
+        $this->cancelBankSendsOnStageRollback($proposal, $newStage);
+
         // Send email notification
         $clientEmailTypes = [];
+        $skippedClientTypes = [];
         try {
             $proposal->loadProposalDetails();
             $holders = $proposal->proposalDetails?->accountHolders;
@@ -5338,7 +5729,7 @@ class ProcessManagementController extends Controller
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number,
                 'client_name' => $clientName,
-            ], $proposal);
+            ], $proposal, null, auth()->id());
 
             // Cancelamento/Descontinuação: notifica o staff (consultor + gestão de
             // crédito + responsáveis) e o cliente (email próprio). O texto dos
@@ -5358,8 +5749,7 @@ class ProcessManagementController extends Controller
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
-                    \App\Services\EmailNotificationService::send('funding_cancelled_client', $cancelData, $proposal, $firstHolder->email);
-                    $clientEmailTypes[] = 'funding_cancelled_client';
+                    $this->sendClientStageEmail($proposal, 'funding_cancelled_client', $cancelData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
                 }
             }
 
@@ -5367,13 +5757,9 @@ class ProcessManagementController extends Controller
             // alerta interno acima e o cliente ficava a saber pelo consultor.
             //
             // O guard no oldStage evita o reenvio ao RE-GRAVAR um processo que
-            // já está em 'Crédito Aprovado'. Limitação conhecida: se o processo
-            // recuar de etapa e voltar a avançar, o cliente recebe o email outra
-            // vez — não há marca persistida de "já avisado". É o mesmo
-            // comportamento do funding_deeded_client e do
-            // funding_cancelled_client; se algum dia isto incomodar, a correção
-            // é uma coluna do tipo funding_approved_notified_at aplicada aos
-            // três de uma vez, e não só a este.
+            // já está em 'Crédito Aprovado'; recuar e voltar a avançar também
+            // não reenvia (LF-100483: sendClientStageEmail consulta o registo
+            // de emails e deixa uma linha no histórico).
             if ($newStage === 'Crédito Aprovado' && $oldStage !== 'Crédito Aprovado') {
                 $approvedData = [
                     'proposal_id'     => $proposal->id,
@@ -5385,8 +5771,7 @@ class ProcessManagementController extends Controller
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
-                    \App\Services\EmailNotificationService::send('funding_approved_client', $approvedData, $proposal, $firstHolder->email);
-                    $clientEmailTypes[] = 'funding_approved_client';
+                    $this->sendClientStageEmail($proposal, 'funding_approved_client', $approvedData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
                 }
             }
 
@@ -5405,8 +5790,7 @@ class ProcessManagementController extends Controller
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
-                    \App\Services\EmailNotificationService::send('funding_deeded_client', $deededData, $proposal, $firstHolder->email);
-                    $clientEmailTypes[] = 'funding_deeded_client';
+                    $this->sendClientStageEmail($proposal, 'funding_deeded_client', $deededData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
                 }
             }
 
@@ -5414,7 +5798,7 @@ class ProcessManagementController extends Controller
             // call, because this whole block is duplicated verbatim between
             // updateStage and updateStageFromDetail — adding six lines twice per
             // type would have doubled a duplication that already exists.
-            $this->sendClientStageWhatsApp($proposal, $firstHolder, $oldStage, $newStage);
+            $this->sendClientStageWhatsApp($proposal, $firstHolder, $oldStage, $newStage, $skippedClientTypes);
         } catch (\Exception $e) {
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
         }
@@ -5499,6 +5883,12 @@ class ProcessManagementController extends Controller
             abort(403, 'Apenas o CEO, a Super Gestor(a) de Crédito e a Gestor(a) de Crédito podem fechar um processo.');
         }
 
+        $this->rejectBankStageForNonCreditRole($oldStage, $newStage);
+
+        // LF-100483: sair de uma etapa final pede confirmação explícita — antes
+        // de qualquer efeito (o reenvio do RGPD logo abaixo já envia email).
+        $this->requireConfirmationToLeaveFinalStage($request, $oldStage, $newStage);
+
         $this->rejectIfAutoManagedTarget($proposal, $newStage);
         $this->rejectIfEscrituradoWithoutDocs($proposal, $newStage);
 
@@ -5534,8 +5924,18 @@ class ProcessManagementController extends Controller
             $proposal->save();
         });
 
+        // LF-100483: a mudança manual deixa a mesma linha de histórico que as
+        // automáticas (quem, de → para).
+        $this->recordManualStageChange($proposal, $oldStage, $newStage);
+
+        // LF-100476: recuar à mão para antes da fase dos bancos também pára o
+        // envio agendado — senão sairia com o dossier velho quando o processo
+        // voltasse a avançar.
+        $this->cancelBankSendsOnStageRollback($proposal, $newStage);
+
         // Send email notification
         $clientEmailTypes = [];
+        $skippedClientTypes = [];
         try {
             $proposal->loadProposalDetails();
             $holders = $proposal->proposalDetails?->accountHolders;
@@ -5548,7 +5948,7 @@ class ProcessManagementController extends Controller
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number,
                 'client_name' => $clientName,
-            ], $proposal);
+            ], $proposal, null, auth()->id());
 
             // Cancelamento/Descontinuação: notifica o staff (consultor + gestão de
             // crédito + responsáveis) e o cliente (email próprio). O texto dos
@@ -5568,8 +5968,7 @@ class ProcessManagementController extends Controller
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
-                    \App\Services\EmailNotificationService::send('funding_cancelled_client', $cancelData, $proposal, $firstHolder->email);
-                    $clientEmailTypes[] = 'funding_cancelled_client';
+                    $this->sendClientStageEmail($proposal, 'funding_cancelled_client', $cancelData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
                 }
             }
 
@@ -5577,13 +5976,9 @@ class ProcessManagementController extends Controller
             // alerta interno acima e o cliente ficava a saber pelo consultor.
             //
             // O guard no oldStage evita o reenvio ao RE-GRAVAR um processo que
-            // já está em 'Crédito Aprovado'. Limitação conhecida: se o processo
-            // recuar de etapa e voltar a avançar, o cliente recebe o email outra
-            // vez — não há marca persistida de "já avisado". É o mesmo
-            // comportamento do funding_deeded_client e do
-            // funding_cancelled_client; se algum dia isto incomodar, a correção
-            // é uma coluna do tipo funding_approved_notified_at aplicada aos
-            // três de uma vez, e não só a este.
+            // já está em 'Crédito Aprovado'; recuar e voltar a avançar também
+            // não reenvia (LF-100483: sendClientStageEmail consulta o registo
+            // de emails e deixa uma linha no histórico).
             if ($newStage === 'Crédito Aprovado' && $oldStage !== 'Crédito Aprovado') {
                 $approvedData = [
                     'proposal_id'     => $proposal->id,
@@ -5595,8 +5990,7 @@ class ProcessManagementController extends Controller
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
-                    \App\Services\EmailNotificationService::send('funding_approved_client', $approvedData, $proposal, $firstHolder->email);
-                    $clientEmailTypes[] = 'funding_approved_client';
+                    $this->sendClientStageEmail($proposal, 'funding_approved_client', $approvedData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
                 }
             }
 
@@ -5615,8 +6009,7 @@ class ProcessManagementController extends Controller
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
-                    \App\Services\EmailNotificationService::send('funding_deeded_client', $deededData, $proposal, $firstHolder->email);
-                    $clientEmailTypes[] = 'funding_deeded_client';
+                    $this->sendClientStageEmail($proposal, 'funding_deeded_client', $deededData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
                 }
             }
 
@@ -5624,7 +6017,7 @@ class ProcessManagementController extends Controller
             // call, because this whole block is duplicated verbatim between
             // updateStage and updateStageFromDetail — adding six lines twice per
             // type would have doubled a duplication that already exists.
-            $this->sendClientStageWhatsApp($proposal, $firstHolder, $oldStage, $newStage);
+            $this->sendClientStageWhatsApp($proposal, $firstHolder, $oldStage, $newStage, $skippedClientTypes);
         } catch (\Exception $e) {
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
         }
@@ -5639,6 +6032,142 @@ class ProcessManagementController extends Controller
         }
 
         return redirect()->back()->with('success', 'Stage updated successfully');
+    }
+
+    /**
+     * LF-100483: etapas finais de que se sai com confirmação — as fechadas
+     * (COMPLETED_STAGES) menos as de recusa (WRITE_LOCKED_STAGES), que já têm
+     * a sua própria guarda. Fonte única: Proposal.
+     */
+    private function requireConfirmationToLeaveFinalStage(Request $request, ?string $oldStage, string $newStage): void
+    {
+        if ($oldStage === $newStage
+            || !in_array($oldStage, Proposal::finalStagesRequiringExitConfirmation(), true)
+            || $request->boolean('confirm_leave_final')) {
+            return;
+        }
+
+        throw \Illuminate\Validation\ValidationException::withMessages([
+            'confirm_leave_final' => 'O processo está em «' . $oldStage . '». Sair desta etapa?',
+            'stage'               => 'O processo está em «' . $oldStage . '». Sair desta etapa? É preciso confirmar.',
+        ]);
+    }
+
+    /** LF-100483: «Etapa alterada de X para Y por <nome>» no histórico do processo. */
+    private function recordManualStageChange(Proposal $proposal, ?string $oldStage, string $newStage): void
+    {
+        $this->writeStageHistory(
+            $proposal,
+            'Etapa alterada de «' . ($oldStage ?: '—') . '» para «' . $newStage . '» por ' . (auth()->user()?->name ?: 'utilizador') . '.'
+        );
+    }
+
+    private function writeStageHistory(Proposal $proposal, string $description): void
+    {
+        try {
+            \App\Models\ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => auth()->id(),
+                'description'        => $description,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to write stage history', ['proposal_id' => $proposal->id, 'error' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * LF-100483: envia o email ao cliente de uma etapa (aprovado / escriturado /
+     * cancelado / descontinuado) UMA vez por etapa: se o registo de emails já
+     * tem esse tipo enviado AO CLIENTE (não às cópias da equipa) para a MESMA
+     * etapa, a re-entrada não o repete — fica uma linha no histórico.
+     * `funding_cancelled_client` serve Cancelado, Descontinuado e Recusado RGPD,
+     * por isso a chave é tipo + etapa, não só o tipo.
+     * `resend_client_email` no pedido força o envio (e deixa linha no histórico).
+     * (Os emails à equipa seguem as Definições e continuam a sair.)
+     */
+    private function sendClientStageEmail(Proposal $proposal, string $typeKey, array $data, $holder, array &$clientEmailTypes, array &$skippedClientTypes, bool $resend = false): void
+    {
+        $stage = (string) ($data['new_stage'] ?? '');
+        $sentAt = $this->clientStageEmailSentAt($proposal, $typeKey, $stage, $holder->email);
+
+        if ($sentAt) {
+            if ($resend) {
+                $this->writeStageHistory(
+                    $proposal,
+                    'Email ao cliente reenviado a pedido de ' . (auth()->user()?->name ?: 'utilizador')
+                    . ' (já tinha sido enviado em ' . $sentAt->format('d/m/Y H:i') . '): '
+                    . \App\Models\ProposalEmailLog::attemptedTypeName($typeKey) . '.'
+                );
+            } else {
+                $skippedClientTypes[] = $typeKey;
+                $this->writeStageHistory(
+                    $proposal,
+                    'Email ao cliente não reenviado (já enviado em ' . $sentAt->format('d/m/Y H:i') . '): '
+                    . \App\Models\ProposalEmailLog::attemptedTypeName($typeKey) . '.'
+                );
+
+                return;
+            }
+        }
+
+        // Chaves literais em cada send(): o ClientFacingKeysCoverageTest (LF-100152)
+        // deriva CLIENT_FACING_KEYS lendo-as do código; uma variável derrota-o.
+        match ($typeKey) {
+            'funding_cancelled_client' => \App\Services\EmailNotificationService::send('funding_cancelled_client', $data, $proposal, $holder->email),
+            'funding_approved_client'  => \App\Services\EmailNotificationService::send('funding_approved_client', $data, $proposal, $holder->email),
+            'funding_deeded_client'    => \App\Services\EmailNotificationService::send('funding_deeded_client', $data, $proposal, $holder->email),
+            default => throw new \InvalidArgumentException("Tipo de email ao cliente desconhecido: {$typeKey}"),
+        };
+        $clientEmailTypes[] = $typeKey;
+    }
+
+    /**
+     * LF-100483: quando foi enviado ao cliente (endereço do titular) o email
+     * deste tipo para esta etapa. A etapa vem do contexto do registo
+     * (`new_stage`, gravado pelo LogProposalEmail); nos registos anteriores a
+     * isso deduz-se do tipo e, no cancelado, do assunto (que diz
+     * «cancelado» / «descontinuado» / «recusado»).
+     */
+    private function clientStageEmailSentAt(Proposal $proposal, string $typeKey, string $stage, ?string $recipient): ?\Illuminate\Support\Carbon
+    {
+        if (! $recipient) {
+            return null;
+        }
+
+        $rows = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', $typeKey)
+            ->where('recipient_email', $recipient)
+            ->whereNotNull('sent_at')
+            ->orderBy('sent_at')
+            ->get(['sent_at', 'context', 'subject']);
+
+        foreach ($rows as $row) {
+            if ($this->clientStageEmailStage($typeKey, $row) === $stage) {
+                return \Illuminate\Support\Carbon::parse($row->sent_at);
+            }
+        }
+
+        return null;
+    }
+
+    private function clientStageEmailStage(string $typeKey, \App\Models\ProposalEmailLog $row): ?string
+    {
+        $fromContext = is_array($row->context) ? ($row->context['new_stage'] ?? null) : null;
+        if (is_string($fromContext) && $fromContext !== '') {
+            return $fromContext;
+        }
+
+        return match ($typeKey) {
+            'funding_approved_client' => 'Crédito Aprovado',
+            'funding_deeded_client'   => 'Escriturado',
+            'funding_cancelled_client' => match (true) {
+                str_contains(mb_strtolower((string) $row->subject), 'descontinuado') => 'Descontinuado',
+                str_contains(mb_strtolower((string) $row->subject), 'recusado')      => 'Recusado RGPD',
+                default                                                                => 'Cancelado',
+            },
+            default => null,
+        };
     }
 
     /**
@@ -6484,6 +7013,13 @@ class ProcessManagementController extends Controller
             abort(403, 'You do not have permission to add notes to this process');
         }
 
+        // LF-100472: «Recusado RGPD» está fechado e expurgado — uma nota dirigida
+        // ao cliente ou ao parceiro (email/WhatsApp/sino) não se grava nem sai. As notas internas
+        // entre a equipa continuam permitidas (ver ProcessNoteSingleBellTest).
+        if (array_intersect(['cliente', 'parceiro'], $targets) !== [] && ($refusal = $proposal->rgpdRefusedWriteRefusal())) {
+            abort(403, $refusal, self::REFUSAL_REASON_HEADER);
+        }
+
         // O anexo decide-se ANTES de a nota ser gravada: um ficheiro recusado
         // não pode deixar para trás uma nota que diz ter ido com ele.
         $whatsappAttachment = $request->file('whatsapp_attachment');
@@ -6528,6 +7064,8 @@ class ProcessManagementController extends Controller
                     'client_name' => $clientName,
                     'author_name' => $processNote->user->name,
                     'note' => $processNote->note,
+                    // LF-100453: identifica a nota no sino gerido (ver o LF-332 abaixo).
+                    'note_id' => $processNote->id,
                 ],
                 $proposal,
                 null,
@@ -6619,7 +7157,11 @@ class ProcessManagementController extends Controller
                     $internal = $authorIsConsultant
                         ? ($proposal->creditManager()->first() ?? $proposal->creator)
                         : ($proposal->assignee ?? $proposal->creator);
-                    if ($internal && filter_var($internal->email, FILTER_VALIDATE_EMAIL)) {
+                    if ($internal && (int) $internal->id === (int) Auth::id()) {
+                        // LF-100453: o autor nunca recebe o email directo a si
+                        // próprio (é também o consultor responsável e escolheu
+                        // «consultor»). Não é um problema de envio.
+                    } elseif ($internal && filter_var($internal->email, FILTER_VALIDATE_EMAIL)) {
                         $recipients[] = ['email' => $internal->email, 'name' => $internal->name];
                     } else {
                         $emailProblems[] = [
@@ -6933,7 +7475,19 @@ class ProcessManagementController extends Controller
                 $internal = $authorIsConsultant
                     ? ($proposal->creditManager()->first() ?? $proposal->creator)
                     : ($proposal->assignee ?? $proposal->creator);
-                if ($internal && (int) $internal->id !== (int) Auth::id()) {
+                if ($internal
+                    && (int) $internal->id !== (int) Auth::id()
+                    // LF-100453: um sino por nota e por utilizador — quem já
+                    // recebeu o da cópia gerida não recebe este. Decide-se pelo
+                    // sino que FOI gravado (o email vai primeiro e, se falhar, o
+                    // canal database nem corre; num processo «Recusado RGPD» a
+                    // cópia gerida é travada): nesses casos o LF-332 mantém-se.
+                    && !\Illuminate\Notifications\DatabaseNotification::query()
+                        ->where('notifiable_type', \App\Models\User::class)
+                        ->where('notifiable_id', $internal->id)
+                        ->where('type', \App\Notifications\ProcessNoteAddedNotification::class)
+                        ->where('data->data->note_id', $processNote->id)
+                        ->exists()) {
                     $internal->notify(new \App\Notifications\ProcessNoteSiteAlertNotification([
                         'proposal_id' => $proposal->id,
                         'proposal_number' => $proposal->number,
@@ -7128,6 +7682,11 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
 
+        // LF-100472: o processo recusou o RGPD — não se mexe nos contactos dos bancos.
+        if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
+            abort(403, $refusal, self::REFUSAL_REASON_HEADER);
+        }
+
         $fields = array_intersect_key($data, array_flip(\App\Support\BankManagerPrecedence::FIELDS));
 
         \App\Models\ProposalBankManager::updateOrCreate(
@@ -7140,8 +7699,8 @@ class ProcessManagementController extends Controller
 
     /**
      * Send the process documents to the banks with the GC's personalised note.
-     * Gestora de Crédito / Super Gestora / CEO only. Bank emails are persisted in
-     * bank_contacts so they are reused next time.
+     * Gestora de Crédito / Super Gestora / CEO only. Bank emails are persisted
+     * per process (proposal_bank_managers), never in the shared bank_contacts.
      */
     public function sendDocumentsToBanks(Request $request, $id)
     {
@@ -7183,6 +7742,27 @@ class ProcessManagementController extends Controller
 
         $this->assertRecipientsAllowedForFinancingType($proposal, $validated['recipients']);
 
+        // LF-100464: nada sai para um banco de um processo fechado nem sem o
+        // consentimento RGPD vivo de TODOS os titulares.
+        if ($refusal = $proposal->outgoingSendRefusal()) {
+            return redirect()->back()->withErrors(['recipients' => $refusal]);
+        }
+
+        // Duplo clique / duplo envio: o mesmo pedido a chegar duas vezes em
+        // poucos segundos não pode pôr dois emails iguais no banco. A reserva é
+        // atómica (Cache::add) e é largada se nada tiver saído, para a GC poder
+        // tentar de novo.
+        $sendClaim = 'bank_send_claim:' . $proposal->id . ':' . sha1(json_encode([
+            $validated['note'],
+            $validated['subject'] ?? null,
+            $validated['recipients'],
+            $validated['document_ids'] ?? [],
+            array_map(fn ($f) => [$f->getClientOriginalName(), $f->getSize()], $request->file('attachments', [])),
+        ]));
+        if (!\Illuminate\Support\Facades\Cache::add($sendClaim, true, now()->addSeconds(20))) {
+            return redirect()->back()->with('success', 'Este envio já foi feito há instantes: não foi repetido.');
+        }
+
         // Os anexos só entram no disco debaixo do bloqueio do processo. O envio
         // que se segue já não fica dentro dele (não se prende uma linha durante
         // uma conversa SMTP): uma retirada que termine a meio do envio deixa sair
@@ -7205,7 +7785,13 @@ class ProcessManagementController extends Controller
             // Some of the selected files are unavailable on the server: the
             // send was blocked before anything left (LF-1119). The message
             // names the files and tells the GC what to do.
+            \Illuminate\Support\Facades\Cache::forget($sendClaim);
+
             return redirect()->back()->withErrors(['recipients' => $e->getMessage()]);
+        }
+
+        if (empty($sent)) {
+            \Illuminate\Support\Facades\Cache::forget($sendClaim);
         }
 
         if ($blocked) {
@@ -7443,18 +8029,10 @@ class ProcessManagementController extends Controller
             return [[], [], false, true, []];
         }
 
-        // Persist bank contacts (email + dados do gestor) so they are reused next
-        // time. Não sobrescreve com null: só atualiza os campos que vieram.
-        foreach ($recipients as $r) {
-            \App\Models\BankContact::updateOrCreate(
-                ['bank_name' => $r['bank_name']],
-                array_filter([
-                    'email' => $r['email'],
-                    'gestor_nome' => $r['gestor_nome'] ?? null,
-                    'gestor_contacto' => $r['gestor_contacto'] ?? null,
-                ], fn ($v) => $v !== null && $v !== '')
-            );
-        }
+        // LF-100449 (passo 1): o que a GC escreveu na grelha fica NESTE processo
+        // (proposal_bank_managers) e nunca no cadastro partilhado do banco, que
+        // só a página Bancos Mutuantes escreve.
+        $this->rememberRecipientsForProcess($proposal, $recipients);
 
         // No documents asked for is a decision ("send a message, attach
         // nothing"), so only build a ZIP when some were named — and only then
@@ -7727,6 +8305,12 @@ class ProcessManagementController extends Controller
             }
         }
 
+        // LF-1460: o que seguiu mesmo para um banco (o que entrou no ZIP) fica
+        // fechado para o cliente.
+        if (!empty($sent) && $zip) {
+            \App\Services\PropertyDocumentRequestService::lockSentToBank($proposal, $zip['ids'] ?? []);
+        }
+
         return [$sent, $failed, false, false, $failureReasons];
     }
 
@@ -7949,7 +8533,7 @@ class ProcessManagementController extends Controller
             'recipients.*.gestor_contacto' => 'nullable|string|max:255',
             'document_ids' => 'nullable|array',
             'document_ids.*' => 'integer',
-            'scheduled_at' => 'nullable|date',
+            'scheduled_at' => ['nullable', 'date', 'before:' . now()->addYears(2)->toDateTimeString()],
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
@@ -7998,9 +8582,11 @@ class ProcessManagementController extends Controller
             // Was missing, so a subject the GC typed on a SCHEDULED custom
             // email was stripped by validate() and never reached the send.
             'subject' => 'nullable|string|max:255',
-            'scheduled_at' => 'required|date|after:now',
+            // Teto (LF-100468): o ano 9999 passava a validação e dava um 500.
+            'scheduled_at' => ['required', 'date', 'after:now', 'before:' . now()->addYears(2)->toDateTimeString()],
         ], [
             'scheduled_at.after' => 'A data/hora do agendamento tem de ser no futuro.',
+            'scheduled_at.before' => 'A data/hora do agendamento não pode ir além de dois anos.',
             'recipients.min' => 'Selecione pelo menos um banco com email.',
             'attachments.max' => 'No máximo 10 anexos por email.',
             'attachments.*.max' => 'Cada anexo pode ter no máximo 15 MB.',
@@ -8013,17 +8599,28 @@ class ProcessManagementController extends Controller
 
         $this->assertRecipientsAllowedForFinancingType($proposal, $data['recipients']);
 
-        // Guarda os contactos (email + dados do gestor) para reutilização futura.
-        foreach ($data['recipients'] as $r) {
-            \App\Models\BankContact::updateOrCreate(
-                ['bank_name' => $r['bank_name']],
-                array_filter([
-                    'email' => $r['email'],
-                    'gestor_nome' => $r['gestor_nome'] ?? null,
-                    'gestor_contacto' => $r['gestor_contacto'] ?? null,
-                ], fn ($v) => $v !== null && $v !== '')
-            );
+        // LF-100464: o mesmo portão do envio imediato (e é repetido à hora de
+        // disparar, em banks:send-scheduled).
+        if ($refusal = $proposal->outgoingSendRefusal()) {
+            return redirect()->back()->withErrors(['recipients' => $refusal]);
         }
+
+        // Duplo clique: o mesmo agendamento (anexos incluídos) a chegar duas
+        // vezes não cria duas linhas. Reserva atómica, como no envio imediato.
+        $scheduleClaim = 'bank_schedule_claim:' . $proposal->id . ':' . sha1(json_encode([
+            $data['note'],
+            $data['subject'] ?? null,
+            $data['recipients'],
+            $data['document_ids'] ?? [],
+            $data['scheduled_at'],
+            array_map(fn ($f) => [$f->getClientOriginalName(), $f->getSize()], $request->file('attachments', [])),
+        ]));
+        if (!\Illuminate\Support\Facades\Cache::add($scheduleClaim, true, now()->addSeconds(20))) {
+            return redirect()->back()->with('success', 'Este agendamento já tinha sido feito: não foi repetido.');
+        }
+
+        // LF-100449 (passo 1): só a camada deste processo, nunca bank_contacts.
+        $this->rememberRecipientsForProcess($proposal, $data['recipients']);
 
         $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $data, $request) {
             \App\Models\ScheduledBankSend::create([
@@ -8042,6 +8639,9 @@ class ProcessManagementController extends Controller
                 'status' => 'pending',
                 'created_by' => Auth::id(),
             ]);
+            // LF-1460: um documento do imóvel agendado para um banco já não se
+            // apaga da página do cliente (o envio ficaria sem ele).
+            \App\Services\PropertyDocumentRequestService::lockSentToBank($proposal, $data['document_ids'] ?? []);
         });
 
         // Limpa o rascunho depois de agendado.
@@ -8077,6 +8677,11 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
+
+        // LF-100480: «Recusado RGPD» é terminal — nada se grava.
+        if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
+            abort(403, $refusal, self::REFUSAL_REASON_HEADER);
+        }
 
         if ($responded) {
             $proposal->banks_responded_at = now();
@@ -8263,6 +8868,11 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
 
+        // LF-100480: «Recusado RGPD» é terminal — nada se grava.
+        if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
+            abort(403, $refusal, self::REFUSAL_REASON_HEADER);
+        }
+
         if (!$muted) {
             $row = \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
                 ->where('bank_name', $data['bank_name'])
@@ -8307,6 +8917,11 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
+
+        // LF-100480: «Recusado RGPD» é terminal — nada se grava.
+        if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
+            abort(403, $refusal, self::REFUSAL_REASON_HEADER);
+        }
         $time = $data['time'] ?? null;
         $wasArmed = (bool) $proposal->banks_auto_reminders_enabled;
 
@@ -8752,6 +9367,72 @@ class ProcessManagementController extends Controller
      * (proposalAssignedToGc). Blocks a GC on another team's process.
      */
     /**
+     * Os contactos dos bancos como ESTE processo os resolve: o override do
+     * processo (proposal_bank_managers) por cima do cadastro partilhado, pela
+     * mesma BankManagerPrecedence do mapa. É o que a grelha de envio, o cartão
+     * «Comunicação com os Bancos» e o pré-preenchimento do mapa leem (LF-100449).
+     * Cada linha leva `overrides`, para o ecrã dizer o que é deste processo.
+     */
+    private function bankContactsResolvedFor(Proposal $proposal)
+    {
+        $pm = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
+            ->get()->keyBy('bank_name');
+
+        return $this->bankContactsFor($proposal)->map(function ($bc) use ($pm) {
+            $merged = \App\Support\BankManagerPrecedence::merge($bc, $pm[$bc->bank_name] ?? null);
+            foreach (\App\Support\BankManagerPrecedence::FIELDS as $field) {
+                $bc->setAttribute($field, $merged[$field]);
+            }
+            $bc->setAttribute('overrides', $merged['overrides']);
+
+            return $bc;
+        })->values();
+    }
+
+    /**
+     * Guarda o que a GC pôs na grelha de envio na camada DESTE processo
+     * (proposal_bank_managers). Nunca escreve em bank_contacts (LF-100449): uma
+     * correção feita num processo mudava o contacto em todos os outros, e os
+     * lembretes diários usam esse registo. Só grava os campos que diferem do que
+     * o processo já resolve, para um envio sem alterações não congelar no
+     * processo valores que o cadastro partilhado ainda pode corrigir.
+     *
+     * @param  array<int, array<string, mixed>>  $recipients
+     */
+    private function rememberRecipientsForProcess(Proposal $proposal, array $recipients): void
+    {
+        foreach ($recipients as $r) {
+            $bankName = $r['bank_name'] ?? null;
+            if (!is_string($bankName) || $bankName === '') {
+                continue;
+            }
+
+            $shared = \App\Models\BankContact::where('bank_name', $bankName)->first();
+            $own = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
+                ->where('bank_name', $bankName)->first();
+
+            $changed = [];
+            foreach (\App\Support\BankManagerPrecedence::FIELDS as $field) {
+                $sent = $r[$field] ?? null;
+                if ($sent === null || $sent === '') {
+                    continue;
+                }
+                $current = ($own->{$field} ?? null) ?: ($shared->{$field} ?? null);
+                if ($sent !== $current) {
+                    $changed[$field] = $sent;
+                }
+            }
+
+            if ($changed !== []) {
+                \App\Models\ProposalBankManager::updateOrCreate(
+                    ['proposal_id' => $proposal->id, 'bank_name' => $bankName],
+                    $changed
+                );
+            }
+        }
+    }
+
+    /**
      * The bank registry as this process may see it (LF-267).
      *
      * Every product but the exclusive ones gets the whole registry, unchanged.
@@ -9123,6 +9804,11 @@ class ProcessManagementController extends Controller
         $scenarioChanged = false;
         if ($request->has('scenario_type')) {
             $fine->scenario_type = $data['scenario_type'] ?? null;
+            // LF-1467: um cenário extra é de UM tipo; mudar o tipo da FINE tira-a
+            // dele (volta ao cenário de sempre do novo tipo).
+            if ($fine->isDirty('scenario_type')) {
+                $fine->scenario_key = null;
+            }
             $scenarioChanged = true;
         }
 
@@ -9154,6 +9840,7 @@ class ProcessManagementController extends Controller
                         $fine->bank_name,
                         $fine->scenario_type,
                         $fine->id,
+                        $fine->scenario_key,
                     );
                     $label = \App\Support\BankNameMatcher::normalize($fine->offer_label);
                     if ($slot->contains(fn ($f) => \App\Support\BankNameMatcher::normalize($f->offer_label ?? $f->bank_name) === $label)) {
@@ -9628,6 +10315,12 @@ class ProcessManagementController extends Controller
             return redirect()->back()->withErrors(['body' => 'Escreve o relatório antes de enviar.']);
         }
 
+        // LF-100464: nem com o processo fechado, nem sem o consentimento RGPD
+        // de todos os titulares: o relatório leva o link de escolha de banco.
+        if ($refusal = $proposal->outgoingSendRefusal()) {
+            return redirect()->back()->withErrors(['body' => $refusal]);
+        }
+
         // LF-100094: o relatório ao cliente TEM de passar pelo mesmo portão das
         // Definições de Email que todo o resto — nunca um envio invisível ao
         // painel. O tipo "client_report_sent" (Relatório enviado ao cliente)
@@ -9657,6 +10350,13 @@ class ProcessManagementController extends Controller
         // banco abriria numa comparação sem números.
         $scenarioIndex = (int) $request->input('scenario_index', $proposal->bank_choice_scenario_index ?? 0);
         $scenarios = \App\Services\SimulationMapService::scenariosFor($proposal);
+        // Mapa vazio: o relatório levava uma página de escolha sem números e o
+        // processo avançava para «Simulação de Bancos Enviada» (LF-100464).
+        if (empty($scenarios)) {
+            return redirect()->back()->withErrors([
+                'body' => 'O mapa de simulações está vazio: preenche pelo menos um cenário antes de enviar o relatório ao cliente.',
+            ]);
+        }
         if (! empty($scenarios)) {
             $chosen = collect($scenarios)->firstWhere('index', $scenarioIndex) ?? $scenarios[0];
             // scenarioIsPublishable — o MESMO portão que a página do cliente
@@ -10161,6 +10861,9 @@ class ProcessManagementController extends Controller
         $missing = [];
 
         $addedNames = [];
+        // LF-1460: os ids que entraram mesmo no ZIP (o fecho ao cliente dos
+        // documentos do imóvel segue o que foi, não o que foi pedido).
+        $addedIds = [];
         foreach ($documents as $document) {
             $name = $document->presentationFilename();
             if (in_array($name, $addedNames)) {
@@ -10178,6 +10881,7 @@ class ProcessManagementController extends Controller
                     $zip->addFromString($name, DocumentStorageService::getDecryptedContents($document));
                     $addedNames[] = $name;
                     $manifest[] = self::bankDocumentLabel($document, $name, $holderLabels);
+                    $addedIds[] = $document->id;
                 } catch (\Throwable $e) {
                     // Do not fall through to the raw file — that would send the
                     // bank the ciphertext under the document's own name.
@@ -10195,6 +10899,7 @@ class ProcessManagementController extends Controller
                 $zip->addFile($absolutePath, $name);
                 $addedNames[] = $name;
                 $manifest[] = self::bankDocumentLabel($document, $name, $holderLabels);
+                $addedIds[] = $document->id;
                 continue;
             }
 
@@ -10234,6 +10939,7 @@ class ProcessManagementController extends Controller
             // in the very record meant to prove what was sent.
             'manifest' => $manifest,
             'missing'  => $missing,
+            'ids'      => $addedIds,
         ];
     }
 
@@ -10287,9 +10993,13 @@ class ProcessManagementController extends Controller
 
         $holder = $document->account_holder_id !== null
             ? ($holderLabels[$document->account_holder_id] ?? null)
-            // No holder on a two-holder process is the shared checklist, which
-            // the picker groups under this same heading.
-            : (empty($holderLabels) ? null : 'Documentos Comuns');
+            // LF-1460: os documentos do imóvel vão no grupo «Imóvel», como no
+            // seletor (Detail.jsx bankAttachableDocuments).
+            : ($document->fundingRequiredDocument?->isPropertySlot()
+                ? 'Imóvel'
+                // No holder on a two-holder process is the shared checklist, which
+                // the picker groups under this same heading.
+                : (empty($holderLabels) ? null : 'Documentos Comuns'));
 
         return [
             'category' => $holder ? ($holder . ' · ' . $type) : $type,
@@ -10403,6 +11113,16 @@ class ProcessManagementController extends Controller
         $fundingProposal = $proposal->proposalDetails;
         $oldType = $fundingProposal->financing_type;
         $oldAcquisition = $fundingProposal->acquisition_value;
+
+        // LF-100475: sem o direito de etapa, o tipo não muda depois da
+        // documentação submetida — nada é gravado (nem as notas nem os valores
+        // deste mesmo envio), para nunca ficar tipo novo com documentos velhos.
+        if (($validated['financing_type'] ?? null) !== $oldType && $this->typeChangeLockedByStage($proposal)) {
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['financing_type' => self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL]);
+            }
+            return response()->json(['success' => false, 'message' => self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL], 422);
+        }
         $fundingProposal->financing_type = $validated['financing_type'] ?? null;
         $fundingProposal->notes = $validated['notes'] ?? null;
         $fundingProposal->down_payment = $validated['down_payment'] ?? null;
@@ -10419,6 +11139,17 @@ class ProcessManagementController extends Controller
         $fundingProposal->acquisition_value = $newAcquisition;
         $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $fundingProposal, $request, $oldType, $oldAcquisition, $newAcquisition) {
             $fundingProposal->save();
+
+            // LF-100475: tipo mudado ANTES de o cliente submeter (pedido feito,
+            // uploads parciais): os uploads ficam nos slots do tipo antigo e a
+            // página do cliente (que lê o tipo atual) contava «0 de N». Re-liga-os
+            // à lista nova na mesma gravação — sem mudar de etapa nem enviar
+            // email; os exclusivos do tipo antigo ficam como anexos, nada se
+            // apaga aqui. Com a documentação submetida/aprovada é o reenvio
+            // (resendDocsForTypeChange) que o faz.
+            if ($oldType !== $fundingProposal->financing_type && !$proposal->docs_submitted_at && !$proposal->docs_approved_at) {
+                \App\Services\FundingDocumentRequestService::relinkSlotDocumentsToCurrentType($proposal, deleteExclusive: false);
+            }
 
             // Log a Valor de Aquisição change to the process history.
             if ((float) $oldAcquisition !== (float) $newAcquisition) {
@@ -10495,32 +11226,67 @@ class ProcessManagementController extends Controller
         // rest of the map. `scenarios.*.banks` is `present|array` (not
         // `required`) so a scenario that momentarily has zero named banks does
         // not 422 the whole auto-save.
+        // Limites (LF-100468): todas as colunas do mapa são varchar(255) (o tipo
+        // de cenário e a fonte do seguro, 32), e uma célula é um valor simples.
+        // Sem isto um texto de 70 mil caracteres ou um array numa célula davam
+        // um 500 no autosave em vez de um 422.
+        $cell = function (string $attribute, mixed $value, \Closure $fail) {
+            if ($value === null || is_bool($value) || is_int($value) || is_float($value)) {
+                return;
+            }
+            if (!is_string($value)) {
+                $fail('Cada valor do mapa de simulações tem de ser um texto ou um número simples.');
+            } elseif (mb_strlen($value) > 255) {
+                $fail('Cada valor do mapa de simulações pode ter no máximo 255 caracteres.');
+            }
+        };
+        $bankRules = fn (string $prefix) => [
+            "{$prefix}.name" => 'required|string|max:255',
+            "{$prefix}.loan_amount" => [$cell],
+            "{$prefix}.expenses" => 'required|array|max:40',
+            "{$prefix}.expenses.*" => [$cell],
+            "{$prefix}.expenses.seguroVidaFonte" => 'nullable|string|max:32',
+            "{$prefix}.rates" => 'required|array|max:40',
+            "{$prefix}.rates.*" => [$cell],
+        ];
+
         if ($request->has('scenarios')) {
             $validated = $request->validate([
-                'scenarios' => 'required|array',
-                'scenarios.*.name' => 'nullable|string',
+                'scenarios' => 'required|list|max:20',
+                'scenarios.*.name' => 'nullable|string|max:255',
                 // LF-343: one of the five named rate scenarios. NULL keeps a
                 // free "multiopções" scenario (LF-303) or a map filled before.
                 'scenarios.*.type' => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Support\SimulationScenarioType::keys())],
-                'scenarios.*.loan_amount' => 'nullable|string',
+                // LF-1467: identidade de um cenário EXTRA do mesmo tipo.
+                'scenarios.*.key' => ['nullable', 'string', 'max:40', 'regex:/^[A-Za-z0-9_-]+$/'],
+                'scenarios.*.loan_amount' => 'nullable|string|max:255',
                 // LF-1150: IMT + Imposto do Selo são um valor DO CENÁRIO — não
                 // dependem do banco. Vem ao nível do cenário e é aplicado a
                 // todas as colunas que não tenham valor próprio.
-                'scenarios.*.impostos_escritura_comum' => 'nullable|string',
-                'scenarios.*.banks' => 'present|array',
-                'scenarios.*.banks.*.name' => 'required|string',
-                'scenarios.*.banks.*.expenses' => 'required|array',
-                'scenarios.*.banks.*.rates' => 'required|array',
-            ]);
+                'scenarios.*.impostos_escritura_comum' => 'nullable|string|max:255',
+                'scenarios.*.banks' => 'present|array|max:30',
+            ] + $bankRules('scenarios.*.banks.*'));
             $scenarios = $validated['scenarios'];
         } else {
             $validated = $request->validate([
-                'banks' => 'required|array',
-                'banks.*.name' => 'required|string',
-                'banks.*.expenses' => 'required|array',
-                'banks.*.rates' => 'required|array',
-            ]);
+                'banks' => 'required|array|max:30',
+            ] + $bankRules('banks.*'));
             $scenarios = [['name' => null, 'loan_amount' => null, 'banks' => $validated['banks']]];
+        }
+
+        // O mesmo banco duas vezes no mesmo cenário viola o índice único
+        // (processo, cenário, banco) e dava um 500; agora é um 422 que diz qual.
+        foreach ($scenarios as $scenario) {
+            $seen = [];
+            foreach (($scenario['banks'] ?? []) as $bankData) {
+                $key = mb_strtolower(trim((string) $bankData['name']));
+                if (isset($seen[$key])) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'scenarios' => 'O banco «' . $bankData['name'] . '» aparece duas vezes no mesmo cenário. Cada banco só pode ter uma coluna por cenário.',
+                    ]);
+                }
+                $seen[$key] = true;
+            }
         }
 
         // ---- Optimistic concurrency (MED-6) ----
@@ -10532,103 +11298,187 @@ class ProcessManagementController extends Controller
         // longer matches, someone else saved in between → 409, and the client
         // surfaces a conflict instead of clobbering.
         $expectedVersion = $request->has('base_version') ? (int) $request->input('base_version') : null;
-        if ($expectedVersion !== null) {
-            $currentVersion = (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0);
-            if ($currentVersion !== $expectedVersion) {
-                return response()->json([
-                    'success' => false,
-                    'conflict' => true,
-                    'message' => 'O mapa foi alterado por outro utilizador. Recarregue a página para ver a versão mais recente antes de guardar.',
-                    'current_version' => $currentVersion,
-                ], 409);
-            }
+        if ($expectedVersion === null) {
+            // O cliente (Detail.jsx) manda sempre o token; sem ele a gravação
+            // continua a ser aceite (testes, chamadas antigas), mas fica registada.
+            Log::info('Mapa de simulações gravado sem base_version', ['proposal_id' => $proposal->id, 'user_id' => Auth::id()]);
         }
 
         // Replace the whole map for this proposal (all scenarios), atomically
         // (MED-5): the DELETE and the re-INSERTs run in one transaction, so an
         // auto-save that fails mid-way can never leave a half-destroyed map.
-        $newVersion = DB::transaction(function () use ($proposal, $scenarios) {
-            // A etapa relida debaixo do bloqueio da linha, antes de reescrever o
-            // mapa: o canEditProposal() acima é uma leitura feita no início do
-            // pedido e a retirada pode ter terminado entretanto (LF-100200).
-            if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
-                abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
-            }
-
-            FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
-
-            foreach ($scenarios as $scenarioIndex => $scenario) {
-                // LF-1150 — o valor COMUM dos impostos da escritura deste
-                // cenário. `null` (chave ausente) = payload legado, anterior a
-                // esta funcionalidade: nesse caso cada coluna vale o que trouxer,
-                // exatamente como antes.
-                $hasShared = array_key_exists('impostos_escritura_comum', $scenario);
-                $sharedTax = $hasShared ? trim((string) ($scenario['impostos_escritura_comum'] ?? '')) : null;
-
-                foreach (($scenario['banks'] ?? []) as $bankData) {
-                    $expenses = $bankData['expenses'] ?? [];
-                    $rates = $bankData['rates'] ?? [];
-                    // Esta coluna segue o valor comum ou tem valor próprio?
-                    $taxIsOwn = filter_var($expenses['impostosEscrituraProprio'] ?? false, FILTER_VALIDATE_BOOLEAN);
-                    $ownTax = $expenses['impostosEscritura'] ?? null;
-                    // O valor EFETIVO da coluna, materializado por linha para que
-                    // o PDF, a página do cliente e o FineReportWriter continuem a
-                    // ler `impostos_escritura` sem saberem desta regra. Um valor
-                    // comum em branco nunca apaga o que a coluna traz — é assim
-                    // que um mapa gravado antes do LF-1150 sobrevive à primeira
-                    // gravação seguinte (nenhuma reescrita de dados).
-                    $effectiveTax = ($taxIsOwn || $sharedTax === null || $sharedTax === '')
-                        ? $ownTax
-                        : $sharedTax;
-                    FundingSimulationMap::create([
-                        'proposal_id' => $proposal->id,
-                        'scenario_index' => $scenarioIndex,
-                        'scenario_name' => $scenario['name'] ?? null,
-                        'scenario_type' => $scenario['type'] ?? null,
-                        // "Valor do empréstimo" agora é por banco.
-                        'loan_amount' => $bankData['loan_amount'] ?? ($expenses['valorEmprestimo'] ?? $scenario['loan_amount'] ?? null),
-                        'valor_aquisicao' => $expenses['valorAquisicao'] ?? null,
-                        'bank_name' => $bankData['name'],
-                        // LF-100233 — qual BankFine preencheu esta coluna
-                        // (aplicada pela GC), se alguma. Nunca validado contra
-                        // bank_fines aqui: uma FINE apagada depois disto tem de
-                        // deixar o id "pendurado" para o FineReportWriter o
-                        // detetar — não é reposto a null neste pedido.
-                        // Só um inteiro positivo: is_numeric aceitava "-5" e "1e30",
-                        // que numa coluna UNSIGNED davam um 500 no autosave.
-                        'source_bank_fine_id' => ctype_digit((string) ($expenses['sourceBankFineId'] ?? '')) && (int) $expenses['sourceBankFineId'] > 0
-                            ? (int) $expenses['sourceBankFineId']
-                            : null,
-                        // "Valor do crédito" is stored in the legacy "mensalidade" column.
-                        'mensalidade' => $expenses['valorCredito'] ?? $expenses['mensalidade'] ?? null,
-                        // "Mensalidade" (valor da prestação) — the monthly instalment.
-                        'prestacao' => $expenses['prestacao'] ?? null,
-                        'duracao' => $expenses['duracao'] ?? null,
-                        'seguro_vida' => $expenses['seguroVida'] ?? null,
-                        // Proveniência do seguro de vida (linha 340): "simulador_lf"
-                        // quando veio do nosso simulador Real Vida. Nunca da FINE.
-                        'seguro_vida_fonte' => $expenses['seguroVidaFonte'] ?? null,
-                        'multirriscos' => $expenses['multirriscos'] ?? null,
-                        'outras_obrigacoes' => $expenses['outrasObrigacoes'] ?? null,
-                        'custos_operacao' => $expenses['custosOperacao'] ?? null,
-                        // IMT + Imposto do Selo — linha própria, nunca somados ao
-                        // DPA, e (LF-1150) iguais em todas as colunas do cenário
-                        // salvo quando a coluna declara valor próprio.
-                        'impostos_escritura' => $effectiveTax,
-                        'impostos_escritura_comum' => $hasShared ? ($sharedTax === '' ? null : $sharedTax) : null,
-                        'impostos_escritura_proprio' => $taxIsOwn,
-                        'despesas_totais' => $expenses['despesasTotais'] ?? null,
-                        'spread' => $rates['spread'] ?? null,
-                        'euribor' => $rates['euribor'] ?? null,
-                        // Estrutura da taxa em texto — o que se comunica em vez de
-                        // uma prestação futura projetada (decisão D2 de 20/08).
-                        'estrutura_taxa' => $rates['estruturaTaxa'] ?? null,
-                    ]);
+        //
+        // LF-100474: a verificação de versão vive DENTRO da transação, depois do
+        // bloqueio da linha do processo. Fora dela, 8 gravações com a mesma
+        // base_version passavam todas a verificação e a última apagava as outras
+        // (200,409,200,200,200,409,409,200). Com o bloqueio, a segunda lê a
+        // versão já escrita pela primeira e leva 409.
+        try {
+            $outcome = DB::transaction(function () use ($proposal, $scenarios, $expectedVersion) {
+                // A etapa relida debaixo do bloqueio da linha, antes de reescrever o
+                // mapa: o canEditProposal() acima é uma leitura feita no início do
+                // pedido e a retirada pode ter terminado entretanto (LF-100200).
+                if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
+                    abort(403, self::RGPD_WITHDRAWN_REFUSAL, self::REFUSAL_REASON_HEADER);
                 }
-            }
 
-            return (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0);
-        });
+                if ($expectedVersion !== null) {
+                    $currentVersion = (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0);
+                    if ($currentVersion !== $expectedVersion) {
+                        return ['conflict' => $currentVersion];
+                    }
+                }
+
+                // LF-1467: os cenários extra que o mapa gravado tinha. Quem desaparece
+                // neste pedido foi apagado pela GC (ver abaixo).
+                $previousKeys = FundingSimulationMap::where('proposal_id', $proposal->id)
+                    ->whereNotNull('scenario_key')->distinct()->pluck('scenario_key')->all();
+                // As linhas desses cenários (nome, colunas e valores): a FINE que volta
+                // ao base leva a sua coluna com ela (ver returnFinesToBaseScenario).
+                $previousRows = FundingSimulationMap::where('proposal_id', $proposal->id)
+                    ->whereNotNull('scenario_key')->orderBy('id')->get();
+                $mapWasSaved = FundingSimulationMap::where('proposal_id', $proposal->id)->exists();
+
+                FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
+
+                // LF-1467: o nome de um cenário extra nunca é vazio nem repete o de
+                // outro extra do mesmo tipo, nem o rótulo do base («Taxa mista») —
+                // o cliente, o relatório e a Mida distinguem-nos por ele. O editor
+                // já o impede; isto é a rede. Os nomes acertados voltam na resposta.
+                $usedExtraNames = [];
+                $renamedExtras = [];
+                foreach ($scenarios as $scenarioIndex => $scenario) {
+                    $scenarioName = $scenario['name'] ?? null;
+                    if (($scenario['key'] ?? null) !== null && $scenario['key'] !== '') {
+                        $typeKey = (string) ($scenario['type'] ?? '');
+                        $scenarioName = self::uniqueExtraScenarioName((string) $scenarioName, $scenario['type'] ?? null, $usedExtraNames[$typeKey] ?? []);
+                        $usedExtraNames[$typeKey][] = \App\Support\BankNameMatcher::normalize($scenarioName);
+                        if ($scenarioName !== ($scenario['name'] ?? null)) {
+                            $renamedExtras[$scenario['key']] = $scenarioName;
+                        }
+                    }
+                    // LF-1150 — o valor COMUM dos impostos da escritura deste
+                    // cenário. `null` (chave ausente) = payload legado, anterior a
+                    // esta funcionalidade: nesse caso cada coluna vale o que trouxer,
+                    // exatamente como antes.
+                    $hasShared = array_key_exists('impostos_escritura_comum', $scenario);
+                    $sharedTax = $hasShared ? trim((string) ($scenario['impostos_escritura_comum'] ?? '')) : null;
+
+                    foreach (($scenario['banks'] ?? []) as $bankData) {
+                        $expenses = $bankData['expenses'] ?? [];
+                        $rates = $bankData['rates'] ?? [];
+                        // Esta coluna segue o valor comum ou tem valor próprio?
+                        $taxIsOwn = filter_var($expenses['impostosEscrituraProprio'] ?? false, FILTER_VALIDATE_BOOLEAN);
+                        $ownTax = $expenses['impostosEscritura'] ?? null;
+                        // O valor EFETIVO da coluna, materializado por linha para que
+                        // o PDF, a página do cliente e o FineReportWriter continuem a
+                        // ler `impostos_escritura` sem saberem desta regra. Um valor
+                        // comum em branco nunca apaga o que a coluna traz — é assim
+                        // que um mapa gravado antes do LF-1150 sobrevive à primeira
+                        // gravação seguinte (nenhuma reescrita de dados).
+                        $effectiveTax = ($taxIsOwn || $sharedTax === null || $sharedTax === '')
+                            ? $ownTax
+                            : $sharedTax;
+                        FundingSimulationMap::create([
+                            'proposal_id' => $proposal->id,
+                            'scenario_index' => $scenarioIndex,
+                            'scenario_name' => $scenarioName,
+                            'scenario_type' => $scenario['type'] ?? null,
+                            'scenario_key' => ($scenario['key'] ?? null) !== '' ? ($scenario['key'] ?? null) : null,
+                            // "Valor do empréstimo" agora é por banco.
+                            'loan_amount' => $bankData['loan_amount'] ?? ($expenses['valorEmprestimo'] ?? $scenario['loan_amount'] ?? null),
+                            'valor_aquisicao' => $expenses['valorAquisicao'] ?? null,
+                            'bank_name' => $bankData['name'],
+                            // LF-100233 — qual BankFine preencheu esta coluna
+                            // (aplicada pela GC), se alguma. Nunca validado contra
+                            // bank_fines aqui: uma FINE apagada depois disto tem de
+                            // deixar o id "pendurado" para o FineReportWriter o
+                            // detetar — não é reposto a null neste pedido.
+                            // Só um inteiro positivo: is_numeric aceitava "-5" e "1e30",
+                            // que numa coluna UNSIGNED davam um 500 no autosave.
+                            'source_bank_fine_id' => ctype_digit((string) ($expenses['sourceBankFineId'] ?? '')) && (int) $expenses['sourceBankFineId'] > 0
+                                ? (int) $expenses['sourceBankFineId']
+                                : null,
+                            // "Valor do crédito" is stored in the legacy "mensalidade" column.
+                            'mensalidade' => $expenses['valorCredito'] ?? $expenses['mensalidade'] ?? null,
+                            // "Mensalidade" (valor da prestação) — the monthly instalment.
+                            'prestacao' => $expenses['prestacao'] ?? null,
+                            'duracao' => $expenses['duracao'] ?? null,
+                            'seguro_vida' => $expenses['seguroVida'] ?? null,
+                            // Proveniência do seguro de vida (linha 340): "simulador_lf"
+                            // quando veio do nosso simulador Real Vida. Nunca da FINE.
+                            'seguro_vida_fonte' => $expenses['seguroVidaFonte'] ?? null,
+                            'multirriscos' => $expenses['multirriscos'] ?? null,
+                            'outras_obrigacoes' => $expenses['outrasObrigacoes'] ?? null,
+                            'custos_operacao' => $expenses['custosOperacao'] ?? null,
+                            // IMT + Imposto do Selo — linha própria, nunca somados ao
+                            // DPA, e (LF-1150) iguais em todas as colunas do cenário
+                            // salvo quando a coluna declara valor próprio.
+                            'impostos_escritura' => $effectiveTax,
+                            'impostos_escritura_comum' => $hasShared ? ($sharedTax === '' ? null : $sharedTax) : null,
+                            'impostos_escritura_proprio' => $taxIsOwn,
+                            'despesas_totais' => $expenses['despesasTotais'] ?? null,
+                            'spread' => $rates['spread'] ?? null,
+                            'euribor' => $rates['euribor'] ?? null,
+                            // Estrutura da taxa em texto — o que se comunica em vez de
+                            // uma prestação futura projetada (decisão D2 de 20/08).
+                            'estrutura_taxa' => $rates['estruturaTaxa'] ?? null,
+                        ]);
+                    }
+                }
+
+                // LF-1467: um cenário extra apagado devolve as suas FINEs ao cenário
+                // de sempre (chave a NULL), na MESMA transação. Sem isto ficavam
+                // com uma chave que já não existe: listadas em «FINEs submetidas»
+                // mas sem alimentar cenário nenhum (sem link para o cliente, a
+                // Mida ignora-as, fora do Substituir). Só as chaves que ESTAVAM no
+                // mapa gravado: a FINE de um «Novo cenário» acabado de submeter
+                // ainda não tem separador gravado e não pode perder a chave num
+                // autosave que começou antes dele. Compara com as chaves do
+                // pedido (não com as linhas): um separador momentaneamente sem
+                // bancos nomeados continua a existir.
+                //
+                // Também as chaves órfãs (uma FINE com chave que o mapa gravado não
+                // tinha), mas só quando já havia mapa gravado: com mapa, o «Novo
+                // cenário» grava o separador na mesma transação (e muda a versão,
+                // logo um autosave antigo leva 409); sem mapa, o separador só existe
+                // no editor até ao 1.º autosave.
+                $keptKeys = collect($scenarios)->pluck('key')->filter()->all();
+                $candidateKeys = $previousKeys;
+                if ($mapWasSaved) {
+                    $candidateKeys = array_merge($candidateKeys, \App\Models\BankFine::where('proposal_id', $proposal->id)
+                        ->whereNotNull('scenario_key')->distinct()->pluck('scenario_key')->all());
+                }
+                $removedKeys = array_values(array_unique(array_diff($candidateKeys, $keptKeys)));
+                $returned = $removedKeys
+                    ? $this->returnFinesToBaseScenario($proposal, $removedKeys, $previousRows)
+                    : ['ids' => [], 'columns' => []];
+
+                return [
+                    'version' => (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0),
+                    'returned' => $returned,
+                    'renamed' => $renamedExtras,
+                ];
+            });
+        } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+            // O índice único (processo, cenário, banco) usa uma colagem que também
+            // ignora acentos («Crédito Agrícola» = «Credito Agricola»): o que a
+            // comparação em PHP não apanha chega aqui. A transação já desfez tudo.
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'scenarios' => 'Há dois bancos com o mesmo nome (ignorando maiúsculas e acentos) no mesmo cenário. Cada banco só pode ter uma coluna por cenário.',
+            ]);
+        }
+
+        if (isset($outcome['conflict'])) {
+            return response()->json([
+                'success' => false,
+                'conflict' => true,
+                'message' => 'O mapa foi alterado por outro utilizador. Recarregue a página para ver a versão mais recente antes de guardar.',
+                'current_version' => $outcome['conflict'],
+            ], 409);
+        }
+        $newVersion = $outcome['version'];
+        $returnedFines = $outcome['returned']['ids'] ?? [];
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
@@ -10642,7 +11492,174 @@ class ProcessManagementController extends Controller
             'success' => true,
             'message' => 'Simulation map updated successfully',
             'version' => $newVersion,
+            // LF-1467: FINEs que voltaram ao cenário base (separador apagado): o
+            // editor recarrega a lista «FINEs submetidas».
+            'returned_fine_ids' => $returnedFines,
+            // E as colunas que vieram com elas para o separador base.
+            'returned_columns' => $outcome['returned']['columns'] ?? [],
+            // LF-1467: nome final de cada cenário extra que o servidor acertou
+            // (vazio ou repetido), por chave — o editor passa a mostrá-lo.
+            'scenario_names' => (object) ($outcome['renamed'] ?? []),
         ]);
+    }
+
+    /**
+     * LF-1467 — o nome de um cenário extra: o dado, ou «<tipo> <n>» se vier
+     * vazio; nunca o rótulo do cenário base do mesmo tipo («Taxa mista») nem um
+     * nome em $taken (normalizados) — esses levam « (n)».
+     */
+    private static function uniqueExtraScenarioName(string $name, ?string $type, array $taken): string
+    {
+        $typeLabel = \App\Support\SimulationScenarioType::label($type) ?? 'Cenário';
+        $taken[] = \App\Support\BankNameMatcher::normalize($typeLabel);
+        $name = trim(preg_replace('/\s+/u', ' ', $name));
+        $isTaken = fn (string $candidate) => in_array(\App\Support\BankNameMatcher::normalize($candidate), $taken, true);
+        if ($name === '') {
+            for ($n = 2; $n < 99 && $isTaken("{$typeLabel} {$n}"); $n++);
+
+            return "{$typeLabel} {$n}";
+        }
+        return self::uniqueWithSuffix($name, $taken);
+    }
+
+    /**
+     * LF-1467 — $name, ou «$name (n)» com o 1.º n livre em $taken (normalizados).
+     * Um « (n)» que o nome já traga sai antes do sufixo: nunca «Obras (2) (2)».
+     */
+    private static function uniqueWithSuffix(string $name, array $taken): string
+    {
+        $isTaken = fn (string $candidate) => in_array(\App\Support\BankNameMatcher::normalize($candidate), $taken, true);
+        $unique = mb_substr($name, 0, \App\Models\BankFine::OFFER_LABEL_MAX);
+        if (! $isTaken($unique)) {
+            return $unique;
+        }
+        $stem = trim(preg_replace('/\s*\(\d+\)$/u', '', $name));
+        $stem = $stem !== '' ? $stem : $name;
+        for ($n = 2; $n < 99; $n++) {
+            $unique = mb_substr($stem, 0, \App\Models\BankFine::OFFER_LABEL_MAX - 5) . " ({$n})";
+            if (! $isTaken($unique)) {
+                break;
+            }
+        }
+
+        return $unique;
+    }
+
+    /**
+     * LF-1467 — as FINEs de cenários extra que deixaram de existir voltam ao
+     * cenário de sempre do seu tipo (chave a NULL), SEMPRE como OFERTA EXTRA
+     * (offer_label «<banco> – <cenário>», o mecanismo da «Nova coluna»), nunca
+     * como a principal do banco. Porquê: a coluna do banco no base tem números
+     * que essa FINE não produziu (de outra FINE, ou escritos à mão); tornar a
+     * que volta principal punha o «Ver FINE» do cliente a abri-la por trás
+     * desses números (revisões B r2 HIGH e A r3 MED-1).
+     *
+     * A coluna vem com ela: os valores que a FINE tinha no separador apagado
+     * passam ao separador base como coluna extra com esse nome, ligada à FINE —
+     * o cliente vê-a e nada se escreve de novo. Sem valores lá (ou sem base do
+     * tipo), fica só a oferta, sem coluna. Uma FINE que já era oferta mantém o
+     * nome. Nomes repetidos levam « (n)». Locked: chamar dentro da transação do
+     * mapa, DEPOIS de gravadas as linhas novas.
+     *
+     * @param  \Illuminate\Support\Collection  $previousRows  linhas extra do mapa gravado (antes de apagar)
+     * @return array{ids: array<int>, columns: array<int, array{scenario_type: ?string, bank: array}>}
+     */
+    private function returnFinesToBaseScenario(Proposal $proposal, array $keys, $previousRows): array
+    {
+        $fines = \App\Models\BankFine::where('proposal_id', $proposal->id)
+            ->whereIn('scenario_key', $keys)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+        $names = [];
+        $rowOfFine = [];
+        $copied = [];
+        foreach ($previousRows as $row) {
+            if (in_array($row->scenario_key, $keys, true)) {
+                $names[$row->scenario_key] ??= $row->scenario_name;
+                if ($row->source_bank_fine_id) {
+                    $rowOfFine[(int) $row->source_bank_fine_id] ??= $row;
+                }
+            }
+        }
+
+        foreach ($fines as $fine) {
+            $oldKey = $fine->scenario_key;
+            $fine->scenario_key = null;
+            if ($fine->purged_at !== null) {
+                $fine->save();
+                continue;
+            }
+            $oldRow = $rowOfFine[$fine->id] ?? null;
+            $type = $oldRow?->scenario_type ?? $fine->scenario_type;
+            // O separador base do tipo, como acabou de ser gravado.
+            $baseRows = FundingSimulationMap::where('proposal_id', $proposal->id)
+                ->whereNull('scenario_key')
+                ->when($type !== null, fn ($q) => $q->where('scenario_type', $type), fn ($q) => $q->whereNull('scenario_type'))
+                ->orderBy('scenario_index')->orderBy('id')->get();
+            $baseIndex = $baseRows->first()?->scenario_index;
+            $baseTab = $baseIndex === null ? collect() : $baseRows->where('scenario_index', $baseIndex);
+
+            // Nomes tomados: as ofertas do banco no base e as colunas do separador base.
+            $bank = $fine->bank_contact_id ? \App\Models\BankContact::find($fine->bank_contact_id) : null;
+            $slot = $this->lockedFineSlot($proposal, $bank, $fine->bank_name, $fine->scenario_type, $fine->id);
+            $taken = $slot->toBase()->map(fn ($f) => \App\Support\BankNameMatcher::normalize($f->offer_label ?? $f->bank_name))
+                ->merge($baseTab->toBase()->map(fn ($r) => \App\Support\BankNameMatcher::normalize((string) $r->bank_name)))
+                ->all();
+
+            if (trim((string) $fine->offer_label) !== '') {
+                $label = $fine->offer_label;
+            } else {
+                $column = $oldRow?->bank_name ?: (string) $fine->bank_name;
+                $scenarioName = trim((string) ($names[$oldKey] ?? ''));
+                $label = ($scenarioName !== '' ? \App\Models\BankFine::offerColumnName($column, $scenarioName) : null)
+                    ?? \App\Models\BankFine::offerColumnName($column, 'Outro cenário')
+                    ?? mb_substr($column . ' – Outro cenário', 0, \App\Models\BankFine::OFFER_LABEL_MAX);
+            }
+            $fine->offer_label = self::uniqueWithSuffix($label, $taken);
+            $fine->save();
+
+            // Só os valores da coluna (fora o que é do cenário ou da linha).
+            $values = $oldRow === null ? [] : \Illuminate\Support\Arr::except($oldRow->getAttributes(), [
+                'id', 'proposal_id', 'scenario_index', 'scenario_name', 'scenario_type', 'scenario_key',
+                'impostos_escritura_comum', 'created_at', 'updated_at',
+            ]);
+            if ($oldRow !== null && $baseIndex !== null && \App\Services\SimulationMapService::bankColumnHasValue($values)) {
+                $first = $baseTab->first();
+                $common = $first->impostos_escritura_comum;
+                // Os impostos da coluna são os do separador de onde vem (o valor
+                // efetivo que lá tinha, comum desse separador ou próprio): ficam
+                // PRÓPRIOS, senão o comum do base reescrevia-os no autosave seguinte
+                // (revisão A r4 LOW-1).
+                if (trim((string) ($values['impostos_escritura'] ?? '')) !== '') {
+                    $values['impostos_escritura_proprio'] = true;
+                }
+                $copied[] = FundingSimulationMap::create(array_merge($values, [
+                    'proposal_id' => $proposal->id,
+                    'scenario_index' => $baseIndex,
+                    'scenario_name' => $first->scenario_name,
+                    'scenario_type' => $first->scenario_type,
+                    'scenario_key' => null,
+                    'impostos_escritura_comum' => $common,
+                    'bank_name' => $fine->offer_label,
+                    'source_bank_fine_id' => $fine->id,
+                ]));
+            }
+        }
+
+        return [
+            'ids' => $fines->pluck('id')->all(),
+            // As colunas copiadas para o base, na forma de scenariosFor(): o editor
+            // junta-as ao seu separador base ANTES de adotar a versão nova, ou o
+            // autosave seguinte (com essa versão) apagava-as (revisão A r4 MED).
+            'columns' => array_map(fn ($row) => [
+                'scenario_type' => $row->scenario_type,
+                'bank' => \Illuminate\Support\Arr::except($row->fresh()->getAttributes(), [
+                    'id', 'proposal_id', 'scenario_index', 'scenario_name', 'scenario_type', 'scenario_key',
+                    'impostos_escritura_comum', 'created_at', 'updated_at',
+                ]),
+            ], $copied),
+        ];
     }
 
     /**
@@ -10791,6 +11808,8 @@ class ProcessManagementController extends Controller
                 'fine_purpose' => self::finePurpose($result['extracted'] ?? []),
                 'confidence' => $result['confidence'],
                 'extracted' => $result['extracted'],
+                // De onde veio o texto (text|ocr|vision): o diálogo de revisão avisa a GC para confirmar com o documento.
+                'source' => $result['source'] ?? 'text',
                 'low_confidence_threshold' => (float) config('services.fine.low_confidence_threshold', 0.7),
             ] + $this->fineBankMismatch($result['extracted'] ?? [], $validated['bank_name'] ?? null)
               + $this->fineBankSuggestion($result['extracted'] ?? [], $validated['bank_options'] ?? []));
@@ -10823,6 +11842,62 @@ class ProcessManagementController extends Controller
                 'message' => $e->getMessage() ?: 'Não foi possível analisar a FINE.',
             ], 422);
         }
+    }
+
+    /**
+     * LF-100130 — «Cancelar» no diálogo de revisão da FINE analisada. A análise
+     * grava o PDF e a FineExtraction ANTES da confirmação; sem isto o ficheiro
+     * ficava no disco privado para sempre. Mesma autorização do analyzeFine.
+     * Idempotente: cancelar uma extração já cancelada responde 200.
+     */
+    public function cancelAnalysedFine(Request $request, $id, $extractionId)
+    {
+        if (! config('services.fine.enabled')) {
+            abort(404);
+        }
+
+        $this->checkBankManagerAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
+
+        $extraction = FineExtraction::where('id', $extractionId)
+            ->where('proposal_id', $proposal->id)
+            ->firstOrFail();
+
+        if ($extraction->status === FineExtraction::STATUS_CANCELLED || $extraction->purged_at !== null) {
+            return response()->json(['success' => true]);
+        }
+
+        // A extração ainda corre: apagar agora o ficheiro deixaria o fim da corrida
+        // reescrever a linha como «completed» sem stored_path (o expurgo salta-a).
+        if ($extraction->status === 'processing') {
+            return response()->json([
+                'success' => false,
+                'message' => 'A análise ainda está a decorrer; tente cancelar dentro de instantes.',
+            ], 409);
+        }
+
+        if ($extraction->isApplied()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Esta FINE já foi submetida e não pode ser cancelada aqui.',
+            ], 409);
+        }
+
+        if (! $extraction->discardUnapplied(FineExtraction::STATUS_CANCELLED)) {
+            Log::warning('FINE cancel: could not delete the stored file', [
+                'proposal_id' => $proposal->id,
+                'extraction_id' => $extraction->id,
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Não foi possível apagar o ficheiro da FINE analisada.',
+            ], 500);
+        }
+
+        return response()->json(['success' => true]);
     }
 
     /**
@@ -11097,15 +12172,23 @@ class ProcessManagementController extends Controller
             // oferta nova com o seu nome (offer_label). Ausente = não há
             // conflito; havendo, a resposta é 409 e nada é apagado.
             // «main» = a oferta principal do banco, quando o lugar só tem ofertas a mais.
-            'fine_action'     => ['nullable', 'string', \Illuminate\Validation\Rule::in(['replace', 'new_offer', 'main'])],
+            'fine_action'     => ['nullable', 'string', \Illuminate\Validation\Rule::in(['replace', 'new_offer', 'main', 'new_scenario'])],
             'replace_fine_id' => ['nullable', 'integer', 'required_if:fine_action,replace'],
             'offer_label'     => ['nullable', 'string', 'max:' . \App\Models\BankFine::OFFER_LABEL_MAX, 'required_if:fine_action,new_offer'],
+            // LF-1467 — «Novo cenário»: outro caso (montante / finalidade) do
+            // mesmo tipo de taxa. O nome é o do separador do mapa.
+            'scenario_name'   => ['nullable', 'string', 'max:' . \App\Models\BankFine::OFFER_LABEL_MAX, 'required_if:fine_action,new_scenario'],
+            // O cenário EXTRA onde esta FINE entra (um «Novo cenário» criado
+            // antes); ausente = o cenário de sempre do tipo.
+            'scenario_key'    => ['nullable', 'string', 'max:40', 'regex:/^[A-Za-z0-9_-]+$/'],
         ], [
             'scenario_type.in' => 'Cenário inválido.',
-            'fine_action.in' => 'Escolha substituir a FINE existente ou criar um novo cenário de comparação.',
+            'fine_action.in' => 'Escolha substituir a FINE existente, juntar uma coluna neste cenário ou criar um novo cenário.',
             'replace_fine_id.required_if' => 'Escolha a FINE a substituir.',
-            'offer_label.required_if' => 'Dê um nome ao novo cenário de comparação.',
-            'offer_label.max' => 'O nome do novo cenário de comparação pode ter até ' . \App\Models\BankFine::OFFER_LABEL_MAX . ' caracteres.',
+            'offer_label.required_if' => 'Dê um nome à nova coluna.',
+            'offer_label.max' => 'O nome da nova coluna pode ter até ' . \App\Models\BankFine::OFFER_LABEL_MAX . ' caracteres.',
+            'scenario_name.required_if' => 'Dê um nome ao novo cenário.',
+            'scenario_name.max' => 'O nome do novo cenário pode ter até ' . \App\Models\BankFine::OFFER_LABEL_MAX . ' caracteres.',
         ]);
 
         // Scope the extraction to THIS proposal, and require a completed analysis:
@@ -11188,11 +12271,32 @@ class ProcessManagementController extends Controller
         // que lhes apontavam passam para a nova (aqui e no frontend, que devolve
         // o estado dele no próximo autosave).
         $replacedIds = [];
-        $result = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $bank, $bankName, $labelBank, $scenarioType, $storedPath, $extraction, $action, $validated, $existingPayload, &$replacedIds) {
+        $createdScenario = null;
+        // LF-1467: o cenário EXTRA onde esta FINE entra (null = o de sempre).
+        // «Novo cenário» abre um cenário próprio: chave nova, e a FINE é a
+        // principal do banco nele — não há lugar a partilhar com ninguém.
+        $targetKey = $validated['scenario_key'] ?? null;
+        $newScenario = $action === 'new_scenario';
+        $result = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $bank, $bankName, $labelBank, $scenarioType, $storedPath, $extraction, $action, $validated, $existingPayload, &$replacedIds, $targetKey, $newScenario, &$createdScenario) {
             // The slot, read under the process lock; the rules that decide what
             // this FINE does in it are shared with the manual upload.
-            $sameSlot = $this->lockedFineSlot($proposal, $bank, $bankName, $scenarioType);
-            $choice = self::fineSlotChoice($sameSlot, $action, $validated['replace_fine_id'] ?? null, $validated['offer_label'] ?? null, $labelBank);
+            // LF-1467: entrar num cenário extra que o mapa gravado não tem (apagado,
+            // ou inventado) deixava a FINE sem cenário nenhum: recusa-se.
+            if (! $newScenario && $targetKey !== null
+                && ! \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)->where('scenario_key', $targetKey)->exists()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Esse cenário já não existe no mapa. Atualize a página e escolha outro separador.',
+                ], 422);
+            }
+            if ($newScenario) {
+                $targetKey = \Illuminate\Support\Str::lower((string) \Illuminate\Support\Str::ulid());
+                $sameSlot = collect();
+                $choice = ['offer_label' => null, 'replace' => collect()];
+            } else {
+                $sameSlot = $this->lockedFineSlot($proposal, $bank, $bankName, $scenarioType, null, $targetKey);
+                $choice = self::fineSlotChoice($sameSlot, $action, $validated['replace_fine_id'] ?? null, $validated['offer_label'] ?? null, $labelBank);
+            }
             if (isset($choice['refusal'])) {
                 $refusal = $choice['refusal'];
 
@@ -11211,6 +12315,7 @@ class ProcessManagementController extends Controller
                 'bank_contact_id' => $bank?->id,
                 'bank_name'       => $bankName,
                 'scenario_type'   => $scenarioType,
+                'scenario_key'    => $targetKey,
                 'offer_label'     => $offerLabel,
                 'path'            => $storedPath,
                 'original_name'   => $extraction->original_filename,
@@ -11222,6 +12327,13 @@ class ProcessManagementController extends Controller
                 \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
                     ->whereIn('source_bank_fine_id', $replacedIds)
                     ->update(['source_bank_fine_id' => $bankFine->id]);
+            }
+
+            // LF-1467: o separador do «Novo cenário» nasce AQUI, na mesma transação
+            // que a FINE — a chave sozinha, sem separador, deixava a FINE em
+            // cenário nenhum até um autosave que podia nunca chegar.
+            if ($newScenario) {
+                $createdScenario = $this->createExtraScenarioTab($proposal, $bankFine, (string) $labelBank, (string) ($validated['scenario_name'] ?? ''));
             }
 
             return $bankFine;
@@ -11236,7 +12348,65 @@ class ProcessManagementController extends Controller
             'success' => true,
             'bank_fine' => $this->finePayload($proposal, $result),
             'replaced_fine_ids' => $replacedIds,
+            // LF-1467: o separador criado (nome final, sem repetidos) e a nova versão do mapa.
+            'scenario' => $createdScenario,
         ]);
+    }
+
+    /**
+     * LF-1467 — o separador de um «Novo cenário»: uma linha de mapa (a coluna do
+     * banco, já ligada à FINE) com a chave e o nome. O nome é o que a GC deu,
+     * com sufixo « (n)» se outro cenário extra do mesmo tipo (ou o base) já o
+     * tem. Um processo sem mapa gravado leva também a linha do cenário base.
+     * Locked: chamar dentro de writeUnlessRgpdWithdrawn.
+     *
+     * @return array{key:string, name:string, map_version:int, base_version:int}
+     */
+    private function createExtraScenarioTab(Proposal $proposal, \App\Models\BankFine $fine, string $bankColumn, string $requestedName): array
+    {
+        $taken = \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
+            ->whereNotNull('scenario_key')
+            ->when(
+                $fine->scenario_type !== null,
+                fn ($q) => $q->where('scenario_type', $fine->scenario_type),
+                fn ($q) => $q->whereNull('scenario_type')
+            )
+            ->pluck('scenario_name')
+            ->map(fn ($n) => \App\Support\BankNameMatcher::normalize((string) $n))
+            ->all();
+        $unique = self::uniqueExtraScenarioName($requestedName, $fine->scenario_type, $taken);
+        $column = $bankColumn !== '' ? $bankColumn : (string) $fine->bank_name;
+
+        // A versão do mapa ANTES deste separador: o editor só adota a nova se o
+        // seu token for esta. Com outro token (outra GC gravou entretanto), o
+        // seu próximo autosave tem de continuar a dar 409 — adotar às cegas
+        // apagava as colunas da outra GC (revisão A r2 HIGH-1).
+        $baseVersion = (int) (\App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0);
+        $maxIndex = \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)->max('scenario_index');
+        if ($maxIndex === null) {
+            // Processo sem mapa gravado: grava-se também o cenário base do tipo
+            // (a coluna do banco), senão a chave ficava órfã até ao 1.º autosave
+            // e a FINE caía no base ao lado da principal (revisão A r2 LOW-1).
+            \App\Models\FundingSimulationMap::create([
+                'proposal_id' => $proposal->id,
+                'scenario_index' => 0,
+                'scenario_type' => $fine->scenario_type,
+                'bank_name' => $column,
+            ]);
+            $maxIndex = 0;
+        }
+        \App\Models\FundingSimulationMap::create([
+            'proposal_id' => $proposal->id,
+            'scenario_index' => (int) $maxIndex + 1,
+            'scenario_name' => $unique,
+            'scenario_type' => $fine->scenario_type,
+            'scenario_key' => $fine->scenario_key,
+            'bank_name' => $column,
+            'source_bank_fine_id' => $fine->id,
+        ]);
+        $version = (int) \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)->max('id');
+
+        return ['key' => $fine->scenario_key, 'name' => $unique, 'map_version' => $version, 'base_version' => $baseVersion];
     }
 
     /**
@@ -11247,10 +12417,17 @@ class ProcessManagementController extends Controller
      * offer of BCP). Purged rows are records of deleted FINEs, not FINEs.
      * Locked for update: call it inside writeUnlessRgpdWithdrawn.
      */
-    private function lockedFineSlot(Proposal $proposal, ?\App\Models\BankContact $bank, ?string $bankName, ?string $scenarioType, ?int $exceptId = null)
+    private function lockedFineSlot(Proposal $proposal, ?\App\Models\BankContact $bank, ?string $bankName, ?string $scenarioType, ?int $exceptId = null, ?string $scenarioKey = null)
     {
         return \App\Models\BankFine::where('proposal_id', $proposal->id)
             ->when($exceptId !== null, fn ($q) => $q->whereKeyNot($exceptId))
+            // LF-1467: um cenário extra do mesmo tipo é outro lugar; sem chave,
+            // o lugar de sempre (as FINEs anteriores têm todas chave NULL).
+            ->when(
+                $scenarioKey !== null,
+                fn ($q) => $q->where('scenario_key', $scenarioKey),
+                fn ($q) => $q->whereNull('scenario_key')
+            )
             ->when(
                 $scenarioType !== null,
                 fn ($q) => $q->where('scenario_type', $scenarioType),
@@ -11391,6 +12568,7 @@ class ProcessManagementController extends Controller
             'bank_contact_id' => $fine->bank_contact_id,
             'bank_name'       => $fine->bank_name,
             'scenario_type'   => $fine->scenario_type,
+            'scenario_key'    => $fine->scenario_key,
             'scenario_label'  => \App\Support\SimulationScenarioType::label($fine->scenario_type),
             'offer_label'     => $fine->offer_label,
             'original_name'   => $fine->original_name,
@@ -11984,6 +13162,11 @@ class ProcessManagementController extends Controller
             abort(403, 'Não tens permissão para associar o Parceiro de Negócio neste processo.');
         }
 
+        // LF-100480: «Recusado RGPD» é terminal — nada se grava.
+        if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
+            abort(403, $refusal, self::REFUSAL_REASON_HEADER);
+        }
+
         $newPartner = null;
         if (!empty($validated['new_partner']['email'])) {
             // Memória de contactos: o email é a chave natural — associar "o
@@ -12062,6 +13245,11 @@ class ProcessManagementController extends Controller
 
         if (!$this->canAssignGc($proposal)) {
             abort(403, 'Não tens permissão para atribuir a Gestor(a) de Crédito neste processo.');
+        }
+
+        // LF-100480: «Recusado RGPD» é terminal — nada se grava.
+        if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
+            abort(403, $refusal, self::REFUSAL_REASON_HEADER);
         }
 
         // Assignable targets are the Super Gestor(a) de Crédito and every Gestor(a)
@@ -12237,6 +13425,8 @@ class ProcessManagementController extends Controller
 
             // The process emails (LF-100372): same reason, no foreign key.
             \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
+            // Os emails ao cliente (LF-1459): também sem chave estrangeira.
+            \App\Services\ProcessClientEmailService::deleteRowsFor((int) $proposal->id);
 
             // Delete the proposal
             $proposal->delete();
@@ -12247,6 +13437,7 @@ class ProcessManagementController extends Controller
             // linhas e sem o processo, nenhuma retirada os voltaria a alcançar.
             \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
             \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
+            \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
 
             Log::info('Credit process deleted by CEO', [
                 'proposal_id' => $id,

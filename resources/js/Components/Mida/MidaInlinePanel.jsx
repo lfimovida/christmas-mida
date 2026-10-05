@@ -125,6 +125,7 @@ export default function MidaInlinePanel({ context = null }) {
                 className="border-t p-2 flex items-end gap-2 bg-white rounded-b-xl"
             >
                 <textarea
+                    data-lf-draft
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={(e) => {

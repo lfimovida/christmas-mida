@@ -371,8 +371,10 @@ class ProcessEmailController extends Controller
         // Only the ones that went out: a failed attempt has its own key and
         // stays in «Emails enviados». Older notes have no Message-ID and still
         // show; they just cannot be answered back into the process.
+        // LF-1459: os emails do «Enviar email ao cliente» (com anexos) entram
+        // da mesma maneira — guardam o Message-ID para a resposta voltar.
         $notes = ProposalEmailLog::where('proposal_id', $proposal->id)
-            ->where('email_type_key', ProcessManagementController::PROCESS_NOTE_EMAIL_TYPE)
+            ->whereIn('email_type_key', [ProcessManagementController::PROCESS_NOTE_EMAIL_TYPE, \App\Services\ProcessClientEmailService::TYPE_KEY])
             ->orderByDesc('sent_at')
             ->limit(50)
             ->get()
@@ -389,6 +391,8 @@ class ProcessEmailController extends Controller
                 'day'       => $l->sent_at?->toDateString(),
                 'daily_reminder'  => false,
                 'note'            => true,
+                'client_email'    => $l->email_type_key === \App\Services\ProcessClientEmailService::TYPE_KEY,
+                'attachments_count' => (int) ($l->context['attachments_count'] ?? 0),
                 'recipient_label' => $l->recipient_name ?: $l->recipient_email,
             ]);
 

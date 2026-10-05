@@ -2266,6 +2266,8 @@ class ProposalsController extends Controller
 
             // The process emails (LF-100372): no foreign key either.
             \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
+            // Os emails ao cliente (LF-1459): também sem chave estrangeira.
+            \App\Services\ProcessClientEmailService::deleteRowsFor((int) $proposal->id);
 
             // Delete the proposal
             $proposal->delete();
@@ -2275,6 +2277,7 @@ class ProposalsController extends Controller
             // Os ficheiros da conversa (LF-100371), depois do commit.
             \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
             \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
+            \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
 
             Log::info('Funding proposal deleted by CEO', [
                 'proposal_id' => $id,

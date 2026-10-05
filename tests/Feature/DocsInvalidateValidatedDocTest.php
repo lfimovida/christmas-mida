@@ -655,7 +655,7 @@ class DocsInvalidateValidatedDocTest extends TestCase
             ->assertSessionHasNoErrors()
             ->assertSessionHas('success', fn ($m) => str_contains($m, 'O envio agendado aos bancos foi cancelado'));
 
-        $this->assertSame('cancelled', $pending->fresh()->status);
+        $this->assertSame('failed', $pending->fresh()->status);
         $this->assertSame('sent', $alreadySent->fresh()->status);
 
         // The scheduled time arrives: nothing goes to the bank.
@@ -663,7 +663,7 @@ class DocsInvalidateValidatedDocTest extends TestCase
         $this->artisan('banks:send-scheduled')->assertExitCode(0);
         $this->travelBack();
 
-        $this->assertSame('cancelled', $pending->fresh()->status);
+        $this->assertSame('failed', $pending->fresh()->status);
         $this->assertTrue(
             ProposalStatusHistory::where('proposal_id', $proposal->id)
                 ->where('description', 'like', '%Envios agendados aos bancos cancelados: 1%')

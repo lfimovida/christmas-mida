@@ -248,16 +248,14 @@ export default function SendToBanksModal({
                 {/* Grelha de bancos — mesma estrutura da box "Comunicação com os
                     Bancos": uma linha por banco, com gestor, email e contacto. */}
                 <p className="text-sm text-gray-600 mb-1">Escolhe os Bancos que receberão os documentos:</p>
-                {/* Estes três campos parecem ser deste processo e não são: o envio
-                    grava-os em `bank_contacts`, que tem uma linha por BANCO e
-                    nenhuma por processo. Corrigir aqui um email muda-o para toda
-                    a equipa, em todos os processos — e sem isto escrito, parece
-                    uma correção local e inofensiva. */}
+                {/* Estes três campos são deste processo (LF-100449): o envio grava
+                    só as diferenças em `proposal_bank_managers`, nunca em
+                    `bank_contacts` (uma linha por BANCO, partilhada por todos). */}
                 <p className="text-xs text-gray-500 mb-3 flex items-start gap-1.5">
                     <FaExclamationTriangle className="shrink-0 text-accent mt-0.5" />
                     <span>
-                        O gestor, email e contacto são do <strong>cadastro partilhado por todos os processos</strong> —
-                        o que alterares aqui passa a valer para toda a equipa. Podes geri-los em{' '}
+                        O gestor, email e contacto que alterares aqui <strong>ficam só neste processo</strong>; o
+                        padrão de cada banco só se altera em{' '}
                         <a href={route('bancos-mutuantes.index')} className="underline font-semibold" target="_blank" rel="noreferrer">
                             Bancos Mutuantes
                         </a>.

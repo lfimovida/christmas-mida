@@ -324,6 +324,32 @@ class ProcessTimelineTest extends TestCase
         $this->assertSame('Lido', $byKey['whatsapp:' . $rows['waOut']->id]['status']['label']);
     }
 
+    public function test_client_emails_and_stage_emails_render_as_platform_rows_with_their_context(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7002');
+        $manual = ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => 'process_client_email', 'recipient_email' => 'cliente@x.test',
+            'recipient_name' => 'Cliente X', 'subject' => 'Processo nº 7002 — Documentos', 'sent_at' => now()->subMinutes(2),
+            'context' => ['body_preview' => 'Olá, envio em anexo', 'is_manual' => true, 'cc' => true, 'client_email_id' => 1, 'attachments_count' => 1],
+        ]);
+        $stage = ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => 'funding_approved_client', 'recipient_email' => 'cliente@x.test',
+            'subject' => 'Crédito aprovado', 'sent_at' => now()->subMinute(), 'context' => ['new_stage' => 'Crédito Aprovado'],
+        ]);
+
+        $items = collect($this->tl($gc, $proposal, ['limit' => 50])->assertOk()->json('items'))->keyBy('key');
+
+        $m = $items['platform:' . $manual->id];
+        $this->assertSame('out', $m['direction']);
+        $this->assertSame('Olá, envio em anexo', $m['preview']);
+        $this->assertContains('Manual', $m['meta']['badges']);
+        $this->assertContains('Cópia', $m['meta']['badges']);
+        $this->assertNotEmpty($m['title']);
+        $this->assertStringNotContainsString('_', $m['title']);
+        $this->assertContains('Etapa: Crédito Aprovado', $items['platform:' . $stage->id]['meta']['badges']);
+    }
+
     public function test_cursor_pages_walk_every_item_exactly_once_even_with_ties_in_the_same_second(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');

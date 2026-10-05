@@ -54,7 +54,7 @@ export default function NotificationsIndex({ auth, notifications }) {
             'funding_deeded_client': 'Financiamento Escriturado',
             'process_assigned': 'Processo Atribuído',
             'process_note_added': 'Nova Nota no Processo',
-            'whatsapp_client_replied': 'Cliente Respondeu por WhatsApp',
+            'whatsapp_client_replied': 'Mensagem de WhatsApp',
             'mailbox_connection_failed': 'Caixa de Email Desligada',
             'policy_created': 'Apólice Criada',
             'policy_status_changed': 'Estado da Apólice Alterado',
@@ -95,6 +95,11 @@ export default function NotificationsIndex({ auth, notifications }) {
         // which don't have a stored title.
         if (type === 'policy_payment_at_risk' && Number(notification.data?.data?.count ?? 1) > 1) {
             return 'Apólices em Risco';
+        }
+        // LF-1459 — a resposta do cliente pelo link do «Enviar email ao
+        // cliente» chega pelo mesmo aviso, com o seu próprio título.
+        if (type === 'funding_documents_submitted' && notification.data?.data?.signed_reply) {
+            return 'Documento assinado recebido';
         }
         return titles[type] || notification.data?.title || 'Notificação';
     };
@@ -153,13 +158,15 @@ export default function NotificationsIndex({ auth, notifications }) {
                 // LF-100372 — a caixa ligada deixou de aceitar a palavra-passe.
                 return `A tua caixa ${data.mailbox_email || 'de email'} deixou de estar ligada — volta a ligá-la em Email`;
             case 'whatsapp_client_replied': {
-                // O prazo vem à frente de propósito: a Meta só deixa responder
-                // em texto livre durante 24 horas, e é isso que decide se esta
-                // notificação ainda serve para alguma coisa quando for lida.
+                // LF-1462: nunca o texto nem o nome do cliente. O prazo vem à
+                // frente de propósito: a Meta só deixa responder em texto livre
+                // durante 24 horas, e é isso que decide se esta notificação
+                // ainda serve para alguma coisa quando for lida. Várias
+                // mensagens seguidas no mesmo processo são UMA entrada (count).
                 const processRef = data.proposal_number || `#${data.proposal_id || 'N/A'}`;
-                const who = data.client_name || 'O cliente';
+                const many = Number(data.count) > 1 ? ` (${data.count} mensagens)` : '';
                 const until = data.reply_until ? ` — responde até ${data.reply_until}` : '';
-                return `${who} escreveu por WhatsApp no processo ${processRef}${until}`;
+                return `Nova mensagem de WhatsApp — processo nº ${processRef}${many}${until}`;
             }
             case 'policy_created':
                 return `Nova apólice criada: ${data.policy_number || 'N/A'}`;
@@ -178,6 +185,12 @@ export default function NotificationsIndex({ auth, notifications }) {
                 const who = data.client_name ? ` — cliente ${data.client_name}` : '';
                 if (data.reason === 'client_explicit') {
                     return `Cliente recusou o consentimento RGPD na proposta ${ref}${who}. Proposta marcada como recusada.`;
+                }
+                if (data.reason === 'client_withdrew_post_acceptance') {
+                    return `Cliente retirou o consentimento RGPD na proposta ${ref}${who}. Dados removidos e proposta marcada como recusada.`;
+                }
+                if (data.reason === 'late_addition_explicit') {
+                    return `Titular acrescentado a meio recusou o consentimento RGPD na proposta ${ref}${who}. O processo mantém-se.`;
                 }
                 return `Consentimento RGPD não recebido a tempo na proposta ${ref}${who}. Proposta marcada como recusada.`;
             }
@@ -199,6 +212,11 @@ export default function NotificationsIndex({ auth, notifications }) {
             }
             case 'funding_documents_submitted': {
                 const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
+                if (data.signed_reply) {
+                    const n = Number(data.documents_count || 1);
+                    const who1 = data.client_name ? ` ${data.client_name}` : '';
+                    return `Cliente${who1} respondeu com ${n} ${n === 1 ? 'documento assinado' : 'documentos assinados'} no processo ${ref} — por validar`;
+                }
                 const who = data.client_name ? ` de ${data.client_name}` : '';
                 const count = data.documents_count
                     ? (data.documents_total
@@ -457,7 +475,6 @@ export default function NotificationsIndex({ auth, notifications }) {
             case 'funding_deeded':
             case 'funding_rgpd_signed':
             case 'process_note_added':
-            case 'whatsapp_client_replied':
             case 'process_assigned':
             case 'rgpd_consent_expired':
             case 'rgpd_consent_confirmed':
@@ -476,6 +493,17 @@ export default function NotificationsIndex({ auth, notifications }) {
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {
                     router.visit(route('process.detail', { processId }));
+                } else {
+                    router.visit(route('processes'));
+                }
+                break;
+            }
+
+            case 'whatsapp_client_replied': {
+                // LF-1462: directo à conversa, não ao topo do processo.
+                const processId = data.proposal_id || notification.data?.related_model_id;
+                if (processId) {
+                    router.visit(route('process.detail', { processId }) + '#conversa-whatsapp');
                 } else {
                     router.visit(route('processes'));
                 }
