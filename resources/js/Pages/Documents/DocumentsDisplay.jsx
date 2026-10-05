@@ -189,7 +189,7 @@ const DocumentDisplay = ({ auth, documents }) => {
             <div className="mt-5">
                 {/* LF-251: barra de pesquisa sobre todos os documentos. */}
                 <div className="mb-4 relative">
-                    <IoSearch className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
+                    <IoSearch className="absolute left-4 top-1/2 -translate-y-1/2 text-neutral-600" size={18} />
                     <input
                         type="text"
                         value={search}
@@ -202,7 +202,7 @@ const DocumentDisplay = ({ auth, documents }) => {
                             type="button"
                             onClick={() => setSearch("")}
                             title="Limpar pesquisa"
-                            className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-primary"
+                            className="absolute right-4 top-1/2 -translate-y-1/2 text-neutral-600 hover:text-primary"
                         >
                             <IoClose size={18} />
                         </button>
@@ -240,14 +240,14 @@ const DocumentDisplay = ({ auth, documents }) => {
                         {isSearching ? (
                             searchResults.length === 0 ? (
                                 <div className="text-center py-12">
-                                    <IoSearch className="mx-auto text-gray-300" size={64} />
-                                    <p className="text-gray-500 text-lg mt-4">
+                                    <IoSearch className="mx-auto text-neutral-600" size={64} />
+                                    <p className="text-neutral-600 text-lg mt-4">
                                         Nenhum documento encontrado para “{search}”.
                                     </p>
                                 </div>
                             ) : (
                                 <>
-                                    <p className="text-xs text-gray-400">
+                                    <p className="text-xs text-neutral-600">
                                         {searchResults.length} resultado{searchResults.length === 1 ? "" : "s"} para “{search}”
                                     </p>
                                     <div className="grid grid-cols-[1fr_auto] sm:grid-cols-4 gap-4">
@@ -265,7 +265,7 @@ const DocumentDisplay = ({ auth, documents }) => {
                                                 <IoDocumentTextSharp className="text-accent shrink-0" size="40" />
                                                 <div className="flex flex-col min-w-0">
                                                     <span className="text-sm truncate">{itemData.name}</span>
-                                                    <span className="text-gray-400 text-xs">{itemData.extension}</span>
+                                                    <span className="text-neutral-600 text-xs">{itemData.extension}</span>
                                                 </div>
                                             </div>
                                             <span className="hidden sm:block text-sm text-center">{itemData.updated_date}</span>

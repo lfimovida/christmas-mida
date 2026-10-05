@@ -181,7 +181,7 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                                                 {files.map((file) => {
                                                     const fm = FILE_META[file.state] || FILE_META.waiting;
                                                     return (
-                                                        <li key={file.id} className="flex flex-col gap-1 rounded-lg bg-[#F5F5F5] px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                                                        <li key={file.id} className="flex flex-col gap-1 rounded-lg bg-neutral-50 px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
                                                             <div className="min-w-0">
                                                                 <p className="break-all text-sm text-black">{file.name}</p>
                                                                 {/* The row badge already says «Aceite»: not repeated per file. */}

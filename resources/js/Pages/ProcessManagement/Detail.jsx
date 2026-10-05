@@ -1127,10 +1127,10 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
                                 onChange={(e) => setPartnerSearch(e.target.value)}
                                 placeholder="Pesquisar nome, email ou telefone"
                                 aria-label="Pesquisar Parceiro de Negócio"
-                                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
+                                className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
                             />
                             {partnerQuery && partnerMatchCount === 0 && (
-                                <p className="text-xs text-gray-500">Nenhum parceiro corresponde à pesquisa.</p>
+                                <p className="text-xs text-neutral-600">Nenhum parceiro corresponde à pesquisa.</p>
                             )}
                             <select
                                 value={selectedId}
@@ -1178,8 +1178,8 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
                         </div>
                         <div className="flex flex-col gap-1 min-w-0">
                             <p className="text-neutral-900 font-medium text-sm sm:text-base break-words">{partner.name}</p>
-                            <p className="text-gray-600 text-xs sm:text-sm">{partner.phone}</p>
-                            <p className="text-gray-600 text-xs sm:text-sm break-words">{partner.email}</p>
+                            <p className="text-neutral-700 text-xs sm:text-sm">{partner.phone}</p>
+                            <p className="text-neutral-700 text-xs sm:text-sm break-words">{partner.email}</p>
                         </div>
                     </div>
                 ) : (
@@ -1188,7 +1188,7 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
                     // entirely otherwise), so instead of a fake contact shell with an
                     // empty avatar we show a quiet empty state; the "Associar" action
                     // lives in the header.
-                    <p className="text-gray-400 text-sm italic">Ainda sem Parceiro de Negócio associado.</p>
+                    <p className="text-neutral-600 text-sm italic">Ainda sem Parceiro de Negócio associado.</p>
                 )
             )}
         </div>
@@ -1429,17 +1429,17 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
                 Descontinuado pedem-no no modal do motivo.) */}
             {canEdit && onResendClientEmailChange && currentStage !== persistedStage
                 && STAGES_WITH_CLIENT_EMAIL_NO_REASON.includes(currentStage) && (
-                <label className="flex items-start gap-2 mb-3 text-sm text-gray-700">
+                <label className="flex items-start gap-2 mb-3 text-sm text-neutral-800">
                     <input
                         type="checkbox"
-                        className="mt-0.5 rounded border-gray-300"
+                        className="mt-0.5 rounded-lg border-neutral-200"
                         checked={!!resendClientEmail}
                         onChange={(e) => onResendClientEmailChange(e.target.checked)}
                         disabled={isSaving}
                     />
                     <span>
                         Enviar de novo o email ao cliente
-                        <span className="block text-xs text-gray-500">
+                        <span className="block text-xs text-neutral-600">
                             Só conta se o cliente já recebeu o email desta etapa; sem isto, não é repetido.
                         </span>
                     </span>
@@ -2105,7 +2105,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                             type="button"
                             onClick={() => setRepairOpen(true)}
                             disabled={resendingDocs}
-                            className="px-4 py-1.5 rounded-full bg-accent text-white text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
+                            className="px-4 py-1.5 rounded-full bg-accent text-accent-foreground text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
                         >
                             Reenviar e devolver
                         </button>
@@ -2154,7 +2154,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                                     title={docsReminderSentToday
                                         ? 'Já foi enviado um lembrete a este cliente hoje'
                                         : `Pede confirmação e envia ao cliente só os ${docsMissing} documentos em falta`}
-                                    className="px-4 py-1.5 rounded-full bg-accent text-white text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
+                                    className="px-4 py-1.5 rounded-full bg-accent text-accent-foreground text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
                                 >
                                     {docsReminderSentToday ? 'Lembrado hoje' : `Lembrar cliente (${docsMissing} em falta)`}
                                 </button>
@@ -2851,7 +2851,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                         ))}
                                         {canAttach && (
                                             <div className="ml-7 space-y-1">
-                                                <p className="text-xs font-bold text-gray-600">
+                                                <p className="text-xs font-bold text-neutral-700">
                                                     Anexo para o cliente (opcional) — PDF até 100 MB ou imagem JPG/PNG até 5 MB
                                                 </p>
                                                 {/* The platform's pt-PT file field (LF-100384): the
@@ -2861,10 +2861,10 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                                     file={attachment}
                                                     accept={WHATSAPP_ATTACHMENT_ACCEPT}
                                                     onChange={(e) => setAttachment(e.target.files?.[0] || null)}
-                                                    buttonClassName="bg-white text-primary hover:bg-gray-100 border border-gray-200"
+                                                    buttonClassName="bg-white text-primary hover:bg-neutral-50 border border-neutral-100"
                                                 />
                                                 {attachment && !attachmentProblem && (
-                                                    <p className="text-xs text-gray-500">
+                                                    <p className="text-xs text-neutral-600">
                                                         Segue por WhatsApp a seguir ao texto da nota.{" "}
                                                         <button type="button" onClick={clearAttachment} className="font-bold underline underline-offset-2">Remover</button>
                                                     </p>
@@ -2894,13 +2894,13 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
 
                             {/* LF-100467 — destinatário explícito da cópia ao cliente. */}
                             {showRecipient && (
-                                <div className="bg-gray-100 rounded-xl px-4 py-3 space-y-1.5" data-testid="note-recipient">
-                                    <label htmlFor="note-recipient-select" className="block text-sm font-bold text-gray-700">Enviar ao cliente: a quem?</label>
+                                <div className="bg-neutral-50 rounded-2xl px-4 py-3 space-y-1.5" data-testid="note-recipient">
+                                    <label htmlFor="note-recipient-select" className="block text-sm font-bold text-neutral-800">Enviar ao cliente: a quem?</label>
                                     <select
                                         id="note-recipient-select"
                                         value={holderId}
                                         onChange={(e) => setHolderId(e.target.value)}
-                                        className="w-full rounded-lg border-gray-300 text-sm"
+                                        className="w-full rounded-lg border-neutral-200 text-sm"
                                     >
                                         {recipients.map((r) => (
                                             <option key={r.id} value={String(r.id)}>{r.label}{r.name ? ` ${r.name}` : ''}</option>
@@ -2912,7 +2912,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                         </p>
                                     )}
                                     {selectedRecipient && (
-                                        <p className="text-xs text-gray-600">
+                                        <p className="text-xs text-neutral-700">
                                             {channels.whatsapp && <span>WhatsApp: {selectedRecipient.phone || 'sem telefone'}</span>}
                                             {channels.whatsapp && channels.email && ' · '}
                                             {channels.email && <span>Email: {selectedRecipient.email || 'sem email'}</span>}
@@ -3123,7 +3123,7 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                 {' '}O que é esta FINE?
             </p>
             {canBeMain && (
-                <label className="flex items-start gap-2 text-xs sm:text-sm text-gray-800 mb-2 cursor-pointer">
+                <label className="flex items-start gap-2 text-xs sm:text-sm text-neutral-900 mb-2 cursor-pointer">
                     <input
                         type="radio"
                         name={radioName}
@@ -3134,11 +3134,11 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                     />
                     <span>
                         <strong>Submeter como a FINE principal do banco</strong>
-                        <span className="block text-xs text-gray-600">Este banco não tem FINE principal neste cenário: esta fica na coluna «{bankName}», e as outras mantêm-se.</span>
+                        <span className="block text-xs text-neutral-700">Este banco não tem FINE principal neste cenário: esta fica na coluna «{bankName}», e as outras mantêm-se.</span>
                     </span>
                 </label>
             )}
-            <label className="flex items-start gap-2 text-xs sm:text-sm text-gray-800 mb-2 cursor-pointer">
+            <label className="flex items-start gap-2 text-xs sm:text-sm text-neutral-900 mb-2 cursor-pointer">
                 <input
                     type="radio"
                     name={radioName}
@@ -3149,7 +3149,7 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                 />
                 <span>
                     <strong>Substituir a FINE existente</strong>
-                    <span className="block text-xs text-gray-600">É a versão atualizada da mesma FINE: a anterior é apagada e esta fica no lugar dela, na mesma coluna do mapa.</span>
+                    <span className="block text-xs text-neutral-700">É a versão atualizada da mesma FINE: a anterior é apagada e esta fica no lugar dela, na mesma coluna do mapa.</span>
                 </span>
             </label>
             {choice === 'replace' && conflicts.length > 1 && (
@@ -3157,7 +3157,7 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                     aria-label="FINE a substituir"
                     value={replaceFineId || ''}
                     onChange={(e) => onChange({ replaceFineId: e.target.value })}
-                    className="w-full rounded-lg px-3 py-2 mb-2 text-sm bg-white text-gray-800 border border-amber-200 focus:ring-2 focus:ring-primary"
+                    className="w-full rounded-lg px-3 py-2 mb-2 text-sm bg-white text-neutral-900 border border-amber-200 focus:ring-2 focus:ring-primary"
                 >
                     <option value="">Escolher a FINE a substituir…</option>
                     {conflicts.map(f => (
@@ -3165,7 +3165,7 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                     ))}
                 </select>
             )}
-            <label className="flex items-start gap-2 text-xs sm:text-sm text-gray-800 cursor-pointer">
+            <label className="flex items-start gap-2 text-xs sm:text-sm text-neutral-900 cursor-pointer">
                 <input
                     type="radio"
                     name={radioName}
@@ -3176,12 +3176,12 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                 />
                 <span>
                     <strong>Nova coluna neste cenário</strong>
-                    <span className="block text-xs text-gray-600">É outra oferta do mesmo banco para o mesmo caso: as duas FINEs ficam, em colunas lado a lado, no mesmo cenário.</span>
+                    <span className="block text-xs text-neutral-700">É outra oferta do mesmo banco para o mesmo caso: as duas FINEs ficam, em colunas lado a lado, no mesmo cenário.</span>
                 </span>
             </label>
             {choice === 'new_offer' && (
                 <div className="mt-2 pl-6">
-                    <label className="block text-xs font-semibold text-gray-700 mb-1" htmlFor={inputId}>
+                    <label className="block text-xs font-semibold text-neutral-800 mb-1" htmlFor={inputId}>
                         Nome da nova coluna (cabeçalho)
                     </label>
                     <input
@@ -3190,9 +3190,9 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                         maxLength={60}
                         value={offerLabel || ''}
                         onChange={(e) => onChange({ offerLabel: e.target.value })}
-                        className="w-full rounded-lg px-3 py-2 text-sm bg-white text-gray-800 border border-amber-200 focus:ring-2 focus:ring-primary"
+                        className="w-full rounded-lg px-3 py-2 text-sm bg-white text-neutral-900 border border-amber-200 focus:ring-2 focus:ring-primary"
                     />
-                    <p className="text-xs text-gray-600 mt-1">
+                    <p className="text-xs text-neutral-700 mt-1">
                         {offerName
                             ? <>A coluna vai chamar-se <strong>«{offerName}»</strong>.</>
                             : <>Escreva o que distingue esta oferta (ex.: «{bankName} – Aquisição + obras»).</>}
@@ -3200,7 +3200,7 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                 </div>
             )}
             {allowNewScenario && (
-                <label className="flex items-start gap-2 text-xs sm:text-sm text-gray-800 mt-2 cursor-pointer">
+                <label className="flex items-start gap-2 text-xs sm:text-sm text-neutral-900 mt-2 cursor-pointer">
                     <input
                         type="radio"
                         name={radioName}
@@ -3211,13 +3211,13 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                     />
                     <span>
                         <strong>Novo cenário</strong>
-                        <span className="block text-xs text-gray-600">É outro caso (montante ou finalidade diferentes): abre um separador novo no mapa, com tabela própria, onde entram depois as FINEs dos outros bancos para esse caso. A FINE existente mantém-se onde está.</span>
+                        <span className="block text-xs text-neutral-700">É outro caso (montante ou finalidade diferentes): abre um separador novo no mapa, com tabela própria, onde entram depois as FINEs dos outros bancos para esse caso. A FINE existente mantém-se onde está.</span>
                     </span>
                 </label>
             )}
             {allowNewScenario && choice === 'new_scenario' && (
                 <div className="mt-2 pl-6">
-                    <label className="block text-xs font-semibold text-gray-700 mb-1" htmlFor={scenarioInputId}>
+                    <label className="block text-xs font-semibold text-neutral-800 mb-1" htmlFor={scenarioInputId}>
                         Nome do novo cenário (nome do separador)
                     </label>
                     <input
@@ -3226,9 +3226,9 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
                         maxLength={60}
                         value={scenarioName || ''}
                         onChange={(e) => onChange({ scenarioName: e.target.value })}
-                        className="w-full rounded-lg px-3 py-2 text-sm bg-white text-gray-800 border border-amber-200 focus:ring-2 focus:ring-primary"
+                        className="w-full rounded-lg px-3 py-2 text-sm bg-white text-neutral-900 border border-amber-200 focus:ring-2 focus:ring-primary"
                     />
-                    <p className="text-xs text-gray-600 mt-1">
+                    <p className="text-xs text-neutral-700 mt-1">
                         Pode mudar o nome mais tarde, no próprio separador.
                     </p>
                 </div>
@@ -5104,7 +5104,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 {removeScenarioAsk && (
                     <div data-testid="remove-scenario-confirm">
                         <h2 id="remove-scenario-title" className="text-xl font-bold text-neutral-900 mb-3">Remover o cenário «{removeScenarioAsk.label}»?</h2>
-                        <p className="text-sm text-gray-600 mb-4">
+                        <p className="text-sm text-neutral-700 mb-4">
                             Este cenário tem {removeScenarioAsk.count === 1 ? '1 FINE' : `${removeScenarioAsk.count} FINEs`}: voltam ao cenário base do mesmo tipo de taxa
                             como ofertas extra («banco – {removeScenarioAsk.label}»), sem tocar nas colunas que lá estão: a
                             coluna de cada uma passa para o cenário base com os seus valores; uma FINE sem valores neste
@@ -5212,7 +5212,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                         {/* LF-1467 — dois ou mais cenários do mesmo tipo: em qual entra esta FINE. */}
                         {fineReview.scenarioType && fineTargetScenarioOptions(scenarios, fineReview.scenarioType).length > 1 && (
                             <div className="mb-3">
-                                <label className="block text-xs font-semibold text-gray-700 mb-1" htmlFor="fine-target-scenario">
+                                <label className="block text-xs font-semibold text-neutral-800 mb-1" htmlFor="fine-target-scenario">
                                     Separador onde esta FINE entra
                                 </label>
                                 <select
@@ -5223,7 +5223,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                         const next = { ...prev, scenarioKey: e.target.value, ...FINE_CHOICE_RESET };
                                         return { ...next, groups: buildFineGroups(next.rawGroups, next.bankName, next.threshold, undefined, fineReviewScenarioOpts(next)) };
                                     })}
-                                    className="w-full rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-primary"
+                                    className="w-full rounded-lg px-3 py-2 text-sm bg-neutral-50 text-neutral-900 border-0 focus:ring-2 focus:ring-primary"
                                 >
                                     {fineTargetScenarioOptions(scenarios, fineReview.scenarioType).map(({ key, idx }) => (
                                         <option key={key || 'default'} value={key}>{scenarioLabels[idx]}</option>
@@ -5562,7 +5562,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                     {/* LF-100475: sem o direito de etapa o tipo não muda depois da
                         documentação submetida (o servidor também recusa). */}
                     {isEditing && typeLockedReason && (
-                        <p className="mt-2 text-xs text-gray-600">{typeLockedReason}</p>
+                        <p className="mt-2 text-xs text-neutral-700">{typeLockedReason}</p>
                     )}
                     {isEditing && isLegacyDocsNoResend && (
                         <p className="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
@@ -6994,13 +6994,13 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                             </p>
                                         )}
                                         {draftFineNotice.excluded.length > 0 && (
-                                            <p data-testid="ai-draft-excluded-banks" className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 mb-2">
+                                            <p data-testid="ai-draft-excluded-banks" className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 mb-2">
                                                 Excluído(s) deste rascunho por não ter(em) FINE válida no mapa: {draftFineNotice.excluded.join(', ')}. Confirma
                                                 os valores dessas colunas — ou remove-as — antes de enviar o relatório.
                                             </p>
                                         )}
                                         {draftFineNotice.stale.length > 0 && (
-                                            <p data-testid="ai-draft-stale-banks" className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 mb-2">
+                                            <p data-testid="ai-draft-stale-banks" className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 mb-2">
                                                 Sem FINE válida no mapa: {draftFineNotice.stale.join(', ')}. Este rascunho pode ter sido gerado antes
                                                 disso e ainda os pode incluir — gera de novo antes de o usar.
                                             </p>

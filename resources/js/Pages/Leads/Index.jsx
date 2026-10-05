@@ -158,7 +158,7 @@ export default function Index({
                         {can?.export && activeOrigin === "todas" && (
                             <a
                                 href={route("leads.export", { origin: "simulador", search: filters?.search || "", ...(filters?.campaign_id ? { campanha: filters.campaign_id } : {}) })}
-                                className="inline-flex items-center rounded-3xl border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
+                                className="inline-flex items-center rounded-2xl border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
                             >
                                 Exportar leads do simulador (CSV)
                             </a>

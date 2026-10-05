@@ -66,10 +66,10 @@ function FileLine({ file, canManage, selectable, checked, onToggle, onRemove, on
     const status = STATUS[file.status] || STATUS.pending;
 
     return (
-        <li className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 rounded-lg bg-gray-50 px-3 py-2">
+        <li className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 rounded-lg bg-neutral-50 px-3 py-2">
             <div className="flex items-start gap-2 min-w-0 flex-1">
                 {selectable ? (
-                    <input type="checkbox" checked={checked} onChange={onToggle} className="mt-0.5 w-4 h-4 rounded text-accent focus:ring-accent flex-shrink-0" aria-label={`Selecionar ${file.name}`} />
+                    <input type="checkbox" checked={checked} onChange={onToggle} className="mt-0.5 w-4 h-4 rounded-lg text-accent focus:ring-accent flex-shrink-0" aria-label={`Selecionar ${file.name}`} />
                 ) : (
                     <span className="w-4 flex-shrink-0" />
                 )}
@@ -77,7 +77,7 @@ function FileLine({ file, canManage, selectable, checked, onToggle, onRemove, on
                     <p className="text-xs text-black break-all">
                         <a href={file.url} target="_blank" rel="noopener noreferrer" className="font-bold hover:underline">{file.name}</a>
                     </p>
-                    <p className="text-xs text-gray-500 mt-0.5">
+                    <p className="text-xs text-neutral-600 mt-0.5">
                         {file.staff_upload ? `Equipa${file.uploaded_by ? ` · ${file.uploaded_by}` : ""}` : "Proprietário"} · {file.uploaded_at_formatted}
                     </p>
                     {file.status === "rejected" && file.note && <p className="text-xs text-red-700 mt-0.5">Motivo: {file.note}</p>}
@@ -91,7 +91,7 @@ function FileLine({ file, canManage, selectable, checked, onToggle, onRemove, on
                     </button>
                 )}
                 {canManage && (
-                    <button type="button" onClick={onRemove} disabled={busy} className="text-gray-400 hover:text-red-600 p-1 disabled:opacity-50" title="Remover ficheiro" aria-label={`Remover ${file.name}`}>
+                    <button type="button" onClick={onRemove} disabled={busy} className="text-neutral-600 hover:text-red-600 p-1 disabled:opacity-50" title="Remover ficheiro" aria-label={`Remover ${file.name}`}>
                         <FaTrash className="w-3.5 h-3.5" />
                     </button>
                 )}
@@ -336,7 +336,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                         until «Devolver». On top, not only at the bottom of the
                         list, so it is not forgotten (Ricardo, 28/09/2026). */}
                     {canManage && !approvedRound && round.ready === "return" && (
-                        <div className="rounded-xl px-4 py-3 mb-4 text-sm bg-red-50 ring-1 ring-red-200 text-red-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="rounded-2xl px-4 py-3 mb-4 text-sm bg-red-50 ring-1 ring-red-200 text-red-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <span className="flex items-start gap-2">
                                 <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                                 <span>
@@ -359,7 +359,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                         not available yet. Hidden while rejections wait to be
                         returned — the red alert above is then the next step. */}
                     {canManage && !approvedRound && round.ready !== "return" && (
-                        <div className={`rounded-xl px-4 py-3 mb-4 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${readyToConclude ? "bg-green-50 ring-1 ring-green-200 text-green-900" : "bg-gray-50 text-gray-700"}`}>
+                        <div className={`rounded-2xl px-4 py-3 mb-4 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${readyToConclude ? "bg-green-50 ring-1 ring-green-200 text-green-900" : "bg-neutral-50 text-neutral-800"}`}>
                             <span>
                                 {readyToConclude
                                     ? "Tudo validado. Concluir fecha o link do proprietário e leva o processo para «Marketing do Imóvel»."
@@ -377,7 +377,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                     )}
 
                     {!approvedRound && round.return_open && round.returned_at_formatted && (
-                        <div className="rounded-xl px-4 py-2.5 mb-4 text-sm bg-red-50 text-red-800 flex items-start gap-2">
+                        <div className="rounded-2xl px-4 py-2.5 mb-4 text-sm bg-red-50 text-red-800 flex items-start gap-2">
                             <FaUndo className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                             <span className="min-w-0">
                                 <strong>Devolvidos ao proprietário em {round.returned_at_formatted}.</strong>
@@ -397,8 +397,8 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                     )}
 
                     {canManage && selectableIds.size > 0 && (
-                        <div className="sticky top-2 z-10 rounded-xl px-4 py-2.5 mb-4 bg-white ring-1 ring-gray-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <span className="text-sm text-gray-700">
+                        <div className="sticky top-2 z-10 rounded-2xl px-4 py-2.5 mb-4 bg-white ring-1 ring-neutral-100 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <span className="text-sm text-neutral-800">
                                 {picked.length === 0 ? "Seleciona os documentos por validar." : picked.length === 1 ? "1 documento selecionado." : `${picked.length} documentos selecionados.`}
                             </span>
                             <div className="flex flex-col sm:flex-row gap-2">
@@ -409,7 +409,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                     )}
 
                     {rejectOpen && (
-                        <div className="rounded-xl p-4 mb-4 bg-red-50 ring-1 ring-red-200">
+                        <div className="rounded-2xl p-4 mb-4 bg-red-50 ring-1 ring-red-200">
                             <div className="flex items-start justify-between gap-3">
                                 <p className="text-sm font-bold text-red-900">Rejeitar {pickedFiles.length === 1 ? "1 documento" : `${pickedFiles.length} documentos`}</p>
                                 <button type="button" onClick={() => setRejectOpen(false)} className="text-red-700 p-1" aria-label="Fechar"><FaTimes className="w-3 h-3" /></button>
@@ -430,14 +430,14 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                                 ))}
                             </ul>
                             <div className="mt-3 flex flex-col sm:flex-row sm:justify-end gap-2">
-                                <button type="button" onClick={() => setRejectOpen(false)} className="w-full sm:w-auto text-xs font-bold text-gray-700 px-4 py-1.5 rounded-full bg-white">Anular</button>
+                                <button type="button" onClick={() => setRejectOpen(false)} className="w-full sm:w-auto text-xs font-bold text-neutral-800 px-4 py-1.5 rounded-full bg-white">Anular</button>
                                 <button type="button" onClick={rejectSelected} disabled={busy || !rejectReady} className="w-full sm:w-auto text-xs font-bold text-white px-4 py-1.5 rounded-full bg-red-600 hover:bg-red-700 disabled:opacity-50">Rejeitar</button>
                             </div>
                         </div>
                     )}
 
                     {invalidating && (
-                        <div className="rounded-xl p-4 mb-4 bg-red-50 ring-1 ring-red-200">
+                        <div className="rounded-2xl p-4 mb-4 bg-red-50 ring-1 ring-red-200">
                             <p className="text-sm font-bold text-red-900 break-all">Invalidar «{invalidating.name}»</p>
                             <p className="text-xs text-red-800 mt-1">
                                 O documento passa a rejeitado, com este motivo. O proprietário é avisado quando carregares em «Devolver ao proprietário».
@@ -445,7 +445,7 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                             </p>
                             <textarea rows={2} value={invalidateNote} onChange={(e) => setInvalidateNote(e.target.value)} aria-label="Motivo da invalidação" placeholder="Ex.: a certidão já passou do prazo de validade." className="mt-2 w-full rounded-lg border-none ring-1 ring-red-200 text-sm px-3 py-2 focus:ring-2 focus:ring-accent" />
                             <div className="mt-2 flex flex-col sm:flex-row sm:justify-end gap-2">
-                                <button type="button" onClick={() => setInvalidating(null)} className="w-full sm:w-auto text-xs font-bold text-gray-700 px-4 py-1.5 rounded-full bg-white">Anular</button>
+                                <button type="button" onClick={() => setInvalidating(null)} className="w-full sm:w-auto text-xs font-bold text-neutral-800 px-4 py-1.5 rounded-full bg-white">Anular</button>
                                 <button type="button" onClick={invalidate} disabled={busy || invalidateNote.trim().length < 3} className="w-full sm:w-auto text-xs font-bold text-white px-4 py-1.5 rounded-full bg-red-600 hover:bg-red-700 disabled:opacity-50">Invalidar</button>
                             </div>
                         </div>
@@ -456,17 +456,17 @@ export default function PropertyDocumentsCard({ process, canManage, stages = [] 
                             const files = visibleFiles(item);
 
                             return (
-                                <li key={item.id} className="border border-gray-100 rounded-xl p-3 sm:p-4">
+                                <li key={item.id} className="border border-neutral-50 rounded-2xl p-3 sm:p-4">
                                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                                         <div className="min-w-0">
                                             <p className="font-bold text-black text-sm flex items-center gap-2 flex-wrap">
                                                 {item.document
                                                     ? <FaCheck className="w-3.5 h-3.5 text-green-600 flex-shrink-0" />
-                                                    : <FaFileAlt className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />}
+                                                    : <FaFileAlt className="w-3.5 h-3.5 text-neutral-600 flex-shrink-0" />}
                                                 {item.title}
-                                                {!item.is_required && <span className="text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">Opcional</span>}
+                                                {!item.is_required && <span className="text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-neutral-50 text-neutral-700">Opcional</span>}
                                             </p>
-                                            {item.subtitle && <p className="text-xs text-gray-500 mt-0.5 ml-5">{item.subtitle}</p>}
+                                            {item.subtitle && <p className="text-xs text-neutral-600 mt-0.5 ml-5">{item.subtitle}</p>}
                                         </div>
                                         {canManage && (
                                             <div className="flex-shrink-0">

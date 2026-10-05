@@ -101,7 +101,7 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                                             <td className="p-2 border">
                                                 {c.owner_name || "—"}
                                                 {c.owner_phone && (
-                                                    <div className="text-xs text-gray-500 font-mono">{c.owner_phone}</div>
+                                                    <div className="text-xs text-neutral-600 font-mono">{c.owner_phone}</div>
                                                 )}
                                             </td>
                                         )}

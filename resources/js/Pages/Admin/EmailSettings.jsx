@@ -689,7 +689,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                         )}
                                                                     </select>
                                                                     {type.is_client_facing && (
-                                                                        <p className="mt-1 text-xs text-gray-500">
+                                                                        <p className="mt-1 text-xs text-neutral-600">
                                                                             Esta notificação é enviada ao cliente; as funções e emails configurados recebem uma cópia.
                                                                         </p>
                                                                     )}
@@ -760,12 +760,12 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                 {/* User Related Field — fixo nos tipos que servem o cliente (LF-100152) */}
                                                                 {type.is_client_facing ? (
                                                                     <div>
-                                                                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                                                                        <label className="block text-sm font-medium text-neutral-800 mb-2">
                                                                             Campo do Utilizador Relacionado
                                                                         </label>
-                                                                        <div className="w-full px-4 py-2 border border-gray-200 rounded-lg bg-gray-50 text-gray-700 flex items-center justify-between">
+                                                                        <div className="w-full px-4 py-2 border border-neutral-100 rounded-lg bg-neutral-50 text-neutral-800 flex items-center justify-between">
                                                                             <span>{userRelatedFields.form_email}</span>
-                                                                            <span className="text-xs text-gray-500">fixo</span>
+                                                                            <span className="text-xs text-neutral-600">fixo</span>
                                                                         </div>
                                                                     </div>
                                                                 ) : (setting.recipient_type === "user_related" ||
@@ -881,10 +881,10 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                                 className="mt-1"
                                                                             />
                                                                             <span>
-                                                                                <span className="block text-sm font-medium text-gray-700">
+                                                                                <span className="block text-sm font-medium text-neutral-800">
                                                                                     Enviar também por email
                                                                                 </span>
-                                                                                <span className="block text-xs text-gray-500">
+                                                                                <span className="block text-xs text-neutral-600">
                                                                                     Desligado, o aviso só aparece no sino (sem o texto do cliente). Com o tipo desligado não sai nada, nem sino nem email. Só utilizadores com acesso ao processo recebem este aviso: emails específicos sem utilizador com acesso são ignorados.
                                                                                 </span>
                                                                             </span>
@@ -909,10 +909,10 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                                 className="mt-1"
                                                                             />
                                                                             <span>
-                                                                                <span className="block text-sm font-medium text-gray-700">
+                                                                                <span className="block text-sm font-medium text-neutral-800">
                                                                                     Gestora de Crédito atribuída ao processo
                                                                                 </span>
-                                                                                <span className="block text-xs text-gray-500">
+                                                                                <span className="block text-xs text-neutral-600">
                                                                                     Notifica também a Gestora de Crédito atribuída ao processo, além dos destinatários acima.
                                                                                 </span>
                                                                             </span>

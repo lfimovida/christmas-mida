@@ -331,7 +331,7 @@ function ProvenanceBadge({ name, role, viaWhatsApp = false }) {
     if (viaWhatsApp) {
         return (
             <span
-                className="text-xs leading-tight text-gray-400 inline-block"
+                className="text-xs leading-tight text-neutral-600 inline-block"
                 title={`Recebido do cliente por WhatsApp e guardado por ${name || 'alguém da equipa'}${role ? ` (${role})` : ''}`}
             >
                 Recebido por WhatsApp
@@ -552,6 +552,7 @@ export default function ClientSubmittedDocsCard({
     const dialogIds = useId();
     const shownHistoryTab = useLastOpen(historyTab);
     const shownValidation = useLastOpen(finalizeOpen && validation?.ready ? validation : null);
+    const shownInvalidate = useLastOpen(invalidateTarget);
 
     const toggleFile = (id) => setSelected((prev) => {
         const next = new Set(prev);
@@ -958,13 +959,13 @@ export default function ClientSubmittedDocsCard({
             type="button"
             onClick={() => setAdvanceOpen(true)}
             disabled={!!staffAdvance.blocker}
-            className="rounded-full bg-green-600 px-4 py-2 text-xs font-bold text-white hover:bg-green-700 disabled:bg-gray-300 disabled:cursor-not-allowed transition-colors"
+            className="rounded-full bg-green-600 px-4 py-2 text-xs font-bold text-white hover:bg-green-700 disabled:bg-neutral-200 disabled:cursor-not-allowed transition-colors"
         >
             ✓ Avançar para Documentos Aprovados
         </button>
     );
     const staffAdvanceNote = staffAdvance && (
-        <p className={`mt-2 text-xs text-right ${staffAdvance.blocker ? 'text-amber-700' : 'text-gray-500'}`}>
+        <p className={`mt-2 text-xs text-right ${staffAdvance.blocker ? 'text-amber-700' : 'text-neutral-600'}`}>
             {staffAdvance.blocker || 'Todos os documentos obrigatórios estão carregados — não é preciso esperar pela submissão do cliente.'}
         </p>
     );
@@ -1177,7 +1178,7 @@ export default function ClientSubmittedDocsCard({
                 preenchida com o motivo do prazo (editável). Um pedido de renovação em bloco (que documentos,
                 que email) fica para decisão da L&F. */}
             {showDocsChrome && docsRefreshDue && (
-                <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 flex items-start gap-2">
+                <div className="mb-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 flex items-start gap-2">
                     <FaExclamationTriangle className="text-amber-500 mt-0.5 shrink-0" />
                     <div className="flex-1 min-w-0">
                         <p className="text-sm text-amber-900 leading-snug">
@@ -1647,12 +1648,17 @@ export default function ClientSubmittedDocsCard({
 
             {/* LF-1097 — confirmação da invalidação, com justificação obrigatória:
                 é o que o cliente recebe por email para saber o que corrigir. */}
-            {invalidateTarget && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !invalidating && setInvalidateTarget(null)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl w-full max-w-lg shadow-xl p-6">
-                        <h3 className="text-lg font-black text-primary mb-2">Invalidar documento validado</h3>
-                        <p className="text-sm text-gray-700 mb-3">
-                            Vais invalidar <strong>{invalidateTarget.name}</strong>.
+            <Modal
+                show={!!invalidateTarget}
+                onClose={() => setInvalidateTarget(null)}
+                closeable={!invalidating}
+                maxWidth="lg"
+                labelledBy={`${dialogIds}-invalidate`}
+            >
+                <div className="p-6">
+                        <h2 id={`${dialogIds}-invalidate`} className="text-xl font-bold text-neutral-900 mb-2">Invalidar documento validado</h2>
+                        <p className="text-sm text-neutral-800 mb-3">
+                            Vais invalidar <strong>{shownInvalidate?.name}</strong>.
                         </p>
                         <div className="rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-red-800 mb-4">
                             {isReturned ? (
@@ -1678,41 +1684,31 @@ export default function ClientSubmittedDocsCard({
                                 {' '}— levariam este documento. Podes voltar a agendar depois de aprovares a documentação corrigida.
                             </div>
                         )}
-                        <label className="block text-xs font-black uppercase text-gray-500 mb-1">
+                        <label className="block text-xs font-black uppercase text-neutral-600 mb-1">
                             Justificação (obrigatória)
                         </label>
                         <textarea
+                            aria-label="Justificação (obrigatória)"
                             value={invalidateNote}
                             onChange={(e) => setInvalidateNote(e.target.value)}
                             rows={3}
                             maxLength={1000}
                             placeholder="Ex.: O documento está desatualizado — é necessária uma versão mais recente."
-                            className="w-full rounded-lg border border-gray-300 p-3 text-sm focus:border-accent focus:ring-accent"
+                            className={cn(fieldClass({ multiline: true }), "w-full")}
                         />
                         {invalidateNote.trim().length > 0 && invalidateNote.trim().length < 5 && (
                             <p className="text-xs text-red-600 mt-1">Mínimo 5 caracteres.</p>
                         )}
-                        <div className="flex justify-end gap-2 mt-4">
-                            <button
-                                type="button"
-                                onClick={() => setInvalidateTarget(null)}
-                                disabled={invalidating}
-                                className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-60"
-                            >
+                        <div className="flex flex-wrap justify-end gap-2 mt-4">
+                            <Button variant="secondary" type="button" onClick={() => setInvalidateTarget(null)} disabled={invalidating}>
                                 Cancelar
-                            </button>
-                            <button
-                                type="button"
-                                onClick={confirmInvalidate}
-                                disabled={invalidating || invalidateNote.trim().length < 5}
-                                className="px-5 py-2 rounded-lg bg-red-600 text-white font-bold hover:bg-red-700 disabled:opacity-60"
-                            >
+                            </Button>
+                            <Button variant="danger" type="button" onClick={confirmInvalidate} disabled={invalidating || invalidateNote.trim().length < 5}>
                                 {invalidating ? 'A invalidar…' : 'Invalidar e notificar cliente'}
-                            </button>
+                            </Button>
                         </div>
-                    </div>
                 </div>
-            )}
+            </Modal>
 
             <DeleteConfirmationDialog
                 isOpen={!!deleteTarget}
@@ -1824,36 +1820,35 @@ export default function ClientSubmittedDocsCard({
             </Modal>
 
             {/* LF-100442 — closing the documentation phase without the client. */}
-            {advanceOpen && staffAdvance && !staffAdvance.blocker && (
-                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !advancing && setAdvanceOpen(false)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
-                        <h3 className="text-lg font-black text-primary mb-3">Avançar sem a submissão do cliente?</h3>
-                        <p className="text-sm text-gray-600 mb-3">
+            <Modal
+                show={!!(advanceOpen && staffAdvance && !staffAdvance.blocker)}
+                onClose={() => setAdvanceOpen(false)}
+                closeable={!advancing}
+                maxWidth="lg"
+                labelledBy={`${dialogIds}-advance`}
+            >
+                <div className="p-6">
+                        <h2 id={`${dialogIds}-advance`} className="text-xl font-bold text-neutral-900 mb-3">Avançar sem a submissão do cliente?</h2>
+                        <p className="text-sm text-neutral-700 mb-3">
                             Todos os documentos obrigatórios estão carregados. Ao confirmar, o processo avança para{' '}
                             <strong>{stageAfterApproval || 'Documentos Aprovados'}</strong> sem esperar que o cliente carregue em
                             «Submeter documentos».
                         </p>
-                        <ul className="text-sm text-gray-600 mb-4 list-disc pl-5 space-y-1">
+                        <ul className="text-sm text-neutral-700 mb-4 list-disc pl-5 space-y-1">
                             <li>O <strong>Cartão de Cidadão</strong> de cada titular fica validado por ti.</li>
                             <li>O cliente recebe o aviso de documentação validada e deixa de poder submeter documentos pelo link.</li>
                             <li>Fica registado no histórico que foste tu a avançar.</li>
                         </ul>
-                        <div className="flex justify-end gap-2">
-                            <button type="button" onClick={() => setAdvanceOpen(false)} disabled={advancing} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">
+                        <div className="flex flex-wrap justify-end gap-2">
+                            <Button variant="secondary" type="button" onClick={() => setAdvanceOpen(false)} disabled={advancing}>
                                 Cancelar
-                            </button>
-                            <button
-                                type="button"
-                                onClick={advanceWithoutClient}
-                                disabled={advancing}
-                                className="px-6 py-2 rounded-lg bg-green-600 text-white font-bold inline-flex items-center gap-2 hover:bg-green-700 disabled:opacity-50"
-                            >
+                            </Button>
+                            <Button variant="primary" type="button" onClick={advanceWithoutClient} disabled={advancing}>
                                 {advancing ? <><FaSpinner className="animate-spin" /> A avançar…</> : 'Aprovar e notificar cliente'}
-                            </button>
+                            </Button>
                         </div>
-                    </div>
                 </div>
-            )}
+            </Modal>
 
             {/* Closing the cycle — the only place an email about the documentation
                 goes out to the client. */}

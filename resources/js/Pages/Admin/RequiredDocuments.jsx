@@ -329,7 +329,7 @@ function FundingPropertyTab({ fundingProperty }) {
 
     return (
         <>
-            <div className="rounded-2xl bg-white shadow-below px-5 py-4 text-sm text-gray-700 space-y-3">
+            <div className="rounded-2xl bg-white shadow-sm px-5 py-4 text-sm text-neutral-800 space-y-3">
                 <p>
                     Quando o cliente escolhe o banco, o banco precisa dos documentos do imóvel para pedir a avaliação.
                     O cliente recebe-os pedidos por email (e WhatsApp, se aceitou) e carrega-os na mesma página dos
@@ -343,7 +343,7 @@ function FundingPropertyTab({ fundingProperty }) {
                     </span>
                 </label>
                 {(fundingProperty.typesWithoutProperty || []).length > 0 && (
-                    <p className="text-xs text-gray-500">
+                    <p className="text-xs text-neutral-600">
                         Não se aplica a: {fundingProperty.typesWithoutProperty.join(", ")} (sem imóvel a avaliar).
                     </p>
                 )}

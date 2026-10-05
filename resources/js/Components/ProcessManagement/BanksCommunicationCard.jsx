@@ -1167,8 +1167,8 @@ export default function BanksCommunicationCard({
                                 // mostra-se neutro e com o motivo.
                                 const stopped = String(s.error || '').startsWith('Cancelado');
                                 return (
-                                <div key={`failed-${s.id}`} className={`flex flex-wrap items-start gap-2 rounded-2xl px-4 py-3 mb-4 border ${stopped ? 'bg-gray-50 border-gray-200 text-gray-700' : 'bg-red-50 border-red-200 text-red-800'}`}>
-                                    <span className={`text-xs font-bold px-2 py-1 rounded-full whitespace-nowrap shrink-0 ${stopped ? 'bg-gray-100 text-gray-700' : 'bg-red-100 text-red-700'}`}>
+                                <div key={`failed-${s.id}`} className={`flex flex-wrap items-start gap-2 rounded-2xl px-4 py-3 mb-4 border ${stopped ? 'bg-neutral-50 border-neutral-100 text-neutral-800' : 'bg-red-50 border-red-200 text-red-800'}`}>
+                                    <span className={`text-xs font-bold px-2 py-1 rounded-full whitespace-nowrap shrink-0 ${stopped ? 'bg-neutral-50 text-neutral-800' : 'bg-red-100 text-red-700'}`}>
                                         {stopped
                                             ? 'Cancelado'
                                             : String(s.error || '').startsWith('Envio bloqueado')

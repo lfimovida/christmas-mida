@@ -106,7 +106,7 @@ export function BankLogoBox({ src, name }) {
     const [imgLoaded, setImgLoaded] = useState(false);
 
     return (
-        <div className="w-24 h-24 rounded-2xl bg-gray-100 border border-gray-200 flex items-center justify-center overflow-hidden shrink-0">
+        <div className="w-24 h-24 rounded-2xl bg-neutral-50 border border-neutral-100 flex items-center justify-center overflow-hidden shrink-0">
             {src && (
                 <img
                     src={src}
@@ -133,7 +133,7 @@ export function BankLogoBox({ src, name }) {
                         {name}
                     </span>
                 ) : (
-                    <span className="text-gray-300 text-xs text-center px-1">Sem foto</span>
+                    <span className="text-neutral-600 text-xs text-center px-1">Sem foto</span>
                 )
             )}
         </div>

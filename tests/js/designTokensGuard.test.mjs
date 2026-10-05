@@ -69,6 +69,14 @@ export const RULES = [
             'resources/js/Components/ui/sheet.jsx',
             'resources/js/Components/ImageLightbox.jsx',
             'resources/js/Components/Mida/MidaWidget.jsx',
+            // Main, depois de 27/09: o AskDialog (LF-100384) já é um Dialog do
+            // Radix (o overlay é o Overlay dele, com foco preso e Esc).
+            'resources/js/Components/AskDialog.jsx',
+            // LF-100391: a janela «Novo ticket» vive no AuthenticatedLayout e
+            // não importa o Dialog do Headless UI de propósito (o layout é
+            // montado sem DOM em vários testes de páginas). Tem role=dialog e
+            // aria-modal; Tab preso e Esc ficam para um card próprio.
+            'resources/js/Components/Tickets/NewTicketModal.jsx',
         ],
     },
 ];

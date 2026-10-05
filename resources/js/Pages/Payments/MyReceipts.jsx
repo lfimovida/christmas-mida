@@ -79,7 +79,7 @@ export default function MyReceipts({ auth }) {
                                     )}
 
                                     {p.has_receipt && (
-                                        <Button variant="outline" size="sm" onClick={() => download(p.id)}>
+                                        <Button variant="secondary" size="sm" onClick={() => download(p.id)}>
                                             <Download className="h-4 w-4 mr-1" /> Descarregar recibo
                                         </Button>
                                     )}

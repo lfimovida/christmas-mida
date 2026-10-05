@@ -53,8 +53,8 @@ export default function CancelReasonModal({
             initialFocus={textareaRef}
         >
             <div className="p-6 sm:p-8">
-                <h2 id={titleId} className="text-lg font-bold text-gray-900 mb-2">Motivo para {label} o processo</h2>
-                <p className="text-sm text-gray-600 mb-4">
+                <h2 id={titleId} className="text-lg font-bold text-neutral-900 mb-2">Motivo para {label} o processo</h2>
+                <p className="text-sm text-neutral-700 mb-4">
                     Indica o motivo desta decisão. <strong>O texto será enviado por email ao cliente</strong> na
                     frase "Esta ação deveu-se a …", por isso escreve-o em linguagem clara e sem detalhes internos.
                 </p>
@@ -67,21 +67,21 @@ export default function CancelReasonModal({
                     onChange={(e) => onChange(e.target.value)}
                     placeholder="Ex.: pedido de desistência do cliente"
                 />
-                <p className="text-xs text-gray-500 mt-1">
+                <p className="text-xs text-neutral-600 mt-1">
                     {(value || '').trim().length} caracteres (mínimo 5)
                 </p>
                 {onResendClientEmailChange && (
-                    <label className="flex items-start gap-2 mt-3 text-sm text-gray-700">
+                    <label className="flex items-start gap-2 mt-3 text-sm text-neutral-800">
                         <input
                             type="checkbox"
-                            className="mt-0.5 rounded border-gray-300"
+                            className="mt-0.5 rounded-lg border-neutral-200"
                             checked={!!resendClientEmail}
                             onChange={(e) => onResendClientEmailChange(e.target.checked)}
                             disabled={saving}
                         />
                         <span>
                             Enviar de novo o email ao cliente
-                            <span className="block text-xs text-gray-500">
+                            <span className="block text-xs text-neutral-600">
                                 Só conta se o cliente já recebeu o email desta etapa; sem isto, não é repetido.
                             </span>
                         </span>

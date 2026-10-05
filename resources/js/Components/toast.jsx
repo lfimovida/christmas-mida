@@ -36,7 +36,7 @@ export function handleToast({ message, type, description, position, iconNew, id,
         description: 'text-neutral-600 w-full text-left text-xs ',
         title: 'text-neutral-700 w-full text-left text-sm ',
         content: 'w-full min-w-full ',
-        actionButton: 'col-start-2 justify-self-start rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700'
+        actionButton: 'col-start-2 justify-self-start rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800'
       },
       icon: (
         !iconNew ? (
@@ -64,7 +64,7 @@ export function handleToast({ message, type, description, position, iconNew, id,
         description: 'text-neutral-600 w-full text-left text-xs ',
         title: 'text-neutral-700 w-full text-left text-sm ',
         content: 'w-full min-w-full ',
-        actionButton: 'col-start-2 justify-self-start rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700'
+        actionButton: 'col-start-2 justify-self-start rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800'
       },
       icon: (
         !iconNew ? (
@@ -94,7 +94,7 @@ export function handleToast({ message, type, description, position, iconNew, id,
         description: 'text-neutral-600 w-full text-left text-xs ',
         title: 'text-neutral-700 w-full text-left text-sm ',
         content: 'w-full min-w-full ',
-        actionButton: 'col-start-2 justify-self-start rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700'
+        actionButton: 'col-start-2 justify-self-start rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800'
       },
       icon: (
         !iconNew ? (
@@ -123,7 +123,7 @@ export function handleToast({ message, type, description, position, iconNew, id,
         description: 'text-neutral-600 w-full text-left text-xs ',
         title: 'text-neutral-700 w-full text-left text-sm ',
         content: 'w-full min-w-full ',
-        actionButton: 'col-start-2 justify-self-start rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700'
+        actionButton: 'col-start-2 justify-self-start rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800'
       },
       icon: (
         !iconNew ? (

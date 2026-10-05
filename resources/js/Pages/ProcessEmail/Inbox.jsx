@@ -53,10 +53,10 @@ function MailboxPanel({ mailbox }) {
     const failed = mailbox.status === "auth_failed";
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below mb-6">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm mb-6">
             <h2 className="text-primary font-extrabold text-base sm:text-lg mb-2">A tua caixa de email</h2>
             {mailbox.connected ? (
-                <div className="text-sm text-gray-700 space-y-1">
+                <div className="text-sm text-neutral-800 space-y-1">
                     <p>
                         <strong>{mailbox.email}</strong>{" "}
                         {failed ? (
@@ -65,31 +65,31 @@ function MailboxPanel({ mailbox }) {
                             <span className="text-emerald-700 font-semibold">— ligada</span>
                         )}
                     </p>
-                    <p className="text-xs text-gray-500">
+                    <p className="text-xs text-neutral-600">
                         {mailbox.last_success_at ? `Última leitura: ${mailbox.last_success_at}.` : "À espera da primeira leitura (até um minuto)."}
                         {mailbox.last_error && !failed ? ` Última tentativa falhou: ${mailbox.last_error}.` : ""}
                     </p>
                 </div>
             ) : (
-                <p className="text-sm text-gray-700">
+                <p className="text-sm text-neutral-800">
                     Liga a tua caixa <strong>{mailbox.email}</strong> para veres e responderes aos emails dos teus processos aqui.
                 </p>
             )}
 
             {editing ? (
                 <form onSubmit={connect} className="mt-3 max-w-md">
-                    <label className="block text-xs font-bold text-gray-600">
+                    <label className="block text-xs font-bold text-neutral-700">
                         Palavra-passe do email ({mailbox.email})
                         <input
                             type="password"
                             autoComplete="off"
                             value={form.data.password}
                             onChange={(e) => form.setData("password", e.target.value)}
-                            className="mt-1 block w-full rounded-lg border-gray-300 text-sm"
+                            className="mt-1 block w-full rounded-lg border-neutral-200 text-sm"
                         />
                     </label>
                     {form.errors.password && <p className="mt-1 text-xs font-semibold text-red-700" role="alert">{form.errors.password}</p>}
-                    <p className="mt-2 text-xs text-gray-500">
+                    <p className="mt-2 text-xs text-neutral-600">
                         A ligação é testada no servidor de email ({mailbox.imap_host}) antes de ser guardada. A palavra-passe fica cifrada e nunca volta a ser mostrada;
                         ao desligar, é apagada. Só entram na plataforma os emails com o token <strong>[LF-…]</strong> de um processo teu no assunto e as respostas
                         aos emails dos processos — o resto da caixa nem é descarregado.
@@ -99,18 +99,18 @@ function MailboxPanel({ mailbox }) {
                             {form.processing ? "A testar a ligação…" : mailbox.connected ? "Guardar a palavra-passe nova" : "Ligar a caixa"}
                         </button>
                         {mailbox.connected && (
-                            <button type="button" onClick={() => setEditing(false)} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 text-sm">Cancelar</button>
+                            <button type="button" onClick={() => setEditing(false)} className="px-5 py-2 rounded-lg border border-neutral-200 text-neutral-700 font-bold hover:bg-neutral-50 text-sm">Cancelar</button>
                         )}
                     </div>
                 </form>
             ) : (
                 <div className="mt-3 flex flex-wrap gap-2">
                     {!failed && (
-                        <button type="button" onClick={sync} disabled={syncing} className="text-xs font-bold text-gray-600 border border-gray-300 rounded-full px-3 py-1.5 hover:bg-gray-50 disabled:opacity-60">
+                        <button type="button" onClick={sync} disabled={syncing} className="text-xs font-bold text-neutral-700 border border-neutral-200 rounded-full px-3 py-1.5 hover:bg-neutral-50 disabled:opacity-60">
                             {syncing ? "A ler a caixa…" : "Sincronizar agora"}
                         </button>
                     )}
-                    <button type="button" onClick={() => setEditing(true)} className="text-xs font-bold text-gray-600 border border-gray-300 rounded-full px-3 py-1.5 hover:bg-gray-50">
+                    <button type="button" onClick={() => setEditing(true)} className="text-xs font-bold text-neutral-700 border border-neutral-200 rounded-full px-3 py-1.5 hover:bg-neutral-50">
                         {failed ? "Voltar a ligar" : "Mudar a palavra-passe"}
                     </button>
                     <button type="button" onClick={disconnect} className="text-xs font-bold text-red-700 border border-red-200 rounded-full px-3 py-1.5 hover:bg-red-50">
@@ -140,7 +140,7 @@ function ProcessDayCard({ process, day, aiEnabled, aiNotice }) {
     };
 
     return (
-        <div className="rounded-xl border border-gray-200 p-3 sm:p-4">
+        <div className="rounded-2xl border border-neutral-100 p-3 sm:p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <a href={process.url} className="font-bold text-primary hover:underline">
                     Processo {process.number}{process.holder ? ` — ${process.holder}` : ""}
@@ -166,21 +166,21 @@ function ProcessDayCard({ process, day, aiEnabled, aiNotice }) {
                 </div>
             )}
 
-            <ul className="mt-2 divide-y divide-gray-100">
+            <ul className="mt-2 divide-y divide-neutral-50">
                 {process.emails.map((e) => (
                     <li key={e.id} className="text-sm">
-                        <a href={`${process.url.split("#")[0]}#email-${e.id}`} className="-mx-2 block rounded-lg px-2 py-2 hover:bg-gray-50 focus:bg-gray-50 focus:outline-none" title="Abrir no processo">
+                        <a href={`${process.url.split("#")[0]}#email-${e.id}`} className="-mx-2 block rounded-lg px-2 py-2 hover:bg-neutral-50 focus:bg-neutral-50 focus:outline-none" title="Abrir no processo">
                             <div className="flex flex-wrap items-baseline gap-x-2">
-                                <span className="text-xs text-gray-500">{e.time}</span>
-                                <span className={`font-semibold ${e.unread ? "text-gray-900" : "text-gray-600"}`}>
+                                <span className="text-xs text-neutral-600">{e.time}</span>
+                                <span className={`font-semibold ${e.unread ? "text-neutral-900" : "text-neutral-700"}`}>
                                     {e.unread && <span className="mr-1 inline-block h-2 w-2 rounded-full bg-accent" aria-label="por ler" />}
                                     {e.direction === "out" ? "Tu" : e.from}
                                 </span>
                                 {e.bank_name && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800">{e.bank_name}</span>}
-                                {e.attachments_count > 0 && <span className="text-xs text-gray-500">📎 {e.attachments_count}</span>}
+                                {e.attachments_count > 0 && <span className="text-xs text-neutral-600">📎 {e.attachments_count}</span>}
                             </div>
-                            <p className="text-gray-800 break-words">{e.subject}</p>
-                            {e.snippet && <p className="text-xs text-gray-500 break-words">{e.snippet}</p>}
+                            <p className="text-neutral-900 break-words">{e.subject}</p>
+                            {e.snippet && <p className="text-xs text-neutral-600 break-words">{e.snippet}</p>}
                         </a>
                     </li>
                 ))}
@@ -202,7 +202,7 @@ export default function Inbox({ auth, mailbox, days, onlyUnread, aiEnabled, aiNo
                 <div className="py-8 px-4 sm:px-6 lg:px-8">
                     <div className="max-w-4xl mx-auto">
                         <h1 className="text-2xl sm:text-3xl font-bold text-primary mb-1">Email dos processos</h1>
-                        <p className="text-sm text-gray-500 mb-6">
+                        <p className="text-sm text-neutral-600 mb-6">
                             Os emails dos teus processos dos últimos {inboxDays} dias, por dia e por processo. Para responder, abre o processo.
                         </p>
 
@@ -211,29 +211,29 @@ export default function Inbox({ auth, mailbox, days, onlyUnread, aiEnabled, aiNo
 
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                             <div className="flex gap-2 text-sm">
-                                <Link href={route("process-email.inbox")} className={`rounded-full px-3 py-1 font-bold ${!onlyUnread ? "bg-primary text-white" : "border border-gray-300 text-gray-600"}`}>Todos</Link>
-                                <Link href={route("process-email.inbox", { por_ler: 1 })} className={`rounded-full px-3 py-1 font-bold ${onlyUnread ? "bg-primary text-white" : "border border-gray-300 text-gray-600"}`}>Só por ler</Link>
+                                <Link href={route("process-email.inbox")} className={`rounded-full px-3 py-1 font-bold ${!onlyUnread ? "bg-primary text-white" : "border border-neutral-200 text-neutral-700"}`}>Todos</Link>
+                                <Link href={route("process-email.inbox", { por_ler: 1 })} className={`rounded-full px-3 py-1 font-bold ${onlyUnread ? "bg-primary text-white" : "border border-neutral-200 text-neutral-700"}`}>Só por ler</Link>
                             </div>
-                            <button type="button" onClick={markAllRead} className="text-xs font-bold text-gray-600 border border-gray-300 rounded-full px-3 py-1.5 hover:bg-gray-50">
+                            <button type="button" onClick={markAllRead} className="text-xs font-bold text-neutral-700 border border-neutral-200 rounded-full px-3 py-1.5 hover:bg-neutral-50">
                                 Marcar tudo como lido
                             </button>
                         </div>
 
                         {aiEnabled && (
-                            <details className="mb-4 text-xs text-gray-500">
-                                <summary className="inline-flex min-h-[32px] sm:min-h-0 cursor-pointer select-none items-center gap-1 font-semibold text-gray-600 hover:text-gray-800">ⓘ O que vai para a IA</summary>
+                            <details className="mb-4 text-xs text-neutral-600">
+                                <summary className="inline-flex min-h-[32px] sm:min-h-0 cursor-pointer select-none items-center gap-1 font-semibold text-neutral-700 hover:text-neutral-900">ⓘ O que vai para a IA</summary>
                                 <p className="mt-1">{aiNotice}</p>
                             </details>
                         )}
 
                         {days.length === 0 ? (
-                            <div className="bg-white rounded-2xl p-6 shadow-below text-sm text-gray-500">
+                            <div className="bg-white rounded-2xl p-6 shadow-sm text-sm text-neutral-600">
                                 {onlyUnread ? "Não há emails por ler." : "Ainda não há emails dos teus processos."}
                             </div>
                         ) : (
                             <div className="space-y-6">
                                 {days.map((d) => (
-                                    <section key={d.day} className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+                                    <section key={d.day} className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
                                         <h2 className="text-primary font-extrabold text-base mb-3">{d.label}</h2>
                                         <div className="space-y-3">
                                             {d.processes.map((p) => (

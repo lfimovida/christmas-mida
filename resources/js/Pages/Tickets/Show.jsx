@@ -36,7 +36,7 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
     };
 
     const canReply = canManage || !ticket.is_closed;
-    const fieldClass = "w-full rounded-md border-gray-300 focus:border-accent focus:ring-accent text-sm";
+    const fieldClass = "w-full rounded-lg border-neutral-200 focus:border-accent focus:ring-accent text-sm";
 
     return (
         <>
@@ -53,9 +53,9 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
 
                         <div className="mt-3 mb-6 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                             <div className="min-w-0">
-                                <p className="text-xs font-mono text-gray-500">{ticket.reference} · {ticket.category_label}</p>
+                                <p className="text-xs font-mono text-neutral-600">{ticket.reference} · {ticket.category_label}</p>
                                 <h1 className="text-2xl sm:text-3xl font-bold text-primary break-words">{ticket.title}</h1>
-                                <p className="text-sm text-gray-500 mt-1">
+                                <p className="text-sm text-neutral-600 mt-1">
                                     Aberto {formatTicketDate(ticket.created_at)}
                                     {canManage && ticket.author_name ? ` por ${ticket.author_name}` : ""}
                                 </p>
@@ -66,10 +66,10 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                             <div className="lg:col-span-2 space-y-6">
                                 <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Descrição">
-                                    <h2 className="text-sm font-bold uppercase text-gray-500 mb-2">Descrição</h2>
-                                    <p className="whitespace-pre-wrap break-words text-gray-900">{ticket.description}</p>
+                                    <h2 className="text-sm font-bold uppercase text-neutral-600 mb-2">Descrição</h2>
+                                    <p className="whitespace-pre-wrap break-words text-neutral-900">{ticket.description}</p>
                                     {ticket.process_reference && (
-                                        <p className="text-sm text-gray-600 mt-4">
+                                        <p className="text-sm text-neutral-700 mt-4">
                                             Processo indicado: <span className="font-semibold">{ticket.process_reference}</span>
                                         </p>
                                     )}
@@ -79,29 +79,29 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                             <a href={ticket.attachment.url} target="_blank" rel="noopener noreferrer" className="font-semibold text-accent hover:underline break-all">
                                                 {ticket.attachment.name}
                                             </a>{" "}
-                                            <span className="text-gray-500">{formatTicketFileSize(ticket.attachment.size)}</span>
+                                            <span className="text-neutral-600">{formatTicketFileSize(ticket.attachment.size)}</span>
                                         </p>
                                     )}
                                 </section>
 
                                 <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Conversa">
-                                    <h2 className="text-sm font-bold uppercase text-gray-500 mb-4">Conversa</h2>
+                                    <h2 className="text-sm font-bold uppercase text-neutral-600 mb-4">Conversa</h2>
                                     {comments.length === 0 ? (
-                                        <p className="text-sm text-gray-500">Ainda sem respostas.</p>
+                                        <p className="text-sm text-neutral-600">Ainda sem respostas.</p>
                                     ) : (
                                         <ol className="space-y-4">
                                             {comments.map((c) => (
-                                                <li key={c.id} className={`rounded-md p-3 ${c.is_author ? "bg-gray-50" : "bg-amber-50"}`}>
-                                                    <p className="text-xs text-gray-500 mb-1">
-                                                        <span className="font-semibold text-gray-700">{c.author_name || "—"}</span>
+                                                <li key={c.id} className={`rounded-lg p-3 ${c.is_author ? "bg-neutral-50" : "bg-amber-50"}`}>
+                                                    <p className="text-xs text-neutral-600 mb-1">
+                                                        <span className="font-semibold text-neutral-800">{c.author_name || "—"}</span>
                                                         {" · "}{formatTicketDate(c.created_at)}
                                                     </p>
                                                     {c.status_to && (
-                                                        <p className="text-sm text-gray-700 italic">
+                                                        <p className="text-sm text-neutral-800 italic">
                                                             Estado alterado{c.status_from ? ` de ${c.status_from}` : ""} para {c.status_to}.
                                                         </p>
                                                     )}
-                                                    {c.body && <p className="whitespace-pre-wrap break-words text-gray-900">{c.body}</p>}
+                                                    {c.body && <p className="whitespace-pre-wrap break-words text-neutral-900">{c.body}</p>}
                                                 </li>
                                             ))}
                                         </ol>
@@ -109,7 +109,7 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
 
                                     {canReply ? (
                                         <form onSubmit={submitReply} className="mt-5 space-y-2" aria-label="Responder">
-                                            <label htmlFor="ticket-reply" className="block text-sm font-semibold text-gray-700">Responder</label>
+                                            <label htmlFor="ticket-reply" className="block text-sm font-semibold text-neutral-800">Responder</label>
                                             <textarea
                                                 id="ticket-reply"
                                                 rows={4}
@@ -127,7 +127,7 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                             </div>
                                         </form>
                                     ) : (
-                                        <p className="mt-5 text-sm text-gray-600">
+                                        <p className="mt-5 text-sm text-neutral-700">
                                             Este ticket está fechado. Se o assunto continuar, abra um novo ticket.
                                         </p>
                                     )}
@@ -137,9 +137,9 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                             {canManage && (
                                 <aside className="space-y-6">
                                     <form onSubmit={submitManage} className="bg-white rounded-lg shadow-sm p-5 space-y-4" aria-label="Gerir ticket">
-                                        <h2 className="text-sm font-bold uppercase text-gray-500">Gerir</h2>
+                                        <h2 className="text-sm font-bold uppercase text-neutral-600">Gerir</h2>
                                         <div>
-                                            <label htmlFor="ticket-status" className="block text-sm font-semibold text-gray-700 mb-1">Estado</label>
+                                            <label htmlFor="ticket-status" className="block text-sm font-semibold text-neutral-800 mb-1">Estado</label>
                                             <select
                                                 id="ticket-status"
                                                 className={fieldClass}
@@ -153,7 +153,7 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                             <InputError message={manage.errors.status} />
                                         </div>
                                         <div>
-                                            <label htmlFor="ticket-assignee" className="block text-sm font-semibold text-gray-700 mb-1">Atribuído a</label>
+                                            <label htmlFor="ticket-assignee" className="block text-sm font-semibold text-neutral-800 mb-1">Atribuído a</label>
                                             <select
                                                 id="ticket-assignee"
                                                 className={fieldClass}
@@ -173,11 +173,11 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                     </form>
 
                                     <section className="bg-white rounded-lg shadow-sm p-5 text-sm space-y-2" aria-label="Contexto">
-                                        <h2 className="text-sm font-bold uppercase text-gray-500">Contexto</h2>
-                                        <p><span className="text-gray-500">Autor:</span> {ticket.author_name || "—"}</p>
+                                        <h2 className="text-sm font-bold uppercase text-neutral-600">Contexto</h2>
+                                        <p><span className="text-neutral-600">Autor:</span> {ticket.author_name || "—"}</p>
                                         {ticket.process_link && (
                                             <p>
-                                                <span className="text-gray-500">Processo:</span>{" "}
+                                                <span className="text-neutral-600">Processo:</span>{" "}
                                                 {ticket.process_link.url ? (
                                                     <Link href={ticket.process_link.url} className="font-semibold text-accent hover:underline">
                                                         {ticket.process_link.label}
@@ -187,15 +187,15 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                         )}
                                         {ticket.page_url && (
                                             <p className="break-all">
-                                                <span className="text-gray-500">Página:</span>{" "}
+                                                <span className="text-neutral-600">Página:</span>{" "}
                                                 <a href={ticket.page_url} className="text-accent hover:underline">{ticket.page_url}</a>
                                             </p>
                                         )}
                                         {ticket.user_agent && (
-                                            <p className="break-words"><span className="text-gray-500">Browser:</span> {ticket.user_agent}</p>
+                                            <p className="break-words"><span className="text-neutral-600">Browser:</span> {ticket.user_agent}</p>
                                         )}
                                         <p>
-                                            <span className="text-gray-500">ProjectsTasks:</span>{" "}
+                                            <span className="text-neutral-600">ProjectsTasks:</span>{" "}
                                             {ticket.projectstasks_task_id || "ainda sem card"}
                                         </p>
                                     </section>

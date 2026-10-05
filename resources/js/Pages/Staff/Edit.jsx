@@ -1106,7 +1106,7 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                             </div>
 
                             {willDetachTeam && (
-                                <div className="rounded-xl bg-red-50 border border-red-200 p-4">
+                                <div className="rounded-2xl bg-red-50 border border-red-200 p-4">
                                     <p className="text-sm text-red-800">
                                         <span className="font-semibold">Esta despromoção desfaz a equipa.</span>{' '}
                                         {teamSize === 1

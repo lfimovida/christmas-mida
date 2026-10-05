@@ -349,16 +349,16 @@ function PropertyDocumentsSection({ token, propertyRequest }) {
     };
 
     return (
-        <section id="imovel" className="min-w-0 scroll-mt-4 border-2 border-[#E2A90C] rounded-2xl p-3 sm:p-6 my-8">
+        <section id="imovel" className="min-w-0 scroll-mt-4 border-2 border-accent rounded-2xl p-3 sm:p-6 my-8">
             <div className="text-center mb-5">
-                <div className="inline-block bg-[#E2A90C] rounded-full px-6 py-2">
+                <div className="inline-block bg-accent rounded-full px-6 py-2">
                     <h3 className="text-black font-black text-lg sm:text-xl">Imóvel</h3>
                 </div>
-                <p className="text-gray-700 mt-3 text-sm sm:text-base">
+                <p className="text-neutral-800 mt-3 text-sm sm:text-base">
                     {propertyRequest.bankName
                         ? <>Para o <strong>{propertyRequest.bankName}</strong> pedir a avaliação do imóvel, envia-nos os documentos abaixo.</>
                         : <>Para o banco pedir a avaliação do imóvel, envia-nos os documentos abaixo.</>}
-                    {' '}<span className="text-sm text-gray-500">({requiredFilled} de {required.length} obrigatórios carregados)</span>
+                    {' '}<span className="text-sm text-neutral-600">({requiredFilled} de {required.length} obrigatórios carregados)</span>
                 </p>
                 {propertyRequest.submittedAtFormatted && (
                     <p className="text-sm text-green-700 mt-2">
@@ -366,7 +366,7 @@ function PropertyDocumentsSection({ token, propertyRequest }) {
                     </p>
                 )}
                 {!canUpload && propertyRequest.refusal && (
-                    <p className="text-sm text-gray-600 mt-2">{propertyRequest.refusal}</p>
+                    <p className="text-sm text-neutral-700 mt-2">{propertyRequest.refusal}</p>
                 )}
             </div>
 
@@ -374,15 +374,15 @@ function PropertyDocumentsSection({ token, propertyRequest }) {
                 alargar o cartão para fora da secção (revisão B, 400px). */}
             <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
                 {slots.map((slot, i) => (
-                    <div key={slot.id} className="min-w-0 bg-white border border-gray-200 rounded-xl p-3 sm:p-4 shadow-sm">
+                    <div key={slot.id} className="min-w-0 bg-white border border-neutral-100 rounded-2xl p-3 sm:p-4 shadow-sm">
                         <div className="flex items-start gap-4">
-                            <div className="text-[#E2A90C] font-black text-3xl leading-none flex-shrink-0">{i + 1}</div>
+                            <div className="text-accent-ink font-black text-3xl leading-none flex-shrink-0">{i + 1}</div>
                             <div className="flex-1 min-w-0">
                                 <h4 className="font-bold text-black text-base">
                                     {slot.title}
-                                    {!slot.is_required && <span className="ml-2 align-middle text-xs font-semibold text-gray-400">(opcional)</span>}
+                                    {!slot.is_required && <span className="ml-2 align-middle text-xs font-semibold text-neutral-600">(opcional)</span>}
                                 </h4>
-                                {slot.subtitle && <p className="text-sm text-gray-600 mt-1">{slot.subtitle}</p>}
+                                {slot.subtitle && <p className="text-sm text-neutral-700 mt-1">{slot.subtitle}</p>}
                                 <div className="mt-3">
                                     <DocumentUploadSlot
                                         token={token}
@@ -403,11 +403,11 @@ function PropertyDocumentsSection({ token, propertyRequest }) {
                         type="button"
                         onClick={send}
                         disabled={!anyFile || sending}
-                        className={`px-8 py-3 rounded-full text-sm font-bold transition-colors ${anyFile && !sending ? 'bg-[#E2A90C] text-black hover:bg-[#c8950a]' : 'bg-gray-200 text-gray-500 cursor-not-allowed'}`}
+                        className={`px-8 py-3 rounded-full text-sm font-bold transition-colors ${anyFile && !sending ? 'bg-accent text-black hover:bg-accent-hover' : 'bg-neutral-100 text-neutral-600 cursor-not-allowed'}`}
                     >
                         {sending ? 'A enviar…' : 'Enviar à gestora'}
                     </button>
-                    <p className="text-xs text-gray-500 max-w-md text-center">
+                    <p className="text-xs text-neutral-600 max-w-md text-center">
                         Os ficheiros ficam guardados assim que os carregas. Quando terminares, avisa a tua gestora.
                     </p>
                     {error && <p role="alert" className="text-sm text-red-600 font-semibold">{error}</p>}
@@ -606,7 +606,7 @@ export default function DocumentsRequest({
 
                 {/* LF-1460: análise fechada — numa linha quando a página é do imóvel. */}
                 {focusProperty && (
-                    <p className="text-sm text-green-800 bg-green-50 border border-green-200 rounded-xl px-4 py-2 my-4 text-center">
+                    <p className="text-sm text-green-800 bg-green-50 border border-green-200 rounded-2xl px-4 py-2 my-4 text-center">
                         ✅ {isApproved
                             ? <>Documentação da análise validada{approvedAtFormatted ? <> em <strong>{approvedAtFormatted}</strong></> : null}.</>
                             : <>A fase de documentos da análise já terminou.</>}

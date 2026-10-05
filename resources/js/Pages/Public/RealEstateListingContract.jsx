@@ -95,7 +95,7 @@ export default function RealEstateListingContract({ state, token, clientName, pr
                                 file={data.file}
                                 onChange={(e) => setData("file", e.target.files?.[0] || null)}
                                 className="mt-3"
-                                buttonClassName="py-2.5 bg-[#E2A90C] text-black hover:bg-[#c9970b]"
+                                buttonClassName="py-2.5 bg-accent text-black hover:bg-accent-hover"
                             />
                             {errors.file && <p className="mt-2 text-xs text-red-600">{errors.file}</p>}
 
@@ -130,7 +130,7 @@ export default function RealEstateListingContract({ state, token, clientName, pr
                                 file={data.file}
                                 onChange={(e) => setData("file", e.target.files?.[0] || null)}
                                 className="mt-4"
-                                buttonClassName="py-2.5 bg-[#E6E6E6] text-black hover:bg-[#d9d9d9]"
+                                buttonClassName="py-2.5 bg-neutral-100 text-black hover:bg-neutral-200"
                             />
                             {errors.file && <p className="mt-2 text-xs text-red-600">{errors.file}</p>}
                             <button type="submit" disabled={processing} className="mt-4 rounded-full bg-neutral-100 px-6 py-2.5 text-sm font-bold text-black hover:bg-neutral-200 disabled:opacity-50">
