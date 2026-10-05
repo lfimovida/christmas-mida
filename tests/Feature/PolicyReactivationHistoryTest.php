@@ -324,7 +324,7 @@ class PolicyReactivationHistoryTest extends TestCase
     }
 
     /** A prior-month 'C' row, as the converter writes it (cancel_date = the policy's at generation). */
-    private function seedClawback(Policy $policy, int $month, float $amount, string $cancelDate): void
+    private function seedClawback(Policy $policy, int $month, float $amount, ?string $cancelDate): void
     {
         $commission = Commission::create([
             'month' => $month, 'year' => 2026, 'user_id' => $policy->user_id,
@@ -436,9 +436,13 @@ class PolicyReactivationHistoryTest extends TestCase
     /**
      * A false cancellation in the SAME month as the recovery's business date
      * (back on 1 Jul, falsely cancelled 20 Jul, clawed back in August) sits
-     * inside the date window; only "latest row is 'active'" refuses the 'R'.
+     * after the recovery. When the August C carries no cancel_date it is dated
+     * by its commission month (1 Aug), outside the [cancelled, active] window
+     * of 20 Jul; only "latest row is 'active'" then refuses the 'R'.
+     *
+     * @dataProvider falseClawbackCancelDates
      */
-    public function test_a_self_heal_in_the_recovery_month_gets_no_reversal_credit(): void
+    public function test_a_self_heal_in_the_recovery_month_gets_no_reversal_credit(?string $falseCancelDate): void
     {
         $policy = $this->cancelledPolicy('07/910025', '2026-06-05');
         $this->seedClawback($policy, 6, 100.00, '2026-06-05');
@@ -449,7 +453,7 @@ class PolicyReactivationHistoryTest extends TestCase
         PolicyStatusHistory::create(['policy_id' => $policy->id, 'status' => 'cancelled', 'effective_date' => '2026-07-20']);
         PolicyStatusHistory::create(['policy_id' => $policy->id, 'status' => 'active', 'effective_date' => '2026-07-20',
             'notes' => PolicyStatusHistory::NOTE_FALSE_CANCELLATION_LIFTED]);
-        $this->seedClawback($policy, 8, 100.00, '2026-07-20');
+        $this->seedClawback($policy, 8, 100.00, $falseCancelDate);
 
         $this->assertNull($this->octoberReversal($policy));
     }
@@ -516,6 +520,11 @@ class PolicyReactivationHistoryTest extends TestCase
     {
         $policy->update(['cancel_date' => $date, 'cancellation_cycle_year' => 2026, 'cancellation_cycle_month' => (int) substr($date, 5, 2)]);
         PolicyStatusHistory::create(['policy_id' => $policy->id, 'status' => 'cancelled', 'effective_date' => $date]);
+    }
+
+    public static function falseClawbackCancelDates(): array
+    {
+        return ['C dated 20 Jul' => ['2026-07-20'], 'C without cancel_date' => [null]];
     }
 
     private function reversalIn(Policy $policy, int $month): ?CommissionPolicy
