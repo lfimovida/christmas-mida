@@ -10,6 +10,10 @@ import { handleToast } from "@/Components/toast";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import Modal from "@/Components/Modal";
 import { Button } from "@/Components/ui/button";
+// LF-100369 F6 — separadores do detalhe (lógica pura, testada em tests/js).
+import { availableDetailTabs, tabFromSearch, tabFromHash, effectiveTab, tabForSection, urlWithTab, DETAIL_TABS } from "@/lib/processDetailTabs";
+import { replaceUrlKeepingInertia } from "@/lib/inertiaUrl";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/Components/ui/tabs";
 import { maybeCompressImage } from "@/lib/compressImage";
 import { csrfHeaders } from "@/lib/csrfToken";
 import { CollapseMemoryProvider, useCollapseMemory } from "@/lib/collapseMemory";
@@ -250,8 +254,15 @@ function RgpdConsentProofModal({ consent, onClose }) {
     };
 
     // Locator stamped in the printed footer so a paper/PDF copy can be traced back
-    // to the live process page.
-    const processUrl = typeof window !== 'undefined' ? window.location.href.split('#')[0] : '';
+    // to the live process page. Sem o ?tab= do separador (LF-100369 F6): o
+    // endereço impresso é o do processo, não o da vista em que se estava.
+    const processUrl = (() => {
+        if (typeof window === 'undefined') return '';
+        const u = new URL(window.location.href);
+        u.hash = '';
+        u.searchParams.delete('tab');
+        return u.toString();
+    })();
 
     const ConsentRow = ({ label, value }) => (
         <div className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-gray-100 last:border-0">
@@ -658,7 +669,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
 function ContactCard({ title, name, phone, email, emissionDate }) {
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
-            <h3 className="text-primary font-extrabold text-sm sm:text-base mb-4">{title}</h3>
+            <h3 className="text-base font-bold text-neutral-900 mb-4">{title}</h3>
             <div className="flex items-start gap-3">
                 <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
                     <PersonIcon className="w-6 h-6 text-black" />
@@ -682,7 +693,7 @@ function ContactCard({ title, name, phone, email, emissionDate }) {
 function WebsiteSubmissionCard() {
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
-            <h3 className="text-primary font-extrabold text-sm sm:text-base mb-4">Origem do pedido</h3>
+            <h3 className="text-base font-bold text-neutral-900 mb-4">Origem do pedido</h3>
             <div className="flex items-start gap-3">
                 <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
                     <FaGlobe className="w-5 h-5 text-black" />
@@ -702,7 +713,7 @@ function ResponsibleCard({ responsible, isAlsoSubmitter = false, emissionDate })
     if (!responsible) return null;
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
-            <h3 className="text-primary font-extrabold text-sm sm:text-base mb-4">
+            <h3 className="text-base font-bold text-neutral-900 mb-4">
                 {isAlsoSubmitter ? 'Responsável / Submetido por' : 'Responsável pelo Processo'}
             </h3>
             <div className="flex items-start gap-3">
@@ -803,7 +814,7 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
             >
                 {offerResponsible && (
                     <div className="p-5 sm:p-6">
-                        <h4 id="gc-offer-responsible-title" className="text-primary font-extrabold text-base sm:text-lg mb-2">Definir também como responsável?</h4>
+                        <h2 id="gc-offer-responsible-title" className="text-xl font-bold text-neutral-900 mb-2">Definir também como responsável?</h2>
                         <p className="text-gray-700 text-sm sm:text-base">
                             Este processo ainda não tem responsável atribuído. Queres que <strong>{offerResponsible.name}</strong> fique também como responsável pelo acompanhamento?
                         </p>
@@ -829,7 +840,7 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                 )}
             </Modal>
             <div className="flex items-center justify-between gap-2 mb-4">
-                <h3 className="text-primary font-extrabold text-sm sm:text-base">Gestor(a) de Crédito</h3>
+                <h3 className="text-base font-bold text-neutral-900">Gestor(a) de Crédito</h3>
                 {canAssign && !isEditing && (
                     <button
                         type="button"
@@ -1055,7 +1066,7 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
             <div className="flex items-center justify-between gap-2 mb-4">
-                <h3 className="text-primary font-extrabold text-sm sm:text-base">Parceiro de Negócio</h3>
+                <h3 className="text-base font-bold text-neutral-900">Parceiro de Negócio</h3>
                 {canAssign && !isEditing && (
                     <button
                         type="button"
@@ -1201,9 +1212,9 @@ function PendingSideCard({ pendingSide, isManual = false, canEdit = false, onSel
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full h-full flex flex-col">
             <div className="flex items-start justify-between gap-2 mb-2">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">
+                <h2 className="text-xl font-bold text-neutral-900">
                     De que lado estão as pendências?
-                </h3>
+                </h2>
                 <span className={`shrink-0 text-xs font-semibold px-2 py-0.5 rounded-full ${isManual ? 'bg-amber-100 text-amber-800' : 'bg-green-100 text-green-800'}`}>
                     {isManual ? 'Manual' : 'Automático'}
                 </span>
@@ -1345,9 +1356,9 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full h-full flex flex-col">
-            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-6">
+            <h2 className="text-xl font-bold text-neutral-900 mb-6">
                 Em que etapa se encontra o processo?
-            </h3>
+            </h2>
             {/* LF-100369 D9 — as razões estavam só no `title` (rato): quem não
                 pode mudar a etapa via as caixas desativadas sem explicação. */}
             {!canEdit && (
@@ -1848,9 +1859,9 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             {/* Header: Title, Edit Button and collapse chevron */}
             <div className="flex justify-between items-center mb-6">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">
+                <h2 className="text-xl font-bold text-neutral-900">
                     Nome do {holderNumber}° Titular
-                </h3>
+                </h2>
                 <div className="flex items-center gap-2">
                     {canEdit && (
                         <button
@@ -2217,9 +2228,9 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 labelledBy={`holdercard-${holderId ?? holderNumber}-phone-change-title`}
             >
                     <div className="p-6 sm:p-8">
-                        <h3 id={`holdercard-${holderId ?? holderNumber}-phone-change-title`} className="text-lg font-bold text-gray-900 mb-2">
+                        <h2 id={`holdercard-${holderId ?? holderNumber}-phone-change-title`} className="text-xl font-bold text-neutral-900 mb-2">
                             Mudar o número do WhatsApp?
-                        </h3>
+                        </h2>
 
                         <p className="text-sm text-gray-600 mb-3">
                             {holderName || 'Este titular'} autorizou o contacto por WhatsApp no número
@@ -2275,9 +2286,9 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 labelledBy={`holdercard-${holderId ?? holderNumber}-withdraw-whatsapp-title`}
             >
                     <div className="p-6 sm:p-8">
-                        <h3 id={`holdercard-${holderId ?? holderNumber}-withdraw-whatsapp-title`} className="text-lg font-bold text-gray-900 mb-2">
+                        <h2 id={`holdercard-${holderId ?? holderNumber}-withdraw-whatsapp-title`} className="text-xl font-bold text-neutral-900 mb-2">
                             Retirar a autorização de WhatsApp?
-                        </h3>
+                        </h2>
 
                         <p className="text-sm text-gray-600 mb-3">
                             {whatsappConsentOrigin(whatsappOptInSource, whatsappOptInBy, whatsappOptInAt)}
@@ -2449,9 +2460,9 @@ function AddSecondHolderCard({ proposalId, currentStage, firstHolderName }) {
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             <div className="flex justify-between items-center gap-4">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">
+                <h2 className="text-xl font-bold text-neutral-900">
                     Adicionar 2.º Titular
-                </h3>
+                </h2>
                 <button
                     type="button"
                     onClick={() => setOpen((v) => !v)}
@@ -2756,7 +2767,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             {/* Header */}
             <div className="flex items-center justify-between mb-6">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">Notas sobre o processo</h3>
+                <h2 className="text-xl font-bold text-neutral-900">Notas sobre o processo</h2>
                 <div className="flex items-center gap-2">
                     <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                         <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
@@ -4596,9 +4607,9 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         <div className="p-4 sm:p-6">
             {/* Title */}
             <div className="flex justify-between items-center mb-4">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">
+                <h2 className="text-xl font-bold text-neutral-900">
                     Mapa de simulações
-                </h3>
+                </h2>
                 <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                     <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                 </button>
@@ -5109,7 +5120,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             >
                 {removeScenarioAsk && (
                     <div data-testid="remove-scenario-confirm">
-                        <h3 id="remove-scenario-title" className="text-lg font-black text-primary mb-3">Remover o cenário «{removeScenarioAsk.label}»?</h3>
+                        <h2 id="remove-scenario-title" className="text-xl font-bold text-neutral-900 mb-3">Remover o cenário «{removeScenarioAsk.label}»?</h2>
                         <p className="text-sm text-gray-600 mb-4">
                             Este cenário tem {removeScenarioAsk.count === 1 ? '1 FINE' : `${removeScenarioAsk.count} FINEs`}: voltam ao cenário base do mesmo tipo de taxa
                             como ofertas extra («banco – {removeScenarioAsk.label}»), sem tocar nas colunas que lá estão: a
@@ -5139,9 +5150,9 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             {fineReview && (
                     <div className="max-h-[85vh] overflow-y-auto p-5 sm:p-6">
                         <div className="flex items-start justify-between mb-1">
-                            <h4 id="fine-review-title" className="text-primary font-extrabold text-base sm:text-lg">
+                            <h2 id="fine-review-title" className="text-xl font-bold text-neutral-900">
                                 Análise da FINE{fineReview.bankName ? ` — ${fineReview.bankName}` : ''}
-                            </h4>
+                            </h2>
                             <button type="button" onClick={closeFineReview} aria-label="Fechar" className="text-neutral-600 hover:text-gray-700 text-lg leading-none">×</button>
                         </div>
 
@@ -5528,7 +5539,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below relative">
             <div className="flex justify-between items-center mb-6">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">Detalhes</h3>
+                <h2 className="text-xl font-bold text-neutral-900">Detalhes</h2>
                 <div className="flex items-center gap-2">
                     {canEdit && (
                         <button
@@ -5750,7 +5761,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                 labelledBy="type-change-resend-title"
             >
                     <div className="p-6 sm:p-8">
-                        <h3 id="type-change-resend-title" className="text-lg font-bold text-gray-900 mb-2">Tipo de financiamento alterado</h3>
+                        <h2 id="type-change-resend-title" className="text-xl font-bold text-neutral-900 mb-2">Tipo de financiamento alterado</h2>
                         <p className="text-sm text-gray-600 mb-4">
                             {docsAlreadySubmitted ? (
                                 <>O cliente já tinha submetido documentos para o tipo anterior. Ao confirmar,
@@ -5798,7 +5809,7 @@ function EmailLogCard({ logs = [] }) {
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             <div className="flex items-center justify-between mb-4">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">Emails enviados</h3>
+                <h2 className="text-xl font-bold text-neutral-900">Emails enviados</h2>
                 <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                     <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                 </button>
@@ -5973,9 +5984,9 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCatego
 
     return (
         <div id="conversa-whatsapp" className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
-            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-4">
+            <h2 className="text-xl font-bold text-neutral-900 mb-4">
                 Conversa WhatsApp
-            </h3>
+            </h2>
 
             {/* O mesmo número em mais do que um processo aberto — o cliente que
                 volta para um segundo crédito, ou um casal com um telemóvel. A
@@ -6114,9 +6125,9 @@ function DevReminderDebugCard({ proposalId }) {
 
     return (
         <div className="bg-amber-50 border-2 border-dashed border-amber-400 rounded-2xl p-4 sm:p-6">
-            <h3 className="text-amber-800 font-extrabold text-base sm:text-lg mb-1">
+            <h2 className="text-xl font-bold text-neutral-900 mb-1">
                 🛠️ DEV — Simulador de lembretes
-            </h3>
+            </h2>
             <p className="text-xs text-amber-700 mb-4">
                 Recua a data de envio ({window_ === 'rgpd' ? 'consentimentos RGPD pendentes' : 'pedido de documentos'}) para simular o dia N da janela e corre os comandos reais de lembrete/expiração para este processo. Apenas visível fora de produção.
             </p>
@@ -6642,7 +6653,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     return (
         <div className="p-4 sm:p-6 border-t border-gray-100">
             <div className="flex justify-between items-center mb-4">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">Bancos Mutuantes</h3>
+                <h2 className="text-xl font-bold text-neutral-900">Bancos Mutuantes</h2>
                 <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent-ink p-1" title={collapsed ? "Expandir" : "Recolher"}>
                     <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                 </button>
@@ -6691,7 +6702,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             {/* FINES submetidas */}
             <div className="mt-8 border-t border-gray-100 pt-6">
                 <div className="flex items-center gap-3 mb-4">
-                    <h3 className="font-black text-lg text-gray-900">FINES submetidas</h3>
+                    <h3 className="text-base font-bold text-neutral-900">FINES submetidas</h3>
                     <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full bg-accent text-accent-foreground text-xs font-bold">{fines.length}</span>
                 </div>
                 <div className="flex flex-wrap gap-4">
@@ -6869,7 +6880,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             >
             {pendingFine && (
                     <div className="p-6">
-                        <h3 id="pending-fine-title" className="text-lg font-black text-primary mb-3">A que banco e cenário corresponde esta FINE?</h3>
+                        <h2 id="pending-fine-title" className="text-xl font-bold text-neutral-900 mb-3">A que banco e cenário corresponde esta FINE?</h2>
                         <p className="text-sm text-gray-600 mb-4">
                             <strong>{pendingFine.name}</strong> — o banco escolhido é o que liga esta FINE à coluna
                             correspondente na página de simulações do cliente, e o cenário é o que a coloca no
@@ -6932,7 +6943,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                 labelledBy="reopen-bank-choice-title"
             >
                     <div className="p-6">
-                        <h3 id="reopen-bank-choice-title" className="text-lg font-black text-primary mb-3">Reabrir a escolha do banco?</h3>
+                        <h2 id="reopen-bank-choice-title" className="text-xl font-bold text-neutral-900 mb-3">Reabrir a escolha do banco?</h2>
                         <p className="text-sm text-gray-600 mb-4">
                             A escolha registada (<strong>{bankChoice?.selected_bank_name}</strong>) é apagada e a página pública volta a
                             aceitar uma nova escolha do cliente. A etapa do processo não é alterada — ajusta-a no seletor de etapas se for preciso.
@@ -6965,7 +6976,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                 panelClassName="my-auto max-h-[92vh] overflow-y-auto"
             >
                     <div className="p-6">
-                        <h3 id="client-report-title" className="text-lg font-black text-primary mb-4">Relatório para o cliente</h3>
+                        <h2 id="client-report-title" className="text-xl font-bold text-neutral-900 mb-4">Relatório para o cliente</h2>
                         <MessageTextarea
                             variant="outlined"
                             rows={12}
@@ -8214,20 +8225,74 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         });
     }, [proposal?.id]);
 
+    // ── Separadores (LF-100369 F6) ─────────────────────────────────────────
+    // As condições de cada bloco ficam aqui com nome, e o JSX usa estes mesmos
+    // nomes: é o que decide se um separador aparece e se o bloco se desenha lá
+    // dentro, e as duas coisas não podem divergir (um separador vazio, ou um
+    // bloco num separador sem gatilho).
+    const showHoldersSection = !isCoordinator;
+    const showDocsPanel = !isCoordinator && effectivePermissions.canViewDocuments && (showOtherDocuments || docsSubmitted || docsReturned || hasIdentityDocuments);
+    const showImportantDocs = !isCoordinator && effectivePermissions.canViewDocuments && importantDocuments.length > 0;
+    const showOtherDocsCard = !isCoordinator && (effectivePermissions.canViewDocuments || effectivePermissions.canUploadDocuments) && showOtherDocuments;
+    const showBanksCommunicationCard = effectivePermissions.canViewDocuments && showBanksCommunication;
+    const detailTabs = availableDetailTabs({
+        holders: showHoldersSection,
+        documents: showDocsPanel || showImportantDocs || showOtherDocsCard || showPropertyDocs,
+        banks: showBanksCommunicationCard || showSimulationMap,
+    });
+    // O separador inicial: o de uma âncora do endereço (o sino abre
+    // #conversa-whatsapp, LF-1462), senão o ?tab=, senão o primeiro.
+    const [activeTabRaw, setActiveTabRaw] = useState(() => (
+        typeof window !== 'undefined'
+            ? (tabFromHash(window.location.hash, detailTabs) ?? tabFromSearch(window.location.search, detailTabs))
+            : detailTabs[0]
+    ));
+    const activeTab = effectiveTab(activeTabRaw, detailTabs);
+    const detailTabsKey = detailTabs.join(',');
+
+    // O separador vai para o URL (?tab=) — sem visita Inertia — para o
+    // recarregar, o «voltar» e o redirect-back dos formulários (o Referer leva
+    // a query) voltarem ao mesmo separador. Vai pelo router do Inertia
+    // (lib/inertiaUrl): só com o history, a visita seguinte repunha o URL sem
+    // ?tab=.
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const next = urlWithTab(window.location.href, activeTab, detailTabs);
+        if (next === window.location.href) return;
+        replaceUrlKeepingInertia(next, router);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTab, detailTabsKey]);
+
+    // Mostrar uma secção pelo id: primeiro o separador certo, depois o scroll.
+    // Os painéis inativos ficam montados mas com display:none, sem caixa para
+    // onde rolar — por isso o scroll espera pelo frame seguinte à troca.
+    const showSection = useCallback((sectionId, block = 'start') => {
+        const tab = tabForSection(sectionId, detailTabs);
+        if (tab) setActiveTabRaw(tab);
+        const scroll = () => {
+            const el = document.getElementById(sectionId);
+            if (el) el.scrollIntoView({ behavior: 'smooth', block });
+        };
+        if (tab && tab !== activeTab && typeof window !== 'undefined' && window.requestAnimationFrame) {
+            window.requestAnimationFrame(() => window.requestAnimationFrame(scroll));
+        } else {
+            scroll();
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [detailTabsKey, activeTab]);
+
     // Smooth-scroll to a specific holder card. Used by the status banner so the
     // consultant can click a holder name and land directly on the actionable card.
     const scrollToHolder = useCallback((holderId) => {
         if (!holderId) return;
-        const el = document.getElementById(`holder-${holderId}`);
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, []);
+        showSection(`holder-${holderId}`);
+    }, [showSection]);
 
     // Smooth-scroll to the docs-request section so a banner link can jump
     // directly to where the actionable info (public URL + resend button) lives.
     const scrollToDocsSection = useCallback(() => {
-        const el = document.getElementById('docs-request-section');
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, []);
+        showSection('docs-request-section');
+    }, [showSection]);
 
     // Get stage counts and issuers from backend
     const stagesData = stages.map(s => ({ number: s.count, label: s.label }));
@@ -8491,223 +8556,45 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
                     {/* Main Content */}
                     <div className="flex-1 min-w-0">
-                        {/* Header Section with Contact Cards */}
+                        {/* Cabeçalho: voltar/menu (móvel) e o h1 da página. Os cartões das
+                            pessoas (responsável, GC, superior, parceiro) passaram para o
+                            separador «Resumo» (LF-100369 F6). */}
                         <section className="mb-6 sm:mb-8">
-                            {/* Mobile Layout (<=1023px): Process Title + Menu Button on top, Contact Cards below */}
-                            <div className="lg:hidden">
-                                {/* Top Row: Back Button + Menu Button */}
-                                <div className="flex justify-between items-center mb-4">
-                                    <button
-                                        onClick={handleBack}
-                                        className="flex items-center gap-2 text-primary font-bold text-base hover:underline transition-colors"
-                                    >
-                                        <FaArrowLeft className="w-4 h-4" />
-                                        Voltar
-                                    </button>
-                                    <button
-                                        onClick={() => setIsMobileMenuOpen(true)}
-                                        className="bg-white rounded-lg p-3 shadow-below hover:shadow-lg transition-shadow flex-shrink-0"
-                                        aria-label="Abrir menu"
-                                    >
-                                        <FaBars className="w-6 h-6 text-accent-ink" />
-                                    </button>
-                                </div>
-                                {/* Process Title */}
-                                <div className="flex flex-col mb-4">
-                                    <span className="uppercase font-black text-2xl sm:text-3xl text-primary">
-                                        PROCESSO
-                                    </span>
-                                    <span className="font-black text-xl sm:text-2xl text-accent-ink mt-1">
-                                        N° GC {displayNumber}
-                                    </span>
-                                    {gcTeamName && (
-                                        <span className="self-start mt-2 text-xs font-bold px-3 py-1 rounded-full bg-purple-100 text-purple-700 whitespace-nowrap">
-                                            GC: {gcTeamName}
-                                        </span>
-                                    )}
-                                </div>
-                                {/* Contact Cards on Mobile */}
-                                {isPublicSubmission ? (
-                                    <div className="grid grid-cols-1 gap-4 sm:gap-6">
-                                        <ResponsibleCard responsible={proposal?.responsible} />
-                                        <WebsiteSubmissionCard />
-                                        <GcManagerCard
-                                            gcManager={gcManagerData}
-                                            hasResponsible={hasResponsible}
-                                            canReassign={effectivePermissions.canReassign}
-                                            canAssign={effectivePermissions.canAssignGc}
-                                            gcOptions={gcOptions}
-                                            proposalId={proposal?.id}
-                                            history={gcAssignmentHistory}
-                                        />
-                                        {hasSuperior && (
-                                            <ContactCard
-                                                title="Superior Hierárquico"
-                                                name={superiorData.name}
-                                                phone={superiorData.phone}
-                                                email={superiorData.email}
-                                            />
-                                        )}
-                                        {(businessPartnerData || effectivePermissions.canAssignPartner) && (
-                                            <BusinessPartnerCard
-                                                partner={businessPartnerData}
-                                                canAssign={effectivePermissions.canAssignPartner}
-                                                partnerOptions={partnerOptions}
-                                                proposalId={proposal?.id}
-                                            />
-                                        )}
-                                    </div>
-                                ) : (
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
-                                        {hasResponsible && (
-                                            <ResponsibleCard
-                                                responsible={proposal?.responsible}
-                                                isAlsoSubmitter={responsibleIsSubmitter}
-                                                emissionDate={proposal?.created_at_formatted}
-                                            />
-                                        )}
-                                        {!responsibleIsSubmitter && (
-                                            <ContactCard
-                                                title="Submetido por"
-                                                name={consultantData.name}
-                                                phone={consultantData.phone}
-                                                email={consultantData.email}
-                                                emissionDate={proposal?.created_at_formatted}
-                                            />
-                                        )}
-                                        <GcManagerCard
-                                            gcManager={gcManagerData}
-                                            hasResponsible={hasResponsible}
-                                            canReassign={effectivePermissions.canReassign}
-                                            canAssign={effectivePermissions.canAssignGc}
-                                            gcOptions={gcOptions}
-                                            proposalId={proposal?.id}
-                                            history={gcAssignmentHistory}
-                                        />
-                                        {(businessPartnerData || effectivePermissions.canAssignPartner) && (
-                                            <BusinessPartnerCard
-                                                partner={businessPartnerData}
-                                                canAssign={effectivePermissions.canAssignPartner}
-                                                partnerOptions={partnerOptions}
-                                                proposalId={proposal?.id}
-                                            />
-                                        )}
-                                        {hasSuperior && (
-                                            <ContactCard
-                                                title="Superior Hierárquico"
-                                                name={superiorData.name}
-                                                phone={superiorData.phone}
-                                                email={superiorData.email}
-                                            />
-                                        )}
-                                    </div>
-                                )}
+                            {/* Mobile Layout (<=1023px): Back Button + Menu Button on top */}
+                            <div className="lg:hidden flex justify-between items-center mb-4">
+                                <button
+                                    onClick={handleBack}
+                                    className="flex items-center gap-2 text-primary font-bold text-base hover:underline transition-colors"
+                                >
+                                    <FaArrowLeft className="w-4 h-4" />
+                                    Voltar
+                                </button>
+                                <button
+                                    onClick={() => setIsMobileMenuOpen(true)}
+                                    className="bg-white rounded-lg p-3 shadow-below hover:shadow-lg transition-shadow flex-shrink-0"
+                                    aria-label="Abrir menu"
+                                >
+                                    <FaBars className="w-6 h-6 text-accent-ink" />
+                                </button>
                             </div>
-
-                            {/* Desktop Layout (>1023px): Process Title + Contact Cards side by side */}
-                            <div className="hidden lg:flex flex-row flex-wrap justify-between items-start gap-6">
-                                <div className="flex flex-col flex-shrink-0">
-                                    <h1 className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
-                                        PROCESSO
-                                    </h1>
-                                    <span className="font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent-ink mt-1">
-                                        N° GC {displayNumber}
+                            {/* O único h1 da página (30 px / 900), igual em todos os tamanhos. */}
+                            <div className="flex flex-col">
+                                <h1 className="flex flex-col font-black text-3xl">
+                                    <span className="uppercase text-primary">PROCESSO</span>
+                                    <span className="text-accent-ink mt-1">N° GC {displayNumber}</span>
+                                </h1>
+                                {gcTeamName && (
+                                    <span className="self-start mt-2 text-xs font-bold px-3 py-1 rounded-full bg-purple-100 text-purple-700 whitespace-nowrap">
+                                        GC: {gcTeamName}
                                     </span>
-                                    {gcTeamName && (
-                                        <span className="self-start mt-2 text-xs font-bold px-3 py-1 rounded-full bg-purple-100 text-purple-700 whitespace-nowrap">
-                                            GC: {gcTeamName}
-                                        </span>
-                                    )}
-                                </div>
-                                {/* Contact Cards on Desktop - aligned to end.
-                                    min-w-0 rather than flex-shrink-0: the latter pinned this
-                                    row at its 3-card max-content width, so between the lg
-                                    breakpoint and roughly 1300px the last card overflowed
-                                    off-screen and was unreachable. Letting the row shrink is
-                                    what allows its own flex-wrap to move cards to a 2nd line. */}
-                                {isPublicSubmission ? (
-                                    // Com o Superior Hierárquico são 4 cartões: passam a ocupar
-                                    // uma linha própria em grelha (4 colunas em ecrã largo, 2×2
-                                    // em médio) para não haver um cartão a "cair" para baixo.
-                                    <div className={hasSuperior
-                                        ? "basis-full grid grid-cols-2 xl:grid-cols-4 gap-4 xl:gap-6"
-                                        : "flex flex-wrap justify-end gap-4 xl:gap-6 min-w-0"}>
-                                        <ResponsibleCard responsible={proposal?.responsible} />
-                                        <WebsiteSubmissionCard />
-                                        <GcManagerCard
-                                            gcManager={gcManagerData}
-                                            hasResponsible={hasResponsible}
-                                            canReassign={effectivePermissions.canReassign}
-                                            canAssign={effectivePermissions.canAssignGc}
-                                            gcOptions={gcOptions}
-                                            proposalId={proposal?.id}
-                                            history={gcAssignmentHistory}
-                                        />
-                                        {hasSuperior && (
-                                            <ContactCard
-                                                title="Superior Hierárquico"
-                                                name={superiorData.name}
-                                                phone={superiorData.phone}
-                                                email={superiorData.email}
-                                            />
-                                        )}
-                                        {(businessPartnerData || effectivePermissions.canAssignPartner) && (
-                                            <BusinessPartnerCard
-                                                partner={businessPartnerData}
-                                                canAssign={effectivePermissions.canAssignPartner}
-                                                partnerOptions={partnerOptions}
-                                                proposalId={proposal?.id}
-                                            />
-                                        )}
-                                    </div>
-                                ) : (
-                                    <div className="flex flex-wrap justify-end gap-4 xl:gap-6 min-w-0">
-                                        {hasResponsible && (
-                                            <ResponsibleCard
-                                                responsible={proposal?.responsible}
-                                                isAlsoSubmitter={responsibleIsSubmitter}
-                                                emissionDate={proposal?.created_at_formatted}
-                                            />
-                                        )}
-                                        {!responsibleIsSubmitter && (
-                                            <ContactCard
-                                                title="Submetido por"
-                                                name={consultantData.name}
-                                                phone={consultantData.phone}
-                                                email={consultantData.email}
-                                                emissionDate={proposal?.created_at_formatted}
-                                            />
-                                        )}
-                                        <GcManagerCard
-                                            gcManager={gcManagerData}
-                                            hasResponsible={hasResponsible}
-                                            canReassign={effectivePermissions.canReassign}
-                                            canAssign={effectivePermissions.canAssignGc}
-                                            gcOptions={gcOptions}
-                                            proposalId={proposal?.id}
-                                            history={gcAssignmentHistory}
-                                        />
-                                        {(businessPartnerData || effectivePermissions.canAssignPartner) && (
-                                            <BusinessPartnerCard
-                                                partner={businessPartnerData}
-                                                canAssign={effectivePermissions.canAssignPartner}
-                                                partnerOptions={partnerOptions}
-                                                proposalId={proposal?.id}
-                                            />
-                                        )}
-                                        {hasSuperior && (
-                                            <ContactCard
-                                                title="Superior Hierárquico"
-                                                name={superiorData.name}
-                                                phone={superiorData.phone}
-                                                email={superiorData.email}
-                                            />
-                                        )}
-                                    </div>
                                 )}
                             </div>
                         </section>
 
+                        {/* Avisos e etapa ficam ACIMA dos separadores: o que bloqueia ou pede
+                            ação (RGPD, emails não entregues, processo sem responsável, etapa
+                            e pendência) vê-se sempre, em qualquer separador. */}
+                        <h2 className="sr-only">Estado e avisos do processo</h2>
                         {/* Needs-responsible banner — a process submitted through the
                             public website has no owner. Surfaced at the very top so the
                             Gestora de Crédito / CEO see it immediately, and only shown to
@@ -8721,17 +8608,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 <div className="bg-orange-50 border-l-4 border-orange-500 rounded-lg p-4 sm:p-5 shadow-sm flex items-start gap-3">
                                     <div className="text-2xl leading-none">👤</div>
                                     <div className="flex-1">
-                                        <h3 className="text-orange-800 font-bold text-base sm:text-lg mb-1">
+                                        <h3 className="text-base font-bold mb-1 text-orange-800">
                                             Processo sem responsável
                                         </h3>
                                         <p className="text-orange-700 text-sm sm:text-base">
                                             Este pedido foi submetido pelo cliente através do website e ainda não tem responsável atribuído.{' '}
                                             <button
                                                 type="button"
-                                                onClick={() => {
-                                                    const el = document.getElementById('assignment-section');
-                                                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                                                }}
+                                                onClick={() => showSection('assignment-section', 'center')}
                                                 className="underline font-semibold hover:opacity-80 cursor-pointer"
                                             >
                                                 Atribuir responsável
@@ -8753,7 +8637,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 <div className="bg-red-50 border-l-4 border-red-500 rounded-lg p-4 sm:p-5 shadow-sm flex items-start gap-3">
                                     <div className="text-2xl leading-none">⛔</div>
                                     <div className="flex-1 min-w-0">
-                                        <h3 className="font-bold text-base sm:text-lg mb-1 text-red-800">
+                                        <h3 className="text-base font-bold mb-1 text-red-800">
                                             {proposal.clientEmailFailures.length === 1
                                                 ? 'Email ao cliente não entregue'
                                                 : `${proposal.clientEmailFailures.length} emails ao cliente não entregues`}
@@ -8796,7 +8680,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 <div className={`border-l-4 rounded-lg p-4 sm:p-5 shadow-sm flex items-start gap-3 ${t.box}`}>
                                     <div className="text-2xl leading-none">{proposalStatusBanner.icon}</div>
                                     <div className="flex-1">
-                                        <h3 className={`font-bold text-base sm:text-lg mb-1 ${t.title}`}>
+                                        <h3 className={`text-base font-bold mb-1 ${t.title}`}>
                                             {proposalStatusBanner.title}
                                         </h3>
                                         <p className={`text-sm sm:text-base ${t.body}`}>
@@ -8829,7 +8713,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             </svg>
                                         </div>
                                         <div className="flex-1">
-                                            <h3 className="text-red-800 font-bold text-base sm:text-lg mb-1">
+                                            <h3 className="text-base font-bold mb-1 text-red-800">
                                                 Proposta recusada — RGPD não aceite
                                             </h3>
                                             <p className="text-red-700 text-sm sm:text-base">
@@ -8880,284 +8764,569 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             </section>
                         )}
 
-                        {/* Details Section */}
-                        <section className="mb-6 sm:mb-8">
-                            <DetailsCard
-                                details={detailsData}
-                                onEdit={() => {}}
-                                proposalId={proposal?.id}
-                                canEdit={effectivePermissions.canEditFundingDetails}
-                                canEditAcquisition={effectivePermissions.canEditAcquisition}
-                                docsRequest={docsRequest}
-                                typeLockedReason={effectivePermissions.financingTypeLockedReason || null}
-                                typeChangeHistory={proposal?.typeChangeHistory || []}
-                                currentStage={currentStage}
-                            />
-                        </section>
+                        {/* Separadores (LF-100369 F6). Os painéis inativos ficam MONTADOS
+                            (forceMount) e só escondidos: uploads a meio, rascunhos, o
+                            auto-save do mapa e o polling continuam como antes. O ativo vai
+                            para o URL (?tab=). */}
+                        <Tabs value={activeTab} onValueChange={setActiveTabRaw}>
+                            <div className="-mx-2 px-2 overflow-x-auto">
+                                <TabsList aria-label="Secções do processo" className="w-max min-w-full sm:min-w-0 justify-start">
+                                    {DETAIL_TABS.filter((t) => detailTabs.includes(t.id)).map((t) => (
+                                        <TabsTrigger key={t.id} value={t.id} className="px-4">
+                                            {t.label}
+                                        </TabsTrigger>
+                                    ))}
+                                </TabsList>
+                            </div>
 
-                        {/* Assignment Section - Only show for users with reassign permission */}
-                        {!isRgpdRejected && effectivePermissions.canReassign && assignableUsers && assignableUsers.length > 0 && (
-                            <section id="assignment-section" className="mb-6 sm:mb-8">
-                                <AssignmentCard
-                                    itemId={proposal?.id}
-                                    currentAssignedId={proposal?.responsible?.id || null}
-                                    assignableUsers={assignableUsers}
-                                    routeName="process.update-assignment"
-                                    title={proposal?.responsible?.id ? "Reatribuir Processo" : "Atribuir Responsável"}
-                                    itemType="processo"
-                                />
-                            </section>
-                        )}
-
-                        {/* Holders Section - Hide for Coordinator */}
-                        {!isCoordinator && (
-                            <section className="mb-6 sm:mb-8">
-                                <div className="flex flex-col gap-4 sm:gap-6">
-                                    <div className="flex flex-col gap-2" id={holder1Data.id ? `holder-${holder1Data.id}` : undefined}>
-                                        <HolderCard
-                                            holderNumber={1}
-                                            holderName={holder1Data.holderName || holder1Data.name}
-                                            email={holder1Data.email}
-                                            phone={holder1Data.phone || holder1Data.phone_number}
-                                            nif={holder1Data.nif}
-                                            birthDate={holder1Data.birth_date}
-                                            holderId={holder1Data.id}
-                                            proposalId={proposal?.id}
-                                            rgpdResendDelivery={holder1Data.rgpd_resend_delivery}
-                                            docsResendDelivery={holder1Data.docs_resend_delivery}
-                                            resendAsksStage={!!docsRequest.resend_asks_stage}
-                                            resendStage={proposal?.stage}
-                                            resendOnlyReturn={!!docsRequest.analysis_closed}
-                                            slotsMismatchType={docsRequest.slots_type_mismatch || null}
-                                            canRepairSlots={!!docsRequest.can_repair_slots}
-                                            repairBlockedReason={docsRequest.repair_slots_blocked_reason || null}
-                                            whatsappOptIn={holder1Data.whatsapp_opt_in}
-                                            whatsappOptInAt={holder1Data.whatsapp_opt_in_at}
-                                            whatsappOptInBy={holder1Data.whatsapp_opt_in_by}
-                                            whatsappOptInSource={holder1Data.whatsapp_opt_in_source}
-                                            whatsappPhoneUsable={holder1Data.whatsapp_phone_usable !== false}
-                                            requiredDocuments={holder1RequiredDocuments}
-                                            docsSubmitted={docsSubmitted}
-                                            canRemindDocs={!!docsRequest.can_remind}
-                                            docsRemindCount={(docsRequest.missing_documents || []).length}
-                                            docsReminderSentToday={!!docsRequest.reminder_sent_today}
-                                            onDocsReminder={() => setDocsReminderOpen(true)}
-                                            docsHasToken={docsRequest.has_token}
-                                            docsReturnedAt={!docsSubmitted ? docsRequest.last_rejection_at_formatted : null}
-                                            docsReturnedNote={docsRequest.last_rejection_note}
-                                            docsSentAt={docsRequest.sent_at_formatted}
-                                            canEdit={effectivePermissions.canEditAccountHolder}
-                                            canViewDocuments={effectivePermissions.canViewDocuments}
-                                            docsRequestHasToken={docsRequest.has_token}
-                                            fundingProposal={proposal?.fundingProposal}
-                                            rgpdConsent={holder1Data.id ? getRgpdConsentForHolder(holder1Data.id) : null}
-                                            onRgpdResend={holder1Data.id ? (() => handleRgpdResend(holder1Data.id)) : null}
-                                            rgpdResending={!!rgpdResending[holder1Data.id]}
-                                            onShowRgpdProof={holder1Data.id ? (() => setRgpdProofConsent(getRgpdConsentForHolder(holder1Data.id))) : null}
-                                        />
+                            {/* Resumo — intervenientes, detalhes do financiamento e atribuição */}
+                            <TabsContent value="resumo" forceMount className="mt-6 data-[state=inactive]:hidden">
+                                {/* Intervenientes — os cartões que estavam no cabeçalho, agora
+                                    numa só grelha (antes havia uma cópia para o móvel e outra
+                                    para o ecrã largo, cada uma com o seu estado). */}
+                                <section className="mb-6 sm:mb-8" aria-labelledby="detail-people-title">
+                                    <h2 id="detail-people-title" className="text-xl font-bold text-neutral-900 mb-4">Intervenientes</h2>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-6">
+                                        {isPublicSubmission ? (
+                                            <>
+                                                    <ResponsibleCard responsible={proposal?.responsible} />
+                                                    <WebsiteSubmissionCard />
+                                                    <GcManagerCard
+                                                        gcManager={gcManagerData}
+                                                        hasResponsible={hasResponsible}
+                                                        canReassign={effectivePermissions.canReassign}
+                                                        canAssign={effectivePermissions.canAssignGc}
+                                                        gcOptions={gcOptions}
+                                                        proposalId={proposal?.id}
+                                                        history={gcAssignmentHistory}
+                                                    />
+                                                    {hasSuperior && (
+                                                        <ContactCard
+                                                            title="Superior Hierárquico"
+                                                            name={superiorData.name}
+                                                            phone={superiorData.phone}
+                                                            email={superiorData.email}
+                                                        />
+                                                    )}
+                                                    {(businessPartnerData || effectivePermissions.canAssignPartner) && (
+                                                        <BusinessPartnerCard
+                                                            partner={businessPartnerData}
+                                                            canAssign={effectivePermissions.canAssignPartner}
+                                                            partnerOptions={partnerOptions}
+                                                            proposalId={proposal?.id}
+                                                        />
+                                                    )}
+                                            </>
+                                        ) : (
+                                            <>
+                                                    {hasResponsible && (
+                                                        <ResponsibleCard
+                                                            responsible={proposal?.responsible}
+                                                            isAlsoSubmitter={responsibleIsSubmitter}
+                                                            emissionDate={proposal?.created_at_formatted}
+                                                        />
+                                                    )}
+                                                    {!responsibleIsSubmitter && (
+                                                        <ContactCard
+                                                            title="Submetido por"
+                                                            name={consultantData.name}
+                                                            phone={consultantData.phone}
+                                                            email={consultantData.email}
+                                                            emissionDate={proposal?.created_at_formatted}
+                                                        />
+                                                    )}
+                                                    <GcManagerCard
+                                                        gcManager={gcManagerData}
+                                                        hasResponsible={hasResponsible}
+                                                        canReassign={effectivePermissions.canReassign}
+                                                        canAssign={effectivePermissions.canAssignGc}
+                                                        gcOptions={gcOptions}
+                                                        proposalId={proposal?.id}
+                                                        history={gcAssignmentHistory}
+                                                    />
+                                                    {(businessPartnerData || effectivePermissions.canAssignPartner) && (
+                                                        <BusinessPartnerCard
+                                                            partner={businessPartnerData}
+                                                            canAssign={effectivePermissions.canAssignPartner}
+                                                            partnerOptions={partnerOptions}
+                                                            proposalId={proposal?.id}
+                                                        />
+                                                    )}
+                                                    {hasSuperior && (
+                                                        <ContactCard
+                                                            title="Superior Hierárquico"
+                                                            name={superiorData.name}
+                                                            phone={superiorData.phone}
+                                                            email={superiorData.email}
+                                                        />
+                                                    )}
+                                            </>
+                                        )}
                                     </div>
-                                    {holder2Data.id && (
-                                        <div className="flex flex-col gap-2" id={`holder-${holder2Data.id}`}>
-                                            <HolderCard
-                                                holderNumber={2}
-                                                holderName={holder2Data.holderName || holder2Data.name}
-                                                email={holder2Data.email}
-                                                phone={holder2Data.phone || holder2Data.phone_number}
-                                                nif={holder2Data.nif}
-                                                birthDate={holder2Data.birth_date}
-                                                holderId={holder2Data.id}
-                                                proposalId={proposal?.id}
-                                                firstHolderOptIn={!!holder1Data.whatsapp_opt_in}
-                                                rgpdResendDelivery={holder2Data.rgpd_resend_delivery}
-                                            docsResendDelivery={holder2Data.docs_resend_delivery}
-                                            whatsappOptIn={holder2Data.whatsapp_opt_in}
-                                                whatsappOptInAt={holder2Data.whatsapp_opt_in_at}
-                                                whatsappOptInBy={holder2Data.whatsapp_opt_in_by}
-                                                whatsappOptInSource={holder2Data.whatsapp_opt_in_source}
-                                                whatsappPhoneUsable={holder2Data.whatsapp_phone_usable !== false}
-                                                requiredDocuments={holder2Data.required_documents || []}
-                                                docsSubmitted={docsSubmitted}
-                                                docsHasToken={docsRequest.has_token}
-                                                docsReturnedAt={!docsSubmitted ? docsRequest.last_rejection_at_formatted : null}
-                                                docsReturnedNote={docsRequest.last_rejection_note}
-                                            docsSentAt={docsRequest.sent_at_formatted}
-                                                canEdit={effectivePermissions.canEditAccountHolder}
-                                                canViewDocuments={effectivePermissions.canViewDocuments}
-                                                docsRequestHasToken={docsRequest.has_token}
-                                                fundingProposal={proposal?.fundingProposal}
-                                                rgpdConsent={getRgpdConsentForHolder(holder2Data.id)}
-                                                onRgpdResend={() => handleRgpdResend(holder2Data.id)}
-                                                rgpdResending={!!rgpdResending[holder2Data.id]}
-                                                onShowRgpdProof={() => setRgpdProofConsent(getRgpdConsentForHolder(holder2Data.id))}
-                                                addedAt={holder2Data.added_at_formatted}
-                                                addedBy={holder2Data.added_by_name}
-                                                onRemove={effectivePermissions.canAddAccountHolder
-                                                    ? (() => setHolderToRemove(holder2Data))
-                                                    : null}
-                                                removing={!!holderRemoving[holder2Data.id]}
+                                </section>
+
+                                {/* Details Section */}
+                                <section className="mb-6 sm:mb-8">
+                                    <DetailsCard
+                                        details={detailsData}
+                                        onEdit={() => {}}
+                                        proposalId={proposal?.id}
+                                        canEdit={effectivePermissions.canEditFundingDetails}
+                                        canEditAcquisition={effectivePermissions.canEditAcquisition}
+                                        docsRequest={docsRequest}
+                                        typeLockedReason={effectivePermissions.financingTypeLockedReason || null}
+                                        typeChangeHistory={proposal?.typeChangeHistory || []}
+                                        currentStage={currentStage}
+                                    />
+                                </section>
+
+                                {/* Assignment Section - Only show for users with reassign permission */}
+                                {!isRgpdRejected && effectivePermissions.canReassign && assignableUsers && assignableUsers.length > 0 && (
+                                    <section id="assignment-section" className="mb-6 sm:mb-8">
+                                        <AssignmentCard
+                                            itemId={proposal?.id}
+                                            currentAssignedId={proposal?.responsible?.id || null}
+                                            assignableUsers={assignableUsers}
+                                            routeName="process.update-assignment"
+                                            title={proposal?.responsible?.id ? "Reatribuir Processo" : "Atribuir Responsável"}
+                                            itemType="processo"
+                                        />
+                                    </section>
+                                )}
+                            </TabsContent>
+
+                            {/* Titulares — cartões dos titulares, RGPD por titular e 2.º titular */}
+                            <TabsContent value="titulares" forceMount className="mt-6 data-[state=inactive]:hidden">
+                                {/* Holders Section - Hide for Coordinator */}
+                                {showHoldersSection && (
+                                    <section className="mb-6 sm:mb-8">
+                                        <div className="flex flex-col gap-4 sm:gap-6">
+                                            <div className="flex flex-col gap-2" id={holder1Data.id ? `holder-${holder1Data.id}` : undefined}>
+                                                <HolderCard
+                                                    holderNumber={1}
+                                                    holderName={holder1Data.holderName || holder1Data.name}
+                                                    email={holder1Data.email}
+                                                    phone={holder1Data.phone || holder1Data.phone_number}
+                                                    nif={holder1Data.nif}
+                                                    birthDate={holder1Data.birth_date}
+                                                    holderId={holder1Data.id}
+                                                    proposalId={proposal?.id}
+                                                    rgpdResendDelivery={holder1Data.rgpd_resend_delivery}
+                                                    docsResendDelivery={holder1Data.docs_resend_delivery}
+                                                    resendAsksStage={!!docsRequest.resend_asks_stage}
+                                                    resendStage={proposal?.stage}
+                                                    resendOnlyReturn={!!docsRequest.analysis_closed}
+                                                    slotsMismatchType={docsRequest.slots_type_mismatch || null}
+                                                    canRepairSlots={!!docsRequest.can_repair_slots}
+                                                    repairBlockedReason={docsRequest.repair_slots_blocked_reason || null}
+                                                    whatsappOptIn={holder1Data.whatsapp_opt_in}
+                                                    whatsappOptInAt={holder1Data.whatsapp_opt_in_at}
+                                                    whatsappOptInBy={holder1Data.whatsapp_opt_in_by}
+                                                    whatsappOptInSource={holder1Data.whatsapp_opt_in_source}
+                                                    whatsappPhoneUsable={holder1Data.whatsapp_phone_usable !== false}
+                                                    requiredDocuments={holder1RequiredDocuments}
+                                                    docsSubmitted={docsSubmitted}
+                                                    canRemindDocs={!!docsRequest.can_remind}
+                                                    docsRemindCount={(docsRequest.missing_documents || []).length}
+                                                    docsReminderSentToday={!!docsRequest.reminder_sent_today}
+                                                    onDocsReminder={() => setDocsReminderOpen(true)}
+                                                    docsHasToken={docsRequest.has_token}
+                                                    docsReturnedAt={!docsSubmitted ? docsRequest.last_rejection_at_formatted : null}
+                                                    docsReturnedNote={docsRequest.last_rejection_note}
+                                                    docsSentAt={docsRequest.sent_at_formatted}
+                                                    canEdit={effectivePermissions.canEditAccountHolder}
+                                                    canViewDocuments={effectivePermissions.canViewDocuments}
+                                                    docsRequestHasToken={docsRequest.has_token}
+                                                    fundingProposal={proposal?.fundingProposal}
+                                                    rgpdConsent={holder1Data.id ? getRgpdConsentForHolder(holder1Data.id) : null}
+                                                    onRgpdResend={holder1Data.id ? (() => handleRgpdResend(holder1Data.id)) : null}
+                                                    rgpdResending={!!rgpdResending[holder1Data.id]}
+                                                    onShowRgpdProof={holder1Data.id ? (() => setRgpdProofConsent(getRgpdConsentForHolder(holder1Data.id))) : null}
+                                                />
+                                            </div>
+                                            {holder2Data.id && (
+                                                <div className="flex flex-col gap-2" id={`holder-${holder2Data.id}`}>
+                                                    <HolderCard
+                                                        holderNumber={2}
+                                                        holderName={holder2Data.holderName || holder2Data.name}
+                                                        email={holder2Data.email}
+                                                        phone={holder2Data.phone || holder2Data.phone_number}
+                                                        nif={holder2Data.nif}
+                                                        birthDate={holder2Data.birth_date}
+                                                        holderId={holder2Data.id}
+                                                        proposalId={proposal?.id}
+                                                        firstHolderOptIn={!!holder1Data.whatsapp_opt_in}
+                                                        rgpdResendDelivery={holder2Data.rgpd_resend_delivery}
+                                                    docsResendDelivery={holder2Data.docs_resend_delivery}
+                                                    whatsappOptIn={holder2Data.whatsapp_opt_in}
+                                                        whatsappOptInAt={holder2Data.whatsapp_opt_in_at}
+                                                        whatsappOptInBy={holder2Data.whatsapp_opt_in_by}
+                                                        whatsappOptInSource={holder2Data.whatsapp_opt_in_source}
+                                                        whatsappPhoneUsable={holder2Data.whatsapp_phone_usable !== false}
+                                                        requiredDocuments={holder2Data.required_documents || []}
+                                                        docsSubmitted={docsSubmitted}
+                                                        docsHasToken={docsRequest.has_token}
+                                                        docsReturnedAt={!docsSubmitted ? docsRequest.last_rejection_at_formatted : null}
+                                                        docsReturnedNote={docsRequest.last_rejection_note}
+                                                    docsSentAt={docsRequest.sent_at_formatted}
+                                                        canEdit={effectivePermissions.canEditAccountHolder}
+                                                        canViewDocuments={effectivePermissions.canViewDocuments}
+                                                        docsRequestHasToken={docsRequest.has_token}
+                                                        fundingProposal={proposal?.fundingProposal}
+                                                        rgpdConsent={getRgpdConsentForHolder(holder2Data.id)}
+                                                        onRgpdResend={() => handleRgpdResend(holder2Data.id)}
+                                                        rgpdResending={!!rgpdResending[holder2Data.id]}
+                                                        onShowRgpdProof={() => setRgpdProofConsent(getRgpdConsentForHolder(holder2Data.id))}
+                                                        addedAt={holder2Data.added_at_formatted}
+                                                        addedBy={holder2Data.added_by_name}
+                                                        onRemove={effectivePermissions.canAddAccountHolder
+                                                            ? (() => setHolderToRemove(holder2Data))
+                                                            : null}
+                                                        removing={!!holderRemoving[holder2Data.id]}
+                                                    />
+                                                </div>
+                                            )}
+                                            {!hasSecondHolder && effectivePermissions.canAddAccountHolder && (
+                                                <AddSecondHolderCard
+                                                    proposalId={proposal?.id}
+                                                    currentStage={currentStage}
+                                                    firstHolderName={holder1Data.holderName || holder1Data.name}
+                                                />
+                                            )}
+                                            <DeleteConfirmationDialog
+                                                isOpen={!!holderToRemove}
+                                                onClose={() => setHolderToRemove(null)}
+                                                onConfirm={() => handleRemoveHolder(holderToRemove?.id)}
+                                                title={`Remover ${holderToRemove?.name || 'o titular'} do processo`}
+                                                description={
+                                                    'Este titular foi acrescentado a meio do processo. Ao removê-lo, os documentos, '
+                                                    + 'o consentimento RGPD e as mensagens de WhatsApp dele são apagados — o RGPD, os documentos '
+                                                    + 'e a conversa do 1.º titular não são tocados, e o processo volta ao ponto onde estava. '
+                                                    + 'Esta ação não pode ser desfeita.'
+                                                }
+                                                confirmText="Remover titular"
+                                                loading={!!holderRemoving[holderToRemove?.id]}
                                             />
                                         </div>
-                                    )}
-                                    {!hasSecondHolder && effectivePermissions.canAddAccountHolder && (
-                                        <AddSecondHolderCard
+                                    </section>
+                                )}
+                            </TabsContent>
+
+                            {/* Documentos — documentos do processo, documento importante, outros documentos e documentos do imóvel */}
+                            <TabsContent value="documentos" forceMount className="mt-6 data-[state=inactive]:hidden">
+                                {/* Unified panel for the titulars' documents — replaces the old
+                                    per-titular + shared checklists and the "Documentos de
+                                    Identificação" section: a single table grouped by category,
+                                    with per-document status, multi-select and bulk actions.
+                                    Shows as soon as the agent registered identification; the
+                                    validation chrome and the "Documentos Submetidos pelo
+                                    Cliente" title only kick in once the client actually
+                                    submits. */}
+                                {showDocsPanel && (
+                                    <section id="docs-request-section" className="mb-6 sm:mb-8">
+                                        <ClientSubmittedDocsCard
+                                            groups={docGroups}
                                             proposalId={proposal?.id}
-                                            currentStage={currentStage}
-                                            firstHolderName={holder1Data.holderName || holder1Data.name}
+                                            // LF-100442 — advanced by the team: the client submitted nothing.
+                                            title={(docsSubmitted || docsReturned) && !docsRequest.advanced_by_team ? 'Documentos Submetidos pelo Cliente' : 'Documentos do Processo'}
+                                            showSubmissionChrome={docsSubmitted}
+                                            returnedAt={docsReturned ? docsRequest.last_rejection_at_formatted : null}
+                                            returnedNote={docsReturned ? docsRequest.last_rejection_note : null}
+                                            canRemind={!!docsRequest.can_remind}
+                                            reminderOpen={docsReminderOpen}
+                                            onReminderOpenChange={setDocsReminderOpen}
+                                            canResendReturn={!!docsRequest.can_validate}
+                                            onResendReturn={handleResendReturn}
+                                            resendingReturn={resendingReturn}
+                                            missingDocuments={docsRequest.missing_documents || []}
+                                            clientName={docsRequest.client_name || null}
+                                            clientEmail={docsRequest.client_email || null}
+                                            reminderSentToday={!!docsRequest.reminder_sent_today}
+                                            lastReminderAt={docsRequest.last_reminder_at_formatted || null}
+                                            onSendReminder={handleSendDocsReminder}
+                                            canManageIdentity={canManageIdentity}
+                                            canManage={!!docsRequest.can_validate && !docsApproved}
+                                            // LF-1097 — invalidar um documento já validado: só depois
+                                            // da aprovação e até às etapas terminais, exclusive. O
+                                            // backend impõe as mesmas condições.
+                                            // Also while a devolution is open: a second approved
+                                            // document found wrong joins the correction list and the
+                                            // devolution email goes out again.
+                                            canInvalidate={!!docsRequest.can_validate && !stageIsTerminal && (docsApproved || docsReturned)}
+                                            pendingBankSends={(scheduledBankSends || []).filter((s) => s.status === 'pending').length}
+                                            stageAfterApproval={docsRequest.stage_after_approval || null}
+                                            staffAdvance={docsRequest.staff_advance || null}
+                                            // Downloading is not validating: it follows whoever can
+                                            // already see the documents and outlives the cycle.
+                                            canDownload={!!effectivePermissions.canViewDocuments}
+                                            downloadHistory={docsRequest.download_history || []}
+                                            // Deletion available in every phase, on every file (user
+                                            // decision 19/08) — uniform with "Outros Documentos". The
+                                            // dialog carries the phase-aware warning; docsApproved
+                                            // picks that copy.
+                                            canDelete={!!effectivePermissions.canDeleteDocuments}
+                                            docsApproved={docsApproved}
+                                            lastSubmission={docsRequest.advanced_by_team ? null : (docsRequest.submitted_at_formatted || null)}
+                                            submissionHistory={docsRequest.submission_history || []}
+                                            approvedAt={docsRequest.approved_at_formatted || null}
+                                            rejectionHistory={docsRequest.rejection_history || []}
+                                            validation={docsValidation}
+                                            docsRefreshDue={docsRefreshDue}
+                                            docsRefreshDueAt={docsRefreshDueAt}
+                                            onSendToBanks={openBankModal}
+                                            // Repeated, partial sends: the button survives the
+                                            // first send and the appearance of the box, and
+                                            // only leaves when the process closes
+                                            // (canSendDocumentsToBanks, LF-353/LF-1151).
+                                            canSendToBanks={!!effectivePermissions.canSendToBanks && canSendDocumentsToBanks}
+                                            hasBankSendDraft={!!bankSendDraft}
                                         />
-                                    )}
-                                    <DeleteConfirmationDialog
-                                        isOpen={!!holderToRemove}
-                                        onClose={() => setHolderToRemove(null)}
-                                        onConfirm={() => handleRemoveHolder(holderToRemove?.id)}
-                                        title={`Remover ${holderToRemove?.name || 'o titular'} do processo`}
-                                        description={
-                                            'Este titular foi acrescentado a meio do processo. Ao removê-lo, os documentos, '
-                                            + 'o consentimento RGPD e as mensagens de WhatsApp dele são apagados — o RGPD, os documentos '
-                                            + 'e a conversa do 1.º titular não são tocados, e o processo volta ao ponto onde estava. '
-                                            + 'Esta ação não pode ser desfeita.'
-                                        }
-                                        confirmText="Remover titular"
-                                        loading={!!holderRemoving[holderToRemove?.id]}
-                                    />
-                                </div>
-                            </section>
-                        )}
+                                    </section>
+                                )}
 
-                        {/* Unified panel for the titulars' documents — replaces the old
-                            per-titular + shared checklists and the "Documentos de
-                            Identificação" section: a single table grouped by category,
-                            with per-document status, multi-select and bulk actions.
-                            Shows as soon as the agent registered identification; the
-                            validation chrome and the "Documentos Submetidos pelo
-                            Cliente" title only kick in once the client actually
-                            submits. */}
-                        {!isCoordinator && effectivePermissions.canViewDocuments && (showOtherDocuments || docsSubmitted || docsReturned || hasIdentityDocuments) && (
-                            <section id="docs-request-section" className="mb-6 sm:mb-8">
-                                <ClientSubmittedDocsCard
-                                    groups={docGroups}
-                                    proposalId={proposal?.id}
-                                    // LF-100442 — advanced by the team: the client submitted nothing.
-                                    title={(docsSubmitted || docsReturned) && !docsRequest.advanced_by_team ? 'Documentos Submetidos pelo Cliente' : 'Documentos do Processo'}
-                                    showSubmissionChrome={docsSubmitted}
-                                    returnedAt={docsReturned ? docsRequest.last_rejection_at_formatted : null}
-                                    returnedNote={docsReturned ? docsRequest.last_rejection_note : null}
-                                    canRemind={!!docsRequest.can_remind}
-                                    reminderOpen={docsReminderOpen}
-                                    onReminderOpenChange={setDocsReminderOpen}
-                                    canResendReturn={!!docsRequest.can_validate}
-                                    onResendReturn={handleResendReturn}
-                                    resendingReturn={resendingReturn}
-                                    missingDocuments={docsRequest.missing_documents || []}
-                                    clientName={docsRequest.client_name || null}
-                                    clientEmail={docsRequest.client_email || null}
-                                    reminderSentToday={!!docsRequest.reminder_sent_today}
-                                    lastReminderAt={docsRequest.last_reminder_at_formatted || null}
-                                    onSendReminder={handleSendDocsReminder}
-                                    canManageIdentity={canManageIdentity}
-                                    canManage={!!docsRequest.can_validate && !docsApproved}
-                                    // LF-1097 — invalidar um documento já validado: só depois
-                                    // da aprovação e até às etapas terminais, exclusive. O
-                                    // backend impõe as mesmas condições.
-                                    // Also while a devolution is open: a second approved
-                                    // document found wrong joins the correction list and the
-                                    // devolution email goes out again.
-                                    canInvalidate={!!docsRequest.can_validate && !stageIsTerminal && (docsApproved || docsReturned)}
-                                    pendingBankSends={(scheduledBankSends || []).filter((s) => s.status === 'pending').length}
-                                    stageAfterApproval={docsRequest.stage_after_approval || null}
-                                    staffAdvance={docsRequest.staff_advance || null}
-                                    // Downloading is not validating: it follows whoever can
-                                    // already see the documents and outlives the cycle.
-                                    canDownload={!!effectivePermissions.canViewDocuments}
-                                    downloadHistory={docsRequest.download_history || []}
-                                    // Deletion available in every phase, on every file (user
-                                    // decision 19/08) — uniform with "Outros Documentos". The
-                                    // dialog carries the phase-aware warning; docsApproved
-                                    // picks that copy.
-                                    canDelete={!!effectivePermissions.canDeleteDocuments}
-                                    docsApproved={docsApproved}
-                                    lastSubmission={docsRequest.advanced_by_team ? null : (docsRequest.submitted_at_formatted || null)}
-                                    submissionHistory={docsRequest.submission_history || []}
-                                    approvedAt={docsRequest.approved_at_formatted || null}
-                                    rejectionHistory={docsRequest.rejection_history || []}
-                                    validation={docsValidation}
-                                    docsRefreshDue={docsRefreshDue}
-                                    docsRefreshDueAt={docsRefreshDueAt}
-                                    onSendToBanks={openBankModal}
-                                    // Repeated, partial sends: the button survives the
-                                    // first send and the appearance of the box, and
-                                    // only leaves when the process closes
-                                    // (canSendDocumentsToBanks, LF-353/LF-1151).
-                                    canSendToBanks={!!effectivePermissions.canSendToBanks && canSendDocumentsToBanks}
-                                    hasBankSendDraft={!!bankSendDraft}
-                                />
-                            </section>
-                        )}
-
-                        {/* "Outros Documentos" — upload livre (categoria + titular +
-                            drag-drop). Substitui o "Outros documentos" por titular.
-                            Visível de "Documentos requisitados" (RGPD aceite) em
-                            diante, terminais incluídos — ver showOtherDocuments no
-                            ProcessManagementController. Upload sempre disponível
-                            (decisão do cliente 19/08), exceto em "Recusado RGPD",
-                            onde canEditProposal recusa qualquer edição. */}
-                        {/* LF-249 — "Documento Importante" anexado na emissão. Secção
-                            própria, sempre visível a quem pode ver documentos
-                            (independente da janela "Outros Documentos"). */}
-                        {!isCoordinator && effectivePermissions.canViewDocuments && importantDocuments.length > 0 && (
-                            <section className="mb-6 sm:mb-8">
-                                <div className="rounded-xl border border-gray-200 bg-white p-5">
-                                    <h3 className="text-primary uppercase font-bold text-base mb-3">Documento Importante</h3>
-                                    <div className="rounded-xl border border-gray-100 divide-y divide-gray-100">
-                                        {importantDocuments.map((d) => (
-                                            <div key={d.id} className="flex items-center gap-3 px-3 sm:px-4 py-2.5 hover:bg-gray-50">
-                                                <div className="flex-1 min-w-0">
-                                                    <p className="truncate text-sm text-gray-700" title={d.name}>{d.name}</p>
-                                                </div>
-                                                <a
-                                                    href={route('documents.view', d.id)}
-                                                    target="_blank"
-                                                    rel="noreferrer"
-                                                    className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 shrink-0"
-                                                >
-                                                    Visualizar
-                                                </a>
-                                                <a
-                                                    href={route('documents.download', d.id)}
-                                                    className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
-                                                >
-                                                    Descarregar
-                                                </a>
+                                {/* "Outros Documentos" — upload livre (categoria + titular +
+                                    drag-drop). Substitui o "Outros documentos" por titular.
+                                    Visível de "Documentos requisitados" (RGPD aceite) em
+                                    diante, terminais incluídos — ver showOtherDocuments no
+                                    ProcessManagementController. Upload sempre disponível
+                                    (decisão do cliente 19/08), exceto em "Recusado RGPD",
+                                    onde canEditProposal recusa qualquer edição. */}
+                                {/* LF-249 — "Documento Importante" anexado na emissão. Secção
+                                    própria, sempre visível a quem pode ver documentos
+                                    (independente da janela "Outros Documentos"). */}
+                                {showImportantDocs && (
+                                    <section className="mb-6 sm:mb-8">
+                                        <div className="rounded-xl border border-gray-200 bg-white p-5">
+                                            <h2 className="text-xl font-bold text-neutral-900 mb-3">Documento Importante</h2>
+                                            <div className="rounded-xl border border-gray-100 divide-y divide-gray-100">
+                                                {importantDocuments.map((d) => (
+                                                    <div key={d.id} className="flex items-center gap-3 px-3 sm:px-4 py-2.5 hover:bg-gray-50">
+                                                        <div className="flex-1 min-w-0">
+                                                            <p className="truncate text-sm text-gray-700" title={d.name}>{d.name}</p>
+                                                        </div>
+                                                        <a
+                                                            href={route('documents.view', d.id)}
+                                                            target="_blank"
+                                                            rel="noreferrer"
+                                                            className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 shrink-0"
+                                                        >
+                                                            Visualizar
+                                                        </a>
+                                                        <a
+                                                            href={route('documents.download', d.id)}
+                                                            className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
+                                                        >
+                                                            Descarregar
+                                                        </a>
+                                                    </div>
+                                                ))}
                                             </div>
-                                        ))}
+                                        </div>
+                                    </section>
+                                )}
+
+                                {/* LF-253: também aparece a quem só pode SUBMETER (Consultor
+                                    no seu processo) — aí sem a lista de documentos já
+                                    carregados (canView=false), apenas o upload. */}
+                                {showOtherDocsCard && (
+                                    <section className="mb-6 sm:mb-8">
+                                        <OtherDocumentsCard
+                                            rgpdWithdrawn={isRgpdRejected}
+                                            rgpdRejectionKind={proposal?.rgpdRejectionKind}
+                                            proposalId={proposal?.id}
+                                            categoryOptions={docCategoryOptions}
+                                            holderOptions={docHolderOptions}
+                                            existingDocuments={otherDocuments}
+                                            categoryCounts={docCategoryCounts}
+                                            identityCategoryId={identityCategoryId}
+                                            identitySlotsByHolder={identitySlotsByHolder}
+                                            canView={effectivePermissions.canViewDocuments}
+                                            canUpload={effectivePermissions.canUploadDocuments && proposal?.stage !== 'Recusado RGPD'}
+                                            canDelete={effectivePermissions.canDeleteDocuments && proposal?.stage !== 'Recusado RGPD'}
+                                            docsSubmitted={docsSubmitted}
+                                            docsApproved={docsApproved}
+                                        />
+                                    </section>
+                                )}
+
+                                {/* LF-1460 — Documentos do Imóvel (avaliação bancária): o pedido
+                                    ao cliente, o que ele já enviou e «Avaliação pedida em
+                                    <data>» (estado dentro de Banco Selecionado). */}
+                                {showPropertyDocs && (
+                                    <section id="property-docs-section" className="mb-6 sm:mb-8">
+                                        <PropertyDocsCard proposalId={proposal?.id} request={propertyDocsRequest} />
+                                    </section>
+                                )}
+                            </TabsContent>
+
+                            {/* Bancos e simulações — comunicação com os bancos, mapa de simulações e bancos mutuantes */}
+                            <TabsContent value="bancos" forceMount className="mt-6 data-[state=inactive]:hidden">
+                                {/* Comunicação com os Bancos — lembretes e emails aos bancos
+                                    (pedido de simulações). Só existe depois de a GC ter
+                                    interagido com os bancos através de "Enviar para os
+                                    bancos" (envio ou agendamento) — até lá o ponto de
+                                    entrada é esse botão no painel de documentos, que
+                                    agora continua lá para os envios seguintes (LF-353).
+                                    Posição: por baixo das notas, decisão do cliente 18/08. */}
+                                {showBanksCommunicationCard && (
+                                    <section className="mb-6 sm:mb-8">
+                                        <BanksCommunicationCard
+                                            proposalId={proposal?.id}
+                                            bankContacts={bankContacts}
+                                            scheduledBankSends={scheduledBankSends}
+                                            bankEmailLogs={bankEmailLogs}
+                                            bankResponses={bankResponses}
+                                            banksDailyReminderTime={banksDailyReminderTime}
+                                            banksAutoRemindersEnabled={banksAutoRemindersEnabled}
+                                            banksFirstSentAt={banksFirstSentAt}
+                                            banksNextReminderOn={banksNextReminderOn}
+                                            processDocuments={bankAttachableDocuments}
+                                            banksRespondedAt={banksRespondedAt}
+                                            banksRespondedByName={banksRespondedByName}
+                                            canManage={effectivePermissions.canSendToBanks}
+                                        />
+                                    </section>
+                                )}
+
+                                {/* Mapa de Simulações + Bancos Mutuantes (Gestor Responsável, FINES,
+                                    relatório) — no MESMO card, separados por uma linha. Both
+                                    belong to the bank-negotiation phase, so they appear from
+                                    "Documentos Aprovados" onwards; see showSimulationMap in
+                                    ProcessManagementController. */}
+                                {showSimulationMap && (
+                                <section className="mb-6 sm:mb-8">
+                                    <div className="bg-white rounded-2xl shadow-below overflow-hidden">
+                                        {/* key={proposal?.id}: navegar entre processos remonta o
+                                            cartão do zero — nenhum estado do mapa (cenários, refs
+                                            de auto-save, revisão de FINE) sobrevive a uma troca de
+                                            processo (endurecimento barato apurado na LF-1127). */}
+                                        <SimulationMapCard
+                                            key={proposal?.id}
+                                            processId={processId}
+                                            proposalId={proposal?.id}
+                                            processNumber={displayNumber}
+                                            initialScenarios={proposal?.simulationScenarios || []}
+                                            initialMapVersion={proposal?.simulationMapVersion || 0}
+                                            initialMapSavedAt={proposal?.simulationMapSavedAt || null}
+                                            canEdit={effectivePermissions.canEditSimulationMap}
+                                            defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
+                                            financingType={fundingProposal.financing_type || ""}
+                                            exclusiveBankColumn={exclusiveBankColumn}
+                                            defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
+                                            onRegisterPdf={(fn, idx, insuranceFn, flushSaveFn, orphaned, sendFineWarningsFn) => {
+                                                mapPdfBlobRef.current = fn;
+                                                sendFineWarningsRef.current = sendFineWarningsFn || null;
+                                                mapScenarioIdxRef.current = idx;
+                                                insurancePdfBlobRef.current = insuranceFn || null;
+                                                mapFlushSaveRef.current = flushSaveFn || null;
+                                                // LF-100233 — só atualiza o estado quando o conjunto muda de facto,
+                                                // para não gerar um re-render a cada render do SimulationMapCard.
+                                                const next = orphaned || [];
+                                                setOrphanedBankNames(prev => (
+                                                    prev.length === next.length && prev.every((v, i) => v === next[i])
+                                                ) ? prev : next);
+                                            }}
+                                            fineExtractionEnabled={fineExtractionEnabled}
+                                            lifeQuoteCoverages={lifeQuoteCoverages}
+                                            bankContacts={bankContacts}
+                                            clientName={holder1Data.id ? (holder1Data.holderName || holder1Data.name || '') : ''}
+                                            onRegisterFineAnalyzer={(fn, actions) => { fineAnalyzerRef.current = fn; fineActionsRef.current = actions || null; }}
+                                            onFineAnalyzingChange={setFineAnalyzing}
+                                            onFineErrorChange={setFineAnalyzeError}
+                                            bankFines={bankFines}
+                                            dpaCompositions={dpaCompositions}
+                                        />
+                                        {effectivePermissions.canSendToBanks && (
+                                            <BanksProcessCard
+                                                proposalId={proposal?.id}
+                                                banks={processBankManagers}
+                                                fines={bankFines}
+                                                clientReport={clientReport}
+                                                getMapPdfBlob={() => (mapPdfBlobRef.current ? mapPdfBlobRef.current() : null)}
+                                                getActiveScenarioIndex={() => mapScenarioIdxRef.current ?? 0}
+                                                getInsurancePdfBlob={() => (insurancePdfBlobRef.current ? insurancePdfBlobRef.current() : null)}
+                                                flushMapSave={() => (mapFlushSaveRef.current ? mapFlushSaveRef.current() : Promise.resolve(true))}
+                                                orphanedBankNames={orphanedBankNames}
+                                                getSendFineWarnings={() => (sendFineWarningsRef.current ? sendFineWarningsRef.current() : [])}
+                                                bankChoice={bankChoice}
+                                                canManage={effectivePermissions.canSendToBanks}
+                                                aiEnabled={fineExtractionEnabled}
+                                                onAnalyzeFine={fineExtractionEnabled && effectivePermissions.canEditSimulationMap ? () => fineAnalyzerRef.current?.() : null}
+                                                fineAnalyzing={fineAnalyzing}
+                                                fineError={fineAnalyzeError}
+                                                onRetryFine={() => fineActionsRef.current?.retry?.()}
+                                                onDismissFineError={() => fineActionsRef.current?.dismiss?.()}
+                                            />
+                                        )}
                                     </div>
-                                </div>
-                            </section>
-                        )}
+                                </section>
+                                )}
+                            </TabsContent>
 
-                        {/* LF-253: também aparece a quem só pode SUBMETER (Consultor
-                            no seu processo) — aí sem a lista de documentos já
-                            carregados (canView=false), apenas o upload. */}
-                        {!isCoordinator && (effectivePermissions.canViewDocuments || effectivePermissions.canUploadDocuments) && showOtherDocuments && (
-                            <section className="mb-6 sm:mb-8">
-                                <OtherDocumentsCard
-                                    rgpdWithdrawn={isRgpdRejected}
-                                    rgpdRejectionKind={proposal?.rgpdRejectionKind}
-                                    proposalId={proposal?.id}
-                                    categoryOptions={docCategoryOptions}
-                                    holderOptions={docHolderOptions}
-                                    existingDocuments={otherDocuments}
-                                    categoryCounts={docCategoryCounts}
-                                    identityCategoryId={identityCategoryId}
-                                    identitySlotsByHolder={identitySlotsByHolder}
-                                    canView={effectivePermissions.canViewDocuments}
-                                    canUpload={effectivePermissions.canUploadDocuments && proposal?.stage !== 'Recusado RGPD'}
-                                    canDelete={effectivePermissions.canDeleteDocuments && proposal?.stage !== 'Recusado RGPD'}
-                                    docsSubmitted={docsSubmitted}
-                                    docsApproved={docsApproved}
-                                />
-                            </section>
-                        )}
+                            {/* Notas e histórico — notas, conversa de WhatsApp, email do processo, emails enviados e simulador DEV */}
+                            <TabsContent value="notas" forceMount className="mt-6 data-[state=inactive]:hidden">
+                                {/* Process Notes Section */}
+                                <section className="mb-6 sm:mb-8">
+                                    <ProcessNotesCard
+                                        proposalId={proposal?.id}
+                                        initialNotes={proposal?.process_notes || []}
+                                        auth={auth}
+                                        canAdd={effectivePermissions.canAddProcessNote}
+                                        canEmailClient={!proposal?.is_mock && !!effectivePermissions.canSendClientEmail}
+                                        hasPartner={!!businessPartnerData}
+                                        whatsappMeta={proposal?.whatsappMeta || null}
+                                    />
+                                </section>
 
+                                {/* WhatsApp conversation — read-only thread (LF-152). Writing
+                                    to the client is in "Notas sobre o processo". */}
+                                {!proposal?.is_mock && (
+                                    <section className="mb-6 sm:mb-8">
+                                        <WhatsAppLogCard
+                                            logs={proposal?.whatsappLogs || []}
+                                            meta={proposal?.whatsappMeta || null}
+                                            proposalId={proposal?.id}
+                                            saveCategoryOptions={whatsappSaveCategoryOptions(docCategoryOptions, identityCategoryId)}
+                                            holderOptions={docHolderOptions}
+                                        />
+                                    </section>
+                                )}
+
+                                {/* Email do processo (LF-100372): os emails da caixa da
+                                    gestora ligados a este processo, nos dois sentidos,
+                                    com resposta e «Guardar como documento». Só para a
+                                    regra dos Bancos Mutuantes (permissão do servidor). */}
+                                {!proposal?.is_mock && effectivePermissions.canUseProcessEmail && (
+                                    <section className="mb-6 sm:mb-8">
+                                        <ProcessEmailCard
+                                            proposalId={proposal?.id}
+                                            revision={stateRevision}
+                                            onDocumentsChanged={() => router.reload({ only: LIVE_SYNC_PROPS, preserveScroll: true, preserveState: true })}
+                                        />
+                                    </section>
+                                )}
+
+                                {/* Sent Emails Registry.
+                                    Below the conversation, not above it: the bottom
+                                    margin is the one that has to stay conditional,
+                                    because whichever card sits last here is followed by
+                                    the DEV simulator only outside production. */}
+                                {!proposal?.is_mock && (
+                                    <section className={devDebug?.remindersEnabled ? "mb-6 sm:mb-8" : ""}>
+                                        <EmailLogCard logs={proposal?.emailLogs || []} />
+                                    </section>
+                                )}
+
+                                {/* DEV-only reminder-day simulator */}
+                                {devDebug?.remindersEnabled && !proposal?.is_mock && (
+                                    <section>
+                                        <DevReminderDebugCard proposalId={proposal?.id} />
+                                    </section>
+                                )}
+                            </TabsContent>
+                        </Tabs>
+
+                        {/* Modais da página (fora dos separadores: abrem por cima de todos). */}
                         {/* Modal de envio (imediato / agendado) aos bancos. */}
                         <SendToBanksModal
                             open={bankModalOpen}
@@ -9191,175 +9360,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             resendClientEmail={resendClientEmail}
                             onResendClientEmailChange={setResendClientEmail}
                         />
-
-                        {/* Process Notes Section */}
-                        <section className="mb-6 sm:mb-8">
-                            <ProcessNotesCard
-                                proposalId={proposal?.id}
-                                initialNotes={proposal?.process_notes || []}
-                                auth={auth}
-                                canAdd={effectivePermissions.canAddProcessNote}
-                                canEmailClient={!proposal?.is_mock && !!effectivePermissions.canSendClientEmail}
-                                hasPartner={!!businessPartnerData}
-                                whatsappMeta={proposal?.whatsappMeta || null}
-                            />
-                        </section>
-
-                        {/* LF-1460 — Documentos do Imóvel (avaliação bancária): o pedido
-                            ao cliente, o que ele já enviou e «Avaliação pedida em
-                            <data>» (estado dentro de Banco Selecionado). */}
-                        {showPropertyDocs && (
-                            <section id="property-docs-section" className="mb-6 sm:mb-8">
-                                <PropertyDocsCard proposalId={proposal?.id} request={propertyDocsRequest} />
-                            </section>
-                        )}
-
-                        {/* Comunicação com os Bancos — lembretes e emails aos bancos
-                            (pedido de simulações). Só existe depois de a GC ter
-                            interagido com os bancos através de "Enviar para os
-                            bancos" (envio ou agendamento) — até lá o ponto de
-                            entrada é esse botão no painel de documentos, que
-                            agora continua lá para os envios seguintes (LF-353).
-                            Posição: por baixo das notas, decisão do cliente 18/08. */}
-                        {effectivePermissions.canViewDocuments && showBanksCommunication && (
-                            <section className="mb-6 sm:mb-8">
-                                <BanksCommunicationCard
-                                    proposalId={proposal?.id}
-                                    bankContacts={bankContacts}
-                                    scheduledBankSends={scheduledBankSends}
-                                    bankEmailLogs={bankEmailLogs}
-                                    bankResponses={bankResponses}
-                                    banksDailyReminderTime={banksDailyReminderTime}
-                                    banksAutoRemindersEnabled={banksAutoRemindersEnabled}
-                                    banksFirstSentAt={banksFirstSentAt}
-                                    banksNextReminderOn={banksNextReminderOn}
-                                    processDocuments={bankAttachableDocuments}
-                                    banksRespondedAt={banksRespondedAt}
-                                    banksRespondedByName={banksRespondedByName}
-                                    canManage={effectivePermissions.canSendToBanks}
-                                />
-                            </section>
-                        )}
-
-                        {/* Mapa de Simulações + Bancos Mutuantes (Gestor Responsável, FINES,
-                            relatório) — no MESMO card, separados por uma linha. Both
-                            belong to the bank-negotiation phase, so they appear from
-                            "Documentos Aprovados" onwards; see showSimulationMap in
-                            ProcessManagementController. */}
-                        {showSimulationMap && (
-                        <section className="mb-6 sm:mb-8">
-                            <div className="bg-white rounded-2xl shadow-below overflow-hidden">
-                                {/* key={proposal?.id}: navegar entre processos remonta o
-                                    cartão do zero — nenhum estado do mapa (cenários, refs
-                                    de auto-save, revisão de FINE) sobrevive a uma troca de
-                                    processo (endurecimento barato apurado na LF-1127). */}
-                                <SimulationMapCard
-                                    key={proposal?.id}
-                                    processId={processId}
-                                    proposalId={proposal?.id}
-                                    processNumber={displayNumber}
-                                    initialScenarios={proposal?.simulationScenarios || []}
-                                    initialMapVersion={proposal?.simulationMapVersion || 0}
-                                    initialMapSavedAt={proposal?.simulationMapSavedAt || null}
-                                    canEdit={effectivePermissions.canEditSimulationMap}
-                                    defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
-                                    financingType={fundingProposal.financing_type || ""}
-                                    exclusiveBankColumn={exclusiveBankColumn}
-                                    defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
-                                    onRegisterPdf={(fn, idx, insuranceFn, flushSaveFn, orphaned, sendFineWarningsFn) => {
-                                        mapPdfBlobRef.current = fn;
-                                        sendFineWarningsRef.current = sendFineWarningsFn || null;
-                                        mapScenarioIdxRef.current = idx;
-                                        insurancePdfBlobRef.current = insuranceFn || null;
-                                        mapFlushSaveRef.current = flushSaveFn || null;
-                                        // LF-100233 — só atualiza o estado quando o conjunto muda de facto,
-                                        // para não gerar um re-render a cada render do SimulationMapCard.
-                                        const next = orphaned || [];
-                                        setOrphanedBankNames(prev => (
-                                            prev.length === next.length && prev.every((v, i) => v === next[i])
-                                        ) ? prev : next);
-                                    }}
-                                    fineExtractionEnabled={fineExtractionEnabled}
-                                    lifeQuoteCoverages={lifeQuoteCoverages}
-                                    bankContacts={bankContacts}
-                                    clientName={holder1Data.id ? (holder1Data.holderName || holder1Data.name || '') : ''}
-                                    onRegisterFineAnalyzer={(fn, actions) => { fineAnalyzerRef.current = fn; fineActionsRef.current = actions || null; }}
-                                    onFineAnalyzingChange={setFineAnalyzing}
-                                    onFineErrorChange={setFineAnalyzeError}
-                                    bankFines={bankFines}
-                                    dpaCompositions={dpaCompositions}
-                                />
-                                {effectivePermissions.canSendToBanks && (
-                                    <BanksProcessCard
-                                        proposalId={proposal?.id}
-                                        banks={processBankManagers}
-                                        fines={bankFines}
-                                        clientReport={clientReport}
-                                        getMapPdfBlob={() => (mapPdfBlobRef.current ? mapPdfBlobRef.current() : null)}
-                                        getActiveScenarioIndex={() => mapScenarioIdxRef.current ?? 0}
-                                        getInsurancePdfBlob={() => (insurancePdfBlobRef.current ? insurancePdfBlobRef.current() : null)}
-                                        flushMapSave={() => (mapFlushSaveRef.current ? mapFlushSaveRef.current() : Promise.resolve(true))}
-                                        orphanedBankNames={orphanedBankNames}
-                                        getSendFineWarnings={() => (sendFineWarningsRef.current ? sendFineWarningsRef.current() : [])}
-                                        bankChoice={bankChoice}
-                                        canManage={effectivePermissions.canSendToBanks}
-                                        aiEnabled={fineExtractionEnabled}
-                                        onAnalyzeFine={fineExtractionEnabled && effectivePermissions.canEditSimulationMap ? () => fineAnalyzerRef.current?.() : null}
-                                        fineAnalyzing={fineAnalyzing}
-                                        fineError={fineAnalyzeError}
-                                        onRetryFine={() => fineActionsRef.current?.retry?.()}
-                                        onDismissFineError={() => fineActionsRef.current?.dismiss?.()}
-                                    />
-                                )}
-                            </div>
-                        </section>
-                        )}
-
-                        {/* WhatsApp conversation — read-only thread (LF-152). Writing
-                            to the client is in "Notas sobre o processo". */}
-                        {!proposal?.is_mock && (
-                            <section className="mb-6 sm:mb-8">
-                                <WhatsAppLogCard
-                                    logs={proposal?.whatsappLogs || []}
-                                    meta={proposal?.whatsappMeta || null}
-                                    proposalId={proposal?.id}
-                                    saveCategoryOptions={whatsappSaveCategoryOptions(docCategoryOptions, identityCategoryId)}
-                                    holderOptions={docHolderOptions}
-                                />
-                            </section>
-                        )}
-
-                        {/* Email do processo (LF-100372): os emails da caixa da
-                            gestora ligados a este processo, nos dois sentidos,
-                            com resposta e «Guardar como documento». Só para a
-                            regra dos Bancos Mutuantes (permissão do servidor). */}
-                        {!proposal?.is_mock && effectivePermissions.canUseProcessEmail && (
-                            <section className="mb-6 sm:mb-8">
-                                <ProcessEmailCard
-                                    proposalId={proposal?.id}
-                                    revision={stateRevision}
-                                    onDocumentsChanged={() => router.reload({ only: LIVE_SYNC_PROPS, preserveScroll: true, preserveState: true })}
-                                />
-                            </section>
-                        )}
-
-                        {/* Sent Emails Registry.
-                            Below the conversation, not above it: the bottom
-                            margin is the one that has to stay conditional,
-                            because whichever card sits last here is followed by
-                            the DEV simulator only outside production. */}
-                        {!proposal?.is_mock && (
-                            <section className={devDebug?.remindersEnabled ? "mb-6 sm:mb-8" : ""}>
-                                <EmailLogCard logs={proposal?.emailLogs || []} />
-                            </section>
-                        )}
-
-                        {/* DEV-only reminder-day simulator */}
-                        {devDebug?.remindersEnabled && !proposal?.is_mock && (
-                            <section>
-                                <DevReminderDebugCard proposalId={proposal?.id} />
-                            </section>
-                        )}
                     </div>
                 </div>
             </div>
