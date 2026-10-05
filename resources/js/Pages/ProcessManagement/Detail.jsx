@@ -1639,7 +1639,7 @@ function deliveryNote(delivery, forRgpd = false) {
     }
 }
 
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, firstHolderOptIn = false, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, resendAsksStage = false, resendStage = null, resendOnlyReturn = false, fundingProposal = null, addedAt = null, addedBy = null, onRemove = null, removing = false, canRemindDocs = false, docsRemindCount = 0, docsReminderSentToday = false, onDocsReminder = null }) {
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, firstHolderOptIn = false, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, resendAsksStage = false, resendStage = null, resendOnlyReturn = false, slotsMismatchType = null, canRepairSlots = false, repairBlockedReason = null, fundingProposal = null, addedAt = null, addedBy = null, onRemove = null, removing = false, canRemindDocs = false, docsRemindCount = 0, docsReminderSentToday = false, onDocsReminder = null }) {
     const [isEditing, setIsEditing] = useState(false);
     // Uma caixa por titular: a chave leva o id para as duas se lembrarem em
     // separado (LF-1086).
@@ -1688,11 +1688,13 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
             onSuccess: (page) => handleToast(resendToast(page, 'Pedido de documentos reenviado ao cliente')),
             // LF-1133: o servidor diz PORQUÊ (endereço inválido, relay…).
             onError: (errors) => handleToast({ message: 'Não foi possível reenviar o pedido', description: errors?.docs_resend, type: 'error' }),
-            onFinish: () => { setResendingDocs(false); setResendChoiceOpen(false); },
+            onFinish: () => { setResendingDocs(false); setResendChoiceOpen(false); setRepairOpen(false); },
         });
     };
 
     const onResendClick = () => (resendAsksStage ? setResendChoiceOpen(true) : handleResendDocsRequest(false));
+    // LF-100475: reparação de um tipo mudado sem reenvio (documentos na lista do tipo antigo).
+    const [repairOpen, setRepairOpen] = useState(false);
 
     // Update name, email, phone, birth date and the WhatsApp opt-in when props
     // change.
@@ -2028,6 +2030,28 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 It carries the whole story so nothing is duplicated elsewhere: waiting
                 on the client, returned to the client, or missing pieces to validate.
                 Validation itself happens in the panel further down. */}
+            {/* LF-100475: o tipo mudou sem o reenvio (antes do LF-100475 um Consultor
+                podia fazê-lo): os documentos estão na lista do tipo antigo e a
+                checklist, que lê o tipo atual, mostra-os em «Outros documentos». */}
+            {canViewDocuments && holderNumber === 1 && slotsMismatchType && (
+                <div className="mb-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 rounded-lg bg-amber-50 text-amber-800 text-sm">
+                    <span>
+                        Os documentos do cliente estão ligados à lista de <strong>«{slotsMismatchType}»</strong>, mas o tipo
+                        do processo é outro: o tipo mudou sem o pedido ser reenviado.
+                        {!canRepairSlots && repairBlockedReason && ` ${repairBlockedReason}`}
+                    </span>
+                    {canRepairSlots && (
+                        <button
+                            type="button"
+                            onClick={() => setRepairOpen(true)}
+                            disabled={resendingDocs}
+                            className="px-4 py-1.5 rounded-full bg-accent text-white text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
+                        >
+                            Reenviar e devolver
+                        </button>
+                    )}
+                </div>
+            )}
             {canViewDocuments && docsRequestHasToken && docsLine !== null && (
                 <div className="mb-2">
                     <label className="block text-sm font-bold text-gray-700 mb-2">Documentos</label>
@@ -2272,6 +2296,14 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 sending={resendingDocs}
                 onConfirm={handleResendDocsRequest}
                 onClose={() => setResendChoiceOpen(false)}
+            />
+            <ResendDocsRequestModal
+                open={repairOpen}
+                stage={resendStage}
+                slotsMismatchType={slotsMismatchType}
+                sending={resendingDocs}
+                onConfirm={() => handleResendDocsRequest(true)}
+                onClose={() => setRepairOpen(false)}
             />
         </div>
     );
@@ -5195,7 +5227,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
 // ProcessManagementController::updateFundingDetails: the card re-submits the
 // stored type on every save, so a type missing there blocks the whole card.
 
-function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcquisition = false, docsRequest = {}, typeChangeHistory = [], currentStage = null }) {
+function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcquisition = false, docsRequest = {}, typeChangeHistory = [], currentStage = null, typeLockedReason = null }) {
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [collapsed, setCollapsed] = useCollapseMemory('details');
@@ -5388,13 +5420,20 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                             value={formData.financingType}
                             onChange={(e) => setFormData({ ...formData, financingType: e.target.value })}
                             required
-                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary bg-white"
+                            disabled={!!typeLockedReason}
+                            title={typeLockedReason || undefined}
+                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary bg-white disabled:bg-gray-100 disabled:text-gray-500"
                         >
                             <option value="" disabled>Selecione o tipo de financiamento</option>
                             {FINANCING_TYPES.map((t) => (
                                 <option key={t.value} value={t.value}>{t.label}</option>
                             ))}
                         </select>
+                    )}
+                    {/* LF-100475: sem o direito de etapa o tipo não muda depois da
+                        documentação submetida (o servidor também recusa). */}
+                    {isEditing && typeLockedReason && (
+                        <p className="mt-2 text-xs text-gray-600">{typeLockedReason}</p>
                     )}
                     {isEditing && isLegacyDocsNoResend && (
                         <p className="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
@@ -8672,6 +8711,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 canEdit={effectivePermissions.canEditFundingDetails}
                                 canEditAcquisition={effectivePermissions.canEditAcquisition}
                                 docsRequest={docsRequest}
+                                typeLockedReason={effectivePermissions.financingTypeLockedReason || null}
                                 typeChangeHistory={proposal?.typeChangeHistory || []}
                                 currentStage={currentStage}
                             />
@@ -8710,6 +8750,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             resendAsksStage={!!docsRequest.resend_asks_stage}
                                             resendStage={proposal?.stage}
                                             resendOnlyReturn={!!docsRequest.analysis_closed}
+                                            slotsMismatchType={docsRequest.slots_type_mismatch || null}
+                                            canRepairSlots={!!docsRequest.can_repair_slots}
+                                            repairBlockedReason={docsRequest.repair_slots_blocked_reason || null}
                                             whatsappOptIn={holder1Data.whatsapp_opt_in}
                                             whatsappOptInAt={holder1Data.whatsapp_opt_in_at}
                                             whatsappOptInBy={holder1Data.whatsapp_opt_in_by}
