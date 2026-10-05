@@ -141,7 +141,7 @@ export default function SimularCreditoResultados({
                     </div>
                 </section>
             </div>
-            <GuestFooter />
+            <GuestFooter variant="credit" />
         </>
     );
 }

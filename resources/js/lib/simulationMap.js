@@ -410,6 +410,34 @@ export function simFmtPct(v) {
     return raw === "" ? "" : `${raw}%`;
 }
 
+// LF-100484 — a «Estrutura da taxa» é texto (vem da FINE: «Euribor a 12 meses +
+// spread 1,10%») e o spread é uma célula à parte. Editar o spread deixava o texto
+// com o valor antigo e a página do cliente mostrava os dois. Chama-se ao SAIR do
+// campo (nunca por tecla), com o spread que o campo tinha ao entrar (`oldSpread`)
+// e o que tem agora (`newSpread`). Troca só o número antigo, e só nas formas
+// «spread N%» e «+ N%» (a placeholder do editor), pelo novo em pt-PT com 2
+// decimais («1,80%», como CreditSimulatorService::fmtPct). Se o número antigo não
+// aparecer (ou aparecer mais de uma vez nessas formas), devolve o texto como está.
+function simSpreadNumber(v) {
+    const raw = String(v ?? "").replace(/%/g, "").trim();
+    if (!/^\d+(?:[.,]\d+)?$/.test(raw)) return null;
+    return parseFloat(raw.replace(",", "."));
+}
+
+export function simSyncRateStructure(text, oldSpread, newSpread) {
+    const current = text == null ? "" : String(text);
+    const oldN = simSpreadNumber(oldSpread);
+    const newN = simSpreadNumber(newSpread);
+    if (current.trim() === "" || oldN === null || newN === null || oldN === newN) return current;
+    const re = /((?:spread\s+|\+\s*))(\d+(?:[.,]\d+)?)(\s*%)/gi;
+    const hits = [...current.matchAll(re)].filter((m) => simSpreadNumber(m[2]) === oldN);
+    if (hits.length !== 1) return current;
+    const m = hits[0];
+    const fmt = newN.toFixed(2).replace(".", ",");
+    const start = m.index + m[1].length;
+    return current.slice(0, start) + fmt + current.slice(start + m[2].length);
+}
+
 // Valor calculado de uma célula, para uma vista, ou NULL se a célula (ou algo
 // de que ela depende) estiver em branco. É a função-base: as versões numéricas
 // abaixo derivam desta.

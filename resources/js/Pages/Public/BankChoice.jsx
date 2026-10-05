@@ -516,7 +516,7 @@ export default function BankChoice({
                 </div>
             </div>
 
-            <GuestFooter />
+            <GuestFooter variant="credit" />
 
             {/* Dialog de confirmação — nunca window.confirm. */}
             {confirmOpen && (

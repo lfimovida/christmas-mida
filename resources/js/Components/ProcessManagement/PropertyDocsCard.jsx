@@ -98,7 +98,7 @@ export default function PropertyDocsCard({ proposalId, request = {} }) {
     } else if (request.send_failed) {
         status = <p className="text-red-600">O email do pedido não saiu{requestedAt ? ` (${requestedAt})` : ""}. Verifica o email do 1.º titular e reenvia.</p>;
     } else if (request.submitted_at_formatted) {
-        status = <p className="text-emerald-700">O cliente enviou os documentos em <strong>{request.submitted_at_formatted}</strong>{missing.length ? ` — ainda faltam ${missing.length}.` : "."}</p>;
+        status = <p className="text-emerald-700">O cliente enviou os documentos em <strong>{request.submitted_at_formatted}</strong>{missing.length ? ` — ainda ${missing.length === 1 ? 'falta' : 'faltam'} ${missing.length}.` : "."}</p>;
     } else if (requestedAt) {
         // Ronda 3: «A aguardar o cliente» só quando ainda se espera por ele —
         // com a avaliação pedida ou para lá de Banco Selecionado, diz porquê não.
