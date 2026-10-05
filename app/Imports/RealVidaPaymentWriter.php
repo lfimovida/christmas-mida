@@ -151,16 +151,30 @@ class RealVidaPaymentWriter
 
                 // Self-heal: undo a cancellation a previous import wrongly stamped.
                 // Only touch cancellations WE set (cancellation_cycle_* populated),
-                // never a manual cancel_date. The live receipt must also cover the
-                // CANCELLATION's period (on/after the month of cancel_date), not
-                // just this annulled receipt's: re-importing an OLD annulled
-                // receipt (Jan) on a policy genuinely cancelled later (Jul) must
-                // not lift the July cancellation with a March receipt — the next
-                // re-import would stamp it again and the policy would flap.
+                // never a manual cancel_date. A live receipt must also cover the
+                // CANCELLATION's own month (LF-100262, rule A2, aligned with
+                // André's «considered cancelled and came back»): only then did
+                // the policy never leave. A live receipt only for a LATER month
+                // means it left and came back — a real recovery, which stays
+                // cancelled here until the anuladas list sync records it
+                // ('reactivated' + LF-150 'R'). This also keeps an OLD annulled
+                // receipt (Jan) re-imported on a policy genuinely cancelled in
+                // Jul from lifting it with a March receipt (no flapping), and
+                // makes the outcome independent of which job runs first.
                 if (!is_null($policy->cancel_date) && !is_null($policy->cancellation_cycle_year)) {
-                    $cancelMonth = Carbon::parse($policy->cancel_date)->startOfMonth()->toDateString();
-                    if (!$liveReceipts(max(Carbon::parse($periodFrom)->toDateString(), $cancelMonth))->exists()) {
-                        Log::info("Policy {$policy->number}: keeping cancel_date ({$policy->cancel_date}) — annulled receipt ({$periodFrom}) predates it and no live receipt covers the cancellation");
+                    $cancelMonthStart = Carbon::parse($policy->cancel_date)->startOfMonth()->toDateString();
+                    $cancelMonthEnd = Carbon::parse($policy->cancel_date)->endOfMonth()->toDateString();
+                    $coversCancelMonth = $liveReceipts(Carbon::parse($periodFrom)->toDateString())
+                        ->whereDate('period_from', '<=', $cancelMonthEnd)
+                        ->where(function ($q) use ($cancelMonthStart) {
+                            $q->whereDate('period_to', '>=', $cancelMonthStart)
+                                ->orWhere(function ($q2) use ($cancelMonthStart) {
+                                    $q2->whereNull('period_to')->whereDate('period_from', '>=', $cancelMonthStart);
+                                });
+                        })
+                        ->exists();
+                    if (!$coversCancelMonth) {
+                        Log::info("Policy {$policy->number}: keeping cancel_date ({$policy->cancel_date}) — no live receipt covers the cancellation's month (annulled receipt {$periodFrom}); a later return is recorded by the anuladas list sync");
                         return;
                     }
 

@@ -105,7 +105,7 @@ class PolicyReactivationService
     /**
      * LF-100262 — the day a REALLY cancelled policy became active again, per
      * the receipts: the period start of the first PAID receipt whose period
-     * starts on/after the cancel date (RVS only bills a period it covers, and
+     * starts on/after the first day of the cancel month (RVS only bills a period it covers, and
      * for the xls imports «payment_date» is that same period start anyway).
      * Paid only: in_collection/overdue receipts linger on genuinely cancelled
      * policies and prove nothing. No such receipt → $fallback (the sync day:
@@ -124,7 +124,10 @@ class PolicyReactivationService
 
         $firstPeriod = PolicyPayment::where('policy_id', $policy->id)
             ->where('payment_status', 'paid')
-            ->whereDate('period_from', '>=', Carbon::parse($policy->cancel_date)->toDateString())
+            // From the START of the cancel month: a list-sync cancellation is
+            // dated the sync day (and a receipt's due date may follow its
+            // period start), so a paid receipt for that same month counts.
+            ->whereDate('period_from', '>=', Carbon::parse($policy->cancel_date)->startOfMonth()->toDateString())
             ->min('period_from');
 
         if ($firstPeriod === null) {

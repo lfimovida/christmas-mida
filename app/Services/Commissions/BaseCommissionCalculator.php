@@ -6,6 +6,7 @@ use App\Models\Commission;
 use App\Models\CommissionPolicy;
 use App\Models\CommissionSetting;
 use App\Models\Policy;
+use App\Models\PolicyStatusHistory;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
@@ -205,15 +206,19 @@ abstract class BaseCommissionCalculator implements CommissionInterface
      * Reactivation compensation (LF-150): the net first-year devolution still
      * owed back to a commission owner for each reactivated policy.
      *
-     * For a (policy_number, commission owner) pair the net uncompensated
-     * devolution is:
-     *   SUM(total_commission of 'C' rows) - SUM(total_commission of 'R' rows)
-     * over the owner's commissions in months STRICTLY BEFORE the generation
-     * month. Rows of the generation month itself are ignored because the
-     * converter deletes-and-recreates the current month on every (re)generation,
-     * so a deterministic recompute against prior months alone is idempotent:
-     * once an 'R' has been emitted in an earlier month it cancels the prior 'C'
-     * and the net drops to zero, so no later month double-credits.
+     * LF-100262: only the devolutions the LATEST reactivation undid are owed:
+     *   - the latest status row (timeline order: effective_date, id) must not be
+     *     'active' — that is the import lifting a FALSE cancellation, which is
+     *     not a recovery, even when an older real reactivation exists;
+     *   - 'C' rows count only when dated (their cancel_date, else the commission
+     *     month) AFTER the previous 'reactivated'/'active' row and up to the
+     *     month of the latest 'reactivated' row. A C clawed for a false
+     *     cancellation (dated the same day as its 'active' row) never qualifies;
+     *   - minus the 'R' rows emitted from the month of the earliest such C on,
+     *     so an R already paid for an older cycle does not eat this one.
+     * Only months STRICTLY BEFORE the generation month are read: the converter
+     * deletes-and-recreates the current month on every (re)generation, so the
+     * recompute is idempotent — once an 'R' is emitted the net drops to zero.
      *
      * Returns [['policy' => Policy, 'net' => float], ...] for policies whose
      * net is > 0.
@@ -225,17 +230,48 @@ abstract class BaseCommissionCalculator implements CommissionInterface
         $results = [];
 
         foreach ($reactivatedPolicies as $policy) {
-            $priorC = (float) CommissionPolicy::where('user_id', $commissionOwner->id)
-                ->where('policy_number', $policy->number)
-                ->where('status', 'C')
-                ->whereHas('commission', fn ($q) => self::scopePriorCommissionMonths($q, $month, $year))
-                ->sum('total_commission');
+            $timeline = PolicyStatusHistory::where('policy_id', $policy->id)
+                ->orderBy('effective_date')
+                ->orderBy('id')
+                ->get()
+                ->values();
 
-            $priorR = (float) CommissionPolicy::where('user_id', $commissionOwner->id)
+            if ($timeline->isEmpty() || $timeline->last()->status === 'active') {
+                continue;
+            }
+
+            $latestIndex = $timeline->keys()->filter(fn ($i) => $timeline[$i]->status === 'reactivated')->last();
+            if ($latestIndex === null) {
+                continue;
+            }
+            $upTo = $timeline[$latestIndex]->effective_date->copy()->endOfMonth();
+            $previous = $timeline->take($latestIndex)
+                ->filter(fn ($row) => in_array($row->status, ['reactivated', 'active'], true))
+                ->last();
+            $after = $previous?->effective_date->copy()->startOfDay();
+
+            $rows = fn (string $status) => CommissionPolicy::where('user_id', $commissionOwner->id)
                 ->where('policy_number', $policy->number)
-                ->where('status', 'R')
+                ->where('status', $status)
                 ->whereHas('commission', fn ($q) => self::scopePriorCommissionMonths($q, $month, $year))
-                ->sum('total_commission');
+                ->with('commission:id,month,year')
+                ->get();
+            $period = fn ($row) => (int) $row->commission->year * 12 + (int) $row->commission->month;
+
+            $cycleC = $rows('C')->filter(function ($row) use ($after, $upTo) {
+                $date = $row->cancel_date
+                    ? Carbon::parse($row->cancel_date)->startOfDay()
+                    : Carbon::create((int) $row->commission->year, (int) $row->commission->month, 1);
+
+                return ($after === null || $date->gt($after)) && $date->lte($upTo);
+            });
+            if ($cycleC->isEmpty()) {
+                continue;
+            }
+
+            $from = $cycleC->map($period)->min();
+            $priorC = (float) $cycleC->sum('total_commission');
+            $priorR = (float) $rows('R')->filter(fn ($row) => $period($row) >= $from)->sum('total_commission');
 
             $net = round($priorC - $priorR, 2);
             if ($net > 0) {
