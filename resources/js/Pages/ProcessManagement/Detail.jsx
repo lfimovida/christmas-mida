@@ -8770,9 +8770,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             para o URL (?tab=). */}
                         <Tabs value={activeTab} onValueChange={setActiveTabRaw}>
                             <div className="-mx-2 px-2 overflow-x-auto">
-                                <TabsList aria-label="Secções do processo" className="w-max min-w-full sm:min-w-0 justify-start">
+                                {/* A página tem fundo neutral-100, o mesmo da TabsList por omissão:
+                                    a lista fica branca e o separador ativo escuro. */}
+                                <TabsList aria-label="Secções do processo" className="w-max min-w-full sm:min-w-0 justify-start bg-white shadow-sm">
                                     {DETAIL_TABS.filter((t) => detailTabs.includes(t.id)).map((t) => (
-                                        <TabsTrigger key={t.id} value={t.id} className="px-4">
+                                        <TabsTrigger key={t.id} value={t.id} className="px-4 hover:text-neutral-900 data-[state=active]:bg-neutral-800 data-[state=active]:text-white">
                                             {t.label}
                                         </TabsTrigger>
                                     ))}
