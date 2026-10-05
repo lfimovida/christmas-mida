@@ -326,6 +326,20 @@ class BankChoiceController extends Controller
             ->whereNull('purged_at')
             ->firstOrFail();
 
+        // LF-100480: só se serve a FINE de um banco que a página apresenta ao
+        // cliente (as colunas do Mapa com FINE nos cenários publicados). Uma FINE
+        // do mesmo processo mas de um banco fora do Mapa não é oferta nenhuma.
+        $sentIndex = $proposal->bank_choice_scenario_index !== null ? (int) $proposal->bank_choice_scenario_index : null;
+        $offered = [];
+        foreach (SimulationMapService::clientScenarios($proposal, $sentIndex, $proposal->bank_choice_scenario_fingerprint)['scenarios'] as $scenario) {
+            foreach ($scenario['finesByBank'] ?? [] as $offeredFineId) {
+                $offered[(int) $offeredFineId] = true;
+            }
+        }
+        if (! isset($offered[$fine->id])) {
+            abort(404);
+        }
+
         // FINEs live on the private disk (LF-100074) — the token check above is
         // what authorizes this read. Streaming (not a redirect to /storage) is
         // what keeps the bytes behind that check.
