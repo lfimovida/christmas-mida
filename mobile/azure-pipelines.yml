@@ -19,7 +19,7 @@ resources:
     - repository: templates
       type: git
       name: Outsmartis.Core/Outsmartis.Core
-      ref: refs/heads/claude/mobile-ci   # refs/heads/main quando o template for integrado
+      ref: refs/heads/main
 
 parameters:
   - name: webAppUrl
