@@ -320,7 +320,7 @@ class ProcessTimelineTest extends TestCase
         $this->assertSame('bank', $byKey['email:' . $rows['mailIn']->id]['author']['kind']);
         $this->assertSame('fine.pdf', $byKey['email:' . $rows['mailIn']->id]['attachments'][0]['name']);
         $this->assertNotNull($byKey['email:' . $rows['mailIn']->id]['attachments'][0]['url']);
-        $this->assertSame('Documentação enviada ao banco', $byKey['platform:' . $rows['log']->id]['title']);
+        $this->assertSame('documentação enviada ao banco', mb_strtolower($byKey['platform:' . $rows['log']->id]['title'])); // main seeds the type name as «…ao Banco»
         $this->assertSame('Lido', $byKey['whatsapp:' . $rows['waOut']->id]['status']['label']);
     }
 
