@@ -261,7 +261,7 @@ Route::middleware(['auth', 'role:Trainee'])->prefix('academia')->group(function 
     // Heartbeat de progresso do player (no-skip validado no servidor — LF-271).
     // throttle (defesa em profundidade): o player faz ~1 beat/4s; 40/min dá folga
     // ao uso honesto e limita o "walk" forjado de reportes (BLOCKER 2).
-    Route::post('/meus-modulos/videos/{videoId}/progresso', [AcademyTraineeModulesController::class, 'progress'])->where('videoId', '[0-9]+')->middleware('throttle:40,1')->name('academy.trainee.modules.video-progress');
+    Route::post('/meus-modulos/videos/{videoId}/progresso', [AcademyTraineeModulesController::class, 'progress'])->where('videoId', '[0-9]+')->middleware('throttle:academy-video-progress')->name('academy.trainee.modules.video-progress');
     Route::post('/meus-modulos/videos/{videoId}/concluir', [AcademyTraineeModulesController::class, 'complete'])->where('videoId', '[0-9]+')->name('academy.trainee.modules.video-complete');
 
     // Q&A / Observações / Feedback por vídeo (Área do Formando, LF-100057)
