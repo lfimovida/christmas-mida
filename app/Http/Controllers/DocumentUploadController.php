@@ -474,6 +474,26 @@ class DocumentUploadController extends Controller
 
         $requiredDoc = FundingRequiredDocument::findOrFail($validated['required_document_id']);
 
+        // LF-100480: o slot tem de ser DESTE processo (o tipo de financiamento
+        // dele, com a mesma lista de recurso da página), e um slot por titular
+        // exige o titular. Antes aceitava-se um slot de outro tipo (o ficheiro
+        // ficava arquivado fora do ciclo de validação) ou um CC sem titular.
+        $financingType = (string) ($proposal->proposalDetails?->financing_type ?? '');
+        $slotIds = FundingRequiredDocument::forType($financingType)->pluck('id');
+        if ($slotIds->isEmpty()) {
+            $slotIds = FundingRequiredDocument::forType('Crédito Pessoal')->pluck('id');
+        }
+        if (! $slotIds->contains($requiredDoc->id)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'required_document_id' => 'Este documento não faz parte do pedido deste processo.',
+            ]);
+        }
+        if (($requiredDoc->is_per_holder || $requiredDoc->isCcSlot()) && empty($validated['account_holder_id'])) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'account_holder_id' => 'Indica de que titular é este documento.',
+            ]);
+        }
+
         return self::underRgpdLock($proposal, function (Proposal $locked) use ($request, $proposal, $requiredDoc, $validated) {
             if ($closed = self::analysisClosedRefusal($locked)) {
                 return $closed;

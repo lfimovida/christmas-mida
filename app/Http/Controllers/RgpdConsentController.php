@@ -21,9 +21,24 @@ use Inertia\Response;
 
 class RgpdConsentController extends Controller
 {
+    /**
+     * LF-100480: um token substituído (pedido reenviado, email do titular
+     * alterado) deixa de responder — 404, como um token que nunca existiu. Antes
+     * o link antigo continuava a mostrar o formulário vivo. Só se substituem
+     * pedidos por assinar nem recusar, por isso nenhum consentimento já dado
+     * (e a sua retirada) fica inalcançável.
+     */
+    private function consentForToken(string $token, array $with = []): ProposalRgpdConsent
+    {
+        $consent = ProposalRgpdConsent::with($with)->where('token', $token)->firstOrFail();
+        abort_if($consent->superseded_at !== null && $consent->signed_at === null, 404);
+
+        return $consent;
+    }
+
     public function show(string $token): Response
     {
-        $consent = ProposalRgpdConsent::with('accountHolder')->where('token', $token)->firstOrFail();
+        $consent = $this->consentForToken($token, ['accountHolder']);
 
         // Already-funded proposals can't be retired under RGPD because legal
         // retention duties (AML 7y, fiscal 10y) take precedence over Art. 17.
@@ -98,7 +113,7 @@ class RgpdConsentController extends Controller
 
     public function accept(Request $request, string $token)
     {
-        $consent = ProposalRgpdConsent::with('accountHolder')->where('token', $token)->firstOrFail();
+        $consent = $this->consentForToken($token, ['accountHolder']);
 
         // Um processo retirado já foi expurgado e o withdraw() não volta a
         // correr: aceitar aqui o consentimento pendente de um co-titular
@@ -384,7 +399,7 @@ class RgpdConsentController extends Controller
 
     public function reject(Request $request, string $token)
     {
-        $consent = ProposalRgpdConsent::where('token', $token)->firstOrFail();
+        $consent = $this->consentForToken($token);
 
         // Post-acceptance withdrawal: defer to the dedicated service which
         // handles document purge + PII anonymisation + staff notifications.
@@ -585,7 +600,7 @@ class RgpdConsentController extends Controller
      */
     public function updateWhatsAppConsent(Request $request, string $token)
     {
-        $consent = ProposalRgpdConsent::with('accountHolder')->where('token', $token)->firstOrFail();
+        $consent = $this->consentForToken($token, ['accountHolder']);
 
         // A refused or expired consent has no channel to speak of, and a page
         // showing that state must not be able to turn one on.

@@ -596,6 +596,12 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         $proposal = $this->makeProcess('Simulação banco');
         \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['bank_choice_token' => 'btok-vivo-1']);
         $fine = $this->plantFineWithClientData($proposal);
+        // LF-100480: só se serve a FINE de um banco que o Mapa oferece.
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['bank_choice_scenario_index' => 0]);
+        \App\Models\FundingSimulationMap::create([
+            'proposal_id' => $proposal->id, 'scenario_index' => 0, 'scenario_name' => 'Cenário 1', 'scenario_type' => 'variavel_6m',
+            'bank_name' => 'BPI', 'prestacao' => '350,00€', 'duracao' => '30', 'seguro_vida' => '40,00€', 'multirriscos' => '20,00€',
+        ]);
 
         $this->get(route('public.bank-choice.show', 'btok-vivo-1'))->assertOk();
 
@@ -1034,6 +1040,7 @@ class RgpdWithdrawnProcessLockTest extends TestCase
             'title'          => 'Recibos de vencimento',
             'order'          => 1,
             'is_required'    => true,
+            'is_per_holder'  => false,
         ]);
         $this->withdrawRightAfterTheControllerReads($proposal, \App\Http\Controllers\DocumentUploadController::class);
 

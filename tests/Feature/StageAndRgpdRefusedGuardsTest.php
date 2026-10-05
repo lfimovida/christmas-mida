@@ -212,4 +212,87 @@ class StageAndRgpdRefusedGuardsTest extends TestCase
         $this->assertSame(1, ProcessNote::where('proposal_id', $proposal->id)->count());
         $this->assertDatabaseHas('proposal_bank_managers', ['proposal_id' => $proposal->id, 'bank_name' => 'CGD']);
     }
+
+    /**
+     * LF-100480: as cinco rotas de equipa que ainda gravavam (302, sem email)
+     * num «Recusado RGPD». Cada uma: [rota, método, corpo, função que lê o que
+     * a escrita teria mudado].
+     */
+    private function lockedWrites(Proposal $proposal, User $other): array
+    {
+        return [
+            'parceiro-negocio' => ['process.update-business-partner', ['new_partner' => ['name' => 'Parceiro Novo', 'email' => 'parceiro.novo@example.invalid']],
+                fn () => \App\Models\BusinessPartner::count() . '|' . $proposal->fresh()->business_partner_id],
+            'gestora-credito' => ['process.update-credit-manager', ['credit_manager_id' => $other->id],
+                fn () => (string) $proposal->fresh()->credit_manager_id],
+            'bancos-responderam' => ['process.mark-banks-responded', ['responded' => true],
+                fn () => (string) $proposal->fresh()->banks_responded_at],
+            'banco-lembretes' => ['process.bank-reminders-mute', ['bank_name' => 'CGD', 'muted' => true],
+                fn () => (string) \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)->count()],
+            'lembrete-diario-bancos' => ['process.banks-daily-reminder', ['time' => '09:30'],
+                fn () => (string) $proposal->fresh()->banks_daily_reminder_time],
+        ];
+    }
+
+    public function test_the_five_staff_routes_are_refused_in_recusado_rgpd(): void
+    {
+        foreach (['CEO', 'CreditManager'] as $role) {
+            $actor = $this->user($role);
+            $other = $this->user('CreditTeamManager');
+            $proposal = $this->processFor($actor, 'Recusado RGPD');
+            $this->transport()->flush();
+
+            foreach ($this->lockedWrites($proposal, $other) as $name => [$route, $body, $state]) {
+                $before = $state();
+                $res = $this->actingAs($actor)->postJson(route($route, ['id' => $proposal->id]), $body);
+                $where = "{$role} {$name}";
+                $res->assertStatus(403);
+                $this->assertStringContainsString('Recusado RGPD', (string) $res->json('message'), $where);
+                $this->assertSame($before, $state(), "{$where}: gravou");
+            }
+            $this->assertCount(0, $this->transport()->messages(), "{$role}: saiu email");
+
+            // Vistas só-leitura intactas.
+            $this->actingAs($actor)->get('/processos/detalhe/' . $proposal->id)->assertSuccessful();
+        }
+    }
+
+    public function test_the_five_staff_routes_still_write_on_an_open_process(): void
+    {
+        $actor = $this->user('CEO');
+        $other = $this->user('CreditTeamManager');
+        $proposal = $this->processFor($actor, 'Documentos Aprovados');
+
+        foreach ($this->lockedWrites($proposal, $other) as $name => [$route, $body, $state]) {
+            $before = $state();
+            $res = $this->actingAs($actor)->postJson(route($route, ['id' => $proposal->id]), $body);
+            $this->assertContains($res->getStatusCode(), [200, 302], "{$name}: recusado num processo aberto");
+            $this->assertNotSame($before, $state(), "{$name}: deixou de gravar num processo aberto");
+        }
+    }
+
+    public function test_the_closed_stage_list_has_one_source(): void
+    {
+        // As etapas fechadas não mudaram…
+        $this->assertSame(['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'], Proposal::COMPLETED_STAGES);
+        $this->assertSame(Proposal::COMPLETED_STAGES, Proposal::CLOSED_STAGES);
+        $this->assertSame(['Recusado RGPD'], Proposal::WRITE_LOCKED_STAGES);
+        // …e os três leitores partem da mesma fonte: o que o modelo recusa, a
+        // permissão de edição e o envio recusam também.
+        $actor = $this->user('CreditManager');
+        $locked = $this->processFor($actor, 'Recusado RGPD');
+        $this->assertNotNull($locked->rgpdRefusedWriteRefusal());
+        $this->assertNotNull($locked->outgoingSendRefusal());
+        $canEdit = new \ReflectionMethod(\App\Http\Controllers\ProcessManagementController::class, 'canEditProposal');
+        $canEdit->setAccessible(true);
+        $this->actingAs($actor);
+        $controller = app(\App\Http\Controllers\ProcessManagementController::class);
+        $this->assertFalse($canEdit->invoke($controller, $locked, 'edit'));
+        $this->assertTrue($canEdit->invoke($controller, $locked, 'add_note'));
+        foreach (['Cancelado', 'Escriturado', 'Descontinuado'] as $closed) {
+            $p = $this->processFor($actor, $closed);
+            $this->assertNull($p->rgpdRefusedWriteRefusal(), "{$closed}: escritas continuam como antes");
+            $this->assertNotNull($p->outgoingSendRefusal(), "{$closed}: envios continuam recusados");
+        }
+    }
 }

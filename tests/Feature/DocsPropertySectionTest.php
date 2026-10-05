@@ -596,7 +596,7 @@ class DocsPropertySectionTest extends TestCase
         $props = $this->get(route('public.docs.show', ['token' => $fresh->docs_request_token]))->assertOk()->viewData('page')['props'];
         $this->assertFalse($props['analysisClosed']);
 
-        $analysisSlot = FundingRequiredDocument::forType('Crédito Pessoal')->where('is_per_holder', true)->first();
+        $analysisSlot = FundingRequiredDocument::forType('Nova Aquisição')->where('is_per_holder', true)->first();
         $holderId = $fresh->proposalDetails()->first()->accountHolders()->value('id');
         $this->post(route('public.docs.upload', ['token' => $fresh->docs_request_token]), [
             'required_document_id' => $analysisSlot->id,

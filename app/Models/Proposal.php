@@ -88,7 +88,16 @@ class Proposal extends Model
      * (LF-299) and the validated-document-removed notice (LF-100101), so a
      * cancelled process never emails the client "reenvie este documento".
      */
-    public const COMPLETED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+    public const COMPLETED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', ...self::WRITE_LOCKED_STAGES];
+
+    /**
+     * LF-100480: etapas em que NENHUMA escrita é aceite (nem ao cliente) — fonte
+     * única de rgpdRefusedWriteRefusal, de canEditProposal e (via
+     * COMPLETED_STAGES, que as contém) de outgoingSendRefusal. As etapas
+     * fechadas continuam a ser as mesmas; as notas internas são a exceção, em
+     * canEditProposal('add_note').
+     */
+    public const WRITE_LOCKED_STAGES = ['Recusado RGPD'];
 
     /**
      * The documental window (LF-100081, L&F decision 20/08). The client has 30
@@ -124,7 +133,7 @@ class Proposal extends Model
      * Etapas terminais: nunca se «devolve» um processo daqui a Documentos
      * requisitados (reanimaria um processo fechado).
      */
-    public const CLOSED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+    public const CLOSED_STAGES = self::COMPLETED_STAGES;
 
     /**
      * LF-100450: o processo está para lá de «Documentos requisitados» (e ainda
@@ -904,7 +913,7 @@ class Proposal extends Model
      */
     public function rgpdRefusedWriteRefusal(): ?string
     {
-        return $this->stage === 'Recusado RGPD'
+        return in_array($this->stage, self::WRITE_LOCKED_STAGES, true)
             ? 'O titular recusou o consentimento RGPD (Recusado RGPD): o processo está fechado e já não aceita alterações nem notas.'
             : null;
     }
