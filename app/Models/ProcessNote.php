@@ -16,6 +16,7 @@ class ProcessNote extends Model
         'note',
         'assigned_to',
         'delivery_channels',
+        'recipient_holder_id',
     ];
 
     protected $casts = [
