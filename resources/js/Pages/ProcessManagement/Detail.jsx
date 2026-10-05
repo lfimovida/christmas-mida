@@ -40,6 +40,7 @@ import {
     simParseNum,
     simFmtMoney,
     simFmtPct,
+    simSyncRateStructure,
     simCellValueOrNull,
     simRecurringTotalOrNull,
     simOnetimeTotalOrNull,
@@ -4827,7 +4828,14 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                             key={bankIndex}
                                             type="text"
                                             value={activeScenario.rates[rate.key]?.[bankIndex] || ''}
-                                            onChange={(e) => setActive(s => { s.rates[rate.key][bankIndex] = e.target.value; })}
+                                            onChange={(e) => setActive(s => {
+                                                const previous = s.rates[rate.key][bankIndex];
+                                                s.rates[rate.key][bankIndex] = e.target.value;
+                                                // LF-100484: o texto da estrutura acompanha o spread.
+                                                if (rate.key === 'spread' && s.rates.estruturaTaxa) {
+                                                    s.rates.estruturaTaxa[bankIndex] = simSyncRateStructure(s.rates.estruturaTaxa[bankIndex], previous, e.target.value);
+                                                }
+                                            })}
                                             // A estrutura da taxa é texto livre; as outras linhas
                                             // são percentagens e formatam-se ao sair do campo.
                                             onBlur={rate.kind === 'text' ? undefined : () => setActive(s => { s.rates[rate.key][bankIndex] = simFmtPct(s.rates[rate.key][bankIndex]); })}

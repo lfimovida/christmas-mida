@@ -410,6 +410,31 @@ export function simFmtPct(v) {
     return raw === "" ? "" : `${raw}%`;
 }
 
+// LF-100484 — a «Estrutura da taxa» é texto (vem da FINE: «Euribor a 12 meses +
+// spread 1,10%») e o spread é uma célula à parte. Editar o spread deixava o texto
+// com o valor antigo e a página do cliente mostrava os dois. Esta função devolve
+// o texto com o spread atualizado:
+//   1. «spread N%» -> «spread <novo>%» (o formato que a FINE produz);
+//   2. senão, o valor antigo (se aparecer UMA só vez, delimitado por dígitos) é
+//      trocado pelo novo — nunca mexe numa taxa fixa que partilhe o número;
+//   3. spread novo vazio, texto vazio ou nada a trocar: devolve o texto como está
+//      (apagar o spread a meio da escrita não apaga a estrutura).
+export function simSyncRateStructure(text, oldSpread, newSpread) {
+    const current = text == null ? "" : String(text);
+    const next = simFmtPct(newSpread);
+    if (current.trim() === "" || next === "") return current;
+    const withSpreadWord = /(spread\s+)\d+(?:[.,]\d*)?\s*%/gi;
+    if (withSpreadWord.test(current)) {
+        return current.replace(withSpreadWord, (_, lead) => `${lead}${next}`);
+    }
+    const old = simFmtPct(oldSpread);
+    if (old === "" || old === next) return current;
+    const esc = old.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const token = new RegExp(`(?<![\\d.,])${esc}`, "g");
+    const hits = current.match(token) || [];
+    return hits.length === 1 ? current.replace(token, next) : current;
+}
+
 // Valor calculado de uma célula, para uma vista, ou NULL se a célula (ou algo
 // de que ela depende) estiver em branco. É a função-base: as versões numéricas
 // abaixo derivam desta.
