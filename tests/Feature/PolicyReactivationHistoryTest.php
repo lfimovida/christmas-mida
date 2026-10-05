@@ -631,6 +631,21 @@ class PolicyReactivationHistoryTest extends TestCase
         $this->assertSame('2026-10-04', $this->rows($policy, 'reactivated')->sole()->effective_date->toDateString());
     }
 
+    /**
+     * A cancellation dated AFTER the sync day (effective at month end) that
+     * leaves the list: the return is floored at the cancellation, so the
+     * timeline never reads it as cancelled from then on.
+     */
+    public function test_a_future_dated_cancellation_lifted_by_the_list_never_reads_as_cancelled(): void
+    {
+        $policy = $this->cancelledPolicy('07/910029', '2026-10-20');
+
+        $this->syncListWithout(); // 4 Oct
+
+        $this->assertSame('2026-10-20', $this->rows($policy, 'reactivated')->sole()->effective_date->toDateString());
+        $this->assertSame('active', PolicyStatusHistory::statusAt($policy, Carbon::create(2026, 11, 15)));
+    }
+
     // --- (7) wallet catch-up ------------------------------------------------
 
     /** A lifted false cancellation opens no missed-renewal window, even when a reactivation follows it. */
