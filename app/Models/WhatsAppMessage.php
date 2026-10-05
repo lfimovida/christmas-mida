@@ -13,6 +13,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * status is reconciled asynchronously from Meta's status webhooks
  * (WhatsAppWebhookController). The process detail renders these as the
  * "WhatsApp enviados" panel — the WhatsApp analogue of ProposalEmailLog.
+ *
+ * A message can carry one file (LF-100371): the media_* columns describe it and
+ * WhatsAppMediaService downloads, checks, serves and purges it.
  */
 class WhatsAppMessage extends Model
 {
@@ -30,6 +33,11 @@ class WhatsAppMessage extends Model
     protected $casts = [
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
+        // Ficheiro da mensagem (LF-100371, WhatsAppMediaService).
+        'media_next_attempt_at' => 'datetime',
+        'media_size' => 'integer',
+        'media_attempts' => 'integer',
+        'media_document_id' => 'integer',
     ];
 
     public function proposal(): BelongsTo

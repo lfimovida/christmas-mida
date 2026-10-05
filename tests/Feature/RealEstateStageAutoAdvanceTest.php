@@ -61,6 +61,10 @@ class RealEstateStageAutoAdvanceTest extends TestCase
                 'review_status' => 'approved',
             ]);
         }
+
+        // LF-100383 — «everything done» now includes someone having pressed
+        // «Concluir e aprovar»: that is what closes the documents stage.
+        $process->forceFill(['property_docs_approved_at' => now()])->save();
     }
 
     public function test_sending_the_rgpd_request_moves_the_process_out_of_novo(): void
@@ -101,11 +105,13 @@ class RealEstateStageAutoAdvanceTest extends TestCase
         $this->assertSame('Requisição de Documentos do Imóvel', $process->fresh()->stage);
     }
 
-    public function test_the_last_document_carries_the_process_to_marketing_and_stops_there(): void
+    public function test_concluding_the_documents_carries_the_process_to_marketing_and_stops_there(): void
     {
         $process = $this->makeProcess($this->consultant, ['stage' => 'Requisição de Documentos do Imóvel']);
         $this->signRgpd($process);
         $this->registerContract($process);
+        // Seeded straight into the stage: send the owner's link, as entering it does.
+        \App\Models\RealEstatePropertyDocsRequest::dispatchForProcess($process);
 
         $items = PropertyRequiredDocument::forProperty($process->house);
         $last = $items->pop();
@@ -125,6 +131,13 @@ class RealEstateStageAutoAdvanceTest extends TestCase
             ['property_required_document_id' => $last->id, 'file' => UploadedFile::fake()->create('d.pdf', 10, 'application/pdf')]
         )->assertSessionHasNoErrors();
 
+        // LF-100383 — the last document no longer moves it on its own…
+        $this->assertSame('Requisição de Documentos do Imóvel', $process->fresh()->stage);
+
+        // …«Concluir e aprovar» does, and the funnel stops at marketing.
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.finalize-property-documents', ['id' => $process->id]))
+            ->assertSessionHasNoErrors();
         $this->assertSame('Marketing do Imóvel', $process->fresh()->stage);
     }
 
@@ -180,6 +193,8 @@ class RealEstateStageAutoAdvanceTest extends TestCase
         $process = $this->makeProcess($this->consultant, ['stage' => 'Requisição de Documentos do Imóvel']);
         $this->signRgpd($process);
         $this->registerContract($process);
+        // Seeded straight into the stage: send the owner's link, as entering it does.
+        \App\Models\RealEstatePropertyDocsRequest::dispatchForProcess($process);
         $this->completeChecklist($process);
 
         // Recuar por causa de um documento rejeitado: sem o interruptor, o
@@ -243,6 +258,8 @@ class RealEstateStageAutoAdvanceTest extends TestCase
         $process = $this->makeProcess($this->consultant, ['stage' => 'Requisição de Documentos do Imóvel']);
         $this->signRgpd($process);
         $this->registerContract($process);
+        // Seeded straight into the stage: send the owner's link, as entering it does.
+        \App\Models\RealEstatePropertyDocsRequest::dispatchForProcess($process);
 
         foreach (PropertyRequiredDocument::forProperty($process->house) as $item) {
             $this->actingAs($this->consultant)->post(
@@ -250,6 +267,7 @@ class RealEstateStageAutoAdvanceTest extends TestCase
                 ['property_required_document_id' => $item->id, 'file' => UploadedFile::fake()->create('d.pdf', 10, 'application/pdf')]
             );
         }
+        $this->actingAs($this->consultant)->post(route('real-estate.process.finalize-property-documents', ['id' => $process->id]));
         $this->assertSame('Marketing do Imóvel', $process->fresh()->stage);
 
         $document = Document::whereNotNull('property_required_document_id')->first();

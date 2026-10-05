@@ -609,6 +609,34 @@ class DocsFlowPackageBTest extends TestCase
         ];
     }
 
+    /** LF-100476: «Finalizar» que devolve o processo pára o envio agendado aos bancos; marcar rejeitado sozinho não devolve. */
+    public function test_finalizing_a_return_cancels_the_pending_bank_send(): void
+    {
+        \Illuminate\Support\Facades\Mail::fake();
+        $proposal = $this->makeProcess(stage: 'Documentos em validação', submitted: true);
+        [$firstDoc] = $this->seedTwoHolderSubmission($proposal);
+        $send = \App\Models\ScheduledBankSend::create([
+            'proposal_id' => $proposal->id, 'note' => 'Agendado', 'scheduled_at' => now()->subMinute(),
+            'recipients' => [['bank_name' => 'BPI', 'email' => 'gestor@bpi-teste.pt']],
+            'document_ids' => [], 'status' => 'pending', 'created_by' => $this->creditManager->id,
+        ]);
+
+        $this->actingAs($this->creditManager)
+            ->post("/processos/{$proposal->id}/docs/reject-selected", [
+                'document_ids' => [$firstDoc->id],
+                'notes'        => [$firstDoc->id => 'O documento está ilegível.'],
+            ])->assertRedirect();
+        $this->assertSame('pending', $send->fresh()->status, 'marcar rejeitado não devolve o processo');
+
+        $this->actingAs($this->creditManager)->post("/processos/{$proposal->id}/docs/finalizar")->assertSessionHasNoErrors();
+
+        $this->assertSame('failed', $send->fresh()->status);
+        $this->assertTrue(ProposalStatusHistory::where('proposal_id', $proposal->id)
+            ->where('description', 'like', '%Envio agendado cancelado por devolução%')->exists());
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+    }
+
     public function test_rejecting_only_one_holder_returns_the_documentation(): void
     {
         $proposal = $this->makeProcess(stage: 'Documentos em validação', submitted: true);

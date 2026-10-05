@@ -44,6 +44,10 @@ class LogProposalEmail
         // instead of asking for a first submission. Kept so the registry can
         // explain, months later, why that email read differently.
         'is_returned',
+        // LF-100483: the stage a stage email was sent for — the client stage
+        // emails are sent once per (type, stage), and funding_cancelled_client
+        // serves Cancelado, Descontinuado and Recusado RGPD.
+        'new_stage',
     ];
 
     public function handle(NotificationSent $event): void

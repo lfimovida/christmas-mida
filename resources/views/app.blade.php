@@ -27,13 +27,20 @@
             IDs and resources/js/lib/tracking.js injects the tags once consent
             exists. The Meta <noscript> pixel is gone for the same reason: it
             fires unconditionally and cannot be gated.
+
+            LF-1135: the IDs go to guests only. With enhanced conversions on,
+            gtag ships typed form fields (emails) to Google, and in a signed-in
+            session those are clients' emails typed by staff.
         --}}
+        @php
+            $lfTracking = auth()->guest() ? [
+                'googleAdsId' => config('tracking.google_ads_id'),
+                'googleAdsConversionLabel' => config('tracking.google_ads_conversion_label'),
+                'metaPixelId' => config('tracking.meta_pixel_id'),
+            ] : (object) [];
+        @endphp
         <script>
-            window.__lfTracking = {
-                googleAdsId: @json(config('tracking.google_ads_id')),
-                googleAdsConversionLabel: @json(config('tracking.google_ads_conversion_label')),
-                metaPixelId: @json(config('tracking.meta_pixel_id')),
-            };
+            window.__lfTracking = @json($lfTracking);
         </script>
     </head>
 

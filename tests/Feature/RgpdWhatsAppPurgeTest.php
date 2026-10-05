@@ -80,6 +80,37 @@ class RgpdWhatsAppPurgeTest extends TestCase
             'updated_at'        => now()->subDays(2),
         ]);
 
+        // A failed send: `error` holds Meta's raw response, which can quote the
+        // recipient number and the template parameters (the client's name).
+        DB::table('whatsapp_messages')->insert([
+            'direction'         => 'outbound',
+            'wa_message_id'     => null,
+            'phone'             => '+351912345678',
+            'type_key'          => 'docs_request',
+            'template_name'     => 'docs_request',
+            'body'              => 'Joana Martins, faltam documentos.',
+            'status'            => 'failed',
+            'error'             => '{"error":{"message":"(#131030) Recipient phone number not in allowed list","type":"OAuthException","code":131030,"error_data":{"messaging_product":"whatsapp","details":"Recipient +351912345678 (Joana Martins) not in allowed list"}}}',
+            'proposal_id'       => $proposal->id,
+            'account_holder_id' => $holder->id,
+            'created_at'        => now()->subDays(2),
+            'updated_at'        => now()->subDays(2),
+        ]);
+        DB::table('whatsapp_messages')->insert([
+            'direction'         => 'outbound',
+            'wa_message_id'     => null,
+            'phone'             => '+351912345678',
+            'type_key'          => 'docs_request',
+            'template_name'     => 'docs_request',
+            'body'              => 'Joana Martins, faltam documentos.',
+            'status'            => 'failed',
+            'error'             => 'cURL error 28: timeout contacting graph.facebook.com for +351912345678',
+            'proposal_id'       => $proposal->id,
+            'account_holder_id' => $holder->id,
+            'created_at'        => now()->subDays(2),
+            'updated_at'        => now()->subDays(2),
+        ]);
+
         // A held message from the SAME client, written before the process could
         // recognise his number. It carries no proposal_id — that is what makes
         // it unmatched — so the only reach into it is the phone number.
@@ -108,7 +139,7 @@ class RgpdWhatsAppPurgeTest extends TestCase
         $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $result);
 
         $rows = DB::table('whatsapp_messages')->where('proposal_id', $proposal->id)->get();
-        $this->assertCount(2, $rows, 'The rows themselves survive — only their content is erased.');
+        $this->assertCount(4, $rows, 'The rows themselves survive — only their content is erased.');
 
         foreach ($rows as $row) {
             $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $row->phone);
@@ -126,6 +157,11 @@ class RgpdWhatsAppPurgeTest extends TestCase
         $this->assertSame('rgpd_consent_request', $outbound->template_name);
         $this->assertNotNull($outbound->created_at);
         $this->assertSame('received', $rows->firstWhere('direction', 'inbound')->status);
+
+        // A failed send keeps WHY it failed (Meta's error code), never the text
+        // of the response.
+        $failed = $rows->where('status', 'failed')->pluck('error')->sort()->values()->all();
+        $this->assertSame(['Meta #131030', RgpdConsentWithdrawalService::PURGED_PLACEHOLDER], $failed);
 
         // The held message from this client's own number goes with the rest.
         $held = DB::table('whatsapp_unmatched_messages')->where('wa_message_id', 'wamid.HELD-RGPD')->first();

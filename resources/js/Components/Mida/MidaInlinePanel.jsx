@@ -18,7 +18,7 @@ import MidaAvatar from "./Avatar/MidaAvatar";
 export default function MidaInlinePanel({ context = null }) {
     // Mesma porta que o widget flutuante (midaEnabled) e a mesma capacidade de
     // avatar (midaAvatar): quem não tem o 3D vê o retrato estático.
-    const { midaEnabled, midaAvatar } = usePage().props;
+    const { midaEnabled, midaAvatar, midaVisualAssets } = usePage().props;
     const [conversationId, setConversationId] = useState(null);
     const [messages, setMessages] = useState([]);
     const [input, setInput] = useState("");
@@ -89,7 +89,7 @@ export default function MidaInlinePanel({ context = null }) {
                 className="rounded-t-xl"
                 style={{ background: "linear-gradient(135deg, #e2a90c 0%, #f3c552 100%)" }}
             >
-                <MidaAvatar state={loading ? "thinking" : "idle"} height={140} static={!midaAvatar} />
+                <MidaAvatar state={loading ? "thinking" : "idle"} height={140} static={!midaAvatar} assetUrls={midaVisualAssets} />
             </div>
             <div ref={scrollRef} className="flex-1 overflow-y-auto p-3 space-y-3 bg-secondary-light">
                 {messages.length === 0 && (
@@ -125,6 +125,7 @@ export default function MidaInlinePanel({ context = null }) {
                 className="border-t p-2 flex items-end gap-2 bg-white rounded-b-xl"
             >
                 <textarea
+                    data-lf-draft
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={(e) => {

@@ -8,9 +8,9 @@ import ProductionDashboard from "@/Components/Dashboard/ProductionDashboard";
  * O painel do Coordenador — e dos Coordenadores Norte e Sul, que o usam tal e
  * qual (LF-100326 / LF-100341).
  *
- * LF-100341 (reunião de 25/09): C's / DE's / DDJ's, Carteiras e Produção são a
- * carteira GLOBAL de produção da rede, sem a produção pessoal do CEO
- * (App\Support\ProductionScope). Pessoal é a produção do próprio.
+ * LF-100341 (reunião de 25/09): C's / DE's / DDJ's e Produção são a carteira
+ * global de produção da rede; Carteiras segue o âmbito do LF-100408 (com nomes).
+ * Em todos, sem a produção pessoal do CEO (App\Support\ProductionScope).
  */
 
 export default function CoordinatorDashboard({ role, reference, resultados }) {

@@ -1,5 +1,7 @@
 <?php
 
+use App\Support\EnvDefault;
+
 return [
 
     /*
@@ -14,6 +16,8 @@ return [
     |
     */
 
+    // LF-100120 — env() de propósito: aqui vazio é melhor do que o default.
+    // Razão em EMPTY_IS_NOT_UNSET, tests/Unit/ComposeEnvDefaultsTest.php.
     'default' => env('MAIL_MAILER', 'log'),
 
     /*
@@ -40,9 +44,9 @@ return [
         'smtp' => [
             'transport' => 'smtp',
             'url' => env('MAIL_URL'),
-            'host' => env('MAIL_HOST', '127.0.0.1'),
-            'port' => env('MAIL_PORT', 2525),
-            'encryption' => env('MAIL_ENCRYPTION', 'tls'),
+            'host' => EnvDefault::get('MAIL_HOST', '127.0.0.1'),
+            'port' => EnvDefault::get('MAIL_PORT', 2525),
+            'encryption' => EnvDefault::get('MAIL_ENCRYPTION', 'tls'),
             'username' => env('MAIL_USERNAME'),
             'password' => env('MAIL_PASSWORD'),
             'timeout' => null,
@@ -109,6 +113,8 @@ return [
     */
 
     'from' => [
+        // LF-100120 — env() de propósito: aqui vazio é melhor do que o default.
+        // Razão em EMPTY_IS_NOT_UNSET, tests/Unit/ComposeEnvDefaultsTest.php.
         'address' => env('MAIL_FROM_ADDRESS', 'hello@example.com'),
         'name' => env('MAIL_FROM_NAME', 'Example'),
     ],
@@ -147,6 +153,36 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Credit-process Client Sender (LF-308)
+    |--------------------------------------------------------------------------
+    |
+    | Remetente (From) dos emails de CLIENTE do processo de crédito: em vez do
+    | noreply genérico (mail.from), o cliente vê o endereço dos financiamentos.
+    | Desde 30/09 é só o RECURSO: com Gestor(a) de Crédito atribuída o email
+    | sai em nome dela (Proposal::clientCreditSender). Aplica-se às 13
+    | notificações de cliente (BaseNotification::CLIENT_CREDIT_KEYS) e às
+    | pernas de cliente de ClientReportMail / ProcessNoteAlertMail. Emails de staff, bancos e seguros mantêm o default.
+    |
+    | Override por ambiente com MAIL_CREDIT_FROM_ADDRESS / MAIL_CREDIT_FROM_NAME
+    | (as duas estão enumeradas no docker-compose.yml, nos serviços `app` e
+    | `scheduler` — sem isso o override é letra morta e um staging manda emails
+    | do endereço real de produção).
+    |
+    | EnvDefault::get (LF-100120) e não o segundo argumento de env(): o Coolify
+    | passa uma variável não definida ao compose como STRING VAZIA, não como
+    | ausente, e nesse caso env() devolve "" em vez do default — o remetente
+    | caía silenciosamente no noreply genérico. O EnvDefault trata o vazio como
+    | não definido.
+    |
+    */
+
+    'credit_from' => [
+        'address' => EnvDefault::get('MAIL_CREDIT_FROM_ADDRESS', 'financiamento@lfimovida.pt'),
+        'name' => EnvDefault::get('MAIL_CREDIT_FROM_NAME', 'L&F Financiamentos'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Desvio de correio (test/staging)
     |--------------------------------------------------------------------------
     |
@@ -167,7 +203,7 @@ return [
 
     'override' => [
         'recipient' => env('MAIL_OVERRIDE_RECIPIENT'),
-        'subject_prefix' => env('MAIL_OVERRIDE_SUBJECT_PREFIX', '[TESTE] '),
+        'subject_prefix' => EnvDefault::get('MAIL_OVERRIDE_SUBJECT_PREFIX', '[TESTE] '),
     ],
 
 ];

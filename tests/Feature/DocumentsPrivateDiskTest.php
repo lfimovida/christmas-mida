@@ -860,7 +860,11 @@ class DocumentsPrivateDiskTest extends TestCase
             ->assertStatus(403);
     }
 
-    public function test_an_internal_consultant_still_reads_documents_of_their_own_process(): void
+    /**
+     * LF-100446: o is_interno deixou de abrir a documentação do crédito — o
+     * consultor interno fica como o externo (só submete, LF-253).
+     */
+    public function test_an_internal_consultant_does_not_read_documents_of_their_own_credit_process_either(): void
     {
         Storage::fake('private');
 
@@ -879,7 +883,7 @@ class DocumentsPrivateDiskTest extends TestCase
 
         $this->actingAs($internal)
             ->get(route('documents.view', $document->id))
-            ->assertStatus(200);
+            ->assertStatus(403);
     }
 
     // ---- inline rendering is restricted (MEDIUM-7) -----------------------

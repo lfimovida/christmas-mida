@@ -52,7 +52,10 @@ final class ProductionScope
      */
     public static function excludedOwnerIds(): array
     {
-        return User::role(self::EXCLUDED_OWNER_ROLE)->pluck('id')->map(fn ($id) => (int) $id)->all();
+        // whereHas e não User::role(): este lança RoleDoesNotExist onde o papel
+        // ainda não foi criado (bases de teste sem seed, ecrãs que só leem).
+        return User::whereHas('roles', fn ($q) => $q->where('name', self::EXCLUDED_OWNER_ROLE))
+            ->pluck('id')->map(fn ($id) => (int) $id)->all();
     }
 
     /**

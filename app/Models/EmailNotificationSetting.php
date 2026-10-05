@@ -20,6 +20,8 @@ class EmailNotificationSetting extends Model
         'user_related_field',
         'include_supervisor',
         'include_assigned',
+        'include_credit_manager',
+        'mail_enabled',
     ];
 
     protected $casts = [
@@ -28,7 +30,26 @@ class EmailNotificationSetting extends Model
         'recipient_emails' => 'array',
         'include_supervisor' => 'boolean',
         'include_assigned' => 'boolean',
+        'include_credit_manager' => 'boolean',
+        'mail_enabled' => 'boolean',
     ];
+
+    /**
+     * Uma configuração (tipo de destinatário + campo relacionado) inclui o
+     * endereço externo que o processo entrega — o «Email do Formulário
+     * (dinâmico)»? Só 'user_related' e 'mixed' lêem user_related_field;
+     * 'roles' e 'emails' ignoram-no, mesmo que esteja gravado.
+     */
+    public static function reachesFormEmail(?string $recipientType, ?string $userRelatedField): bool
+    {
+        return in_array($recipientType, ['user_related', 'mixed'], true)
+            && $userRelatedField === 'form_email';
+    }
+
+    public function includesFormEmail(): bool
+    {
+        return self::reachesFormEmail($this->recipient_type, $this->user_related_field);
+    }
 
     /**
      * Get the notification type this setting belongs to

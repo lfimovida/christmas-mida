@@ -18,7 +18,9 @@ class AcademyClassesController extends Controller
         $user = Auth::user();
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
         
-        $query = AcademyClass::with(['trainer.user']);
+        // LF-100409 — a lista só mostra o nome do formador: o registo inteiro
+        // levava IBAN, NIF e morada a todos os papéis da Academia.
+        $query = AcademyClass::with(['trainer.user:id,name']);
 
         // Filter by status
         // - If status is explicitly provided (even if empty string), use it
@@ -66,15 +68,6 @@ class AcademyClassesController extends Controller
         $user = Auth::user();
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
 
-        // Auto-create AcademyTrainer record if user has Trainer role but no record exists
-        $userRole = $user->roles->first()?->name;
-        if (!$trainer && $userRole === 'Trainer') {
-            $trainer = AcademyTrainer::create([
-                'user_id' => $user->id,
-                'is_active' => true,
-            ]);
-        }
-
         if (!$trainer) {
             return redirect()->route('homepage')->with('error', 'Não é formador.');
         }
@@ -102,7 +95,8 @@ class AcademyClassesController extends Controller
             $query->where('tipo', $request->tipo);
         }
         
-        $classes = $query->with(['trainer.user'])
+        // LF-100409 — só o nome do formador (ver index()).
+        $classes = $query->with(['trainer.user:id,name'])
             ->orderBy('start_date', 'desc')
             ->get()
             ->map(function ($class) use ($user, $isAcademyDirector) {
@@ -161,16 +155,7 @@ class AcademyClassesController extends Controller
     public function trainerCreate()
     {
         $user = Auth::user();
-        $trainer = AcademyTrainer::with('user')->where('user_id', $user->id)->first();
-
-        // Auto-create record if needed for a Trainer role
-        $userRole = $user->roles->first()?->name;
-        if (!$trainer && $userRole === 'Trainer') {
-            $trainer = AcademyTrainer::create([
-                'user_id' => $user->id,
-                'is_active' => true,
-            ])->load('user');
-        }
+        $trainer = AcademyTrainer::with('user:id,name')->where('user_id', $user->id)->first();
 
         if (!$trainer) {
             return redirect()->route('homepage')->with('error', 'Não é formador.');
@@ -210,17 +195,33 @@ class AcademyClassesController extends Controller
         return redirect()->route('academy.trainer.classes.index')->with('success', 'Turma criada com sucesso.');
     }
 
-    public function show($id)
+    public function show(Request $request, $id)
     {
         $user = Auth::user();
+        // LF-100398 — o ecrã só mostra nome e email das pessoas: carregar os
+        // registos inteiros mandava para o browser NIF, CC, morada e IBAN.
         $class = AcademyClass::with([
-            'trainer.user',
-            'additionalTrainers.user',
-            'enrollments.trainee.user',
-            'enrollments.trainee.candidate',
+            'trainer.user:id,name',
+            'additionalTrainers.user:id,name',
+            'enrollments.trainee.user:id,name,email',
+            'enrollments.trainee.candidate:id,nome_completo,email',
         ])->findOrFail($id);
 
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
+
+        // LF-100398 — na rota do Formador, um formador só abre as turmas em que
+        // dá formação (principal ou adicional) e as turmas globais, as mesmas em
+        // que pode inscrever (trainerEnroll) e que o painel lhe lista.
+        if ($request->routeIs('academy.trainer.classes.*') && !$isAcademyDirector) {
+            $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+            $allowed = $trainer && AcademyClass::whereKey($class->id)
+                ->forTrainer($trainer->id, includeGlobal: true)
+                ->exists();
+            if (!$allowed) {
+                return redirect()->route('academy.trainer.classes.index')
+                    ->with('error', 'Não tem acesso a esta turma.');
+            }
+        }
 
         // Add flag to indicate if class was created by Academy Director
         $class->is_academy_director_class = is_null($class->formador_id);
@@ -241,9 +242,15 @@ class AcademyClassesController extends Controller
 
         // Get trainees not enrolled in this class
         $enrolledTraineeIds = $class->enrollments->pluck('trainee_id')->toArray();
-        $availableTrainees = AcademyTrainee::with(['user', 'candidate'])
+        // LF-100398 — só o que o seletor usa (id, nome, email).
+        $availableTrainees = AcademyTrainee::with(['user:id,name,email', 'candidate:id,nome_completo,email'])
             ->whereNotIn('id', $enrolledTraineeIds)
-            ->get();
+            ->get(['id', 'user_id', 'candidate_id'])
+            ->map(fn (AcademyTrainee $trainee) => [
+                'id' => $trainee->id,
+                'user' => $trainee->user?->only(['name', 'email']),
+                'candidate' => $trainee->candidate?->only(['nome_completo', 'email']),
+            ]);
 
         return Inertia::render('Academy/Classes/Show', [
             'class' => $class,

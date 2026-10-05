@@ -15,8 +15,9 @@ import ProductionDashboard from "@/Components/Dashboard/ProductionDashboard";
  * The tab wording, headings and ⓘ say "de todos os … da L&F" so a network
  * figure is never mistaken for a branch's.
  *
- * LF-100341 (reunião de 25/09): Carteiras e Produção são a carteira global de
- * produção da rede, sem a produção pessoal do CEO (App\Support\ProductionScope).
+ * LF-100341 (reunião de 25/09): Produção é a carteira global da rede; Carteiras
+ * segue o âmbito do LF-100408. Em ambas, sem a produção pessoal do CEO
+ * (App\Support\ProductionScope).
  */
 export default function NationalCoordinatorDashboard({
     role,

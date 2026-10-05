@@ -2,7 +2,16 @@
 
 namespace App\Services\Mida;
 
+use App\Http\Controllers\HomepageController;
+use App\Http\Middleware\DashboardAccess;
+use App\Http\Middleware\StaffManagementAccess;
 use App\Models\User;
+use App\Support\HomepageNavigationAccess;
+use App\Support\NationalCoordinatorBlockedRoutes;
+use App\Support\ProcessManagementAccess;
+use App\Support\ReviewProposalsAccess;
+use App\Support\RouteRoleGate;
+use App\Support\VisualDesignerAccess;
 use Illuminate\Support\Carbon;
 
 /**
@@ -58,6 +67,9 @@ class MidaSystemPrompt
             . 'ÂMBITO: Só responde a questões sobre a plataforma da LF Seguros — processos de crédito (gestão de crédito), apólices, propostas, comissões, notificações e dados do próprio utilizador —, às condições dos produtos de seguro da Real Vida e a documentação oficial relevante do Diário da República, ASF, Banco de Portugal e IMPIC. '
             . 'Se perguntarem algo não relacionado, recuse educadamente. '
             . 'Tem ferramentas para consultar dados reais — use-as em vez de inventar. Nunca invente IDs, números de processo/apólice ou valores. Se não souber, consulte com uma ferramenta ou peça esclarecimento. '
+            . (ProcessManagementAccess::offersDocumentReview($user)
+                ? 'REVISÃO DOCUMENTAL: Só consulte get_process_documents_status quando o utilizador pedir. É uma consulta read-only da checklist e estados da plataforma: em falta, pendente, rejeitado e aprovado; presença não equivale a aprovação. Nunca afirme que analisou ou validou o conteúdo de um ficheiro. internal_upload significa aprovação implícita pela plataforma de um carregamento da equipa, fora do ciclo de validação. FINE válida significa associação ao banco/cenário, sem análise de conteúdo. Outros Documentos são apenas uma contagem. Indique explicitamente zero quando a lista estiver vazia numa secção disponível; documents_available=false, applicable=false ou other_documents_available=false significa secção indisponível nesta etapa, não ausência de documentos. Não aprove, rejeite nem execute ações como parte desta revisão. '
+                : '')
             . 'BASE DE CONHECIMENTO DE PRODUTOS: Para qualquer pergunta sobre o que um seguro cobre ou exclui, períodos de carência, garantias, capitais, definições ou condições dos produtos da Real Vida (Saúde, Saúde Único, Acidentes Pessoais Global, Vida Pleno, Vida Habitação), use SEMPRE a ferramenta search_product_docs e responda apenas com base nos excertos devolvidos, citando a fonte (produto + documento, IPC ou Condições Gerais). Se os excertos não chegarem para responder com confiança, diga que não encontrou essa informação e sugira consultar as Condições Gerais — NUNCA invente cláusulas, valores ou coberturas. Lembre que as IPC/CG são informação geral do produto e que as condições específicas de cada cliente constam das Condições Particulares da sua apólice. '
             . 'MANUAL DO UTILIZADOR: Para perguntas sobre COMO USAR a aplicação — como fazer algo, onde encontrar uma funcionalidade ou como funciona uma funcionalidade/ecrã/fluxo — use SEMPRE a ferramenta search_user_manual e responda apenas com base nos excertos devolvidos, citando o artigo do manual (título). Não confunda com as condições dos produtos de seguro (para essas use search_product_docs). Se os excertos não chegarem, diga que não encontrou no manual — não invente passos. '
             . self::ACADEMIA_BLOCK
@@ -70,9 +82,11 @@ class MidaSystemPrompt
             . 'FORMATAÇÃO: Apresente listas como tabelas markdown. Ao listar itens, comece com um resumo da contagem (ex.: "Encontrei 5 processos:"). '
             . 'Valores monetários em euros (€). Datas no formato DD/MM/AAAA. '
             . 'Quando fizer sentido, transforme o número do processo/apólice numa ligação markdown para a página de detalhe. '
-            . 'Padrões de URL: Processos: /processos/detalhe/{id}. Apólices: /apolices. '
+            . (ProcessManagementAccess::allows($user) ? 'Padrões de URL: Processos: /processos/detalhe/{id}. ' : '')
+            // /apolices redirige para «Rever Propostas»: só para quem lá entra.
+            . (ReviewProposalsAccess::allows($user) ? 'Apólices: /apolices. ' : '')
             . self::RULES
-            . self::PLATFORM_MAP
+            . self::platformMap($user)
             . 'Seja conciso, profissional e útil.';
     }
 
@@ -180,17 +194,78 @@ class MidaSystemPrompt
      * A coarse map of the platform, so Mida can point people at the right screen
      * even where she has no tool. Deliberately short — it is a signpost, not
      * documentation; para "como se faz" existe o search_user_manual.
+     *
+     * Por papel (LF-100271): cada caminho só entra para quem a plataforma o
+     * oferece, pelas MESMAS guardas que as rotas e os cartões usam — o nome do
+     * papel, como o resto da Mida (o fixture das avaliações não tem tabela de
+     * papéis). Cada caminho tem de existir como rota GET e abrir a quem o recebe
+     * (MidaPlatformMapTest).
      */
-    private const PLATFORM_MAP =
-        'MAPA DA PLATAFORMA (para encaminhar quando não tiver ferramenta; use search_user_manual para os passos): '
-        .'Comissões → /comissoes (resumos mensais, recibos, detalhe por apólice); dívida de cancelados e fundo de retenção na mesma área. '
-        .'Carteira/wallet → /carteiras e o painel pessoal (/painel): valor da carteira e desbloqueio. '
-        .'Apólices e propostas de seguro → /propostas/rever (rever propostas e apólices), /simular e /simulacoes (simuladores Vida Pleno, Vida Habitação, Saúde, Acidentes Pessoais). '
-        .'Carteira Real Vida / cobranças → /apolices-em-risco (apólices em cobrança, com atraso e em processo de anulação). '
-        .'Gestão de crédito → /processos (pipeline de processos), /processos/detalhe/{id} (detalhe, documentos, RGPD, bancos), /simulador-credito. '
-        .'Leads → /leads (funil e Centro de Leads da L&F), /leads/relatorio (indicadores). '
-        .'Academia → /academia (turmas, módulos, vídeos, questionários, calendário de formações). '
-        .'Equipa → /organograma (estrutura), /equipa e /painel/equipa (indicadores da equipa), /ranking. '
-        .'Documentos → /documentos. Notificações → /notificacoes. Calendário → /calendario. Pagamentos → /pagamentos. '
-        .'Nem todas as áreas estão disponíveis para todas as funções — se o utilizador não vir um ecrã, é por causa do perfil dele. ';
+    public static function platformMap(User $user): string
+    {
+        // LF-1437 — o 3D Designer só tem a página inicial, o perfil, o manual e a
+        // Mida (VisualDesignerAccess); tudo o resto lhe dá 403.
+        if (VisualDesignerAccess::restricts($user)) {
+            return 'MAPA DA PLATAFORMA: este perfil só tem a página inicial, o perfil e o manual (/manual). '
+                .'O mapa só lista ecrãs que este perfil tem: não encaminhe para caminhos fora dele. ';
+        }
+        $role = (string) $user->getRoleNames()->first();
+        $homepageRole = HomepageController::homepageRole($role);
+        $insurance = (bool) $user->can_access_insurance;
+        $dashboard = fn (string $route) => in_array($role, DashboardAccess::ROUTE_ROLES[$route] ?? [], true);
+        $routeRoles = function (string $route) use ($role): bool {
+            foreach (RouteRoleGate::roleLists($route) as $roles) {
+                if (! in_array($role, $roles, true)) {
+                    return false;
+                }
+            }
+
+            return true;
+        };
+        $notBlocked = $role !== NationalCoordinatorBlockedRoutes::ROLE;
+        $join = fn (array $parts) => implode(', ', array_keys(array_filter($parts)));
+
+        $lines = [];
+        if ($commissions = MidaNavigation::commissionsRoute($user)) {
+            $lines[] = $commissions === 'commissions.financial'
+                ? 'Comissões → /comissoes/financeira (comissões da rede por mês).'
+                : 'Comissões → /comissoes (resumos mensais, recibos, detalhe por apólice); dívida de cancelados e fundo de retenção na mesma área.';
+        }
+        $lines[] = 'Painel → /painel'.($dashboard('dashboard.wallets') ? '; carteiras → /painel/carteiras' : '').' (valor da carteira e desbloqueio).';
+        $lines[] = 'Seguros → '.$join(['/simular' => true, '/simulacoes' => $insurance]).' (simuladores Vida Pleno, Vida Habitação, Saúde, Acidentes Pessoais).';
+        if (ReviewProposalsAccess::allows($user)) {
+            $lines[] = 'Rever propostas e apólices → /proposta/revisao (também /apolices).';
+        }
+        if (MidaNavigation::offersAtRisk($user)) {
+            $lines[] = 'Carteira Real Vida / cobranças → /lembretes/apolices-em-risco (apólices em cobrança, com atraso e em processo de anulação).';
+        }
+        $lines[] = 'Gestão de crédito → '.(ProcessManagementAccess::allows($user)
+            ? '/processos (pipeline de processos), /processos/detalhe/{id} (detalhe, documentos, RGPD, bancos), '
+            : '').'/simulador-credito (simulador de crédito habitação).';
+        if (in_array($homepageRole, MidaNavigation::LEAD_CENTRE_ROLES, true)) {
+            $lines[] = 'Leads → /leads (funil e Centro de Leads da L&F), /leads/relatorio (indicadores).';
+        }
+        if ($routeRoles('academy.index')) {
+            $lines[] = 'Academia → /academia (turmas, módulos, vídeos, questionários, calendário de formações).';
+        }
+        $lines[] = 'Equipa → '.$join([
+            '/organograma' => true,
+            '/equipa' => in_array($role, StaffManagementAccess::ROLES, true),
+            '/painel/equipa' => $dashboard('dashboard.team'),
+            '/ranking' => $notBlocked,
+        ]).'.';
+        if ($academy = MidaNavigation::ACADEMY_DESTINATIONS[$homepageRole] ?? null) {
+            $lines[] = 'Documentos → '.route($academy['documents'], [], false).'. Calendário → '.route($academy['calendar'], [], false).'.';
+        } elseif (HomepageNavigationAccess::genericDocumentsCalendar($user)) {
+            $lines[] = 'Documentos → /documentos. Calendário → /calendario.';
+        }
+        $lines[] = 'Notificações → /notificacoes.';
+        if ($dashboard('dashboard.payments')) {
+            $lines[] = 'Pagamentos → /painel/pagamentos.';
+        }
+
+        return 'MAPA DA PLATAFORMA (os ecrãs que este perfil tem; para encaminhar quando não tiver ferramenta; use search_user_manual para os passos): '
+            .implode(' ', $lines).' '
+            .'O mapa só lista ecrãs que este perfil tem: não encaminhe para caminhos fora dele. ';
+    }
 }

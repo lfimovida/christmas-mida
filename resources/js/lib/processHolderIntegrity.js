@@ -101,3 +101,24 @@ export function holderDocsStatusLine({ fundingProposal, docsSubmitted = false, d
 
     return DOCS_LINE_COMPLETE;
 }
+
+/**
+ * LF-1461 — que botão a faixa âmbar «Documentos» oferece ao 1.º titular.
+ *
+ * «Reenviar Pedido» repete o pedido original e o servidor recusa-o quando o
+ * cliente já submeteu («a documentação já foi submetida»). Com a submissão
+ * feita e documentos em falta, o que existe é o lembrete («Lembrar cliente»),
+ * que envia só o que falta. O lembrete é da gestão de crédito: quem não o
+ * pode enviar não vê um botão que o servidor recusa.
+ *
+ * @returns {'resend'|'remind'|null}
+ */
+export function docsBannerAction({ docsSubmitted = false, docsMissing = 0, docsReturned = false, canRemind = false } = {}) {
+    if (docsReturned) {
+        return null;
+    }
+    if (!docsSubmitted) {
+        return 'resend';
+    }
+    return docsMissing > 0 && canRemind ? 'remind' : null;
+}

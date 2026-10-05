@@ -195,7 +195,12 @@ class CreditSimulatorLeadCentreTest extends TestCase
                 ->where('lead.marketing_state', 'declined'));
     }
 
-    /** O cartão aparece no quadro da direção, no separador da origem, arrastável como os outros depois de atribuído. */
+    /**
+     * O cartão aparece no quadro da direção, arrastável como os outros depois
+     * de atribuído. Desde 24/09 («update leads», Ivo) o sub-menu «Origem da
+     * Lead» só tem Todas / Centro LF / Microsite: o simulador já não é um
+     * separador, a lead vive em «Todas» e a origem vê-se no próprio cartão.
+     */
     public function test_the_lead_shows_up_on_the_board_under_its_origin(): void
     {
         $this->simulate();
@@ -206,17 +211,19 @@ class CreditSimulatorLeadCentreTest extends TestCase
         $consultant = $this->userWithRole('Consultant');
 
         $this->actingAs($ceo)
-            ->get(route('leads.index', ['origin' => 'simulador']))
+            ->get(route('leads.index'))
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->component('Leads/Index')
-                ->where('filters.origin', 'simulador')
+                ->where('filters.origin', 'todas')
                 ->has('leads', 1)
                 ->where('leads.0.id', $lead->id)
+                ->where('leads.0.origin', 'simulador')
+                ->where('leads.0.origin_label', 'Simulador de Crédito')
                 ->where('leads.0.in_pool', true)
                 ->where('leads.0.credit_simulation.term_years', 30)
-                ->where('origins.4.id', 'simulador')
-                ->where('origins.4.count', 1));
+                ->where('origins', fn ($origins) => collect($origins)->pluck('id')->all() === ['todas', 'centro_lf', 'microsite']
+                    && collect($origins)->firstWhere('id', 'todas')['count'] === 1));
 
         // A direção atribui; a partir daí é arrastável entre estados como qualquer outra lead.
         $this->actingAs($ceo)->patch(route('leads.assign', $lead->id), ['assigned_consultant_id' => $consultant->id])->assertSessionHasNoErrors();
@@ -278,8 +285,8 @@ class CreditSimulatorLeadCentreTest extends TestCase
 
     /**
      * Sem responsável, uma lead do simulador segue a regra geral do pool:
-     * visível a qualquer utilizador, na listagem, no separador «Simulador de
-     * Crédito» e no detalhe, e qualquer um a pode apanhar do centro.
+     * visível a qualquer utilizador, na listagem («Todas») e no detalhe, e
+     * qualquer um a pode apanhar do centro.
      *
      * @dataProvider everyRole
      */
@@ -289,14 +296,14 @@ class CreditSimulatorLeadCentreTest extends TestCase
         $user = $this->userWithRole($roleName);
 
         $this->actingAs($user)
-            ->get(route('leads.index', ['origin' => 'simulador']))
+            ->get(route('leads.index'))
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
-                ->where('filters.origin', 'simulador')
+                ->where('filters.origin', 'todas')
                 ->has('leads', 1)
                 ->where('leads.0.id', $lead->id)
                 ->where('leads.0.in_pool', true)
-                ->where('origins', fn ($origins) => collect($origins)->firstWhere('id', 'simulador')['count'] === 1));
+                ->where('origins', fn ($origins) => collect($origins)->firstWhere('id', 'todas')['count'] === 1));
 
         $this->actingAs($user)->get(route('leads.show', $lead->id))->assertOk();
     }
@@ -660,7 +667,7 @@ class CreditSimulatorLeadCentreTest extends TestCase
 
         $this->actingAs($ceo)
             ->get('/admin/leads-simulador')
-            ->assertRedirect(route('leads.index', ['origin' => 'simulador']));
+            ->assertRedirect(route('leads.index', ['origin' => 'todas']));
 
         $this->assertNull(app('router')->getRoutes()->getByName('admin.credit-leads.index'));
         $this->assertNull(app('router')->getRoutes()->getByName('admin.credit-leads.export'));
@@ -684,10 +691,45 @@ class CreditSimulatorLeadCentreTest extends TestCase
         // Um id antigo desconhecido (lead apagada antes da migração) cai na listagem.
         $this->actingAs($ceo)
             ->get('/admin/leads-simulador/99999')
-            ->assertRedirect(route('leads.index', ['origin' => 'simulador']));
+            ->assertRedirect(route('leads.index', ['origin' => 'todas']));
     }
 
     // ----------------------------------------------------------- exportação
+
+    /**
+     * Desde 24/09 («update leads», Ivo) `origin` só aceita Todas / Centro LF /
+     * Microsite (a exportação aceita ainda `simulador`, só exportação: teste seguinte). Um `?origin=resgatadas` (separador removido) cai em «Todas». O que
+     * este teste guarda é só que a origem removida não abre nada a mais: a
+     * exportação continua reservada a LEAD_ADMIN_ROLES e ao âmbito do utilizador.
+     * (As colunas da simulação: ver o teste seguinte, LF-100481.)
+     */
+    public function test_a_removed_origin_export_stays_scoped_to_admin_roles_and_the_users_scope(): void
+    {
+        $this->makeSimulatorLead(['name' => 'Ana Silva']);
+        Lead::create(['source' => 'pessoal', 'name' => 'Carla Pessoal', 'phone' => '933333333', 'interest' => 'seguro']);
+
+        // Sem papel de gestão de leads: recusado, com ou sem a origem antiga.
+        foreach (['Consultant', 'Trainee'] as $role) {
+            $this->actingAs($this->userWithRole($role))
+                ->get(route('leads.export', ['origin' => 'resgatadas']))
+                ->assertForbidden();
+        }
+
+        // Papel de gestão: sai a exportação de «Todas» (colunas comuns), sem
+        // nada que só a origem antiga abrisse.
+        foreach (['CEO', 'CreditManager'] as $role) {
+            $response = $this->actingAs($this->userWithRole($role))
+                ->get(route('leads.export', ['origin' => 'resgatadas']));
+
+            $response->assertOk();
+            $csv = $response->streamedContent();
+            $lines = $this->csvLines($csv);
+            $this->assertSame(['ID', 'Data de Submissão', 'Nome', 'Email', 'Telefone', 'Origem', 'Interesse', 'Estado', 'Responsável'], str_getcsv($lines[0], ';'));
+            $this->assertCount(3, $lines);
+            $this->assertStringContainsString('Ana Silva', $csv);
+            $this->assertStringContainsString('Carla Pessoal', $csv);
+        }
+    }
 
     /** A exportação do LF-1131, filtrada pela origem: as colunas de sempre, incluindo o «Pedido» do #267. */
     public function test_the_export_by_origin_carries_the_simulation_columns(): void
@@ -888,7 +930,7 @@ class CreditSimulatorLeadCentreTest extends TestCase
 
         $this->actingAs($ceo)
             ->delete(route('leads.destroy', $lead->id), ['reason' => 'Pedido do titular'])
-            ->assertRedirect(route('leads.index', ['origin' => 'simulador']));
+            ->assertRedirect(route('leads.index', ['origin' => 'todas']));
 
         $this->assertDatabaseMissing('leads', ['id' => $lead->id]);
         $this->assertDatabaseMissing('lead_credit_simulations', ['lead_id' => $lead->id]);

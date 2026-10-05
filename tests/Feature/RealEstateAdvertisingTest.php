@@ -7,7 +7,6 @@ use App\Models\HouseImage;
 use App\Models\RealEstateProcess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Tests\Concerns\MakesRealEstateProcesses;
 use Tests\TestCase;
@@ -38,6 +37,29 @@ class RealEstateAdvertisingTest extends TestCase
         $this->seedRealEstateWorld();
         Storage::fake('private');
         Storage::fake('public');
+    }
+
+    /**
+     * LF-100335 — nenhum teste desta classe pode cometer a transacção.
+     *
+     * Uma instrução de esquema (um `down()`, um `Schema::table`) comete a
+     * transacção do RefreshDatabase, e o teste seguinte paga um `migrate:fresh`
+     * inteiro (~8 min sob carga). Foi assim que esta classe passou os 1500 s.
+     * Um teste desses vai para RealEstateAdvertisingMigrationRollbackTest (grupo
+     * `migrations`); aqui fica vermelho, com o nome do teste, em vez de lento.
+     */
+    protected function tearDown(): void
+    {
+        $committed = ! \Illuminate\Support\Facades\DB::connection()->getPdo()->inTransaction();
+
+        parent::tearDown();
+
+        if ($committed) {
+            $this->fail(
+                $this->name() . ' cometeu a transacção do RefreshDatabase (instrução de esquema?): o teste seguinte '
+                . 'teria de correr migrate:fresh. Move-o para RealEstateAdvertisingMigrationRollbackTest.'
+            );
+        }
     }
 
     /**
@@ -435,62 +457,12 @@ class RealEstateAdvertisingTest extends TestCase
         $this->assertFalse(Storage::disk('public')->exists($image->stored_path));
     }
 
-    /**
-     * E a saída que a mensagem oferece **existe mesmo**.
-     *
-     * Uma mensagem de erro que aconselha sem dar o comando é como não a ter:
-     * quem a lê sob pressão inventa o seu próprio remédio, e o remédio óbvio
-     * aqui seria apagar fotografias. Com o sinalizador, o esquema é revertido
-     * e **nenhum ficheiro é movido** — a apresentação parte, que é reversível;
-     * publicar não seria.
-     */
-    public function test_the_escape_the_message_offers_reverts_without_publishing_anything(): void
-    {
-        $house = $this->makeHouse();
-        $image = $this->photoFor($house);
-        $path = $image->stored_path;
-
-        $_SERVER['LF1421_ROLLBACK_KEEP_PRIVATE'] = '1';
-
-        try {
-            $this->photoMigration()->down();
-        } finally {
-            unset($_SERVER['LF1421_ROLLBACK_KEEP_PRIVATE']);
-        }
-
-        // Reverteu (as colunas foram-se)…
-        $this->assertFalse(Schema::hasColumn('house_images', 'stored_path'));
-        // …e não publicou nada: os bytes continuam no disco privado.
-        $this->assertTrue(Storage::disk('private')->exists($path));
-        $this->assertFalse(Storage::disk('public')->exists($path));
-    }
-
-    /**
-     * Com apenas linhas herdadas, o `down()` reverte **exactamente** o que o
-     * `up()` moveu — que é o que uma reversão honesta é.
-     */
-    public function test_rolling_back_restores_only_what_was_public_before(): void
-    {
-        $house = $this->makeHouse();
-        $legacy = 'houses/' . $house->id . '/legado.jpg';
-        Storage::disk('private')->put($legacy, 'bytes-antigos');
-
-        // Uma linha como o up() a deixa: veio do disco público (image_path
-        // preenchido) e foi movida para o privado.
-        HouseImage::create([
-            'house_id' => $house->id,
-            'image_path' => '/storage/' . $legacy,
-            'stored_path' => $legacy,
-            'disk' => 'private',
-            'order' => 0,
-        ]);
-
-        $this->photoMigration()->down();
-
-        $this->assertTrue(Storage::disk('public')->exists($legacy));
-        $this->assertFalse(Storage::disk('private')->exists($legacy));
-        $this->assertSame('bytes-antigos', Storage::disk('public')->get($legacy));
-    }
+    // Os dois testes que correm o `down()` até ao fim (a saída não destrutiva e
+    // a reversão com linhas herdadas) estão em
+    // RealEstateAdvertisingMigrationRollbackTest, no grupo `migrations`: o
+    // `dropColumn` do `down()` comete a transacção do RefreshDatabase e obriga o
+    // teste seguinte a um `migrate:fresh` inteiro (LF-100335). O teste acima fica
+    // aqui porque o `down()` recusa-se antes de tocar no esquema.
 
     /** O comando de auditoria falha quando sobra alguma coisa. */
     public function test_the_audit_command_fails_when_something_is_still_public(): void

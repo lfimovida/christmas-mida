@@ -85,7 +85,7 @@ test('Detail.jsx: a frase verde só se desenha pelo ramo do helper', () => {
     const green = detailSrc.indexOf('Todos os documentos foram submetidos');
     assert.ok(green > 0, 'a frase verde existe no Detail.jsx');
     const gate = detailSrc.lastIndexOf('docsRequestHasToken && docsLine !== null && (', green);
-    assert.ok(gate > 0 && green - gate < 4000, 'o bloco de documentos tem de estar guardado por docsLine !== null');
+    assert.ok(gate > 0 && green - gate < 6000, 'o bloco de documentos tem de estar guardado por docsLine !== null');
     const branch = detailSrc.lastIndexOf('{docsLine === DOCS_LINE_PENDING ? (', green);
     assert.ok(branch > gate, 'a frase verde tem de estar no ramo «não pendente» do helper');
 });

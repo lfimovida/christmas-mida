@@ -37,8 +37,8 @@ class AcademyCandidate extends Model
     ];
 
     protected $casts = [
-        'data_nascimento' => 'date',
-        'validade_cc' => 'date',
+        'data_nascimento' => 'date:Y-m-d',
+        'validade_cc' => 'date:Y-m-d',
     ];
 
     /**

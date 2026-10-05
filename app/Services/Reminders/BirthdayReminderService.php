@@ -92,7 +92,7 @@ class BirthdayReminderService
      */
     public function upcoming(?int $days = null, ?Carbon $from = null): Collection
     {
-        $days = $days ?? (int) config('reminders.birthday.upcoming_window_days', 60);
+        $days = $days ?? (int) config('reminders.birthday.upcoming_window_days', 15);
         $today = ($from ?? Carbon::now($this->tz()))->copy()->startOfDay();
         $limit = $today->copy()->addDays($days);
 

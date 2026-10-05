@@ -368,6 +368,50 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'creator_id',
                 ],
             ],
+            // LF-1460 — o pedido dos documentos do imóvel para a avaliação
+            // bancária (a migração 2026_10_04_150100 tem as mesmas linhas).
+            [
+                'key' => 'funding_property_documents_request',
+                'name' => 'Pedido de Documentos do Imóvel ao Cliente (Avaliação)',
+                'description' => 'Email ao 1.º titular quando escolhe o banco (ou quando a gestora o pede): a lista dos documentos do imóvel que o banco precisa para a avaliação e o link da página de documentos.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'funding_property_documents_reminder',
+                'name' => 'Lembrete de Documentos do Imóvel em Falta',
+                'description' => 'Lembrete ao 1.º titular, 30 dias depois do pedido dos documentos do imóvel ou quando a gestora carrega em «Lembrar cliente», só com os documentos que faltam.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'funding_property_documents_submitted',
+                'name' => 'Cliente Enviou os Documentos do Imóvel (Notificação ao Staff)',
+                'description' => 'Dispara quando o cliente carrega em «Enviar à gestora» na secção «Imóvel» da página de documentos.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'mixed',
+                    'recipient_roles' => ['CreditManager', 'CEO'],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
             [
                 // LF-100094: o relatório que a Gestora de Crédito envia ao cliente
                 // (mapa de simulações + FINEs) passa por este portão. Semeado aqui
@@ -451,6 +495,20 @@ class EmailNotificationTypesSeeder extends Seeder
                 'key' => 'funding_documents_approved',
                 'name' => 'Documentação Validada (Notificação ao Cliente)',
                 'description' => 'Email ao cliente quando a equipa de crédito aprova a documentação submetida, fechando o ciclo de validação positivamente.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'funding_document_removed_client',
+                'name' => 'Documento Validado Removido (Notificação ao Cliente)',
+                'description' => 'Email ao cliente quando a equipa de crédito elimina um documento que já tinha sido validado. Avisa o cliente, pelo nome do documento, que precisa de o reenviar (LF-100101).',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -567,8 +625,56 @@ class EmailNotificationTypesSeeder extends Seeder
             // filled roles would send a second, duplicate copy.
             [
                 'key' => 'whatsapp_client_replied',
-                'name' => 'Cliente respondeu por WhatsApp',
-                'description' => 'Quando um cliente envia uma mensagem de WhatsApp num processo de crédito. Avisa quem trata do processo, com a hora até à qual é possível responder — a Meta só permite resposta em texto livre durante 24 horas.',
+                'name' => 'WhatsApp: mensagem recebida do cliente',
+                'description' => 'Quando um cliente envia uma mensagem ou um ficheiro por WhatsApp num processo de crédito. Entra no sino de quem trata do processo (e tem acesso a ele) e, se o email estiver ligado, também por email, com a hora até à qual é possível responder — a Meta só permite resposta em texto livre durante 24 horas.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            // LF-100372 — email dos processos: o envio a partir da caixa da
+            // gestora e o aviso de caixa que deixou de ligar. Destinatários
+            // resolvidos em código; as linhas existem para o interruptor.
+            [
+                'key' => 'process_email_reply',
+                'name' => 'Email da gestora enviado a partir do processo',
+                'description' => 'Quando a gestora de crédito escreve ou responde a um email no separador de email do processo. Sai da caixa @lfimovida.pt dela, com o token [LF-n] no assunto. Desligado, a plataforma não envia (o fio continua visível).',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            // LF-1459 — «Enviar email ao cliente» a partir do processo, com
+            // anexos e o link de resposta. Destinatários escolhidos no envio;
+            // a linha é o interruptor.
+            [
+                'key' => 'process_client_email',
+                'name' => 'Email ao cliente a partir do processo',
+                'description' => 'Quando a equipa escreve ao cliente a partir de «Notas sobre o processo» → «Enviar email ao cliente», com anexos (carregados na hora ou documentos do processo) e o botão «Responder com o documento assinado». Sai em nome da Gestora de Crédito atribuída (ou dos financiamentos, sem gestora). Desligado, o envio é recusado.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
+                'key' => 'mailbox_connection_failed',
+                'name' => 'Caixa de email da gestora deixou de ligar',
+                'description' => 'Avisa a gestora de crédito de que a caixa de email que ligou à plataforma deixou de aceitar a palavra-passe (foi mudada ou expirou) e que os emails dos processos deixaram de ser lidos até ela a voltar a ligar.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -758,6 +864,24 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'user_id',
                 ],
             ],
+            [
+                // LF-242: quando o consultor insere (faz upload de) o recibo da sua
+                // comissão, a Direção Financeira (Liliana) tem de ser avisada por email.
+                // FinancialDirector é a função que consegue abrir o CTA (comissoes/
+                // financeira) sem 403 e é como o código trata a Liliana no financeiro.
+                'key' => 'commission_receipt_uploaded',
+                'name' => 'Recibo de Comissão Inserido',
+                'description' => 'Quando um consultor insere (faz upload de) o recibo de uma comissão. Avisa a Direção Financeira para dar seguimento ao pagamento.',
+                'category' => 'commissions',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['FinancialDirector'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
 
             // Reminders (aniversários de clientes + apólices em risco)
             [
@@ -820,6 +944,38 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => ['OperationsDirector'],
                     'recipient_emails' => [],
                     'user_related_field' => 'id',
+                ],
+            ],
+
+            // LF-100391 — caixa de tickets. Os dois desligados por omissão: o
+            // aviso no sino sai sempre, o email só se alguém o ligar aqui. A
+            // mesma entrada vive na migração 2026_09_29_120100 — muda as duas.
+            [
+                'key' => 'support_ticket_created',
+                'name' => 'Tickets — Novo Ticket',
+                'description' => 'Email a quem gere os tickets (SuperAdmin e CEO) quando alguém abre um ticket.',
+                'category' => 'system',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => false,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['SuperAdmin', 'CEO'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
+                'key' => 'support_ticket_updated',
+                'name' => 'Tickets — Resposta ou Mudança de Estado',
+                'description' => 'Email ao autor do ticket quando lhe respondem ou quando o estado do ticket muda.',
+                'category' => 'system',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => false,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'user_id',
                 ],
             ],
 
@@ -1087,6 +1243,21 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-100383 — the round closed with «Concluir e aprovar».
+                'key' => 'real_estate_property_documents_approved',
+                'name' => 'Imobiliário — Documentos do Imóvel Aprovados',
+                'description' => 'Email ao proprietário quando o consultor conclui e aprova os documentos do imóvel.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
                 'key' => 'real_estate_rgpd_consent_confirmed',
                 'name' => 'Imobiliário — Confirmação de Consentimento RGPD ao Proprietário',
                 'description' => 'Recibo enviado ao proprietário depois de assinar o consentimento RGPD (prova, Art. 7.º).',
@@ -1111,7 +1282,8 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_type' => 'user_related',
                     'recipient_roles' => null,
                     'recipient_emails' => [],
-                    'user_related_field' => 'assigned_user_id',
+                    // LF-100383 — assigned, else creator, else the CEO.
+                    'user_related_field' => 'responsible_consultant_id',
                 ],
             ],
             [
@@ -1126,6 +1298,49 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => null,
                     'recipient_emails' => [],
                     'user_related_field' => 'assigned_user_id',
+                ],
+            ],
+            // LF-100244 (F5) — propostas de compra, escolha do proprietário e CPCV.
+            [
+                'key' => 'real_estate_offer_received',
+                'name' => 'Imobiliário — Proposta de Compra Recebida (Notificação ao Consultor)',
+                'description' => 'Avisa o consultor responsável quando entra uma proposta de compra pelo link público. A proposta fica RECEBIDA, à espera de ser registada por ele.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'assigned_user_id',
+                ],
+            ],
+            [
+                'key' => 'real_estate_offer_choice_request',
+                'name' => 'Imobiliário — Escolha de Proposta pelo Proprietário',
+                'description' => 'Email ao proprietário do imóvel com o link público onde vê as propostas registadas, escolhe uma e descarrega o registo de propostas.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'real_estate_cpcv_signature_request',
+                'name' => 'Imobiliário — Pedido do CPCV Assinado',
+                'description' => 'Email com o link público para enviar o CPCV assinado. O documento que chega por aqui fica RECEBIDO até o consultor o validar.',
+                'category' => 'real_estate',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
                 ],
             ],
             [
@@ -1154,6 +1369,7 @@ class EmailNotificationTypesSeeder extends Seeder
             'funding_deeded',
             'funding_created',
             'funding_documents_submitted',
+            'funding_property_documents_submitted',
             'funding_bank_selected',
             'client_report_sent',
             'funding_documents_rejected_consultant',
@@ -1173,6 +1389,18 @@ class EmailNotificationTypesSeeder extends Seeder
         // Keys whose default also notifies the assigned user (responsável atribuído).
         $assignedKeys = [
             'funding_rgpd_signed',
+        ];
+
+        // LF-100473: keys whose default also notifies the Gestora de Crédito
+        // atribuída ao processo (credit_manager_id).
+        $creditManagerKeys = [
+            'funding_documents_submitted',
+            'funding_property_documents_submitted',
+            'funding_rgpd_signed',
+            'funding_bank_selected',
+            'funding_stage_changed',
+            // LF-1462: era destinatária fixa em código; agora é a opção do ecrã.
+            'whatsapp_client_replied',
         ];
 
         foreach ($notificationTypes as $typeData) {
@@ -1196,6 +1424,7 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => $defaultSetting['user_related_field'],
                     'include_supervisor' => in_array($typeData['key'], $supervisorKeys, true),
                     'include_assigned' => in_array($typeData['key'], $assignedKeys, true),
+                    'include_credit_manager' => in_array($typeData['key'], $creditManagerKeys, true),
                 ]
             );
         }

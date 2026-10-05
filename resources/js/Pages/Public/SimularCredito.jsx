@@ -130,7 +130,7 @@ export default function SimularCredito({ creditDisclosure = {}, limits = {} }) {
                     </div>
                 </section>
             </div>
-            <GuestFooter />
+            <GuestFooter variant="credit" />
         </>
     );
 }

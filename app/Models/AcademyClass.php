@@ -18,9 +18,13 @@ class AcademyClass extends Model
         'status',
     ];
 
+    // Serialized as a plain Y-m-d: a bare `date` cast reaches the browser as
+    // Lisbon midnight converted to UTC (2026-07-15 → 2026-07-14T23:00:00Z in
+    // summer), so the edit form prefilled the previous day and every save
+    // moved the class back one day (LF-328).
     protected $casts = [
-        'start_date' => 'date',
-        'end_date' => 'date',
+        'start_date' => 'date:Y-m-d',
+        'end_date' => 'date:Y-m-d',
     ];
 
     public function trainer()

@@ -87,6 +87,14 @@ class LeadController extends Controller
     private const ORIGINS = ['todas', 'centro_lf', 'microsite'];
 
     /**
+     * LF-100481 — origens que só a exportação CSV aceita. `simulador` deixou de
+     * ser separador da listagem (24/09, «update leads»: intencional), mas a
+     * exportação do LF-1131 com as colunas da simulação não podia perder-se.
+     * Lista própria, para não trazer o separador de volta via ORIGINS.
+     */
+    private const EXPORT_ONLY_ORIGINS = ['simulador'];
+
+    /**
      * LF-1137 — quem exporta a base de contactos em CSV e quem apaga uma lead
      * (direito ao esquecimento, RGPD). É a decisão do Francisco de 29/08 para
      * as leads do simulador (LF-1131): CEO + SuperAdmin + Super Gestor(a) de
@@ -1267,7 +1275,8 @@ class LeadController extends Controller
     /**
      * LF-1137 — exportação CSV do Centro de Leads, com a mesma origem e
      * pesquisa da listagem. É a exportação do LF-1131 (leads do simulador)
-     * trazida para aqui: com a origem «Simulador de Crédito» saem as colunas
+     * trazida para aqui: com a origem «Simulador de Crédito» (só exportação,
+     * EXPORT_ONLY_ORIGINS; não é separador, LF-100481) saem as colunas
      * da simulação (montante, valor de aquisição, prazo, datas de nascimento,
      * consentimentos, marketing e o «Pedido» do #267); nas outras origens
      * saem só os campos comuns.
@@ -1290,7 +1299,7 @@ class LeadController extends Controller
 
         $role = $this->currentRole($user);
         $scopeIds = $this->scopeIds($user, $role);
-        $origin = in_array($request->get('origin'), self::ORIGINS, true) ? $request->get('origin') : 'todas';
+        $origin = in_array($request->get('origin'), array_merge(self::ORIGINS, self::EXPORT_ONLY_ORIGINS), true) ? $request->get('origin') : 'todas';
         $search = trim((string) $request->get('search'));
         $withSimulation = $origin === 'simulador';
 

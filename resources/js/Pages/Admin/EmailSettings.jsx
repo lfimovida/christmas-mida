@@ -7,6 +7,7 @@ import SelectInput from "@/Components/SelectInput";
 import TextInput from "@/Components/TextInput";
 import { useState, useEffect } from "react";
 import { handleToast } from "@/Components/toast";
+import { reachesFormEmail, keepClientRecipient, keepClientRecipients } from "@/lib/emailSettingsClientFacing";
 
 // Notifications whose look changes by day: the "Testar Email (customizado)"
 // modal shows a variant picker so the client can preview each version with
@@ -52,6 +53,8 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                 user_related_field: type.setting?.user_related_field ?? null,
                 include_supervisor: type.setting?.include_supervisor ?? false,
                 include_assigned: type.setting?.include_assigned ?? false,
+                include_credit_manager: type.setting?.include_credit_manager ?? false,
+                mail_enabled: type.setting?.mail_enabled ?? true,
             };
             
             // Auto-convert old form_email recipient_type to new format (user_related with form_email field)
@@ -60,9 +63,18 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                 settingData.recipient_type = "user_related";
                 settingData.user_related_field = "form_email";
             }
-            
-            initialSettings[type.id] = settingData;
+
             original[type.id] = JSON.parse(JSON.stringify(settingData)); // Deep copy
+
+            // LF-100152: um tipo que serve o cliente nunca fica sem ele. Se a
+            // linha gravada não o inclui (anterior a esta correcção), corrige-se
+            // aqui; o «original» fica como está, para o ecrã acusar a diferença,
+            // mostrar o aviso e pedir para guardar.
+            if (type.is_client_facing) {
+                settingData = keepClientRecipient(settingData);
+            }
+
+            initialSettings[type.id] = settingData;
         });
         setSettings(initialSettings);
         setOriginalSettings(original);
@@ -83,7 +95,9 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                 JSON.stringify(current.recipient_emails?.sort()) !== JSON.stringify(original.recipient_emails?.sort()) ||
                 current.user_related_field !== original.user_related_field ||
                 current.include_supervisor !== original.include_supervisor ||
-                current.include_assigned !== original.include_assigned
+                current.include_assigned !== original.include_assigned ||
+                current.include_credit_manager !== original.include_credit_manager ||
+                current.mail_enabled !== original.mail_enabled
             );
         });
         setHasChanges(changed);
@@ -176,6 +190,8 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
             user_related_field: settings[typeId].user_related_field,
             include_supervisor: settings[typeId].include_supervisor,
             include_assigned: settings[typeId].include_assigned,
+            include_credit_manager: settings[typeId].include_credit_manager,
+            mail_enabled: settings[typeId].mail_enabled,
         }));
 
         router.post(
@@ -535,6 +551,14 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                     <h3 className="text-xl font-bold text-primary">
                                                                         {type.name}
                                                                     </h3>
+                                                                    {type.is_client_facing && (
+                                                                        <span
+                                                                            className="px-2 py-0.5 text-xs font-semibold rounded-full bg-amber-100 text-amber-800"
+                                                                            title="O destinatário principal é o email do cliente/candidato/formando, definido pelo processo. Não pode ser retirado."
+                                                                        >
+                                                                            Enviada ao cliente
+                                                                        </span>
+                                                                    )}
                                                                     <label className="relative inline-flex items-center cursor-pointer">
                                                                         <input
                                                                             type="checkbox"
@@ -575,6 +599,23 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
 
                                                         {setting.is_enabled && (
                                                             <div className="mt-4 space-y-4 border-t pt-4">
+                                                                {/* LF-100152: linha gravada sem o cliente (antes desta correcção) */}
+                                                                {type.is_client_facing &&
+                                                                    originalSettings[type.id] &&
+                                                                    !reachesFormEmail(
+                                                                        originalSettings[type.id].recipient_type,
+                                                                        originalSettings[type.id].user_related_field
+                                                                    ) && (
+                                                                    <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                                                                        <p className="font-semibold">A configuração gravada não incluía o cliente.</p>
+                                                                        <p className="mt-1">
+                                                                            Foi corrigida neste ecrã (o email do cliente voltou a ser o destinatário; funções e
+                                                                            emails gravados ficam como cópias internas). Guarde as alterações para a aplicar.
+                                                                            Até lá o sistema continua a enviar ao cliente e regista um aviso no log.
+                                                                        </p>
+                                                                    </div>
+                                                                )}
+
                                                                 {/* Canal de Envio — LF-152. Só nos tipos que TÊM um
                                                                     template WhatsApp aprovado: nos outros o envio
                                                                     nunca é sequer tentado, e oferecer a opção
@@ -630,11 +671,26 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                         }}
                                                                         className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
                                                                     >
-                                                                        <option value="roles">Por Funções</option>
-                                                                        <option value="emails">Por Emails Específicos</option>
-                                                                        <option value="user_related">Por Utilizador Relacionado</option>
-                                                                        <option value="mixed">Misto (Funções + Emails + Utilizador)</option>
+                                                                        {type.is_client_facing ? (
+                                                                            // LF-100152: só as opções que lêem o campo form_email.
+                                                                            <>
+                                                                                <option value="user_related">Apenas o cliente</option>
+                                                                                <option value="mixed">Cliente + cópias internas (Funções + Emails)</option>
+                                                                            </>
+                                                                        ) : (
+                                                                            <>
+                                                                                <option value="roles">Por Funções</option>
+                                                                                <option value="emails">Por Emails Específicos</option>
+                                                                                <option value="user_related">Por Utilizador Relacionado</option>
+                                                                                <option value="mixed">Misto (Funções + Emails + Utilizador)</option>
+                                                                            </>
+                                                                        )}
                                                                     </select>
+                                                                    {type.is_client_facing && (
+                                                                        <p className="mt-1 text-xs text-gray-500">
+                                                                            Esta notificação é enviada ao cliente; as funções e emails configurados recebem uma cópia.
+                                                                        </p>
+                                                                    )}
                                                                 </div>
 
                                                                 {/* Roles Selection */}
@@ -699,8 +755,18 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                     </div>
                                                                 )}
 
-                                                                {/* User Related Field */}
-                                                                {(setting.recipient_type === "user_related" ||
+                                                                {/* User Related Field — fixo nos tipos que servem o cliente (LF-100152) */}
+                                                                {type.is_client_facing ? (
+                                                                    <div>
+                                                                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                                                                            Campo do Utilizador Relacionado
+                                                                        </label>
+                                                                        <div className="w-full px-4 py-2 border border-gray-200 rounded-lg bg-gray-50 text-gray-700 flex items-center justify-between">
+                                                                            <span>{userRelatedFields.form_email}</span>
+                                                                            <span className="text-xs text-gray-500">fixo</span>
+                                                                        </div>
+                                                                    </div>
+                                                                ) : (setting.recipient_type === "user_related" ||
                                                                     setting.recipient_type === "mixed" ||
                                                                     setting.user_related_field === "form_email") && (
                                                                     <div>
@@ -720,8 +786,9 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                         >
                                                                             <option value="">Selecione um campo...</option>
                                                                             {Object.entries(userRelatedFields).map(([key, label]) => {
-                                                                                // Only show form_email option for recruitment_candidate_confirmation
-                                                                                if (key === "form_email" && type.key !== "recruitment_candidate_confirmation") {
+                                                                                // form_email só faz sentido nos tipos que servem o
+                                                                                // cliente, e esses têm o campo fixo (acima).
+                                                                                if (key === "form_email") {
                                                                                     return null;
                                                                                 }
                                                                                 return (
@@ -797,6 +864,59 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                     </div>
                                                                 )}
 
+
+                                                                {/* LF-1462 — o email da mensagem de WhatsApp do cliente pode
+                                                                    ser desligado, ficando só o sino. Só este tipo lê o campo. */}
+                                                                {type.key === "whatsapp_client_replied" && (
+                                                                    <div className="border-t pt-4">
+                                                                        <label className="flex items-start gap-3 cursor-pointer">
+                                                                            <input
+                                                                                type="checkbox"
+                                                                                checked={setting.mail_enabled !== false}
+                                                                                onChange={(e) => {
+                                                                                    updateSetting(type.id, "mail_enabled", e.target.checked);
+                                                                                }}
+                                                                                className="mt-1"
+                                                                            />
+                                                                            <span>
+                                                                                <span className="block text-sm font-medium text-gray-700">
+                                                                                    Enviar também por email
+                                                                                </span>
+                                                                                <span className="block text-xs text-gray-500">
+                                                                                    Desligado, o aviso só aparece no sino (sem o texto do cliente). Com o tipo desligado não sai nada, nem sino nem email. Só utilizadores com acesso ao processo recebem este aviso: emails específicos sem utilizador com acesso são ignorados.
+                                                                                </span>
+                                                                            </span>
+                                                                        </label>
+                                                                    </div>
+                                                                )}
+
+                                                                {/* LF-100473 — Gestora de Crédito atribuída ao processo (só financiamentos) */}
+                                                                {type.category === "financing" && !/lead|^rgpd_consent_|^credit_simulation_sent$|^mailbox_connection_failed$/.test(type.key) && setting.user_related_field !== "form_email" && (
+                                                                    <div className="border-t pt-4">
+                                                                        <label className="flex items-start gap-3 cursor-pointer">
+                                                                            <input
+                                                                                type="checkbox"
+                                                                                checked={setting.include_credit_manager || false}
+                                                                                onChange={(e) => {
+                                                                                    updateSetting(
+                                                                                        type.id,
+                                                                                        "include_credit_manager",
+                                                                                        e.target.checked
+                                                                                    );
+                                                                                }}
+                                                                                className="mt-1"
+                                                                            />
+                                                                            <span>
+                                                                                <span className="block text-sm font-medium text-gray-700">
+                                                                                    Gestora de Crédito atribuída ao processo
+                                                                                </span>
+                                                                                <span className="block text-xs text-gray-500">
+                                                                                    Notifica também a Gestora de Crédito atribuída ao processo, além dos destinatários acima.
+                                                                                </span>
+                                                                            </span>
+                                                                        </label>
+                                                                    </div>
+                                                                )}
                                                             </div>
                                                         )}
                                                     </div>
@@ -837,8 +957,17 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                             <div className="flex gap-3">
                                 <SecondaryButton
                                     onClick={() => {
-                                        // Reset to original settings
-                                        setSettings(JSON.parse(JSON.stringify(originalSettings)));
+                                        // Reset to original settings. LF-100152: numa linha
+                                        // gravada sem o cliente (anterior à correcção) o
+                                        // original é «só funções»; repô-lo tal e qual deixava
+                                        // o <select> restrito sem valor e a gravação seguinte
+                                        // de qualquer outro tipo recusada por esta linha.
+                                        setSettings(
+                                            keepClientRecipients(
+                                                JSON.parse(JSON.stringify(originalSettings)),
+                                                notificationTypes
+                                            )
+                                        );
                                         setHasChanges(false);
                                     }}
                                     disabled={saving}
