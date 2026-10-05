@@ -1,8 +1,9 @@
 // LF-100452 — a lógica pura da timeline do processo: o pedido que sai dos
 // filtros, a memória por utilizador e a fusão de páginas.
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
 import {
-    DEFAULT_FILTERS, activeFilterCount, appendPage, buildParams, loadFilters, mergeFresh, noteAudience, periodRange, saveFilters,
+    DEFAULT_FILTERS, activeFilterCount, anchorFilters, appendPage, buildParams, hashAnchor, noteClientLabel, loadFilters, mergeFresh, noteAudience, periodRange, saveFilters,
 } from '../../resources/js/lib/processTimeline.js';
 
 let passed = 0;
@@ -89,6 +90,37 @@ test('«Para:» das notas segue o autor: o interlocutor interno depende de quem 
     assert.strictEqual(noteAudience('ambos', 'CEO'), 'Consultor e Cliente');
     assert.strictEqual(noteAudience('consultor,cliente,parceiro', 'CEO'), 'Consultor, Cliente e Parceiro de Negócio');
     assert.strictEqual(noteAudience(null, 'CEO'), null);
+});
+
+test('os hashes dos cartões antigos (sino do WhatsApp, Email dos processos) levam à timeline', () => {
+    assert.deepStrictEqual(hashAnchor('#conversa-whatsapp'), { key: '', source: 'whatsapp' });
+    assert.deepStrictEqual(hashAnchor('#email-do-processo'), { key: '', source: 'email' });
+    assert.deepStrictEqual(hashAnchor('#email-42'), { key: 'email:42', source: 'email' });
+    assert.strictEqual(hashAnchor('#outra-coisa'), null);
+    assert.strictEqual(hashAnchor(''), null);
+    // sem email concreto, a fonte do hash vira o filtro; com ele, os filtros ficam limpos
+    assert.strictEqual(anchorFilters(hashAnchor('#conversa-whatsapp')).source, 'whatsapp');
+    assert.strictEqual(anchorFilters(hashAnchor('#email-do-processo')).source, 'email');
+    assert.strictEqual(anchorFilters(hashAnchor('#email-42')).source, 'all');
+    assert.strictEqual(anchorFilters(null).source, 'all');
+});
+
+test('a página da timeline trata mesmo esses hashes (e o sino e o email ainda os geram)', () => {
+        const jsx = readFileSync(new URL('../../resources/js/Components/ProcessManagement/ProcessTimeline.jsx', import.meta.url), 'utf8');
+    assert.ok(jsx.includes('hashAnchor(window.location.hash)') && jsx.includes('anchorFilters(anchor)'));
+    assert.ok(jsx.includes('timeline-do-processo'), 'sem linhas, desce ao cartão');
+    const bell = readFileSync(new URL('../../resources/js/Pages/Notifications/Index.jsx', import.meta.url), 'utf8');
+    assert.ok(bell.includes("'#conversa-whatsapp'"));
+    const ctrl = readFileSync(new URL('../../app/Http/Controllers/ProcessEmailController.php', import.meta.url), 'utf8');
+    assert.ok(ctrl.includes('#email-do-processo'));
+});
+
+test('notas ao cliente têm o seu rótulo; as internas não', () => {
+    const note = (direction, channels) => ({ source: 'note', direction, meta: { delivery_channels: channels } });
+    assert.strictEqual(noteClientLabel(note('out', ['email', 'site'])), 'Nota ao cliente (Email)');
+    assert.strictEqual(noteClientLabel(note('out', ['whatsapp', 'email'])), 'Nota ao cliente (WhatsApp/Email)');
+    assert.strictEqual(noteClientLabel(note('internal', ['site'])), null);
+    assert.strictEqual(noteClientLabel({ source: 'whatsapp', direction: 'out', meta: {} }), null);
 });
 
 console.log(`${passed} testes`);

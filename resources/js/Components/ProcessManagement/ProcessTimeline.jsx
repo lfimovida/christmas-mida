@@ -21,7 +21,7 @@ import WhatsAppMedia from "@/Components/ProcessManagement/WhatsAppMedia";
 import { AttachmentChip, Composer, EmailBody, SaveDocumentModal } from "@/Components/ProcessManagement/ProcessEmailCard";
 import { groupByDay, dayLabel } from "@/lib/processEmail";
 import {
-    DEFAULT_FILTERS, activeFilterCount, appendPage, buildParams, channelsLabel, loadFilters, mergeFresh, noteAudience, saveFilters,
+    DEFAULT_FILTERS, activeFilterCount, appendPage, anchorFilters, buildParams, channelsLabel, hashAnchor, loadFilters, mergeFresh, noteAudience, noteClientLabel, saveFilters,
 } from "@/lib/processTimeline";
 
 // Uma cor e um ícone por origem. Classes escritas por extenso: o Tailwind não
@@ -84,6 +84,7 @@ function Entry({ item, highlighted = false, expanded, onToggle, proposalId, canR
     const src = SOURCES[source] || SOURCES.platform;
     const audience = source === "note" ? noteAudience(meta.assigned_to, item.author.role) : null;
     const via = source === "note" ? channelsLabel(meta.delivery_channels) : null;
+    const clientNote = noteClientLabel(item);
 
     return (
         <li id={`tl-${item.key.replace(":", "-")}`} className="relative flex gap-3 pb-4 last:pb-0 [&:last-child_.rail]:hidden">
@@ -96,7 +97,8 @@ function Entry({ item, highlighted = false, expanded, onToggle, proposalId, canR
                     <span className="text-sm font-bold text-gray-900 break-words">{item.author.name}</span>
                     {item.author.role && <span className="text-[11px] text-gray-500">{item.author.role}</span>}
                     <span className="text-[11px] text-gray-400">· {src.one}</span>
-                    {item.direction && DIRECTIONS[item.direction] && <Chip>{DIRECTIONS[item.direction]}</Chip>}
+                    {item.direction && DIRECTIONS[item.direction] && <Chip>{clientNote || DIRECTIONS[item.direction]}</Chip>}
+                    {meta.whatsapp && <Chip tone={meta.whatsapp.tone}>WhatsApp: {meta.whatsapp.label}</Chip>}
                     {item.status && <Chip tone={item.status.tone}>{item.status.label}</Chip>}
                     {meta.automatic && <Chip>Automático</Chip>}
                     {meta.unread && <Chip tone="info">Novo</Chip>}
@@ -130,7 +132,7 @@ function Entry({ item, highlighted = false, expanded, onToggle, proposalId, canR
                         {meta.cc?.length ? ` · Cc: ${meta.cc.join(", ")}` : ""}
                     </p>
                 )}
-                {source === "whatsapp" && meta.phone && <p className="text-[11px] text-gray-400">{meta.phone}</p>}
+                {source === "whatsapp" && meta.phone && <p className="text-[11px] text-gray-400">{meta.to_holder ? `(para ${meta.to_holder}) · ` : ""}{meta.phone}</p>}
                 {source === "email" && meta.mailbox_of && <p className="text-[11px] text-gray-400">Na caixa de {meta.mailbox_of}</p>}
                 {(audience || via) && (
                     <p className="mt-1 text-[11px] text-gray-400">
@@ -195,7 +197,10 @@ export default function ProcessTimeline({
     onRejectCandidate = null,
     notice = null,
 }) {
-    const [filters, setFilters] = useState(() => (typeof window !== "undefined" && /^#email-\d+$/.test(window.location.hash) ? { ...DEFAULT_FILTERS } : loadFilters(userId)));
+    const [filters, setFilters] = useState(() => {
+        const anchor = typeof window !== "undefined" ? hashAnchor(window.location.hash) : null;
+        return anchor ? anchorFilters(anchor) : loadFilters(userId);
+    });
     const [search, setSearch] = useState("");
     const [data, setData] = useState({ items: [], next: null, counts: {}, sources: [], people: [], email: null, candidates: [], withdrawn: false });
     const [loading, setLoading] = useState(true);
@@ -206,12 +211,17 @@ export default function ProcessTimeline({
     const [saving, setSaving] = useState(null);
     const [collapsed, setCollapsed] = useCollapseMemory("timeline");
     const requestRef = useRef(0);
-    // Chegar de «Email dos processos» com #email-<id>: mostra esse email.
+    // Chegar de «Email dos processos» com #email-<id>, ou do sino do WhatsApp
+    // com #conversa-whatsapp (e #email-do-processo): ver hashAnchor.
     const anchorRef = useRef(null);
+    const hashRef = useRef(null);
     if (anchorRef.current === null && typeof window !== "undefined") {
-        const m = window.location.hash.match(/^#email-(\d+)$/);
-        anchorRef.current = m ? `email:${m[1]}` : "";
+        hashRef.current = hashAnchor(window.location.hash);
+        anchorRef.current = hashRef.current?.key || "";
     }
+    const sourceAnchor = !anchorRef.current && hashRef.current ? hashRef.current.source : "";
+    // A timeline recolhida não carregaria nada: uma âncora abre-a.
+    useEffect(() => { if (hashRef.current) setCollapsed(false); }, []);
 
     // A pesquisa só vai ao servidor depois de uma pausa na escrita.
     useEffect(() => {
@@ -221,7 +231,7 @@ export default function ProcessTimeline({
 
     // Numa visita por âncora (#email-<id>) os filtros começam limpos; não se
     // gravam por cima dos guardados.
-    useEffect(() => { if (!anchorRef.current) saveFilters(userId, filters); }, [userId, filters]);
+    useEffect(() => { if (!hashRef.current) saveFilters(userId, filters); }, [userId, filters]);
 
     // Uma pessoa que não existe NESTE processo não pode ficar a filtrar.
     useEffect(() => {
@@ -307,6 +317,16 @@ export default function ProcessTimeline({
     const anchorTries = useRef(0);
     useEffect(() => {
         const key = anchorRef.current;
+        if (sourceAnchor && !anchorDone.current && !loading) {
+            // #conversa-whatsapp / #email-do-processo: o filtro já está posto;
+            // desce até à primeira linha dessa fonte (ou, sem linhas, ao cartão).
+            anchorDone.current = true;
+            const first = data.items.find((i) => i.source === sourceAnchor);
+            if (first) setHighlight(first.key);
+            requestAnimationFrame(() => document.getElementById(first ? `tl-${first.key.replace(":", "-")}` : "timeline-do-processo")?.scrollIntoView({ behavior: "smooth", block: "center" }));
+            setTimeout(() => setHighlight(null), 4000);
+            return;
+        }
         if (!key || anchorDone.current || loading) return;
         if (data.items.some((i) => i.key === key)) {
             anchorDone.current = true;
@@ -353,6 +373,9 @@ export default function ProcessTimeline({
             {!collapsed && (
                 <>
                     <p className="mb-4 text-xs text-gray-500">Notas, emails, WhatsApp e envios da plataforma, do mais recente para o mais antigo. Atualiza sozinha.</p>
+                    {whatsappOk && whatsappMeta?.window_expires_at_formatted && (
+                        <p className="mb-3 text-xs text-gray-500">A janela de 24 horas do WhatsApp está aberta até {whatsappMeta.window_expires_at_formatted}.</p>
+                    )}
 
                     {notice}
 

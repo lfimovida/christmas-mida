@@ -59,6 +59,7 @@ final class ProcessTimeline
 
         $more = count($items) > $limit;
         $items = array_slice($items, 0, $limit);
+        $items = self::linkNotes($items);
         $next = null;
         if ($more && $items) {
             $last = $items[count($items) - 1];
@@ -78,10 +79,43 @@ final class ProcessTimeline
         }
 
         return [
-            'items'       => array_map(fn ($i) => array_diff_key($i, ['_at' => 1, '_id' => 1, '_rank' => 1]), $items),
+            'items'       => array_map(fn ($i) => array_diff_key($i, ['_at' => 1, '_id' => 1, '_rank' => 1, '_match' => 1]), $items),
             'next_cursor' => $next,
             'counts'      => $counts,
         ];
+    }
+
+    /**
+     * Uma nota enviada por WhatsApp gera também uma mensagem WhatsApp com o
+     * mesmo texto, do mesmo autor, segundos depois. Na mesma página mostram-se
+     * UMA vez: a nota, com o estado da mensagem. (Corre depois do corte da
+     * página, por isso o cursor não muda.)
+     *
+     * @param  array<int, array<string,mixed>>  $items
+     */
+    private static function linkNotes(array $items): array
+    {
+        $drop = [];
+        foreach ($items as $note) {
+            if ($note['source'] !== 'note' || empty($note['_match'])) {
+                continue;
+            }
+            foreach ($items as $i => $wa) {
+                if ($wa['source'] !== 'whatsapp' || isset($drop[$i]) || ($wa['_match'] ?? null) !== $note['_match']) {
+                    continue;
+                }
+                $delay = $wa['_at']->getTimestamp() - $note['_at']->getTimestamp();
+                if ($delay < 0 || $delay > 120) {
+                    continue;
+                }
+                $drop[$i] = true;
+                $key = array_search($note['key'], array_column($items, 'key'), true);
+                $items[$key]['meta']['whatsapp'] = ['label' => $wa['status']['label'], 'tone' => $wa['status']['tone'], 'message_id' => $wa['id']];
+                break;
+            }
+        }
+
+        return array_values(array_diff_key($items, $drop));
     }
 
     /** Os autores internos (id => nome) das fontes permitidas, para o filtro de pessoa. */

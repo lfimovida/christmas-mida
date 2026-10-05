@@ -588,4 +588,50 @@ class ProcessTimelineTest extends TestCase
         $this->actingAs($gc)->get(route('process.detail', $proposal->id))->assertOk()
             ->assertInertia(fn ($page) => $page->where('timelineEnabled', false));
     }
+
+    public function test_a_note_sent_to_the_client_is_not_internal_and_a_whatsapp_note_shows_once(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7002');
+        $t = Carbon::parse('2026-09-20 10:00:00');
+        $internal = ProcessNote::create(['proposal_id' => $proposal->id, 'user_id' => $gc->id, 'note' => 'so para nos', 'assigned_to' => 'consultor']);
+        $email = ProcessNote::create(['proposal_id' => $proposal->id, 'user_id' => $gc->id, 'note' => 'ao cliente por email', 'assigned_to' => 'cliente', 'delivery_channels' => ['email']]);
+        $siteOnly = ProcessNote::create(['proposal_id' => $proposal->id, 'user_id' => $gc->id, 'note' => 'cliente so no site', 'assigned_to' => 'cliente', 'delivery_channels' => ['site']]);
+        $wa = ProcessNote::create(['proposal_id' => $proposal->id, 'user_id' => $gc->id, 'note' => 'ao cliente por whatsapp', 'assigned_to' => 'consultor,cliente', 'delivery_channels' => ['whatsapp']]);
+        foreach ([$internal, $email, $siteOnly, $wa] as $n) {
+            $n->forceFill(['created_at' => $t])->saveQuietly();
+        }
+        $msg = WhatsAppMessage::create(['direction' => 'outbound', 'phone' => '351912345678', 'body' => 'ao cliente por whatsapp', 'type_key' => 'manual_reply', 'status' => 'read', 'proposal_id' => $proposal->id, 'user_id' => $gc->id]);
+        $msg->forceFill(['created_at' => $t->copy()->addSeconds(3)])->saveQuietly();
+
+        $all = collect($this->tl($gc, $proposal)->json('items'))->keyBy('key');
+        $this->assertSame('internal', $all['note:' . $internal->id]['direction']);
+        $this->assertSame('internal', $all['note:' . $siteOnly->id]['direction']);
+        $this->assertSame('out', $all['note:' . $email->id]['direction']);
+        $this->assertSame('out', $all['note:' . $wa->id]['direction']);
+        $this->assertArrayNotHasKey('whatsapp:' . $msg->id, $all->all(), 'a mensagem da nota não aparece duas vezes');
+        $this->assertSame('Lido', $all['note:' . $wa->id]['meta']['whatsapp']['label']);
+
+        $internalKeys = $this->keys($this->tl($gc, $proposal, ['direction' => 'internal']));
+        $this->assertEqualsCanonicalizing(['note:' . $internal->id, 'note:' . $siteOnly->id], $internalKeys);
+        $outKeys = $this->keys($this->tl($gc, $proposal, ['direction' => 'out']));
+        $this->assertContains('note:' . $email->id, $outKeys);
+        $this->assertContains('note:' . $wa->id, $outKeys);
+        $this->assertNotContains('note:' . $internal->id, $outKeys);
+
+        // Só WhatsApp: a mensagem volta a aparecer sozinha (não há nota na página).
+        $this->assertSame(['whatsapp:' . $msg->id], $this->keys($this->tl($gc, $proposal, ['sources' => ['whatsapp']])));
+    }
+
+    public function test_outbound_whatsapp_says_which_holder_it_was_for(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7003');
+        $proposal->loadProposalDetails();
+        $holder = $proposal->proposalDetails->accountHolders->first();
+        $msg = WhatsAppMessage::create(['direction' => 'outbound', 'phone' => '351912345678', 'body' => 'ola', 'type_key' => 'manual_reply', 'status' => 'sent', 'proposal_id' => $proposal->id, 'account_holder_id' => $holder->id, 'user_id' => $gc->id]);
+
+        $item = collect($this->tl($gc, $proposal)->json('items'))->firstWhere('key', 'whatsapp:' . $msg->id);
+        $this->assertStringStartsWith($holder->first_holder ? '1.º titular' : '2.º titular', $item['meta']['to_holder']);
+    }
 }

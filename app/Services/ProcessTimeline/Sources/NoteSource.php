@@ -16,6 +16,10 @@ use Illuminate\Support\Collection;
  */
 final class NoteSource extends TimelineSource
 {
+    /** assigned_to inclui o cliente (ou «ambos») E a via é email ou WhatsApp. */
+    private const TO_CLIENT_SQL = "((process_notes.assigned_to = 'ambos' OR FIND_IN_SET('cliente', process_notes.assigned_to) > 0)"
+        . " AND (process_notes.delivery_channels LIKE '%\"email\"%' OR process_notes.delivery_channels LIKE '%\"whatsapp\"%'))";
+
     public function key(): string { return 'note'; }
     public function label(): string { return 'Notas'; }
     public function rank(): int { return 1; }
@@ -34,8 +38,14 @@ final class NoteSource extends TimelineSource
 
     protected function applyFilters(Builder $q, TimelineQuery $f): void
     {
-        if ($f->direction !== null && $f->direction !== 'internal') {
+        // Uma nota atribuída ao Cliente por Email ou WhatsApp SAI ao cliente
+        // («out»); as outras ficam internas.
+        if ($f->direction === 'in') {
             $q->whereRaw('1 = 0');
+        } elseif ($f->direction === 'out') {
+            $q->whereRaw(self::TO_CLIENT_SQL);
+        } elseif ($f->direction === 'internal') {
+            $q->whereRaw('NOT COALESCE(' . self::TO_CLIENT_SQL . ', 0)');
         }
         if ($f->person !== null) {
             $q->where('process_notes.user_id', $f->person);
@@ -58,7 +68,9 @@ final class NoteSource extends TimelineSource
         return $rows->map(function (ProcessNote $n) {
             $role = ProcessManagementController::roleDisplayLabel($n->user);
 
-            return $this->item($n->id, 'internal', $n->created_at, [
+            $toClient = self::reachesClient($n);
+
+            $item = $this->item($n->id, $toClient ? 'out' : 'internal', $n->created_at, [
                 'author'  => ['name' => $n->user?->name ?? 'Utilizador removido', 'role' => $role, 'kind' => 'staff'],
                 'title'   => 'Nota',
                 'preview' => self::preview($n->note),
@@ -68,6 +80,18 @@ final class NoteSource extends TimelineSource
                     'delivery_channels' => $n->delivery_channels ?? [],
                 ],
             ]);
+            $item['_match'] = $toClient && in_array('whatsapp', $n->delivery_channels ?? [], true) && $n->user_id
+                ? sha1($n->user_id . '|' . trim((string) $n->note)) : null;
+
+            return $item;
         })->all();
+    }
+
+    private static function reachesClient(ProcessNote $n): bool
+    {
+        $targets = $n->assigned_to === 'ambos' ? ['consultor', 'cliente'] : array_map('trim', explode(',', (string) $n->assigned_to));
+
+        return in_array('cliente', $targets, true)
+            && array_intersect(['email', 'whatsapp'], $n->delivery_channels ?? []) !== [];
     }
 }

@@ -127,3 +127,34 @@ export function noteAudience(assignedTo, authorRole) {
 
 const CHANNELS = { email: "Email", site: "Site", whatsapp: "WhatsApp" };
 export const channelsLabel = (list) => (list && list.length ? list.map((c) => CHANNELS[c] || c).join(", ") : null);
+
+/**
+ * As âncoras (#hash) com que outras páginas chegam à timeline.
+ *  - #email-<id>        → esse email (abre-o, desce até ele);
+ *  - #email-do-processo → filtro «Emails» (a âncora do cartão antigo);
+ *  - #conversa-whatsapp → filtro «WhatsApp» (a âncora do cartão antigo, que o
+ *    sino das respostas do cliente ainda usa).
+ * Devolve null para qualquer outro hash.
+ */
+export function hashAnchor(hash) {
+    const h = String(hash || "");
+    const m = h.match(/^#email-(\d+)$/);
+    if (m) return { key: `email:${m[1]}`, source: "email" };
+    if (h === "#email-do-processo") return { key: "", source: "email" };
+    if (h === "#conversa-whatsapp") return { key: "", source: "whatsapp" };
+    return null;
+}
+
+/** Os filtros de uma visita por âncora: limpos, com a fonte do hash se não for um email concreto. */
+export function anchorFilters(anchor) {
+    return { ...DEFAULT_FILTERS, ...(anchor && !anchor.key ? { source: anchor.source } : {}) };
+}
+
+const REACH_CHANNELS = ["email", "whatsapp"];
+
+/** «Nota ao cliente (Email/WhatsApp)» para uma nota que sai ao cliente; null para uma nota interna. */
+export function noteClientLabel(item) {
+    if (!item || item.source !== "note" || item.direction !== "out") return null;
+    const via = (item.meta?.delivery_channels || []).filter((c) => REACH_CHANNELS.includes(c)).map((c) => CHANNELS[c]);
+    return via.length ? `Nota ao cliente (${via.join("/")})` : "Nota ao cliente";
+}

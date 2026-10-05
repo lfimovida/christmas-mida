@@ -7,6 +7,7 @@ use App\Models\AccountHolder;
 use App\Models\Document;
 use App\Models\EmailNotificationType;
 use App\Models\WhatsAppMessage;
+use App\Services\WhatsAppService;
 use App\Services\ProcessTimeline\TimelineContext;
 use App\Services\ProcessTimeline\TimelineQuery;
 use App\Services\ProcessTimeline\TimelineSource;
@@ -103,7 +104,7 @@ final class WhatsAppSource extends TimelineSource
             [$statusLabel, $tone] = $statusLabels[$m->status] ?? $statusLabels['queued'];
             $template = $m->type_key === 'manual_reply' ? 'Resposta manual' : ($m->type_key ? ($typeNames[$m->type_key] ?? $m->type_key) : null);
 
-            return $this->item($m->id, $inbound ? 'in' : 'out', $m->created_at, [
+            $item = $this->item($m->id, $inbound ? 'in' : 'out', $m->created_at, [
                 'author' => [
                     'name' => $c->isCoordinator || ! $holder?->name || ! $inbound ? $name : $name . ' · ' . $holder->name,
                     'role' => $inbound ? 'Cliente' : ($m->user_id ? 'Equipa' : 'Automático'),
@@ -117,8 +118,18 @@ final class WhatsAppSource extends TimelineSource
                     'phone'     => $c->isCoordinator ? 'N/A' : $m->phone,
                     'media'     => $media,
                     'automatic' => ! $inbound && ! $m->user_id,
+                    // «(para 1.º titular · nome)» das mensagens de saída; o nome
+                    // do titular não vai a coordenadores (como no cartão antigo).
+                    'to_holder' => ! $inbound && $who
+                        ? trim($who . (! $c->isCoordinator && $holder?->name ? ' · ' . $holder->name : ''))
+                        : null,
                 ],
             ]);
+            // Para ligar a mensagem à nota que a originou (ProcessTimeline::linkNotes).
+            $item['_match'] = ! $inbound && $m->type_key === WhatsAppService::MANUAL_REPLY_TYPE && $m->user_id && $m->body
+                ? sha1($m->user_id . '|' . trim($m->body)) : null;
+
+            return $item;
         })->all();
     }
 }
