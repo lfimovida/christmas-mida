@@ -50,7 +50,19 @@ test('Detail.jsx: o botão só abre a pergunta quando o servidor a pede, e nunca
     assert.match(src, /onClick=\{onResendClick\}/);
     assert.match(src, /onConfirm=\{handleResendDocsRequest\}/);
     assert.match(src, /return_to_docs_requested: returnToDocsRequested === true/);
-    assert.doesNotMatch(src, /handleResendDocsRequest\(true\)/);
+    // LF-100484: o banner de reparação (#545) devolve por ação explícita do
+    // utilizador. Só ali: uma única chamada com `true`, dentro do modal aberto
+    // por `repairOpen`, que o botão do banner abre; o modal normal nunca devolve
+    // sozinho (o onConfirm dele recebe a escolha do utilizador, o botão cai em false).
+    const calls = src.match(/handleResendDocsRequest\(true\)/g) || [];
+    assert.strictEqual(calls.length, 1);
+    const at = src.indexOf('handleResendDocsRequest(true)');
+    const open = src.lastIndexOf('<ResendDocsRequestModal', at);
+    const close = src.indexOf('/>', at);
+    const block = src.slice(open, close);
+    assert.match(block, /open=\{repairOpen\}/);
+    assert.doesNotMatch(block, /resendChoiceOpen/);
+    assert.match(src, /onClick=\{\(\) => setRepairOpen\(true\)\}/);
 });
 
 console.log(`${passed} ok`);

@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
+import GuestFooter from "@/Components/Guest/GuestFooter";
 import { attachmentProblems, sizeLabel } from "@/lib/clientEmail";
 
 /**
@@ -26,6 +27,7 @@ export default function ClientEmailReply({ token, state, message, processNumber,
     const serverError = errors.files || Object.entries(errors).find(([k]) => k.startsWith("files."))?.[1];
 
     return (
+        <>
         <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
             <SeoHead title="Responder com o documento assinado — Grupo L&F" />
             <img src="/img/rgpd-flame.webp" alt="" aria-hidden="true" className="pointer-events-none absolute bottom-0 right-[2%] z-0 w-[42%] max-w-[560px] translate-y-[16%] select-none" />
@@ -125,5 +127,8 @@ export default function ClientEmailReply({ token, state, message, processNumber,
                 )}
             </div>
         </div>
+        {/* LF-100484: rodapé único das páginas públicas do crédito (entidade de crédito, config/credit_intermediary.php). */}
+        <GuestFooter variant="credit" />
+        </>
     );
 }
