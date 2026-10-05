@@ -4,12 +4,16 @@ namespace Tests\Feature;
 
 use App\Models\AccountHolder;
 use App\Models\BusinessSector;
+use App\Models\Document;
 use App\Models\EmailNotificationSetting;
 use App\Models\EmailNotificationType;
 use App\Models\FundingProposal;
+use App\Models\FundingRequiredDocument;
 use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
+use App\Models\ProposalEmailLog;
 use App\Models\ProposalStatus;
+use App\Models\ProposalStatusHistory;
 use App\Models\User;
 use Database\Seeders\EmailNotificationTypesSeeder;
 use Database\Seeders\FundingRequiredDocumentsSeeder;
@@ -100,18 +104,108 @@ class TypeChangeReopenStageRightTest extends TestCase
         );
     }
 
+    /** Documents on the analysis slots of $type: one per title, holder-keyed where the slot is per holder. */
+    private function attachDocs(Proposal $proposal, string $type, array $titles): void
+    {
+        $holderId = $proposal->proposalDetails()->first()->accountHolders()->first()->id;
+        foreach ($titles as $title) {
+            $row = FundingRequiredDocument::forType($type)->where('title', $title)->firstOrFail();
+            Document::create([
+                'proposal_id'                  => $proposal->id,
+                'account_holder_id'            => $row->is_per_holder ? $holderId : null,
+                'funding_required_document_id' => $row->id,
+                'name'                         => $title . '.pdf',
+                'path'                         => 'documents/lf100475-' . $row->id . '.pdf',
+                'submitted_at'                 => now(),
+            ]);
+        }
+    }
+
+    /** Everything a refusal must leave untouched. */
+    private function sideEffects(Proposal $proposal): array
+    {
+        $fresh = $proposal->fresh();
+        $details = $fresh->proposalDetails()->first();
+
+        return [
+            'type'       => $details->financing_type,
+            'notes'      => $details->notes,
+            'stage'      => $fresh->stage,
+            'submitted'  => (string) $fresh->docs_submitted_at,
+            'approved'   => (string) $fresh->docs_approved_at,
+            'sent_at'    => (string) $fresh->docs_request_sent_at,
+            'history'    => ProposalStatusHistory::where('proposal_id', $proposal->id)->count(),
+            'email_logs' => ProposalEmailLog::where('proposal_id', $proposal->id)->count(),
+            'slots'      => Document::where('proposal_id', $proposal->id)->orderBy('id')
+                ->get(['id', 'funding_required_document_id', 'account_holder_id'])->toArray(),
+        ];
+    }
+
+    private function saveType(Proposal $proposal, User $by, string $type, ?string $notes = null)
+    {
+        return $this->actingAs($by)
+            ->withHeader('X-Inertia', 'true')
+            ->patch(route('process.update-funding-details', ['id' => $proposal->id]), [
+                'financing_type'  => $type,
+                'notes'           => $notes,
+                'log_type_change' => false,
+            ]);
+    }
+
     // ---- (a) Consultor dono ---------------------------------------------------
 
-    public function test_a_consultant_owner_cannot_pull_a_process_back_with_a_type_change(): void
+    public function test_a_consultant_owner_cannot_change_the_type_after_submission_and_nothing_is_written(): void
     {
         [$proposal, $consultant] = $this->makeProcess('Simulação banco', 'Consultant');
+        $this->attachDocs($proposal, 'Nova Aquisição', ['Cartão de Cidadão', 'Extratos bancários']);
+        $before = $this->sideEffects($proposal);
+
+        $this->saveType($proposal, $consultant, 'Transferência', 'nota nova')
+            ->assertSessionHasErrors('financing_type');
+
+        $this->assertStringContainsString('Só a gestão de crédito pode mudar o tipo', session('errors')->first('financing_type'));
+        // All-or-nothing: not the type, not the notes of the same save, nothing.
+        $this->assertSame($before, $this->sideEffects($proposal));
+    }
+
+    public function test_a_consultant_owner_cannot_pull_a_process_back_with_a_direct_resend_post(): void
+    {
+        [$proposal, $consultant] = $this->makeProcess('Simulação banco', 'Consultant');
+        $this->attachDocs($proposal, 'Nova Aquisição', ['Cartão de Cidadão']);
+        $before = $this->sideEffects($proposal);
 
         $this->typeChange($proposal, $consultant)->assertSessionHasErrors('docs_resend');
 
-        $fresh = $proposal->fresh();
-        $this->assertSame('Simulação banco', $fresh->stage);
-        $this->assertNotNull($fresh->docs_approved_at, 'recusado: nada foi reaberto');
-        $this->assertNotNull($fresh->docs_submitted_at);
+        $this->assertSame($before, $this->sideEffects($proposal), 'a refusal writes nothing: no history, no email, no re-link');
+    }
+
+    public function test_the_consultant_can_still_save_the_card_when_the_type_does_not_change(): void
+    {
+        [$proposal, $consultant] = $this->makeProcess('Simulação banco', 'Consultant');
+
+        $this->saveType($proposal, $consultant, 'Nova Aquisição', 'só a nota')->assertSessionHasNoErrors();
+
+        $this->assertSame('só a nota', $proposal->fresh()->proposalDetails()->first()->notes);
+    }
+
+    public function test_the_detail_page_locks_the_type_with_the_reason_only_for_who_cannot_move_the_stage(): void
+    {
+        [$proposal, $consultant] = $this->makeProcess('Simulação banco', 'Consultant');
+        $manager = tap(User::factory()->create())->assignRole('CreditManager');
+
+        $this->actingAs($consultant)->get("/processos/detalhe/{$proposal->id}")
+            ->assertInertia(fn ($page) => $page->where('permissions.financingTypeLockedReason', \App\Http\Controllers\ProcessManagementController::TYPE_CHANGE_STAGE_LOCKED_REFUSAL));
+        $this->actingAs($manager)->get("/processos/detalhe/{$proposal->id}")
+            ->assertInertia(fn ($page) => $page->where('permissions.financingTypeLockedReason', null));
+    }
+
+    public function test_a_consultant_owner_can_change_the_type_when_nothing_was_submitted(): void
+    {
+        [$proposal, $consultant] = $this->makeProcess('Simulação banco', 'Consultant', approved: false);
+
+        $this->saveType($proposal, $consultant, 'Transferência')->assertSessionHasNoErrors();
+
+        $this->assertSame('Transferência', $proposal->fresh()->proposalDetails()->first()->financing_type);
     }
 
     public function test_the_refusal_tells_who_can_do_it(): void
@@ -160,6 +254,114 @@ class TypeChangeReopenStageRightTest extends TestCase
         $this->typeChange($proposal, $manager)->assertSessionHasNoErrors();
 
         $this->assertSame('Documentos requisitados', $proposal->fresh()->stage);
+    }
+
+    public function test_the_gc_type_change_is_one_flow_type_reopen_relink_and_history(): void
+    {
+        [$proposal] = $this->makeProcess('Simulação banco');
+        $gc = tap(User::factory()->create())->assignRole('CreditTeamManager');
+        $proposal->forceFill(['assigned_id' => $gc->id])->save();
+        $this->attachDocs($proposal, 'Nova Aquisição', ['Cartão de Cidadão', 'Extratos bancários']);
+        $history = ProposalStatusHistory::where('proposal_id', $proposal->id)->count();
+
+        $this->saveType($proposal, $gc, 'Transferência')->assertSessionHasNoErrors();
+        $this->actingAs($gc)->post(
+            route('process.docs-request.resend-type-change', ['proposalId' => $proposal->id]),
+            ['old_financing_type' => 'Nova Aquisição']
+        )->assertSessionHasNoErrors();
+
+        $fresh = $proposal->fresh();
+        $this->assertSame('Documentos requisitados', $fresh->stage);
+        $this->assertNull($fresh->docs_submitted_at);
+        $this->assertNull($fresh->docs_approved_at);
+        $this->assertNull(\App\Services\FundingDocumentRequestService::mismatchedSlotType($fresh), 'every document is on the new list');
+        $transferIds = FundingRequiredDocument::forType('Transferência')->pluck('id')->all();
+        $this->assertSame(2, Document::where('proposal_id', $proposal->id)->whereIn('funding_required_document_id', $transferIds)->count());
+        $this->assertTrue(ProposalStatusHistory::where('proposal_id', $proposal->id)
+            ->where('description', 'like', 'Tipo de financiamento alterado de «Nova Aquisição» para «Transferência»%')->exists());
+        $this->assertGreaterThan($history, ProposalStatusHistory::where('proposal_id', $proposal->id)->count());
+    }
+
+    // ---- (d) reparação do meio-estado (tipo mudado sem reenvio, antes do fix) ----
+
+    /** The prod half-state: type saved as Nova Aquisição, documents still on the Transferência slots, approved. */
+    private function makeHalfState(): array
+    {
+        [$proposal] = $this->makeProcess('Simulação banco');
+        $gc = tap(User::factory()->create())->assignRole('CreditTeamManager');
+        $proposal->forceFill(['assigned_id' => $gc->id])->save();
+        $this->attachDocs($proposal, 'Transferência', ['Cartão de Cidadão', 'Extratos bancários', 'Escritura do imóvel']);
+
+        return [$proposal->fresh(), $gc];
+    }
+
+    public function test_the_half_state_is_detected_and_offered_to_the_gc(): void
+    {
+        [$proposal, $gc] = $this->makeHalfState();
+
+        $this->assertSame('Transferência', \App\Services\FundingDocumentRequestService::mismatchedSlotType($proposal));
+        $this->actingAs($gc)->get("/processos/detalhe/{$proposal->id}")
+            ->assertInertia(fn ($page) => $page
+                ->where('proposal.docsRequest.slots_type_mismatch', 'Transferência')
+                ->where('proposal.docsRequest.can_repair_slots', true));
+    }
+
+    public function test_a_plain_resend_on_the_half_state_is_refused_without_side_effects_and_names_the_repair(): void
+    {
+        [$proposal, $gc] = $this->makeHalfState();
+        $before = $this->sideEffects($proposal);
+
+        $this->actingAs($gc)->post(route('process.docs-request.resend', ['proposalId' => $proposal->id]))
+            ->assertSessionHasErrors('docs_resend');
+
+        $this->assertStringContainsString('Reenviar e devolver', session('errors')->first('docs_resend'));
+        $this->assertSame($before, $this->sideEffects($proposal));
+    }
+
+    public function test_the_gc_repairs_the_half_state_with_resend_and_return(): void
+    {
+        [$proposal, $gc] = $this->makeHalfState();
+        $history = ProposalStatusHistory::where('proposal_id', $proposal->id)->count();
+        $docs = Document::where('proposal_id', $proposal->id)->count();
+
+        $this->actingAs($gc)->post(
+            route('process.docs-request.resend', ['proposalId' => $proposal->id]),
+            ['return_to_docs_requested' => true]
+        )->assertSessionHasNoErrors();
+
+        $fresh = $proposal->fresh();
+        $this->assertSame('Documentos requisitados', $fresh->stage);
+        $this->assertNull($fresh->docs_submitted_at);
+        $this->assertNull($fresh->docs_approved_at);
+        $this->assertSame('Simulação banco', $fresh->docs_stage_before_invalidation, 'approve() puts it back, as after an invalidation');
+        $this->assertNull(\App\Services\FundingDocumentRequestService::mismatchedSlotType($fresh));
+
+        // Shared titles moved to the Nova Aquisição slots; the Transferência-only
+        // «Escritura» stays as an attachment with no slot — nothing deleted.
+        $this->assertSame($docs, Document::where('proposal_id', $proposal->id)->count());
+        $novaIds = FundingRequiredDocument::forType('Nova Aquisição')->pluck('id')->all();
+        $this->assertSame(2, Document::where('proposal_id', $proposal->id)->whereIn('funding_required_document_id', $novaIds)->count());
+        $this->assertSame(1, Document::where('proposal_id', $proposal->id)->whereNull('funding_required_document_id')->count());
+
+        $this->assertTrue(ProposalStatusHistory::where('proposal_id', $proposal->id)
+            ->where('description', 'like', 'Documentos ligados de novo à lista de «Nova Aquisição» (estavam na de «Transferência»%')->exists());
+        $this->assertGreaterThan($history, ProposalStatusHistory::where('proposal_id', $proposal->id)->count());
+        $this->assertTrue(ProposalEmailLog::where('proposal_id', $proposal->id)->exists(), 'the current list went out to the client');
+    }
+
+    public function test_a_consultant_cannot_run_the_repair(): void
+    {
+        [$proposal] = $this->makeHalfState();
+        $consultant = tap(User::factory()->create())->assignRole('Consultant');
+        $proposal->forceFill(['creator_id' => $consultant->id])->save();
+        $before = $this->sideEffects($proposal);
+
+        $this->actingAs($consultant)->post(
+            route('process.docs-request.resend', ['proposalId' => $proposal->id]),
+            ['return_to_docs_requested' => true]
+        )->assertForbidden();
+
+        $this->assertSame($before, $this->sideEffects($proposal));
     }
 
     // ---- (c) «Reenviar e devolver» ----------------------------------------------

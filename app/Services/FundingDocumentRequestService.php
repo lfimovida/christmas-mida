@@ -1115,6 +1115,113 @@ class FundingDocumentRequestService
         return $count;
     }
 
+    /**
+     * The required-document rows of the analysis list a type is served. A type
+     * with no list of its own («Crédito ao Consumo», legacy free-text types) gets
+     * the «Crédito Pessoal» list, exactly as the client page, the validation
+     * summary and the request email do.
+     */
+    public static function requiredRowsForType(?string $financingType): \Illuminate\Support\Collection
+    {
+        $rows = FundingRequiredDocument::forType((string) $financingType)->get();
+
+        return $rows->isEmpty() ? FundingRequiredDocument::forType('Crédito Pessoal')->get() : $rows;
+    }
+
+    /**
+     * LF-100475: client documents still linked to the analysis slots of ANOTHER
+     * type than the process now has. That is the half-state a type change by a
+     * user without the stage right left behind before LF-100475 (the type saved,
+     * the re-link never ran): the checklist reads the current type, so those
+     * documents fall into «Outros documentos» while the approval still stands.
+     *
+     * @return string|null the other type (the first one found), null when every
+     *                     slot document belongs to the current list
+     */
+    public static function mismatchedSlotType(Proposal $proposal): ?string
+    {
+        $proposal->loadProposalDetails();
+        $currentIds = self::requiredRowsForType($proposal->proposalDetails?->financing_type)->pluck('id')->all();
+
+        $foreignSlotIds = Document::where('proposal_id', $proposal->id)
+            ->whereNotNull('funding_required_document_id')
+            ->outsidePropertySlots()
+            ->whereNotIn('funding_required_document_id', $currentIds)
+            ->pluck('funding_required_document_id')
+            ->unique()
+            ->all();
+
+        if ($foreignSlotIds === []) {
+            return null;
+        }
+
+        return FundingRequiredDocument::whereIn('id', $foreignSlotIds)->orderBy('id')->value('financing_type') ?? '—';
+    }
+
+    /**
+     * Re-link the client's documents to the analysis slots of the process's
+     * CURRENT type (LF-298). A document whose slot title also exists in the new
+     * list is kept and pointed at the new row (the client does not submit it
+     * again); per-holder vs shared follows the new row. A document whose slot is
+     * exclusive to the other type is deleted ($deleteExclusive, the type-change
+     * flow) or kept as an ad-hoc attachment with no slot (the LF-100475 repair:
+     * nobody chose to discard those files there). Property documents (LF-1460)
+     * never depend on the type and are never touched. Ad-hoc attachments
+     * (no slot) are always kept.
+     *
+     * Only database writes happen here, so the caller can run it inside its
+     * transaction; the files of the deleted rows come back to be removed AFTER
+     * the commit (a rolled-back delete must not have lost the file).
+     *
+     * @return list<string> storage paths to delete once the transaction commits
+     */
+    public static function relinkSlotDocumentsToCurrentType(Proposal $proposal, bool $deleteExclusive): array
+    {
+        $proposal->loadProposalDetails();
+        $newRows = self::requiredRowsForType($proposal->proposalDetails?->financing_type);
+        $newRowByTitle = $newRows->keyBy('title');
+
+        $slotDocs = Document::where('proposal_id', $proposal->id)
+            ->whereNotNull('funding_required_document_id')
+            ->outsidePropertySlots()
+            ->whereNotIn('funding_required_document_id', $newRows->pluck('id')->all())
+            ->get();
+
+        $oldTitleById = FundingRequiredDocument::whereIn(
+            'id',
+            $slotDocs->pluck('funding_required_document_id')->unique()->all()
+        )->get()->keyBy('id')->map(fn ($r) => $r->title);
+
+        $pathsToDelete = [];
+        foreach ($slotDocs as $doc) {
+            $title = $oldTitleById[$doc->funding_required_document_id] ?? null;
+            $newRow = $title !== null ? $newRowByTitle->get($title) : null;
+
+            if ($newRow) {
+                $doc->funding_required_document_id = $newRow->id;
+                // A document keyed to a holder but pointing at a shared slot
+                // would render outside the checklist and leave the cycle.
+                if (!$newRow->is_per_holder) {
+                    $doc->account_holder_id = null;
+                }
+                $doc->save();
+                continue;
+            }
+
+            if ($deleteExclusive) {
+                if ($doc->path) {
+                    $pathsToDelete[] = $doc->path;
+                }
+                $doc->delete();
+            } else {
+                $doc->funding_required_document_id = null;
+                $doc->save();
+            }
+        }
+
+        return $pathsToDelete;
+    }
+
     public static function generateUniqueToken(): string
     {
         do {
