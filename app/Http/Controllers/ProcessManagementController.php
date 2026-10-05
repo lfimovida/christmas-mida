@@ -939,6 +939,15 @@ class ProcessManagementController extends Controller
         }
 
         if ($summary['ready'] === 'approve') {
+            // LF-100480: o Cartão de Cidadão (frente e verso de CADA titular) é o
+            // único documento de identificação obrigatório — sem ele não se
+            // aprova nem se avisa o cliente de que a documentação está validada.
+            if (! $proposal->ccRequirementMet()) {
+                return back()->withErrors([
+                    'docs_validate' => 'Falta o Cartão de Cidadão (frente e verso) de pelo menos um titular — a documentação só pode ser aprovada quando estiver completo.',
+                ]);
+            }
+
             $ok = \App\Services\FundingDocumentRequestService::approve($proposal, Auth::user(), $clientNotified);
 
             if (!$ok) {
