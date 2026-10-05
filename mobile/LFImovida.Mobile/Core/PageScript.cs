@@ -5,7 +5,8 @@ namespace LFImovida.Mobile.Core;
 public static class PageScript
 {
     /// <summary>
-    /// The page side of <c>DownloadBridge</c>, as one line. MAUI's
+    /// The page side of <c>DownloadBridge</c> and of the push sign-in
+    /// (<c>PushNotifications</c>), as one line. MAUI's
     /// EvaluateJavaScriptAsync runs a script inside eval('...') and escapes
     /// little more than the quotes, so the source must have no newline, no //
     /// comment and no backslash: /* */ comments, explicit semicolons, [*] not
@@ -15,9 +16,9 @@ public static class PageScript
 
     /// <summary>
     /// The script for one app session. The token goes back with every
-    /// lfapp://download signal: a frame of another site cannot read it, so it
-    /// cannot fake the signal even where the platform presents its navigation
-    /// as the page's own (Android, target=_top).
+    /// lfapp://download and lfapp://session signal: a frame of another site
+    /// cannot read it, so it cannot fake the signal even where the platform
+    /// presents its navigation as the page's own (Android, target=_top).
     /// </summary>
     public static string For(string token)
     {
@@ -129,8 +130,39 @@ public static class PageScript
             return open.apply(window, arguments);
           };
 
+          /* Who is signed in, for push notifications: the authUserId shared
+             prop, never the auth prop (some pages replace it). '' = this page
+             does not say (no shared props, e.g. the 404), '-' = guest. The
+             first page is in data-page; Inertia visits announce the next ones
+             (navigate, and success for a visit to the same URL). A change
+             signals the app, which then reads user(). */
+          function userFrom(props) {
+            if (!props || typeof props !== 'object' || !('authUserId' in props)) { return null; }
+            return props.authUserId == null ? '-' : String(props.authUserId);
+          }
+
+          function firstUser() {
+            var u = userFrom(window.page && window.page.props);
+            if (u !== null) { return u; }
+            try { u = userFrom(JSON.parse(document.getElementById('app').getAttribute('data-page')).props); } catch (e) { u = null; }
+            return u === null ? '' : u;
+          }
+
+          var user = firstUser();
+
+          function seeUser(ev) {
+            var u = userFrom(ev && ev.detail && ev.detail.page && ev.detail.page.props);
+            if (u === null || u === user) { return; }
+            user = u;
+            window.location.href = 'lfapp://session?t=' + TOKEN;
+          }
+
+          document.addEventListener('inertia:navigate', seeUser);
+          document.addEventListener('inertia:success', seeUser);
+
           window.__lfApp = {
             fetchUrl: fetchUrl,
+            user: function () { return user; },
             meta: function (id) {
               var e = store[id];
               return e ? encodeURIComponent(e.type) + '|' + e.data.length + '|' + encodeURIComponent(e.name) : '';

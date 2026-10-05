@@ -51,6 +51,19 @@ public class PageScriptTests
     }
 
     [Fact]
+    public void Reports_the_signed_in_user_from_the_authUserId_prop()
+    {
+        var js = PageScript.For(Token);
+        Assert.Contains($"'{NavigationPolicy.BridgeScheme}://session?t=' + TOKEN", js);
+        Assert.Contains("'authUserId' in props", js);
+        Assert.Contains($"'{PushUser.GuestValue}'", js);
+        Assert.DoesNotContain("auth.user", js);
+        Assert.Contains("'inertia:navigate'", js);
+        Assert.Contains("'inertia:success'", js);
+        Assert.Contains("user: function () { return user; }", js);
+    }
+
+    [Fact]
     public void Leaves_data_links_alone()
     {
         Assert.DoesNotContain("'data:'", PageScript.For(Token));

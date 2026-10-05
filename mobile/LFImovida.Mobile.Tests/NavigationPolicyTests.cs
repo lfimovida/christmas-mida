@@ -46,6 +46,7 @@ public class NavigationPolicyTests
     [InlineData("about:blank")]
     [InlineData("lfapp://download/abc")]
     [InlineData("lfapp://other/1")]
+    [InlineData("lfapp://session/1")]
     [InlineData("not a url")]
     [InlineData("")]
     [InlineData(null)]
@@ -60,6 +61,14 @@ public class NavigationPolicyTests
         Assert.Equal(NavigationDecision.Download, NavigationPolicy.Decide(Prod, "lfapp://download/12"));
         Assert.Equal("12", NavigationPolicy.DownloadId(new Uri("lfapp://download/12")));
         Assert.Null(NavigationPolicy.DownloadId(new Uri("lfapp://download/1');alert(1);//")));
+    }
+
+    [Fact]
+    public void Session_signal_takes_only_the_token()
+    {
+        Assert.Equal(NavigationDecision.Session, NavigationPolicy.Decide(Prod, "lfapp://session?t=abc"));
+        Assert.Equal(NavigationDecision.Session, NavigationPolicy.Decide(Prod, "lfapp://session/"));
+        Assert.Equal("abc", NavigationPolicy.DownloadToken(new Uri("lfapp://session?t=abc")));
     }
 
     [Fact]

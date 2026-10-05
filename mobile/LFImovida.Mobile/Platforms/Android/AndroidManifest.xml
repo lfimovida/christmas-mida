@@ -18,6 +18,9 @@
 	<uses-permission android:name="android.permission.CAMERA" />
 	<uses-permission android:name="android.permission.RECORD_AUDIO" />
 	<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+	<!-- Push notifications: the OneSignal SDK adds POST_NOTIFICATIONS and the
+	     rest of its permissions to the merged manifest; the app asks for it
+	     once someone is signed in (PushNotifications). -->
 	<uses-feature android:name="android.hardware.camera" android:required="false" />
 	<uses-feature android:name="android.hardware.microphone" android:required="false" />
 

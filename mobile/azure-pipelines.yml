@@ -101,6 +101,9 @@ extends:
     iosBundleId: pt.lfimovida.app
     androidPackageName: pt.lfimovida.app
     iosTfm: net10.0-ios
+    # Notificações (OneSignal): o perfil App Store tem de trazer o
+    # aps-environment, senão o pipeline recusa antes de assinar.
+    iosRequiredEntitlements: [aps-environment]
     androidTfm: net10.0-android
     # Contas das lojas (docs/mobile/README.md, «Contas das lojas»): por
     # agora as duas são da Outsmartis, até a L&F ter as suas. A Library é a

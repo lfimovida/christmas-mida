@@ -1,5 +1,7 @@
 using Android.App;
 using Android.Runtime;
+using LFImovida.Mobile.Core;
+using LFImovida.Mobile.Services;
 
 namespace LFImovida.Mobile;
 
@@ -12,4 +14,10 @@ public class MainApplication : MauiApplication
 	}
 
 	protected override MauiApp CreateMauiApp() => MauiProgram.CreateMauiApp();
+
+	public override void OnCreate()
+	{
+		base.OnCreate();
+		PushNotifications.Initialize(IPlatformApplication.Current!.Services.GetRequiredService<AppConfig>());
+	}
 }

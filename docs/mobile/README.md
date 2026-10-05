@@ -20,7 +20,7 @@ mudar de conta mexe só na Library e em parâmetros.
 | | Conta | Credenciais do pipeline |
 |---|---|---|
 | **Android** | Google Play da **Outsmartis** (conta `4792244074706227949`), app «Grupo L&F» `pt.lfimovida.app` (id na consola `4975569476955836279`), português (Portugal), gratuita, com **Play App Signing** (chave de assinatura gerada pela Google) | A conta de serviço `conductore-ci@api-4792244074706227949-443235.iam.gserviceaccount.com` tem, só nesta app, *Lançar apps para faixas de teste* e *Gerir faixas de teste* (sem produção): ficheiro seguro `outsmartis-play-sa.json`. A **chave de upload** foi gerada pela Outsmartis e o original está com o André (PKCS12, alias `lfimovida`, SHA-256 `AF:AB:A8:3A:…:AB:03:74`): ficheiro seguro `lfimovida-upload.keystore`. |
-| **iOS** | Equipa Apple da **Outsmartis** (Team ID `LXZB233LK4`), App ID `pt.lfimovida.app` com Associated Domains, registo na App Store Connect «Grupo L&F» `6819230626` (SKU `lfimovida-ios`) | Chave da API App Store Connect `456GDLVH37`, certificado Apple Distribution da equipa `TV2PJ9JQ65` (ficheiro seguro `outsmartis-apple-distribution.p12`) e o perfil `lfimovida-appstore.mobileprovision`. Na App Store o vendedor aparece como Outsmartis. |
+| **iOS** | Equipa Apple da **Outsmartis** (Team ID `LXZB233LK4`), App ID `pt.lfimovida.app` com Associated Domains e Push Notifications, registo na App Store Connect «Grupo L&F» `6819230626` (SKU `lfimovida-ios`) | Chave da API App Store Connect `456GDLVH37`, certificado Apple Distribution da equipa `TV2PJ9JQ65` (ficheiro seguro `outsmartis-apple-distribution.p12`) e o perfil `lfimovida-appstore.mobileprovision`. Na App Store o vendedor aparece como Outsmartis. |
 
 Sem a autorização de produção na Play, o stage *Promote_Android* para
 `production` falha com 403: a promoção para produção faz-se na Play Console
@@ -43,7 +43,8 @@ que mantém o pacote / bundle ID, os utilizadores e as avaliações.
   1. Na conta da L&F: certificado Apple Distribution, chave da API (papel App
      Manager) e transferência da app (App Store Connect → App → App
      Information → *Transfer App*; o bundle ID passa com ela). Depois, um
-     perfil App Store novo nessa conta (Associated Domains ligado no App ID).
+     perfil App Store novo nessa conta (Associated Domains e Push
+     Notifications ligados no App ID) e uma chave APNs nova para o OneSignal.
   2. Correr o `setup-ado-library.sh` com as credenciais da L&F:
      `--team-id <TEAM> --asc-key-id … --asc-issuer-id … --asc-key-file <.p8>
      --p12 <.p12> --p12-password-file … --p12-secure-name
@@ -291,6 +292,50 @@ mobile/LFImovida.Mobile.Tests`).
   endereço da plataforma na sessão do utilizador: nenhuma ação com efeitos
   deve depender só de um GET.
 
+## Notificações (OneSignal)
+
+Card LF-1389. A conta OneSignal é da **L&F** (`informatica@lfimovida.pt`),
+app id `c5dac825-5bd0-4508-bcc1-859820e3d54e` (público, está no código em
+`Services/PushNotifications.cs`). A app só **recebe**: nenhuma chave REST do
+OneSignal está na app.
+
+- **Ligação ao utilizador**: o id OneSignal externo do dispositivo é o
+  `users.id` da plataforma, lido do prop partilhado `authUserId`
+  (`HandleInertiaRequests::share`; nunca `auth.user.id`, que algumas páginas
+  substituem). O script injetado lê-o do `data-page` da primeira página e
+  dos eventos `inertia:navigate` / `inertia:success` das seguintes, e avisa
+  a app quando muda. Com um id, a app chama `OneSignal.Login(id)`; quando a
+  página diz que ninguém tem sessão (`authUserId: null`), `OneSignal.Logout()`.
+  Uma página sem os props partilhados (o 404) não muda nada.
+- **Permissão**: pedida uma vez por arranque, quando a app vê alguém com
+  sessão, e não no primeiro ecrã: quem ainda não entrou não recebe nada e
+  a pergunta faz mais sentido depois de entrar. Uma recusa fica (a app não
+  manda para as Definições); no Android 13+ o sistema mostra o pedido no
+  máximo duas vezes, no iOS uma.
+- **Tocar numa notificação** abre a app; se os dados adicionais trouxerem
+  `url` e for uma página da plataforma (as mesmas regras de navegação dos
+  links), a app abre-a. Outro endereço é ignorado.
+- **Builds de teste** (`*.outsmartis.dev`) nunca ligam o dispositivo a um
+  utilizador (os ids da plataforma de teste seriam pessoas reais no mesmo
+  app OneSignal) e desligam o que um build anterior tenha ligado; recebem
+  só mensagens enviadas ao dispositivo a partir do painel do OneSignal.
+  Pela mesma razão, o **DEV não pode ter a chave REST deste app OneSignal**:
+  é uma cópia da produção, e os mesmos `users.id` chegariam aos telemóveis
+  das pessoas reais.
+- **Enviar** é da plataforma, num card à parte: o push como 3.º canal em
+  `BaseNotification::via()`, ligado por tipo de notificação nas Definições.
+- **Credenciais das lojas** (configuradas dentro do OneSignal): iOS com a
+  chave APNs `MUUNHD72VG` da equipa Apple da Outsmartis; Android com o
+  projeto Firebase `grupo-lf-2acb1` (conta Google da Outsmartis). Por isso
+  o Android não precisa de `google-services.json`. As duas passam para a
+  L&F com a transferência das apps (secção «Contas das lojas»): chave APNs
+  da equipa da L&F e projeto Firebase da L&F, trocadas no OneSignal.
+- **iOS**: `aps-environment` = `production` em `Entitlements.plist` (o App
+  ID tem Push Notifications e o perfil App Store foi recriado com ele; o
+  pipeline confirma com `iosRequiredEntitlements`) e `remote-notification`
+  em `UIBackgroundModes`. **Android**: o SDK junta `POST_NOTIFICATIONS` e
+  as restantes permissões ao manifesto.
+
 ## Desenvolvimento local
 
 ```sh
@@ -308,7 +353,10 @@ dotnet build mobile/LFImovida.Mobile -f net10.0-ios                # só em macO
   abre o PDF no visualizador do sistema, porque o web view do Android não
   mostra PDFs. No iOS o PDF aparece dentro da app.
 - A Apple recusa por vezes apps que são só um site num web view (diretriz
-  4.2). A app acrescenta câmara, downloads, links universais e microfone,
+  4.2). A app acrescenta câmara, downloads, links universais, microfone e
+  notificações,
   mas é um risco a ter em conta na primeira revisão.
-- Notificações push ficam para LF-1389 (planeado com OneSignal; ainda não
-  há conta).
+- As notificações não foram testadas num dispositivo: falta o envio pela
+  plataforma (card à parte) e o primeiro build com OneSignal nas lojas de
+  teste. Até lá, testar com uma mensagem do painel do OneSignal para o
+  utilizador externo (`users.id`).

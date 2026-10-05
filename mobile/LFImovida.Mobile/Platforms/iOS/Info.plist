@@ -36,6 +36,11 @@
 	<string>As fotografias que escolher são enviadas para a plataforma como anexos.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>O microfone é usado quando fala com a Mida, a assistente da plataforma.</string>
+	<!-- Push notifications (OneSignal): lets a notification wake the app. -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 	<!-- The app only uses HTTPS and the encryption built into iOS (exempt).
 	     Confirm with the export compliance answer in App Store Connect
 	     (docs/mobile/README.md). -->

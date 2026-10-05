@@ -10,5 +10,10 @@
 	<array>
 		<string>applinks:lfimovida.pt</string>
 	</array>
+	<!-- Push notifications (OneSignal, APNs production). The App ID has the
+	     Push Notifications capability and the App Store profile carries it;
+	     the pipeline checks the profile has it (iosRequiredEntitlements). -->
+	<key>aps-environment</key>
+	<string>production</string>
 </dict>
 </plist>

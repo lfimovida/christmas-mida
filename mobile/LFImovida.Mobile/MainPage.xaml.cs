@@ -59,6 +59,12 @@ public partial class MainPage : ContentPage
 					_ = ReceiveAsync(id);
 				return;
 
+			case NavigationDecision.Session:
+				e.Cancel = true;
+				if (_downloads.IsOwnSignal(new Uri(e.Url)))
+					_ = SyncPushUserAsync();
+				return;
+
 			case NavigationDecision.OpenExternally:
 				e.Cancel = true;
 				_ = OpenExternallyAsync(e.Url);
@@ -83,8 +89,10 @@ public partial class MainPage : ContentPage
 				}
 				catch (Exception)
 				{
-					// Without the script only in-page downloads stop working.
+					// Without the script only in-page downloads and the
+					// push sign-in stop working.
 				}
+				await SyncPushUserAsync();
 				break;
 
 			case WebNavigationResult.Failure or WebNavigationResult.Timeout
@@ -111,6 +119,18 @@ public partial class MainPage : ContentPage
 		catch (Exception)
 		{
 			await DisplayAlertAsync("Grupo L&F", "Não foi possível abrir o ficheiro.", "OK");
+		}
+	}
+
+	private async Task SyncPushUserAsync()
+	{
+		try
+		{
+			await PushNotifications.SyncUserAsync(Browser);
+		}
+		catch (Exception)
+		{
+			// The next page load or sign-in tries again.
 		}
 	}
 

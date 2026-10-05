@@ -8,6 +8,8 @@ public enum NavigationDecision
     OpenExternally,
     /// <summary>The page's download bridge signalling a file is ready (lfapp://download/&lt;id&gt;).</summary>
     Download,
+    /// <summary>The page script signalling who is signed in may have changed (lfapp://session).</summary>
+    Session,
     /// <summary>Anything else: file:, content:, intent:, javascript:, http to our own host...</summary>
     Block,
 }
@@ -36,9 +38,12 @@ public static class NavigationPolicy
             return NavigationDecision.Load;
 
         if (uri.Scheme.Equals(BridgeScheme, StringComparison.OrdinalIgnoreCase))
-            return uri.Host.Equals("download", StringComparison.OrdinalIgnoreCase) && DownloadId(uri) is not null
-                ? NavigationDecision.Download
-                : NavigationDecision.Block;
+            return uri.Host.ToLowerInvariant() switch
+            {
+                "download" when DownloadId(uri) is not null => NavigationDecision.Download,
+                "session" when uri.AbsolutePath is "" or "/" => NavigationDecision.Session,
+                _ => NavigationDecision.Block,
+            };
 
         // Our own host any other way (plain http, another port, credentials
         // in the URL) is never loaded, and not bounced to the browser either.
@@ -64,7 +69,7 @@ public static class NavigationPolicy
     public static bool AllowsSubframe(string? url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && SubframeSchemes.Contains(uri.Scheme);
 
-    /// <summary>The t= token of a download signal, or null.</summary>
+    /// <summary>The t= token of a bridge signal (download, session), or null.</summary>
     public static string? DownloadToken(Uri uri)
     {
         foreach (var pair in uri.Query.TrimStart('?').Split('&'))

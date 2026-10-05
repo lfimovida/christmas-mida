@@ -57,6 +57,7 @@
 
 	<ItemGroup>
 		<PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
+		<PackageReference Include="OneSignalSDK.DotNet" Version="6.4.0" />
 	</ItemGroup>
 
 </Project>
