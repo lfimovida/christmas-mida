@@ -749,11 +749,30 @@ class ProcessManagementController extends Controller
     public const TYPE_CHANGE_STAGE_LOCKED_REFUSAL = 'Só a gestão de crédito pode mudar o tipo depois da documentação submetida: '
         . 'mudar o tipo reabre a documentação e devolve o processo a «Documentos requisitados».';
 
+    /**
+     * LF-100475 (André, 06/10): a partir de uma etapa do banco (as de
+     * rejectBankStageForNonCreditRole, #524) reabrir por mudança de tipo desfaz a
+     * aprovação da equipa de crédito — só CreditManager, CEO e a Gestora de
+     * Crédito atribuída o podem, mesmo com o direito de etapa (Coordenador,
+     * Diretor de Equipa).
+     */
+    public const TYPE_CHANGE_BANK_STAGE_REFUSAL = 'Só a gestão de crédito pode mudar o tipo depois do envio aos bancos';
+
     private function typeChangeLockedByStage(Proposal $proposal): bool
     {
-        return ($proposal->docs_submitted_at || $proposal->docs_approved_at)
-            && Proposal::stageIsPastDocsRequested($proposal->stage)
-            && !$this->canEditProposal($proposal, 'stage');
+        return $this->typeChangeLockedReason($proposal) !== null;
+    }
+
+    private function typeChangeLockedReason(Proposal $proposal): ?string
+    {
+        if (!($proposal->docs_submitted_at || $proposal->docs_approved_at)
+            || !Proposal::stageIsPastDocsRequested($proposal->stage)) {
+            return null;
+        }
+        if (in_array($proposal->stage, self::BANK_STAGES, true) && !$this->canManageDocsValidation($proposal)) {
+            return self::TYPE_CHANGE_BANK_STAGE_REFUSAL;
+        }
+        return $this->canEditProposal($proposal, 'stage') ? null : self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL;
     }
 
     /**
@@ -810,7 +829,7 @@ class ProcessManagementController extends Controller
         // for a user without the stage right, so the UI never gets here. This
         // is the guard for a direct POST: refuse before writing anything.
         if ($this->typeChangeLockedByStage($proposal)) {
-            return back()->withErrors(['docs_resend' => self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL]);
+            return back()->withErrors(['docs_resend' => $this->typeChangeLockedReason($proposal)]);
         }
 
         $oldTypeLabel = ($validated['old_financing_type'] ?? null) ?: '—';
@@ -4955,7 +4974,7 @@ class ProcessManagementController extends Controller
             'canDeleteDocuments' => $this->canEditProposal($proposal, 'delete_document'),
             'canEditFundingDetails' => $this->canEditProposal($proposal, 'funding_details'),
             // LF-100475 — o tipo fica bloqueado (com a razão) para quem não pode devolver a etapa.
-            'financingTypeLockedReason' => $this->typeChangeLockedByStage($proposal) ? self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL : null,
+            'financingTypeLockedReason' => $this->typeChangeLockedReason($proposal),
             // Valor de Aquisição — restricted to the credit-management roles only.
             'canEditAcquisition' => in_array(
                 Auth::user()?->getRoleNames()->first(),
@@ -11016,9 +11035,9 @@ class ProcessManagementController extends Controller
         // deste mesmo envio), para nunca ficar tipo novo com documentos velhos.
         if (($validated['financing_type'] ?? null) !== $oldType && $this->typeChangeLockedByStage($proposal)) {
             if ($request->header('X-Inertia')) {
-                return redirect()->back()->withErrors(['financing_type' => self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL]);
+                return redirect()->back()->withErrors(['financing_type' => $this->typeChangeLockedReason($proposal)]);
             }
-            return response()->json(['success' => false, 'message' => self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL], 422);
+            return response()->json(['success' => false, 'message' => $this->typeChangeLockedReason($proposal)], 422);
         }
         $fundingProposal->financing_type = $validated['financing_type'] ?? null;
         $fundingProposal->notes = $validated['notes'] ?? null;
