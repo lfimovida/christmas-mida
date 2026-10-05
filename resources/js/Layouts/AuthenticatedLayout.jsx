@@ -76,12 +76,15 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                 baixo do aviso, sem receber o clique. Abaixo dessa altura fica
                 com os 300 px que já tem nos ecrãs pequenos; o herói é só fundo
                 decorativo. LF-100418: no telemóvel, com o aviso aberto, desce
-                a 180 px (regra `lf-hero-above-cookies` em app.css). */}
+                a 180 px (regra `lf-hero-above-cookies` em app.css).
+                LF-100369 F1: sem o carrossel (fora da página inicial) o herói
+                não tem altura mínima, e a regra dos 180 px não se aplica (só
+                encolhe, nunca faz crescer). */}
             <header
                 style={{
                     backgroundPosition: "bottom"
                 }}
-                className={`lf-hero-above-cookies bg-hero w-full pb-6 pt-4 px-4 sm:pb-8 sm:pt-6 sm:px-6 lg:pt-12 lg:px-12 bg-neutral-900 ${showNews ? "min-h-[300px] [@media(min-width:1024px)_and_(min-height:801px)]:min-h-[450px]" : ""}`}
+                className={`bg-hero w-full pb-6 pt-4 px-4 sm:pb-8 sm:pt-6 sm:px-6 lg:pt-12 lg:px-12 bg-neutral-900 ${showNews ? "lf-hero-above-cookies min-h-[300px] [@media(min-width:1024px)_and_(min-height:801px)]:min-h-[450px]" : ""}`}
             >
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-0">
                     {/* Logo and Hamburger - Always aligned in same row */}
