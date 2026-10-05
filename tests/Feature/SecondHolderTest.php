@@ -592,6 +592,66 @@ class SecondHolderTest extends TestCase
         $this->assertSame(0, ProposalRgpdConsent::where('account_holder_id', $holder->id)->count());
     }
 
+    /**
+     * LF-100488: o 2.º titular removido não fica na linha «2.º titular
+     * adicionado» nem nas linhas de log de outros tipos (pedido RGPD, lembretes).
+     * Ficam os registos (evento, estado, datas, message_id); o 1.º titular
+     * não é tocado.
+     */
+    public function test_removing_the_added_titular_purges_his_history_lines_and_email_log_rows(): void
+    {
+        $ph = \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+        $proposal = $this->makeProcess('Documentos em validação');
+        $this->addHolder($this->creditManager, $proposal)->assertSessionHasNoErrors();
+
+        $mk = fn (string $type, string $email, string $name) => \App\Models\ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => $type,
+            'recipient_email' => $email, 'recipient_name' => $name,
+            'subject' => 'Pedido para ' . $name, 'context' => ['reminder_day' => 3],
+            'dedupe_key' => $type . '-k', 'sent_at' => now()->subDay(),
+        ]);
+        $mk('rgpd_consent_request', 'MARIA@teste.pt', 'Maria Santos');
+        $mk('rgpd_consent_reminder', 'maria@teste.pt', 'Maria Santos');
+        $kept = $mk('rgpd_consent_request', 'joao@teste.pt', 'João Silva');
+
+        // Uma linha de outro processo com o mesmo endereço não é tocada.
+        $other = $this->makeProcess('Novo');
+        $otherLog = \App\Models\ProposalEmailLog::create([
+            'proposal_id' => $other->id, 'email_type_key' => 'rgpd_consent_request',
+            'recipient_email' => 'maria@teste.pt', 'recipient_name' => 'Maria Santos',
+            'subject' => 'x', 'sent_at' => now(),
+        ]);
+
+        $historyIds = ProposalStatusHistory::where('proposal_id', $proposal->id)->pluck('id');
+        $this->assertTrue(ProposalStatusHistory::where('proposal_id', $proposal->id)
+            ->where('description', 'like', '%Maria Santos (maria@teste.pt)%')->exists(), 'fixture: a linha de adição existe');
+        $logCount = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)->count();
+
+        $this->removeAddedHolder($this->creditManager, $proposal);
+
+        // Linhas de histórico: o evento fica, o nome e o email saem.
+        foreach (ProposalStatusHistory::where('proposal_id', $proposal->id)->get() as $h) {
+            $this->assertStringNotContainsStringIgnoringCase('Maria', (string) $h->description);
+            $this->assertStringNotContainsStringIgnoringCase('maria@teste.pt', (string) $h->description);
+        }
+        $added = ProposalStatusHistory::whereIn('id', $historyIds)->where('description', 'like', '2.º titular adicionado:%')->first();
+        $this->assertNotNull($added, 'o evento da adição fica no histórico');
+        $this->assertStringContainsString($ph, $added->description);
+
+        // Logs: todas as linhas a ele endereçadas, de qualquer tipo, sem nome/endereço; as linhas ficam.
+        $logs = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)->get();
+        $this->assertSame($logCount, $logs->count());
+        $this->assertSame([], $logs->filter(fn ($l) => stripos((string) $l->recipient_email, 'maria') !== false
+            || stripos((string) $l->recipient_name, 'Maria') !== false || stripos((string) $l->subject, 'Maria') !== false)->all());
+        $this->assertContains('rgpd_consent_reminder', $logs->where('recipient_email', $ph)->pluck('email_type_key')->all());
+        $this->assertContains('rgpd_consent_request', $logs->where('recipient_email', $ph)->pluck('email_type_key')->all());
+
+        // O 1.º titular e o outro processo ficam como estavam.
+        $this->assertSame('joao@teste.pt', $kept->fresh()->recipient_email);
+        $this->assertSame('João Silva', $kept->fresh()->recipient_name);
+        $this->assertSame('maria@teste.pt', $otherLog->fresh()->recipient_email);
+    }
+
     public function test_a_titular_registered_with_the_process_can_never_be_removed(): void
     {
         $proposal = $this->makeProcess('Documentos em validação');

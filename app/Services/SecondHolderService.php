@@ -324,6 +324,65 @@ class SecondHolderService
     }
 
     /**
+     * LF-100488: o que sobra do 2.º titular depois do #553 — a linha de histórico
+     * «2.º titular adicionado: <nome> (<email>)» (e qualquer outra que o nomeie)
+     * e as linhas de `proposal_email_logs` de TODOS os tipos que lhe foram
+     * endereçados (pedido de consentimento RGPD, lembretes…). Recebem o
+     * placeholder da retirada; as linhas, o estado, as datas e o message_id ficam
+     * (o registo do evento sobrevive, a pessoa não).
+     *
+     * O histórico não guarda o holder_id: a linha é reconhecida pelo email dele
+     * ou pelo nome (palavra inteira, sem maiúsculas), só neste processo. Corre
+     * antes de $holder->delete(), enquanto o nome e o endereço são conhecidos.
+     */
+    private static function purgeHistoryAndEmailLogs(Proposal $proposal, AccountHolder $holder): void
+    {
+        $placeholder = RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+        $name  = trim((string) $holder->name);
+        $email = trim((string) $holder->email);
+
+        $patterns = [];
+        if ($email !== '') {
+            $patterns[] = '/' . preg_quote($email, '/') . '/iu';
+        }
+        if (mb_strlen($name) >= 2) {
+            $patterns[] = '/(?<![\p{L}\p{N}])' . preg_quote($name, '/') . '(?![\p{L}\p{N}])/iu';
+        }
+        $scrub = fn (?string $text) => $patterns === [] || $text === null
+            ? $text
+            : preg_replace($patterns, $placeholder, $text);
+
+        ProposalStatusHistory::where('proposal_id', $proposal->id)->orderBy('id')->each(
+            function ($history) use ($scrub) {
+                $clean = $scrub($history->description);
+                if ($clean !== null && $clean !== $history->description) {
+                    DB::table('proposal_status_histories')->where('id', $history->id)->update([
+                        'description' => $clean,
+                        'updated_at'  => now(),
+                    ]);
+                }
+            }
+        );
+
+        if ($email === '') {
+            return;
+        }
+
+        DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->whereRaw('LOWER(TRIM(recipient_email)) = ?', [mb_strtolower($email)])
+            ->orderBy('id')
+            ->each(function ($row) use ($scrub, $placeholder) {
+                DB::table('proposal_email_logs')->where('id', $row->id)->update([
+                    'recipient_email' => $placeholder,
+                    'recipient_name'  => $placeholder,
+                    'subject'         => $scrub($row->subject),
+                    'updated_at'      => now(),
+                ]);
+            });
+    }
+
+    /**
      * Remove a titular who was added to a running process, and put the process
      * back where it was.
      *
@@ -392,6 +451,11 @@ class SecondHolderService
 
             self::purgeClientEmailTraces($proposal, $holder);
 
+            // LF-100488: o resto do rasto dele neste processo — as linhas de
+            // histórico que o nomeiam e os logs de email de qualquer tipo
+            // que lhe foram endereçados.
+            self::purgeHistoryAndEmailLogs($proposal, $holder);
+
             // LF-1459: os links «Responder com o documento assinado» deste
             // titular morrem com ele — sem titular, o que ali entrasse não
             // teria dono. Só se fecham; o registo do envio fica.
@@ -424,8 +488,7 @@ class SecondHolderService
                 'proposal_id'        => $proposal->id,
                 'proposal_status_id' => $proposal->proposal_status_id,
                 'user_id'            => $actor->id,
-                'description'        => 'Titular acrescentado removido: ' . $holderName
-                    . '. Os documentos e o consentimento RGPD dele foram apagados.'
+                'description'        => 'Titular acrescentado removido. Os documentos e o consentimento RGPD dele foram apagados.'
                     . ($restoredTo ? ' Processo reposto em «' . $restoredTo . '».' : ''),
             ]);
         });
