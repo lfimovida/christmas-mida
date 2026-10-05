@@ -6009,7 +6009,14 @@ class ProcessManagementController extends Controller
             }
         }
 
-        \App\Services\EmailNotificationService::send($typeKey, $data, $proposal, $holder->email);
+        // Chaves literais em cada send(): o ClientFacingKeysCoverageTest (LF-100152)
+        // deriva CLIENT_FACING_KEYS lendo-as do código; uma variável derrota-o.
+        match ($typeKey) {
+            'funding_cancelled_client' => \App\Services\EmailNotificationService::send('funding_cancelled_client', $data, $proposal, $holder->email),
+            'funding_approved_client'  => \App\Services\EmailNotificationService::send('funding_approved_client', $data, $proposal, $holder->email),
+            'funding_deeded_client'    => \App\Services\EmailNotificationService::send('funding_deeded_client', $data, $proposal, $holder->email),
+            default => throw new \InvalidArgumentException("Tipo de email ao cliente desconhecido: {$typeKey}"),
+        };
         $clientEmailTypes[] = $typeKey;
     }
 
