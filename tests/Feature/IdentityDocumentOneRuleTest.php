@@ -397,9 +397,10 @@ class IdentityDocumentOneRuleTest extends TestCase
 
     /**
      * O apagar do painel do processo de crédito (processos/documents/{id})
-     * também serve o CC. Um TeamDirector INTERNO passa o canEditProposal()
+     * também serve o CC. Um TeamDirector INTERNO passava o canEditProposal()
      * (is_interno + equipa) e apagava por aqui o CC de crédito que as outras
-     * portas lhe recusam.
+     * portas lhe recusam. Desde a LF-100446 já não apaga nada no crédito — nem
+     * o CC nem os outros documentos —, com ou sem a caixa.
      */
     public function test_the_process_panel_delete_applies_the_same_rule_to_the_cc(): void
     {
@@ -411,9 +412,9 @@ class IdentityDocumentOneRuleTest extends TestCase
         $payslip = new Document();
         $payslip->forceFill(['name' => 'Recibo.pdf', 'path' => $path, 'size' => 15, 'proposal_id' => $proposal->id])->save();
 
-        // Âncora: o mesmo diretor apaga um documento que não é de identidade.
-        $this->actingAs($td)->delete(route('process.delete-document', ['documentId' => $payslip->id]))->assertSuccessful();
-        $this->assertDatabaseMissing('documents', ['id' => $payslip->id]);
+        // LF-100446: o is_interno deixou de lhe dar os outros documentos.
+        $this->actingAs($td)->delete(route('process.delete-document', ['documentId' => $payslip->id]))->assertForbidden();
+        $this->assertDatabaseHas('documents', ['id' => $payslip->id]);
 
         $this->actingAs($td)->delete(route('process.delete-document', ['documentId' => $cc->id]))->assertForbidden();
         $this->assertDatabaseHas('documents', ['id' => $cc->id]);
@@ -536,8 +537,10 @@ class IdentityDocumentOneRuleTest extends TestCase
     /**
      * GET processos/{id}/docs/download-selected serve os documentos que se
      * escolhem no painel do processo — CC incluído. O Diretor de Operações,
-     * interno, passa o canViewProposalDocuments() (vê todos os processos) e
-     * levava por aqui o CC que as outras duas portas lhe recusam.
+     * interno, passava o canViewProposalDocuments() (vê todos os processos) e
+     * levava por aqui o CC que as outras duas portas lhe recusam. Desde a
+     * LF-100446 o ZIP segue a regra por cargo dos documentos do processo, que
+     * o deixa de fora com ou sem a caixa.
      */
     public function test_the_process_zip_applies_the_same_rule_to_the_cc(): void
     {
@@ -552,9 +555,11 @@ class IdentityDocumentOneRuleTest extends TestCase
         $url = fn (array $ids) => "/processos/{$proposal->id}/docs/download-selected?ids=" . implode(',', $ids);
 
         $od = $this->user('OperationsDirector', true);
-        // Âncora: o mesmo diretor continua a descarregar o resto do processo.
-        $this->actingAs($od)->get($url([$payslip->id]))->assertOk();
-        $this->actingAs($od)->get($url([$cc->id]))->assertNotFound();
+        $this->actingAs($od)->get($url([$payslip->id]))->assertForbidden();
+        $this->actingAs($od)->get($url([$cc->id]))->assertForbidden();
+
+        // O Diretor Financeiro (cargo transversal nas duas regras) leva os dois.
+        $this->actingAs($this->user('FinancialDirector', false))->get($url([$payslip->id, $cc->id]))->assertOk();
 
         // E quem a regra deixa entrar leva o CC pelo mesmo caminho.
         $this->actingAs($this->user('CEO', false))->get($url([$cc->id]))->assertOk();
@@ -629,14 +634,15 @@ class IdentityDocumentOneRuleTest extends TestCase
         $this->actingAs($od)->get(route('documents.view', $slotCc->id))->assertForbidden();
         $this->actingAs($od)->get(route('documents.edit', $slotCc->id))->assertNotFound();
         $zip = fn (array $ids) => "/processos/{$proposal->id}/docs/download-selected?ids=" . implode(',', $ids);
-        $this->actingAs($od)->get($zip([$payslip->id]))->assertOk();
-        $this->actingAs($od)->get($zip([$slotCc->id]))->assertNotFound();
+        // LF-100446: o ZIP já lhe recusa o processo inteiro.
+        $this->actingAs($od)->get($zip([$payslip->id]))->assertForbidden();
+        $this->actingAs($od)->get($zip([$slotCc->id]))->assertForbidden();
 
         // A rede comercial, mesmo interna e com o processo na equipa, fica fora
         // do crédito — a ler e a apagar pelo painel.
         [$td] = $this->scenario('TeamDirector', true, 'none', 'seguros');
         $proposal->forceFill(['creator_id' => $this->user('Consultant', false, true, $td)->id])->save();
-        $this->actingAs($td)->get(route('documents.view', $payslip->id))->assertOk();
+        $this->actingAs($td)->get(route('documents.view', $payslip->id))->assertForbidden();
         $this->actingAs($td)->get(route('documents.view', $slotCc->id))->assertForbidden();
         $this->actingAs($td)->delete(route('process.delete-document', ['documentId' => $slotCc->id]))->assertForbidden();
         $this->assertDatabaseHas('documents', ['id' => $slotCc->id]);

@@ -223,25 +223,26 @@ class DocumentsController extends Controller
     }
 
     /**
-     * Companion to ProcessManagementController::canViewProposalDocuments (LF-253),
-     * and deliberately STRICTER than it: that one ends in a bare
-     * `return (bool) $user->is_interno`, so any internal user sees any process's
-     * documents. This one additionally demands creator/assigned/team-member. The
-     * consequence to know about: an internal user who can open a process page but
-     * has no relationship to it sees the document list render and gets 403 on
-     * every link. That is the more correct behaviour of the two — closing the gap
-     * means moving canViewProposalDocuments here, not loosening this.
+     * Os documentos (não-identidade) de uma proposta, pela porta genérica.
      *
-     * The two have to agree, because this endpoint is now the single chokepoint
-     * for every process document. The process page hides the documentation from
-     * an EXTERNAL consultant — but this route granted it to any creator, so the
-     * same consultant could still read every document of a process of theirs by
-     * asking for /documentos/{id}/ver directly. `is_interno` is therefore a
-     * necessary condition here too.
+     * LF-100446: num processo de CRÉDITO a regra é a do detalhe, e só ela —
+     * ProcessManagementAccess::canViewDocuments, por cargo e relação ao
+     * processo, sem o is_interno (decisão do André de 05/10/2026, a extensão
+     * da decisão 3 da LF-100415). Antes esta porta tinha a sua própria versão
+     * (is_interno + criador/responsável/equipa) e as duas discordavam: um
+     * TeamDirector interno abria aqui os recibos do processo de um consultor
+     * seu, que o detalhe e o CC lhe recusam.
+     *
+     * Nos SEGUROS fica a regra de sempre (LF-253) — fora do âmbito da
+     * LF-100446, que é o processo de crédito.
      */
     private function userCanSeeProposal(\App\Models\Proposal $proposal, \App\Models\User $user): bool
     {
-        // These two see every credit process in the system.
+        if ((int) $proposal->business_sector_id === \App\Support\IdentityDocumentAccess::CREDIT_SECTOR_ID) {
+            return \App\Support\ProcessManagementAccess::canViewDocuments($user, $proposal);
+        }
+
+        // These two see every proposal in the system.
         if ($user->hasAnyRole(['CreditManager', 'CEO'])) {
             return true;
         }
@@ -254,9 +255,7 @@ class DocumentsController extends Controller
         // Ahead of the is_interno gate on purpose (#191 review, MEDIUM-1).
         // `is_interno` was added with ->default(false) and never backfilled, so
         // an OD/FD whose box was never ticked would lose every process document
-        // on deploy — including the commission-receipt flow. These two roles are
-        // internal by definition; don't make their access depend on a column
-        // nobody has maintained. (An is_interno audit is still worth running.)
+        // on deploy — including the commission-receipt flow.
         if ($user->hasAnyRole(['OperationsDirector', 'FinancialDirector'])) {
             return true;
         }
@@ -266,8 +265,7 @@ class DocumentsController extends Controller
             return false;
         }
 
-        // Internal still needs a relationship to this process — being internal
-        // on its own was never enough on this endpoint.
+        // Internal still needs a relationship to this proposal.
         if ($proposal->creator_id === $user->id || $proposal->assigned_id === $user->id) {
             return true;
         }

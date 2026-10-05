@@ -295,7 +295,7 @@ class ProcessManagementController extends Controller
         }
 
         // LF-253: o Consultor pode SUBMETER documentos no seu próprio processo,
-        // mesmo sendo rede comercial (is_interno=false) — submeter é o que o
+        // mesmo sendo rede comercial — submeter é o que o
         // cartão exige, ao contrário de ver (canViewProposalDocuments continua a
         // recusá-lo) ou apagar. Fica ANTES do bloqueio geral aos externos para
         // que a submissão do consultor não caia nele. Só upload, só o próprio
@@ -307,8 +307,11 @@ class ProcessManagementController extends Controller
             return true;
         }
 
-        // External users (rede comercial) cannot manage client documents in credit processes
-        if (in_array($action, ['upload_document', 'delete_document']) && !$user->is_interno) {
+        // LF-100446: carregar e apagar documentos do cliente é da equipa de
+        // crédito — CreditManager/CEO e a GC atribuída (acima) — e, só
+        // carregar, do Consultor no seu. Ninguém mais, com ou sem a caixa
+        // is_interno («Interno (pagamento de salário)»), que deixou de decidir.
+        if (in_array($action, ['upload_document', 'delete_document'], true)) {
             return false;
         }
 
@@ -2099,10 +2102,6 @@ class ProcessManagementController extends Controller
         return in_array($user_role, ['CreditManager', 'CEO']);
     }
 
-    /**
-     * Check if user can view client documents on a credit proposal.
-     * Only CEO/CreditManager or internal users (is_interno) are allowed.
-     */
     /**
      * Map of user-id => name for everyone who can hold a process as its
      * Gestor(a) de Crédito — every CreditTeamManager AND the Super Gestor(a).

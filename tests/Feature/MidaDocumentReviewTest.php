@@ -448,8 +448,10 @@ class MidaDocumentReviewTest extends TestCase
         $insideOldScope->update(['creator_id' => $child->id]);
         $registry = app(MidaToolRegistry::class);
 
-        // Documentary review follows the platform; unrelated tools retain their old scope.
-        $this->review($outsideOldScope, $director);
+        // Documentary review follows the platform: since LF-100446 a TeamDirector
+        // gets no credit documents (is_interno no longer decides); unrelated
+        // tools retain their old scope.
+        $this->assertFalse($this->toolResult($outsideOldScope->id, $director)[0]);
         $list = json_decode($registry->execute('list_processes', [], $director)['content'], true);
         $this->assertSame([$insideOldScope->id], array_column($list['processes'], 'id'));
         $this->assertFalse($registry->execute('get_process', ['id' => $outsideOldScope->id], $director)['ok']);
@@ -463,20 +465,21 @@ class MidaDocumentReviewTest extends TestCase
 
     public function test_internal_structure_and_self_only_roles_match_platform_scope(): void
     {
-        $p = $this->process();
-        $director = $this->user('TeamDirector', ['is_interno' => true]);
-        $child = $this->user('Consultant', ['supervisor_id' => $director->id]);
-        $this->assertFalse($this->toolResult($p->id, $director)[0]);
-        $p->update(['creator_id' => $child->id]);
-        $this->review($p, $director);
-        $director->update(['is_interno' => false]);
-        $this->assertFalse($this->toolResult($p->id, $director)[0]);
-        $admin = $this->user('AdministrativeCoordinator', ['is_interno' => true]);
-        $this->assertFalse($this->toolResult($p->id, $admin)[0]);
-        $p->update(['assigned_id' => $admin->id]);
-        $this->review($p, $admin);
-        foreach (['CEO', 'OperationsDirector', 'FinancialDirector'] as $role) {
-            $this->review($p, $this->user($role, ['is_interno' => true]));
+        // LF-100446: por cargo, nunca pelo is_interno — cada caso com a caixa a 1 e a 0.
+        foreach ([true, false] as $interno) {
+            $p = $this->process();
+            $director = $this->user('TeamDirector', ['is_interno' => $interno]);
+            $child = $this->user('Consultant', ['supervisor_id' => $director->id]);
+            $p->update(['creator_id' => $child->id]);
+            $this->assertFalse($this->toolResult($p->id, $director)[0], 'a rede comercial não revê o crédito');
+            $admin = $this->user('AdministrativeCoordinator', ['is_interno' => $interno]);
+            $this->assertFalse($this->toolResult($p->id, $admin)[0]);
+            $p->update(['assigned_id' => $admin->id]);
+            $this->review($p, $admin);
+            foreach (['CEO', 'FinancialDirector'] as $role) {
+                $this->review($p, $this->user($role, ['is_interno' => $interno]));
+            }
+            $this->assertFalse($this->toolResult($p->id, $this->user('OperationsDirector', ['is_interno' => $interno]))[0]);
         }
     }
 
