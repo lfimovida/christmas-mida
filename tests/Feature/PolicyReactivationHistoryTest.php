@@ -433,6 +433,27 @@ class PolicyReactivationHistoryTest extends TestCase
         $this->assertEqualsWithDelta(100.00, (float) $reversal->total_commission, 0.001);
     }
 
+    /**
+     * A false cancellation in the SAME month as the recovery's business date
+     * (back on 1 Jul, falsely cancelled 20 Jul, clawed back in August) sits
+     * inside the date window; only "latest row is 'active'" refuses the 'R'.
+     */
+    public function test_a_self_heal_in_the_recovery_month_gets_no_reversal_credit(): void
+    {
+        $policy = $this->cancelledPolicy('07/910025', '2026-06-05');
+        $this->seedClawback($policy, 6, 100.00, '2026-06-05');
+        $policy->update(['cancel_date' => null, 'cancellation_cycle_year' => null, 'cancellation_cycle_month' => null]);
+        PolicyStatusHistory::create(['policy_id' => $policy->id, 'status' => 'reactivated', 'effective_date' => '2026-07-01']);
+        $this->assertEqualsWithDelta(100.00, (float) $this->reversalIn($policy, 7)?->total_commission, 0.001);
+
+        PolicyStatusHistory::create(['policy_id' => $policy->id, 'status' => 'cancelled', 'effective_date' => '2026-07-20']);
+        PolicyStatusHistory::create(['policy_id' => $policy->id, 'status' => 'active', 'effective_date' => '2026-07-20',
+            'notes' => PolicyStatusHistory::NOTE_FALSE_CANCELLATION_LIFTED]);
+        $this->seedClawback($policy, 8, 100.00, '2026-07-20');
+
+        $this->assertNull($this->octoberReversal($policy));
+    }
+
     private function reversalIn(Policy $policy, int $month): ?CommissionPolicy
     {
         $user = User::find($policy->user_id);
