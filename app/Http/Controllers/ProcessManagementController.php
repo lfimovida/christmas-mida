@@ -4018,17 +4018,22 @@ class ProcessManagementController extends Controller
             ];
         };
 
+        $noteRecipientHolders = \App\Services\WhatsAppService::holdersOf($proposal)->keyBy('id');
         $processNotes = \App\Models\ProcessNote::where('proposal_id', $proposal->id)
             ->with('user')
             ->orderBy('created_at', 'desc')
             ->get()
-            ->map(function ($note) use ($noteRoleInfo) {
+            ->map(function ($note) use ($noteRoleInfo, $noteRecipientHolders) {
                 $info = $noteRoleInfo($note->user);
                 return [
                     'id' => $note->id,
                     'note' => $note->note,
                     'assigned_to' => $note->assigned_to,
                     'delivery_channels' => $note->delivery_channels ?? [],
+                    // LF-100467: a quem do casal a nota ao cliente foi dirigida.
+                    'recipient_label' => ($h = $noteRecipientHolders->get($note->recipient_holder_id))
+                        ? (($h->first_holder ? '1.º titular' : '2.º titular') . ' ' . $h->name)
+                        : null,
                     'user' => [
                         'id' => $note->user->id,
                         'name' => $note->user->name,
@@ -4769,6 +4774,11 @@ class ProcessManagementController extends Controller
                     'id',
                     $messages->pluck('account_holder_id')->filter()->unique()
                 )->get()->keyBy('id');
+                // LF-100467: num casal com o MESMO telefone o webhook só sabe
+                // atribuir a mensagem a um dos dois (o mais recente), por isso
+                // «titular 1/2 (número partilhado)» é a verdade que a plataforma
+                // tem, em vez de um nome que pode ser o do outro.
+                $processHolders = \App\Services\WhatsAppService::holdersOf($proposal);
                 // «Guardar como documento» cria um documento do processo: pede
                 // ver os documentos E poder carregá-los.
                 $canSaveWhatsAppMedia = $canViewDocuments
@@ -4815,9 +4825,13 @@ class ProcessManagementController extends Controller
                     // Null when the phone matched nobody on this process — an
                     // unlabelled message is honest there, and the panel says so.
                     'holder_label'      => ($h = $holders->get($m->account_holder_id))
-                        ? ($h->first_holder ? '1.º titular' : '2.º titular')
+                        ? (($m->direction === 'inbound' && \App\Services\WhatsAppService::sharesPhoneWithAnotherHolder($processHolders, $h))
+                            ? 'Titular 1/2 (número partilhado)'
+                            : ($h->first_holder ? '1.º titular' : '2.º titular'))
                         : null,
-                    'holder_name'       => $isCoordinator ? null : $holders->get($m->account_holder_id)?->name,
+                    'holder_name'       => ($isCoordinator || ($m->direction === 'inbound' && ($h = $holders->get($m->account_holder_id)) && \App\Services\WhatsAppService::sharesPhoneWithAnotherHolder($processHolders, $h)))
+                        ? null
+                        : $holders->get($m->account_holder_id)?->name,
                     // O ficheiro da mensagem (LF-100371), com a mesma regra dos
                     // documentos do processo: quem não os vê sabe que houve um
                     // ficheiro, mas não o nome nem o caminho para o abrir.
@@ -4830,7 +4844,7 @@ class ProcessManagementController extends Controller
             // sent right now (Meta's 24h customer-service window anchored on the
             // client's last inbound message) and, when it may not, why — so the
             // UI can hint that only approved templates remain available.
-            'whatsappMeta' => (function () use ($proposal, $canViewDocuments) {
+            'whatsappMeta' => (function () use ($proposal, $canViewDocuments, $isCoordinator) {
                 $state = \App\Services\WhatsAppService::replyStateFor($proposal);
 
                 // The OTHER live processes reachable on the same number.
@@ -4896,7 +4910,24 @@ class ProcessManagementController extends Controller
                         ])->values()->all();
                 }
 
+                // LF-100467: os destinatários possíveis de uma nota ao cliente,
+                // cada um com o seu estado de resposta. O 1.º titular é o
+                // predefinido; o seletor do compositor mostra o telefone e o
+                // email de cada um para o destino ser visível antes de enviar.
+                $recipients = \App\Services\WhatsAppService::holdersOf($proposal)
+                    ->map(fn ($h) => [
+                        'id'          => $h->id,
+                        'label'       => $h->first_holder ? '1.º titular' : '2.º titular',
+                        'name'        => $isCoordinator ? null : $h->name,
+                        'phone'       => $isCoordinator ? null : $h->phone_number,
+                        'email'       => $isCoordinator ? null : $h->email,
+                        'reply_state' => \App\Services\WhatsAppService::replyStateFor($proposal, $h)['state'],
+                    ])->values()->all();
+                $defaultRecipient = \App\Services\WhatsAppService::defaultRecipientFor($proposal);
+
                 return [
+                    'recipients'                  => $recipients,
+                    'default_recipient_id'        => $defaultRecipient?->id,
                     'reply_state'                 => $state['state'],
                     'window_expires_at_formatted' => $state['window_expires_at']?->format('d-m-Y H:i'),
                     'other_processes_same_phone'  => $others,
@@ -6900,6 +6931,10 @@ class ProcessManagementController extends Controller
             // a seguir ao texto da nota. O limite do validador é o maior da Meta
             // (documento, 100 MB); o de cada tipo é verificado abaixo.
             'whatsapp_attachment' => 'nullable|file|max:102400',
+            // LF-100467: o titular a quem a nota ao cliente vai (WhatsApp e
+            // email). Ausente (API, Mida) = o 1.º titular; nunca «quem escreveu
+            // por último». Tem de ser titular DESTE processo (verificado abaixo).
+            'holder_id' => 'nullable|integer',
         ]);
 
         // Normalise + whitelist the recipient tokens; drop anything unknown.
@@ -6909,6 +6944,20 @@ class ProcessManagementController extends Controller
 
         if (!$this->canEditProposal($proposal, 'add_note')) {
             abort(403, 'You do not have permission to add notes to this process');
+        }
+
+        // LF-100467: destinatário explícito da cópia ao cliente. Um titular de
+        // outro processo (ou inexistente) é um pedido inválido, não um envio.
+        $noteHolders = \App\Services\WhatsAppService::holdersOf($proposal);
+        if (!empty($validated['holder_id'])) {
+            $recipientHolder = $noteHolders->firstWhere('id', (int) $validated['holder_id']);
+            if (!$recipientHolder) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'holder_id' => 'O titular escolhido não pertence a este processo.',
+                ]);
+            }
+        } else {
+            $recipientHolder = \App\Services\WhatsAppService::defaultRecipientFor($proposal);
         }
 
         // LF-100472: «Recusado RGPD» está fechado e expurgado — uma nota dirigida
@@ -6942,6 +6991,11 @@ class ProcessManagementController extends Controller
             'note' => $validated['note'],
             'assigned_to' => !empty($targets) ? implode(',', $targets) : null,
             'delivery_channels' => !empty($validated['delivery_channels']) ? array_values($validated['delivery_channels']) : null,
+            // Só quando a nota segue mesmo ao cliente por email ou WhatsApp.
+            'recipient_holder_id' => in_array('cliente', $targets, true)
+                && array_intersect(['email', 'whatsapp'], $validated['delivery_channels'] ?? []) !== []
+                ? $recipientHolder?->id
+                : null,
         ]);
 
         // Load the user relationship
@@ -7071,8 +7125,8 @@ class ProcessManagementController extends Controller
                     }
                 }
                 if (in_array('cliente', $targets, true)) {
-                    $holders = $proposal->proposalDetails?->accountHolders;
-                    $holder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
+                    // LF-100467: o titular escolhido (por omissão o 1.º).
+                    $holder = $recipientHolder;
                     if ($holder && filter_var($holder->email, FILTER_VALIDATE_EMAIL)) {
                         // is_client: só a cópia do CLIENTE mostra os contactos da
                         // GC atribuída no rodapé (LF-100134); internos/parceiro
@@ -7247,7 +7301,7 @@ class ProcessManagementController extends Controller
             try {
                 // O mesmo estado que o painel da conversa mostra — uma só fonte
                 // de verdade para "posso escrever ao cliente agora?".
-                $state = \App\Services\WhatsAppService::replyStateFor($proposal);
+                $state = \App\Services\WhatsAppService::replyStateFor($proposal, $recipientHolder);
 
                 if ($state['state'] !== 'ok') {
                     // A interface desactiva a opção nestes estados, por isso
@@ -7263,8 +7317,10 @@ class ProcessManagementController extends Controller
                         default           => 'o canal não está disponível neste momento',
                     };
                 } else {
-                    $lastInbound = \App\Services\WhatsAppService::lastInboundFor($proposal);
-                    $waHolder = \App\Models\AccountHolder::find($lastInbound->account_holder_id);
+                    // LF-100467: o titular escolhido, nunca o do último inbound
+                    // (num casal com o mesmo número a mensagem recebida fica no
+                    // titular que o webhook apanhou primeiro).
+                    $waHolder = $recipientHolder;
                     $replyPhone = \App\Services\WhatsAppService::replyPhoneFor($waHolder);
 
                     if ($replyPhone === null) {
@@ -7287,7 +7343,7 @@ class ProcessManagementController extends Controller
                             $whatsappWentOut = true;
                         } else {
                             $sent = \App\Services\WhatsAppService::sendText(
-                                (bool) $waHolder?->whatsapp_opt_in,
+                                $waHolder ? \App\Services\WhatsAppService::optInFor($proposal, $waHolder) : false,
                                 $replyPhone,
                                 $processNote->note,
                                 $proposal,
@@ -7319,7 +7375,7 @@ class ProcessManagementController extends Controller
 
                             if (!$attachmentDuplicate) {
                                 $sentFile = \App\Services\WhatsAppService::sendMedia(
-                                    (bool) $waHolder?->whatsapp_opt_in,
+                                    $waHolder ? \App\Services\WhatsAppService::optInFor($proposal, $waHolder) : false,
                                     $replyPhone,
                                     $whatsappAttachment,
                                     $whatsappAttachmentMime,
