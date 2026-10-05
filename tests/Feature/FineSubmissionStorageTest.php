@@ -662,6 +662,14 @@ class FineSubmissionStorageTest extends TestCase
             ['file' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf')]
         );
         $fine = BankFine::where('proposal_id', $proposal->id)->firstOrFail();
+        // LF-100480: só se serve a FINE de um banco que o Mapa oferece.
+        $proposal->forceFill(['bank_choice_scenario_index' => 0])->save();
+        $fine->forceFill(['bank_name' => 'CGD'])->save();
+        \App\Models\FundingSimulationMap::create([
+            'proposal_id' => $proposal->id, 'scenario_index' => 0, 'scenario_name' => 'Cenário 1',
+            'scenario_type' => $fine->scenario_type,
+            'bank_name' => $fine->bank_name, 'prestacao' => '350,00€', 'duracao' => '30', 'seguro_vida' => '40,00€', 'multirriscos' => '20,00€',
+        ]);
 
         $response = $this->get(route('public.bank-choice.fine', [
             'token'  => $proposal->bank_choice_token,
