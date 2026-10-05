@@ -53,7 +53,7 @@ Route::get('/cookies', function () {
 // auth: these pages are shared on social media / WhatsApp.
 Route::get('/consultor/{slug}', [\App\Http\Controllers\MicrositeController::class, 'show'])->name('microsite.show');
 Route::post('/consultor/{slug}/contacto', [\App\Http\Controllers\MicrositeController::class, 'store'])
-    ->middleware('throttle:10,1')
+    ->middleware('throttle:microsite-contact')
     ->name('microsite.store');
 
 Route::get('/imobiliario', [RealEstateController::class, 'index'])->name('real-estate');
@@ -255,7 +255,7 @@ Route::group(['prefix' => 'publico'], function () {
     // withdrawing has to be as easy as giving, and the only withdrawal this page
     // offered cancelled the financing process along with it.
     Route::post('/rgpd/{token}/whatsapp', [\App\Http\Controllers\RgpdConsentController::class, 'updateWhatsAppConsent'])
-        ->middleware('throttle:10,1')
+        ->middleware('throttle:rgpd-whatsapp-consent')
         ->name('public.rgpd.whatsapp');
 
     // RGPD do proprietário num processo de imobiliário (LF-1166) — o mesmo
@@ -344,7 +344,7 @@ Route::middleware('auth')->group(function () {
     Route::prefix('admin/mida-assets')->name('admin.mida-assets.')->group(function () {
         Route::get('/', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'index'])->name('index');
         Route::get('/release-options', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'releaseOptions'])->name('release-options');
-        Route::post('/', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'store'])->middleware(['throttle:10,1', 'authz:manage'])->name('store');
+        Route::post('/', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'store'])->middleware(['throttle:mida-assets-upload', 'authz:manage'])->name('store');
         Route::get('/{release}/preview', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'preview'])->whereNumber('release')->name('preview');
         Route::get('/{release}/files/{slot}/{hash}.glb', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'previewFile'])->whereNumber('release')->name('file');
         Route::get('/{release}/environment/{hash}.glb', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'previewEnvironment'])->whereNumber('release')->name('environment');
@@ -755,7 +755,7 @@ Route::middleware('auth')->group(function () {
             ->whereNumber('proposalId')
             ->whereNumber('messageId')
             ->middleware('authz:canViewProposalDocuments,canEditProposal')
-            ->middleware('throttle:30,1')
+            ->middleware('throttle:process-whatsapp-save-document')
             ->name('process.whatsapp.media.save-document');
 
         // Throttled since LF-152: a note addressed to the client can now carry a
@@ -765,7 +765,7 @@ Route::middleware('auth')->group(function () {
         // anyone writing notes and far below anything automated.
         Route::post('/{id}/notes', [\App\Http\Controllers\ProcessManagementController::class, 'addProcessNote'])
             ->middleware('authz:canEditProposal')
-            ->middleware('throttle:20,1')
+            ->middleware('throttle:process-notes')
             ->name('process.add-note');
 
         // LF-1459 — «Enviar email ao cliente» (cartão das notas): o estado do
@@ -776,7 +776,7 @@ Route::middleware('auth')->group(function () {
             ->name('process.client-email.state');
         Route::post('/{id}/email-cliente', [\App\Http\Controllers\ProcessClientEmailController::class, 'send'])
             ->whereNumber('id')
-            ->middleware(['authz:authorizeWriter', 'throttle:20,1'])
+            ->middleware(['authz:authorizeWriter', 'throttle:process-client-email-send'])
             ->name('process.client-email.send');
         Route::post('/{id}/email-cliente/links/{linkId}/fechar', [\App\Http\Controllers\ProcessClientEmailController::class, 'closeLink'])
             ->whereNumber('id')
@@ -793,13 +793,13 @@ Route::middleware('auth')->group(function () {
         // Testa a palavra-passe no servidor de email: limitado, para a rota não
         // servir de banco de ensaio de palavras-passe.
         Route::post('/email/caixa', [\App\Http\Controllers\ProcessEmailController::class, 'connect'])
-            ->middleware(['authz:assertCanUseMailbox', 'throttle:5,1'])
+            ->middleware(['authz:assertCanUseMailbox', 'throttle:process-email-connect'])
             ->name('process-email.connect');
         Route::delete('/email/caixa', [\App\Http\Controllers\ProcessEmailController::class, 'disconnect'])
             ->middleware('authz:assertCanUseMailbox')
             ->name('process-email.disconnect');
         Route::post('/email/caixa/sincronizar', [\App\Http\Controllers\ProcessEmailController::class, 'syncNow'])
-            ->middleware(['authz:assertCanUseMailbox', 'throttle:6,1'])
+            ->middleware(['authz:assertCanUseMailbox', 'throttle:process-email-sync'])
             ->name('process-email.sync');
         Route::post('/email/lidos', [\App\Http\Controllers\ProcessEmailController::class, 'markAllRead'])
             ->middleware('authz:assertCanUseMailbox')
@@ -810,11 +810,11 @@ Route::middleware('auth')->group(function () {
         // Um email para fora, da caixa dela: o mesmo teto das notas (LF-152).
         Route::post('/{id}/emails', [\App\Http\Controllers\ProcessEmailController::class, 'send'])
             ->whereNumber('id')
-            ->middleware(['authz:authorizeProcess', 'throttle:20,1'])
+            ->middleware(['authz:authorizeProcess', 'throttle:process-email-send'])
             ->name('process.email.send');
         Route::post('/{id}/emails/resumo', [\App\Http\Controllers\ProcessEmailController::class, 'summarize'])
             ->whereNumber('id')
-            ->middleware(['authz:authorizeProcess', 'throttle:10,1'])
+            ->middleware(['authz:authorizeProcess', 'throttle:process-email-summarize'])
             ->name('process.email.summarize');
         Route::get('/{id}/emails/anexos/{attachmentId}', [\App\Http\Controllers\ProcessEmailController::class, 'attachment'])
             ->whereNumber('id')
@@ -1300,9 +1300,9 @@ Route::middleware('auth')->group(function () {
 // A throttled request gets a 429, which is a non-2xx — Meta's own retry policy
 // then redelivers it, so nothing is lost even if the ceiling is ever touched.
 Route::get('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'verify'])
-    ->middleware('throttle:30,1');
+    ->middleware('throttle:whatsapp-webhook-verify');
 Route::post('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'handle'])
-    ->middleware('throttle:300,1');
+    ->middleware('throttle:whatsapp-webhook-handle');
 
 Route::middleware('auth')->group(function () {
 
@@ -1348,12 +1348,12 @@ Route::middleware('auth')->group(function () {
     Route::middleware('verified')->group(function () {
         Route::get('/tickets', [\App\Http\Controllers\SupportTicketController::class, 'index'])->name('tickets.index');
         Route::post('/tickets', [\App\Http\Controllers\SupportTicketController::class, 'store'])
-            ->middleware('throttle:10,1')
+            ->middleware('throttle:tickets-store')
             ->name('tickets.store');
         Route::get('/tickets/{ticket}', [\App\Http\Controllers\SupportTicketController::class, 'show'])->whereNumber('ticket')->name('tickets.show');
         Route::post('/tickets/{ticket}/respostas', [\App\Http\Controllers\SupportTicketController::class, 'comment'])
             ->whereNumber('ticket')
-            ->middleware(['authz:findVisible', 'throttle:30,1'])
+            ->middleware(['authz:findVisible', 'throttle:tickets-comment'])
             ->name('tickets.comment');
         Route::get('/tickets/{ticket}/anexo', [\App\Http\Controllers\SupportTicketController::class, 'attachment'])->whereNumber('ticket')->name('tickets.attachment');
     });
