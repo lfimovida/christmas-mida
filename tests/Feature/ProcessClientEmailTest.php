@@ -704,6 +704,56 @@ class ProcessClientEmailTest extends TestCase
         $this->assertNull(ProcessClientEmailLink::where('account_holder_id', $h1->id)->value('closed_at'));
     }
 
+    /**
+     * LF-100487 (ronda 2): o 2.º titular removido não fica nos três sítios do
+     * email ao cliente que não são o link dele. Fica o registo do envio.
+     */
+    public function test_removing_the_second_holder_purges_him_from_recipients_log_and_failure_rows(): void
+    {
+        [$p, $h1, $h2] = $this->process();
+        $h2->forceFill(['added_at' => now()->subDay()])->save();
+        $this->send($this->gc, $p, ['to' => ['holder1', 'holder2']])->assertOk();
+        foreach ([$h1, $h2] as $h) {
+            \App\Models\ProposalEmailLog::create([
+                'proposal_id' => $p->id, 'email_type_key' => \App\Models\ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE,
+                'recipient_email' => $h->email, 'recipient_name' => $h->name, 'subject' => 'x',
+                'context' => ['failed' => true, 'attempted_type_key' => 'process_client_email', 'holder_id' => $h->id],
+                'sent_at' => now(),
+            ]);
+        }
+        $ph = RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+        $email = ProcessClientEmail::where('proposal_id', $p->id)->sole();
+        $sentAt = $email->sent_at;
+        $logCount = \App\Models\ProposalEmailLog::where('proposal_id', $p->id)->count();
+
+        \App\Services\SecondHolderService::remove($p->fresh(), $h2->fresh(), $this->gc);
+
+        // (1) recipients JSON
+        $rec = collect($email->fresh()->recipients);
+        $r2 = $rec->firstWhere('holder_id', $h2->id);
+        $this->assertSame($ph, $r2['email']);
+        $this->assertSame($ph, $r2['name']);
+        $this->assertSame($h1->email, $rec->firstWhere('holder_id', $h1->id)['email']);
+        // (2) «Emails enviados» log rows
+        $logs = \App\Models\ProposalEmailLog::where('proposal_id', $p->id)->where('email_type_key', ProcessClientEmailService::TYPE_KEY)->get();
+        $this->assertCount(1, $logs->where('recipient_email', $ph));
+        $this->assertSame($ph, $logs->where('recipient_email', $ph)->first()->recipient_name);
+        $this->assertCount(1, $logs->where('recipient_email', $h1->email));
+        // (3) failure rows
+        $failed = \App\Models\ProposalEmailLog::where('email_type_key', \App\Models\ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE)->where('proposal_id', $p->id)->get();
+        $this->assertCount(1, $failed->where('recipient_email', $ph));
+        $this->assertCount(1, $failed->where('recipient_email', $h1->email));
+        // the send history stays
+        $this->assertSame($logCount, \App\Models\ProposalEmailLog::where('proposal_id', $p->id)->count());
+        $this->assertSame(ProcessClientEmail::STATUS_SENT, $email->fresh()->status);
+        $this->assertEquals($sentAt, $email->fresh()->sent_at);
+
+        // Both screens render the placeholder without breaking.
+        $state = $this->actingAs($this->gc)->getJson(route('process.client-email.state', ['id' => $p->id]))->assertOk()->json();
+        $this->assertStringContainsString($ph, json_encode($state));
+        $this->actingAs($this->gc)->getJson(route('process.email.thread', ['id' => $p->id]))->assertOk();
+    }
+
     /** E mesmo que o titular desapareça por outro caminho, nada cai no 1.º titular. */
     public function test_a_link_whose_holder_left_the_process_never_falls_back_to_the_first_holder(): void
     {
