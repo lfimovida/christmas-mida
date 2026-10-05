@@ -248,6 +248,26 @@ class PolicyReactivationHistoryTest extends TestCase
         $this->assertCount(1, $this->rows($policy, 'reactivated'));
     }
 
+    /**
+     * No receipt after the cancel (recovery dated the sync day): re-importing
+     * the July annulled receipt finds no live receipt, so only the
+     * "reactivated on/after this cancel" guard stops it re-stamping.
+     */
+    public function test_rerunning_without_any_later_receipt_does_not_flap(): void
+    {
+        $policy = $this->cancelledPolicy('07/910015');
+        $this->liveReceipt($policy, '2026-06');
+
+        foreach (range(1, 3) as $i) {
+            $this->syncListWithout();
+            $this->importAnnulled($policy, '2026-07');
+        }
+
+        $this->assertNull($policy->fresh()->cancel_date);
+        $this->assertCount(1, $this->rows($policy, 'cancelled'));
+        $this->assertCount(1, $this->rows($policy, 'reactivated'));
+    }
+
     public function test_a_new_cancellation_after_the_recovery_is_still_stamped(): void
     {
         $policy = $this->cancelledPolicy('07/910008');
