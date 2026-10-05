@@ -3648,6 +3648,17 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     };
 
     const [fineSubmitting, setFineSubmitting] = useState(false);
+    // LF-100130: fechar o diálogo sem confirmar (Cancelar, ×, fora da caixa)
+    // apaga o PDF que a análise já gravou. Falha silenciosa: a limpeza diária
+    // do servidor apanha o que este pedido não apagar.
+    const closeFineReview = () => {
+        if (fineSubmitting) return;
+        const extractionId = fineReview?.extractionId;
+        setFineReview(null);
+        if (extractionId && proposalId) {
+            axios.post(route('process.fines.cancel-analysed', { id: proposalId, extractionId })).catch(() => {});
+        }
+    };
     const applyFineReview = async () => {
         if (!fineReview || fineSubmitting) return;
         const { bankName, groups, extractionId, bankContactId, scenarioType } = fineReview;
@@ -4945,13 +4956,13 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 </div>
             )}
             {fineReview && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setFineReview(null)}>
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={closeFineReview}>
                     <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[85vh] overflow-y-auto p-5 sm:p-6" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-start justify-between mb-1">
                             <h4 className="text-primary font-extrabold text-base sm:text-lg">
                                 Análise da FINE{fineReview.bankName ? ` — ${fineReview.bankName}` : ''}
                             </h4>
-                            <button onClick={() => setFineReview(null)} className="text-gray-400 hover:text-gray-700 text-lg leading-none">×</button>
+                            <button onClick={closeFineReview} className="text-gray-400 hover:text-gray-700 text-lg leading-none">×</button>
                         </div>
 
                         <FineSourceWarning source={fineReview.source} />
@@ -5140,7 +5151,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
 
                         <div className="flex justify-end gap-3">
                             <button
-                                onClick={() => setFineReview(null)}
+                                onClick={closeFineReview}
                                 disabled={fineSubmitting}
                                 className="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-200 transition-colors disabled:opacity-50"
                             >

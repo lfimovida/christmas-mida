@@ -207,3 +207,12 @@ Schedule::command('mida:sync-impic --limit=5')
     ->runInBackground()
     ->appendOutputTo(storage_path('logs/mida-sync.log'))
     ->onFailure(fn () => Log::error('Mida: mida:sync-impic terminou com falhas — ver storage/logs/mida-sync.log.'));
+
+// Análises de FINE abandonadas (LF-100130). O PDF é gravado antes da
+// confirmação; «Cancelar» apaga-o, mas um separador fechado nunca o envia. Esta
+// passagem diária apaga os que têm mais de 24 h e nenhuma FINE submetida usa.
+Schedule::command('fines:purge-abandoned')
+    ->dailyAt('06:50')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();

@@ -943,6 +943,13 @@ Route::middleware('auth')->group(function () {
             ->middleware('authz:checkBankManagerAccess,assertBankManagerProcessScope')
             ->name('process.fines.submit-analysed');
 
+        // LF-100130 — «Cancelar» no diálogo de revisão: apaga o PDF analisado que
+        // nunca chegou a FINE submetida (a limpeza diária apanha o separador fechado).
+        Route::post('/{id}/analyze-fine/{extractionId}/cancel', [\App\Http\Controllers\ProcessManagementController::class, 'cancelAnalysedFine'])
+            ->whereNumber('extractionId')
+            ->middleware('authz:checkBankManagerAccess,assertBankManagerProcessScope')
+            ->name('process.fines.cancel-analysed');
+
         // Seguro de vida do mapa: SEMPRE simulado por nós (Real Vida), nunca o
         // valor da FINE do banco (Excel linha 340).
         Route::post('/{id}/simular-seguro-vida', [\App\Http\Controllers\ProcessManagementController::class, 'quoteLifeInsurance'])

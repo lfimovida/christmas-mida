@@ -1411,6 +1411,7 @@ class MidaToolRegistry
         }
 
         $extractions = FineExtraction::where('proposal_id', $proposal->id)
+            ->whereNotIn('status', [FineExtraction::STATUS_CANCELLED, FineExtraction::STATUS_ABANDONED])
             ->orderBy('scenario_index')->orderByDesc('id')
             ->limit(6)->get();
 
