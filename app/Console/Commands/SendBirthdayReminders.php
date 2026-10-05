@@ -8,6 +8,7 @@ use App\Notifications\ClientBirthdayUpcomingNotification;
 use App\Services\EmailNotificationService;
 use App\Services\Reminders\BirthdayReminderService;
 use App\Services\Reminders\BusinessDayHelper;
+use App\Support\VisualDesignerAccess;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
@@ -32,6 +33,13 @@ class SendBirthdayReminders extends Command
         $this->info("Birthday reminders for {$today->toDateString()} ({$tz})" . ($dryRun ? ' [DRY RUN]' : ''));
 
         $due = $service->dueOn($today);
+
+        // LF-100429 — a Designer 3D (externa, sem acesso aos clientes) não
+        // recebe aniversários de clientes, mesmo que uma apólice ainda esteja
+        // em seu nome. Antes do dry-run, para o relatório dizer o mesmo.
+        $designerIds = VisualDesignerAccess::userIds();
+        $due = $due->reject(fn (array $item) => in_array((int) ($item['owner_user_id'] ?? 0), $designerIds, true))->values();
+
         if ($due->isEmpty()) {
             $this->info('No reminders due today.');
             return self::SUCCESS;

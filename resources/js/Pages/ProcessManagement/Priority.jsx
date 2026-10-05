@@ -9,6 +9,10 @@ import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessMan
 import DropZone from "@/Components/ProcessManagement/DropZone";
 import SortSelect, { sortConsultants } from "@/Components/ProcessManagement/SortSelect";
 import { handleToast } from "@/Components/toast";
+import { flashToastPayload } from "@/lib/flashToast";
+// LF-1374 — a navegação da área de crédito leva consigo o estreitamento do URL atual.
+import { creditRoute } from "@/lib/creditListScope";
+import { isLeavingFinalStage, leaveFinalStageMessage } from '@/Utils/finalStages';
 
 // Priority Icon Components for Cards
 function PriorityHighIconCard({ className = "" }) {
@@ -172,8 +176,15 @@ function ConsultantCard({ consultant, priority, onDragStart, onDragEnd, onMove, 
             e.preventDefault();
             return;
         }
-        const url = route('process.detail', { processId: consultant.processId });
-        router.visit(`${url}?from=priority&filter=${encodeURIComponent(priority)}`);
+        // LF-1374 — a ida para o detalhe leva o estreitamento, senão o Voltar
+        // lá de dentro não tem por onde o reconstruir e a volta cai no quadro
+        // inteiro. `from`/`filter` já viajavam pela mesma razão: são a mesma
+        // migalha de pão, uma para a PÁGINA e outra para as PESSOAS.
+        router.visit(creditRoute('process.detail', {
+            processId: consultant.processId,
+            from: 'priority',
+            filter: priority,
+        }));
     };
 
     const handleMobileMenuClick = (e) => {
@@ -506,15 +517,32 @@ export default function Priority({ auth, priority = "alta", proposals = [], stag
     const [cancelModal, setCancelModal] = useState(null); // { consultant, stage }
     const [cancelReason, setCancelReason] = useState('');
     const [cancelSaving, setCancelSaving] = useState(false);
+    // LF-100483: reenviar o email ao cliente mesmo que já tenha saído para esta etapa.
+    const [cancelResend, setCancelResend] = useState(false);
+    const closeCancelModal = () => { setCancelModal(null); setCancelReason(''); setCancelResend(false); };
 
     const patchStage = (consultant, newStage, extra = {}, callbacks = {}) => {
+        // LF-100483: sair de uma etapa final pede confirmação (o servidor recusa sem ela).
+        if (isLeavingFinalStage(consultant.stage, newStage)) {
+            if (!window.confirm(leaveFinalStageMessage(consultant.stage))) {
+                // Recusado: nada sai, mas quem chamou tem de repor o seu estado
+                // (o modal do motivo ficava preso em «A guardar…»).
+                callbacks.onDecline?.();
+                callbacks.onFinish?.();
+                return;
+            }
+            extra = { ...extra, confirm_leave_final: true };
+        }
         router.patch(route('process.update-stage', { id: consultant.id }), {
             stage: newStage,
             ...extra,
         }, {
             preserveScroll: true,
             preserveState: false,
-            onSuccess: () => handleToast({ message: `Processo movido para "${newStage}"`, type: 'success' }),
+            // LF-1133/LF-100416: o servidor avisa no flash 'warning' quando o
+            // email ao cliente não saiu (falhou ou o tipo está desligado) — o
+            // toast verde composto aqui às cegas escondia-o.
+            onSuccess: (page) => handleToast(flashToastPayload(page, `Processo movido para "${newStage}"`)),
             onError: (errors) => handleToast({ message: errors?.cancel_reason || errors?.stage || 'Falha ao mover o processo.', type: 'error' }),
             ...callbacks,
         });
@@ -525,12 +553,16 @@ export default function Priority({ auth, priority = "alta", proposals = [], stag
         setCancelSaving(true);
         // O modal só fecha no sucesso — num erro (permissões, validação) o
         // motivo escrito mantém-se para o utilizador corrigir e reenviar.
-        patchStage(cancelModal.consultant, cancelModal.stage, { cancel_reason: cancelReason.trim() }, {
-            onSuccess: () => {
-                handleToast({ message: `Processo movido para "${cancelModal.stage}"`, type: 'success' });
-                setCancelModal(null);
-                setCancelReason('');
+        patchStage(cancelModal.consultant, cancelModal.stage, {
+            cancel_reason: cancelReason.trim(),
+            ...(cancelResend ? { resend_client_email: true } : {}),
+        }, {
+            onSuccess: (page) => {
+                handleToast(flashToastPayload(page, `Processo movido para "${cancelModal.stage}"`));
+                closeCancelModal();
             },
+            // Recusou sair da etapa final: fecha o modal (não houve mudança).
+            onDecline: closeCancelModal,
             onFinish: () => setCancelSaving(false),
         });
     };
@@ -556,6 +588,7 @@ export default function Priority({ auth, priority = "alta", proposals = [], stag
                 const newStage = stageMap[targetType];
                 if (newStage === 'Cancelado' || newStage === 'Descontinuado') {
                     setCancelReason('');
+                    setCancelResend(false);
                     setCancelModal({ consultant, stage: newStage });
                     return;
                 }
@@ -563,7 +596,7 @@ export default function Priority({ auth, priority = "alta", proposals = [], stag
                 await patchStage(consultant, newStage);
             }
         } catch (error) {
-            console.error('Error updating proposal:', error);
+            console.error('Error updating proposal:', error?.message);
             handleToast({ message: 'Erro inesperado ao mover o processo.', type: 'error' });
         }
     };
@@ -622,7 +655,7 @@ export default function Priority({ auth, priority = "alta", proposals = [], stag
                                     {/* Top Row: Back Button + Menu Button */}
                                     <div className="flex justify-between items-center">
                                         <button
-                                            onClick={() => router.visit(route('processes'))}
+                                            onClick={() => router.visit(creditRoute('processes'))}
                                             className="flex items-center gap-2 text-primary font-bold text-base hover:underline transition-colors"
                                         >
                                             <FaArrowLeft className="w-4 h-4" />
@@ -736,7 +769,9 @@ export default function Priority({ auth, priority = "alta", proposals = [], stag
                 value={cancelReason}
                 onChange={setCancelReason}
                 onConfirm={confirmCancelReason}
-                onClose={() => { setCancelModal(null); setCancelReason(''); }}
+                onClose={closeCancelModal}
+                resendClientEmail={cancelResend}
+                onResendClientEmailChange={setCancelResend}
                 saving={cancelSaving}
             />
         </AuthenticatedLayout>

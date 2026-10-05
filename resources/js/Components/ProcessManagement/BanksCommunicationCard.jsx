@@ -16,6 +16,9 @@ import { FaSpinner, FaRegCalendarAlt, FaRegClock, FaChevronDown, FaExclamationTr
 import { handleToast } from '@/Components/toast';
 import { useCollapseMemory } from '@/lib/collapseMemory';
 import { SINGLE_ICON_DATETIME_INPUT } from '@/Components/ProcessManagement/dateTimeInput';
+import { parseScheduledAt, nextPendingSend, isSendDue } from '@/lib/bankSchedule';
+import { CONTACT_FIELDS, syncContactFields } from '@/lib/bankContactSync';
+import MessageTextarea, { MessagePreview } from '@/Components/ProcessManagement/MessageTextarea';
 
 // Nomes curtos para exibição (o valor real enviado é o bank_name do contacto).
 const SHORT = {
@@ -157,11 +160,35 @@ export default function BanksCommunicationCard({
     // what that ambiguity looked like on screen.
     const [customMode, setCustomMode] = useState('enviar'); // enviar | agendar
     const [busy, setBusy] = useState(false);
+    // Ticks forward when a scheduled send's moment passes, so the card copy flips
+    // from "agendado para…" to "a ser enviado…" without an F5 (LF-100109).
+    const [now, setNow] = useState(() => Date.now());
 
-    // Próximo lembrete agendado (o mais próximo por sair).
-    const nextScheduled = useMemo(() => {
-        const pend = (scheduledBankSends || []).filter((s) => s.status === 'pending');
-        return pend.length ? pend[0] : null;
+    // O envio agendado ainda por sair, segundo o SERVIDOR (status 'pending'). Fica
+    // visível mesmo depois de passar a hora — só sai quando o servidor deixar de o
+    // reportar como pendente (ver o efeito abaixo). PROD não corre o scheduler ao
+    // minuto, por isso escondê-lo pela hora seria mentir que já foi enviado.
+    const nextScheduled = useMemo(() => nextPendingSend(scheduledBankSends), [scheduledBankSends]);
+    const nextScheduledDue = nextScheduled ? isSendDue(nextScheduled, now) : false;
+
+    // Quando o envio pendente chega à hora, avança o relógio para o texto passar
+    // a "está a ser enviado…". Só isso: a caixa é retirada pelo SERVIDOR — a
+    // sentinela de 30 s do Detail (LF-1087) já recarrega scheduledBankSends e
+    // bankEmailLogs, por isso não há aqui nenhum reload próprio (recon 10/09,
+    // MEDIUM-2: dois pollers na mesma página, um a reimplementar o guarda de
+    // visitas em curso do outro).
+    useEffect(() => {
+        const timers = [];
+        (scheduledBankSends || [])
+            .filter((s) => s && s.status === 'pending')
+            .forEach((s) => {
+                const at = parseScheduledAt(s.scheduled_at);
+                if (!Number.isFinite(at)) return;
+                const delay = at - Date.now();
+                if (delay <= 0) setNow(Date.now());
+                else timers.push(setTimeout(() => setNow(Date.now()), delay + 500));
+            });
+        return () => timers.forEach(clearTimeout);
     }, [scheduledBankSends]);
 
     // Envios agendados que FALHARAM (LF-1119). Um agendamento dispara sem
@@ -259,6 +286,8 @@ export default function BanksCommunicationCard({
     // that bank. Re-sync whenever the derived set really changes, preserving
     // any box the GC has since ticked or unticked by hand.
     const touchedBanksRef = useRef(new Set());
+    // bank_name -> Set of contact fields edited by hand and not yet saved.
+    const dirtyFieldsRef = useRef(new Map());
     useEffect(() => {
         setBanks((prev) => {
             const previousById = new Map(prev.map((b) => [b.bank_name, b]));
@@ -271,10 +300,10 @@ export default function BanksCommunicationCard({
 
                 return {
                     ...fresh,
-                    // Keep what she typed into the row…
-                    gestor_nome: before.gestor_nome,
-                    email: before.email,
-                    gestor_contacto: before.gestor_contacto,
+                    // Follow the server's resolved contact (an edit made in the
+                    // Mapa matrix must not be overwritten by a stale value on the
+                    // next send), except a field she is typing in right now.
+                    ...syncContactFields(before, fresh, dirtyFieldsRef.current.get(fresh.bank_name)),
                     // …and her own tick, but never against a bank the server
                     // now says replied or was muted.
                     include: touchedBanksRef.current.has(fresh.bank_name)
@@ -337,8 +366,23 @@ export default function BanksCommunicationCard({
             touchedBanksRef.current.add(b.bank_name);
         }
 
+        // A contact field typed by hand is hers until it is saved: the props
+        // re-sync must not replace it while she is still typing.
+        for (const field of CONTACT_FIELDS) {
+            if (field in patch) {
+                markDirty(b.bank_name, field, true);
+            }
+        }
+
         return { ...b, ...patch };
     }));
+
+    const markDirty = (bankName, field, on) => {
+        const map = dirtyFieldsRef.current;
+        const set = map.get(bankName) || new Set();
+        if (on) set.add(field); else set.delete(field);
+        map.set(bankName, set);
+    };
 
     const recipients = () => banks
         .filter((b) => b.include && b.email.trim())
@@ -405,20 +449,25 @@ export default function BanksCommunicationCard({
 
     const removeUpload = (idx) => setUploads((prev) => prev.filter((_, i) => i !== idx));
 
-    // Os três campos da grelha (gestor, email, contacto) alimentam o cadastro
-    // GLOBAL do banco — o mesmo que um envio persiste e que o mapa de simulação
-    // usa para pré-preencher "Dados do Gestor Responsável". Sem isto o que a GC
-    // escreve aqui só sobrevive se houver um envio a seguir: escrever o nome do
-    // gestor e recarregar a página perdia-o em silêncio.
+    // Os três campos da grelha (gestor, email, contacto) ficam NESTE processo
+    // (proposal_bank_managers) — o mesmo que o mapa de simulação usa para
+    // "Dados do Gestor Responsável". Nunca vão para o cadastro partilhado do
+    // banco (LF-100449): isso mudava o contacto nos processos de todas as
+    // gestoras. Sem gravar ao sair do campo, escrever o nome do gestor e
+    // recarregar a página perdia-o em silêncio.
     const persistBankField = (idx, field) => {
         const bank = banks[idx];
         if (!bank?.id || !canManage) return;
         const saved = (bankContacts || []).find((c) => c.bank_name === bank.bank_name);
         const current = (bank[field] || '').trim();
-        if (((saved?.[field] || '')) === current) return; // sem alteração
-        router.patch(route('bancos-mutuantes.update-gestor', { banco: bank.id }), { [field]: current || null }, {
+        if (((saved?.[field] || '')) === current) { markDirty(bank.bank_name, field, false); return; } // sem alteração
+        router.patch(route('process.update-bank-manager', { id: proposalId }), { bank_name: bank.bank_name, [field]: current || null }, {
             preserveScroll: true,
             preserveState: true,
+            // Saved: from here the card shows what the server resolves (clearing a
+            // field falls back to the shared value instead of staying blank until
+            // a reload).
+            onSuccess: () => markDirty(bank.bank_name, field, false),
             onError: (e) => handleToast({ message: 'Não foi possível guardar', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
         });
     };
@@ -431,6 +480,7 @@ export default function BanksCommunicationCard({
             preserveScroll: true,
             onSuccess: () => {
                 handleToast({ message: successMsg, type: 'success' });
+                dirtyFieldsRef.current.clear(); // o servidor guardou o que seguiu
                 if (resetCompose) {
                     setNote('');
                     setSubject('');
@@ -571,7 +621,9 @@ export default function BanksCommunicationCard({
             {(!bankEmailLogs || bankEmailLogs.length === 0) ? (
                 <p className="text-sm text-gray-500">Ainda não foram enviados emails aos bancos neste processo.</p>
             ) : (
-                <div className="space-y-2 max-h-[380px] overflow-y-auto">
+                <div className="space-y-2 max-h-[380px] lg:max-h-[640px] overflow-y-auto">
+                    {/* Mais alto em desktop (LF-100174): com o texto de cada
+                        email agora legível, 380px davam para dois envios. */}
                     {bankEmailLogs.map((log, i) => (
                         <div key={i} className="flex items-start gap-3 bg-gray-50 rounded-lg px-3 py-2">
                             <div className="bg-accent text-black text-xs font-black w-9 h-9 rounded-full flex items-center justify-center shrink-0">
@@ -597,13 +649,16 @@ export default function BanksCommunicationCard({
                                     com vários lembretes e emails personalizados por
                                     banco as linhas eram indistinguíveis umas das
                                     outras. Registos anteriores a esta alteração não
-                                    têm resumo — mostram só o assunto. */}
+                                    têm resumo — mostram só o assunto.
+                                    O resumo deixou de ficar preso a duas linhas
+                                    (LF-100174): um email de tamanho normal lê-se
+                                    inteiro; os longos abrem com "Ver tudo". Os
+                                    registos anteriores a esta alteração guardam só
+                                    os primeiros 160 caracteres — é o que há. */}
                                 {log.subject && (
                                     <p className="text-xs font-medium text-gray-700 truncate" title={log.subject}>{log.subject}</p>
                                 )}
-                                {log.body_preview && (
-                                    <p className="text-xs text-gray-500 line-clamp-2" title={log.body_preview}>{log.body_preview}</p>
-                                )}
+                                <MessagePreview text={log.body_preview} className="text-xs text-gray-500" />
                                 {/* WHICH documents went, not just that some did
                                     (LF-353 made the partial send the normal way
                                     of working). The ZIP travels as one file, so
@@ -1040,8 +1095,16 @@ export default function BanksCommunicationCard({
                                 nomeados porque um agendamento é a única ação da
                                 caixa cujo efeito só se vê no dia seguinte. */}
                             {nextScheduled && (
-                                <div className="flex flex-wrap items-center gap-2 bg-gray-100 text-gray-700 rounded-xl px-4 py-3 mb-4">
-                                    <FaRegCalendarAlt className="shrink-0 text-accent" />
+                                <div className={`flex flex-wrap items-center gap-2 rounded-xl px-4 py-3 mb-4 ${nextScheduledDue ? 'bg-accent/90 text-black' : 'bg-gray-100 text-gray-700'}`}>
+                                    {/* LF-100109: passada a hora, a caixa NÃO desaparece —
+                                        PROD não corre o scheduler ao minuto, e sumir pela
+                                        hora do relógio seria afirmar um envio que pode não
+                                        ter saído. O texto passa a "está a ser enviado…" e a
+                                        caixa só sai quando o servidor deixar de reportar o
+                                        envio como pendente (efeito de reload lá em cima). */}
+                                    {nextScheduledDue
+                                        ? <FaSpinner className="shrink-0 animate-spin" />
+                                        : <FaRegCalendarAlt className="shrink-0 text-accent" />}
                                     <p className="text-sm">
                                         Há um{' '}
                                         <strong>
@@ -1056,6 +1119,9 @@ export default function BanksCommunicationCard({
                                             ? <>, para <strong>{nextScheduled.bank_names.join(', ')}</strong></>
                                             : null}
                                         .
+                                        {nextScheduledDue && (
+                                            <> <strong>Está a ser enviado…</strong> Assim que sair, passa ao histórico.</>
+                                        )}
                                         {/* A GC pode ter marcado respostas DEPOIS de
                                             agendar. O envio sai na mesma — é
                                             documentação, não um lembrete — mas ela
@@ -1066,6 +1132,10 @@ export default function BanksCommunicationCard({
                                             {alreadyRepliedOnSchedule.length === 1 ? 'já respondeu' : 'já responderam'} entretanto.</>
                                         )}
                                     </p>
+                                    {/* Stays while the SERVER still reports the send as pending,
+                                        past its moment too: until the scheduler picks it up the
+                                        server still cancels it, and that is exactly when a GC who
+                                        spots a mistake needs the button. */}
                                     {canManage && (
                                         <button
                                             type="button"
@@ -1083,12 +1153,20 @@ export default function BanksCommunicationCard({
                                 um agendamento bloqueado desaparecia — a linha
                                 ficava 'failed' na base de dados e nada a
                                 mostrava, e a GC assumia que o envio tinha saído. */}
-                            {failedScheduled.map((s) => (
-                                <div key={`failed-${s.id}`} className="flex flex-wrap items-start gap-2 bg-red-50 border border-red-200 text-red-800 rounded-xl px-4 py-3 mb-4">
-                                    <span className="text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap bg-red-100 text-red-700 shrink-0">
-                                        {String(s.error || '').startsWith('Envio bloqueado')
-                                            ? 'Falhou — dossier incompleto'
-                                            : 'Falhou — não enviado'}
+                            {failedScheduled.map((s) => {
+                                // LF-100476: um envio parado de propósito (processo
+                                // devolvido, etapa recuada, documento invalidado)
+                                // fica `failed` na base de dados, mas não é uma falha:
+                                // mostra-se neutro e com o motivo.
+                                const stopped = String(s.error || '').startsWith('Cancelado');
+                                return (
+                                <div key={`failed-${s.id}`} className={`flex flex-wrap items-start gap-2 rounded-xl px-4 py-3 mb-4 border ${stopped ? 'bg-gray-50 border-gray-200 text-gray-700' : 'bg-red-50 border-red-200 text-red-800'}`}>
+                                    <span className={`text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap shrink-0 ${stopped ? 'bg-gray-100 text-gray-700' : 'bg-red-100 text-red-700'}`}>
+                                        {stopped
+                                            ? 'Cancelado'
+                                            : String(s.error || '').startsWith('Envio bloqueado')
+                                                ? 'Falhou — dossier incompleto'
+                                                : 'Falhou — não enviado'}
                                     </span>
                                     <p className="text-sm flex-1 min-w-[12rem]">
                                         O <strong>{s.has_documents ? 'envio de documentação' : 'email personalizado'}</strong>{' '}
@@ -1102,7 +1180,8 @@ export default function BanksCommunicationCard({
                                         {s.error && <> {s.error}</>}
                                     </p>
                                 </div>
-                            ))}
+                                );
+                            })}
 
                             {hasContactedBanks && (
                                 <p className="text-sm text-gray-600 mb-3">
@@ -1124,14 +1203,13 @@ export default function BanksCommunicationCard({
                             )}
 
                             <p className="text-sm text-gray-600 mb-1">Edita a seleção de Bancos que receberá este lembrete:</p>
-                            {/* Mesmos três campos, mesmo cadastro partilhado que
-                                no modal dos documentos — e o mesmo risco de
-                                parecerem locais quando não são. */}
+                            {/* Mesmos três campos que no modal dos documentos: ficam
+                                neste processo (LF-100449). */}
                             <p className="text-xs text-gray-500 mb-3 flex items-start gap-1.5">
                                 <FaExclamationTriangle className="shrink-0 text-accent mt-0.5" />
                                 <span>
-                                    O gestor, email e contacto são do <strong>cadastro partilhado por todos os processos</strong> —
-                                    o que alterares aqui passa a valer para toda a equipa. Podes geri-los em{' '}
+                                    O gestor, email e contacto que alterares aqui <strong>ficam só neste processo</strong>; o
+                                    padrão de cada banco só se altera em{' '}
                                     <a href={route('bancos-mutuantes.index')} className="underline font-semibold" target="_blank" rel="noreferrer">
                                         Bancos Mutuantes
                                     </a>.
@@ -1190,12 +1268,12 @@ export default function BanksCommunicationCard({
                                 placeholder="Assunto (opcional — sem ele vai o assunto do processo)"
                                 className="w-full bg-gray-100 rounded-xl text-sm text-gray-700 placeholder-gray-400 px-4 py-3 border-0 focus:outline-none focus:ring-2 focus:ring-accent mb-3"
                             />
-                            <textarea
+                            {/* 8 linhas e redimensionável (LF-100174). */}
+                            <MessageTextarea
                                 value={note}
                                 onChange={(e) => setNote(e.target.value)}
-                                rows={4}
                                 placeholder="Insere aqui as tuas observações…"
-                                className="w-full bg-gray-100 rounded-xl text-sm text-gray-700 placeholder-gray-400 p-4 border-0 focus:outline-none focus:ring-2 focus:ring-accent mb-4 resize-none"
+                                className="mb-4"
                             />
 
                             {attachmentsBlock}

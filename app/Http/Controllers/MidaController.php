@@ -2,13 +2,20 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\GeneralSetting;
 use App\Models\MidaConversation;
 use App\Services\Mida\MidaChatService;
+use App\Services\Mida\MidaErrorReporter;
+use App\Support\MidaAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * HTTP surface for the Mida AI agent. Session-authenticated (web-api), every
@@ -18,17 +25,179 @@ class MidaController extends Controller
 {
     public function __construct()
     {
-        // The widget is only mounted when enabled, but guard the API too.
-        if (! config('services.mida.enabled')) {
+        // The widget is only mounted for whoever may see her, but the API is
+        // the real gate: MIDA_ENABLED alone is not enough since visibility
+        // became a business setting (Definições Gerais → «Quem vê a Mida»).
+        // Same answer as the shared midaEnabled prop, god mode included.
+        if (! MidaAccess::forUser(request()->user(), request())) {
             abort(404);
         }
+    }
+
+    /** Cache partilhada por todos os separadores do token de voz do Azure. */
+    private const SPEECH_TOKEN_CACHE = 'mida.speech.token';
+
+    /**
+     * Margem de segurança, em segundos: nunca entregamos — nem guardamos — um
+     * token com menos vida do que isto. Dá folga para a viagem até ao browser e
+     * para o handshake com o Azure.
+     */
+    private const SPEECH_TOKEN_SAFETY = 120;
+
+    /**
+     * Quanto assumir de validade quando o token não for um JWT legível. O mínimo
+     * plausível, nunca o máximo: se não sabemos quando morre, pedimos outro cedo.
+     */
+    private const SPEECH_TOKEN_ASSUMED_TTL = 300;
+
+    /**
+     * Mint a short-lived Azure Speech authorization token for the browser.
+     * The subscription key stays server-side.
+     *
+     * LF-100278 — a validade tem de vir do PRÓPRIO token, e ser dita ao browser.
+     * Isto guardava o token numa cache de 9 minutos fixos «para um utilizador
+     * conversador não martelar o STS», e o browser, do outro lado, assumia
+     * «9 minutos a contar de agora». Só que a cache é PARTILHADA: quem abria a
+     * página quando a entrada já tinha 8 minutos recebia um token com ~2 minutos
+     * de vida real e acreditava nele durante 9. Nesse intervalo cada ligação ao
+     * Azure levava 401 no upgrade do websocket — que o browser reporta como um
+     * fecho 1006 sem razão nenhuma, sem SSML enviado e sem uma linha na consola.
+     * A Mida emudecia durante minutos e voltava sozinha, que é exactamente o que
+     * o cartão descreve: a cura era a renovação dos 9 minutos do lado do cliente.
+     *
+     * Agora a entrada guarda o `exp` do JWT, a cache nunca sobrevive ao token, e
+     * a resposta leva `expires_at` absoluto para o cliente não ter de adivinhar.
+     */
+    public function speechToken(): JsonResponse
+    {
+        // The voice is a per-role capability (MIDA_VOICE_ROLES) on top of
+        // seeing her; the widget hides the controls, this is the real gate.
+        if (! MidaAccess::voiceForUser(request()->user(), request())) {
+            abort(404);
+        }
+
+        $key = config('services.mida.speech.key');
+        $region = config('services.mida.speech.region');
+        if (! $key || ! $region) {
+            return response()->json(['message' => 'Voz Azure não configurada neste ambiente.'], 404);
+        }
+
+        $now = now()->getTimestamp();
+        $entry = Cache::get(self::SPEECH_TOKEN_CACHE);
+
+        // A entrada em cache só serve enquanto sobrar mais do que a margem. Um
+        // token guardado não é um token válido — foi essa a confusão do bug.
+        if (! is_array($entry)
+            || ! is_string($entry['token'] ?? null)
+            || ! is_int($entry['expires_at'] ?? null)
+            || $entry['expires_at'] - self::SPEECH_TOKEN_SAFETY <= $now) {
+            $raw = $this->mintSpeechToken($key, $region);
+            $entry = [
+                'token' => $raw,
+                'expires_at' => $this->jwtExpiry($raw) ?? ($now + self::SPEECH_TOKEN_ASSUMED_TTL),
+            ];
+
+            $ttl = $entry['expires_at'] - self::SPEECH_TOKEN_SAFETY - $now;
+            if ($ttl > 0) {
+                Cache::put(self::SPEECH_TOKEN_CACHE, $entry, $ttl);
+            }
+        }
+
+        $token = $entry['token'];
+
+        // The voice is a business setting (Definições Gerais), not a deploy-time constant. The
+        // setting stores an OPTION id, because two options can be the same Azure voice with
+        // different prosody; the env value is only a fallback for an environment that never set one.
+        $voices = (array) config('services.mida.speech.voices', []);
+        $option = (string) GeneralSetting::getValue('mida_speech_voice', '');
+
+        if (! isset($voices[$option])) {
+            // Tolerate a raw Azure voice name (what the setting held before options existed).
+            $match = collect($voices)->search(fn ($meta) => ($meta['voice'] ?? null) === $option);
+            $option = $match !== false ? $match : (string) array_key_first($voices);
+        }
+
+        $meta = $voices[$option] ?? [];
+        $voice = $meta['voice'] ?? config('services.mida.speech.voice');
+        $style = GeneralSetting::getValue('mida_speech_style', config('services.mida.speech.style'));
+        if ($style !== null && $style !== '' && ! in_array($style, $meta['styles'] ?? [], true)) {
+            $style = null;   // a style the chosen voice does not know would just be ignored
+        }
+
+        // Speaking speed is its own setting so it can be tuned by ear without touching the voice:
+        // each catalogue option carries a base rate, and this overrides it when set.
+        $rate = (string) GeneralSetting::getValue('mida_speech_rate', '');
+        if (! preg_match('/^[+-]?\d{1,2}%$/', $rate)) {
+            $rate = $meta['rate'] ?? '0%';
+        }
+
+        return response()->json([
+            'token' => $token,
+            // Absoluto, em segundos unix, e vindo do próprio token: é isto que
+            // impede o browser de confiar num token que o Azure já não aceita.
+            'expires_at' => $entry['expires_at'],
+            // E a MESMA coisa em relativo, porque o absoluto sozinho promoveria
+            // o relógio do browser a terceiro árbitro: um portátil atrasado
+            // calcularia vida positiva num token já recusado — o bug original de
+            // volta, só para esse utilizador e ainda mais difícil de acreditar.
+            // O cliente fica com o MÍNIMO dos dois, por isso nenhum relógio mal
+            // acertado pode ALARGAR a validade; só encurtá-la.
+            'expires_in' => max(0, $entry['expires_at'] - $now),
+            'region' => $region,
+            'voice' => $voice,
+            'style' => $style ?: null,
+            'rate' => $rate,
+            'pitch' => $meta['pitch'] ?? '0%',
+        ]);
+    }
+
+    /** Pede um token novo ao STS do Azure. Lança quando o Azure recusa. */
+    private function mintSpeechToken(string $key, string $region): string
+    {
+        $response = Http::withHeaders([
+            'Ocp-Apim-Subscription-Key' => $key,
+            'Content-Length' => '0',
+        ])->timeout(10)->post("https://{$region}.api.cognitive.microsoft.com/sts/v1.0/issueToken");
+
+        if (! $response->successful()) {
+            Log::warning('Mida speech token request failed', ['status' => $response->status(), 'body' => mb_substr($response->body(), 0, 300)]);
+            throw new RuntimeException('Azure Speech token request failed');
+        }
+
+        return $response->body();
+    }
+
+    /**
+     * O `exp` do JWT que o STS devolve, em segundos unix.
+     *
+     * Lê-se em vez de se assumir «10 minutos»: o prazo é do Azure e pode mudar,
+     * e foi precisamente uma constante nossa sobre um prazo deles que criou o
+     * LF-100278. null quando o corpo não for um JWT que se consiga ler.
+     */
+    private function jwtExpiry(string $jwt): ?int
+    {
+        $parts = explode('.', $jwt);
+        if (count($parts) !== 3) {
+            return null;
+        }
+
+        $b64 = strtr($parts[1], '-_', '+/');
+        $payload = base64_decode($b64.str_repeat('=', (4 - strlen($b64) % 4) % 4), true);
+        if ($payload === false) {
+            return null;
+        }
+
+        $claims = json_decode($payload, true);
+        $exp = is_array($claims) ? ($claims['exp'] ?? null) : null;
+
+        return is_numeric($exp) ? (int) $exp : null;
     }
 
     public function index(): JsonResponse
     {
         $conversations = MidaConversation::where('user_id', Auth::id())
             ->orderByDesc('updated_at')
-            ->limit(50)
+            ->orderByDesc('id')
             ->get(['id', 'title', 'updated_at']);
 
         return response()->json(['conversations' => $conversations]);
@@ -75,7 +244,7 @@ class MidaController extends Controller
             // Expected, user-facing failures (timeout, provider down, etc.).
             return response()->json(['message' => $e->getMessage()], 503);
         } catch (\Throwable $e) {
-            Log::error('Mida send failed', ['error' => $e->getMessage()]);
+            app(MidaErrorReporter::class)->captureTurnFailure($e, Auth::user(), $conversation->id, 'send');
 
             return response()->json([
                 'message' => 'Ocorreu um erro ao processar o pedido. Tente novamente.',
@@ -88,9 +257,93 @@ class MidaController extends Controller
                 'role' => 'assistant',
                 'content' => $assistant->content,
                 'created_at' => $assistant->created_at,
+                'navigation' => $assistant->navigation,
             ],
             'conversation' => $conversation->fresh()->only(['id', 'title']),
         ]);
+    }
+
+    /**
+     * Streaming twin of sendMessage(): the same turn, the same persistence, but
+     * the reply reaches the browser as it is generated instead of after the whole
+     * agentic loop (several Azure round-trips) has finished. That wait was the
+     * single biggest quality gap — seconds of silence with no sign of life.
+     *
+     * SSE contract (the frontend is written against exactly this):
+     *   event: tool   data: {"name":"get_commission_summary","label":"A consultar as tuas comissões…"}
+     *   event: delta  data: {"text":"…"}
+     *   event: done   data: {"message_id":123,"content":"<texto final>","tokens":1234}
+     *   event: error  data: {"message":"…"}            (PT-PT, user-facing)
+     *
+     * The stream ALWAYS ends after exactly one `done` or one `error`.
+     *
+     * Laravel 11 has no response()->eventStream() (that arrived in 12), so this
+     * is a StreamedResponse with the headers a proxy needs to leave it alone:
+     * text/event-stream, no-cache, and X-Accel-Buffering: no — without that last
+     * one nginx buffers the whole body and the user waits exactly as long as
+     * before, only now with more code.
+     */
+    public function streamMessage(Request $request, int $id, MidaChatService $chat): StreamedResponse
+    {
+        $conversation = $this->ownedConversation($id);
+
+        $validated = $request->validate([
+            'message' => 'required|string|max:4000',
+        ]);
+
+        $user = Auth::user();
+
+        $response = new StreamedResponse(function () use ($chat, $conversation, $user, $validated) {
+            $emit = function (string $event, array $data): void {
+                echo 'event: ' . $event . "\n";
+                // INVALID_UTF8_SUBSTITUTE: a delta can end mid-multibyte-character
+                // on the wire, and json_encode returning false would silently ship
+                // an empty `data:` line instead of the text.
+                echo 'data: ' . json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n\n";
+                $this->flush();
+            };
+
+            try {
+                $assistant = $chat->stream($conversation, $user, $validated['message'], $emit);
+
+                $emit('done', [
+                    'message_id' => $assistant->id,
+                    'content' => (string) $assistant->content,
+                    'tokens' => (int) ($assistant->tokens_used ?? 0),
+                    'navigation' => $assistant->navigation,
+                ]);
+            } catch (RuntimeException $e) {
+                // Expected, user-facing failures (timeout, provider down). Already
+                // reported to GlitchTip by MidaChatService with the Azure status.
+                $emit('error', ['message' => $e->getMessage()]);
+            } catch (\Throwable $e) {
+                app(MidaErrorReporter::class)->captureTurnFailure($e, $user, $conversation->id, 'stream');
+
+                $emit('error', ['message' => 'Ocorreu um erro ao processar o pedido. Tente novamente.']);
+            }
+        });
+
+        $response->headers->set('Content-Type', 'text/event-stream');
+        $response->headers->set('Cache-Control', 'no-cache, no-transform');
+        $response->headers->set('Connection', 'keep-alive');
+        // nginx / Coolify's proxy: do not buffer this response.
+        $response->headers->set('X-Accel-Buffering', 'no');
+
+        return $response;
+    }
+
+    /**
+     * Push whatever PHP is holding out to the client. Guarded because a test (or
+     * a CLI server) runs with no output buffer at all, and ob_flush() on an empty
+     * stack raises a notice that would land inside the SSE body.
+     */
+    private function flush(): void
+    {
+        if (ob_get_level() > 0) {
+            @ob_flush();
+        }
+
+        @flush();
     }
 
     public function updateTitle(Request $request, int $id): JsonResponse
@@ -108,7 +361,11 @@ class MidaController extends Controller
 
     public function destroy(int $id): JsonResponse
     {
-        $this->ownedConversation($id)->delete();
+        $conversation = $this->ownedConversation($id);
+        // As mensagens saem com a conversa (MidaConversation::booted). A
+        // transacção só vale onde a tabela for InnoDB; em MyISAM a ordem
+        // (mensagens primeiro) é o que evita texto órfão.
+        DB::transaction(fn () => $conversation->delete());
 
         return response()->json(['deleted' => true]);
     }

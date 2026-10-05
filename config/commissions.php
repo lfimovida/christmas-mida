@@ -258,7 +258,8 @@ return [
             'JuniorDistrictDirector' => 0.0004
         ],
 
-        // Annual deed_amount target shown on the personal dashboard progress bar.
+        // 12-month deed_amount target shown on the personal dashboard progress
+        // bar, measured against the deeds of the last 12 rolling months (LF-1390).
         // Overridable per role in commission_settings (category funding_target,
         // setting_key annual_amount).
         'annual_target' => [

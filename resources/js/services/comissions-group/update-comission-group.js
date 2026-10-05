@@ -18,7 +18,7 @@ export async function updateCommissionGroup(groupId, updateData) {
     const response = { data: updateData };
     return response.data;
   } catch (error) {
-    console.error(error);
+    console.error('Erro ao atualizar o grupo de comissões:', error?.message, error?.response?.status);
     throw error;
   }
 }

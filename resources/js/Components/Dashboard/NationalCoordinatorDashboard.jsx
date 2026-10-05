@@ -1,7 +1,19 @@
 import NavButton from "@/Components/Dashboard/NavButton";
 import PersonalDashboard from "@/Components/Dashboard/Personal";
 import TeamDashboard from "@/Components/Dashboard/Team";
+import WalletsDashboard from "@/Components/Dashboard/WalletsDashboard";
 
+/**
+ * The Coordenador Nacional's dashboard (LF-1374).
+ *
+ * Pessoal is the coordinator's OWN production — the same tab, numbers and
+ * tooltips as the consultant's (LF-1390). C's / DE's / DDJ's are the WHOLE
+ * production network: every consultant, Diretor de Equipa and Diretor
+ * Distrital Júnior in the company, whoever they report to, so the two
+ * coordinators read the same network figures (DashboardController::tabMembers).
+ * The tab wording, headings and ⓘ say "de todos os … da L&F" so a network
+ * figure is never mistaken for a branch's.
+ */
 export default function NationalCoordinatorDashboard({
     role,
     reference,
@@ -27,6 +39,11 @@ export default function NationalCoordinatorDashboard({
                         active={reference === "ddjs"}
                     />
                     <NavButton
+                        label="Carteiras"
+                        path="dashboard.wallets"
+                        active={reference === "wallets"}
+                    />
+                    <NavButton
                         label="Pessoal"
                         path="dashboard"
                         active={reference === "people"}
@@ -41,7 +58,9 @@ export default function NationalCoordinatorDashboard({
              * structure and was handed one person's numbers.
              */}
             {reference === "people" && <PersonalDashboard resultados={resultados} />}
-            {reference !== "people" && <TeamDashboard resultados={resultados} />}
+            {/* LF-100408 — carteiras com nomes, da rede do coordenador. */}
+            {reference === "wallets" && <WalletsDashboard resultados={resultados} />}
+            {reference !== "people" && reference !== "wallets" && <TeamDashboard resultados={resultados} />}
         </>
     );
 }

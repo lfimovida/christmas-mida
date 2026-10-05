@@ -1,0 +1,93 @@
+// LF-100371 — o ficheiro de uma mensagem da «Conversa WhatsApp».
+//
+// O servidor decide quem vê o quê (whatsappMediaPayload); o componente só pode
+// desenhar o que recebeu. Aqui prova-se que, com `hidden`, nem o nome nem o
+// endereço aparecem no HTML, e que o aviso do anexo de envio segue os limites
+// da Meta (imagem 5 MB, PDF 100 MB) — um valor de cada lado do limite.
+//
+// Correr: `node tests/js/whatsappMedia.test.mjs`.
+import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
+import { loadModule, renderPage } from './renderPage.mjs';
+
+let passed = 0;
+function test(name, fn) {
+    fn();
+    passed++;
+    console.log('  ok -', name);
+}
+
+const mod = await loadModule('Components/ProcessManagement/WhatsAppMedia.jsx');
+const WhatsAppMedia = mod.default;
+
+const stored = {
+    kind: 'document', status: 'stored', hidden: false,
+    name: 'IRS Joana 2025.pdf', mime: 'application/pdf', size_label: '1,5 MB',
+    url: '/processos/7/whatsapp/mensagens/9/ficheiro',
+    download_url: '/processos/7/whatsapp/mensagens/9/ficheiro?download=1',
+    saved_document_id: null, can_save: true,
+};
+const categories = [{ id: 11, title: 'Recibos de vencimento', is_per_holder: true }];
+
+test('quem vê os documentos recebe o nome, o tamanho e os dois links', () => {
+    const html = renderPage(WhatsAppMedia, { media: stored, messageId: 9, proposalId: 7, categoryOptions: categories, holderOptions: [{ id: 3, label: '1º Titular' }] });
+    assert.ok(html.includes('IRS Joana 2025.pdf'), html);
+    assert.ok(html.includes('1,5 MB'), html);
+    assert.ok(html.includes('href="/processos/7/whatsapp/mensagens/9/ficheiro"'), html);
+    assert.ok(html.includes('?download=1'), html);
+    assert.ok(html.includes('Guardar como documento'), html);
+});
+
+test('com hidden não há nome nem endereço no HTML', () => {
+    const html = renderPage(WhatsAppMedia, { media: { kind: 'document', status: 'stored', hidden: true }, messageId: 9, proposalId: 7 });
+    assert.ok(html.includes('Documento'), html);
+    assert.ok(html.includes('só abre para quem vê os documentos'), html);
+    assert.ok(!html.includes('href'), html);
+    assert.ok(!html.includes('IRS'), html);
+});
+
+test('uma imagem guardada mostra a miniatura; um áudio, o leitor', () => {
+    const img = renderPage(WhatsAppMedia, { media: { ...stored, kind: 'image', mime: 'image/jpeg', name: 'foto.jpg' }, messageId: 9, proposalId: 7 });
+    assert.ok(/<img[^>]+src="\/processos\/7\/whatsapp\/mensagens\/9\/ficheiro"/.test(img), img);
+    const audio = renderPage(WhatsAppMedia, { media: { ...stored, kind: 'audio', mime: 'audio/ogg', name: 'voz.ogg', can_save: false }, messageId: 9, proposalId: 7 });
+    assert.ok(/<audio[^>]+controls/.test(audio), audio);
+    assert.ok(!audio.includes('Guardar como documento'), audio);
+});
+
+test('um vídeo guardado tem leitor na conversa, sem «Guardar como documento»', () => {
+    // Validação do #434: sem leitor, um vídeo só se via descarregando-o.
+    const html = renderPage(WhatsAppMedia, { media: { ...stored, kind: 'video', mime: 'video/mp4', name: 'video.mp4', can_save: false }, messageId: 9, proposalId: 7 });
+    assert.ok(/<video[^>]+controls[^>]*src="\/processos\/7\/whatsapp\/mensagens\/9\/ficheiro"|<video[^>]+src="\/processos\/7\/whatsapp\/mensagens\/9\/ficheiro"[^>]*controls/.test(html), html);
+    assert.ok(!html.includes('Guardar como documento'), html);
+});
+
+test('já guardado: diz onde está e não oferece guardar outra vez', () => {
+    const html = renderPage(WhatsAppMedia, { media: { ...stored, saved_document_id: 5, saved_document_label: 'Recibos de vencimento · 2º Titular', can_save: false }, messageId: 9, proposalId: 7, categoryOptions: categories });
+    assert.ok(html.includes('Guardado em «Recibos de vencimento · 2º Titular» nos documentos do processo.'), html);
+    assert.ok(!html.includes('Guardar como documento'), html);
+});
+
+test('a lista de categorias para guardar deixa de fora o Cartão de Cidadão', () => {
+    const opts = mod.whatsappSaveCategoryOptions([{ id: 1, title: 'Cartão de Cidadão' }, { id: 2, title: 'Recibos de vencimento' }], 1);
+    assert.deepStrictEqual(opts.map((o) => o.id), [2]);
+});
+
+test('o aviso do anexo segue os limites da Meta, de cada lado do limite', () => {
+    const MB = 1024 * 1024;
+    const p = mod.whatsappAttachmentProblem;
+    assert.strictEqual(p({ type: 'image/jpeg', size: 5 * MB }), null);
+    assert.match(p({ type: 'image/jpeg', size: 5 * MB + 1 }), /imagem excede 5 MB/);
+    assert.strictEqual(p({ type: 'application/pdf', size: 100 * MB }), null);
+    assert.match(p({ type: 'application/pdf', size: 100 * MB + 1 }), /PDF excede 100 MB/);
+    assert.match(p({ type: 'application/x-msdownload', size: 10 }), /PDF ou uma imagem/);
+    assert.strictEqual(p(null), null);
+});
+
+test('o anexo da nota usa o campo pt-PT da plataforma, não o do browser', () => {
+    // Validação do #434: o input nativo mostrava «Choose File / No file chosen».
+    const src = readFileSync(new URL('../../resources/js/Pages/ProcessManagement/Detail.jsx', import.meta.url), 'utf8');
+    assert.match(src, /<FileInput[^>]*accept=\{WHATSAPP_ATTACHMENT_ACCEPT\}/s, 'o anexo passa pelo FileInput');
+    assert.doesNotMatch(src, /<input[^>]*type="file"[^>]*accept=\{WHATSAPP_ATTACHMENT_ACCEPT\}/s, 'nenhum input nativo para o anexo');
+});
+
+console.log(`\n${passed} ok`);

@@ -1,30 +1,77 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import ButtonStyle1 from "@/Components/Simulator/ButtonStyle1";
 import TextInput from "@/Components/TextInput";
 import NumberInput from "@/Components/NumberInput";
 import DateInput from "@/Components/DateInput";
 import CheckboxInput from "@/Components/CheckboxInput";
 import NifInput from "@/Components/NifInput";
+import PublicNifInput from "@/Components/Simulator/PublicNifInput";
 import { validateNIF } from "@/Utils/nifValidation";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
+import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
+import SimulatorResultError from "./SimulatorResultError";
+import { resultsSlotState, contactPromptToken } from "@/lib/simulatorResultsSlot";
 import PaymentSplittingSelector from "./PaymentSplittingSelector";
 import Loader from "../Loader";
 import { handleToast } from "@/Components/toast";
-import ContactPreferenceModal from "./ContactPreferenceModal";
+import ContactPreferenceModal, { useContactPreference } from "./ContactPreferenceModal";
 import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
-import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 import { lifePeriodLabel, lifeFractionedPremium, lifeAdjustFractionation } from "@/lib/lifePremium";
+import { useReactToPrint } from "react-to-print";
+import PrintableVHResult from "./PrintableVHResult";
 
-
-export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217" }) {
+export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217", consultor = null }) {
     const [numPessoas, setNumPessoas] = useState(1);
     const [capitalAtualizado, setCapitalAtualizado] = useState(true);
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
     const [loading, setLoading] = useState(false);
+    const [simulationFailed, setSimulationFailed] = useState(false);
+    // LF-1153 — the server's pt-PT reason stays on the page (results-slot
+    // panel), not only in the toast. LF-1154 — the insurer's capital differs
+    // from the requested one: shown above the result.
+    const [simulationErrorMessage, setSimulationErrorMessage] = useState(null);
+    const [capitalAdjustment, setCapitalAdjustment] = useState(null);
     const [paymentSplitting, setPaymentSplitting] = useState("");
+
+    // LF-100176 — results slot (same rule as the health simulator, LF-100172).
+    // While the API runs the slot holds a skeleton of the result's size and the
+    // page scrolls ONCE to its top; the result then swaps into the same place,
+    // so the footer never jumps and nothing scrolls past the results.
+    const resultsRef = useRef(null);
+    const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
+    // LF-100310 — o pedido de contacto (modal temporizado + botão dos
+    // resultados) só existe no simulador público, com uma simulação gravada
+    // E com o slot a mostrá-la: re-submeter (loading) ou falhar (erro) limpa o
+    // temporizador — ver contactPromptToken.
+    const contact = useContactPreference(contactPromptToken({ isPublic, slot: resultsSlot, resultData }));
+    // Post-Chrome fix (05/09): skeleton and error panel take the result block's
+    // own wrapper (`mt-4 md:mt-8`, `lg:px-40`) and heading spacing, so the
+    // heading stays at the same pixel across the swap (measured 123 → 160 px
+    // before). Keep in sync with the "results" block below.
+    const resultsSlotProps = {
+        align: "left",
+        wrapperClassName: "pt-8 md:pt-16 lg:pt-32 mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue",
+        headingClassName: "mt-4 md:mt-8 pl-2 md:pl-4",
+    };
+    // Skeleton and error panel get the SAME props (same footprint); the
+    // skeleton ignores `message`, the error panel shows it (LF-1153).
+    const slotProps = { ...resultsSlotProps, message: simulationErrorMessage || undefined };
+    useEffect(() => {
+        if (resultsSlot === "loading" && resultsRef.current) {
+            resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+    }, [resultsSlot]);
+
+    // LF-285 — imprime SÓ o bloco de resultados (PrintableVHResult), como o
+    // Vida Pleno; `window.print()` levava a página inteira para o papel.
+    const printRef = useRef(null);
+    const handlePrint = useReactToPrint({
+        contentRef: printRef,
+    });
+
     const [formData, setFormData] = useState({
         policyHolderNIF: "",
         policyHolderNIFIsForeign: false,
@@ -88,50 +135,20 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                         </div>
                     </section>
                     {isPublic && (
+                        // LF-100257 — o contacto (email/telefone + consentimento)
+                        // saiu do formulário: aparece só na caixa «contacte-me»
+                        // pós-resultados. Aqui fica só o NIF (opcional).
                         <section className="mb-8 space-y-4">
                             <div className="flex flex-col md:flex-row gap-4">
                                 <div className="flex-1">
-                                    <NifInput
-                                        name="policyHolderNIF"
-                                        title="NIF do Tomador"
-                                        className={`bg-white text-primary p-4`}
+                                    <PublicNifInput
                                         value={formData.policyHolderNIF}
                                         onChange={handleInputChange}
                                         isForeign={formData.policyHolderNIFIsForeign}
                                         onForeignChange={(v) => setFormData(prev => ({ ...prev, policyHolderNIFIsForeign: v }))}
-                                        optional
-                                        noUppercase={true}
-                                    />
-                                </div>
-                                <div className="flex-1">
-                                    <TextInput
-                                        name="email"
-                                        title="Email"
-                                        className={`bg-white text-primary p-4`}
-                                        value={formData.email}
-                                        onChange={handleInputChange}
-                                        type="email"
-                                        required
-                                        noUppercase={true}
-                                    />
-                                </div>
-                                <div className="flex-1">
-                                    <TextInput
-                                        name="phone"
-                                        title="Telefone"
-                                        className={`bg-white text-primary p-4`}
-                                        value={formData.phone}
-                                        onChange={handleInputChange}
-                                        type="tel"
-                                        required
-                                        noUppercase={true}
                                     />
                                 </div>
                             </div>
-                            <MarketingConsentCheckbox
-                                checked={formData.marketing_consent}
-                                onChange={(value) => setFormData(prev => ({ ...prev, marketing_consent: value }))}
-                            />
                         </section>
                     )}
                     {!isPublic && (
@@ -464,19 +481,9 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                         {loading && <Loader></Loader>}
                         <Button
                             onClick={async () => {
-                                // Validate email and phone for public simulators
-                                if (isPublic) {
-                                    if (!formData.email || !formData.phone) {
-                                        handleToast({
-                                            type: 'warning',
-                                            message: 'Campos obrigatórios',
-                                            description: 'Por favor, preencha o email e telefone.'
-                                        });
-                                        setIsResult(false);
-                                        return;
-                                    }
-                                }
-
+                                // LF-100257 — o quote público corre sem contacto;
+                                // email/telefone/consentimento chegam depois, na
+                                // caixa «contacte-me» (update-contact).
                                 // Validate NIF format if provided - optional field
                                 const nifError = validateNIF(formData.policyHolderNIF, formData.policyHolderNIFIsForeign, true);
                                 if (nifError) {
@@ -548,6 +555,9 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     return;
                                 }
 
+                                setSimulationErrorMessage(null);
+                                setCapitalAdjustment(null);
+                                setSimulationFailed(false);
                                 setLoading(true);
 
                                 const submitData = {
@@ -560,7 +570,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 try {
                                     const routeName = isPublic ? "simulate-vh-public" : "simulate-vh";
                                     const response = await fetchWithCsrfRetry(
-                                        route(routeName),
+                                        route(routeName, consultor ? { consultor: consultor.slug } : {}), // LF-100313
                                         {
                                             method: "POST",
                                             headers: {
@@ -591,12 +601,15 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
 
                                     if (!response.ok || !result.success) {
                                         setLoading(false);
-                                        const errorMessage = result.error || `Error: ${response.statusText}`;
+                                        setSimulationFailed(true);
+                                        // LF-1153 — `error` is always a pt-PT sentence now.
+                                        const errorMessage = result.error || 'Não foi possível obter a simulação.';
                                         handleToast({
                                             type: 'error',
-                                            message: 'Erro na simulação',
+                                            message: response.status === 422 || response.status === 400 ? 'Verifique os dados' : 'Erro na simulação',
                                             description: errorMessage
                                         });
+                                        setSimulationErrorMessage(errorMessage);
                                         setIsResult(false);
                                         return;
                                     }
@@ -632,9 +645,9 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         }
                                     }
                                     
+                                    setCapitalAdjustment(result.capital_adjustment || null);
                                     setResultData(resultDataWithId);
                                     setIsResult(true);
-                                    console.log("Form submitted successfully", result);
 
                                     // Update URL for Google Analytics tracking (public simulator only)
                                     if (isPublic) {
@@ -645,19 +658,16 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     if (isPublic && typeof window.gtag_report_conversion === 'function') {
                                         window.gtag_report_conversion();
                                     }
-
-                                    // Scroll to results
-                                    setTimeout(() => {
-                                        window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
-                                    }, 100);
                                 } catch (error) {
                                     setLoading(false);
-                                    console.error("Simulation error:", error);
+                                    setSimulationFailed(true);
+                                    console.error("Simulation error:", error?.message);
                                     handleToast({
                                         type: 'error',
                                         message: 'Erro ao enviar simulação',
-                                        description: error.message
+                                        description: 'Não foi possível contactar a seguradora. Tente novamente.'
                                     });
+                                    setSimulationErrorMessage('Não foi possível contactar a seguradora. Verifique a sua ligação e tente novamente.');
                                 }
 
                                 setLoading(false);
@@ -668,333 +678,33 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                         </Button>
                     </div>
                 </div>
-                {isResult && resultData && (
-                    <div className="pt-8 md:pt-16 lg:pt-32 mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue">
-                        <section className="flex mt-4 md:mt-8 pl-2 md:pl-4 justify-center mb-8">
-                            <div className="w-full flex justify-between items-center">
-                                <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                    RESULTADOS DA SIMULAÇÃO
-                                </span>
-                            </div>
-                        </section>
-
-                        <section className="mb-8 md:mb-18 pl-2 md:pl-4">
-                            <span className="uppercase text-lg md:text-xl lg:text-1xl text-primary">
-                                SEGURO DE VIDA HABITAÇÃO
-                            </span>
-                        </section>
-                        <section className="mt-4 md:mt-8 w-full flex flex-col md:flex-row">
-                            <div className="w-full md:w-1/2 p-2 md:pl-0">
-                                <div className="p-4 md:p-8 bg-white rounded-3xl text-gray-900">
-                                    <p className="text-gray-900">
-                                        <b>Nome da 1º Pessoa</b>
-                                    </p>
-                                    <p className="text-gray-700">
-                                        <small>
-                                            {formData.nome1 || "Não fornecido"}
-                                        </small>
-                                    </p>
-                                    <p className="text-gray-700">
-                                        <small>
-                                            {formData.dataNascimento1
-                                                ? new Date(formData.dataNascimento1).toLocaleDateString("pt-PT")
-                                                : "Data de nascimento não fornecida"}
-                                        </small>
-                                    </p>
-                                    {numPessoas === 2 && (
-                                        <>
-                                            <br />
-                                            <p className="text-gray-900">
-                                                <b>Nome da 2º Pessoa</b>
-                                            </p>
-                                            <p className="text-gray-700">
-                                                <small>
-                                                    {formData.nome2 || "Não fornecido"}
-                                                </small>
-                                            </p>
-                                            <p className="text-gray-700">
-                                                <small>
-                                                    {formData.dataNascimento2
-                                                        ? new Date(formData.dataNascimento2).toLocaleDateString("pt-PT")
-                                                        : "Data de nascimento não fornecida"}
-                                                </small>
-                                            </p>
-                                        </>
-                                    )}
-                                </div>
-                                <div className="p-4 md:p-8 mt-4 md:mt-8 bg-white rounded-3xl text-primary">
-                                    <p>
-                                        <b>Coberturas</b>
-                                    </p>
-                                    {formData.risks && formData.risks.length > 0 ? (
-                                        formData.risks.map((item, index) => (
-                                            <p key={index}>
-                                                <small>{item}</small>
-                                            </p>
-                                        ))
-                                    ) : (
-                                        <p>
-                                            <small>Nenhuma cobertura selecionada</small>
-                                        </p>
-                                    )}
-                                </div>
-                            </div>
-                            <div className="w-full md:w-1/2 p-2 md:pr-0">
-                                <div className="p-4 md:p-8 bg-white rounded-3xl text-primary">
-                                    <p>
-                                        <b>Data do Início do Contrato</b>
-                                    </p>
-                                    <p>
-                                        <small>
-                                            {formData.dataInicio
-                                                ? new Date(formData.dataInicio).toLocaleDateString("pt-PT")
-                                                : "Não especificada"}
-                                        </small>
-                                    </p>
-                                    <br />
-                                    <p>
-                                        <b>Prazo do Contrato</b>
-                                    </p>
-                                    <p>
-                                        <small>
-                                            {formData.prazo || "Não especificado"}{" "}
-                                            {formData.prazo === "1" ? "ano" : "anos"}
-                                        </small>
-                                    </p>
-                                    <br />
-                                    <p>
-                                        <b>Fracionamento</b>
-                                    </p>
-                                    <p>
-                                        <small>
-                                            {(() => {
-                                                const paymentCode = paymentSplitting || formData.parcel || "";
-                                                // Check if it was adjusted due to minimum premium
-                                                const annualPremium = parseFloat(resultData.premioTotalAnual || 0);
-                                                const validation = validateAndAdjustFracionamento(annualPremium, paymentCode, paymentSplittings);
-                                                const displayPaymentCode = validation.adjustedPaymentCode || paymentCode;
-                                                
-                                                const fracionamento = paymentSplittings.find(ps => String(ps.rv_code) === String(displayPaymentCode));
-                                                return fracionamento ? fracionamento.name : "Não especificado";
-                                            })()}
-                                        </small>
-                                    </p>
-                                </div>
-                                <div className="mt-8 md:mt-44 text-center md:text-end">
-                                    <Button className="bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto">
-                                        {(() => {
-                                            const annualPremium = parseFloat(resultData.premioTotalAnual || 0);
-                                            const paymentCode = paymentSplitting || formData.parcel || "";
-                                            
-                                            // Validate and get adjusted premium if needed
-                                            const validation = validateAndAdjustFracionamento(annualPremium, paymentCode, paymentSplittings);
-                                            const displayPaymentCode = validation.adjustedPaymentCode || paymentCode;
-                                            const displayPremium = validation.adjustedPremium || calculateFractionedPremium(annualPremium, paymentCode);
-                                            const periodLabel = getPaymentPeriodLabel(displayPaymentCode);
-                                            
-                                            if (annualPremium > 0) {
-                                                return `Prémio: ${new Intl.NumberFormat("pt-PT", {
-                                                    minimumFractionDigits: 2,
-                                                    maximumFractionDigits: 2,
-                                                }).format(displayPremium)} €${periodLabel}`;
-                                            }
-                                            return "N/A";
-                                        })()}
-                                    </Button>
-                                </div>
-                            </div>
-                        </section>
-                        <section className="text-white p-4 mt-4 w-full">
-                            {/* Desktop Table Header - Hidden on mobile */}
-                            <div className="hidden md:grid mb-4 grid-cols-3 text-center gap-1 font-bold">
-                                <div className="bg-accent p-3">Anos</div>
-                                <div className="bg-accent p-3">Capital</div>
-                                <div className="bg-accent p-3">
-                                    Prémio Total Fracionado
-                                </div>
-                            </div>
-                            {resultData.detalheSimulacaoProjectado && resultData.detalheSimulacaoProjectado.length > 0 ? (
-                                resultData.detalheSimulacaoProjectado.slice(0, parseInt(formData.prazo) || 10).map((item, index) => {
-                                    const paymentCode = paymentSplitting || formData.parcel || "";
-                                    const annualPremium = parseFloat(item.premioTotal || 0);
-                                    
-                                    // Validate and get adjusted premium if needed
-                                    const validation = validateAndAdjustFracionamento(annualPremium, paymentCode, paymentSplittings);
-                                    const fractionedPremium = validation.adjustedPremium || calculateFractionedPremium(annualPremium, paymentCode);
-                                    
-                                    return (
-                                        <div key={index}>
-                                            {/* Mobile Card Layout */}
-                                            <div className="md:hidden bg-white rounded-lg p-4 mb-3 text-primary">
-                                                <div className="flex justify-between items-center mb-2">
-                                                    <span className="font-bold text-sm">Ano:</span>
-                                                    <span className="font-semibold">{item.ano}</span>
-                                                </div>
-                                                <div className="flex justify-between items-center mb-2">
-                                                    <span className="font-bold text-sm">Capital:</span>
-                                                    <span className="font-semibold">
-                                                        {new Intl.NumberFormat("pt-PT", {
-                                                            minimumFractionDigits: 2,
-                                                            maximumFractionDigits: 2,
-                                                        }).format(item.capital)} €
-                                                    </span>
-                                                </div>
-                                                <div className="flex justify-between items-center">
-                                                    <span className="font-bold text-sm">Prémio Total Fracionado:</span>
-                                                    <span className="font-semibold">
-                                                        {new Intl.NumberFormat("pt-PT", {
-                                                            minimumFractionDigits: 2,
-                                                            maximumFractionDigits: 2,
-                                                        }).format(fractionedPremium)} €
-                                                    </span>
-                                                </div>
-                                            </div>
-                                            
-                                            {/* Desktop Table Row */}
-                                            <div className="hidden md:grid mb-1 grid-cols-3 text-center gap-1 font-bold text-primary text-base">
-                                                <div className="bg-white p-3">{item.ano}</div>
-                                                <div className="bg-white p-3">
-                                                    {new Intl.NumberFormat("pt-PT", {
-                                                        minimumFractionDigits: 2,
-                                                        maximumFractionDigits: 2,
-                                                    }).format(item.capital)} €
-                                                </div>
-                                                <div className="bg-white p-3">
-                                                    {new Intl.NumberFormat("pt-PT", {
-                                                        minimumFractionDigits: 2,
-                                                        maximumFractionDigits: 2,
-                                                    }).format(fractionedPremium)} €
-                                                </div>
-                                            </div>
-                                        </div>
-                                    );
-                                })
-                            ) : (
-                                <div className="bg-white p-2 md:p-3 text-center font-bold text-primary text-xs md:text-base rounded-lg">
-                                    Sem dados disponíveis
-                                </div>
-                            )}
-                        </section>
-                        <section className="flex mt-4 md:mt-8 pl-2 md:pl-4 justify-center">
-                            <div className="w-full flex justify-between items-center">
-                                <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                    DESCONTOS
-                                </span>
-                            </div>
-                        </section>
-
-                        <section className="mb-8 md:mb-18 pl-2 md:pl-4">
-                            <span className="uppercase text-lg md:text-xl lg:text-1xl text-primary">
-                                REAL VIDA
-                            </span>
-                        </section>
-
-                        <section className="text-white p-2 md:p-4 mt-4 w-full">
-                            {/* Desktop Table Header - Hidden on mobile */}
-                            <div className="hidden md:grid mb-4 grid-cols-3 text-center gap-1 font-bold text-base">
-                                <div className="bg-accent p-3">
-                                    Opções Disponíveis
-                                </div>
-                                <div className="bg-accent p-3">
-                                    Prémio Total Fracionado
-                                </div>
-                                <div className="bg-accent p-3">Desconto</div>
-                            </div>
-                            
-                            {/* Discount Row 1 */}
-                            <div>
-                                {/* Mobile Card Layout */}
-                                <div className="md:hidden bg-white rounded-lg p-4 mb-3 text-primary">
-                                    <div className="mb-3">
-                                        <span className="font-bold text-sm">Opção:</span>
-                                        <p className="font-semibold mt-1">
-                                            Caso subscreva 3 tipos de produtos
-                                            <span className="text-red-400">*</span>
-                                        </p>
-                                    </div>
-                                    <div className="flex justify-between items-center mb-2">
-                                        <span className="font-bold text-sm">Prémio Total Fracionado:</span>
-                                        <span className="font-semibold">15,37 €</span>
-                                    </div>
-                                    <div className="flex justify-between items-center">
-                                        <span className="font-bold text-sm">Desconto:</span>
-                                        <span className="font-semibold">7,50 €</span>
-                                    </div>
-                                </div>
-                                
-                                {/* Desktop Table Row */}
-                                <div className="hidden md:grid mb-1 grid-cols-3 text-center gap-1 font-bold text-primary text-base">
-                                    <div className="bg-white p-3">
-                                        Caso subscreva 3 tipos de produtos
-                                        <span className="text-red-400">*</span>
-                                    </div>
-                                    <div className="bg-white p-3">15,37 €</div>
-                                    <div className="bg-white p-3">7,50 €</div>
-                                </div>
-                            </div>
-                            
-                            {/* Discount Row 2 */}
-                            <div>
-                                {/* Mobile Card Layout */}
-                                <div className="md:hidden bg-white rounded-lg p-4 mb-3 text-primary">
-                                    <div className="mb-3">
-                                        <span className="font-bold text-sm">Opção:</span>
-                                        <p className="font-semibold mt-1">
-                                            Caso subscreva 4 tipos de produtos
-                                            <span className="text-red-400">*</span>
-                                        </p>
-                                    </div>
-                                    <div className="flex justify-between items-center mb-2">
-                                        <span className="font-bold text-sm">Prémio Total Fracionado:</span>
-                                        <span className="font-semibold">14,95 €</span>
-                                    </div>
-                                    <div className="flex justify-between items-center">
-                                        <span className="font-bold text-sm">Desconto:</span>
-                                        <span className="font-semibold">11,50 €</span>
-                                    </div>
-                                </div>
-                                
-                                {/* Desktop Table Row */}
-                                <div className="hidden md:grid mb-1 grid-cols-3 text-center gap-1 font-bold text-primary text-base">
-                                    <div className="bg-white p-3">
-                                        Caso subscreva 4 tipos de produtos
-                                        <span className="text-red-400">*</span>
-                                    </div>
-                                    <div className="bg-white p-3">14,95 €</div>
-                                    <div className="bg-white p-3">11,50 €</div>
-                                </div>
-                            </div>
-                        </section>
-                        <div className="mt-4 pb-8 md:pb-12 text-center px-4">
-                            <Button
-                                onClick={() => {
-                                    window.print();
-                                }}
-                                className="m-2 md:m-8 bg-primary hover:bg-primary-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
-                                >
-                                Imprimir Simulação
-                            </Button>
-                            <Button
-                                onClick={() => {
-                                    setIsResult(false);
-                                    setResultData(null);
-                                    // Restore original URL for Google Analytics tracking (public simulator only)
-                                    if (isPublic) {
-                                        window.history.pushState({}, '', '/simular/vida-habitacao');
-                                    }
-                                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                                }}
-                                className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
-                            >
-                                Nova Simulação
-                            </Button>
-                        </div>
-                    </div>
+                <div ref={resultsRef}>
+                {resultsSlot === "loading" && <SimulatorResultSkeleton {...slotProps} />}
+                {resultsSlot === "error" && <SimulatorResultError {...slotProps} />}
+                {resultsSlot === "results" && (
+                    <PrintableVHResult
+                        ref={printRef}
+                        formData={formData}
+                        resultData={resultData}
+                        paymentSplittings={paymentSplittings}
+                        numPessoas={numPessoas}
+                        paymentCode={paymentSplitting || formData.parcel || ""}
+                        capitalAdjustment={capitalAdjustment}
+                        onPrint={handlePrint}
+                        contact={contact}
+                        onNewSimulation={() => {
+                            setIsResult(false);
+                            setResultData(null);
+                            // Restore original URL for Google Analytics tracking (public simulator only)
+                            if (isPublic) {
+                                window.history.pushState({}, '', '/publico/simular/vida-habitacao');
+                            }
+                        }}
+                    />
                 )}
+                </div>
             </GuestLayout>
-            {isResult && resultData && resultData.simulation_token && isPublic && (
-                <ContactPreferenceModal simulationToken={resultData.simulation_token} />
-            )}
+            {contact.enabled && <ContactPreferenceModal {...contact.modalProps} />}
         </>
     );
 }

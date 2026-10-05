@@ -257,6 +257,59 @@ class SalaryPaymentController extends Controller
     }
 
     /**
+     * LF-286 — os pagamentos de salário do próprio utilizador interno.
+     * Só user_id = utilizador autenticado: não há parâmetro que escolha outra pessoa.
+     */
+    public function myPayments()
+    {
+        $payments = SalaryPayment::with('receiptDocument')
+            ->where('user_id', Auth::id())
+            ->orderBy('year', 'desc')
+            ->orderBy('month', 'desc')
+            ->orderBy('created_at', 'desc')
+            ->get()
+            ->map(fn ($payment) => [
+                'id' => $payment->id,
+                'month' => $payment->month,
+                'year' => $payment->year,
+                'amount' => (float) $payment->amount,
+                'is_paid' => (bool) $payment->is_paid,
+                'paid_at' => $payment->paid_at,
+                'has_receipt' => $payment->hasReceipt(),
+            ]);
+
+        return response()->json(['data' => $payments]);
+    }
+
+    /**
+     * LF-286 — o recibo de salário do próprio utilizador. Um pagamento de outra
+     * pessoa responde 404, igual a um que não existe, para não confirmar ids.
+     * As rotas da Direção Financeira (/api/salaries) não mudam.
+     */
+    public function downloadOwnReceipt($salary)
+    {
+        $salaryPayment = SalaryPayment::with('receiptDocument')
+            ->where('user_id', Auth::id())
+            ->find($salary);
+        if (!$salaryPayment || !$salaryPayment->hasReceipt() || !$salaryPayment->receiptDocument) {
+            abort(404, 'Recibo não encontrado');
+        }
+
+        try {
+            $fileData = DocumentStorageService::getFileStream($salaryPayment->receiptDocument);
+            // Sem aspas nem quebras de linha no cabeçalho.
+            $fileName = str_replace(['"', "\r", "\n"], '', $salaryPayment->receiptDocument->name ?? '') ?: 'recibo.pdf';
+
+            return response($fileData['contents'], 200)
+                ->header('Content-Type', $fileData['mime_type'])
+                ->header('Content-Disposition', 'attachment; filename="' . $fileName . '"');
+        } catch (\Exception $e) {
+            Log::error('Error downloading own salary receipt: ' . $e->getMessage());
+            abort(500, 'Error downloading receipt');
+        }
+    }
+
+    /**
      * View receipt (secure)
      */
     public function viewReceipt($salary)

@@ -10,6 +10,9 @@ class MidaMessage extends Model
 {
     use HasFactory;
 
+    // Response-only action: replaying history must never trigger navigation again.
+    public ?array $navigation = null;
+
     protected $guarded = [];
 
     protected $casts = [

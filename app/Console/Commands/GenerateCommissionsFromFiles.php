@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Exceptions\CommissionMonthPaidException;
 use App\Imports\PaidReceiptsImport;
 use App\Imports\OverduePaymentsImport;
 use App\Imports\InCollectionPaymentsImport;
@@ -12,6 +13,7 @@ use App\Models\GeneralSetting;
 use App\Models\ImportConflict;
 use App\Models\User;
 use App\Services\Commissions\CommissionGenerator;
+use App\Support\CommissionMonthLock;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Maatwebsite\Excel\Facades\Excel;
@@ -38,6 +40,27 @@ class GenerateCommissionsFromFiles extends Command
         $dryRun = $this->option('dry-run');
 
         $this->info("Commission generation for {$month}/{$year}" . ($dryRun ? ' [DRY RUN]' : ''));
+
+        // LF-100421 — um mês pago nunca é regenerado. Antes das importações
+        // (também escrevem no mês), e sem --force: não há saída.
+        try {
+            CommissionMonthLock::assertUnlocked($year, $month, ['entry' => 'artisan:commission:generate-from-files', 'dry_run' => (bool) $dryRun]);
+        } catch (CommissionMonthPaidException $e) {
+            $this->error($e->getMessage());
+
+            return 1;
+        }
+
+        // LF-100434 — a mesma recusa de «publicado» que a página e a API
+        // (CommissionController::generateCommissionsPost): regenerar um mês
+        // publicado mudava valores que a equipa já está a ver. A saída é
+        // despublicar primeiro. Antes das importações, também em --dry-run.
+        if (GeneralSetting::isCommissionMonthPublished($year, $month)) {
+            Log::warning('Refused to regenerate published commissions', ['year' => $year, 'month' => $month, 'entry' => 'artisan:commission:generate-from-files', 'dry_run' => (bool) $dryRun]);
+            $this->error('Não é possível regenerar comissões já publicadas. Despublique o mês primeiro em "Comissões geradas".');
+
+            return 1;
+        }
 
         $importers = [];
         $allUnmatched = [];
@@ -214,6 +237,12 @@ class GenerateCommissionsFromFiles extends Command
             try {
                 $commissionGenerator->generateCommission($user, $month, $year);
                 $generatedCount++;
+            } catch (CommissionMonthPaidException $e) {
+                // Um recibo chegou a meio da geração: o mês fechou, pára aqui.
+                $this->newLine();
+                $this->error("Geração interrompida depois de {$generatedCount} utilizador(es): " . $e->getMessage());
+
+                return 1;
             } catch (\Exception $e) {
                 $errors[] = "{$user->name} (ID:{$user->id}): {$e->getMessage()}";
                 Log::error("Commission generation error for user {$user->id}: " . $e->getMessage(), [

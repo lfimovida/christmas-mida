@@ -54,11 +54,18 @@
 
     <tr>
         <td align="center" style="padding: 20px 32px 0;">
-            <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">Esta alteração pode dar acesso a novas áreas e funcionalidades — ao entrares na plataforma, o menu já reflete a nova função. Se esta alteração não era esperada, contacta a equipa de operações.</p>
+            {{-- A desativação usa a mesma notificação, e convidar a entrar na plataforma
+                 quem acabou de ser arquivado não faz sentido. --}}
+            @if(!empty($data['is_deactivation']))
+                <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">O acesso à plataforma foi desativado. Se esta alteração não era esperada, contacta a equipa de operações.</p>
+            @else
+                <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">Esta alteração pode dar acesso a novas áreas e funcionalidades — ao entrares na plataforma, o menu já reflete a nova função. Se esta alteração não era esperada, contacta a equipa de operações.</p>
+            @endif
         </td>
     </tr>
 
     {{-- ============ BOTÃO ============ --}}
+    @if(empty($data['is_deactivation']))
     <tr>
         <td align="center" style="padding: 18px 32px 0;">
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
@@ -70,6 +77,7 @@
             </table>
         </td>
     </tr>
+    @endif
 
     <tr>
         <td align="center" style="padding: 18px 32px 0;">

@@ -931,7 +931,7 @@ export default function Create({ auth, modules, trainer, isDraftOnly = false }) 
         const draftRoute = routePrefix.replace('.quizzes', '.drafts');
         post(route(`${draftRoute}.store`), {
             onError: (errors) => {
-                console.error('Draft save errors:', errors);
+                console.error('Draft save errors:', Object.keys(errors ?? {}).join(', '));
                 if (errors.error) {
                     handleToast({ message: errors.error, type: 'error' });
                 }
@@ -954,7 +954,7 @@ export default function Create({ auth, modules, trainer, isDraftOnly = false }) 
             complete_immediately: true,
         }, {
             onError: (errors) => {
-                console.error('Test creation errors:', errors);
+                console.error('Test creation errors:', Object.keys(errors ?? {}).join(', '));
                 if (errors.error) {
                     handleToast({ message: errors.error, type: 'error' });
                 }

@@ -360,37 +360,74 @@ class AcademyModulesController extends Controller
     {
         $user = Auth::user();
         if (!$user) {
+            abort(403, 'Não tem permissão para ver este vídeo.');
+        }
+
+        // Quem vê qualquer módulo: os papéis do `role:` da própria rota, menos o
+        // Formando (uma lista só; ver routes/academy.php).
+        if ($user->hasAnyRole(self::unrestrictedVideoRoles())) {
             return;
         }
 
-        $isPrivileged = $user->hasAnyRole([
-            'AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector',
-            'NationalCoordinator', 'Coordinator', 'AdministrativeCoordinator', 'Trainer',
-        ]);
-        if ($isPrivileged || !$user->hasRole('Trainee')) {
+        if ($user->hasRole('Trainee')) {
+            $trainee = \App\Models\AcademyTrainee::where('user_id', $user->id)->with('candidate')->first();
+
+            // A listagem "Os Meus Módulos" redireciona quem não tem registo de
+            // formando; sem este espelho, o stream deixava esse mesmo utilizador
+            // ver QUALQUER vídeo por id.
+            if (!$trainee) {
+                abort(403, 'Sem registo de formando.');
+            }
+
+            // A listagem só mostra módulos ativos; um vídeo de um módulo arquivado
+            // não deve continuar alcançável por id depois do arquivo.
+            if ($video->module && !$video->module->is_active) {
+                abort(403, 'Este módulo já não está disponível.');
+            }
+
+            $tipo = AcademyModule::tipoForCargo($trainee->candidate?->cargo_pretendido);
+
+            if ($tipo && $video->module && $video->module->tipo !== $tipo) {
+                abort(403, 'Este módulo não pertence ao teu perfil de formação.');
+            }
+
             return;
         }
 
-        $trainee = \App\Models\AcademyTrainee::where('user_id', $user->id)->with('candidate')->first();
+        // LF-100190 — recusa por omissão: cada ramo que autoriza faz `return` e
+        // a função acaba aqui. Antes, sem sessão passava e qualquer cargo que
+        // não fosse Formando passava; só o `role:` da rota o impedia.
+        abort(403, 'Não tem permissão para ver este vídeo.');
+    }
 
-        // A listagem "Os Meus Módulos" redireciona quem não tem registo de
-        // formando; sem este espelho, o stream deixava esse mesmo utilizador
-        // ver QUALQUER vídeo por id.
-        if (!$trainee) {
-            abort(403, 'Sem registo de formando.');
+    /**
+     * LF-100190 — os papéis que veem os vídeos de qualquer módulo, lidos da
+     * declaração `role:` da rota academy.modules.videos.stream, sem o Trainee.
+     * Com mais do que um `role:` a rota exige TODOS (RoleMiddleware), por isso
+     * aqui é a interseção, nunca a união.
+     *
+     * @return list<string>
+     */
+    public static function unrestrictedVideoRoles(): array
+    {
+        try {
+            $lists = \App\Support\RouteRoleGate::roleLists('academy.modules.videos.stream');
+        } catch (\LogicException $e) {
+            // A rota perdeu o `role:` (ou o nome): ninguém fica «sem
+            // restrição» — o Formando continua no seu percurso e os outros
+            // levam 403. Fica registado (GlitchTip) com o porquê, em vez de um
+            // 500 sem explicação a cada vídeo.
+            report(new \LogicException(
+                'LF-100190: a rota academy.modules.videos.stream deixou de declarar `role:`; '
+                .'os vídeos ficam recusados a todos os cargos exceto o percurso do Formando até a declaração voltar.',
+                0,
+                $e
+            ));
+
+            return [];
         }
 
-        // A listagem só mostra módulos ativos; um vídeo de um módulo arquivado
-        // não deve continuar alcançável por id depois do arquivo.
-        if ($video->module && !$video->module->is_active) {
-            abort(403, 'Este módulo já não está disponível.');
-        }
-
-        $tipo = AcademyModule::tipoForCargo($trainee->candidate?->cargo_pretendido);
-
-        if ($tipo && $video->module && $video->module->tipo !== $tipo) {
-            abort(403, 'Este módulo não pertence ao teu perfil de formação.');
-        }
+        return array_values(array_diff(array_intersect(...$lists), ['Trainee']));
     }
 
     /**
