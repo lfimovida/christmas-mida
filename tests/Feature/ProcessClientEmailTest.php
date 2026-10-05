@@ -576,7 +576,8 @@ class ProcessClientEmailTest extends TestCase
         $this->send($this->gc, $p, ['document_ids' => [$cc->id]])->assertOk();
 
         // Um Diretor de Equipa da estrutura vê o processo e é interno, mas o CC
-        // de um cliente de crédito é-lhe recusado — a regra única do LF-100415.
+        // de um cliente de crédito é-lhe recusado — a regra única do LF-100415 —
+        // e, desde a LF-100446, os outros documentos também: a caixa não decide.
         $director = $this->staff('TeamDirector', 'diretor@lfimovida.pt');
         $director->forceFill(['is_interno' => true])->save();
         $this->consultant->forceFill(['supervisor_id' => $director->id])->save();
@@ -584,10 +585,10 @@ class ProcessClientEmailTest extends TestCase
             $this->actingAs($director)->getJson(route('process.client-email.state', ['id' => $p->id]))->assertOk()->json('documents'),
             'id'
         );
-        $this->assertContains($plain->id, $docIds);
+        $this->assertNotContains($plain->id, $docIds);
         $this->assertNotContains($cc->id, $docIds);
         $this->send($director, $p, ['document_ids' => [$cc->id]])->assertForbidden();
-        $this->send($director, $p, ['document_ids' => [$plain->id]])->assertOk();
+        $this->send($director, $p, ['document_ids' => [$plain->id]])->assertForbidden();
     }
 
     public function test_consultant_in_copy_blocks_process_documents_he_cannot_see(): void
