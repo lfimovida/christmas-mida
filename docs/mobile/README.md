@@ -13,31 +13,51 @@ Library do Azure DevOps (projeto LFSeguros), como descrito abaixo.
 
 ## Contas das lojas
 
+A L&F ainda não tem contas nas lojas, por isso, **por agora, as duas são da
+Outsmartis** (decisão do André, 2026-10-05). Nada no código depende da conta:
+mudar de conta mexe só na Library e em parâmetros.
+
 | | Conta | Credenciais do pipeline |
 |---|---|---|
-| **Android** | Google Play da **L&F**, app `pt.lfimovida.app` | A L&F convida para esta app a conta de serviço da Play que a Outsmartis já usa (`conductore-ci@api-4792244074706227949-443235.iam.gserviceaccount.com`): o pipeline usa o ficheiro seguro partilhado `outsmartis-play-sa.json`, sem chave própria da L&F. A **chave de upload** (keystore) é da L&F, nova, só desta app. |
-| **iOS** | **Por agora**, a equipa Apple da **Outsmartis** (Team ID `LXZB233LK4`), app `pt.lfimovida.app` | Chave da API App Store Connect `456GDLVH37`, certificado Apple Distribution da equipa `TV2PJ9JQ65` (ficheiro seguro `outsmartis-apple-distribution.p12`) e o perfil `lfimovida-appstore.mobileprovision`. Na App Store o vendedor aparece como Outsmartis. |
+| **Android** | Google Play da **Outsmartis** (conta `4792244074706227949`), app «Grupo L&F» `pt.lfimovida.app` (id na consola `4975569476955836279`), português (Portugal), gratuita, com **Play App Signing** (chave de assinatura gerada pela Google) | A conta de serviço `conductore-ci@api-4792244074706227949-443235.iam.gserviceaccount.com` tem, só nesta app, *Lançar apps para faixas de teste* e *Gerir faixas de teste* (sem produção): ficheiro seguro `outsmartis-play-sa.json`. A **chave de upload** foi gerada pela Outsmartis e o original está com o André (PKCS12, alias `lfimovida`, SHA-256 `AF:AB:A8:3A:…:AB:03:74`): ficheiro seguro `lfimovida-upload.keystore`. |
+| **iOS** | Equipa Apple da **Outsmartis** (Team ID `LXZB233LK4`), App ID `pt.lfimovida.app` com Associated Domains, registo na App Store Connect «Grupo L&F» `6819230626` (SKU `lfimovida-ios`) | Chave da API App Store Connect `456GDLVH37`, certificado Apple Distribution da equipa `TV2PJ9JQ65` (ficheiro seguro `outsmartis-apple-distribution.p12`) e o perfil `lfimovida-appstore.mobileprovision`. Na App Store o vendedor aparece como Outsmartis. |
 
-**Passar o iOS para uma conta Apple da L&F** (mais tarde) muda só
-parâmetros, não o código:
+Sem a autorização de produção na Play, o stage *Promote_Android* para
+`production` falha com 403: a promoção para produção faz-se na Play Console
+(ou dá-se essa autorização à conta de serviço quando for altura).
 
-1. Na conta da L&F: App ID `pt.lfimovida.app` com Associated Domains,
-   certificado Apple Distribution, perfil App Store, chave da API (papel App
-   Manager) e transferência da app (App Store Connect → App → App
-   Information → *Transfer App*; o bundle ID passa com ela).
-2. Correr o `setup-ado-library.sh` com as credenciais da L&F:
-   `--team-id <TEAM> --asc-key-id … --asc-issuer-id … --asc-key-file <.p8>
-   --p12 <.p12> --p12-password-file … --p12-secure-name
-   lfimovida-apple-distribution.p12 --profile <perfil novo>
-   --replace-secure-files` (o perfil substitui o atual com o mesmo nome).
-3. Em `mobile/azure-pipelines.yml`, acrescentar
-   `appleCertificateSecureFile: lfimovida-apple-distribution.p12`.
-4. Em `public/.well-known/apple-app-site-association`, trocar `LXZB233LK4`
-   pelo Team ID da L&F.
+**Passar as apps para contas da L&F** (mais tarde): por transferência da app,
+que mantém o pacote / bundle ID, os utilizadores e as avaliações.
 
-Atenção: o grupo `MobileSigning` tem um só conjunto de variáveis Apple
-(`APPLE_TEAM_ID`, `ASC_*`, `APPLE_DIST_P12_PASSWORD`) para o projeto
-LFSeguros; o passo 2 substitui-as, por isso os passos 2 a 4 fazem-se juntos.
+- **Android**: transferência da app entre contas de programador da Google
+  Play (Play Console → pedido de transferência, com o id da transação de
+  registo das duas contas). A chave de upload continua a ser a mesma (vai
+  com o keystore) e a de assinatura fica na Google, por isso o
+  `assetlinks.json` e o `androidUploadCertSha256` não mudam. Depois, a L&F
+  convida uma conta de serviço sua (ou a da Outsmartis, e nada muda). Com
+  uma conta de serviço da L&F: correr o `setup-ado-library.sh` com
+  `--play-sa <.json> --play-sa-secure-name lfimovida-play-sa.json` e pôr em
+  `mobile/azure-pipelines.yml` `playServiceAccountSecureFile:
+  lfimovida-play-sa.json`.
+- **iOS**:
+  1. Na conta da L&F: certificado Apple Distribution, chave da API (papel App
+     Manager) e transferência da app (App Store Connect → App → App
+     Information → *Transfer App*; o bundle ID passa com ela). Depois, um
+     perfil App Store novo nessa conta (Associated Domains ligado no App ID).
+  2. Correr o `setup-ado-library.sh` com as credenciais da L&F:
+     `--team-id <TEAM> --asc-key-id … --asc-issuer-id … --asc-key-file <.p8>
+     --p12 <.p12> --p12-password-file … --p12-secure-name
+     lfimovida-apple-distribution.p12 --profile <perfil novo>
+     --replace-secure-files` (o perfil substitui o atual com o mesmo nome).
+  3. Em `mobile/azure-pipelines.yml`, acrescentar
+     `appleCertificateSecureFile: lfimovida-apple-distribution.p12`.
+  4. Em `public/.well-known/apple-app-site-association`, trocar `LXZB233LK4`
+     pelo Team ID da L&F.
+
+  Atenção: o grupo `MobileSigning` tem um só conjunto de variáveis Apple
+  (`APPLE_TEAM_ID`, `ASC_*`, `APPLE_DIST_P12_PASSWORD`) para o projeto
+  LFSeguros; o passo 2 substitui-as, por isso os passos 2 a 4 fazem-se
+  juntos.
 
 ## O que falta fazer, por quem
 
@@ -47,41 +67,35 @@ repositório, nunca em chat, nunca no cofre dos agentes. Um keystore Android
 perdido não se recupera (com Play App Signing a Google pode repor a chave de
 upload, mas é um processo manual de dias).
 
+### Feito (Outsmartis, até 2026-10-05)
+
+- [x] **Google Play**: app «Grupo L&F» `pt.lfimovida.app` criada na conta da
+  Outsmartis, Play App Signing ligado (chave gerada pela Google).
+- [x] **Chave de upload** Android gerada (PKCS12, alias `lfimovida`); o
+  original está com o André. SHA-256 em `androidUploadCertSha256` e no
+  `assetlinks.json`, com o da chave de assinatura da app.
+- [x] **Primeiro release à mão** (a API da Play não cria o primeiro): versão
+  1.0.0, versionCode **100**, em **Teste interno**, lista de testadores
+  «Internal Outsmartis». Compilado no development-central a partir do commit
+  `6a635c831`, porque o pipeline ainda não pode correr (falta A).
+- [x] **Conta de serviço** convidada só para esta app, com *Lançar apps para
+  faixas de teste* e *Gerir faixas de teste* (sem produção).
+- [x] **Apple**: App ID `pt.lfimovida.app` com Associated Domains, perfil
+  `lfimovida-appstore.mobileprovision`, registo na App Store Connect «Grupo
+  L&F» `6819230626` (SKU `lfimovida-ios`), grupo interno do TestFlight
+  «Equipa».
+
 ### A. Ligação GitHub → Azure DevOps (quem administra o GitHub da L&F e o projeto LFSeguros)
 
 - [ ] **Service connection** `github-lfimovida` no projeto **LFSeguros**:
   Project settings → Service connections → New → **GitHub**, por GitHub App
   ou OAuth, com acesso ao repositório `lfimovida/lf-seguros-web`. Precisa de
-  um administrador da organização `lfimovida` no GitHub para autorizar. Só
-  serve para o Azure DevOps ler o código; o GitHub Actions não é usado (nesta
-  conta todas as execuções acabam em `startup_failure`).
+  um administrador da organização `lfimovida` no GitHub para autorizar;
+  ninguém do lado da Outsmartis a consegue criar com um PAT. Só serve para o
+  Azure DevOps ler o código; o GitHub Actions não é usado (nesta conta todas
+  as execuções acabam em `startup_failure`).
 
-### B. Outsmartis / Claude
-
-Apple (equipa `LXZB233LK4`):
-
-- [ ] **App ID** `pt.lfimovida.app` (Explicit), descrição «Grupo L&F», com a
-  capability **Associated Domains** ligada **antes** do perfil (o perfil
-  guarda as capabilities do momento; sem ela a assinatura falha, porque a app
-  pede `applinks:lfimovida.pt`). A 2026-10-04 ainda não existe.
-- [ ] **Registo na App Store Connect** (Apps → + → New App: iOS, «Grupo L&F»,
-  português (Portugal), bundle ID `pt.lfimovida.app`, SKU `lfimovida-app`).
-  Só pela web: a API não cria apps. A 2026-10-04 ainda não existe.
-- [ ] **Perfil App Store** «pt.lfimovida.app AppStore CI», ligado ao
-  certificado `TV2PJ9JQ65` (pela API, `POST /v1/profiles`), gravado em
-  `/root/secrets/mobile-ci/lfimovida-appstore.mobileprovision` (0600).
-  Confirmar `application-identifier` = `LXZB233LK4.pt.lfimovida.app` e o
-  `associated-domains` no perfil.
-- [ ] **TestFlight**: grupo de testes com distribuição automática. Os
-  testadores internos têm de ser utilizadores da App Store Connect da
-  Outsmartis; para pessoas da L&F sem conta, um grupo externo («L&F»), que
-  passa pela revisão beta da Apple no primeiro build.
-- [ ] **Export compliance**: a app só usa HTTPS e a cifra do próprio iOS
-  (isenta); o `Info.plist` já declara `ITSAppUsesNonExemptEncryption =
-  false`. Responder igual na App Store Connect; se a resposta for outra,
-  mudar o `Info.plist`.
-
-Azure DevOps (projeto **LFSeguros**), depois de A:
+### B. Azure DevOps (projeto **LFSeguros**), depois de A
 
 - [ ] **Pipeline**: Pipelines → New pipeline → GitHub (YAML) → service
   connection `github-lfimovida` → `lfimovida/lf-seguros-web` → *Existing
@@ -98,19 +112,19 @@ Azure DevOps (projeto **LFSeguros**), depois de A:
   YAML aponta para o branch `claude/mobile-ci`; passar para `refs/heads/main`
   (ou uma tag) antes do primeiro envio para produção.
 - [ ] **Library**, com o script (precisa do id do pipeline; primeiro
-  `--dry-run`, e o OK do André):
+  `--dry-run`, e o OK do André, que tem o keystore):
   ```sh
   /root/secrets/mobile-ci/setup-ado-library.sh --project LFSeguros --app lfimovida \
     --pipeline-id <id> --approver <e-mail de quem aprova> \
-    --keystore <lfimovida-upload.keystore> --key-alias <alias> \
+    --keystore <lfimovida-upload.keystore> --key-alias lfimovida \
     --keystore-password-file <ficheiro 0600> [--key-password-file <ficheiro>] --dry-run
   ```
   Sem opções de contas, usa as da Outsmartis (equipa `LXZB233LK4`, conta de
   serviço da Play), que é o decidido. Cria:
   - grupo de variáveis **`MobileSigning`**: `APPLE_TEAM_ID`,
     `APPLE_DIST_P12_PASSWORD`, `ASC_KEY_ID`, `ASC_ISSUER_ID`,
-    `ASC_KEY_P8_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD`,
-    `ANDROID_KEY_PASSWORD`;
+    `ASC_KEY_P8_BASE64`, `ANDROID_KEY_ALIAS` (`lfimovida`),
+    `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`;
   - ficheiros seguros **`outsmartis-apple-distribution.p12`**,
     **`lfimovida-appstore.mobileprovision`**, **`lfimovida-upload.keystore`**,
     **`outsmartis-play-sa.json`**;
@@ -118,10 +132,9 @@ Azure DevOps (projeto **LFSeguros**), depois de A:
   - as autorizações do pipeline para tudo isto e para o repositório
     Outsmartis.Core (sem elas o primeiro run fica parado sem erro).
 
-  Enquanto o keystore da L&F não existir, pode correr sem `--keystore` (só
-  iOS) e outra vez depois. O PAT tem de ter os scopes Secure Files e
-  Environment (o `claude-ado` não os tinha a 2026-09-27; ver `--help`).
-- [ ] **Passos manuais que o script não faz**:
+  O PAT tem de ter os scopes Secure Files e Environment (o `claude-ado` não
+  os tinha a 2026-09-27; ver `--help`).
+- [ ] **Passos manuais na interface do Azure DevOps** (o script não os faz):
   - environment **`lfimovida-store-teste`** (sem recursos), com *Approvals
     and checks* → + **Branch control**, *Allowed branches*
     `refs/heads/__nunca__`: a verificação nunca passa, e é para lá que vão os
@@ -135,64 +148,42 @@ Azure DevOps (projeto **LFSeguros**), depois de A:
     GitHub; senão, proteger o `main` no GitHub). As autorizações do Azure
     DevOps são por pipeline, não por branch: sem isto, quem pode fazer push
     de um branch e lançar o pipeline nele podia mudar o YAML e ler o keystore
-    ou as chaves da Apple da Outsmartis. Os builds de teste também saem do
-    `main`: o que muda é só `webAppUrl`.
+    ou as chaves da Apple e da Play da Outsmartis. Os builds de teste também
+    saem do `main`: o que muda é só `webAppUrl`.
   - na aprovação de `lfimovida-store`, desligar *Allow approvers to approve
     their own runs*.
-- [ ] Depois de a L&F entregar o keystore (C): o SHA-256 da chave de upload
-  em `androidUploadCertSha256` (`mobile/azure-pipelines.yml`) e no
-  `assetlinks.json`.
 
-### C. L&F / Ivo
+### C. Lojas: fichas e formulários
 
-- [ ] **Keystore de upload Android**, próprio da L&F e só desta app. Quem o
-  gera (Ivo ou André) e onde fica o original decide-se entre os dois; os
-  agentes não o geram. Numa máquina de confiança, fora do repositório:
-  ```sh
-  keytool -genkeypair -v -keystore lfimovida-upload.keystore -alias lfimovida-upload \
-    -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Grupo L&F, O=L&F, C=PT"
-  keytool -list -v -keystore lfimovida-upload.keystore -alias lfimovida-upload   # SHA-256 da chave de upload
-  ```
-  O ficheiro, o alias e as palavras-passe chegam à Outsmartis pelo cofre
-  humano (KeePass), para o passo da Library (B).
-- [ ] **Play Console → Criar app**: «Grupo L&F», app, gratuita, pacote
-  `pt.lfimovida.app`. Deixar o **Play App Signing** ligado (a Google guarda a
-  chave de assinatura final; a nossa é só a de upload).
-- [ ] **Primeiro AAB à mão** (a API da Play não cria o primeiro release):
-  correr o pipeline com `publish` desligado e `platforms: android`,
-  descarregar o artefacto `android-<número>` do run e, em Testes → Teste
-  interno → Criar release, enviar o `.aab`. Precisa do keystore na Library.
-- [ ] **Convidar a conta de serviço**: Play Console → Utilizadores e
-  autorizações → Convidar
-  `conductore-ci@api-4792244074706227949-443235.iam.gserviceaccount.com`, só
-  para esta app, com *Lançar apps para faixas de teste* (Release apps to
-  testing tracks) e *Gerir faixas de teste e editar listas de testadores*
-  (Manage testing tracks and edit tester lists). Para o stage de promoção
-  para produção, também *Lançar para produção, excluir dispositivos e usar a
-  assinatura de apps do Play*; sem ela essa promoção falha com 403 e faz-se
-  na consola. Sem convite, todos os envios falham com 403 «The caller does
-  not have permission»; as autorizações podem levar algumas horas a valer.
-- [ ] **SHA-256 da chave de assinatura da app** (Integridade da app →
-  Assinatura de apps), para o `assetlinks.json` (secção «Ficheiros do
-  site»).
-- [ ] **Ficha da loja e formulários**: descrição, capturas, ícone 512×512
+- [ ] **Export compliance** (App Store Connect): a app só usa HTTPS e a
+  cifra do próprio iOS (isenta); o `Info.plist` já declara
+  `ITSAppUsesNonExemptEncryption = false`. Responder igual; se a resposta
+  for outra, mudar o `Info.plist`.
+- [ ] **TestFlight para a L&F**: os testadores internos («Equipa») têm de ser
+  utilizadores da App Store Connect da Outsmartis; para pessoas da L&F sem
+  conta, um grupo externo («L&F»), que passa pela revisão beta da Apple no
+  primeiro build. Na Play, juntar os e-mails da L&F a uma lista de
+  testadores do teste interno.
+- [ ] **Fichas das lojas e formulários** (preenchidos pela Outsmartis, com
+  textos e imagens da L&F / Ivo): descrição, capturas, ícone 512×512
   (`mobile/LFImovida.Mobile/Resources/AppIcon/`), política de privacidade
   `https://lfimovida.pt/politica-privacidade`, Segurança dos dados,
-  classificação de conteúdo, público-alvo. Em *Acesso à app*, uma conta de
-  demonstração: a app só funciona com login e as revisões da Google e da
-  Apple precisam de entrar (a mesma conta serve para a ficha da App Store,
-  preenchida pela Outsmartis).
+  classificação de conteúdo, público-alvo. Uma **conta de demonstração**
+  (da L&F): a app só funciona com login e as revisões da Google e da Apple
+  precisam de entrar.
 
-### D. Primeiros runs (Outsmartis, com a L&F a testar)
+### D. Primeiros runs do pipeline (Outsmartis, com a L&F a testar)
 
-1. `publish` desligado, `platforms: both`: prova a compilação, a assinatura e
-   as verificações dos pacotes. Daqui sai o AAB do primeiro envio à mão (C).
-2. Depois desse envio e do convite à conta de serviço: `publish` ligado,
-   `playReleaseStatus: draft` (o valor por omissão). A Play só aceita
-   rascunhos até a app ter tido um rollout feito na consola.
-3. Depois do primeiro rollout feito na consola, passar a
-   `playReleaseStatus: completed`.
-4. O build aparece no TestFlight depois de a Apple o processar (5 a 30 min).
+1. `publish` desligado, `platforms: both`: prova a compilação, a assinatura
+   (o AAB tem de sair com a chave de upload registada) e as verificações dos
+   pacotes. É a primeira compilação iOS.
+2. `publish` ligado: o build vai para o teste interno da Play com
+   `playReleaseStatus: completed` (o valor por omissão; o primeiro release
+   já foi lançado à mão, por isso a Play aceita releases completos) e para o
+   TestFlight. `draft` continua disponível para deixar o release em
+   rascunho na Play Console. Cada build tem de passar o versionCode 100 do
+   release feito à mão; o `Build.BuildId` já o passa.
+3. O build aparece no TestFlight depois de a Apple o processar (5 a 30 min).
 
 ## Ficheiros do site (deep links)
 
@@ -201,11 +192,13 @@ Este PR publica em `public/.well-known/`:
 - `apple-app-site-association` (iOS Universal Links): **preenchido** com
   `LXZB233LK4.pt.lfimovida.app` (equipa Apple da Outsmartis). Se o iOS
   passar para uma conta da L&F, trocar o Team ID.
-- `assetlinks.json` (Android App Links): **ainda com marcadores**
-  `SUBSTITUIR_...`, porque a chave de upload ainda não existe. Os dois
-  SHA-256 no formato `AA:BB:...`: o da chave de assinatura da app (Play
-  Console) e o da chave de upload. Enquanto lá estiverem os marcadores, os
-  links Android abrem no browser (a verificação falha, sem outro efeito).
+- `assetlinks.json` (Android App Links): **preenchido** com dois SHA-256: o
+  da **chave de assinatura da app** da Play
+  (`CA:21:5B:5F:…:2D:1D:F9`, Play Console → Integridade da app → Assinatura
+  de apps), que é o certificado das apps instaladas pela Play, e o da
+  **chave de upload** (`AF:AB:A8:3A:…:AB:03:74`), para builds instalados
+  fora da Play (artefactos do pipeline). Uma transferência da app para a
+  conta da L&F não os muda.
 
 O `.htaccess` da mesma pasta serve o ficheiro da Apple como
 `application/json`, como o iOS exige. Depois do deploy, confirmar:
@@ -317,4 +310,5 @@ dotnet build mobile/LFImovida.Mobile -f net10.0-ios                # só em macO
 - A Apple recusa por vezes apps que são só um site num web view (diretriz
   4.2). A app acrescenta câmara, downloads, links universais e microfone,
   mas é um risco a ter em conta na primeira revisão.
-- Notificações push ficam para LF-1389.
+- Notificações push ficam para LF-1389 (planeado com OneSignal; ainda não
+  há conta).
