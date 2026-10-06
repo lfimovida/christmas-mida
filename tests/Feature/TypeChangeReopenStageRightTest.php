@@ -194,7 +194,7 @@ class TypeChangeReopenStageRightTest extends TestCase
         $manager = tap(User::factory()->create())->assignRole('CreditManager');
 
         $this->actingAs($consultant)->get("/processos/detalhe/{$proposal->id}")
-            ->assertInertia(fn ($page) => $page->where('permissions.financingTypeLockedReason', \App\Http\Controllers\ProcessManagementController::TYPE_CHANGE_STAGE_LOCKED_REFUSAL));
+            ->assertInertia(fn ($page) => $page->where('permissions.financingTypeLockedReason', \App\Http\Controllers\ProcessManagementController::TYPE_CHANGE_BANK_STAGE_REFUSAL));
         $this->actingAs($manager)->get("/processos/detalhe/{$proposal->id}")
             ->assertInertia(fn ($page) => $page->where('permissions.financingTypeLockedReason', null));
     }
@@ -440,5 +440,151 @@ class TypeChangeReopenStageRightTest extends TestCase
         $fresh = $proposal->fresh();
         $this->assertSame('Documentos requisitados', $fresh->stage);
         $this->assertNull($fresh->docs_approved_at, 'o ciclo reaberto não pode continuar «aprovado»');
+    }
+
+    // ---- (d) etapas do banco: só a gestão de crédito (LF-100475, André 06/10) ----
+
+    /** A process of the actor's team: the owner consultant reports to him. */
+    private function teamProcess(string $stage, User $actor): Proposal
+    {
+        [$proposal, $owner] = $this->makeProcess($stage, 'Consultant');
+        $owner->forceFill(['supervisor_id' => $actor->id])->save();
+
+        return $proposal->fresh();
+    }
+
+    public static function teamRoles(): array
+    {
+        return [['TeamDirector'], ['Coordinator']];
+    }
+
+    /** @dataProvider teamRoles */
+    public function test_team_roles_cannot_reopen_by_type_change_from_a_bank_stage(string $role): void
+    {
+        $actor = tap(User::factory()->create(['is_interno' => true]))->assignRole($role);
+        $proposal = $this->teamProcess('Simulação banco', $actor);
+        $this->attachDocs($proposal, 'Nova Aquisição', ['Cartão de Cidadão']);
+        $before = $this->sideEffects($proposal);
+
+        // Premise: the page tells this role why the selector is locked.
+        $this->actingAs($actor)->get("/processos/detalhe/{$proposal->id}")
+            ->assertInertia(fn ($page) => $page->where('permissions.financingTypeLockedReason',
+                \App\Http\Controllers\ProcessManagementController::TYPE_CHANGE_BANK_STAGE_REFUSAL));
+
+        $this->saveType($proposal, $actor, 'Transferência', 'nota nova')->assertSessionHasErrors('financing_type');
+        $this->assertSame('Só a gestão de crédito pode mudar o tipo depois do envio aos bancos', session('errors')->first('financing_type'));
+        $this->assertSame($before, $this->sideEffects($proposal));
+
+        $this->typeChange($proposal, $actor)->assertSessionHasErrors('docs_resend');
+        $this->assertSame($before, $this->sideEffects($proposal));
+    }
+
+    /** @dataProvider teamRoles */
+    public function test_a_json_type_change_by_a_team_role_from_a_bank_stage_is_a_422_and_writes_nothing(string $role): void
+    {
+        $actor = tap(User::factory()->create(['is_interno' => true]))->assignRole($role);
+        $proposal = $this->teamProcess('Simulação banco', $actor);
+        $before = $this->sideEffects($proposal);
+
+        $this->actingAs($actor)->patchJson(route('process.update-funding-details', ['id' => $proposal->id]),
+            ['financing_type' => 'Transferência', 'notes' => 'x'])->assertStatus(422);
+        $this->assertSame($before, $this->sideEffects($proposal));
+    }
+
+    /** @dataProvider teamRoles */
+    public function test_team_roles_keep_todays_rule_before_the_bank_stages(string $role): void
+    {
+        $actor = tap(User::factory()->create(['is_interno' => true]))->assignRole($role);
+        $proposal = $this->teamProcess('Documentos Aprovados', $actor);
+
+        $this->actingAs($actor)->get("/processos/detalhe/{$proposal->id}")
+            ->assertInertia(fn ($page) => $page->where('permissions.financingTypeLockedReason', null));
+        $this->saveType($proposal, $actor, 'Transferência')->assertSessionHasNoErrors();
+        $this->assertSame('Transferência', $proposal->fresh()->proposalDetails()->first()->financing_type);
+
+        $this->typeChange($proposal, $actor)->assertSessionHasNoErrors();
+        $this->assertSame('Documentos requisitados', $proposal->fresh()->stage);
+    }
+
+    public static function creditRoles(): array
+    {
+        return [['CreditManager'], ['CEO'], ['CreditTeamManager']];
+    }
+
+    /** @dataProvider creditRoles */
+    public function test_credit_roles_can_reopen_by_type_change_from_a_bank_stage(string $role): void
+    {
+        [$proposal] = $this->makeProcess('Simulação banco');
+        $actor = tap(User::factory()->create(['is_interno' => true]))->assignRole($role);
+        if ($role === 'CreditTeamManager') {
+            $proposal->forceFill(['assigned_id' => $actor->id])->save();
+        }
+
+        $this->saveType($proposal, $actor, 'Transferência')->assertSessionHasNoErrors();
+        $this->typeChange($proposal, $actor)->assertSessionHasNoErrors();
+
+        $this->assertSame('Documentos requisitados', $proposal->fresh()->stage);
+    }
+
+    public function test_a_credit_team_manager_not_assigned_to_the_process_cannot_reopen_from_a_bank_stage(): void
+    {
+        [$proposal] = $this->makeProcess('Simulação banco');
+        $other = tap(User::factory()->create(['is_interno' => true]))->assignRole('CreditTeamManager');
+        $before = $this->sideEffects($proposal);
+
+        $this->typeChange($proposal, $other)->assertForbidden();
+        $this->assertSame($before, $this->sideEffects($proposal));
+    }
+
+    /** @dataProvider teamRoles */
+    public function test_team_roles_cannot_reopen_from_banco_selecionado_and_the_approval_stays(string $role): void
+    {
+        $actor = tap(User::factory()->create(['is_interno' => true]))->assignRole($role);
+        $proposal = $this->teamProcess('Banco Selecionado', $actor);
+        $this->attachDocs($proposal, 'Nova Aquisição', ['Cartão de Cidadão']);
+        $before = $this->sideEffects($proposal);
+
+        $this->saveType($proposal, $actor, 'Transferência', 'nota nova')->assertSessionHasErrors('financing_type');
+        $this->assertSame(\App\Http\Controllers\ProcessManagementController::TYPE_CHANGE_BANK_STAGE_REFUSAL, session('errors')->first('financing_type'));
+        $this->typeChange($proposal, $actor)->assertSessionHasErrors('docs_resend');
+
+        $this->assertSame($before, $this->sideEffects($proposal));
+        $this->assertNotNull($proposal->fresh()->docs_approved_at);
+    }
+
+    public function test_the_credit_manager_can_still_reopen_from_banco_selecionado(): void
+    {
+        [$proposal, $manager] = $this->makeProcess('Banco Selecionado');
+
+        $this->typeChange($proposal, $manager)->assertSessionHasNoErrors();
+
+        $this->assertSame('Documentos requisitados', $proposal->fresh()->stage);
+    }
+
+    /** @dataProvider teamRoles */
+    public function test_team_roles_cannot_run_the_repair_from_the_bank_phase(string $role): void
+    {
+        [$proposal] = $this->makeHalfState();
+        $actor = tap(User::factory()->create(['is_interno' => true]))->assignRole($role);
+        $proposal->forceFill(['creator_id' => $actor->id])->save();
+        $proposal = $proposal->fresh();
+        $before = $this->sideEffects($proposal);
+
+        $this->actingAs($actor)->post(
+            route('process.docs-request.resend', ['proposalId' => $proposal->id]),
+            ['return_to_docs_requested' => true]
+        )->assertSessionHasErrors('docs_resend');
+
+        $this->assertSame(\App\Http\Controllers\ProcessManagementController::TYPE_CHANGE_BANK_STAGE_REFUSAL, session('errors')->first('docs_resend'));
+        $this->assertSame($before, $this->sideEffects($proposal));
+
+        // The banner: never offered; where the page carries it, it names the reason.
+        $this->actingAs($actor)->get("/processos/detalhe/{$proposal->id}")->assertInertia(function ($page) {
+            $docs = $page->toArray()['props']['proposal']['docsRequest'] ?? null;
+            $this->assertNotTrue($docs['can_repair_slots'] ?? false);
+            if (isset($docs['repair_slots_blocked_reason'])) {
+                $this->assertSame(\App\Http\Controllers\ProcessManagementController::TYPE_CHANGE_BANK_STAGE_REFUSAL, $docs['repair_slots_blocked_reason']);
+            }
+        });
     }
 }
