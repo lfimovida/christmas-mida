@@ -72,6 +72,7 @@ class EmailSettingsController extends Controller
                         'include_assigned' => $setting->include_assigned,
                         'include_credit_manager' => $setting->include_credit_manager,
                         'mail_enabled' => $setting->mail_enabled ?? true,
+                        'push_enabled' => (bool) ($setting->push_enabled ?? false),
                     ] : null,
                 ];
             });
@@ -250,6 +251,7 @@ class EmailSettingsController extends Controller
             'include_assigned' => 'nullable|boolean',
             'include_credit_manager' => 'nullable|boolean',
             'mail_enabled' => 'nullable|boolean',
+            'push_enabled' => 'nullable|boolean',
         ]);
 
         $notificationType = EmailNotificationType::findOrFail($id);
@@ -275,6 +277,8 @@ class EmailSettingsController extends Controller
         $setting->include_credit_manager = $validated['include_credit_manager'] ?? false;
         // LF-1462: ausente = ligado (só um tipo lê o campo).
         $setting->mail_enabled = $validated['mail_enabled'] ?? true;
+        // LF-1468: ausente = desligado (o push só sai quando alguém o liga).
+        $setting->push_enabled = $validated['push_enabled'] ?? false;
         $setting->save();
 
         return redirect()->back()->with('success', 'Configuração de email atualizada com sucesso.');
@@ -520,6 +524,7 @@ class EmailSettingsController extends Controller
             'settings.*.include_assigned' => 'nullable|boolean',
             'settings.*.include_credit_manager' => 'nullable|boolean',
             'settings.*.mail_enabled' => 'nullable|boolean',
+            'settings.*.push_enabled' => 'nullable|boolean',
         ]);
 
         // Tudo ou nada: verifica-se cada tipo ANTES de gravar o primeiro, para
@@ -563,6 +568,7 @@ class EmailSettingsController extends Controller
                 $setting->include_assigned = $settingData['include_assigned'] ?? false;
                 $setting->include_credit_manager = $settingData['include_credit_manager'] ?? false;
                 $setting->mail_enabled = $settingData['mail_enabled'] ?? true;
+                $setting->push_enabled = $settingData['push_enabled'] ?? false;
                 $setting->save();
             }
         });
