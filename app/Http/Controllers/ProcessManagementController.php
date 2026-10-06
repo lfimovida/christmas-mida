@@ -644,6 +644,13 @@ class ProcessManagementController extends Controller
         $returnToDocsRequested = (bool) ($validated['return_to_docs_requested'] ?? false);
         $repairSlots = $mismatchedType !== null && $returnToDocsRequested;
 
+        // LF-100493: devolver a etapa a partir da fase do banco desfaz a aprovação
+        // do crédito: só a gestão de crédito, antes de qualquer escrita. Reenviar
+        // sem devolver continua a ser de quem já podia.
+        if ($returnToDocsRequested && !$repairSlots && ($refusal = $this->bankPhaseCreditRefusal($proposal, self::RESEND_RETURN_BANK_STAGE_REFUSAL))) {
+            return back()->withErrors(['docs_resend' => $refusal]);
+        }
+
         if ($proposal->docs_submitted_at && !$repairSlots) {
             return back()->withErrors(['docs_resend' => $mismatchedType !== null
                 ? 'Os documentos submetidos estão ligados à lista de «' . $mismatchedType . '», que já não é o tipo do processo. Usa «Reenviar e devolver» para os ligar à lista atual e pedir o que falta.'
@@ -778,11 +785,14 @@ class ProcessManagementController extends Controller
         'Escrituras Agendada',
     ];
 
+    /** LF-100493: o mesmo para «Reenviar e devolver» (sem mudança de tipo) a partir da fase do banco. */
+    public const RESEND_RETURN_BANK_STAGE_REFUSAL = 'Só a gestão de crédito pode devolver a etapa depois do envio aos bancos';
+
     /** Refusal when the process is in the bank phase and the user is not credit management (null = fine). */
-    private function bankPhaseCreditRefusal(Proposal $proposal): ?string
+    private function bankPhaseCreditRefusal(Proposal $proposal, string $message = self::TYPE_CHANGE_BANK_STAGE_REFUSAL): ?string
     {
         return in_array($proposal->stage, self::BANK_PHASE_STAGES, true) && !$this->canManageDocsValidation($proposal)
-            ? self::TYPE_CHANGE_BANK_STAGE_REFUSAL
+            ? $message
             : null;
     }
 
@@ -4612,7 +4622,9 @@ class ProcessManagementController extends Controller
                     // LF-100450: past «Documentos requisitados» the resend asks
                     // the gestora whether to also send the process back.
                     'resend_asks_stage'           => Proposal::stageIsPastDocsRequested($proposal->stage)
-                        && $this->canEditProposal($proposal, 'stage'),
+                        && $this->canEditProposal($proposal, 'stage')
+                        // LF-100493: o mesmo predicado do servidor — não se oferece o que ele recusa.
+                        && $this->bankPhaseCreditRefusal($proposal) === null,
                     // LF-1460: para lá da fase documental só se reenvia devolvendo.
                     'analysis_closed'             => $proposal->analysisDocsClosedByStage(),
                     // LF-100475 — documentos ligados à lista de outro tipo (mudança de

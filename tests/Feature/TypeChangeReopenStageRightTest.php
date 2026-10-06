@@ -587,4 +587,40 @@ class TypeChangeReopenStageRightTest extends TestCase
             }
         });
     }
+
+    // ---- LF-100493: «Reenviar e devolver» (sem mudança de tipo) segue a mesma regra ----
+
+    /** @dataProvider teamRoles */
+    public function test_team_roles_cannot_resend_and_return_from_a_bank_stage_and_the_approval_stays(string $role): void
+    {
+        foreach (['Simulação banco', 'Simulação de Bancos Enviada', 'Banco Selecionado', 'Crédito Aprovado', 'Escrituras Agendada'] as $stage) {
+            $actor = tap(User::factory()->create(['is_interno' => true]))->assignRole($role);
+            $proposal = $this->teamProcess($stage, $actor);
+            $before = $this->sideEffects($proposal);
+
+            $this->actingAs($actor)->post(
+                route('process.docs-request.resend', ['proposalId' => $proposal->id]),
+                ['return_to_docs_requested' => true]
+            )->assertSessionHasErrors('docs_resend');
+
+            $this->assertSame(\App\Http\Controllers\ProcessManagementController::RESEND_RETURN_BANK_STAGE_REFUSAL, session('errors')->first('docs_resend'));
+            $this->assertSame($before, $this->sideEffects($proposal), $stage);
+            $this->assertNotNull($proposal->fresh()->docs_approved_at);
+        }
+    }
+
+    public function test_the_credit_manager_resends_and_returns_from_a_bank_stage_and_the_approval_is_cleared(): void
+    {
+        [$proposal, $manager] = $this->makeProcess('Simulação banco');
+        $proposal->forceFill(['docs_submitted_at' => null])->save();
+
+        $this->actingAs($manager)->post(
+            route('process.docs-request.resend', ['proposalId' => $proposal->id]),
+            ['return_to_docs_requested' => true]
+        )->assertSessionHasNoErrors();
+
+        $fresh = $proposal->fresh();
+        $this->assertSame('Documentos requisitados', $fresh->stage);
+        $this->assertNull($fresh->docs_approved_at);
+    }
 }
