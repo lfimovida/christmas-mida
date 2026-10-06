@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -22,6 +23,14 @@ use Illuminate\Support\Facades\Log;
  * O link vai em data.url (dados adicionais, que a app lê e abre dentro dela),
  * NUNCA no campo `url` de topo: esse abre o browser fora da app.
  *
+ * Disjuntor: depois de uma falha de rede ou de um 5xx, o OneSignal fica
+ * marcado como indisponível durante DOWN_SECONDS e os envios seguintes saltam
+ * logo, sem tentar. O envio corre depois da resposta, mas o processo PHP (e,
+ * se a resposta não puder ser libertada cedo, quem a pediu) continua à espera
+ * de cada destinatário: sem isto um OneSignal em baixo custava 2–3 s por
+ * destinatário; assim custa um timeout por minuto. Um 4xx é o nosso pedido,
+ * não uma falha do OneSignal: não dispara o disjuntor.
+ *
  * Os logs nunca levam o título, o texto, a chave nem a resposta do OneSignal.
  */
 class OneSignalPushService
@@ -31,6 +40,12 @@ class OneSignalPushService
     public const FAILED = 'failed';
     /** 200 sem id: o utilizador não tem nenhum dispositivo com a app (Login). */
     public const NO_DEVICE = 'no_device';
+
+    /** Chave de cache do disjuntor: o valor é a hora (ISO 8601) até quando está em baixo. */
+    public const DOWN_KEY = 'onesignal:down';
+
+    /** Quanto tempo o OneSignal fica marcado como indisponível depois de uma falha. */
+    public const DOWN_SECONDS = 60;
 
     /** Chave REST e app id presentes. */
     public static function configured(): bool
@@ -81,6 +96,12 @@ class OneSignalPushService
             return self::SKIPPED;
         }
 
+        if (($downUntil = Cache::get(self::DOWN_KEY)) !== null) {
+            Log::info('Push (OneSignal) não enviado: OneSignal marcado como indisponível até ' . $downUntil . '.', $context);
+
+            return self::SKIPPED;
+        }
+
         try {
             $response = Http::withHeaders([
                 'Authorization' => 'Key ' . config('services.onesignal.rest_key'),
@@ -99,6 +120,7 @@ class OneSignalPushService
                 ]);
         } catch (\Throwable $e) {
             Log::warning('Push (OneSignal) falhou sem resposta.', $context + ['error' => get_class($e)]);
+            $this->markDown();
 
             return self::FAILED;
         }
@@ -111,6 +133,9 @@ class OneSignalPushService
 
         if (! $response->successful()) {
             Log::warning('Push (OneSignal) falhou.', $context + ['status' => $response->status()]);
+            if ($response->serverError()) {
+                $this->markDown();
+            }
 
             return self::FAILED;
         }
@@ -122,5 +147,16 @@ class OneSignalPushService
         }
 
         return self::SENT;
+    }
+
+    /** Liga o disjuntor: os envios dos próximos DOWN_SECONDS saltam sem tentar. */
+    private function markDown(): void
+    {
+        try {
+            $until = now()->addSeconds(self::DOWN_SECONDS);
+            Cache::put(self::DOWN_KEY, $until->toIso8601String(), $until);
+        } catch (\Throwable) {
+            // Sem cache não há disjuntor; o envio já falhou e ficou registado.
+        }
     }
 }

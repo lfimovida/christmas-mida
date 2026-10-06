@@ -43,6 +43,19 @@ final class ReleaseClientEarly
      */
     public static function afterResponse(Closure $work): void
     {
+        self::releaseThisResponse();
+        app()->terminating($work);
+    }
+
+    /**
+     * Só a metade «libertar o cliente»: para quem agenda o trabalho por outro
+     * caminho que também corre no terminate() — p.ex. defer(), que além disso
+     * sabe correr depois de cada job de uma fila assíncrona e de um comando
+     * (LF-1468, push do OneSignal). Idempotente: chamar várias vezes no mesmo
+     * pedido prepara a resposta uma vez.
+     */
+    public static function releaseThisResponse(): void
+    {
         $app = app();
 
         if (! $app->bound(self::LISTENING)) {
@@ -56,7 +69,6 @@ final class ReleaseClientEarly
         }
 
         $app->instance(self::PENDING, true);
-        $app->terminating($work);
     }
 
     /**

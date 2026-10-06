@@ -5,6 +5,7 @@ namespace App\Notifications\Channels;
 use App\Models\User;
 use App\Notifications\BaseNotification;
 use App\Services\OneSignalPushService;
+use App\Support\ReleaseClientEarly;
 use Illuminate\Notifications\Notification;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -46,9 +47,17 @@ class OneSignalChannel
                 return;
             }
 
-            // Depois da resposta (terminate()): a fila de produção é síncrona e
-            // o envio, destinatário a destinatário, não pode segurar o pedido
-            // de quem mudou a fase ou submeteu o documento.
+            // Depois da resposta: defer() corre no terminate() (também depois
+            // de uma resposta de erro, always: true; e depois de cada job numa
+            // fila assíncrona). Em produção (php:8.2-apache, mod_php) não há
+            // fastcgi_finish_request e um defer() sozinho NÃO liberta o
+            // browser: a resposta só fecha quando o script acaba. Por isso
+            // ReleaseClientEarly torna a resposta deste pedido auto-delimitada
+            // (Content-Length, Connection: close, sem gzip) para o cliente a dar
+            // por completa antes de os envios começarem. Se isso falhar (p.ex.
+            // uma resposta em stream), o custo fica limitado pelos timeouts
+            // curtos e pelo disjuntor do OneSignalPushService.
+            ReleaseClientEarly::releaseThisResponse();
             defer(function () use ($notifiable, $notification, $context) {
                 try {
                     $message = $notification->toPush($notifiable);

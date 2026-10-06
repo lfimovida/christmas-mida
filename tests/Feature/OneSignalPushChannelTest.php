@@ -35,6 +35,13 @@ class OneSignalPushChannelTest extends TestCase
     /** As opções (timeouts) do último pedido ao OneSignal falso. */
     private array $lastOptions = [];
 
+    /**
+     * Pedidos que chegaram ao OneSignal falso, incluindo os que «falharam na
+     * rede»: um ConnectionException lançado pelo fake não fica no
+     * Http::recorded(), por isso o assertSentCount não os conta.
+     */
+    private int $oneSignalCalls = 0;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -43,11 +50,12 @@ class OneSignalPushChannelTest extends TestCase
         $this->seed(EmailNotificationTypesSeeder::class);
         Mail::fake();
         Http::preventStrayRequests();
-        // O push sai depois da resposta (defer): por omissão corre já; os testes
-        // do adiamento chamam withDefer().
+        // O push corre no terminate() (defer): por omissão corre já; o teste
+        // do adiamento chama withDefer().
         $this->withoutDefer();
         Http::fake(['api.onesignal.com/*' => function ($request, $options = []) {
             $this->lastOptions = $options;
+            $this->oneSignalCalls++;
 
             return $this->oneSignal ? ($this->oneSignal)() : Http::response(['id' => 'abc-123'], 200);
         }]);
@@ -354,33 +362,119 @@ class OneSignalPushChannelTest extends TestCase
             ));
     }
 
-    public function test_the_push_leaves_after_the_response_and_a_failure_logs_one_line_without_personal_data(): void
+    public function test_the_push_runs_at_terminate_even_when_the_response_is_an_error(): void
     {
+        // Pelo kernel a sério: o pedido notifica e responde 422. O push não sai
+        // dentro do controller, sai no terminate(), e sai apesar do 4xx
+        // (always: true; sem isso o Laravel descarta o defer num erro).
         $this->withDefer();
         $this->asProduction();
         $this->push('process_note_added', true);
         $user = $this->user();
+        $sentInsideTheController = null;
+
+        \Illuminate\Support\Facades\Route::get('/__lf1468-push-probe', function () use ($user, &$sentInsideTheController) {
+            $user->notify($this->noteNotification());
+            $sentInsideTheController = count(Http::recorded());
+
+            return response('erro de validação', 422);
+        });
+
+        // Em mod_php a resposta tem de se auto-delimitar para o browser não
+        // esperar pelos envios (ReleaseClientEarly).
+        \App\Support\ReleaseClientEarly::$sapi = 'apache2handler';
+        try {
+            $response = $this->get('/__lf1468-push-probe')->assertStatus(422);
+        } finally {
+            \App\Support\ReleaseClientEarly::$sapi = null;
+        }
+
+        $this->assertSame(0, $sentInsideTheController, 'nada sai dentro do controller');
+        Http::assertSentCount(1);
+        $this->assertSame(1, $user->notifications()->count());
+        $response->assertHeader('Content-Length', (string) strlen('erro de validação'));
+        $response->assertHeader('Connection', 'close');
+    }
+
+    public function test_a_connection_failure_trips_the_breaker_and_the_next_push_is_skipped(): void
+    {
+        $this->asProduction();
+        $this->push('process_note_added', true);
+        $this->oneSignal = fn () => throw new \Illuminate\Http\Client\ConnectionException('down ' . self::CLIENT);
+        Log::spy();
+        $user = $this->user();
 
         $user->notify($this->noteNotification());
+        $user->notify($this->noteNotification());
+        $this->user()->notify($this->noteNotification());
 
-        // Dentro do pedido nada saiu: o envio está à espera do terminate().
-        Http::assertNothingSent();
-        $this->assertSame(1, $user->notifications()->count());
-
-        $calls = 0;
-        $this->oneSignal = function () use (&$calls) {
-            $calls++;
-            throw new \Illuminate\Http\Client\ConnectionException('down ' . self::CLIENT);
-        };
-        Log::spy();
-        app(\Illuminate\Support\Defer\DeferredCallbackCollection::class)->invoke();
-
-        $this->assertSame(1, $calls);
+        $this->assertSame(1, $this->oneSignalCalls, 'só o primeiro tentou; os outros saltaram');
+        $this->assertSame(2, $user->notifications()->count(), 'o sininho continua');
         Log::shouldHaveReceived('warning')
             ->withArgs(fn ($msg, $ctx = []) => str_contains($msg, 'sem resposta')
                 && ($ctx['error'] ?? null) === \Illuminate\Http\Client\ConnectionException::class
                 && ! str_contains(json_encode($ctx), 'Confidencial'))
             ->once();
+        Log::shouldHaveReceived('info')
+            ->withArgs(fn ($msg, $ctx = []) => str_contains($msg, 'indisponível até')
+                && array_keys($ctx) === ['user_id', 'type', 'notification_id']
+                && ! str_contains($msg . json_encode($ctx), 'Confidencial'))
+            ->twice();
+    }
+
+    public function test_a_5xx_trips_the_breaker(): void
+    {
+        $this->asProduction();
+        $this->push('process_note_added', true);
+        $this->oneSignal = fn () => Http::response(['errors' => ['boom']], 503);
+        $user = $this->user();
+
+        $user->notify($this->noteNotification());
+        $user->notify($this->noteNotification());
+
+        Http::assertSentCount(1);
+        $this->assertNotNull(\Illuminate\Support\Facades\Cache::get(\App\Services\OneSignalPushService::DOWN_KEY));
+    }
+
+    public function test_a_4xx_does_not_trip_the_breaker(): void
+    {
+        $this->asProduction();
+        $this->push('process_note_added', true);
+        $this->oneSignal = fn () => Http::response(['errors' => ['bad payload']], 400);
+        $user = $this->user();
+
+        $user->notify($this->noteNotification());
+        $user->notify($this->noteNotification());
+
+        Http::assertSentCount(2);
+        $this->assertNull(\Illuminate\Support\Facades\Cache::get(\App\Services\OneSignalPushService::DOWN_KEY));
+    }
+
+    public function test_sends_resume_after_the_breaker_expires(): void
+    {
+        $this->asProduction();
+        $this->push('process_note_added', true);
+        $down = true;
+        $this->oneSignal = function () use (&$down) {
+            if ($down) {
+                throw new \Illuminate\Http\Client\ConnectionException('down');
+            }
+
+            return Http::response(['id' => 'abc-123'], 200);
+        };
+        $user = $this->user();
+
+        $user->notify($this->noteNotification());
+        $user->notify($this->noteNotification());
+        $this->assertSame(1, $this->oneSignalCalls);
+
+        $down = false;
+        $this->travel(\App\Services\OneSignalPushService::DOWN_SECONDS + 1)->seconds();
+        $user->notify($this->noteNotification());
+
+        $this->assertSame(2, $this->oneSignalCalls, 'expirado o disjuntor, volta a enviar');
+        Http::assertSentCount(1);
+        $this->assertNull(\Illuminate\Support\Facades\Cache::get(\App\Services\OneSignalPushService::DOWN_KEY));
     }
 
     public function test_the_call_has_short_timeouts(): void
