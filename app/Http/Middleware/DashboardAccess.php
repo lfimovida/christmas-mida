@@ -87,9 +87,12 @@ class DashboardAccess
         // Sem AdministrativeCoordinator: decisão 3 de 20/09/2026 ([[LF-1375]],
         // PR #341) — o separador dela deixa de ser este.
         'dashboard.team' => ['CEO', 'TeamDirector', 'JuniorDistrictDirector'],
-        'dashboard.ddjs' => ['CEO', 'Coordinator', 'NationalCoordinator', 'OperationsDirector'],
-        'dashboard.des' => ['CEO', 'Coordinator', 'NationalCoordinator', 'OperationsDirector'],
-        'dashboard.cs' => ['CEO', 'Coordinator', 'NationalCoordinator', 'OperationsDirector'],
+        // LF-100341: os coordenadores regionais (Norte / Sul) usam o painel do
+        // Coordenador, com os mesmos separadores (LF-100326: «como o Coordenador»).
+        // OperationsDirector mantém-se (vindo de main / #446 LF-1380).
+        'dashboard.ddjs' => ['CEO', 'Coordinator', 'NationalCoordinator', 'OperationsDirector', 'NorthCoordinator', 'SouthCoordinator'],
+        'dashboard.des' => ['CEO', 'Coordinator', 'NationalCoordinator', 'OperationsDirector', 'NorthCoordinator', 'SouthCoordinator'],
+        'dashboard.cs' => ['CEO', 'Coordinator', 'NationalCoordinator', 'OperationsDirector', 'NorthCoordinator', 'SouthCoordinator'],
 
         // Fecho financeiro da empresa (comissões, salários, entradas).
         'dashboard.payments' => ['CEO', 'SuperAdmin', 'FinancialDirector'],

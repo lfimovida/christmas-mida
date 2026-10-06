@@ -17,6 +17,7 @@ use App\Models\CommissionStatus;
 use App\Models\BusinessSector;
 use App\Models\Funding;
 use App\Models\User;
+use App\Support\ProductionScope;
 use App\Models\ConsultantContract;
 use Illuminate\Support\Collection;
 use App\Support\VisibilityScope;
@@ -1459,10 +1460,17 @@ class DashboardController extends Controller
      * and two coordinators with different branches would see different
      * "national" numbers.
      *
+     * LF-100341 (reunião de 25/09): TODOS os coordenadores — Coordenador,
+     * Coordenador Nacional, Norte e Sul — veem a carteira global de produção da
+     * rede. A lista é a de ProductionScope, a regra única dos coordenadores; o
+     * Coordenador deixou de ver só o próprio ramo. A produção pessoal do CEO
+     * não entra nestes separadores porque cada um lista os detentores de UM
+     * papel da rede comercial (Consultor, DE, DDJ).
+     *
      * The CEO is deliberately NOT here yet: their dashboard is validated under
      * its own card (LF-1378), which decides whether to add 'CEO' to this list.
      */
-    private const NETWORK_WIDE_ROLES = ['NationalCoordinator'];
+    private const NETWORK_WIDE_ROLES = ProductionScope::COORDINATOR_ROLES;
 
     /**
      * Everyone in the company holding one role, whoever they report to.
@@ -3135,14 +3143,21 @@ class DashboardController extends Controller
 
     public function production()
     {
-        $user_role = Auth::user()->getRoleNames()->first();
+        $viewer = Auth::user();
+        $user_role = $viewer->getRoleNames()->first();
         $user_role = str_replace(' ', '', $user_role);
         // LF-1374 (auditoria) — the same four roles as everywhere else. This
         // one said `=== 'Coordinator'`, so a Coordenador Nacional typing
         // /painel/producao got colleagues' full names and emails where a
         // regional coordinator gets a first name and no email. The page has no
         // tab on either dashboard; the URL is reachable all the same.
-        $isCoordinator = in_array($user_role, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'], true);
+        //
+        // LF-100341: a mesma lista de ProductionScope, que também tira da
+        // página a produção pessoal do CEO para estes papéis.
+        $isCoordinator = ProductionScope::appliesTo($viewer);
+        // Só as queries de produção deste ecrã passam por aqui: a rede toda
+        // para o coordenador, menos a produção pessoal do CEO.
+        $scoped = fn ($query, string $ownerColumn = 'user_id') => ProductionScope::forViewer($viewer, $query, $ownerColumn);
 
         // Get user_id from request (for linking from wallets page)
         // LF-100403 — a coordenação vê a produção anonimizada: filtrar pelo id
@@ -3175,13 +3190,22 @@ class DashboardController extends Controller
             $user = User::find($selectedUserId);
         }
 
+        // LF-100341: um coordenador que peça a produção do CEO pelo URL cai no
+        // «Todos» (a rede sem o CEO), como um id fora da equipa no separador Equipa.
+        if ($user && ! ProductionScope::viewerMaySee($viewer, $user->id)) {
+            $user = null;
+            $selectedUserId = null;
+        }
+
+        // LF-1380 — Diretor de Operações em «própria estrutura»: inerte para os
+        // outros papéis ($scopeIds === null). Aplicado sobre o $scoped() acima.
         $inScope = fn ($q) => $q->when($scopeIds !== null, fn ($w) => $w->whereIn('user_id', $scopeIds));
 
         // Build base query for insurance policies
-        $insuranceQuery = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+        $insuranceQuery = $scoped(Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
             ->whereYear('start_date', $productionYearlyYear)
-            ->tap($inScope);
+            ->tap($inScope));
 
         // If user_id is provided, filter for that user
         if ($user) {
@@ -3206,11 +3230,11 @@ class DashboardController extends Controller
         $monthlyProductionInsurance = [];
 
         // Build query for monthly insurance
-        $monthlyInsuranceQuery = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+        $monthlyInsuranceQuery = $scoped(Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
             ->whereYear('start_date', $productionMonthlyYear)
             ->whereMonth('start_date', $productionMonthlyMonth)
-            ->tap($inScope);
+            ->tap($inScope));
 
         if ($user) {
             $monthlyInsuranceQuery->where('user_id', $user->id);
@@ -3229,9 +3253,9 @@ class DashboardController extends Controller
         }
 
         // Funding: Yearly production (monthly totals for selected year)
-        $fundingQuery = DB::table('fundings')
+        $fundingQuery = $scoped(DB::table('fundings')
             ->whereYear('deed_date', $productionYearlyYear)
-            ->tap($inScope);
+            ->tap($inScope));
 
         if ($user) {
             $fundingQuery->where('user_id', $user->id);
@@ -3253,10 +3277,10 @@ class DashboardController extends Controller
         $monthlyProductionFunding = [];
 
         // Build query for monthly funding
-        $monthlyFundingQuery = DB::table('fundings')
+        $monthlyFundingQuery = $scoped(DB::table('fundings')
             ->whereYear('deed_date', $productionMonthlyYear)
             ->whereMonth('deed_date', $productionMonthlyMonth)
-            ->tap($inScope);
+            ->tap($inScope));
 
         if ($user) {
             $monthlyFundingQuery->where('user_id', $user->id);
@@ -3335,7 +3359,10 @@ class DashboardController extends Controller
             return null;
         }
 
-        if (self::readsWholeNetwork($viewer)) {
+        // LF-100341: readsWholeNetwork() passou a cobrir os quatro coordenadores
+        // (separadores C's/DE's/DDJ's), mas a decisão do LF-100408 para as
+        // Carteiras mantém-se: só o Coordenador Nacional lê a rede inteira.
+        if (str_replace(' ', '', $viewer->getRoleNames()->first() ?? '') === 'NationalCoordinator') {
             return User::role(self::NETWORK_MARKER_ROLES)->pluck('id')
                 ->push($viewer->id)->map(fn ($id) => (int) $id)->unique()->values()->all();
         }
@@ -3345,19 +3372,27 @@ class DashboardController extends Controller
 
     public function wallets()
     {
-        $user_role = Auth::user()->getRoleNames()->first();
+        $viewer = Auth::user();
+        $user_role = $viewer->getRoleNames()->first();
         $user_role = str_replace(' ', '', $user_role);
         // LF-100408 (decisão do André, 29/09) — a coordenação vê as carteiras
         // COM nomes, como a audiência nomeada, mas só da sua rede: substitui a
         // anonimização do LF-100196/LF-100403. null = sem restrição.
         $scopeIds = $this->walletScopeIds(Auth::user());
-        $inScope = fn ($query, string $column = 'user_id') => $query
-            ->when($scopeIds !== null, fn ($q) => $q->whereIn($column, $scopeIds));
+        // LF-100341 (reunião de 25/09): por cima do âmbito de rede, a produção
+        // pessoal do CEO fica fora das somas e listas dos coordenadores
+        // (ProductionScope, a regra única). As duas regras compõem-se.
+        $inScope = fn ($query, string $column = 'user_id') => ProductionScope::forViewer(
+            $viewer,
+            $query->when($scopeIds !== null, fn ($q) => $q->whereIn($column, $scopeIds)),
+            $column
+        );
 
         // Get user_id from request (for linking from policies page)
         // LF-100408 — fora da rede do utilizador, o id não seleciona ninguém.
         $selectedUserId = request()->get('user_id');
-        if ($scopeIds !== null && ! in_array((int) $selectedUserId, $scopeIds, true)) {
+        if (($scopeIds !== null && ! in_array((int) $selectedUserId, $scopeIds, true))
+            || ($selectedUserId && ! ProductionScope::viewerMaySee($viewer, (int) $selectedUserId))) {
             $selectedUserId = null;
         }
 

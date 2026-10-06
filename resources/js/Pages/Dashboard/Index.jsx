@@ -44,7 +44,8 @@ export default function Dashboard({ auth, role, reference, resultados }) {
                 />
             )}
 
-            {role === "Coordinator" && (
+            {/* LF-100341: os Coordenadores Norte / Sul usam o painel do Coordenador. */}
+            {["Coordinator", "NorthCoordinator", "SouthCoordinator"].includes(role) && (
                 <CoordinatorDashboard
                     role={role}
                     reference={reference}
@@ -103,7 +104,7 @@ export default function Dashboard({ auth, role, reference, resultados }) {
                 />
             )}
             {/* Default dashboard for roles without specific handling */}
-            {!["Consultant", "TeamDirector", "JuniorDistrictDirector", "Coordinator", "NationalCoordinator", "AdministrativeCoordinator", "FinancialDirector", "MarketingDirector", "CEO", "CreditManager", "OperationsDirector"].includes(role) && (
+            {!["Consultant", "TeamDirector", "JuniorDistrictDirector", "Coordinator", "NorthCoordinator", "SouthCoordinator", "NationalCoordinator", "AdministrativeCoordinator", "FinancialDirector", "MarketingDirector", "CEO", "CreditManager", "OperationsDirector"].includes(role) && (
                 <ConsultantDashboard
                     role={role}
                     reference={reference}
