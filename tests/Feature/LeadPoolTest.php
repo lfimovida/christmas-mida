@@ -6,6 +6,7 @@ use App\Models\Lead;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -124,6 +125,52 @@ class LeadPoolTest extends TestCase
         $lead = $this->poolLead();
 
         $this->actingAs($consultant)
+            ->post(route('leads.distribute', $lead->id), ['assigned_consultant_id' => $other->id])
+            ->assertStatus(403);
+    }
+
+    /**
+     * LF-100221: distribui-se pela UNIÃO dos papéis, não pelo primeiro. O
+     * `assignRole` acumula, por isso a ordem de atribuição não pode contar.
+     *
+     * @return array<string, array{0: list<string>}>
+     */
+    public static function distributorRoleOrders(): array
+    {
+        return [
+            'Consultant primeiro' => [['Consultant', 'FinancialDirector']],
+            'FinancialDirector primeiro' => [['FinancialDirector', 'Consultant']],
+        ];
+    }
+
+    #[DataProvider('distributorRoleOrders')]
+    public function test_user_with_a_distributor_role_among_several_can_distribute(array $roles): void
+    {
+        $multi = User::factory()->create();
+        foreach ($roles as $role) {
+            $multi->assignRole($role);
+        }
+        $lead = $this->poolLead();
+
+        // Atribui-se a si próprio: o âmbito de visibilidade (Lead::visibleScopeIds)
+        // ainda olha para o primeiro papel e não é o que este teste mede; o que
+        // se mede é o portão 403 de `canDistribute`.
+        $this->actingAs($multi)
+            ->post(route('leads.distribute', $lead->id), ['assigned_consultant_id' => $multi->id])
+            ->assertRedirect();
+
+        $this->assertSame($multi->id, $lead->fresh()->assigned_consultant_id);
+    }
+
+    public function test_user_with_only_non_distributor_roles_still_cannot_distribute(): void
+    {
+        $multi = User::factory()->create();
+        $multi->assignRole('Consultant');
+        $multi->assignRole('Trainer');
+        $other = $this->makeUser('Consultant');
+        $lead = $this->poolLead();
+
+        $this->actingAs($multi)
             ->post(route('leads.distribute', $lead->id), ['assigned_consultant_id' => $other->id])
             ->assertStatus(403);
     }
