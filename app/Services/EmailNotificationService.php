@@ -216,6 +216,33 @@ class EmailNotificationService
     }
 
     /**
+     * Utilizadores com algum dos papéis indicados.
+     *
+     * `whereHas` e não `User::role()`: o scope do Spatie ATIRA RoleDoesNotExist se
+     * UM dos nomes não existir, o que matava a notificação inteira. Um papel que
+     * não existe não contribui com ninguém (e fica um warning com o nome); os que
+     * existem continuam a resolver.
+     */
+    private static function usersWithRoles($roles, ?string $typeKey = null): \Illuminate\Support\Collection
+    {
+        $names = array_values(array_filter((array) $roles));
+        if ($names === []) {
+            return collect();
+        }
+
+        $existing = \Spatie\Permission\Models\Role::whereIn('name', $names)->pluck('name')->all();
+        $missing = array_values(array_diff($names, $existing));
+        if ($missing !== []) {
+            Log::warning('Email notification' . ($typeKey ? " '{$typeKey}'" : '') . ' refers to role(s) that do not exist: ' . implode(', ', $missing));
+        }
+        if ($existing === []) {
+            return collect();
+        }
+
+        return User::whereHas('roles', fn ($q) => $q->whereIn('name', $existing))->get();
+    }
+
+    /**
      * Get recipients based on settings
      *
      * @param EmailNotificationSetting $setting
@@ -232,7 +259,7 @@ class EmailNotificationService
         switch ($setting->recipient_type) {
             case 'roles':
                 if ($setting->recipient_roles) {
-                    $users = User::role($setting->recipient_roles)->get();
+                    $users = self::usersWithRoles($setting->recipient_roles, $setting->relationLoaded('notificationType') ? $setting->notificationType?->key : null);
                     $recipients = array_merge($recipients, $users->all());
                 }
                 break;
@@ -265,7 +292,7 @@ class EmailNotificationService
             case 'mixed':
                 // Get users by roles
                 if ($setting->recipient_roles) {
-                    $users = User::role($setting->recipient_roles)->get();
+                    $users = self::usersWithRoles($setting->recipient_roles, $setting->relationLoaded('notificationType') ? $setting->notificationType?->key : null);
                     $recipients = array_merge($recipients, $users->all());
                 }
 
