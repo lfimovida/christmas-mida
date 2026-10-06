@@ -2291,6 +2291,8 @@ class ProposalsController extends Controller
             \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
             // Os emails ao cliente (LF-1459): também sem chave estrangeira.
             \App\Services\ProcessClientEmailService::deleteRowsFor((int) $proposal->id);
+            // O log de emails e os consentimentos RGPD (LF-100163, LF-100405): sem FK que apague.
+            \App\Services\ProcessErasureService::deleteRowsFor((int) $proposal->id);
 
             // Delete the proposal
             $proposal->delete();
@@ -2301,6 +2303,7 @@ class ProposalsController extends Controller
             \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
             \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
             \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
+            \App\Services\ProcessErasureService::deleteFolderFor((int) $proposal->id);
 
             Log::info('Funding proposal deleted by CEO', [
                 'proposal_id' => $id,
