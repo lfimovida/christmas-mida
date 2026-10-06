@@ -46,6 +46,12 @@ export default function TraineeResponsibilities() {
                 onClick={route("academy.trainee.schedule")}
                 invertColors
             />
+            <ResponsibilityCard
+                title="O Meu Contrato"
+                Icon={DocumentsIcon}
+                onClick={route("academy.trainee.contract")}
+                invertColors
+            />
             <SimulateCard invertColors />
         </div>
     );

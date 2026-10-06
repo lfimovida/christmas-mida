@@ -40,4 +40,19 @@ return [
 
     'auto_send_floor' => env('ACADEMY_AUTO_SEND_FLOOR'),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Academia → Consultor (LF-100170)
+    |--------------------------------------------------------------------------
+    |
+    | Fraction of a quiz's maximum score that counts as a pass. When a trainee
+    | holds a passing attempt for every active module of their profile that
+    | has an active quiz, the pre-filled consultant contract is generated and
+    | the sign-and-return flow starts. Same 50% default the "trainee reproved"
+    | warning (LF-072) already uses.
+    |
+    */
+
+    'contract_passing_threshold' => (float) env('ACADEMY_CONTRACT_PASSING_THRESHOLD', 0.5),
+
 ];

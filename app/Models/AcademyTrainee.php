@@ -153,4 +153,10 @@ class AcademyTrainee extends Model
     {
         return $this->hasMany(AcademySchedule::class, 'trainee_id');
     }
+
+    /** LF-100170 — contrato de consultor (minuta → assinado → validado). */
+    public function consultantContract()
+    {
+        return $this->hasOne(AcademyConsultantContract::class, 'trainee_id');
+    }
 }
