@@ -55,8 +55,14 @@ class ProcessCreateOfferTest extends TestCase
 
     public function test_the_post_still_refuses_the_consultant(): void
     {
+        // Em main o POST passou a ter o middleware de cargo à frente (route
+        // web.php, `role:…`): recusa com redirect e a razão em flash (que o D1
+        // mostra em toast), já não com 403. O que importa: nada é criado.
+        $before = \App\Models\Proposal::count();
         $this->actingAs($this->user('Consultant'))
             ->post(route('process.store'), [])
-            ->assertForbidden();
+            ->assertRedirect()
+            ->assertSessionHas('error');
+        $this->assertSame($before, \App\Models\Proposal::count());
     }
 }
