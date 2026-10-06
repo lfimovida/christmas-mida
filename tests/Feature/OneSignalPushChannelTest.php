@@ -316,6 +316,21 @@ class OneSignalPushChannelTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_push_test_command_names_the_breaker_instead_of_blaming_the_key(): void
+    {
+        $this->asProduction();
+        $user = $this->user();
+        \Illuminate\Support\Facades\Cache::put(\App\Services\OneSignalPushService::DOWN_KEY, '2026-10-06T02:00:00+01:00', 60);
+
+        $this->artisan('push:test', ['user' => $user->id])
+            ->expectsOutputToContain('indisponível até 2026-10-06T02:00:00+01:00')
+            ->expectsOutputToContain('cache:forget onesignal:down')
+            ->doesntExpectOutputToContain('recusou a chave')
+            ->assertFailed();
+
+        Http::assertNothingSent();
+    }
+
     public function test_push_test_command_sends_in_production(): void
     {
         $this->asProduction();

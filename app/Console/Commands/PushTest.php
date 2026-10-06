@@ -64,6 +64,14 @@ class PushTest extends Command
             return self::FAILURE;
         }
 
+        if ($result === OneSignalPushService::DOWN) {
+            $until = (string) \Illuminate\Support\Facades\Cache::get(OneSignalPushService::DOWN_KEY);
+            $this->error("Nada tentado: o OneSignal falhou há menos de um minuto e está marcado como indisponível até {$until}.");
+            $this->line('Para forçar já: php artisan cache:forget ' . OneSignalPushService::DOWN_KEY);
+
+            return self::FAILURE;
+        }
+
         $this->error($result === OneSignalPushService::SKIPPED
             ? 'O OneSignal recusou a chave (401/403: IP fora da allowlist ou chave revogada). Ver o log.'
             : 'O envio falhou. Ver o log (sem dados pessoais).');

@@ -38,6 +38,9 @@ class OneSignalPushService
     public const SENT = 'sent';
     public const SKIPPED = 'skipped';
     public const FAILED = 'failed';
+
+    /** O disjuntor está armado: o OneSignal falhou há menos de um minuto, nada foi tentado. */
+    public const DOWN = 'down';
     /** 200 sem id: o utilizador não tem nenhum dispositivo com a app (Login). */
     public const NO_DEVICE = 'no_device';
 
@@ -81,7 +84,7 @@ class OneSignalPushService
     }
 
     /**
-     * Envia um push a um utilizador. Devolve SENT, NO_DEVICE, SKIPPED (guardas,
+     * Envia um push a um utilizador. Devolve SENT, NO_DEVICE, DOWN (disjuntor), SKIPPED (guardas,
      * 401/403) ou FAILED (rede, outros 4xx/5xx). Nunca lança.
      *
      * @param  array<string, mixed>  $context  só ids/tipos, nunca dados pessoais
@@ -99,7 +102,7 @@ class OneSignalPushService
         if (($downUntil = Cache::get(self::DOWN_KEY)) !== null) {
             Log::info('Push (OneSignal) não enviado: OneSignal marcado como indisponível até ' . $downUntil . '.', $context);
 
-            return self::SKIPPED;
+            return self::DOWN;
         }
 
         try {
