@@ -43,7 +43,7 @@ class EmailAiSummarizer
         }
         $selection = $this->sources->select($user, $criteria);
         $key = hash('sha256', json_encode([$user->id, $criteria, $selection['fingerprint'], self::VERSION,
-            $this->provider->name(), config('services.mida.azure.deployment'), config('services.mida.azure.api_version'),
+            $this->provider->name(), config('services.mida.azure.endpoint'), config('services.mida.azure.deployment'), config('services.mida.azure.api_version'),
             config('services.mida.max_tokens'), config('services.mida.temperature')], JSON_THROW_ON_ERROR));
 
         return DB::transaction(function () use ($key, $criteria, $selection, $user, $regenerate) {
@@ -135,21 +135,20 @@ class EmailAiSummarizer
                 ->update(['status' => 'failed', 'summary' => null]);
             $row->refresh();
         }
-        $stale = false;
         try {
             $this->validatedSelection($row, $user);
         } catch (Throwable) {
-            $stale = true;
-            // Never return an old summary after a source or audience changes.
+            // Counts and timestamps are derived process data too.
             $row->update(['summary' => null, 'status' => 'failed']);
+            abort(404);
         }
 
         return [
             'id' => $row->id, 'type' => $row->type, 'status' => $row->status,
-            'text' => $stale ? null : $row->summary, 'coverage' => $row->coverage,
+            'text' => $row->summary, 'coverage' => $row->coverage,
             'generated_at' => $row->generated_at?->toIso8601String(),
             'from' => $row->criteria['from'] ?? null, 'to' => $row->criteria['to'] ?? null,
-            'stale' => $stale, 'error' => $row->status === 'failed' ? self::ERROR : null,
+            'stale' => false, 'error' => $row->status === 'failed' ? self::ERROR : null,
         ];
     }
 }

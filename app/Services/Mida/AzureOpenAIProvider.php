@@ -97,7 +97,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
         return 'azure';
     }
 
-    public function chat(array $messages, array $tools = []): array
+    public function chat(#[\SensitiveParameter] array $messages, array $tools = []): array
     {
         $response = $this->send($this->payload($messages, $tools), streaming: false);
 
@@ -121,7 +121,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
      *    ignore the option, in which case the tokens land as 0 rather than
      *    breaking the turn (accounting degrades, the reply does not).
      */
-    public function chatStream(array $messages, array $tools, callable $onDelta): array
+    public function chatStream(#[\SensitiveParameter] array $messages, array $tools, callable $onDelta): array
     {
         $payload = $this->payload($messages, $tools);
         $payload['stream'] = true;
@@ -138,7 +138,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
      * One request with the retry policy of this instance; returns a 2xx or
      * throws a user-facing RuntimeException.
      */
-    private function send(array $payload, bool $streaming): Response
+    private function send(#[\SensitiveParameter] array $payload, bool $streaming): Response
     {
         [, $azure] = $this->config();
 
@@ -238,7 +238,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
         ];
     }
 
-    private function payload(array $messages, array $tools): array
+    private function payload(#[\SensitiveParameter] array $messages, array $tools): array
     {
         [$cfg] = $this->config();
 

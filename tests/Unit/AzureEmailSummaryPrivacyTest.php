@@ -10,6 +10,23 @@ use Tests\TestCase;
 
 class AzureEmailSummaryPrivacyTest extends TestCase
 {
+    public function test_prompt_arguments_are_not_present_in_provider_exception_trace(): void
+    {
+        $previous = ini_get('zend.exception_ignore_args');
+        ini_set('zend.exception_ignore_args', '0');
+        Log::spy();
+        Http::fake(fn () => throw new ConnectionException('CUSTOMER_SECRET_MARKER_847291'));
+        try {
+            (new AzureOpenAIProvider)->chat([['role' => 'user', 'content' => 'CUSTOMER_SECRET_MARKER_847291']]);
+            $this->fail('Expected connection failure');
+        } catch (\RuntimeException $e) {
+            $this->assertStringNotContainsString('CUSTOMER_SECRET_MARKER_847291', json_encode($e->getTrace(), JSON_THROW_ON_ERROR));
+            $this->assertNull($e->getPrevious());
+        } finally {
+            ini_set('zend.exception_ignore_args', $previous);
+        }
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

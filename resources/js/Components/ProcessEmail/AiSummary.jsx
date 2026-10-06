@@ -1,14 +1,27 @@
 import { useEffect, useRef, useState } from "react";
+import { usePage } from "@inertiajs/react";
 import { getEmailSummary, requestEmailSummary, staticSummaryError } from "@/lib/emailAiSummary";
 
 const ptDate = (value) => value ? new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "";
 
-export default function AiSummary({ payload, label = "Resumir com IA", disabled = false, initial = null, className = "" }) {
+export default function AiSummary(props) {
+    const page = usePage()?.props;
+    const userId = props.userId ?? page?.authUserId ?? page?.auth?.user?.id;
+    return <Summary key={`${userId}:${JSON.stringify(props.payload)}`} {...props} userId={userId} />;
+}
+
+function Summary({ payload, label = "Resumir com IA", disabled = false, initial = null, className = "", userId = null }) {
     const [summary, setSummary] = useState(initial);
     const [error, setError] = useState(null);
     const [busy, setBusy] = useState(false);
     const generation = useRef(0);
     const timer = useRef(null);
+    const starting = useRef(false);
+    const payloadKey = JSON.stringify(payload);
+    const storageKey = userId == null ? null : `lf-email-ai-summary:${userId}:${payloadKey}`;
+
+    const remember = (id) => { if (storageKey) try { sessionStorage.setItem(storageKey, String(id)); } catch (_) {} };
+    const forget = () => { if (storageKey) try { sessionStorage.removeItem(storageKey); } catch (_) {} };
 
     useEffect(() => {
         generation.current += 1;
@@ -16,31 +29,50 @@ export default function AiSummary({ payload, label = "Resumir com IA", disabled 
         setSummary(initial);
         setError(null);
         setBusy(false);
+        starting.current = false;
+        let remembered = null;
+        if (storageKey) try { remembered = sessionStorage.getItem(storageKey); } catch (_) {}
+        if (remembered) {
+            const token = generation.current;
+            setBusy(true);
+            getEmailSummary(remembered).then(({ data }) => {
+                if (generation.current !== token) return;
+                setSummary(data); remember(data.id);
+                if (data.status === "pending") poll(data.id, token); else setBusy(false);
+            }).catch(e => {
+                if (generation.current !== token) return;
+                forget(); setSummary(null); setError(staticSummaryError(e)); setBusy(false);
+            });
+        }
         return () => { generation.current += 1; if (timer.current) clearTimeout(timer.current); };
-    }, [JSON.stringify(payload), initial]);
+    }, [storageKey, payloadKey, initial]);
 
     const poll = (id, token) => {
         timer.current = setTimeout(async () => {
+            if (generation.current !== token) return;
             try {
                 const next = (await getEmailSummary(id)).data;
                 if (generation.current !== token) return;
-                setSummary(next);
+                setSummary(next); remember(next.id);
                 if (next.status === "pending") poll(id, token);
                 else setBusy(false);
-            } catch (e) { if (generation.current === token) { setSummary(null); setError(staticSummaryError(e)); setBusy(false); } }
+            } catch (e) { if (generation.current === token) { if ([403, 404].includes(e?.response?.status)) forget(); setSummary(null); setError(staticSummaryError(e)); setBusy(false); } }
         }, 1500);
     };
 
     const start = async () => {
+        if (starting.current || busy) return;
+        starting.current = true;
         generation.current += 1;
         const token = generation.current;
         setBusy(true); setError(null);
         try {
             const next = (await requestEmailSummary({ ...payload, regenerate: summary?.status === "completed" })).data;
             if (generation.current !== token) return;
-            setSummary(next);
+            setSummary(next); remember(next.id);
             if (next.status === "pending") poll(next.id, token); else setBusy(false);
         } catch (e) { if (generation.current === token) { setSummary(null); setError(staticSummaryError(e)); setBusy(false); } }
+        finally { if (generation.current === token) starting.current = false; }
     };
 
     const coverage = summary?.coverage;

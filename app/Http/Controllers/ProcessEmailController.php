@@ -154,7 +154,7 @@ class ProcessEmailController extends Controller
             'aiEnabled'  => ProcessEmailSummarizer::enabled(),
             'aiNotice'   => self::AI_NOTICE,
             'inboxDays'  => self::INBOX_DAYS,
-            'summaryPeriod' => EmailAiSummaryController::visit($user->id),
+            'summaryPeriod' => EmailAiSummaryController::visit($user->id, $request->query('summary_visit')),
         ]);
     }
 

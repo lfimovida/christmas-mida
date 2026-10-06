@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Head, Link, router, useForm } from "@inertiajs/react";
 import axios from "axios";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
@@ -123,7 +123,7 @@ function MailboxPanel({ mailbox }) {
     );
 }
 
-function ProcessDayCard({ process, day, aiEnabled, aiNotice }) {
+function ProcessDayCard({ process, day, aiEnabled, aiNotice, userId }) {
     const [loading, setLoading] = useState(false);
 
     const summarize = async () => {
@@ -183,7 +183,7 @@ function ProcessDayCard({ process, day, aiEnabled, aiNotice }) {
                             <p className="text-gray-800 break-words">{e.subject}</p>
                             {e.snippet && <p className="text-xs text-gray-500 break-words">{e.snippet}</p>}
                         </a>
-                        {aiEnabled && !e.purged && <AiSummary payload={{ type: "single_email", source_type: e.source_type || "process_email", source_id: e.id }} label="Resumir com IA" className="ml-2" />}
+                        {aiEnabled && !e.purged && <AiSummary userId={userId} payload={{ type: "single_email", source_type: e.source_type || "process_email", source_id: e.id }} label="Resumir com IA" className="ml-2" />}
                     </li>
                 ))}
             </ul>
@@ -211,7 +211,7 @@ export default function Inbox({ auth, mailbox, days, onlyUnread, aiEnabled, aiNo
                         <ReconnectBanner mailbox={mailbox} />
                         <MailboxPanel mailbox={mailbox} />
 
-                        {aiEnabled && <MailboxSummary period={summaryPeriod} />}
+                        {aiEnabled && <MailboxSummary key={auth?.user?.id} period={summaryPeriod} userId={auth?.user?.id} />}
 
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                             <div className="flex gap-2 text-sm">
@@ -241,7 +241,7 @@ export default function Inbox({ auth, mailbox, days, onlyUnread, aiEnabled, aiNo
                                         <h2 className="text-primary font-extrabold text-base mb-3">{d.label}</h2>
                                         <div className="space-y-3">
                                             {d.processes.map((p) => (
-                                                <ProcessDayCard key={p.proposal_id} process={p} day={d.day} aiEnabled={aiEnabled} aiNotice={aiNotice} />
+                                                <ProcessDayCard key={p.proposal_id} process={p} day={d.day} aiEnabled={aiEnabled} aiNotice={aiNotice} userId={auth?.user?.id} />
                                             ))}
                                         </div>
                                     </section>
@@ -255,23 +255,40 @@ export default function Inbox({ auth, mailbox, days, onlyUnread, aiEnabled, aiNo
     );
 }
 
-export function MailboxSummary({ period }) {
+export function MailboxSummary({ period: currentPeriod, userId = null }) {
+    const [period] = useState(currentPeriod);
+    useEffect(() => {
+        if (!period?.snapshot || typeof window === "undefined") return;
+        const url = new URL(window.location.href);
+        url.searchParams.set("summary_visit", period.snapshot);
+        window.history.replaceState(window.history.state, "", url);
+    }, [period]);
     const localDate = (value) => {
         const date = new Date(value);
         return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     };
-    const [from, setFrom] = useState(() => period?.from ? localDate(period.from) : "");
-    const [to, setTo] = useState(() => localDate(period?.to || Date.now()));
+    const rangeKey = userId == null ? null : `lf-email-manual-period:${userId}:${period?.from}:${period?.to}`;
+    const [range, setRange] = useState(() => {
+        if (rangeKey) try {
+            const saved = JSON.parse(sessionStorage.getItem(rangeKey));
+            if (typeof saved?.from === "string" && typeof saved?.to === "string") return saved;
+        } catch (_) {}
+        return { from: period?.from ? localDate(period.from) : "", to: localDate(period?.to || Date.now()) };
+    });
+    const { from, to } = range;
+    const setFrom = from => setRange(previous => ({ ...previous, from }));
+    const setTo = to => setRange(previous => ({ ...previous, to }));
+    useEffect(() => { if (rangeKey) try { sessionStorage.setItem(rangeKey, JSON.stringify(range)); } catch (_) {} }, [rangeKey, range]);
     const iso = (value) => value && Number.isFinite(new Date(value).getTime()) ? new Date(value).toISOString() : null;
-    const validRange = !!iso(from) && !!iso(to) && new Date(from).getTime() <= new Date(to).getTime();
+    const validRange = !!iso(from) && !!iso(to) && new Date(from).getTime() < new Date(to).getTime();
     return <div className="mb-6 rounded-2xl bg-white p-4 shadow-below sm:p-6">
         <h2 className="text-primary font-extrabold text-base sm:text-lg">Resumo da caixa</h2>
         <p className="mt-1 text-xs text-gray-500">{period?.from ? `Período desde a última visita: ${new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(period.from))} — ${new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(period.to || new Date()))}.` : "Visita a caixa uma vez para definir o início do primeiro período."}</p>
-        <AiSummary payload={{ type: "period", from: period?.from || null, to: period?.to || null }} label="Resumir emails desde a última visita" disabled={!period?.from} />
+        <AiSummary userId={userId} payload={{ type: "period", from: period?.from || null, to: period?.to || null }} label="Resumir emails desde a última visita" disabled={!period?.from || new Date(period.from).getTime() >= new Date(period.to).getTime()} />
         <div className="mt-3 flex flex-wrap items-end gap-2 text-xs">
             <label className="font-bold text-gray-600">Desde<input type="datetime-local" value={from} onChange={e => setFrom(e.target.value)} className="mt-1 block rounded-lg border-gray-300 text-sm" /></label>
             <label className="font-bold text-gray-600">Até<input type="datetime-local" value={to} onChange={e => setTo(e.target.value)} className="mt-1 block rounded-lg border-gray-300 text-sm" /></label>
-            <AiSummary payload={{ type: "period", from: iso(from), to: iso(to) }} label="Resumir emails do período" disabled={!from || !to || !validRange} />
+            <AiSummary userId={userId} payload={{ type: "period", from: iso(from), to: iso(to) }} label="Resumir emails do período" disabled={!from || !to || !validRange} />
         </div>
         {from && to && !validRange && <p className="mt-2 text-xs font-semibold text-red-700">A data inicial tem de ser anterior à data final.</p>}
         <p className="mt-2 text-[11px] text-gray-500">São usados os emails visíveis dos teus processos, incluindo o fio partilhado e os envios da plataforma. Anexos não são incluídos.</p>

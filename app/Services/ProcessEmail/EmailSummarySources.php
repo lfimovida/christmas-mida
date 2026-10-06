@@ -114,6 +114,21 @@ final class EmailSummarySources
         }
         $from = Carbon::parse($criteria['from'])->setTimezone(config('app.timezone'));
         $to = Carbon::parse($criteria['to'])->setTimezone(config('app.timezone'));
+        if ($from->gte($to)) {
+            throw ValidationException::withMessages(['summary' => 'O início tem de ser anterior ao fim.']);
+        }
+        // Existing source timestamps have no offset. A bound in the repeated
+        // autumn hour cannot distinguish the two instants; refuse false coverage.
+        foreach ([$from, $to] as $bound) {
+            $previousOffset = null;
+            foreach ($bound->getTimezone()->getTransitions($bound->timestamp - 86400, $bound->timestamp + 86400) ?: [] as $transition) {
+                $repeat = ($previousOffset ?? $transition['offset']) - $transition['offset'];
+                if ($repeat > 0 && $bound->timestamp >= $transition['ts'] - $repeat && $bound->timestamp < $transition['ts'] + $repeat) {
+                    throw ValidationException::withMessages(['summary' => 'Escolhe limites fora da hora repetida da mudança de horário.']);
+                }
+                $previousOffset = $transition['offset'];
+            }
+        }
         // Same visibility as ProcessEmailController::thread: all mailbox owners
         // within proposals authorised for this user. Never query a global mailbox.
         $process = ProcessEmail::whereIn('proposal_id', $allowed)->whereNull('purged_at')->where('sent_at', '>', $from)->where('sent_at', '<=', $to)->with('proposal')->lazyById(100);
@@ -164,6 +179,6 @@ final class EmailSummarySources
         $body = mb_substr($body, 0, self::MAX_BODY);
         $message = $row->message_id ?? null;
 
-        return ['id' => (int) $row->id, 'source_type' => $type, 'proposal_id' => (int) $row->proposal_id, 'direction' => $type === 'process_email' ? $row->direction : ProcessEmail::DIRECTION_OUT, 'sent_at' => $row->sent_at?->toIso8601String(), 'sort' => $row->sent_at?->toIso8601String() ?? '', 'subject' => $subject, 'body' => $body, 'truncated' => $truncated, 'version' => hash('sha256', json_encode([$row->updated_at?->toIso8601String(), $row->sent_at?->toIso8601String(), $row->direction ?? null, $message, $rawSubject, $rawOriginalBody, $terms], JSON_UNESCAPED_UNICODE)), 'message_key' => $message ? strtolower(trim($message, " <>\t")) : null];
+        return ['id' => (int) $row->id, 'source_type' => $type, 'proposal_id' => (int) $row->proposal_id, 'direction' => $type === 'process_email' ? $row->direction : ProcessEmail::DIRECTION_OUT, 'sent_at' => $row->sent_at?->toIso8601String(), 'sort' => $row->sent_at?->toIso8601String() ?? '', 'subject' => $subject, 'body' => $body, 'truncated' => $truncated, 'version' => hash('sha256', json_encode([$row->updated_at?->toIso8601String(), $row->sent_at?->toIso8601String(), $row->direction ?? null, $message, $rawSubject, $rawOriginalBody, $terms, (bool) ($row->truncated ?? false)], JSON_UNESCAPED_UNICODE)), 'message_key' => $message ? strtolower(trim($message, " <>\t")) : null];
     }
 }

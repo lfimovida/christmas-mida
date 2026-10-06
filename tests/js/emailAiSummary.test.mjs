@@ -71,12 +71,115 @@ test("timeline only offers eligible summaries for authorized visible sources", a
 
 const directory = bundleDir('email-summary-');
 const axiosStub = join(directory, 'axios.js');
+const inertiaStub = join(directory, 'inertia.js');
 fs.writeFileSync(axiosStub, 'export default {post(...args){return globalThis.__summaryAxios.post(...args)},get(...args){return globalThis.__summaryAxios.get(...args)}};');
+fs.writeFileSync(inertiaStub, 'export function usePage(){return {props:{auth:{user:{id:globalThis.__summaryUserId ?? null}}}}}');
 const bundle = join(directory, 'component.mjs');
 await build({ entryPoints: [resolve('resources/js/Components/ProcessEmail/AiSummary.jsx')], outfile: bundle,
     bundle: true, format: 'esm', platform: 'node', jsx: 'automatic', logLevel: 'silent',
-    external: ['react', 'react/jsx-runtime'], alias: { '@': resolve('resources/js'), axios: axiosStub } });
+    external: ['react', 'react/jsx-runtime'], alias: { '@': resolve('resources/js'), axios: axiosStub, '@inertiajs/react': inertiaStub } });
 const FunctionalSummary = (await import(pathToFileURL(bundle).href)).default;
+
+test("same-tick double click creates one request", async () => {
+    let calls = 0;
+    globalThis.__summaryUserId = 41;
+    globalThis.__summaryAxios = { post: async () => { calls += 1; return { data: { id: 9, status: 'completed', text: 'ok' } }; }, get: async () => assert.fail('no poll') };
+    try {
+        const tree = render(React.createElement(FunctionalSummary, { payload: { type: 'single_email', source_id: 9 } }));
+        await act(async () => { const b = find(tree, 'button'); await Promise.all([b.props.onClick(), b.props.onClick()]); });
+        assert.equal(calls, 1);
+    } finally { delete globalThis.__summaryAxios; delete globalThis.__summaryUserId; }
+});
+
+test("stored summary resumes with GET, isolates users, and clears on 404", async () => {
+    const saved = globalThis.sessionStorage;
+    const data = new Map();
+    globalThis.sessionStorage = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+    globalThis.__summaryUserId = 7;
+    const key = `lf-email-ai-summary:7:${JSON.stringify({ type: 'single_email', source_id: 3 })}`;
+    data.set(key, '22');
+    let posts = 0; let gets = 0;
+    globalThis.__summaryAxios = { post: async () => { posts += 1; return { data: { status: 'completed' } }; }, get: async () => { gets += 1; throw { response: { status: 404 } }; } };
+    try {
+        render(React.createElement(FunctionalSummary, { payload: { type: 'single_email', source_id: 3 } }));
+        await act(async () => {});
+        assert.equal(gets, 1); assert.equal(posts, 0); assert.equal(data.has(key), false);
+        data.set(key, '22');
+        globalThis.__summaryUserId = 8;
+        render(React.createElement(FunctionalSummary, { payload: { type: 'single_email', source_id: 3 } }));
+        await act(async () => {});
+        assert.equal(posts, 0); assert.equal(gets, 1);
+    } finally { globalThis.sessionStorage = saved; delete globalThis.__summaryAxios; delete globalThis.__summaryUserId; }
+});
+
+test("pending ID survives remount and completes without another POST", async () => {
+    const saved = globalThis.sessionStorage;
+    const originalTimer = globalThis.setTimeout;
+    const originalClear = globalThis.clearTimeout;
+    const data = new Map(); const timers = [];
+    globalThis.sessionStorage = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+    globalThis.setTimeout = fn => { timers.push(fn); return timers.length; };
+    globalThis.clearTimeout = () => {};
+    let posts = 0; let gets = 0;
+    globalThis.__summaryAxios = {
+        post: async () => { posts++; return { data: { id: 23, status: 'pending' } }; },
+        get: async () => { gets++; return { data: { id: 23, status: gets === 1 ? 'pending' : 'completed', text: 'Só texto sintético.' } }; },
+    };
+    let show;
+    function Host() {
+        const [visible, setVisible] = React.useState(true); show = setVisible;
+        return visible ? React.createElement(FunctionalSummary, { userId: 9, payload: { type: 'single_email', source_id: 23 } }) : null;
+    }
+    try {
+        const tree = render(React.createElement(Host));
+        await act(async () => { await find(tree, 'button').props.onClick(); });
+        assert.equal(posts, 1);
+        assert.deepEqual([...data.values()], ['23']);
+        act(() => show(false)); act(() => show(true));
+        await act(async () => {});
+        assert.match(walkText(tree), /A preparar o resumo/);
+        await act(async () => { await timers.shift()(); }); // cancelled old timer must not GET
+        assert.equal(gets, 1);
+        await act(async () => { await timers.shift()(); });
+        assert.match(walkText(tree), /Só texto sintético/);
+        assert.equal(posts, 1); assert.equal(gets, 2);
+        act(() => show(false));
+    } finally {
+        globalThis.sessionStorage = saved; globalThis.setTimeout = originalTimer; globalThis.clearTimeout = originalClear;
+        delete globalThis.__summaryAxios;
+    }
+});
+
+test("mailbox snapshot is retained in the reload URL and equal manual bounds disable action", () => {
+    const saved = globalThis.window;
+    let replaced;
+    globalThis.window = { location: { href: 'http://127.0.0.1/processos/email?por_ler=1' }, history: { state: { keep: true }, replaceState: (state, _title, url) => { replaced = { state, url: String(url) }; } } };
+    try {
+        const tree = render(React.createElement(MailboxSummary, { userId: 77, period: { from: '2026-10-01T09:00:00Z', to: '2026-10-06T09:00:00Z', snapshot: 'opaque-user-bound-token' } }));
+        assert.deepEqual(replaced.state, { keep: true });
+        assert.equal(new URL(replaced.url).searchParams.get('summary_visit'), 'opaque-user-bound-token');
+        assert.equal(new URL(replaced.url).searchParams.get('por_ler'), '1');
+        act(() => nodes(tree, 'input')[0].props.onChange({ target: { value: nodes(tree, 'input')[1].props.value } }));
+        assert.equal(nodes(tree, 'button')[1].props.disabled, true);
+    } finally { globalThis.window = saved; }
+});
+
+test("manual period survives remount with only user-scoped dates retained", () => {
+    const saved = globalThis.sessionStorage;
+    const data = new Map();
+    globalThis.sessionStorage = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+    const period = { from: '2026-10-01T09:00:00Z', to: '2026-10-06T09:00:00Z' };
+    try {
+        const first = render(React.createElement(MailboxSummary, { userId: 91, period }));
+        act(() => nodes(first, 'input')[0].props.onChange({ target: { value: '2026-09-01T10:00' } }));
+        act(() => nodes(first, 'input')[1].props.onChange({ target: { value: '2026-09-02T10:00' } }));
+        const refreshed = render(React.createElement(MailboxSummary, { userId: 91, period }));
+        assert.deepEqual(nodes(refreshed, 'input').map(n => n.props.value), ['2026-09-01T10:00', '2026-09-02T10:00']);
+        assert.deepEqual(JSON.parse([...data.values()][0]), { from: '2026-09-01T10:00', to: '2026-09-02T10:00' });
+        const other = render(React.createElement(MailboxSummary, { userId: 92, period }));
+        assert.notEqual(nodes(other, 'input')[0].props.value, '2026-09-01T10:00');
+    } finally { globalThis.sessionStorage = saved; }
+});
 
 test("click waits for status, renders coverage, and retry never echoes a remote error", async () => {
     const originalTimer = globalThis.setTimeout;

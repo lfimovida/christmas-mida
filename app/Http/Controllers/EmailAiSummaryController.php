@@ -8,6 +8,7 @@ use App\Support\ProcessEmailAccess;
 use App\Support\ReleaseClientEarly;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -27,7 +28,7 @@ class EmailAiSummaryController extends Controller
             'source_type' => 'required_if:type,single_email|in:process_email,proposal_email_log',
             'source_id' => 'required_if:type,single_email|integer|min:1',
             'from' => 'required_if:type,period|date',
-            'to' => 'required_if:type,period|date|after_or_equal:from',
+            'to' => 'required_if:type,period|date|after:from',
             'regenerate' => 'sometimes|boolean',
         ]);
         $criteria = ['type' => $data['type']];
@@ -64,16 +65,30 @@ class EmailAiSummaryController extends Controller
     }
 
     /** Capture the previous visit BEFORE advancing it, serialised per user. */
-    public static function visit(int $userId): array
+    public static function visit(int $userId, mixed $snapshot = null): array
     {
-        return DB::transaction(function () use ($userId) {
+        if ($snapshot !== null) {
+            abort_unless(is_string($snapshot) && strlen($snapshot) <= 2048, 404);
+            try {
+                $saved = json_decode(Crypt::decryptString($snapshot), true, flags: JSON_THROW_ON_ERROR);
+            } catch (\Throwable) {
+                abort(404);
+            }
+            abort_unless(($saved['user_id'] ?? null) === $userId, 404);
+
+            return $saved['period'] + ['snapshot' => $snapshot];
+        }
+        $period = DB::transaction(function () use ($userId) {
             DB::table('email_mailbox_visits')->insertOrIgnore(['user_id' => $userId, 'visited_at' => null]);
             $previous = DB::table('email_mailbox_visits')->where('user_id', $userId)->lockForUpdate()->first();
-            $to = now()->startOfSecond();
+            // Store instants in UTC: Lisbon's repeated autumn hour is ambiguous.
+            $to = now('UTC')->startOfSecond();
             DB::table('email_mailbox_visits')->where('user_id', $userId)->update(['visited_at' => $to]);
 
-            return ['from' => $previous->visited_at ? Carbon::parse($previous->visited_at)->toIso8601String() : null,
-                'to' => $to->toIso8601String(), 'first_visit' => $previous->visited_at === null];
+            return ['from' => $previous->visited_at ? Carbon::parse($previous->visited_at, 'UTC')->setTimezone(config('app.timezone'))->toIso8601String() : null,
+                'to' => $to->setTimezone(config('app.timezone'))->toIso8601String(), 'first_visit' => $previous->visited_at === null];
         });
+
+        return $period + ['snapshot' => Crypt::encryptString(json_encode(['user_id' => $userId, 'period' => $period], JSON_THROW_ON_ERROR))];
     }
 }
