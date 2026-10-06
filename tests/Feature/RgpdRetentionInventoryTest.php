@@ -178,6 +178,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'real_estate_rgpd_consents' => 'consentimento de um processo IMOBILIÁRIO (outro setor); a retirada do crédito não o alcança — retenção do imobiliário é o LF-100135',
         // --- outro registo, fora do processo ---
         'academy_candidates'      => 'candidato da academia, não titular de um processo — LF-100185 / LF-100129',
+        'academy_consultant_contracts' => 'contrato de consultor de um formando da Academia, não titular de um processo de crédito; a cópia do BI/CC apaga-se na decisão ou pelo `academy:purge-contract-id-documents` — LF-100185 (o resto do contrato: LF-1159)',
         'business_partners'       => 'parceiro de negócio (entidade), não titular',
         'users'                   => 'colaboradores da L&F, não clientes',
         'consultant_contracts'    => 'contrato do próprio consultor (colaborador), não de um cliente',

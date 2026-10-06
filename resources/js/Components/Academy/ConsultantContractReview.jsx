@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { router, usePage } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
+import { purgeReasonLabel, needsNewDelivery, academyPurgedDeliveryBadge, contractPurgeReasonLabel, signedContractFootnote } from '@/Utils/idDocumentPurge';
 
 /**
  * LF-100170 — secção "Contrato de Consultor" na página do formando (Academia / CEO).
@@ -36,6 +37,12 @@ const formatDate = (value) => {
     return isNaN(d) ? '-' : d.toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' });
 };
 
+const formatDay = (value) => {
+    if (!value) return '-';
+    const d = new Date(value);
+    return isNaN(d) ? '-' : d.toLocaleDateString('pt-PT', { dateStyle: 'short' });
+};
+
 export default function ConsultantContractReview({ trainee, contract, nextAgentCode }) {
     const { errors } = usePage().props;
     const [mode, setMode] = useState(null); // null | 'validate' | 'reject'
@@ -57,6 +64,8 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
 
     const fileUrl = (kind) => route('academy.trainees.contract.file', [trainee.id, kind]);
     const awaitsDecision = contract.status === 'submitted' && contract.has_signed_contract && contract.has_id_document;
+    // A delivery that lost its ID copy before any decision is no longer "aguarda validação".
+    const statusBadge = academyPurgedDeliveryBadge(contract.status, contract.id_document_purge_reason, !! contract.contract_purged_at) || STATUS[contract.status];
 
     const validate = () => {
         if (!targetRole || !agentCode) return;
@@ -82,8 +91,8 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
         <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
                 <h3 className="text-lg font-semibold">Contrato de Consultor</h3>
-                <span className={`px-3 py-1 rounded-full text-xs font-semibold ${STATUS[contract.status]?.color || 'bg-gray-100 text-gray-800'}`}>
-                    {STATUS[contract.status]?.label || contract.status}
+                <span className={`px-3 py-1 rounded-full text-xs font-semibold ${statusBadge?.color || 'bg-gray-100 text-gray-800'}`}>
+                    {statusBadge?.label || contract.status}
                 </span>
             </div>
 
@@ -125,16 +134,60 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
                         <SecondaryButton type="button">Ver contrato assinado</SecondaryButton>
                     </a>
                 ) : (
-                    <span className="text-xs text-gray-500 self-center">Contrato assinado: ainda não entregue</span>
+                    <span className="text-xs text-gray-500 self-center">
+                        {contract.contract_purged_at ? 'Contrato assinado: eliminado (retenção)' : 'Contrato assinado: ainda não entregue'}
+                    </span>
                 )}
-                {contract.has_id_document ? (
+                {contract.has_id_document && (
                     <a href={fileUrl('identificacao')} target="_blank" rel="noopener noreferrer">
                         <SecondaryButton type="button">Ver BI/CC</SecondaryButton>
                     </a>
-                ) : (
+                )}
+                {!contract.has_id_document && !contract.id_document_purged_at && (
                     <span className="text-xs text-gray-500 self-center">BI/CC: ainda não entregue</span>
                 )}
             </div>
+
+            {/* LF-1159 — o contrato de quem nunca foi convertido não fica sem prazo. */}
+            {contract.contract_purged_at && (
+                <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-sm text-gray-700 mb-4">
+                    <p className="font-medium text-gray-900">
+                        Contrato eliminado em {formatDay(contract.contract_purged_at)}
+                        {contractPurgeReasonLabel(contract.contract_purge_reason) ? ` — ${contractPurgeReasonLabel(contract.contract_purge_reason)}` : ''}.
+                    </p>
+                    <p className="mt-1 text-xs text-gray-500">
+                        A minuta e o contrato assinado guardam NIF, número de CC, morada e IBAN; sem conversão em consultor não há
+                        finalidade que justifique guardá-los (RGPD, LF-1159). Para retomar, o formando tem de voltar a ser aprovado num teste da Academia: é essa aprovação que gera a minuta nova.
+                    </p>
+                </div>
+            )}
+
+            {contract.id_document_purged_at && (
+                <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-sm text-gray-700 mb-4">
+                    <p className="font-medium text-gray-900">
+                        Cópia do BI/CC eliminada em {formatDay(contract.id_document_purged_at)}
+                        {purgeReasonLabel(contract.id_document_purge_reason) ? ` — ${purgeReasonLabel(contract.id_document_purge_reason)}` : ''}.
+                    </p>
+                    {contract.validated_at && (
+                        <p className="mt-1">
+                            Documento conferido por {contract.validator?.name || 'a Academia'} em {formatDate(contract.validated_at)}.
+                        </p>
+                    )}
+                    {!contract.validated_at && contract.rejected_at && (
+                        <p className="mt-1">
+                            Entrega conferida e rejeitada por {contract.rejecter?.name || 'a Academia'} em {formatDate(contract.rejected_at)}.
+                        </p>
+                    )}
+                    {needsNewDelivery(contract.status, contract.id_document_purge_reason, !! contract.contract_purged_at) && (
+                        <p className="mt-1 font-medium text-amber-800">
+                            A entrega já não pode ser validada nem rejeitada sem a cópia do BI/CC: peça ao formando uma nova entrega.
+                        </p>
+                    )}
+                    <p className="mt-1 text-xs text-gray-500">
+                        O documento de identificação só é guardado para conferir a assinatura do contrato (RGPD, LF-100185). {signedContractFootnote(!! contract.contract_purged_at)}
+                    </p>
+                </div>
+            )}
 
             {errors?.error && (
                 <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800 mb-4">{errors.error}</div>

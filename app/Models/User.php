@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Log;
 use Spatie\Permission\Traits\HasRoles;
 use App\Notifications\CustomResetPasswordNotification;
 use App\Casts\PasswordCast;
+use App\Services\Academy\AcademyConsultantContractService;
 use App\Models\Supervision;
 use App\Support\AccountDeletionGuard;
 
@@ -443,6 +444,25 @@ class User extends Authenticatable
                     'authenticated_user_id' => auth()->id(),
                     'timestamp' => now()->toIso8601String(),
                 ]);
+            }
+        });
+
+        // LF-100185 — apagar a conta apaga a cópia do BI/CC que ela deixou na
+        // Academia. O formando fica com user_id a NULL (onDelete('set null')),
+        // por isso a linha do contrato — e o ficheiro — sobreviveriam à conta.
+        // O contrato assinado tem finalidade contratual e fica; o documento de
+        // identificação, que só servia para conferir a assinatura, não.
+        static::deleting(function ($user) {
+            try {
+                AcademyConsultantContract::whereIn(
+                    'trainee_id',
+                    AcademyTrainee::where('user_id', $user->id)->pluck('id')
+                )->whereNotNull('id_document_path')->get()->each(
+                    fn ($contract) => app(AcademyConsultantContractService::class)
+                        ->purgeIdDocument($contract, AcademyConsultantContract::PURGE_USER_DELETED)
+                );
+            } catch (\Throwable $e) {
+                Log::warning('Falha ao purgar o BI/CC do contrato de Academia ao apagar o utilizador: ' . $e->getMessage());
             }
         });
     }

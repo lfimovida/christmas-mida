@@ -55,4 +55,69 @@ return [
 
     'contract_passing_threshold' => (float) env('ACADEMY_CONTRACT_PASSING_THRESHOLD', 0.5),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Academia → Consultor — retenção da cópia do BI/CC (LF-100185)
+    |--------------------------------------------------------------------------
+    |
+    | A cópia do documento de identificação que o formando entrega com o
+    | contrato assinado existe para UM fim: conferir a assinatura. Assim que a
+    | Academia decide (validar ou rejeitar), o ficheiro é apagado do disco
+    | privado na hora e fica só o registo de que foi conferido, por quem e
+    | quando (id_document_purged_at + validated_by/rejected_by).
+    |
+    | Quem entrega e nunca chega a ser decidido não pode ficar com o BI no
+    | disco para sempre: o comando agendado academy:purge-contract-id-documents
+    | apaga a cópia de qualquer entrega com mais de N dias sem decisão. N é
+    | este valor, em dias, contados a partir da entrega (submitted_at).
+    |
+    | Por defeito 30 dias — a proposta do cartão LF-100185 é 90; a L&F decide e
+    | ACADEMY_CONTRACT_ID_RETENTION_DAYS muda-o sem alterar código. Um valor
+    | <= 0 é ignorado (o comando recusa-se a correr com uma janela inválida em
+    | vez de apagar tudo).
+    |
+    */
+
+    'contract_id_document_retention_days' => (int) env('ACADEMY_CONTRACT_ID_RETENTION_DAYS', 30),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Academia → Consultor — retenção do contrato de quem não foi convertido (LF-1159)
+    |--------------------------------------------------------------------------
+    |
+    | O contrato de consultor — a minuta pré-preenchida e o PDF assinado que o
+    | formando devolve — guarda nome, NIF, número de CC, morada e IBAN.
+    |
+    | De quem FOI convertido, fica: há uma relação contratual e obrigações
+    | fiscais que lhe dão finalidade. De quem nunca chegou a consultor, não há
+    | finalidade nenhuma — é um documento de identificação completo guardado sem
+    | prazo. Passados N dias sobre a última coisa que aconteceu no contrato
+    | (rejeição, entrega ou geração da minuta — a Academia não tem estado de
+    | desistência), o mesmo comando agendado que trata do BI/CC apaga os
+    | ficheiros e deixa a marca na linha.
+    |
+    | Por defeito 180 dias, e NECESSARIAMENTE mais do que a janela do BI/CC.
+    | 180 e não 90: o cartão do BI/CC (LF-100185) propôs 90 dias para ESSA
+    | janela, e com o contrato também em 90 bastava a L&F adotar a proposta do
+    | próprio cartão para o comando se recusar a correr — e deixar de apagar as
+    | cópias do BI/CC. O contrato tem de ficar acima de qualquer valor plausível
+    | para o BI/CC.
+    | A ordem não é um gosto: quando a cópia do BI/CC expira sem decisão, o
+    | LF-100185 mantém a entrega viva e pede ao formando que entregue de novo —
+    | o que exige que o CONTRATO ainda esteja no disco. Com as duas janelas
+    | iguais, a mesma passagem que expira o BI/CC apaga o contrato, o
+    | acceptsSubmission() passa a false e esse pedido de nova entrega morre à
+    | nascença (é o que o teste do #289 apanha).
+    |
+    | ⚠️ Decisão da L&F em aberto, como a do LF-100185: o cartão LF-1159 pede
+    | «um prazo curto, meses e não anos». Muda-se por
+    | ACADEMY_UNCONVERTED_CONTRACT_RETENTION_DAYS, sem tocar em código, mas
+    | deixando-a sempre acima da janela do BI/CC. Um valor <= 0 é inválido e o
+    | comando recusa-se a correr (não apaga nada), em vez de cair no defeito sem
+    | ninguém dar por isso.
+    |
+    */
+
+    'unconverted_contract_retention_days' => (int) env('ACADEMY_UNCONVERTED_CONTRACT_RETENTION_DAYS', 180),
+
 ];

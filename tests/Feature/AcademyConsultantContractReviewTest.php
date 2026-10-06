@@ -610,7 +610,8 @@ class AcademyConsultantContractReviewTest extends TestCase
             ])->assertRedirect(route('homepage'));
 
         $this->assertDatabaseHas('academy_consultant_contracts', ['trainee_id' => $trainee->id, 'status' => 'validated']);
-        $this->assertCount(3, Storage::disk('private')->allFiles("academy/contracts/{$trainee->id}"));
+        // Dois ficheiros, não três: a validação apaga a cópia do BI/CC (LF-100185).
+        $this->assertCount(2, Storage::disk('private')->allFiles("academy/contracts/{$trainee->id}"));
 
         // E a Academia não consegue validar duas vezes nem rejeitar depois de validar.
         $this->actingAs($this->director)
