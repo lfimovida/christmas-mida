@@ -26,7 +26,8 @@ export default defineConfig({
     },
     base: viteBasePath, // Base path for Vite assets - must be /build/ to match asset location
     build: {
-        manifest: true,
+        // LF-100263: 'true' escreve em build/.vite/manifest.json; o Laravel le build/manifest.json
+        manifest: 'manifest.json',
         outDir: 'public/build',
         assetsDir: 'assets',
     },
