@@ -12,7 +12,7 @@ export default function AiSummary(props) {
     return <Summary key={`${userId}:${JSON.stringify(props.payload)}`} {...props} userId={userId} />;
 }
 
-function Summary({ payload, label = "Resumir com IA", disabled = false, initial = null, className = "", userId = null }) {
+function Summary({ payload, label = "Resumir com a MIDA", disabled = false, initial = null, className = "", userId = null }) {
     const [summary, setSummary] = useState(initial);
     const [error, setError] = useState(null);
     const [busy, setBusy] = useState(false);
@@ -106,7 +106,7 @@ function Summary({ payload, label = "Resumir com IA", disabled = false, initial 
     return <div className={`mt-2 min-w-0 max-w-full ${className}`} aria-busy={busy || summary?.status === "pending"}>
         {completed && <div className={`rounded-xl border border-gray-200 px-3 py-3 text-xs ${empty ? "bg-white" : "bg-gray-50"}`}>
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                <p className="font-bold text-primary">{empty ? "Sem emails neste período" : "Resumo IA"}</p>
+                <p className="font-bold text-primary">{empty ? "Sem emails neste período" : "Resumo da MIDA"}</p>
                 {!empty && summary.generated_at && <time dateTime={summary.generated_at} className="text-[11px] text-gray-600">Gerado em {ptDate(summary.generated_at)}</time>}
             </div>
             {empty ? <p className="mt-1 text-gray-600">Não foi necessário gerar um resumo.</p> : <>
@@ -124,7 +124,7 @@ function Summary({ payload, label = "Resumir com IA", disabled = false, initial 
             <div className="mt-3 flex justify-end">{action}</div>
         </div>}
         {(busy || summary?.status === "pending") && <div role="status" className="my-2 flex items-center gap-2 rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-600">
-            <FaSpinner className="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" /> A preparar o resumo…
+            <FaSpinner className="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" /> A MIDA está a preparar o resumo…
         </div>}
         {(error || summary?.status === "failed") && <p role="alert" className="mb-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{error || "Não foi possível gerar o resumo agora."}</p>}
         {!completed && action}

@@ -20,6 +20,8 @@ test('first visit explains missing history while an explicit period remains avai
     const tree = render(React.createElement(MailboxSummary, { period: { from: null, to: '2026-10-06T09:00:00Z', first_visit: true } }));
     assert.match(walkText(tree), /Ainda não existe uma visita anterior.*primeiro resumo/);
     assert.equal(nodes(tree, 'button')[0].props.disabled, true);
+    assert.equal(walkText(nodes(tree, 'button')[0]), 'Resumir novos emails com a MIDA');
+    assert.equal(walkText(nodes(tree, 'button')[1]), 'Resumir período com a MIDA');
     const input = nodes(tree, 'input')[0];
     act(() => input.props.onChange({ target: { value: '2026-10-01T09:00' } }));
     assert.equal(nodes(tree, 'button')[1].props.disabled, false);
@@ -43,6 +45,7 @@ test("rendered completed summary exposes factual text, period and partial covera
     }));
     const text = walkText(tree);
     assert.match(text, /Duas mensagens recebidas/);
+    assert.match(text, /Resumo da MIDA/);
     assert.match(text, /5 de 8 emails/);
     assert.match(text, /Cobertura parcial/);
     assert.match(text, /Os 3 emails restantes não foram incluídos devido ao limite do resumo/);
@@ -88,7 +91,7 @@ test('empty summary is a neutral state without meaningless 0 of 0 coverage', () 
 test('pending announces status and failed state exposes only the static error and retry action', () => {
     const pending = render(React.createElement(AiSummary, { payload: { type: 'single_email', source_id: 1 }, initial: { status: 'pending' } }));
     assert.equal(pending.children[0].props['aria-busy'], true);
-    assert.match(walkText(nodes(pending, 'div').find(node => node.props.role === 'status')), /A preparar o resumo/);
+    assert.match(walkText(nodes(pending, 'div').find(node => node.props.role === 'status')), /A MIDA está a preparar o resumo/);
     const failed = render(React.createElement(AiSummary, { payload: { type: 'single_email', source_id: 1 }, initial: { status: 'failed', error: 'RAW_EXCEPTION_SYNTHETIC_MARKER' } }));
     assert.equal(nodes(failed, 'p').find(node => node.props.role === 'alert') !== undefined, true);
     assert.match(walkText(failed), /Tentar novamente/);
@@ -115,12 +118,12 @@ test("timeline only offers eligible summaries for authorized visible sources", a
     const base = { key: "email:1", id: 1, source: "email", at: "2026-10-06T09:00:00Z", at_formatted: "06/10/2026 09:00", author: { name: "Gestor", role: "" }, title: "Assunto", body: "Texto sintético", preview: "Texto sintético", meta: {} };
     const labels = (tree) => { const result = []; walk(tree, n => { if (n.type === "button") result.push(walkText(n)); }); return result.join(" "); };
     const renderEntry = (item, aiEnabled = true) => render(React.createElement(Entry, { item, aiEnabled, expanded: true, onToggle() {}, canReply: false, onReply() {}, onSaveAttachment() {}, saveCategoryOptions: [], holderOptions: [] }));
-    assert.match(labels(renderEntry(base)), /Resumir com IA/);
-    assert.doesNotMatch(labels(renderEntry(base, false)), /Resumir com IA/);
-    assert.doesNotMatch(labels(renderEntry({ ...base, meta: { purged: true } })), /Resumir com IA/);
-    assert.doesNotMatch(labels(renderEntry({ ...base, meta: { truncated: true } })), /Resumir com IA/);
-    assert.doesNotMatch(labels(renderEntry({ ...base, source: "platform", body: "", preview: "", meta: { subject: "" }, status: { key: "failed" } })), /Resumir com IA/);
-    assert.doesNotMatch(labels(renderEntry({ ...base, source: "platform", body: "", preview: "", meta: {}, title: "Título gerado" })), /Resumir com IA/);
+    assert.match(labels(renderEntry(base)), /Resumir com a MIDA/);
+    assert.doesNotMatch(labels(renderEntry(base, false)), /Resumir com a MIDA/);
+    assert.doesNotMatch(labels(renderEntry({ ...base, meta: { purged: true } })), /Resumir com a MIDA/);
+    assert.doesNotMatch(labels(renderEntry({ ...base, meta: { truncated: true } })), /Resumir com a MIDA/);
+    assert.doesNotMatch(labels(renderEntry({ ...base, source: "platform", body: "", preview: "", meta: { subject: "" }, status: { key: "failed" } })), /Resumir com a MIDA/);
+    assert.doesNotMatch(labels(renderEntry({ ...base, source: "platform", body: "", preview: "", meta: {}, title: "Título gerado" })), /Resumir com a MIDA/);
 });
 
 const directory = bundleDir('email-summary-');
@@ -180,7 +183,7 @@ for (const [label, stored] of [
             assert.equal(routes, 0); assert.equal(gets, 0); assert.equal(posts, 0);
             assert.equal(data.has(refreshKey), false);
             assert.equal(find(tree, 'button').props.disabled, false);
-            assert.match(walkText(tree), /Resumir com IA/);
+            assert.match(walkText(tree), /Resumir com a MIDA/);
         } finally { globalThis.sessionStorage = savedStorage; globalThis.route = savedRoute; delete globalThis.__summaryAxios; }
     });
 }
@@ -200,7 +203,7 @@ test('F5 resumes valid pending ID through real Ziggy, then completes without POS
     function Host() { const [show, setShow] = React.useState(true); hide = () => setShow(false); return show ? React.createElement(FunctionalSummary, { userId: 314, payload: refreshPayload }) : null; }
     try {
         const tree = render(React.createElement(Host)); await act(async () => {});
-        assert.match(walkText(tree), /A preparar o resumo/);
+        assert.match(walkText(tree), /A MIDA está a preparar o resumo/);
         await act(async () => { await timers.shift()(); });
         assert.match(walkText(tree), /SYNTHETIC_RESULT_NOT_FOR_STORAGE/);
         assert.equal(posts, 0); assert.equal(gets, 2); assert.deepEqual(ids, [37, 37]);
@@ -308,7 +311,7 @@ test("pending ID survives remount and completes without another POST", async () 
         assert.deepEqual(JSON.parse([...data.values()][0]), { summaryId: 23, userId: '9', contextKey: JSON.stringify({ type: 'single_email', source_id: 23 }) });
         act(() => show(false)); act(() => show(true));
         await act(async () => {});
-        assert.match(walkText(tree), /A preparar o resumo/);
+        assert.match(walkText(tree), /A MIDA está a preparar o resumo/);
         await act(async () => { await timers.shift()(); }); // cancelled old timer must not GET
         assert.equal(gets, 1);
         await act(async () => { await timers.shift()(); });
@@ -376,7 +379,7 @@ test("click waits for status, renders coverage, and retry never echoes a remote 
     try {
         const tree = render(React.createElement(FunctionalSummary, { payload: { type: 'single_email', source_type: 'process_email', source_id: 17 } }));
         await act(async () => { await find(tree, 'button').props.onClick(); });
-        assert.match(walkText(tree), /A preparar o resumo/);
+        assert.match(walkText(tree), /A MIDA está a preparar o resumo/);
         assert.equal(find(tree, 'button').props.disabled, true);
         await act(async () => { await timers.shift()(); });
         assert.match(walkText(tree), /Resposta sintética/);

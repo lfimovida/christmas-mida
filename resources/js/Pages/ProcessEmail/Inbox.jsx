@@ -155,7 +155,7 @@ function ProcessDayCard({ process, day, aiEnabled, aiNotice, userId }) {
                 <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                     {process.summary && (
                         <>
-                            <p className="font-bold">Resumo (IA){process.summary.stale ? " — há emails novos desde este resumo" : ""}</p>
+                            <p className="font-bold">Resumo da MIDA{process.summary.stale ? " — há emails novos desde este resumo" : ""}</p>
                             <p className="mt-1 whitespace-pre-wrap">{process.summary.text}</p>
                         </>
                     )}
@@ -183,7 +183,7 @@ function ProcessDayCard({ process, day, aiEnabled, aiNotice, userId }) {
                             <p className="text-gray-800 break-words">{e.subject}</p>
                             {e.snippet && <p className="text-xs text-gray-500 break-words">{e.snippet}</p>}
                         </a>
-                        {aiEnabled && !e.purged && <AiSummary userId={userId} payload={{ type: "single_email", source_type: e.source_type || "process_email", source_id: e.id }} label="Resumir com IA" className="mb-2" />}
+                        {aiEnabled && !e.purged && <AiSummary userId={userId} payload={{ type: "single_email", source_type: e.source_type || "process_email", source_id: e.id }} label="Resumir com a MIDA" className="mb-2" />}
                     </li>
                 ))}
             </ul>
@@ -289,7 +289,7 @@ export function MailboxSummary({ period: currentPeriod, userId = null }) {
             <div className="min-w-0 rounded-xl border border-gray-200 bg-gray-50 p-3 sm:p-4">
                 <h3 className="text-sm font-bold text-primary">Desde a última visita</h3>
                 <p className="mt-1 break-words text-xs leading-relaxed text-gray-600">{period?.from ? `${new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(period.from))} → ${new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(period.to || new Date()))}` : "Ainda não existe uma visita anterior. Escolhe um período para criar o primeiro resumo."}</p>
-                <AiSummary userId={userId} payload={{ type: "period", from: period?.from || null, to: period?.to || null }} label="Resumir novos emails" disabled={!period?.from || new Date(period.from).getTime() >= new Date(period.to).getTime()} className="[&_button]:w-full sm:[&_button]:w-auto" />
+                <AiSummary userId={userId} payload={{ type: "period", from: period?.from || null, to: period?.to || null }} label="Resumir novos emails com a MIDA" disabled={!period?.from || new Date(period.from).getTime() >= new Date(period.to).getTime()} className="[&_button]:w-full sm:[&_button]:w-auto" />
             </div>
             <div className="min-w-0 p-3 sm:p-4">
                 <h3 className="text-sm font-bold text-primary">Outro período</h3>
@@ -298,7 +298,7 @@ export function MailboxSummary({ period: currentPeriod, userId = null }) {
                     <label className="min-w-0 text-xs font-semibold text-gray-600">Até<input type="datetime-local" value={to} onChange={e => setTo(e.target.value)} aria-invalid={rangeInvalid || undefined} aria-describedby={rangeInvalid ? rangeErrorId : undefined} className="mt-1 block min-w-0 w-full max-w-full rounded-lg border-gray-300 text-sm focus:border-primary focus:ring-primary" /></label>
                 </div>
                 {rangeInvalid && <p id={rangeErrorId} className="mt-2 text-xs text-red-800">A data inicial tem de ser anterior à data final.</p>}
-                <AiSummary userId={userId} payload={{ type: "period", from: iso(from), to: iso(to) }} label="Resumir período" disabled={!from || !to || !validRange} className="[&_button]:w-full sm:[&_button]:w-auto" />
+                <AiSummary userId={userId} payload={{ type: "period", from: iso(from), to: iso(to) }} label="Resumir período com a MIDA" disabled={!from || !to || !validRange} className="[&_button]:w-full sm:[&_button]:w-auto" />
             </div>
         </div>
         <details className="mt-4 border-t border-gray-100 pt-3 text-[11px] text-gray-600">
