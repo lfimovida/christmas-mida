@@ -97,12 +97,15 @@ class LeadController extends Controller
     /**
      * LF-1137 — quem exporta a base de contactos em CSV e quem apaga uma lead
      * (direito ao esquecimento, RGPD). É a decisão do Francisco de 29/08 para
-     * as leads do simulador (LF-1131): CEO + SuperAdmin + Super Gestor(a) de
-     * Crédito (CreditManager). Ver uma lead é uma coisa; levar a lista inteira
-     * num ficheiro, ou apagar irreversivelmente, é outra. A decisão sobre GC /
-     * Diretor de Marketing continua em aberto na LF-1131.
+     * as leads do simulador (LF-1131): CEO + Super Gestor(a) de Crédito
+     * (CreditManager). LF-100491 (André, 06/10): o SuperAdmin saiu — é a conta
+     * técnica, não um papel comercial, e nem vê as leads dos consultores (não
+     * está em Lead::COMPANY_WIDE_ROLES, que não se toca). Ver uma lead é uma
+     * coisa; levar a lista inteira num ficheiro, ou apagar irreversivelmente,
+     * é outra. A decisão sobre GC / Diretor de Marketing continua em aberto na
+     * LF-1131.
      */
-    private const LEAD_ADMIN_ROLES = ['CEO', 'SuperAdmin', 'CreditManager'];
+    private const LEAD_ADMIN_ROLES = ['CEO', 'CreditManager'];
 
     /**
      * The user ids whose leads the viewer may see. Null means "no scoping"
