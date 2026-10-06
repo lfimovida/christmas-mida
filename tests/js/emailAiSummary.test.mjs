@@ -8,6 +8,7 @@ import { build } from "esbuild";
 import { bundleDir } from "./bundleDir.mjs";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { route as ziggyRoute } from '../../vendor/tightenco/ziggy/dist/index.js';
 
 const { default: AiSummary } = await loadModule("Components/ProcessEmail/AiSummary.jsx");
 const walkText = (node) => (node.text !== undefined ? node.text : (node.children ?? []).map(walkText).join(""));
@@ -79,6 +80,123 @@ await build({ entryPoints: [resolve('resources/js/Components/ProcessEmail/AiSumm
     bundle: true, format: 'esm', platform: 'node', jsx: 'automatic', logLevel: 'silent',
     external: ['react', 'react/jsx-runtime'], alias: { '@': resolve('resources/js'), axios: axiosStub, '@inertiajs/react': inertiaStub } });
 const FunctionalSummary = (await import(pathToFileURL(bundle).href)).default;
+const { getEmailSummary: guardedStatus } = await loadModule('lib/emailAiSummary.js');
+
+// Use real Ziggy validation: the old inert route stub accepted "undefined".
+const statusRoute = 'process-email.ai-summary-status';
+const ziggyConfig = { url: 'http://127.0.0.1:8095', port: 8095, defaults: {}, routes: {
+    [statusRoute]: { uri: 'processos/email/resumos-ia/{summaryId}', methods: ['GET'], wheres: { summaryId: '[0-9]+' } },
+} };
+const refreshPayload = { type: 'single_email', source_type: 'process_email', source_id: 1283 };
+const refreshKey = `lf-email-ai-summary:314:${JSON.stringify(refreshPayload)}`;
+const storedSummary = (summaryId) => JSON.stringify({ summaryId, userId: '314', contextKey: JSON.stringify(refreshPayload) });
+
+test('status helper rejects invalid IDs before calling route even outside the component', async () => {
+    const savedRoute = globalThis.route; let routes = 0;
+    globalThis.route = () => { routes++; assert.fail('invalid IDs cannot reach Ziggy'); };
+    try {
+        for (const value of [undefined, null, 'undefined', '', 0, -1, 1.5, true, {}, '1e2', ' 37 ', Number.MAX_SAFE_INTEGER + 1]) {
+            await assert.rejects(guardedStatus(value), /Invalid email summary ID/);
+        }
+        assert.equal(routes, 0);
+    } finally { globalThis.route = savedRoute; }
+});
+
+for (const [label, stored] of [
+    ['missing summaryId', JSON.stringify({ userId: '314', contextKey: JSON.stringify(refreshPayload) })],
+    ['summaryId undefined', storedSummary(undefined)],
+    ['summaryId string undefined', storedSummary('undefined')],
+    ['legacy string undefined', 'undefined'],
+    ['invalid JSON', '{broken'],
+    ['zero ID', storedSummary(0)],
+    ['negative ID', storedSummary(-1)],
+    ['fractional ID', storedSummary(1.5)],
+    ['unsafe integer ID', storedSummary(Number.MAX_SAFE_INTEGER + 1)],
+    ['another user', JSON.stringify({ summaryId: 23, userId: '315', contextKey: JSON.stringify(refreshPayload) })],
+    ['another context', JSON.stringify({ summaryId: 23, userId: '314', contextKey: 'another-email' })],
+]) {
+    test(`F5 with ${label} storage renders idle without constructing a status route`, async () => {
+        const savedStorage = globalThis.sessionStorage; const savedRoute = globalThis.route;
+        const data = new Map([[refreshKey, stored]]); let routes = 0; let gets = 0; let posts = 0;
+        globalThis.sessionStorage = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+        globalThis.route = (name, params) => { routes++; return ziggyRoute(name, params, true, ziggyConfig); };
+        globalThis.__summaryAxios = { get: async () => { gets++; return { data: { id: 23, status: 'pending' } }; }, post: async () => { posts++; } };
+        try {
+            const tree = render(React.createElement(FunctionalSummary, { userId: 314, payload: refreshPayload }));
+            await act(async () => {});
+            assert.equal(routes, 0); assert.equal(gets, 0); assert.equal(posts, 0);
+            assert.equal(data.has(refreshKey), false);
+            assert.equal(find(tree, 'button').props.disabled, false);
+            assert.match(walkText(tree), /Resumir com IA/);
+        } finally { globalThis.sessionStorage = savedStorage; globalThis.route = savedRoute; delete globalThis.__summaryAxios; }
+    });
+}
+
+test('F5 resumes valid pending ID through real Ziggy, then completes without POST', async () => {
+    const savedStorage = globalThis.sessionStorage; const savedRoute = globalThis.route;
+    const savedTimer = globalThis.setTimeout; const savedClear = globalThis.clearTimeout;
+    const data = new Map([[refreshKey, storedSummary(37)]]); const ids = []; const timers = []; let posts = 0; let gets = 0;
+    globalThis.sessionStorage = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+    globalThis.setTimeout = fn => { timers.push(fn); return timers.length; }; globalThis.clearTimeout = () => {};
+    globalThis.route = (name, params) => { ids.push(params.summaryId); return ziggyRoute(name, params, true, ziggyConfig); };
+    globalThis.__summaryAxios = {
+        post: async () => { posts++; },
+        get: async url => { assert.equal(url, 'http://127.0.0.1:8095/processos/email/resumos-ia/37'); gets++; return { data: { id: 37, status: gets === 1 ? 'pending' : 'completed', text: 'SYNTHETIC_RESULT_NOT_FOR_STORAGE' } }; },
+    };
+    let hide;
+    function Host() { const [show, setShow] = React.useState(true); hide = () => setShow(false); return show ? React.createElement(FunctionalSummary, { userId: 314, payload: refreshPayload }) : null; }
+    try {
+        const tree = render(React.createElement(Host)); await act(async () => {});
+        assert.match(walkText(tree), /A preparar o resumo/);
+        await act(async () => { await timers.shift()(); });
+        assert.match(walkText(tree), /SYNTHETIC_RESULT_NOT_FOR_STORAGE/);
+        assert.equal(posts, 0); assert.equal(gets, 2); assert.deepEqual(ids, [37, 37]);
+        assert.doesNotMatch(data.get(refreshKey), /SYNTHETIC_RESULT_NOT_FOR_STORAGE/);
+        act(() => hide());
+    } finally { globalThis.sessionStorage = savedStorage; globalThis.route = savedRoute; globalThis.setTimeout = savedTimer; globalThis.clearTimeout = savedClear; delete globalThis.__summaryAxios; }
+});
+
+test('F5 with valid ID and 404 clears storage and leaves a recoverable action', async () => {
+    const savedStorage = globalThis.sessionStorage; const savedRoute = globalThis.route;
+    const data = new Map([[refreshKey, storedSummary('37')]]); const ids = []; let posts = 0;
+    globalThis.sessionStorage = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+    globalThis.route = (name, params) => { ids.push(params.summaryId); return ziggyRoute(name, params, true, ziggyConfig); };
+    globalThis.__summaryAxios = { post: async () => { posts++; }, get: async () => { throw { response: { status: 404 } }; } };
+    try {
+        const tree = render(React.createElement(FunctionalSummary, { userId: 314, payload: refreshPayload })); await act(async () => {});
+        assert.deepEqual(ids, [37]); assert.equal(posts, 0); assert.equal(data.has(refreshKey), false);
+        assert.equal(find(tree, 'button').props.disabled, false); assert.match(walkText(tree), /Não tens acesso/);
+    } finally { globalThis.sessionStorage = savedStorage; globalThis.route = savedRoute; delete globalThis.__summaryAxios; }
+});
+
+test('a response without a valid ID cannot contaminate storage and crash the next F5', async () => {
+    const savedStorage = globalThis.sessionStorage; const savedRoute = globalThis.route;
+    const data = new Map(); let statusRoutes = 0;
+    globalThis.sessionStorage = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+    globalThis.route = (name, params) => { if (name === statusRoute) { statusRoutes++; return ziggyRoute(name, params, true, ziggyConfig); } return '/processos/email/resumos-ia'; };
+    globalThis.__summaryAxios = { post: async () => ({ data: '<html>synthetic non-summary response</html>' }), get: async () => assert.fail('no status call') };
+    try {
+        const tree = render(React.createElement(FunctionalSummary, { userId: 314, payload: refreshPayload, initial: { id: 37, status: 'completed', text: 'ok' } }));
+        await act(async () => { await find(tree, 'button').props.onClick(); });
+        assert.equal(data.size, 0); assert.match(walkText(tree), /Não foi possível/);
+        const refreshed = render(React.createElement(FunctionalSummary, { userId: 314, payload: refreshPayload })); await act(async () => {});
+        assert.equal(statusRoutes, 0); assert.equal(find(refreshed, 'button').props.disabled, false);
+    } finally { globalThis.sessionStorage = savedStorage; globalThis.route = savedRoute; delete globalThis.__summaryAxios; }
+});
+
+test('a restored status response with another ID is rejected without polling or persisting its text', async () => {
+    const savedStorage = globalThis.sessionStorage; const savedRoute = globalThis.route;
+    const data = new Map([[refreshKey, storedSummary(37)]]); let gets = 0;
+    globalThis.sessionStorage = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+    globalThis.route = (name, params) => ziggyRoute(name, params, true, ziggyConfig);
+    globalThis.__summaryAxios = { post: async () => assert.fail('no POST'), get: async () => { gets++; return { data: { id: 38, status: 'pending', text: 'WRONG_CONTEXT_SYNTHETIC_TEXT' } }; } };
+    try {
+        const tree = render(React.createElement(FunctionalSummary, { userId: 314, payload: refreshPayload })); await act(async () => {});
+        assert.equal(gets, 1); assert.equal(data.has(refreshKey), false);
+        assert.equal(find(tree, 'button').props.disabled, false);
+        assert.match(walkText(tree), /Não foi possível/); assert.doesNotMatch(walkText(tree), /WRONG_CONTEXT/);
+    } finally { globalThis.sessionStorage = savedStorage; globalThis.route = savedRoute; delete globalThis.__summaryAxios; }
+});
 
 test("same-tick double click creates one request", async () => {
     let calls = 0;
@@ -134,7 +252,7 @@ test("pending ID survives remount and completes without another POST", async () 
         const tree = render(React.createElement(Host));
         await act(async () => { await find(tree, 'button').props.onClick(); });
         assert.equal(posts, 1);
-        assert.deepEqual([...data.values()], ['23']);
+        assert.deepEqual(JSON.parse([...data.values()][0]), { summaryId: 23, userId: '9', contextKey: JSON.stringify({ type: 'single_email', source_id: 23 }) });
         act(() => show(false)); act(() => show(true));
         await act(async () => {});
         assert.match(walkText(tree), /A preparar o resumo/);

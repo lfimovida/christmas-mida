@@ -1,6 +1,6 @@
 # LF-100455 — FINAL REVIEW
 
-LOCAL ONLY — 06/10/2026. Segunda review técnica independente, com leitura adversarial, testes sintéticos e providers fake. Nenhum push, PR, merge, deploy, ProjectTasks, DEV/prod ou provider live. A validação humana de Francisco ainda não ocorreu.
+LOCAL ONLY — 06/10/2026. Segunda review técnica independente, com leitura adversarial, testes sintéticos e providers fake. Nenhum push, PR, merge, deploy, ProjectTasks, DEV/prod ou provider live. A validação humana de Francisco começou e encontrou o bug do Caso 9 descrito abaixo. Estado atual: **LOCAL HUMAN VALIDATION IN PROGRESS**.
 
 ## Baseline
 
@@ -318,6 +318,66 @@ Usar a prova automatizada já verde: `test_rgpd_withdrawal_during_call_deletes_m
 
 Terminar servidor com Ctrl+C. Registar resultado de cada caso e qualquer screenshot/erro **só sintético**. Não fazer push/PR nessa validação; decidir isso numa sessão separada.
 
+## HUMAN VALIDATION FINDING — CASE 9
+
+**HV9 — MEDIUM, introduzido por LF-100455.** Francisco reproduziu: regenerar um email, F5 durante pending, white screen permanente com `Ziggy error: 'summaryId' parameter 'undefined' does not match required format '[0-9]+'`. Caso 9 não passou e exige nova validação humana após este fix.
+
+### Root cause e evidência
+
+O formato anterior do storage era uma string simples. `remember(data.id)` fazia `String(id)` sem validar a resposta: um ID ausente tornava-se a string literal `"undefined"`. O effect de remount tratava qualquer string não vazia como válida e chamava `getEmailSummary(remembered)`. Esse helper construía a route Ziggy sincronamente antes de devolver a Promise Axios. Assim, a exception surgia dentro do effect React antes de `.then(...).catch(...)` existir e desmontava a página. Não é uma corrida de hidratação nem uma divergência de nomes entre schemas single/period: ambos usam o mesmo caminho e a API responde com `id`.
+
+O teste novo com o componente real e Ziggy 2.3.0 real reproduziu **o mesmo erro literal** com storage `"undefined"` antes do fix. Também demonstrou que uma resposta sem ID contaminava o storage para o F5 seguinte. A suite anterior usava uma route inerte que ignorava os parâmetros; por isso não detetou o crash.
+
+A chamada HTTP local nesta sessão, usando o launcher/fixtures existentes, devolveu 202 application/json com `id=37`, `status=pending`, antes de terminar o fake. Não há browser/separador exposto às ferramentas nesta sessão. Não foi capturada a resposta que originalmente produziu o ID inválido no browser do Francisco; não se afirma que tenha sido HTML, timeout, redirect ou erro de provider. O caminho de produção/persistência de estado inválido e o crash de remount foram reproduzidos automaticamente. Foi pedida apenas a forma/status/ID, sem texto nem tokens, para esclarecer esse antecedente se disponível.
+
+### Correção mínima
+
+- `emailAiSummary.js`: ID só pode ser number inteiro positivo seguro, ou string exclusivamente numérica convertível nesse domínio. O helper valida antes de `route()`, inclusive para callers fora do componente.
+- `AiSummary.jsx`: storage passa a JSON `{summaryId, userId, contextKey}`; leitura valida estrutura/ID/user/contexto. JSON inválido, ID ausente/undefined/zero/negativo/decimal/inseguro ou contexto errado é removido e fica idle, sem route/GET/POST.
+- IDs numéricos legados válidos continuam a ser lidos pela chave já isolada por user/payload e são migrados apenas após GET autorizado. Não são apagadas rows de summaries nem conteúdo do servidor.
+- Respostas POST/GET têm ID/status validados antes de state/storage/polling. GET deve devolver o ID solicitado; resposta de outro ID é recusada. Nenhuma resposta sem ID pode produzir uma nova entrada `"undefined"`.
+- Storage contém apenas ID/user/contexto (critérios/IDs/datas), nunca assunto, email ou summary. Guardas de generation/unmount mantidas; restore faz GET, não POST, e 404 limpa a entrada.
+
+### Regressão e validação deste fix
+
+- Antes: 26 casos summary, **15 failures**, incluindo o erro Ziggy exato; log `%TEMP%/lf100455-case9-red.log`. As falhas dos novos formatos são esperadas antes da mudança de schema; a prova do crash original é o caso de string legada `"undefined"`.
+- Depois: **31 entradas focadas passam / zero failures** (28 casos summary + email/timeline/reconnect), log `%TEMP%/lf100455-case9-focused.log`.
+- Cobertos A–G: pending válido→remount→GET com ID correto→completed sem POST; missing/undefined/"undefined"/JSON inválido→idle sem route; ID válido404→limpeza recuperável; refresh sem POST adicional. Também user/contexto errado, ID decimal/zero/negativo/inseguro, resposta não-summary, resposta com outro ID, helper chamado diretamente com ID inválido, migração de storage legado e cancelamento de polling antigo.
+- Apenas JS e este relatório foram alterados; sem PHP/migration/provider/autorizações/cleanup. Não foram repetidos testes DB destrutivos, preservando as fixtures da validação humana. O preflight confirmou novamente testing/mysql/SELECT DATABASE=test_lf_seguros.
+- Suite JS ampla após o fix: **152 ficheiros / 836 casos node:test / 1 193 asserções de scripts**, mesmas **18 falhas + 1 sem prova** do main exato `1429844969`. Comparação com `%TEMP%/lf100455-review-js-baseline-exact.log`: 18 vs 18, zero diferenças de ficheiros/resultados; log novo `%TEMP%/lf100455-case9-js-wide.log`. Não há alegação de suite globalmente verde.
+- Vite rebuild **exit 0, 33.40 s**, manifesto copiado; novos assets ignorados, sem deploy. GET local do chunk com a validação nova: HTTP 200. Log `%TEMP%/lf100455-case9-build.log`. `git diff --check` passa.
+- GET HTTP sintético de summary 37: 200/completed, zero chamadas fake adicionais. Isto confirma contrato/asset local, **não equivale a PASS humano** de F5. O launcher temporário desta sessão foi terminado; Francisco deve arrancá-lo com o comando abaixo.
+
+Comandos finais, na worktree da implementação:
+
+```powershell
+node --test tests/js/emailAiSummary.test.mjs tests/js/processEmail.test.mjs tests/js/processTimeline.test.mjs tests/js/processEmailReconnectBanner.test.mjs
+node tests/js/run.mjs
+node node_modules/vite/bin/vite.js build
+Copy-Item public/build/.vite/manifest.json public/build/manifest.json
+git diff --check
+```
+
+Sem PHP alterado: Pint/PHPUnit não repetidos; resultados PHP/Pint anteriores permanecem históricos, não apresentados como nova corrida desta sessão.
+
+### Repetir exatamente o Caso 9 — Francisco, no browser LOCAL
+
+1. No checkout original, executar `php .codex/lf-100455-local-validation.php`; confirmar exclusivamente `test_lf_seguros`. Não voltar a correr RefreshDatabase/seed destrutivo nem ligar serviços live.
+2. Se o launcher ainda não estiver ativo, arrancar com o comando PHP `-S 127.0.0.1:8095` da secção Setup acima. Fixtures existentes preservadas. Usar a mesma origem/porta que antes.
+
+```powershell
+php -S 127.0.0.1:8095 -t C:/Users/franc/Documents/GitHub/lf-seguros-web/.codex/worktrees/lf-100455/public C:/Users/franc/Documents/GitHub/lf-seguros-web/.codex/lf-100455-local-validation.php
+```
+
+3. Abrir `http://127.0.0.1:8095/__lf100455/login/a`. Fazer um reload para carregar os assets reconstruídos. **Não limpar sessionStorage antes:** entradas inválidas da versão anterior devem ser removidas automaticamente e a página deve renderizar.
+4. Abrir DevTools Console e Network, Preserve log ligado. Confirmar Console sem Ziggy error. Anotar a contagem de linhas de `$env:TEMP/lf100455-local-provider-calls.jsonl` antes do pedido (só metadata sintética).
+5. No email sintético `1283`, esperar o resultado restaurado. Se estiver idle, gerar uma vez e esperar completed para ter o botão **Resumir de novo**.
+6. Clicar **Resumir de novo**. Esperar o POST 202 e o estado **A preparar o resumo**; em sessionStorage deve existir JSON com summaryId positivo, userId=314 e contexto desse email.
+7. **Antes dos ~6 s do fake terminarem, carregar F5**. A página deve renderizar normalmente. Pode retomar pending ou já completed, conforme timing; deve usar GET `/processos/email/resumos-ia/<MESMO_ID>`.
+8. Esperar completed. Network deve mostrar **um único POST de regeneração** para esse ciclo; F5/restauração só fazem GET. O contador fake aumenta **uma linha** para esse ciclo, sem segunda provider call. Sem route com ID undefined, Ziggy error ou white screen.
+9. Confirmar que a entrada persistida contém só ID/user/contexto, sem texto; trocar de contexto/user não reapresenta o resultado anterior.
+10. Comunicar PASS/FAIL com IDs/status sintéticos apenas. **Caso 9 permanece PENDING HUMAN RETEST**, mesmo com testes automáticos verdes. Não fazer push/PR nesta sessão.
+
 ## Remaining limitations
 
 - Validação humana de browser e medição nova em Apache real pendentes; não confundir o fake/CLI server com validação de deployment.
@@ -330,7 +390,7 @@ Terminar servidor com Ctrl+C. Registar resultado de cada caso e qualquer screens
 
 ## Final verdict
 
-Segunda leitura do diff final contra main: **não há razão técnica concreta introduzida pelo patch que impeça LOCAL HUMAN VALIDATION**, com as limitações declaradas e provider fake. Nenhum BLOCKER ou HIGH pendente da review. Não é uma aprovação de merge/deploy.
+**LOCAL HUMAN VALIDATION IN PROGRESS.** A review anterior deixou passar HV9; a reprodução humana invalidou a conclusão sobre F5. O fix tem prova automática red/green, mas o Caso 9 só poderá ser marcado PASS pelo Francisco no browser após o rebuild. Nenhum BLOCKER ou HIGH pendente da review. Não é uma aprovação de merge/deploy.
 
 | Pergunta | Resposta final |
 | --- | --- |
@@ -346,7 +406,7 @@ Segunda leitura do diff final contra main: **não há razão técnica concreta i
 | Are proposal_email_logs included safely and without duplication? | Sim para logs visíveis/enviados e Message-ID disponível; failed excluídos, preview partial e dedup por proposta/Message-ID. Cópias legadas sem ID não têm garantia de dedup. |
 | Does the request return before slow AI work under mod_php? | Wiring/helper e teste SAPI simulado confirmam release antes do provider; nova medição Apache real não realizada. PHP permanece ocupado. |
 | Did the patch regress the existing process/day summary? | Não observado; testes do endpoint/summarizer legado passaram e a lógica não mudou. |
-| Is the patch ready for LOCAL HUMAN VALIDATION? | Sim, com launcher/fixtures/checklist acima e limitações explícitas. |
+| Is the patch ready for LOCAL HUMAN VALIDATION? | LOCAL HUMAN VALIDATION IN PROGRESS; fix preparado para repetir Caso 9. Sem PASS humano presumido. |
 | Is it ready for PUSH/PR? | **NOT YET — requires Francisco local human validation.** |
 
 Checkpoint: fixes e relatório num commit local dedicado; SHA devolvido na resposta final e verificável com `git log -1`. Branch dedicada deve estar limpa após esse commit. LOCAL ONLY.

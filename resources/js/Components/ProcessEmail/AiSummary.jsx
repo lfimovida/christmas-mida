@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { usePage } from "@inertiajs/react";
-import { getEmailSummary, requestEmailSummary, staticSummaryError } from "@/lib/emailAiSummary";
+import { emailSummaryId, getEmailSummary, requestEmailSummary, staticSummaryError } from "@/lib/emailAiSummary";
 
 const ptDate = (value) => value ? new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "";
 
@@ -20,8 +20,17 @@ function Summary({ payload, label = "Resumir com IA", disabled = false, initial 
     const payloadKey = JSON.stringify(payload);
     const storageKey = userId == null ? null : `lf-email-ai-summary:${userId}:${payloadKey}`;
 
-    const remember = (id) => { if (storageKey) try { sessionStorage.setItem(storageKey, String(id)); } catch (_) {} };
+    const remember = (id) => { if (storageKey && emailSummaryId(id) !== null) try { sessionStorage.setItem(storageKey, JSON.stringify({ summaryId: id, userId: String(userId), contextKey: payloadKey })); } catch (_) {} };
     const forget = () => { if (storageKey) try { sessionStorage.removeItem(storageKey); } catch (_) {} };
+    const accept = (data, expectedId = null) => {
+        const id = emailSummaryId(data?.id);
+        if (id === null || (expectedId !== null && id !== expectedId) || !["pending", "completed", "failed"].includes(data?.status)) {
+            throw new TypeError("Invalid email summary response.");
+        }
+        const next = { ...data, id };
+        setSummary(next); remember(id);
+        return next;
+    };
 
     useEffect(() => {
         generation.current += 1;
@@ -31,14 +40,23 @@ function Summary({ payload, label = "Resumir com IA", disabled = false, initial 
         setBusy(false);
         starting.current = false;
         let remembered = null;
-        if (storageKey) try { remembered = sessionStorage.getItem(storageKey); } catch (_) {}
-        if (remembered) {
+        if (storageKey) try {
+            const raw = sessionStorage.getItem(storageKey);
+            if (raw !== null) {
+                const saved = JSON.parse(raw);
+                // Existing numeric-only entries are migrated after an authorised GET.
+                if (typeof saved === "number" || typeof saved === "string") remembered = emailSummaryId(saved);
+                else if (saved?.userId === String(userId) && saved?.contextKey === payloadKey) remembered = emailSummaryId(saved.summaryId);
+                if (remembered === null) forget();
+            }
+        } catch (_) { forget(); }
+        if (remembered !== null) {
             const token = generation.current;
             setBusy(true);
             getEmailSummary(remembered).then(({ data }) => {
                 if (generation.current !== token) return;
-                setSummary(data); remember(data.id);
-                if (data.status === "pending") poll(data.id, token); else setBusy(false);
+                const next = accept(data, remembered);
+                if (next.status === "pending") poll(next.id, token); else setBusy(false);
             }).catch(e => {
                 if (generation.current !== token) return;
                 forget(); setSummary(null); setError(staticSummaryError(e)); setBusy(false);
@@ -48,12 +66,13 @@ function Summary({ payload, label = "Resumir com IA", disabled = false, initial 
     }, [storageKey, payloadKey, initial]);
 
     const poll = (id, token) => {
+        if (emailSummaryId(id) === null) return;
         timer.current = setTimeout(async () => {
             if (generation.current !== token) return;
             try {
-                const next = (await getEmailSummary(id)).data;
+                const data = (await getEmailSummary(id)).data;
                 if (generation.current !== token) return;
-                setSummary(next); remember(next.id);
+                const next = accept(data, id);
                 if (next.status === "pending") poll(id, token);
                 else setBusy(false);
             } catch (e) { if (generation.current === token) { if ([403, 404].includes(e?.response?.status)) forget(); setSummary(null); setError(staticSummaryError(e)); setBusy(false); } }
@@ -67,9 +86,9 @@ function Summary({ payload, label = "Resumir com IA", disabled = false, initial 
         const token = generation.current;
         setBusy(true); setError(null);
         try {
-            const next = (await requestEmailSummary({ ...payload, regenerate: summary?.status === "completed" })).data;
+            const data = (await requestEmailSummary({ ...payload, regenerate: summary?.status === "completed" })).data;
             if (generation.current !== token) return;
-            setSummary(next); remember(next.id);
+            const next = accept(data);
             if (next.status === "pending") poll(next.id, token); else setBusy(false);
         } catch (e) { if (generation.current === token) { setSummary(null); setError(staticSummaryError(e)); setBusy(false); } }
         finally { if (generation.current === token) starting.current = false; }
