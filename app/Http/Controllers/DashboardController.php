@@ -1431,7 +1431,10 @@ class DashboardController extends Controller
         // Equipa (pai efetivo, à prova de ciclos). Via subtreeByRoot(), que o
         // resto do dashboard já usa e que serve também o Diretor de Operações
         // em `propria_estrutura`; o próprio sai, como antes.
-        $ids = array_values(array_diff($this->subtreeByRoot([$user->id])[$user->id] ?? [], [$user->id]));
+        // Direto à ProductionStructure e não pelo subtreeByRoot(): esse reduz o
+        // ramo do PRÓPRIO observador a [ele] (LF-100342, #422), o que aqui
+        // esvaziava o separador inteiro (junção do #422 com o #446).
+        $ids = $this->structure()->descendantIds($user->id);
 
         return User::whereIn('id', $ids)
             ->whereHas('roles', fn ($q) => $q->where('name', $role))
@@ -1575,8 +1578,10 @@ class DashboardController extends Controller
 
         // subtreeByRoot() e não getAllSubordinates(): supervisor_id pode ter
         // ciclos, e a recursão sem «já vistos» pendurava cinco separadores
-        // (revisão do LF-1380). A raiz vem incluída.
-        return array_values(array_map('intval', $this->subtreeByRoot([$user->id])[$user->id] ?? [$user->id]));
+        // (revisão do LF-1380). A raiz vem incluída. memberIds() e não
+        // subtreeByRoot([$user->id]): este reduz o ramo do próprio observador a
+        // [ele] (LF-100342, #422) — ver subtreeMembers().
+        return array_values(array_map('intval', $this->structure()->memberIds($user->id)));
     }
 
     /**
@@ -3371,7 +3376,9 @@ class DashboardController extends Controller
                 ->push($viewer->id)->map(fn ($id) => (int) $id)->unique()->values()->all();
         }
 
-        return array_map('intval', $this->subtreeByRoot([$viewer->id])[$viewer->id]);
+        // memberIds() e não subtreeByRoot([$viewer->id]): este reduz o ramo do
+        // próprio observador a [ele] (LF-100342, #422) — ver subtreeMembers().
+        return array_map('intval', $this->structure()->memberIds($viewer->id));
     }
 
     public function wallets()

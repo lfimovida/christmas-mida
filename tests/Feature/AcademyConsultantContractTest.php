@@ -227,7 +227,9 @@ class AcademyConsultantContractTest extends TestCase
             ->post(route('academy.trainee.quiz-attempts.submit', $attempt->id), ['answers' => $this->answers($quiz, false)])
             ->assertRedirect();
 
-        $this->assertSame('completed', $attempt->fresh()->status);
+        // LF-100237: um teste só de escolha múltipla fica logo «Avaliado» (graded)
+        // — a nota automática é a final, e mesmo assim reprovada não gera contrato.
+        $this->assertSame('graded', $attempt->fresh()->status);
         $this->assertDatabaseMissing('academy_consultant_contracts', ['trainee_id' => $trainee->id]);
         Notification::assertSentTimes(AcademyContractReadyNotification::class, 0);
     }
