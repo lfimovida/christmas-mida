@@ -174,6 +174,9 @@ class VisibilityScopeTest extends TestCase
             [
                 'TeamDirector' => 'propria_estrutura', 'JuniorDistrictDirector' => 'propria_estrutura',
                 'Consultant' => 'propria_estrutura', 'Trainee' => 'propria_estrutura',
+                // LF-1380 — o Diretor de Operações entra com a rede inteira,
+                // que é o que via antes de ser governado.
+                'OperationsDirector' => 'rede_inteira',
             ],
             GeneralSetting::getValue(VisibilityScope::SETTING_KEY)
         );
@@ -410,6 +413,7 @@ class VisibilityScopeTest extends TestCase
                     'JuniorDistrictDirector' => 'Diretor Distrital Júnior',
                     'Consultant' => 'Consultor',
                     'Trainee' => 'Formando',
+                    'OperationsDirector' => 'Diretor de Operações',
                 ])
                 ->where('visibilityScope.current.Consultant', 'propria_estrutura'));
 
@@ -521,8 +525,10 @@ class VisibilityScopeTest extends TestCase
         // down() tira só as duas chaves novas e deixa a escolha do DE.
         $this->setScope('TeamDirector', VisibilityScope::WHOLE_NETWORK);
         $migration->down();
+        // (LF-1380: a linha nasce dos DEFAULTS, que já trazem o Diretor de
+        // Operações — o down() desta migração não é dono dessa chave.)
         $this->assertSame(
-            ['TeamDirector' => 'rede_inteira', 'JuniorDistrictDirector' => 'propria_estrutura'],
+            ['TeamDirector' => 'rede_inteira', 'JuniorDistrictDirector' => 'propria_estrutura', 'OperationsDirector' => 'rede_inteira'],
             GeneralSetting::getValue(VisibilityScope::SETTING_KEY)
         );
 
@@ -531,6 +537,7 @@ class VisibilityScopeTest extends TestCase
         $this->assertSame(
             [
                 'TeamDirector' => 'rede_inteira', 'JuniorDistrictDirector' => 'propria_estrutura',
+                'OperationsDirector' => 'rede_inteira',
                 'Consultant' => 'propria_estrutura', 'Trainee' => 'propria_estrutura',
             ],
             GeneralSetting::getValue(VisibilityScope::SETTING_KEY)
@@ -542,12 +549,11 @@ class VisibilityScopeTest extends TestCase
         // Âncora: o CEO abre a página.
         $this->actingAs($this->ceo)->get(route('admin.general-settings.index'))->assertOk();
 
-        $this->actingAs($this->siblingConsultant)->get(route('admin.general-settings.index'))->assertForbidden();
-        $this->actingAs($this->siblingConsultant)
+        $this->assertRefused($this->actingAs($this->siblingConsultant)->get(route('admin.general-settings.index')));
+        $this->assertRefused($this->actingAs($this->siblingConsultant)
             ->put(route('admin.general-settings.update'), $this->settingsPayload([
                 'visibility_scope' => ['Consultant' => 'rede_inteira', 'Trainee' => 'rede_inteira'],
-            ]))
-            ->assertForbidden();
+            ])));
 
         $this->assertSame(VisibilityScope::OWN_STRUCTURE, VisibilityScope::for($this->siblingConsultant));
         $this->assertSame(VisibilityScope::OWN_STRUCTURE, VisibilityScope::settingFor('Trainee'));
@@ -806,6 +812,7 @@ class VisibilityScopeTest extends TestCase
             [
                 'TeamDirector' => 'rede_inteira', 'JuniorDistrictDirector' => 'propria_estrutura',
                 'Consultant' => 'propria_estrutura', 'Trainee' => 'propria_estrutura',
+                'OperationsDirector' => 'rede_inteira',
             ],
             GeneralSetting::getValue(VisibilityScope::SETTING_KEY)
         );
@@ -826,14 +833,34 @@ class VisibilityScopeTest extends TestCase
     public function test_a_de_cannot_change_the_scope(): void
     {
         // Âncora: a mesma submissão feita pelo CEO passa (ver teste acima); aqui o DE.
-        $this->actingAs($this->de)
+        $this->assertRefused($this->actingAs($this->de)
             ->put(route('admin.general-settings.update'), $this->settingsPayload([
                 'visibility_scope' => ['TeamDirector' => 'rede_inteira'],
-            ]))
-            ->assertForbidden();
+            ])));
 
-        $this->actingAs($this->de)->get(route('admin.general-settings.index'))->assertForbidden();
+        $this->assertRefused($this->actingAs($this->de)->get(route('admin.general-settings.index')));
 
         $this->assertSame(VisibilityScope::OWN_STRUCTURE, VisibilityScope::for($this->de));
+    }
+
+    /**
+     * Recusa, seja qual for a forma (LF-100159): as Definições Gerais têm
+     * `role:CEO|SuperAdmin` na rota, e o RoleMiddleware manda um pedido web
+     * recusado para a homepage com o aviso; o 403 do controlador fica para
+     * quem chegue sem a rota (JSON recebe 403 do próprio middleware).
+     */
+    private function assertRefused(\Illuminate\Testing\TestResponse $response): void
+    {
+        if ($response->status() === 403) {
+            $this->assertTrue(true);
+
+            return;
+        }
+
+        $this->assertTrue(
+            $response->isRedirect(route('homepage')),
+            'Esperava uma recusa (403 ou redirecionamento para a homepage), recebi ' . $response->status() . '.'
+        );
+        $response->assertSessionHas('error');
     }
 }

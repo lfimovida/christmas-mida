@@ -159,6 +159,16 @@ export default function Index({
                                 Exportar CSV
                             </a>
                         )}
+                        {/* LF-100481 — a exportação do simulador (colunas da simulação) já não tem
+                            separador; fica aqui, em «Todas». */}
+                        {can?.export && activeOrigin === "todas" && (
+                            <a
+                                href={route("leads.export", { origin: "simulador", search: filters?.search || "", ...(filters?.campaign_id ? { campanha: filters.campaign_id } : {}) })}
+                                className="inline-flex items-center rounded-3xl border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
+                            >
+                                Exportar leads do simulador (CSV)
+                            </a>
+                        )}
                         <PrimaryButton onClick={() => setShowCreate(true)}>+ Nova lead</PrimaryButton>
                     </div>
                 </div>
@@ -258,7 +268,7 @@ export default function Index({
                 </div>
 
                 {/* Pool cap hint — visible on the pool-facing origins */}
-                {pool && (activeOrigin === "centro_lf" || activeOrigin === "resgatadas") && (
+                {pool && activeOrigin === "centro_lf" && (
                     <div
                         className={`mt-3 rounded-2xl px-4 py-2 text-sm border ${
                             pool.at_max

@@ -192,6 +192,57 @@ class WhatsAppPublicOptInTest extends TestCase
 
     // -----------------------------------------------------------------
     // Helpers
+    /**
+     * LF-100200 (varredura do #309, 28/09): num processo já retirado — e por
+     * isso expurgado — o link público não escreve mais nada. Aceitar o
+     * consentimento pendente (de um co-titular) reescrevia nome, NIF e
+     * telefone; o opt-in do WhatsApp gravava a prova com o IP.
+     */
+    public function test_a_withdrawn_process_takes_no_acceptance_and_no_whatsapp_opt_in_from_the_public_link(): void
+    {
+        [$pending, $pendingHolder] = $this->makePendingConsent();
+        [$signed, $signedHolder] = $this->makePendingConsent();
+        $signed->forceFill(['signed_at' => now()->subDay()])->save();
+
+        // Âncora: com o processo vivo, o opt-in pelo link assinado grava-se.
+        $this->post(route('public.rgpd.whatsapp', ['token' => $signed->token]), ['whatsapp_opt_in' => true])
+            ->assertSessionHasNoErrors();
+        $this->assertTrue((bool) $signedHolder->fresh()->whatsapp_opt_in);
+        $signedHolder->fresh()->forceFill(['whatsapp_opt_in' => false, 'whatsapp_opt_in_at' => null, 'whatsapp_opt_in_source' => null, 'whatsapp_opt_in_text' => null, 'whatsapp_opt_in_ip' => null])->save();
+
+        Proposal::whereKey([$pending->proposal_id, $signed->proposal_id])->update(['stage' => 'Recusado RGPD']);
+
+        $this->post(route('public.rgpd.accept', ['token' => $pending->token]), $this->acceptPayload())
+            ->assertNotFound();
+        $this->assertNull($pending->fresh()->signed_at);
+        $this->assertNull($pending->fresh()->client_nif);
+
+        $this->post(route('public.rgpd.whatsapp', ['token' => $signed->token]), ['whatsapp_opt_in' => true])
+            ->assertNotFound();
+        $this->assertFalse((bool) $signedHolder->fresh()->whatsapp_opt_in);
+        $this->assertNull($signedHolder->fresh()->whatsapp_opt_in_ip);
+    }
+
+    /**
+     * Mas RETIRAR a permissão continua possível num processo «Recusado RGPD»:
+     * uma recusa ou um prazo expirado fecham o processo sem expurgo, o canal
+     * pode ter ficado ligado, e retirar tem de ser tão fácil como dar.
+     */
+    public function test_the_whatsapp_opt_out_still_works_on_a_refused_process(): void
+    {
+        [$signed, $holder] = $this->makePendingConsent(optIn: true, source: AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE);
+        $signed->forceFill(['signed_at' => now()->subDay()])->save();
+        Proposal::whereKey($signed->proposal_id)->update(['stage' => 'Recusado RGPD']);
+        $this->assertTrue((bool) $holder->fresh()->whatsapp_opt_in);
+
+        $this->post(route('public.rgpd.whatsapp', ['token' => $signed->token]), ['whatsapp_opt_in' => false])
+            ->assertRedirect();
+
+        $fresh = $holder->fresh();
+        $this->assertFalse((bool) $fresh->whatsapp_opt_in);
+        $this->assertNull($fresh->whatsapp_opt_in_ip);
+    }
+
     // -----------------------------------------------------------------
 
     private function acceptPayload(array $overrides = []): array

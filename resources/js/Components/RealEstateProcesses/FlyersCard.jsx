@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { router } from "@inertiajs/react";
 import { FaChevronDown, FaExclamationTriangle, FaImage, FaPlus, FaPrint, FaTrash } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
+import { useAskDialog } from "@/Components/AskDialog";
 import { hasReachedStage } from "@/lib/realEstateProcess";
 import FlyerPreview from "@/Components/RealEstateProcesses/FlyerPreview";
 
@@ -23,6 +24,7 @@ const TEXT_ORDER = ["kicker", "headline", "price_label", "location_label", "body
  * imóvel» que já não é verdade.
  */
 export default function FlyersCard({ process, constants = {}, canManage }) {
+    const [ask, askDialog] = useAskDialog();
     const flyers = process.flyers || [];
     const photos = process.marketing?.images || [];
     const templates = constants.flyerTemplates || ["classico", "moderno", "minimal"];
@@ -100,8 +102,8 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
         });
     };
 
-    const remove = (f) => {
-        if (!window.confirm(`Remover o flyer «${f.template_label}»?`)) return;
+    const remove = async (f) => {
+        if (!(await ask({ title: `Remover o flyer «${f.template_label}»?`, confirmLabel: "Remover", tone: "danger" }))) return;
         router.delete(route("real-estate.process.delete-flyer", { id: process.id, flyerId: f.id }), {
             preserveScroll: true,
             onSuccess: (page) => toastFlash(page, "Flyer removido."),
@@ -128,6 +130,7 @@ export default function FlyersCard({ process, constants = {}, canManage }) {
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            {askDialog}
             <div className="flex items-center justify-between gap-3 mb-4">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">
                     Flyers <span className="text-gray-400 font-normal text-base">({flyers.length})</span>

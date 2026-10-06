@@ -27,7 +27,7 @@ class AcademyQuizzesController extends Controller
         if ($trainer) {
             // Trainers see only their own quizzes
             $quizzes = AcademyQuiz::where('formador_id', $trainer->id)
-                ->with(['module', 'trainer.user', 'questions'])
+                ->with(['module', 'trainer.user:id,name', 'questions'])
                 ->withCount('questions')
                 ->orderBy('created_at', 'desc')
                 ->get()
@@ -41,7 +41,7 @@ class AcademyQuizzesController extends Controller
                 });
         } else {
             // AcademyDirector sees all
-            $quizzes = AcademyQuiz::with(['module', 'trainer.user', 'questions'])
+            $quizzes = AcademyQuiz::with(['module', 'trainer.user:id,name', 'questions'])
                 ->withCount('questions')
                 ->orderBy('created_at', 'desc')
                 ->get()
@@ -65,7 +65,7 @@ class AcademyQuizzesController extends Controller
     public function create()
     {
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
-        $trainers = AcademyTrainer::where('is_active', true)->with('user')->get();
+        $trainers = AcademyTrainer::where('is_active', true)->with('user:id,name')->get();
         $user = Auth::user();
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
 
@@ -214,7 +214,7 @@ class AcademyQuizzesController extends Controller
     public function show($id)
     {
         $user = Auth::user();
-        $quiz = AcademyQuiz::with(['module', 'trainer.user', 'sections.questions.options', 'questions.options'])
+        $quiz = AcademyQuiz::with(['module', 'trainer.user:id,name', 'sections.questions.options', 'questions.options'])
             ->findOrFail($id);
 
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
@@ -248,7 +248,7 @@ class AcademyQuizzesController extends Controller
         $quiz->is_created_by_current_user = $isAcademyDirector && is_null($quiz->formador_id);
         
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
-        $trainers = AcademyTrainer::where('is_active', true)->with('user')->get();
+        $trainers = AcademyTrainer::where('is_active', true)->with('user:id,name')->get();
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
 
         return Inertia::render('Academy/Quizzes/Edit', [
@@ -519,6 +519,11 @@ class AcademyQuizzesController extends Controller
                         'available_from' => $validated['available_from'] ?? now(),
                         'available_until' => $validated['available_until'] ?? null,
                     ]);
+                    // LF-100237 — voltar a atribuir é o que permite uma nova
+                    // tentativa (AcademyQuizAttemptsController::start compara o
+                    // updated_at com a última entrega). Com as mesmas datas o
+                    // update() não grava nada; o touch() marca a reatribuição.
+                    $existingAssignment->touch();
                     $assignmentsCreated[] = $existingAssignment;
                 } else {
                     // Create new assignment
@@ -603,7 +608,7 @@ class AcademyQuizzesController extends Controller
         })
             ->with([
                 'quiz.module',
-                'quiz.trainer.user',
+                'quiz.trainer.user:id,name',
                 'quiz.sections.questions',
                 'quiz.questions',
             ])
@@ -643,9 +648,9 @@ class AcademyQuizzesController extends Controller
         $user = Auth::user();
         $quiz = AcademyQuiz::with([
             'module',
-            'trainer.user',
+            'trainer.user:id,name',
             'assignments.academyClass',
-            'assignments.trainee.user',
+            'assignments.trainee.user:id,name',
             'sections.questions.options',
             'questions.options',
         ])
@@ -670,11 +675,11 @@ class AcademyQuizzesController extends Controller
             $trainerClassIds = AcademyClass::forTrainer($trainer->id)->pluck('id')->toArray();
             $trainees = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
                 $q->whereIn('class_id', $trainerClassIds);
-            })->with(['user', 'candidate'])->get();
+            })->with(['user:id,name,email', 'candidate:id,nome_completo,email'])->get();
         } else {
             // Academy Directors see all classes and trainees
             $classes = AcademyClass::where('status', '!=', 'cancelled')->get();
-            $trainees = AcademyTrainee::with(['user', 'candidate'])->get();
+            $trainees = AcademyTrainee::with(['user:id,name,email', 'candidate:id,nome_completo,email'])->get();
         }
 
         return Inertia::render('Academy/Quizzes/Assign', [

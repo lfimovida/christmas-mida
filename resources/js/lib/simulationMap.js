@@ -85,7 +85,14 @@ export function simFineScenarioOptions() {
 }
 
 // Nome a mostrar num separador de cenário: o tipo, o nome livre, ou a ordem.
+// LF-1467: um cenário EXTRA do mesmo tipo (`key`) mostra o NOME que a GC lhe
+// deu; os cenários de sempre mostram o tipo, como antes.
+export function simScenarioHasOwnName(scenario) {
+    return !!scenario?.key && String(scenario?.name ?? "").trim() !== "";
+}
+
 export function simScenarioLabel(scenario, index = 0) {
+    if (simScenarioHasOwnName(scenario)) return String(scenario.name).trim();
     return simScenarioTypeLabel(scenario?.type) || scenario?.name || `Cenário ${index + 1}`;
 }
 
@@ -96,14 +103,16 @@ export function simScenarioLabel(scenario, index = 0) {
 export function simScenarioLabels(scenarios = []) {
     const totals = scenarios.reduce((acc, s) => {
         const key = s?.type || null;
-        if (key) acc[key] = (acc[key] || 0) + 1;
+        // LF-1467: os cenários extra têm nome próprio e não entram na numeração:
+        // o de sempre fica «Taxa mista», como o cliente, o relatório e a Mida o veem.
+        if (key && !simScenarioHasOwnName(s)) acc[key] = (acc[key] || 0) + 1;
         return acc;
     }, {});
     const seen = {};
     return scenarios.map((s, i) => {
         const label = simScenarioLabel(s, i);
         const key = s?.type || null;
-        if (!key || totals[key] < 2) return label;
+        if (!key || simScenarioHasOwnName(s) || totals[key] < 2) return label;
         seen[key] = (seen[key] || 0) + 1;
         return `${label} ${seen[key]}`;
     });
@@ -125,10 +134,72 @@ export function simScenarioLabels(scenarios = []) {
  * ao tamanho da lista. É o que mantém a GC no separador em que estava quando o
  * auto-save do cenário acabado de criar volta como props (08/09).
  */
+// LF-1467 (revisão A r2 HIGH-1) — o token de concorrência do editor depois de o
+// servidor criar o separador de um «Novo cenário». Só adota a versão nova se o
+// token era a versão de ANTES desse separador (`base_version`): com outro token
+// (outra GC gravou entretanto) fica o antigo, e o próximo autosave dá 409 em
+// vez de apagar as colunas dela.
+export function simTokenAfterServerTab(current, scenario) {
+    const next = scenario?.map_version;
+    const before = scenario?.base_version;
+    if (next == null || before == null) return current;
+    return Number(current ?? 0) === Number(before) ? Number(next) : current;
+}
+
+// LF-1467 (revisão A r4 MED) — as colunas que o servidor copiou para o
+// separador base quando a GC apagou um cenário extra (FINEs devolvidas como
+// ofertas). O autosave devolve-as com a versão que já as inclui; o editor junta-
+// -as ao seu separador base ANTES de adotar essa versão, para que o próximo
+// autosave as leve — senão passava a verificação de versão e apagava-as.
+// `columns`: [{ scenario_type, bank: <linha do mapa, como scenariosFor> }].
+// Uma coluna com um nome que o separador já tem não é duplicada.
+export function simMergeReturnedColumns(scenarios = [], columns = []) {
+    if (!Array.isArray(columns) || columns.length === 0) return scenarios;
+    const next = [...scenarios];
+    for (const entry of columns) {
+        const type = entry?.scenario_type || null;
+        const row = entry?.bank;
+        if (!row?.bank_name) continue;
+        const idx = next.findIndex(s => !s?.key && (s?.type || null) === type);
+        if (idx < 0) continue;
+        const tab = next[idx];
+        const norm = (v) => String(v ?? "").trim().toUpperCase();
+        if ((tab.banks || []).some(b => norm(b) === norm(row.bank_name))) continue;
+        const col = simScenarioFromBackend({ type, banks: [row] }, "", "");
+        const extend = (group, fresh) => {
+            const out = {};
+            const keys = new Set([...Object.keys(group || {}), ...Object.keys(fresh || {})]);
+            const n = (tab.banks || []).length;
+            for (const k of keys) {
+                const current = Array.isArray(group?.[k]) ? group[k] : Array(n).fill("");
+                out[k] = [...current, fresh?.[k]?.[0] ?? ""];
+            }
+            return out;
+        };
+        next[idx] = {
+            ...tab,
+            banks: [...(tab.banks || []), row.bank_name],
+            expenses: extend(tab.expenses, col.expenses),
+            rates: extend(tab.rates, col.rates),
+        };
+    }
+    return next;
+}
+
 export function simMatchingScenarioIndex(scenarios = [], previous = null, fallbackIdx = 0) {
     const n = scenarios.length;
     const clamp = (i) => Math.min(Math.max(i, 0), Math.max(n - 1, 0));
     if (!previous || n === 0) return clamp(fallbackIdx);
+    // LF-1467: a chave de um cenário extra é a sua identidade (o nome edita-se).
+    if (previous.key) {
+        const byKey = scenarios.findIndex(s => s.key === previous.key);
+        if (byKey >= 0) return byKey;
+    }
+    if (previous.type) {
+        // Dois cenários do mesmo tipo: o de sempre não é o extra.
+        const byType = scenarios.findIndex(s => s.type === previous.type && !s.key);
+        if (byType >= 0) return byType;
+    }
     if (previous.type) {
         const byType = scenarios.findIndex(s => s.type === previous.type);
         if (byType >= 0) return byType;
@@ -147,6 +218,7 @@ const SIM_NOT_OFFER_EXPENSES = [
     "valorAquisicao",
     "valorEmprestimo",
     "seguroVidaFonte", // proveniência, não um valor
+    "sourceBankFineId", // proveniência (LF-100233), não um valor
     // LF-1150: "esta coluna tem valor próprio" é metadado; o valor está em
     // impostosEscritura, que já conta.
     "impostosEscrituraProprio",
@@ -181,13 +253,15 @@ export function simColumnIsFilled(scenario, col) {
 // LF-100211 (B1): uma FINE que cria um separador passa só as colunas do
 // empréstimo ATUAL — copiar todas as colunas VAZIAS dos outros bancos fazia o
 // relatório desse cenário anunciar 6 bancos para 1 oferta.
-export function simScenarioLike(source, type, keepColumn = null) {
+export function simScenarioLike(source, type, keepColumn = null, { key = null, name = "" } = {}) {
     const cols = (source?.banks || [])
         .map((_, i) => i)
         .filter(i => !keepColumn || keepColumn(source.banks[i], i));
     return {
-        name: "",
+        name: name || "",
         type,
+        // LF-1467: só um cenário extra (aberto por «Novo cenário») tem chave.
+        ...(key ? { key } : {}),
         // Um cenário novo é uma OFERTA nova: as células ficam vazias. O comum
         // dos impostos é legado (LF-1150, revertido a 08/09) e vai sempre vazio.
         impostosEscrituraComum: "",
@@ -336,6 +410,34 @@ export function simFmtPct(v) {
     return raw === "" ? "" : `${raw}%`;
 }
 
+// LF-100484 — a «Estrutura da taxa» é texto (vem da FINE: «Euribor a 12 meses +
+// spread 1,10%») e o spread é uma célula à parte. Editar o spread deixava o texto
+// com o valor antigo e a página do cliente mostrava os dois. Chama-se ao SAIR do
+// campo (nunca por tecla), com o spread que o campo tinha ao entrar (`oldSpread`)
+// e o que tem agora (`newSpread`). Troca só o número antigo, e só nas formas
+// «spread N%» e «+ N%» (a placeholder do editor), pelo novo em pt-PT com 2
+// decimais («1,80%», como CreditSimulatorService::fmtPct). Se o número antigo não
+// aparecer (ou aparecer mais de uma vez nessas formas), devolve o texto como está.
+function simSpreadNumber(v) {
+    const raw = String(v ?? "").replace(/%/g, "").trim();
+    if (!/^\d+(?:[.,]\d+)?$/.test(raw)) return null;
+    return parseFloat(raw.replace(",", "."));
+}
+
+export function simSyncRateStructure(text, oldSpread, newSpread) {
+    const current = text == null ? "" : String(text);
+    const oldN = simSpreadNumber(oldSpread);
+    const newN = simSpreadNumber(newSpread);
+    if (current.trim() === "" || oldN === null || newN === null || oldN === newN) return current;
+    const re = /((?:spread\s+|\+\s*))(\d+(?:[.,]\d+)?)(\s*%)/gi;
+    const hits = [...current.matchAll(re)].filter((m) => simSpreadNumber(m[2]) === oldN);
+    if (hits.length !== 1) return current;
+    const m = hits[0];
+    const fmt = newN.toFixed(2).replace(".", ",");
+    const start = m.index + m[1].length;
+    return current.slice(0, start) + fmt + current.slice(start + m[2].length);
+}
+
 // Valor calculado de uma célula, para uma vista, ou NULL se a célula (ou algo
 // de que ela depende) estiver em branco. É a função-base: as versões numéricas
 // abaixo derivam desta.
@@ -368,11 +470,21 @@ export const SIM_RECURRING_TOTAL_KEYS = SIM_TOTAL_KEYS;                       //
 export const SIM_RECURRING_FINAL_KEYS = [...SIM_TOTAL_KEYS, "duracao"];        // recorrentes × prazo
 export const SIM_ESCRITURA_TOTAL_KEYS = SIM_ONETIME_KEYS;                      // custos únicos
 
-/** As chaves de que depende o "grand total" de uma vista. */
-export function simTotalKeysForView(view) {
-    if (view === "primeiroMes") return SIM_ESCRITURA_TOTAL_KEYS;
-    if (view === "final") return [...SIM_RECURRING_FINAL_KEYS, ...SIM_ESCRITURA_TOTAL_KEYS];
-    return SIM_RECURRING_TOTAL_KEYS;
+/**
+ * As chaves de que depende o "grand total" de uma vista.
+ *
+ * `exclude` — linhas deixadas FORA do total por quem o desenha (LF-100420: o
+ * simulador público não cota o Multirriscos). Não é a regra do branco a ser
+ * contornada: o total passa a ser OUTRO total, mais estreito, e quem o desenha
+ * tem de o dizer no rótulo (ver `excluded` em simBuildView).
+ */
+export function simTotalKeysForView(view, exclude = []) {
+    const keys = view === "primeiroMes"
+        ? SIM_ESCRITURA_TOTAL_KEYS
+        : view === "final"
+            ? [...SIM_RECURRING_FINAL_KEYS, ...SIM_ESCRITURA_TOTAL_KEYS]
+            : SIM_RECURRING_TOTAL_KEYS;
+    return keys.filter(k => !exclude.includes(k));
 }
 
 /** Rótulos das linhas em falta nesta coluna, de entre `keys` (vazio = completo). */
@@ -383,12 +495,14 @@ export function simMissingLabels(scenario, bankIdx, keys) {
 }
 
 // Total das despesas recorrentes, escalado conforme a vista. NULL quando falta
-// alguma das parcelas (ou o prazo, na vista "final").
-export function simRecurringTotalOrNull(scenario, bankIdx, view) {
-    const keys = view === "final" ? SIM_RECURRING_FINAL_KEYS : SIM_RECURRING_TOTAL_KEYS;
+// alguma das parcelas (ou o prazo, na vista "final"). As linhas em `exclude`
+// não entram nem na soma nem na verificação do branco (ver simTotalKeysForView).
+export function simRecurringTotalOrNull(scenario, bankIdx, view, exclude = []) {
+    const summed = SIM_TOTAL_KEYS.filter(k => !exclude.includes(k));
+    const keys = view === "final" ? [...summed, "duracao"] : summed;
     if (simMissingLabels(scenario, bankIdx, keys).length > 0) return null;
     const num = (k) => simParseNum(scenario.expenses[k][bankIdx]);
-    const recurring = SIM_TOTAL_KEYS.reduce((acc, k) => acc + num(k), 0);
+    const recurring = summed.reduce((acc, k) => acc + num(k), 0);
     if (view === "anual") return recurring * 12;
     if (view === "final") return recurring * 12 * num("duracao");
     return recurring; // mensal
@@ -397,23 +511,24 @@ export function simRecurringTotalOrNull(scenario, bankIdx, view) {
 // Soma dos custos únicos da escritura (uma vez — nunca ×12/duração). NULL
 // quando falta alguma das parcelas: um IMT por preencher são milhares de euros,
 // não zero.
-export function simOnetimeTotalOrNull(scenario, bankIdx) {
-    if (simMissingLabels(scenario, bankIdx, SIM_ESCRITURA_TOTAL_KEYS).length > 0) return null;
-    return SIM_ONETIME_KEYS.reduce((acc, k) => acc + simParseNum(scenario.expenses[k][bankIdx]), 0);
+export function simOnetimeTotalOrNull(scenario, bankIdx, exclude = []) {
+    const summed = SIM_ONETIME_KEYS.filter(k => !exclude.includes(k));
+    if (simMissingLabels(scenario, bankIdx, summed).length > 0) return null;
+    return summed.reduce((acc, k) => acc + simParseNum(scenario.expenses[k][bankIdx]), 0);
 }
 
 // "Grand total" de uma vista, ou NULL se não for comparável:
 //  - 1º mês  → só custos de escritura
 //  - período → recorrentes (período completo) + custos de escritura
 //  - mensal/anual → só recorrentes
-export function simTotalValueOrNull(scenario, bankIdx, view) {
-    if (view === "primeiroMes") return simOnetimeTotalOrNull(scenario, bankIdx);
+export function simTotalValueOrNull(scenario, bankIdx, view, exclude = []) {
+    if (view === "primeiroMes") return simOnetimeTotalOrNull(scenario, bankIdx, exclude);
     if (view === "final") {
-        const recurring = simRecurringTotalOrNull(scenario, bankIdx, "final");
-        const onetime = simOnetimeTotalOrNull(scenario, bankIdx);
+        const recurring = simRecurringTotalOrNull(scenario, bankIdx, "final", exclude);
+        const onetime = simOnetimeTotalOrNull(scenario, bankIdx, exclude);
         return recurring === null || onetime === null ? null : recurring + onetime;
     }
-    return simRecurringTotalOrNull(scenario, bankIdx, view);
+    return simRecurringTotalOrNull(scenario, bankIdx, view, exclude);
 }
 
 // Compat numérica dos totais (0 em vez de null). Mantidas porque há chamadores
@@ -437,10 +552,20 @@ export function simTotalValue(scenario, bankIdx, view) {
  *   distingue "o banco ainda não enviou a FINE" (não há nada para a GC
  *   completar) de "a FINE veio mas faltam campos" (a GC completa-os). Sem ela,
  *   a nota lista sempre os campos em falta.
+ * @param {string[]} [opts.excludeFromTotals] — linhas deixadas FORA de todos os
+ *   totais (LF-100420: o simulador público não cota o Multirriscos, e com ele
+ *   em branco nenhum total aparecia). Cada linha de total devolve em
+ *   `excluded` os rótulos das linhas que lhe foram retiradas, para quem a
+ *   desenha o dizer — um total mais estreito calado subestimava o custo.
+ * @param {(n: number) => string} [opts.formatMoney] — formatador do dinheiro
+ *   APRESENTADO. Por defeito simFmtMoney, cujo texto é também o que o editor da
+ *   GC grava nas células; a página do cliente passa o formatador pt-PT.
  */
 export function simBuildView(scenario, viewKey, opts = {}) {
     const view = SIM_VIEWS.find(v => v.key === viewKey) || SIM_VIEWS[0];
     const rows = simRowsForView(viewKey);
+    const exclude = Array.isArray(opts.excludeFromTotals) ? opts.excludeFromTotals : [];
+    const fmtMoney = typeof opts.formatMoney === "function" ? opts.formatMoney : simFmtMoney;
     const expenseRows = rows.map(row => ({
         label: viewKey === "final" && row.kind === "onetime"
             ? `${row.label} (uma vez, na escritura)`
@@ -450,21 +575,27 @@ export function simBuildView(scenario, viewKey, opts = {}) {
         values: scenario.banks.map((_, i) => {
             const val = simCellValueOrNull(scenario, row.key, row.kind, i, viewKey);
             if (val === null) return "";
-            return row.kind === "duration" ? String(val) : simFmtMoney(val);
+            return row.kind === "duration" ? String(val) : fmtMoney(val);
         }),
     }));
 
     // Uma linha de total: valor formatado por coluna, "" onde não é comparável,
     // e a lista das linhas em falta que o explicam (por coluna).
-    const buildTotalRow = (label, keys, compute, highlight) => {
+    const buildTotalRow = (label, allKeys, compute, highlight) => {
+        const keys = allKeys.filter(k => !exclude.includes(k));
         const missing = scenario.banks.map((_, i) => simMissingLabels(scenario, i, keys));
         return {
             label,
             highlight,
             missing,
+            // As linhas de que este total depende (já sem as excluídas).
+            keys,
+            excluded: allKeys
+                .filter(k => exclude.includes(k))
+                .map(k => SIM_EXPENSE_ROWS.find(r => r.key === k)?.label || k),
             values: scenario.banks.map((_, i) => {
                 const val = compute(i);
-                return val === null ? "" : simFmtMoney(val);
+                return val === null ? "" : fmtMoney(val);
             }),
         };
     };
@@ -472,7 +603,7 @@ export function simBuildView(scenario, viewKey, opts = {}) {
     // Total(s). No "período completo" a decomposição vem em 3 linhas.
     const totalRows = viewKey === "final"
         ? [
-            buildTotalRow("Despesas recorrentes (período completo)", SIM_RECURRING_FINAL_KEYS, i => simRecurringTotalOrNull(scenario, i, "final"), false),
+            buildTotalRow("Despesas recorrentes (período completo)", SIM_RECURRING_FINAL_KEYS, i => simRecurringTotalOrNull(scenario, i, "final", exclude), false),
             // "impostos incluídos" é literal e é preciso dizê-lo: esta soma
             // inclui o IMT + Imposto do Selo, ao contrário do "Valor
             // aproximado a pagar de Escritura" do relatório por email
@@ -480,11 +611,11 @@ export function simBuildView(scenario, viewKey, opts = {}) {
             // CC 202,80 + DPA 915,00 + IMT/Selo 8.500,00 são 1.117,80€ ali e
             // 9.617,80€ aqui — a mesma palavra, ~8.500€ de diferença. Cada
             // lado passa a nomear o seu âmbito.
-            buildTotalRow("Custos de escritura, impostos incluídos (uma vez)", SIM_ESCRITURA_TOTAL_KEYS, i => simOnetimeTotalOrNull(scenario, i), false),
-            buildTotalRow("Custo total da operação", simTotalKeysForView("final"), i => simTotalValueOrNull(scenario, i, "final"), true),
+            buildTotalRow("Custos de escritura, impostos incluídos (uma vez)", SIM_ESCRITURA_TOTAL_KEYS, i => simOnetimeTotalOrNull(scenario, i, exclude), false),
+            buildTotalRow("Custo total da operação", simTotalKeysForView("final"), i => simTotalValueOrNull(scenario, i, "final", exclude), true),
         ]
         : [
-            buildTotalRow("Despesas Totais", simTotalKeysForView(viewKey), i => simTotalValueOrNull(scenario, i, viewKey), true),
+            buildTotalRow("Despesas Totais", simTotalKeysForView(viewKey), i => simTotalValueOrNull(scenario, i, viewKey, exclude), true),
         ];
     // Backward-compat: totalRow = grand-total values (última linha).
     const totalRow = totalRows[totalRows.length - 1].values;
@@ -550,6 +681,8 @@ export function simScenarioFromBackend(sc, capital, acquisition = "") {
         name: sc.name || "",
         // Um dos cinco tipos de cenário (LF-343) ou null nos cenários livres.
         type: sc.type || null,
+        // LF-1467: identidade de um cenário extra do mesmo tipo (null = o de sempre).
+        key: sc.key || null,
         // LF-1150: IMT + Imposto do Selo do cenário. "" num mapa gravado antes
         // desta funcionalidade — cada coluna vale o que já lá estava.
         impostosEscrituraComum: sc.impostos_escritura_comum || "",
@@ -567,6 +700,11 @@ export function simScenarioFromBackend(sc, capital, acquisition = "") {
             // Proveniência do seguro de vida: "simulador_lf" quando foi o nosso
             // simulador a calculá-lo. Nunca vem da FINE do banco (linha 340).
             seguroVidaFonte: col(b => b.seguro_vida_fonte),
+            // LF-100233 — qual BankFine preencheu esta coluna, se alguma; usado
+            // só para o aviso de "FINE apagada" (a exclusão real é no servidor).
+            // Sempre string: o frontend carimba String(id), e um número vindo do
+            // servidor mudava a chave do payload (simMapPayloadKey) sem mudar nada.
+            sourceBankFineId: col(b => (b.source_bank_fine_id == null ? "" : String(b.source_bank_fine_id))),
             multirriscos: col(b => b.multirriscos),
             outrasObrigacoes: col(b => b.outras_obrigacoes),
             custosOperacao: col(b => b.custos_operacao),
@@ -612,6 +750,7 @@ export function simBlankScenario(indexForName, capital, isTransfer = false, acqu
             duracao: Array(n).fill(""),
             seguroVida: Array(n).fill(""),
             seguroVidaFonte: Array(n).fill(""),
+            sourceBankFineId: Array(n).fill(""),
             multirriscos: Array(n).fill(""),
             outrasObrigacoes: Array(n).fill(""),
             custosOperacao: Array(n).fill(""),
@@ -757,6 +896,125 @@ export function simBankColumnIndex(scenario, bankName) {
 }
 
 /**
+ * LF-100233 — nomes dos bancos cuja coluna aponta para uma FINE
+ * (`sourceBankFineId`) que já não existe em `fines` (a lista viva vinda do
+ * processo, a mesma que alimenta "FINEs submetidas"). Espelha em JS a mesma
+ * regra do FineReportWriter::writeFor() (PHP) — uma coluna sem
+ * sourceBankFineId nunca foi rastreada (preenchida à mão) e não conta.
+ * LF-100411: uma FINE que ainda existe mas já não é desta coluna (a GC mudou
+ * o banco da FINE ou renomeou a coluna) conta como apagada, como no servidor
+ * (simFineBelongsToColumn).
+ * Derivado do estado já carregado na página, por isso fica sempre atual: ao
+ * recarregar, ou depois de apagar/reenviar uma FINE, o resultado reflete
+ * logo o estado novo, sem depender de ter clicado "Gerar rascunho".
+ */
+export function simOrphanedBankNames(scenarios = [], fines = []) {
+    const liveById = new Map((fines || []).map(f => [String(f.id), f]));
+    const names = new Set();
+    for (const scenario of (scenarios || [])) {
+        const sourceIds = scenario?.expenses?.sourceBankFineId || [];
+        (scenario?.banks || []).forEach((name, i) => {
+            const sourceId = sourceIds[i];
+            if (!sourceId) return; // nunca rastreada — preenchida à mão
+            const source = liveById.get(String(sourceId));
+            // LF-100411: uma FINE viva que a GC passou para outro banco (ou uma
+            // coluna renomeada para outro banco) já não sustenta esta coluna —
+            // como no servidor, conta como sem FINE válida.
+            if (!source || !simFineBelongsToColumn(source, name)) names.add(name);
+        });
+    }
+    return [...names];
+}
+
+/**
+ * LF-100411 — a FINE ainda pertence a esta coluna do mapa? Espelho de
+ * SimulationMapService::fineBelongsToColumn() (PHP), que o FineReportWriter
+ * usa para excluir o banco do rascunho da Mida: o mesmo banco (canónico), a
+ * coluna da sua própria oferta a mais (`offer_label`), ou — banco fora da
+ * tabela de aliases — um cabeçalho que começa pelo nome do banco. Os casos
+ * estão em tests/js/fixtures/fineBelongsToColumn.json, corridos nos dois lados.
+ */
+export function simFineBelongsToColumn(fine, column) {
+    if (simBankMatches(fine?.bank_name, column)) return true;
+    const norm = simBankNormalize(column);
+    if (fine?.offer_label != null && simBankNormalize(fine.offer_label) === norm) return true;
+    const bank = simBankNormalize(fine?.bank_name);
+    return bank !== '' && norm.startsWith(bank + ' ');
+}
+
+/**
+ * LF-100233 — o que a confirmação do «Enviar» do relatório ao cliente lista:
+ * por cenário que segue no PDF do mapa (os preenchidos, como o gerador do
+ * PDF), as colunas cuja FINE de origem já não existe. Por cenário, não no
+ * conjunto: a mesma CGD pode ter a FINE apagada num separador e viva noutro.
+ * `labels` são os rótulos das abas (simScenarioLabels); o rótulo só segue
+ * quando há mais do que um cenário preenchido — a mesma regra do PDF.
+ * Devolve [] quando não há nada a confirmar.
+ */
+export function simSendFineWarnings(scenarios = [], fines = [], labels = []) {
+    const filled = simFilledScenarioCount(scenarios || []);
+    const out = [];
+    (scenarios || []).forEach((scenario, idx) => {
+        if (!simScenarioIsFilled(scenario)) return;
+        const banks = simOrphanedBankNames([scenario], fines);
+        if (!banks.length) return;
+        out.push({ label: filled > 1 ? (labels[idx] ?? null) : null, banks });
+    });
+    return out;
+}
+
+/**
+ * LF-100233 — ao reenviar a FINE de um banco (mesmo banco, mesmo cenário), o
+ * servidor apaga a anterior e cria uma nova com outro id. Todas as colunas que
+ * apontavam para uma das FINEs substituídas passam a apontar para a nova —
+ * tenha a GC marcado campos ou não (sem isto, reenviar sem marcar nada deixava
+ * a coluna a apontar para uma FINE que já não existe, e o banco saía do
+ * relatório como «sem FINE válida»). Devolve cenários novos (sem mutar) e o
+ * mesmo objeto quando nada muda.
+ */
+export function simRemapSourceFineIds(scenarios = [], replacedIds = [], newId = null) {
+    if (!newId || !replacedIds?.length) return scenarios;
+    const replaced = new Set(replacedIds.map(String));
+    let changed = false;
+    const next = (scenarios || []).map((scenario) => {
+        const ids = scenario?.expenses?.sourceBankFineId;
+        if (!ids || !ids.some((id) => id && replaced.has(String(id)))) return scenario;
+        changed = true;
+        return {
+            ...scenario,
+            expenses: {
+                ...scenario.expenses,
+                sourceBankFineId: ids.map((id) => (id && replaced.has(String(id)) ? String(newId) : id)),
+            },
+        };
+    });
+    return changed ? next : scenarios;
+}
+
+/**
+ * LF-100233 — o que o aviso junto ao rascunho da Mida pode afirmar.
+ *
+ * `orphanNames` são os bancos do cenário ativo que HOJE não têm FINE válida
+ * (simOrphanedBankNames). `draftExcludedBanks` é o `excluded_banks` devolvido
+ * pelo servidor quando o rascunho foi gerado NESTA sessão, ou `null` quando o
+ * rascunho mostrado é anterior (veio da base de dados, ou a geração falhou).
+ *
+ * - `excluded`: bancos que o servidor excluiu mesmo deste rascunho — só estes
+ *   se podem dizer «excluídos».
+ * - `stale`: órfãos que este rascunho NÃO excluiu (rascunho anterior, ou FINE
+ *   apagada depois de gerar): o rascunho ainda os pode incluir, gera de novo.
+ */
+export function simDraftFineNotice(orphanNames = [], draftExcludedBanks = null) {
+    const excluded = Array.isArray(draftExcludedBanks) ? [...draftExcludedBanks] : [];
+    // Pelo nome da COLUNA, não pelo banco: desde a LF-100380 a CGD pode ter
+    // duas colunas (duas ofertas), e a exclusão de uma não diz nada da outra.
+    const colKey = (n) => String(n ?? "").trim().toUpperCase();
+    const covered = new Set(excluded.map(colKey));
+    const stale = (orphanNames || []).filter((n) => !covered.has(colKey(n)));
+    return { excluded, stale };
+}
+
+/**
  * Acrescenta a coluna do banco ao cenário (mutando-o) e devolve o novo índice.
  * Todas as linhas crescem em conjunto, senão os arrays ficavam desalinhados.
  */
@@ -774,3 +1032,43 @@ export function simAppendBankColumn(scenario, bankName, seeds = null) {
     return scenario.banks.length - 1;
 }
 
+
+/**
+ * LF-100451 — colunas cujo «Valor de Aquisição» já não é o do pedido. O mapa
+ * grava o valor por coluna (herdado do pedido ao nascer, ou escrito por uma
+ * FINE), por isso mudar o valor no pedido depois NÃO chega às colunas já
+ * gravadas. Isto devolve as que divergem, para o mapa as assinalar como
+ * desatualizadas. Células vazias não contam; sem valor no pedido, nada diverge.
+ *
+ * @returns {Array<{scenarioIdx: number, col: number, bank: string, value: string}>}
+ */
+export function simAcquisitionDrift(scenarios = [], acquisition = "") {
+    const process = acquisition ? Math.round(simParseNum(acquisition) * 100) : 0;
+    if (!(process > 0)) return [];
+    const drift = [];
+    scenarios.forEach((scenario, scenarioIdx) => {
+        (scenario?.expenses?.valorAquisicao || []).forEach((value, col) => {
+            if (String(value ?? "").trim() === "") return;
+            // A coluna ATUAL (Transferência) é o crédito que o cliente já tem: o seu
+            // valor de aquisição pode legitimamente ser outro.
+            if (simBankIsCurrentLoan(scenario.banks?.[col] || "")) return;
+            if (Math.round(simParseNum(value) * 100) !== process) {
+                drift.push({ scenarioIdx, col, bank: scenario.banks?.[col] || "", value: String(value) });
+            }
+        });
+    });
+    return drift;
+}
+
+/** Repõe o valor do pedido em todas as colunas que divergem (ver simAcquisitionDrift). */
+export function simApplyAcquisition(scenarios = [], acquisition = "") {
+    const drift = simAcquisitionDrift(scenarios, acquisition);
+    if (drift.length === 0) return scenarios;
+    const fmt = simFmtMoney(simParseNum(acquisition));
+    return scenarios.map((scenario, scenarioIdx) => {
+        const cols = drift.filter(d => d.scenarioIdx === scenarioIdx).map(d => d.col);
+        if (cols.length === 0) return scenario;
+        const valorAquisicao = scenario.expenses.valorAquisicao.map((v, i) => (cols.includes(i) ? fmt : v));
+        return { ...scenario, expenses: { ...scenario.expenses, valorAquisicao } };
+    });
+}

@@ -130,6 +130,26 @@ class SecondHolderService
         $needsRewind = !in_array($oldStage, ['Novo', 'RGPD enviado'], true);
 
         $holder = DB::transaction(function () use ($proposal, $details, $data, $actor, $oldStage, $needsRewind) {
+            // A linha do PROCESSO primeiro, sempre: o RgpdConsentWithdrawalService
+            // bloqueia-a à entrada da retirada e só depois mexe nos titulares.
+            // Esta transação fazia o contrário (titulares primeiro, processo no
+            // fim) — dois bloqueios sobre as mesmas duas tabelas em ordem oposta,
+            // que é um ciclo de deadlock: o InnoDB desfaz uma das transações, e
+            // se a vítima fosse a retirada o apagamento do titular falhava
+            // (revisão de 11/09).
+            $lockedStage = Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage');
+
+            // A etapa lida no início do pedido pode já não ser a de agora: uma
+            // retirada de consentimento que acabou enquanto esperávamos pelo
+            // bloqueio deixou o processo expurgado em «Recusado RGPD». Escrever
+            // aqui os dados de um titular novo, repor «RGPD enviado» e mandar-lhe
+            // o pedido de RGPD ressuscitava o processo (revisão do #309, 28/09).
+            if (in_array($lockedStage, self::CLOSED_STAGES, true)) {
+                throw ValidationException::withMessages([
+                    'titular' => 'Este processo já está fechado (' . $lockedStage . '). Não é possível adicionar um titular.',
+                ]);
+            }
+
             // Re-check under a row lock: the count above is advisory, and two
             // gestoras clicking at the same moment would otherwise both pass it
             // and leave the process with three titulares — a state no other
@@ -245,6 +265,166 @@ class SecondHolderService
     }
 
     /**
+     * LF-100487: the name and address of the titular leaving also sit in the
+     * LF-1459 «email ao cliente» records, outside his own links: the
+     * `recipients` JSON of the email, its «Emails enviados» log rows and the
+     * failure rows. They get the withdrawal's placeholder; the rows, status,
+     * sent_at and message_id stay (the send history survives, the person does not).
+     * Runs before the holder is deleted, while his id and address are known.
+     */
+    private static function purgeClientEmailTraces(Proposal $proposal, AccountHolder $holder): void
+    {
+        $placeholder = RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+
+        $addresses = collect([$holder->email])
+            ->merge(\App\Models\ProcessClientEmailLink::where('proposal_id', $proposal->id)
+                ->where('account_holder_id', $holder->id)->pluck('recipient_email'))
+            ->map(fn ($e) => mb_strtolower(trim((string) $e)))
+            ->filter(fn ($e) => $e !== '' && $e !== mb_strtolower($placeholder))
+            ->unique()->all();
+
+        \App\Models\ProcessClientEmail::where('proposal_id', $proposal->id)->get()
+            ->each(function ($email) use ($holder, $placeholder) {
+                $recipients = $email->recipients;
+                if (!is_array($recipients)) {
+                    return;
+                }
+                $changed = false;
+                foreach ($recipients as $i => $r) {
+                    if (is_array($r) && (int) ($r['holder_id'] ?? 0) === (int) $holder->id) {
+                        $recipients[$i]['email'] = $placeholder;
+                        $recipients[$i]['name']  = $placeholder;
+                        $changed = true;
+                    }
+                }
+                if ($changed) {
+                    $email->forceFill(['recipients' => $recipients])->saveQuietly();
+                }
+            });
+
+        DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->whereIn('email_type_key', [ProcessClientEmailService::TYPE_KEY, \App\Models\ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE])
+            ->orderBy('id')
+            ->each(function ($row) use ($holder, $addresses, $placeholder) {
+                if ($row->email_type_key === ProcessClientEmailService::TYPE_KEY) {
+                    $hit = in_array(mb_strtolower(trim((string) $row->recipient_email)), $addresses, true);
+                } else {
+                    $ctx = json_decode((string) $row->context, true);
+                    $hit = is_array($ctx) && (int) ($ctx['holder_id'] ?? 0) === (int) $holder->id;
+                }
+                if ($hit) {
+                    DB::table('proposal_email_logs')->where('id', $row->id)->update([
+                        'recipient_email' => $placeholder,
+                        'recipient_name'  => $placeholder,
+                        'updated_at'      => now(),
+                    ]);
+                }
+            });
+    }
+
+    /**
+     * LF-100488: o que sobra do 2.º titular depois do #553 — as linhas de
+     * histórico que o código escreveu sobre ele e as linhas de
+     * `proposal_email_logs` de TODOS os tipos que lhe foram endereçados (pedido
+     * de consentimento RGPD, lembretes…). Recebem o placeholder da retirada; as
+     * linhas, o estado, as datas e o message_id ficam.
+     *
+     * O histórico não guarda o holder_id, por isso só se tocam as linhas que o
+     * código escreve com o nome dele, pelo modelo exacto: a da adição
+     * («2.º titular adicionado: <nome> (<email>).») e as de resposta
+     * («<nome> respondeu ao email «…», ProcessClientEmailReplyController). Nunca
+     * se procura o nome solto no texto das outras linhas (o do 1.º titular, uma
+     * palavra comum…): texto livre é trabalho da retirada de consentimento.
+     * O email é trocado em qualquer linha mas só com fronteiras (ana@x.pt não
+     * toca em joana@x.pt). Corre antes de $holder->delete().
+     * Seguimento: guardar account_holder_id em proposal_status_histories.
+     */
+    private static function purgeHistoryAndEmailLogs(Proposal $proposal, AccountHolder $holder): void
+    {
+        $placeholder = RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+        $name  = trim((string) $holder->name);
+        $email = trim((string) $holder->email);
+
+        $emailPattern = $email === ''
+            ? null
+            : '/(?<![\p{L}\p{N}._%+-])' . preg_quote($email, '/') . '(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}])/iu';
+        $scrubEmail = fn (?string $text) => $emailPattern === null || $text === null
+            ? $text
+            : preg_replace($emailPattern, $placeholder, $text);
+
+        // Só nas linhas de log dele (endereçadas ao email dele): o nome por palavra inteira.
+        $namePattern = mb_strlen($name) >= 2
+            ? '/(?<![\p{L}\p{N}])' . preg_quote($name, '/') . '(?![\p{L}\p{N}])/iu'
+            : null;
+        $scrubSubject = function (?string $text) use ($scrubEmail, $namePattern, $placeholder) {
+            $text = $scrubEmail($text);
+
+            return $namePattern === null || $text === null ? $text : preg_replace($namePattern, $placeholder, $text);
+        };
+
+        // Homónimo de outro titular do processo: o prefixo «<nome> respondeu»
+        // não distingue quem foi, por isso essas linhas ficam (não se estraga o
+        // histórico de quem continua).
+        $homonym = $name === '' || AccountHolder::where('funding_proposal_id', $holder->funding_proposal_id)
+            ->where('id', '!=', $holder->id)
+            ->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($name)])
+            ->exists();
+
+        $addLine = $name !== '' && $email !== ''
+            ? '2.º titular adicionado: ' . $name . ' (' . $email . ').'
+            : null;
+        $replyPrefix = $name !== '' ? $name . ' respondeu ao email «' : null;
+
+        $scrubHistory = function (?string $text) use ($scrubEmail, $addLine, $replyPrefix, $name, $placeholder, $homonym) {
+            if ($text === null) {
+                return $text;
+            }
+            if ($addLine !== null && str_starts_with($text, $addLine)) {
+                $text = '2.º titular adicionado: ' . $placeholder . ' (' . $placeholder . ').' . substr($text, strlen($addLine));
+            } elseif (!$homonym && $replyPrefix !== null && str_starts_with($text, $replyPrefix)) {
+                $text = $placeholder . substr($text, strlen($name));
+            }
+
+            return $scrubEmail($text);
+        };
+
+        ProposalStatusHistory::where('proposal_id', $proposal->id)->orderBy('id')->each(
+            function ($history) use ($scrubHistory) {
+                $clean = $scrubHistory($history->description);
+                if ($clean !== null && $clean !== $history->description) {
+                    DB::table('proposal_status_histories')->where('id', $history->id)->update([
+                        'description' => $clean,
+                        'updated_at'  => now(),
+                    ]);
+                }
+            }
+        );
+
+        // #551: as notas dirigidas a ele deixam de apontar para um id que morre.
+        \App\Models\ProcessNote::where('proposal_id', $proposal->id)
+            ->where('recipient_holder_id', $holder->id)
+            ->update(['recipient_holder_id' => null]);
+
+        if ($email === '') {
+            return;
+        }
+
+        DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->whereRaw('LOWER(TRIM(recipient_email)) = ?', [mb_strtolower($email)])
+            ->orderBy('id')
+            ->each(function ($row) use ($scrubSubject, $placeholder) {
+                DB::table('proposal_email_logs')->where('id', $row->id)->update([
+                    'recipient_email' => $placeholder,
+                    'recipient_name'  => $placeholder,
+                    'subject'         => $scrubSubject($row->subject),
+                    'updated_at'      => now(),
+                ]);
+            });
+    }
+
+    /**
      * Remove a titular who was added to a running process, and put the process
      * back where it was.
      *
@@ -288,6 +468,19 @@ class SecondHolderService
         $restoredTo = null;
 
         DB::transaction(function () use ($proposal, $holder, $actor, $holderName, &$restoredTo) {
+            // A linha do PROCESSO primeiro, sempre: o RgpdConsentWithdrawalService
+            // bloqueia-a à entrada da retirada e só depois mexe nos titulares.
+            // Esta transação fazia o contrário (titulares primeiro, processo no
+            // fim) — dois bloqueios sobre as mesmas duas tabelas em ordem oposta,
+            // que é um ciclo de deadlock: o InnoDB desfaz uma das transações, e
+            // se a vítima fosse a retirada o apagamento do titular falhava
+            // (revisão de 11/09).
+            // Relida debaixo do bloqueio: o stageAfterRemoval() e a reposição da
+            // etapa decidem sobre ESTE estado, não sobre o do início do pedido.
+            // (setRawAttributes e não refresh(): o proposalDetails é uma relação
+            // posta à mão, que o refresh() não sabe recarregar.)
+            $proposal->setRawAttributes(Proposal::whereKey($proposal->id)->lockForUpdate()->first()->getAttributes(), true);
+
             foreach (Document::where('account_holder_id', $holder->id)->get() as $document) {
                 DocumentStorageService::deleteDocument($document);
             }
@@ -298,9 +491,34 @@ class SecondHolderService
 
             self::anonymiseWhatsAppMessages($proposal, $holder);
 
+            self::purgeClientEmailTraces($proposal, $holder);
+
+            // LF-100488: o resto do rasto dele neste processo — as linhas de
+            // histórico que o nomeiam e os logs de email de qualquer tipo
+            // que lhe foram endereçados.
+            self::purgeHistoryAndEmailLogs($proposal, $holder);
+
+            // LF-1459: os links «Responder com o documento assinado» deste
+            // titular morrem com ele — sem titular, o que ali entrasse não
+            // teria dono. Só se fecham; o registo do envio fica.
+            \App\Models\ProcessClientEmailLink::where('proposal_id', $proposal->id)
+                ->where('account_holder_id', $holder->id)
+                ->update([
+                    'token'           => null,
+                    'recipient_email' => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+                    'recipient_name'  => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+                    'closed_at'       => DB::raw('COALESCE(closed_at, NOW())'),
+                    'updated_at'      => now(),
+                ]);
+
             $holder->delete();
 
-            $restoredTo = self::stageAfterRemoval($proposal);
+            // Um processo fechado (ex.: expurgado por retirada) fica fechado:
+            // remover o titular acrescentado apaga os dados dele, mas nunca
+            // tira o processo de «Recusado RGPD».
+            $restoredTo = in_array($proposal->stage, self::CLOSED_STAGES, true)
+                ? null
+                : self::stageAfterRemoval($proposal);
             if ($restoredTo !== null && $restoredTo !== $proposal->stage) {
                 $proposal->stage = $restoredTo;
                 $proposal->save();
@@ -312,8 +530,7 @@ class SecondHolderService
                 'proposal_id'        => $proposal->id,
                 'proposal_status_id' => $proposal->proposal_status_id,
                 'user_id'            => $actor->id,
-                'description'        => 'Titular acrescentado removido: ' . $holderName
-                    . '. Os documentos e o consentimento RGPD dele foram apagados.'
+                'description'        => 'Titular acrescentado removido. Os documentos e o consentimento RGPD dele foram apagados.'
                     . ($restoredTo ? ' Processo reposto em «' . $restoredTo . '».' : ''),
             ]);
         });
@@ -388,6 +605,11 @@ class SecondHolderService
     private static function anonymiseWhatsAppMessages(Proposal $proposal, AccountHolder $holder): void
     {
         $placeholder = RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+
+        // Os ficheiros dele na conversa (LF-100371) — o CC fotografado, os
+        // recibos. Um a um e não a pasta: a do processo guarda também os do
+        // titular que fica.
+        WhatsAppMediaService::purgeFilesOfHolder((int) $holder->id);
 
         DB::table('whatsapp_messages')
             ->where('account_holder_id', $holder->id)

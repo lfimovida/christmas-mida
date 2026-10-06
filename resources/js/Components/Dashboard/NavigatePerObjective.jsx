@@ -36,6 +36,16 @@ const ACCESS_KEY = {
     documents: "documents",
     ranking: "ranking",
     leads: "dashboardLeads",
+    // LF-100197 — só a audiência do `role:` de payments.internal abre a página.
+    "internal-payments": "paymentsInternal",
+};
+
+// Catalog keys whose audience is narrower than the route (a product decision,
+// not authorization), and the homepageNavigation entry that holds it. «Leads
+// (CRM)» follows the «Centro de Leads» card: the 17/09/2026 decision takes it
+// away from the credit, marketing and academy profiles (LF-100271).
+const AUDIENCE_KEY = {
+    "leads-crm": "leadCentre",
 };
 
 /** Total card slots per section: fixed ones + earned-by-use ones. */
@@ -57,8 +67,10 @@ const SLOTS = 6;
  * so muscle memory survives.
  */
 export default function NavigatePerObjective({ fixed = [], defaults = [], centerTitle = false }) {
-    const { objectiveShortcuts: shortcuts, routeAccess } = usePage().props;
-    const available = (key) => CATALOG[key] && routeAccess?.[ACCESS_KEY[key]] !== false;
+    const { objectiveShortcuts: shortcuts, routeAccess, homepageNavigation } = usePage().props;
+    const available = (key) => CATALOG[key]
+        && routeAccess?.[ACCESS_KEY[key]] !== false
+        && homepageNavigation?.[AUDIENCE_KEY[key]] !== false;
 
     const chosen = fixed.filter(available);
     for (const key of [...(shortcuts ?? []), ...defaults]) {

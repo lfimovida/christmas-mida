@@ -44,7 +44,7 @@ export default function ManualIndex({ auth, articles = [], canSeeAll = false, se
             <Head title="Manual" />
             <AuthenticatedLayout user={auth.user} news={false}>
                 <div className="py-12">
-                    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+                    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                         <div className="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                             <div className="flex items-center gap-3">
                                 <BookOpen className="w-8 h-8 text-primary" />
@@ -72,7 +72,7 @@ export default function ManualIndex({ auth, articles = [], canSeeAll = false, se
                         </div>
 
                         {/* Search */}
-                        <div className="mb-8 relative">
+                        <div className="mb-8 relative max-w-2xl">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
                             <input
                                 type="text"
@@ -90,7 +90,7 @@ export default function ManualIndex({ auth, articles = [], canSeeAll = false, se
                                         <h2 className="text-xl font-bold text-primary mb-4 pb-2 border-b border-gray-200">
                                             {group.category}
                                         </h2>
-                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                                             {group.articles.map((article) => (
                                                 <Link
                                                     key={article.id}

@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { FaArrowLeft, FaBars, FaCaretDown, FaCaretRight } from "react-icons/fa";
 import SearchInput from "@/Components/SearchInput";
 import { handleToast } from "@/Components/toast";
+import { useAskDialog } from "@/Components/AskDialog";
 import SideMenu from "@/Components/RealEstateProcesses/SideMenu";
 import DropZone from "@/Components/RealEstateProcesses/DropZone";
 import ProcessCard from "@/Components/RealEstateProcesses/ProcessCard";
@@ -47,6 +48,7 @@ function MonthGroup({ group, mode, filter, canDrag, canClose, onMove }) {
  * de cartões para prioridade/estado.
  */
 export default function List({ auth, mode, filter, title, processes = [], sideMenu = {}, canUseDragAndDrop = false, canClose = false, activeFilters = {} }) {
+    const [ask, askDialog] = useAskDialog();
     const [query, setQuery] = useState(activeFilters?.search || "");
     const [draggedOverZone, setDraggedOverZone] = useState(null);
     const [menuOpen, setMenuOpen] = useState(false);
@@ -57,7 +59,7 @@ export default function List({ auth, mode, filter, title, processes = [], sideMe
         [filtered, mode, filter],
     );
 
-    const move = (process, target) => {
+    const move = async (process, target) => {
         if (PRIORITY_ORDER.includes(target)) {
             router.patch(route("real-estate.process.update-priority", { id: process.id }), { priority: target }, {
                 preserveScroll: true, preserveState: false,
@@ -69,7 +71,7 @@ export default function List({ auth, mode, filter, title, processes = [], sideMe
 
         const stageTarget = COMPLETED_TARGETS.find((t) => t.type === target);
         if (!stageTarget) return;
-        if (!window.confirm(`Fechar o processo ${process.number} como «${stageTarget.stage}»?`)) return;
+        if (!(await ask({ title: `Fechar o processo ${process.number} como «${stageTarget.stage}»?`, confirmLabel: "Fechar processo", tone: "danger" }))) return;
 
         router.patch(route("real-estate.process.update-stage", { id: process.id }), { stage: stageTarget.stage }, {
             preserveScroll: true, preserveState: false,
@@ -90,6 +92,7 @@ export default function List({ auth, mode, filter, title, processes = [], sideMe
     return (
         <AuthenticatedLayout bgColor="bg-secondary" user={auth.user} header={<h2 className="font-semibold text-xl text-gray-800 leading-tight">Processos — {subtitle}</h2>}>
             <Head title={`Processos — ${subtitle}`} />
+            {askDialog}
             <div className="pt-6 sm:pt-8 md:pt-12 bg-secondary min-h-screen pb-16">
                 <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
                     <SideMenu {...sideProps} isMobileMenuOpen={menuOpen} setIsMobileMenuOpen={setMenuOpen} />

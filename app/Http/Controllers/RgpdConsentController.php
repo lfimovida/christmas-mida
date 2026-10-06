@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\AccountHolder;
 use App\Models\MarketingConsent;
+use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
@@ -20,9 +21,24 @@ use Inertia\Response;
 
 class RgpdConsentController extends Controller
 {
+    /**
+     * LF-100480: um token substituído (pedido reenviado, email do titular
+     * alterado) deixa de responder — 404, como um token que nunca existiu. Antes
+     * o link antigo continuava a mostrar o formulário vivo. Só se substituem
+     * pedidos por assinar nem recusar, por isso nenhum consentimento já dado
+     * (e a sua retirada) fica inalcançável.
+     */
+    private function consentForToken(string $token, array $with = []): ProposalRgpdConsent
+    {
+        $consent = ProposalRgpdConsent::with($with)->where('token', $token)->firstOrFail();
+        abort_if($consent->superseded_at !== null && $consent->signed_at === null, 404);
+
+        return $consent;
+    }
+
     public function show(string $token): Response
     {
-        $consent = ProposalRgpdConsent::with('accountHolder')->where('token', $token)->firstOrFail();
+        $consent = $this->consentForToken($token, ['accountHolder']);
 
         // Already-funded proposals can't be retired under RGPD because legal
         // retention duties (AML 7y, fiscal 10y) take precedence over Art. 17.
@@ -97,7 +113,14 @@ class RgpdConsentController extends Controller
 
     public function accept(Request $request, string $token)
     {
-        $consent = ProposalRgpdConsent::with('accountHolder')->where('token', $token)->firstOrFail();
+        $consent = $this->consentForToken($token, ['accountHolder']);
+
+        // Um processo retirado já foi expurgado e o withdraw() não volta a
+        // correr: aceitar aqui o consentimento pendente de um co-titular
+        // reescrevia nome, NIF e telefone no processo erradicado (LF-100200).
+        if ($consent->proposal?->rgpdWithdrawn()) {
+            abort(404);
+        }
 
         if ($consent->isPending()) {
             $validated = $request->validate([
@@ -376,7 +399,7 @@ class RgpdConsentController extends Controller
 
     public function reject(Request $request, string $token)
     {
-        $consent = ProposalRgpdConsent::where('token', $token)->firstOrFail();
+        $consent = $this->consentForToken($token);
 
         // Post-acceptance withdrawal: defer to the dedicated service which
         // handles document purge + PII anonymisation + staff notifications.
@@ -415,7 +438,27 @@ class RgpdConsentController extends Controller
             // (normally by removing the titular again).
             $isLateAddition = $consent->isLateAddition();
 
-            DB::transaction(function () use ($consent, $request, $rejectedStatusId, $isLateAddition) {
+            // Read before the transaction stamps 'Recusado RGPD' over it — the
+            // co-holder email states where the process was when it closed.
+            $stageBeforeCancellation = $consent->proposal?->stage;
+
+            // LF-100470: um processo que já terminou (Cancelado, Descontinuado,
+            // Escriturado, ou já Recusado RGPD) fica como está. A recusa fica
+            // registada no consentimento e no histórico, mas não reescreve a
+            // etapa para «Recusado RGPD» nem manda emails a ninguém.
+            //
+            // Decidido DENTRO da transação, com a linha do processo bloqueada:
+            // um cancelamento que feche entre a leitura de cima e a escrita não
+            // pode ser pisado por uma cópia antiga.
+            $alreadyClosed = false;
+
+            DB::transaction(function () use ($consent, $request, $rejectedStatusId, $isLateAddition, &$alreadyClosed, &$stageBeforeCancellation) {
+                $lockedStage = Proposal::whereKey($consent->proposal_id)->lockForUpdate()->value('stage');
+                if ($lockedStage !== null) {
+                    $stageBeforeCancellation = $lockedStage;
+                    $alreadyClosed = in_array($lockedStage, Proposal::COMPLETED_STAGES, true);
+                }
+
                 $consent->update([
                     'rejected_at'         => now(),
                     'rejected_ip'         => $request->ip(),
@@ -424,6 +467,18 @@ class RgpdConsentController extends Controller
 
                 $proposal = $consent->proposal;
                 if (!$proposal) {
+                    return;
+                }
+
+                if ($alreadyClosed) {
+                    ProposalStatusHistory::create([
+                        'proposal_id'        => $proposal->id,
+                        'proposal_status_id' => $proposal->proposal_status_id,
+                        'user_id'            => $consent->consultant_id,
+                        'description'        => 'O cliente recusou o RGPD na página pública (' . $consent->client_name
+                            . ') quando o processo já estava em «' . $stageBeforeCancellation . '». A etapa não foi alterada.',
+                    ]);
+
                     return;
                 }
 
@@ -453,6 +508,10 @@ class RgpdConsentController extends Controller
                     ]);
                 }
             });
+
+            if ($alreadyClosed) {
+                return redirect()->route('public.rgpd.show', ['token' => $consent->token]);
+            }
 
             // Notify client (confirmation of rejection)
             try {
@@ -516,7 +575,8 @@ class RgpdConsentController extends Controller
                 if ($signed->isNotEmpty()) {
                     RgpdCancellationNotifier::notify(
                         $consent->proposal,
-                        $signed->map(fn ($c) => ['email' => $c->client_email, 'name' => $c->client_name])->all()
+                        $signed->map(fn ($c) => ['email' => $c->client_email, 'name' => $c->client_name])->all(),
+                        $stageBeforeCancellation
                     );
                 }
             }
@@ -540,7 +600,7 @@ class RgpdConsentController extends Controller
      */
     public function updateWhatsAppConsent(Request $request, string $token)
     {
-        $consent = ProposalRgpdConsent::with('accountHolder')->where('token', $token)->firstOrFail();
+        $consent = $this->consentForToken($token, ['accountHolder']);
 
         // A refused or expired consent has no channel to speak of, and a page
         // showing that state must not be able to turn one on.
@@ -551,6 +611,15 @@ class RgpdConsentController extends Controller
         $validated = $request->validate([
             'whatsapp_opt_in' => 'required|boolean',
         ]);
+
+        // Assinado não chega para DAR a permissão: num processo retirado (pelo
+        // outro titular, por exemplo) o opt-in gravava a prova — IP incluído —
+        // depois do expurgo. RETIRÁ-LA continua sempre possível (Art. 7(3)): só
+        // limpa as colunas, e um processo recusado sem expurgo (prazo, recusa
+        // antes de assinar) ainda pode ter o canal ligado.
+        if ($validated['whatsapp_opt_in'] && $consent->proposal?->rgpdWithdrawn()) {
+            abort(404);
+        }
 
         $holder = $consent->accountHolder;
         if ($holder) {

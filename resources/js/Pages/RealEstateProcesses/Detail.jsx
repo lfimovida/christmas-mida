@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { FaArrowLeft, FaBars, FaCheck, FaChevronDown, FaExclamationTriangle, FaFilePdf, FaPaperPlane, FaSpinner, FaCircle } from "react-icons/fa";
 import { PersonIcon } from "@/Components/Icons";
 import { handleToast, toastFlash } from "@/Components/toast";
+import { useAskDialog } from "@/Components/AskDialog";
+import FileInput from "@/Components/FileInput";
 import SideMenu from "@/Components/RealEstateProcesses/SideMenu";
 import PriorityIcon from "@/Components/RealEstateProcesses/PriorityIcon";
 import RgpdProofModal from "@/Components/RealEstateProcesses/RgpdProofModal";
@@ -12,6 +14,9 @@ import MarketingCard from "@/Components/RealEstateProcesses/MarketingCard";
 import AdvertisingCard from "@/Components/RealEstateProcesses/AdvertisingCard";
 import CampaignsCard from "@/Components/RealEstateProcesses/CampaignsCard";
 import FlyersCard from "@/Components/RealEstateProcesses/FlyersCard";
+import OffersCard from "@/Components/RealEstateProcesses/OffersCard";
+import CpcvCard from "@/Components/RealEstateProcesses/CpcvCard";
+import CreditAnalysisCard from "@/Components/RealEstateProcesses/CreditAnalysisCard";
 import { PRIORITY_META, PRIORITY_ORDER, formatPrice, formatArea, stageOptionState, hasReachedStage, formatPercent } from "@/lib/realEstateProcess";
 
 const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
@@ -469,14 +474,14 @@ function OwnerCard({ process, permissions, constants }) {
                                     <div className="md:col-span-2">
                                         <label className="block text-sm font-bold text-black mb-1">Contrato preparado {contract.draft ? "(opcional — substitui o atual)" : ""}</label>
                                         <p className="text-[11px] text-gray-500 mb-2">É o documento que o proprietário vai descarregar, assinar e devolver pelo link. Tu validas antes de contar.</p>
-                                        <input ref={draftRef} type="file" accept="application/pdf" onChange={(e) => setDraftFile(e.target.files?.[0] || null)} className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-full file:border-0 file:bg-accent file:px-4 file:py-2 file:text-sm file:font-bold file:text-white hover:file:bg-accent-hover" />
+                                        <FileInput ref={draftRef} accept="application/pdf" file={draftFile} onChange={(e) => setDraftFile(e.target.files?.[0] || null)} />
                                         {contractErrors.draft && <p className="text-xs text-red-600 mt-1">{contractErrors.draft}</p>}
                                         {!rgpdSigned && <p className="mt-2 text-[11px] text-gray-500">O pedido sai sozinho quando o proprietário assinar o RGPD, se as condições e o contrato preparado já estiverem guardados.</p>}
                                     </div>
                                 ) : (
                                     <div className="md:col-span-2">
                                         <label className="block text-sm font-bold text-black mb-1">PDF do contrato assinado {contract.document ? "(opcional — substitui o atual)" : ""}</label>
-                                        <input ref={fileRef} type="file" accept="application/pdf" onChange={(e) => setContractFile(e.target.files?.[0] || null)} className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-full file:border-0 file:bg-accent file:px-4 file:py-2 file:text-sm file:font-bold file:text-white hover:file:bg-accent-hover" />
+                                        <FileInput ref={fileRef} accept="application/pdf" file={contractFile} onChange={(e) => setContractFile(e.target.files?.[0] || null)} />
                                         {contractErrors.file && <p className="text-xs text-red-600 mt-1">{contractErrors.file}</p>}
                                     </div>
                                 )}
@@ -699,7 +704,9 @@ function RemindersCard({ process, canManage }) {
 }
 
 /**
- * «As etapas avançam sozinhas até ao Marketing do Imóvel» (LF-100242).
+ * «As etapas avançam sozinhas até ao Marketing do Imóvel» (LF-100242), and at
+ * two later events — offers sent to the owner, credit opened with us
+ * (LF-100385). The server's `pending_reason` also says where it is manual.
  *
  * Diz em que pé está o automatismo, o que falta para o próximo salto, e dá o
  * interruptor — a saída de emergência. Recuar a etapa à mão desliga-o sozinho.
@@ -730,8 +737,8 @@ function AutoAdvanceBand({ process, canManage }) {
                     </p>
                     <p className="text-sm text-gray-800 mt-1 ml-5">
                         {auto.enabled
-                            ? (auto.pending_reason || `As etapas avançam sozinhas até «${auto.stop_stage}», onde o processo espera por ti.`)
-                            : "As etapas deste processo só mudam à mão. Ligar volta a pô-lo a avançar sozinho até ao marketing."}
+                            ? (auto.pending_reason || "O processo avança sozinho assim que acontecer o passo seguinte.")
+                            : "As etapas deste processo só mudam à mão. Ligar volta a pô-lo a avançar sozinho a cada passo que acontece."}
                     </p>
                 </div>
                 {canManage && (
@@ -771,6 +778,7 @@ function StageHistoryCard({ history }) {
 }
 
 export default function Detail({ auth, process, permissions = {}, sideMenu = {}, constants = {} }) {
+    const [ask, askDialog] = useAskDialog();
     const { url } = usePage();
     const params = new URLSearchParams(url.split("?")[1] || "");
     const from = params.get("from");
@@ -789,23 +797,47 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
         return router.visit(route("real-estate.processes"));
     };
 
-    const saveStage = () => {
+    const saveStage = async () => {
         if (selectedStage === process.stage) return;
-        if ((constants.completedStages || []).includes(selectedStage) && !window.confirm(`Fechar o processo como «${selectedStage}»?`)) return;
+        if ((constants.completedStages || []).includes(selectedStage)
+            && !(await ask({ title: `Fechar o processo como «${selectedStage}»?`, confirmLabel: "Fechar processo", tone: "danger" }))) return;
         // Entering the advertising stage publishes the house right away
         // (Ricardo, 25/09): say so before it happens, and warn — not block —
         // when the advertisement is still missing photos or text.
         const advertised = constants.advertisedStages || [];
         if (advertised.includes(selectedStage) && !advertised.includes(process.stage)) {
             const ad = process.advertising || {};
-            const lines = ad.house_vetoed
-                ? [`Ao passar para «${selectedStage}», o imóvel NÃO vai aparecer no site: está desativado em Gestão de Imóveis. Podes voltar a publicá-lo depois, no bloco «Anúncio do Imóvel».`]
-                : [`Ao passar para «${selectedStage}», o imóvel fica visível no site público imediatamente.`];
-            if (!ad.house_vetoed && ad.photo_count === 0) lines.push("• Atenção: o anúncio ainda não tem fotografias.");
-            if (!ad.house_vetoed && !ad.has_listing_text) lines.push("• Atenção: o anúncio ainda não tem texto.");
-            lines.push("", "Continuar?");
-            if (!window.confirm(lines.join("\n"))) return;
+            const message = ad.house_vetoed
+                ? `Ao passar para «${selectedStage}», o imóvel NÃO vai aparecer no site: está desativado em Gestão de Imóveis. Podes voltar a publicá-lo depois, no bloco «Anúncio do Imóvel».`
+                : `Ao passar para «${selectedStage}», o imóvel fica visível no site público imediatamente.`;
+            const warnings = [];
+            if (!ad.house_vetoed && ad.photo_count === 0) warnings.push("• Atenção: o anúncio ainda não tem fotografias.");
+            if (!ad.house_vetoed && !ad.has_listing_text) warnings.push("• Atenção: o anúncio ainda não tem texto.");
+            if (!(await ask({ title: `Passar para «${selectedStage}»?`, message, warning: warnings.join("\n") || null, confirmLabel: "Continuar" }))) return;
         }
+
+        // LF-100244 — a publicação é DERIVADA da etapa: mudar para CPCV,
+        // Análise de Crédito ou Escriturado tira o imóvel do site público e,
+        // com ele, as fotografias (que passam por uma rota que faz a mesma
+        // pergunta). Não se avisa «vai sair do site» sobre um imóvel que já
+        // não lá está — o aviso é derivado do estado de agora, não prometido.
+        const exitWord = (constants.advertisingExitReasons || {})[selectedStage];
+        // published_by_this_process, not published: when another process of the
+        // same house is the one advertising it, this change takes nothing off the site.
+        if (exitWord && process.advertising?.published_by_this_process) {
+            // LF-100385 — with the credit already open with us, «CPCV» carries
+            // straight on; say so before the click, not only in the toast.
+            const carriesOn = selectedStage === "CPCV" && process.auto_advance?.enabled && process.auto_advance?.credit_handed_off
+                ? "\n\nComo o processo de crédito já está aberto connosco, segue logo para «Processo em Análise de Crédito»."
+                : "";
+            const ok = await ask({
+                title: `Mudar para «${selectedStage}»?`,
+                message: `Ao mudar para «${selectedStage}», o imóvel passa a ${exitWord} e SAI do site público — deixa de aparecer em /imobiliario e as fotografias deixam de estar acessíveis a quem não tem o processo.${carriesOn}`,
+                confirmLabel: "Continuar",
+            });
+            if (!ok) return;
+        }
+
         setSavingStage(true);
         router.patch(route("real-estate.process.update-stage", { id: process.id }), { stage: selectedStage }, {
             preserveScroll: true,
@@ -848,6 +880,7 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
     return (
         <AuthenticatedLayout bgColor="bg-secondary" user={auth.user}>
             <Head title={`Processo N° ${process.number}`} />
+            {askDialog}
             <div className="pt-6 sm:pt-8 md:pt-12 bg-secondary min-h-screen pb-16">
                 <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
                     <SideMenu {...sideProps} isMobileMenuOpen={menuOpen} setIsMobileMenuOpen={setMenuOpen} />
@@ -896,6 +929,10 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                         <AdvertisingCard process={process} constants={constants} canManage={permissions.canManageMarketing} />
                         <CampaignsCard process={process} constants={constants} canManage={permissions.canManageCampaigns} />
                         <FlyersCard process={process} constants={constants} canManage={permissions.canManageFlyers} />
+                        {/* LF-100244 — propostas, CPCV e a ligação à análise de crédito. */}
+                        <OffersCard process={process} constants={constants} canManage={permissions.canManageOffers} />
+                        <CpcvCard process={process} constants={constants} canManage={permissions.canManageCpcv} />
+                        <CreditAnalysisCard process={process} constants={constants} canManage={permissions.canManageCredit} />
                         <NotesCard process={process} canAdd={permissions.canAddNote} />
                         <RemindersCard process={process} canManage={permissions.canManageReminders} />
                         <StageHistoryCard history={process.stage_history} />

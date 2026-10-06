@@ -1,8 +1,15 @@
+import { useEffect } from "react";
 import { Head, Link, router, usePage } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 
-export default function NotificationsIndex({ auth, notifications }) {
+export default function NotificationsIndex({ auth, notifications, highlightId = null }) {
     const { unreadNotificationsCount = 0 } = usePage().props;
+
+    // LF-1468 — o link do push abre a página já a mostrar a notificação.
+    useEffect(() => {
+        if (!highlightId) return;
+        document.getElementById(`notification-${highlightId}`)?.scrollIntoView({ block: 'center' });
+    }, [highlightId]);
 
     const formatDate = (dateString) => {
         if (!dateString) return "N/A";
@@ -54,7 +61,8 @@ export default function NotificationsIndex({ auth, notifications }) {
             'funding_deeded_client': 'Financiamento Escriturado',
             'process_assigned': 'Processo Atribuído',
             'process_note_added': 'Nova Nota no Processo',
-            'whatsapp_client_replied': 'Cliente Respondeu por WhatsApp',
+            'whatsapp_client_replied': 'Mensagem de WhatsApp',
+            'mailbox_connection_failed': 'Caixa de Email Desligada',
             'policy_created': 'Apólice Criada',
             'policy_status_changed': 'Estado da Apólice Alterado',
             'funding_created': 'Financiamento Escriturado',
@@ -84,12 +92,21 @@ export default function NotificationsIndex({ auth, notifications }) {
             'funding_documents_expired_consultant': 'Processo Cancelado — Documentos Não Recebidos',
             'client_birthday_upcoming': 'Aniversário de Cliente',
             'policy_payment_at_risk': 'Apólice em Risco',
+            // LF-100391 — caixa de tickets
+            'support_ticket_created': 'Novo Ticket',
+            'support_ticket_reply': 'Nova Resposta num Ticket',
+            'support_ticket_status': 'Estado do Ticket Alterado',
         };
         // The backend stores the email subject in data.title (new types always
         // stay readable); the map covers existing types and old notifications,
         // which don't have a stored title.
         if (type === 'policy_payment_at_risk' && Number(notification.data?.data?.count ?? 1) > 1) {
             return 'Apólices em Risco';
+        }
+        // LF-1459 — a resposta do cliente pelo link do «Enviar email ao
+        // cliente» chega pelo mesmo aviso, com o seu próprio título.
+        if (type === 'funding_documents_submitted' && notification.data?.data?.signed_reply) {
+            return 'Documento assinado recebido';
         }
         return titles[type] || notification.data?.title || 'Notificação';
     };
@@ -132,20 +149,31 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return `Proposta ${data.proposal_number || `#${data.proposal_id || 'N/A'}`} mudou de "${data.old_status || 'N/A'}" para "${data.new_status || 'N/A'}"`;
             case 'funding_stage_changed':
                 return `Financiamento ${data.proposal_number || `#${data.proposal_id || 'N/A'}`} mudou para "${data.new_stage || 'N/A'}"`;
+            case 'support_ticket_created':
+                return `Foi aberto o ticket ${data.reference || ''}`.trim();
+            case 'support_ticket_reply':
+                return `Há uma nova resposta no ticket ${data.reference || ''}`.trim();
+            case 'support_ticket_status':
+                return `O ticket ${data.reference || ''} passou a «${data.status_label || ''}»`;
             case 'process_note_added': {
                 const processRef = data.proposal_number || `#${data.proposal_id || 'N/A'}`;
                 const author = data.author_name ? ` por ${data.author_name}` : '';
                 const forClient = data.client_name ? ` — ${data.client_name}` : '';
                 return `Nova nota no processo ${processRef}${author}${forClient}`;
             }
+            case 'mailbox_connection_failed':
+                // LF-100372 — a caixa ligada deixou de aceitar a palavra-passe.
+                return `A tua caixa ${data.mailbox_email || 'de email'} deixou de estar ligada — volta a ligá-la em Email`;
             case 'whatsapp_client_replied': {
-                // O prazo vem à frente de propósito: a Meta só deixa responder
-                // em texto livre durante 24 horas, e é isso que decide se esta
-                // notificação ainda serve para alguma coisa quando for lida.
+                // LF-1462: nunca o texto nem o nome do cliente. O prazo vem à
+                // frente de propósito: a Meta só deixa responder em texto livre
+                // durante 24 horas, e é isso que decide se esta notificação
+                // ainda serve para alguma coisa quando for lida. Várias
+                // mensagens seguidas no mesmo processo são UMA entrada (count).
                 const processRef = data.proposal_number || `#${data.proposal_id || 'N/A'}`;
-                const who = data.client_name || 'O cliente';
+                const many = Number(data.count) > 1 ? ` (${data.count} mensagens)` : '';
                 const until = data.reply_until ? ` — responde até ${data.reply_until}` : '';
-                return `${who} escreveu por WhatsApp no processo ${processRef}${until}`;
+                return `Nova mensagem de WhatsApp — processo nº ${processRef}${many}${until}`;
             }
             case 'policy_created':
                 return `Nova apólice criada: ${data.policy_number || 'N/A'}`;
@@ -164,6 +192,12 @@ export default function NotificationsIndex({ auth, notifications }) {
                 const who = data.client_name ? ` — cliente ${data.client_name}` : '';
                 if (data.reason === 'client_explicit') {
                     return `Cliente recusou o consentimento RGPD na proposta ${ref}${who}. Proposta marcada como recusada.`;
+                }
+                if (data.reason === 'client_withdrew_post_acceptance') {
+                    return `Cliente retirou o consentimento RGPD na proposta ${ref}${who}. Dados removidos e proposta marcada como recusada.`;
+                }
+                if (data.reason === 'late_addition_explicit') {
+                    return `Titular acrescentado a meio recusou o consentimento RGPD na proposta ${ref}${who}. O processo mantém-se.`;
                 }
                 return `Consentimento RGPD não recebido a tempo na proposta ${ref}${who}. Proposta marcada como recusada.`;
             }
@@ -185,6 +219,11 @@ export default function NotificationsIndex({ auth, notifications }) {
             }
             case 'funding_documents_submitted': {
                 const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
+                if (data.signed_reply) {
+                    const n = Number(data.documents_count || 1);
+                    const who1 = data.client_name ? ` ${data.client_name}` : '';
+                    return `Cliente${who1} respondeu com ${n} ${n === 1 ? 'documento assinado' : 'documentos assinados'} no processo ${ref} — por validar`;
+                }
                 const who = data.client_name ? ` de ${data.client_name}` : '';
                 const count = data.documents_count
                     ? (data.documents_total
@@ -322,6 +361,13 @@ export default function NotificationsIndex({ auth, notifications }) {
                 const docs = n === 1 ? '1 documento' : `${n} documentos`;
                 return `O proprietário enviou ${docs} para validar — Processo ${data.process_number || ''}`;
             }
+            case 'real_estate_rgpd_signed':
+                return `${data.client_name || 'O proprietário'} ${data.rejected ? 'recusou' : 'assinou'} o RGPD — Processo ${data.process_number || ''}`;
+            case 'real_estate_offer_received': {
+                const who = data.buyer_name ? ` de ${data.buyer_name}` : '';
+                const amount = data.amount_formatted ? ` por ${data.amount_formatted}` : '';
+                return `Proposta de compra${who}${amount}, por registar — Processo ${data.process_number || ''}`;
+            }
             case 'trainee_registered':
                 return 'Foste registado(a) na Academia L&F. Consulta os teus agendamentos e testes.';
             default: {
@@ -364,6 +410,14 @@ export default function NotificationsIndex({ auth, notifications }) {
                 router.visit(route('simulate'));
                 break;
 
+            case 'support_ticket_created':
+            case 'support_ticket_reply':
+            case 'support_ticket_status': {
+                const ticketId = data.ticket_id || notification.data?.related_model_id;
+                router.visit(ticketId ? route('tickets.show', ticketId) : route('tickets.index'));
+                break;
+            }
+
             case 'contact_form_submitted':
                 // Stay on notifications page or go to homepage
                 router.visit(route('homepage'));
@@ -373,7 +427,10 @@ export default function NotificationsIndex({ auth, notifications }) {
                 router.visit(data.lead_id ? route('leads.show', { id: data.lead_id }) : route('leads.index'));
                 break;
 
-            case 'real_estate_property_documents_submitted': {
+            // The real-estate notifications that reach the bell all point at the process.
+            case 'real_estate_property_documents_submitted':
+            case 'real_estate_rgpd_signed':
+            case 'real_estate_offer_received': {
                 const processId = notification.data?.related_model_id;
                 router.visit(processId ? route('real-estate.process.detail', { id: processId }) : route('homepage'));
                 break;
@@ -425,7 +482,6 @@ export default function NotificationsIndex({ auth, notifications }) {
             case 'funding_deeded':
             case 'funding_rgpd_signed':
             case 'process_note_added':
-            case 'whatsapp_client_replied':
             case 'process_assigned':
             case 'rgpd_consent_expired':
             case 'rgpd_consent_confirmed':
@@ -444,6 +500,17 @@ export default function NotificationsIndex({ auth, notifications }) {
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {
                     router.visit(route('process.detail', { processId }));
+                } else {
+                    router.visit(route('processes'));
+                }
+                break;
+            }
+
+            case 'whatsapp_client_replied': {
+                // LF-1462: directo à conversa, não ao topo do processo.
+                const processId = data.proposal_id || notification.data?.related_model_id;
+                if (processId) {
+                    router.visit(route('process.detail', { processId }) + '#conversa-whatsapp');
                 } else {
                     router.visit(route('processes'));
                 }
@@ -480,6 +547,10 @@ export default function NotificationsIndex({ auth, notifications }) {
                 // Pre-fill the anniversaries search with the client's NIF so the
                 // birthday client is immediately isolated in the list.
                 router.visit(route('reminders.anniversaries', data.nif ? { search: data.nif } : {}));
+                break;
+
+            case 'mailbox_connection_failed':
+                router.visit(route('process-email.inbox'));
                 break;
 
             case 'policy_payment_at_risk':
@@ -603,8 +674,11 @@ export default function NotificationsIndex({ auth, notifications }) {
                                     {unreadNotifications.map((notification) => (
                                         <div
                                             key={notification.id}
+                                            id={`notification-${notification.id}`}
                                             onClick={() => handleNotificationClick(notification)}
                                             className={`p-6 transition-all duration-200 cursor-pointer border-l-4 ${
+                                                notification.id === highlightId ? 'ring-2 ring-inset ring-primary ' : ''
+                                            }${
                                                 !notification.read_at
                                                     ? 'bg-gradient-to-r from-blue-50 to-white !border-primary hover:from-blue-100 hover:shadow-md'
                                                     : 'bg-white border-transparent hover:bg-gray-50 hover:border-gray-200'
@@ -662,8 +736,11 @@ export default function NotificationsIndex({ auth, notifications }) {
                                     {readNotifications.map((notification) => (
                                         <div
                                             key={notification.id}
+                                            id={`notification-${notification.id}`}
                                             onClick={() => handleNotificationClick(notification)}
-                                            className="p-6 transition-all duration-200 cursor-pointer border-l-4 bg-white border-transparent hover:bg-gray-50 hover:border-gray-200"
+                                            className={`p-6 transition-all duration-200 cursor-pointer border-l-4 bg-white border-transparent hover:bg-gray-50 hover:border-gray-200${
+                                                notification.id === highlightId ? ' ring-2 ring-inset ring-primary' : ''
+                                            }`}
                                         >
                                             <div className="flex items-start justify-between">
                                                 <div className="flex-1">

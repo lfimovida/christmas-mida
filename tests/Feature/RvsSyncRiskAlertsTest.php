@@ -58,7 +58,7 @@ class RvsSyncRiskAlertsTest extends TestCase
     {
         parent::setUp();
 
-        foreach (['CEO', 'Consultant'] as $role) {
+        foreach (['CEO', 'Consultant', \App\Support\VisualDesignerAccess::ROLE] as $role) {
             Role::findOrCreate($role, 'web');
         }
 
@@ -267,6 +267,33 @@ class RvsSyncRiskAlertsTest extends TestCase
         Notification::assertSentToTimes($this->bruno, PolicyPaymentAtRiskNotification::class, 1);
     }
 
+    /**
+     * LF-100416: rvs_syncs.at_risk_notified ficava a 0 com utilizadores
+     * avisados (27 na validação de 29/09). Conta UTILIZADORES avisados — a
+     * Ana tem duas apólices e o Bruno uma: 2 utilizadores, 3 apólices, e é o
+     * 2 que tem de ficar gravado.
+     */
+    public function test_the_sync_row_records_how_many_users_were_notified(): void
+    {
+        Notification::fake();
+
+        $this->sync($this->fullSync());
+
+        // Âncora: avisou mesmo os dois (e três apólices, que não é o que se conta).
+        Notification::assertCount(2);
+        $this->assertSame(3, PolicyRiskAlert::count());
+        $first = \App\Models\RvsSync::latest('id')->first();
+        $this->assertSame(2, (int) $first->at_risk_notified);
+
+        // Uma segunda sincronização igual não avisa ninguém: a sua linha fica
+        // a 0, e a da primeira não é tocada.
+        $this->sync($this->fullSync());
+        $second = \App\Models\RvsSync::latest('id')->first();
+        $this->assertNotSame($first->id, $second->id);
+        $this->assertSame(0, (int) $second->at_risk_notified);
+        $this->assertSame(2, (int) $first->fresh()->at_risk_notified);
+    }
+
     public function test_a_policy_that_leaves_risk_and_comes_back_notifies_again(): void
     {
         Notification::fake();
@@ -361,6 +388,32 @@ class RvsSyncRiskAlertsTest extends TestCase
         Notification::assertSentToTimes($this->ana, PolicyPaymentAtRiskNotification::class, 2);
         $last = Notification::sent($this->ana, PolicyPaymentAtRiskNotification::class)->last();
         $this->assertSame(['7/100001'], self::numbers($last, $this->ana));
+    }
+
+    /**
+     * LF-100429 — uma apólice em nome de uma Designer 3D (externa, sem acesso
+     * às apólices) não lhe manda os dados do cliente: conta como sem dono, sem
+     * registo, e quem a receber na reatribuição é avisado.
+     */
+    public function test_a_designer_owner_is_not_notified_and_the_next_owner_is(): void
+    {
+        Notification::fake();
+        $this->bruno->syncRoles([\App\Support\VisualDesignerAccess::ROLE]);
+
+        $this->sync($this->fullSync());
+
+        // Âncora: a Ana continua a ser avisada na mesma sincronização.
+        Notification::assertSentToTimes($this->ana, PolicyPaymentAtRiskNotification::class, 1);
+        Notification::assertNotSentTo($this->bruno, PolicyPaymentAtRiskNotification::class);
+        $this->assertFalse(PolicyRiskAlert::where('policy_number', '7/100003')->exists());
+
+        // A carteira passa para a Ana: a apólice em anulação chega-lhe.
+        Policy::where('number', '07/100003')->update(['user_id' => $this->ana->id]);
+        $this->sync($this->fullSync());
+
+        Notification::assertSentToTimes($this->ana, PolicyPaymentAtRiskNotification::class, 2);
+        $last = Notification::sent($this->ana, PolicyPaymentAtRiskNotification::class)->last();
+        $this->assertSame(['7/100003'], self::numbers($last, $this->ana));
     }
 
     public function test_a_sync_that_overlaps_another_notifying_sync_does_not_notify_twice(): void

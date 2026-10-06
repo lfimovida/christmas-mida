@@ -3,18 +3,30 @@ import '../css/app.css';
 
 import * as Sentry from '@sentry/react';
 import { createRoot } from 'react-dom/client';
-import { createInertiaApp } from '@inertiajs/react';
+import { createInertiaApp, router } from '@inertiajs/react';
 import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './lib/react-query';
 import { Toaster } from 'sonner';
 import MidaMount from '@/Components/Mida/MidaMount';
 import CookieConsentBanner from '@/Components/CookieConsent/CookieConsentBanner';
-import { initTracking } from './lib/tracking';
-import { initLivePageProps } from '@/lib/livePageProps';
+import { initTracking, setTrackingAuthenticated } from './lib/tracking';
+import { handleToast } from '@/Components/toast';
+import { makeInertiaExceptionHandler } from './lib/networkError';
+import { installChunkReload, guardPageResolve } from '@/lib/chunkReload';
+import { initLivePageProps, getLivePageProps, subscribeLivePageProps } from '@/lib/livePageProps';
 
 // Only initialise Glitchtip outside of local — set VITE_SENTRY_ENVIRONMENT to
 // development|production on the dev/prod servers to opt in.
+// LF-1433 — aba aberta antes de um deploy pede chunks com hash que já não existem.
+const handledChunkErrors = new WeakSet();
+const chunkReload = installChunkReload({
+    onInfo: (result, error) => {
+        if (error && typeof error === 'object') handledChunkErrors.add(error);
+        Sentry.addBreadcrumb({ category: 'chunk-reload', level: 'info', message: `chunk obsoleto: ${result}` });
+    },
+});
+
 if (
     import.meta.env.VITE_SENTRY_DSN &&
     import.meta.env.VITE_SENTRY_ENVIRONMENT &&
@@ -25,6 +37,12 @@ if (
         environment: import.meta.env.VITE_SENTRY_ENVIRONMENT,
         release: import.meta.env.VITE_SENTRY_RELEASE || undefined,
         tracesSampleRate: Number(import.meta.env.VITE_SENTRY_TRACES_SAMPLE_RATE ?? 0.1),
+        // LF-1433 — o chunk obsoleto tratado pela guarda (recarregar/aviso) não
+        // é um erro; se a guarda desistiu (mesmo chunk já recarregado) o evento passa.
+        beforeSend: (event, hint) => {
+            const original = hint?.originalException;
+            return original && typeof original === 'object' && handledChunkErrors.has(original) ? null : event;
+        },
     });
 }
 
@@ -38,15 +56,41 @@ window.addEventListener('popstate', (event) => {
     }
 }, true); // capture phase — runs before Inertia's bubble-phase listener
 
-// Loads Google Ads / Meta Pixel only once the visitor has accepted the
-// "marketing" cookie category, and reacts to later changes of mind.
-initTracking();
+// LF-100070 — um pedido Inertia que fica SEM resposta (status 0: rede do
+// telemóvel caiu, ligação cortada a meio de um upload) não chama o onError de
+// ninguém: o Inertia dispara `exception` e volta a rejeitar uma promessa que
+// ninguém guarda — o «AxiosError: Network Error» por tratar do GlitchTip, sem
+// uma palavra para o utilizador. O tratador vive na lib para poder ser testado;
+// devolver false é o que diz ao Inertia que foi tratado.
+router.on('exception', makeInertiaExceptionHandler({
+    toast: handleToast,
+    // Continua a contar no GlitchTip, como aviso, para se ver se o caso deixa de
+    // ser isolado. Sem `config.url` não se inventa caminho: um evento sem pedido
+    // conhecido não pode ficar rotulado como se fosse a raiz do site.
+    capture: (exception) => {
+        let requestPath;
+        if (exception.config?.url) {
+            try {
+                requestPath = new URL(exception.config.url, window.location.origin).pathname;
+            } catch {
+                requestPath = undefined;
+            }
+        }
+        Sentry.captureMessage('Pedido sem resposta (Network Error)', {
+            level: 'warning',
+            tags: { request_method: exception.config?.method, request_path: requestPath },
+        });
+    },
+}));
 
 const appName = import.meta.env.VITE_APP_NAME || 'Grupo L&F';
 
 createInertiaApp({
     title: (title) => title ? `${appName} - ${title}` : appName,
-    resolve: (name) => resolvePageComponent(`./Pages/${name}.jsx`, import.meta.glob('./Pages/**/*.jsx')),
+    resolve: guardPageResolve(
+        (name) => resolvePageComponent(`./Pages/${name}.jsx`, import.meta.glob('./Pages/**/*.jsx')),
+        chunkReload.run,
+    ),
     setup({ el, App, props }) {
         const root = createRoot(el);
 
@@ -55,6 +99,15 @@ createInertiaApp({
         // cortada a meio de uma navegação) tem de acompanhar a página actual,
         // senão fica preso ao que era verdade quando a aba abriu.
         initLivePageProps(props?.initialPage);
+
+        // Loads Google Ads / Meta Pixel only once the visitor has accepted the
+        // "marketing" cookie category, and reacts to later changes of mind.
+        // Never in a signed-in session (LF-1135) — see lib/tracking.js. Lido
+        // do store da página actual: entrar na sessão pode ser uma visita que
+        // não dispara `navigate` (mesmo URL), e o `success` cobre-a.
+        const signedIn = () => getLivePageProps().authUserId != null;
+        initTracking({ authenticated: signedIn() });
+        subscribeLivePageProps(() => setTrackingAuthenticated(signedIn()));
 
         root.render(
             <QueryClientProvider client={queryClient}>

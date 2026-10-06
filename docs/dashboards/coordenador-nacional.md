@@ -33,9 +33,19 @@ consultores da L&F» em vez de «da equipa». Escolher alguém no carrossel
 continua a restringir tudo a essa pessoa; um id que não está na rede cai em
 «Todos».
 
-**O que não muda:** o Coordenador regional (`Coordinator`) e o CEO continuam
-a ver a subárvore (o CEO tem o mesmo problema; fica para o LF-1378 — basta
-acrescentar `'CEO'` a `NETWORK_WIDE_ROLES`).
+**LF-100341 (reunião de 25/09):** todos os coordenadores — `Coordinator`,
+`NationalCoordinator`, `NorthCoordinator` e `SouthCoordinator` — leem a rede
+nestes separadores (`NETWORK_WIDE_ROLES = ProductionScope::COORDINATOR_ROLES`),
+e têm ainda os separadores **Carteiras** e **Produção**: a carteira global de
+produção da rede **sem a produção pessoal do CEO** (apólices, escrituras e
+comissões WP/WT cujo `user_id` é o CEO; propostas cujo `creator_id` é o CEO).
+A regra vive numa só classe, `App\Support\ProductionScope`, que também filtra
+«Rever Propostas» e o detalhe da apólice para o Coordenador. Os regionais usam o
+painel do Coordenador.
+
+**O que não muda:** o CEO continua a ver a subárvore nestes separadores
+(fica para o LF-1378 — basta acrescentar `'CEO'` a `NETWORK_WIDE_ROLES`) e vê a
+própria produção nas Carteiras e na Produção.
 
 Convenções (iguais ao consultor): **período por defeito** = mês atual
 (`applyDateRange`); «Desde sempre» (`period=all`) retira o limite; cada
@@ -117,7 +127,7 @@ mesmos contadores, mesmos tooltips. Diferenças para um coordenador:
 | Cartão | Para o Coordenador Nacional |
 |---|---|
 | Carteira pessoal (barra API) | Mesmo limiar da linha Consultant (20 000 API, ou valor individual). Mas `WalletUnlockVerifier::supportsRole()` só conhece Consultant e TeamDirector: a flag `wallet_unlocked` de um coordenador **nunca é escrita automaticamente** — a barra pode encher e dizer sempre «por desbloquear». Ver perguntas. |
-| Meta de financiamentos | `getFundingAnnualTarget('NationalCoordinator')` → 375 000 € por defeito (não há linha própria em `commission_settings`). Ver perguntas. |
+| Meta de financiamentos | Escrituras próprias dos **últimos 12 meses móveis** (mesmo cálculo do consultor, LF-1390) contra `getFundingAnnualTarget('NationalCoordinator')` → 375 000 € por defeito (não há linha própria em `commission_settings`). Ver perguntas. |
 | Top 3 Seguros / Financiamentos | Grupo «Toda a rede comercial» (DDJ + DE + consultores, mês anterior). O coordenador lê o pódio mas nunca aparece nele. |
 
 ## «Mais >>» — as listas que cada contador abre
@@ -228,7 +238,7 @@ escapado a uma correção escrita para isto mesmo):
 | `reviewFundingProposal` / `…Post` | `abort(404)` para os coordenadores — fora de alcance |
 | `cancelInsuranceProposal`, `reactivateInsuranceProposal`, `delete*` | só AdministrativeCoordinator / CEO |
 | `ProposalEmissionController` | fluxo de criação: são dados da própria sessão, não de clientes de terceiros |
-| `DashboardController::wallets()` | já anonimiza para os quatro papéis de coordenador |
+| `DashboardController::wallets()` | desde o LF-100408 (decisão do André, 29/09) **não** anonimiza: a coordenação vê nomes reais, só da sua rede (o Coordenador Nacional a rede de produção da empresa — consultores, DE e DDJ, sem o CEO nem outros coordenadores —, os outros a subárvore — `walletScopeIds()`), num separador «Carteiras»; a contagem de apólices não é link para ele, porque /proposta/revisao lhe dá 404 |
 | `DashboardController::production()` | **corrigido aqui**: dizia `=== 'Coordinator'`, por isso um Coordenador Nacional que escrevesse `/painel/producao` via nomes completos e emails de colegas onde o regional vê o primeiro nome. São dados de pessoal, não de clientes, e a página não tem separador em nenhum dashboard — mas o URL é alcançável |
 | `ProcessManagementController` (crédito) | monta o payload à mão e já anonimiza email, telefone e NIF dos titulares para os quatro papéis — **mas** (a) envia `birth_date` sem condição (`:3233`), (b) anonimiza o nome com `explode(' ', $name)[0] . ' (Anónimo)'`, o padrão que aqui foi substituído por uma constante justamente por deixar passar o primeiro nome verdadeiro, e (c) **procura por nome de titular** (`:1954`), o mesmo oráculo descrito acima. É a superfície do LF-100236 (`task15` reescreve este ficheiro), por isso fica **assinalado para esse card** em vez de corrigido aqui |
 
@@ -313,6 +323,7 @@ quiser coordenadores a reatribuir, volta em card próprio.
    próprio do papel — o mesmo que faziam antes.
 7. **Reatribuição pelo coordenador** — retirada (ver acima). Se era
    intencional, é um card próprio para a repor.
-7. As perguntas do LF-1390 (ano civil vs 12 meses, carteira sem janela,
-   propostas «Cancelada», funil de propostas, produção líquida) aplicam-se
-   igualmente.
+7. As perguntas do LF-1390 (carteira sem janela, propostas «Cancelada»,
+   funil de propostas, produção líquida) aplicam-se igualmente. A de «ano
+   civil vs 12 meses» foi decidida pelo André a 21/09/2026: 12 meses móveis,
+   já aplicado a este Pessoal.

@@ -18,7 +18,8 @@ class AcademyTraineesController extends Controller
 {
     public function index(Request $request)
     {
-        $query = AcademyTrainee::with(['candidate', 'user']);
+        // LF-100410 — a lista mostra só nome e email (antes: registo inteiro).
+        $query = AcademyTrainee::with(['candidate:id,nome_completo,email', 'user:id,name,email']);
 
         // Filter by status
         if ($request->has('status') && $request->status) {
@@ -67,15 +68,6 @@ class AcademyTraineesController extends Controller
         $user = Auth::user();
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
 
-        // Auto-create AcademyTrainer record if user has Trainer role but no record exists
-        $userRole = $user->roles->first()?->name;
-        if (!$trainer && $userRole === 'Trainer') {
-            $trainer = AcademyTrainer::create([
-                'user_id' => $user->id,
-                'is_active' => true,
-            ]);
-        }
-
         if (!$trainer) {
             return redirect()->route('homepage')->with('error', 'Não é formador.');
         }
@@ -86,7 +78,7 @@ class AcademyTraineesController extends Controller
         // Get trainees enrolled in trainer's classes
         $query = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
             $q->whereIn('class_id', $trainerClassIds);
-        })->with(['candidate', 'user']);
+        })->with(['candidate:id,nome_completo,email', 'user:id,name,email']);
 
         // Filter by status
         if ($request->has('status') && $request->status) {
@@ -120,10 +112,12 @@ class AcademyTraineesController extends Controller
     public function show($id)
     {
         $user = Auth::user();
-        $userRole = $user->roles->first()?->name;
 
-        // Check if user is a trainer (not AcademyDirector or other admin roles)
-        $isTrainer = $userRole === 'Trainer';
+        // Check if user is a trainer (not AcademyDirector or other admin roles).
+        // LF-100410 — pelo papel (hasRole), não pelo primeiro da lista: um
+        // formador com outro papel à frente saltava a verificação da turma.
+        $isTrainer = $user->hasRole('Trainer')
+            && !$user->hasAnyRole(['AcademyDirector', 'CEO', 'SuperAdmin']);
 
         if ($isTrainer) {
             // For trainers, verify they can view this trainee
@@ -141,8 +135,9 @@ class AcademyTraineesController extends Controller
                 $q->whereIn('class_id', $trainerClassIds);
             })
             ->with([
-                'candidate',
-                'user',
+                // LF-100410 — só o que a ficha mostra (antes: NIF, CC, morada, IBAN…).
+                'candidate:id,nome_completo,email,cargo_pretendido',
+                'user:id,name,email,agent_code',
                 'enrollments.academyClass',
                 'enrollments.evaluations.module',
                 'quizAttempts.quiz.module',
@@ -161,8 +156,9 @@ class AcademyTraineesController extends Controller
         } else {
             // For AcademyDirector and other admin roles, allow viewing any trainee
             $trainee = AcademyTrainee::with([
-                'candidate',
-                'user',
+                // LF-100410 — só o que a ficha mostra (antes: NIF, CC, morada, IBAN…).
+                'candidate:id,nome_completo,email,cargo_pretendido',
+                'user:id,name,email,agent_code',
                 'enrollments.academyClass',
                 'enrollments.evaluations.module',
                 'quizAttempts.quiz.module',

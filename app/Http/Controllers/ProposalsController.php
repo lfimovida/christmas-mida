@@ -21,6 +21,7 @@ use App\Services\DocumentStorageService;
 use App\Services\ProcessAssignmentService;
 use App\Services\Reminders\ClientContactVisibility;
 use App\Support\ClientIdentityScrubber;
+use App\Support\CommissionMonthLock;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -197,6 +198,14 @@ class ProposalsController extends Controller
                 ->toArray();
             $policyUsers = \App\Models\User::whereIn('id', $policyOwnerIds)->get(['id', 'name'])->sortBy('name')->values();
 
+            // LF-100341 — o Coordenador vê a produção da rede toda menos a
+            // pessoal do CEO (ProductionScope): o CEO também sai dos filtros.
+            if (\App\Support\ProductionScope::appliesTo($user)) {
+                $excludedOwners = \App\Support\ProductionScope::excludedOwnerIds();
+                $users = $users->reject(fn ($u) => in_array((int) $u->id, $excludedOwners, true))->values();
+                $policyUsers = $policyUsers->reject(fn ($u) => in_array((int) $u->id, $excludedOwners, true))->values();
+            }
+
         } else if ($user_role == 'AdministrativeCoordinator') {
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
             $statuses = ProposalStatus::insuranceStatuses();
@@ -256,6 +265,10 @@ class ProposalsController extends Controller
                     'insuranceProposal.policyHolder:id,insurance_proposal_id,name',
                 ])
                 ->byBusinessSectorSlug($businessSector->slug);
+
+            // LF-100341 — para um coordenador, a rede sem as propostas pessoais
+            // do CEO (as que ele criou). Para os outros papéis não muda nada.
+            \App\Support\ProductionScope::forViewer($user, $proposalsQuery, 'proposals.creator_id');
 
             // The Equipa tab reports on the viewer's DIRECT subordinates, while
             // this page's own scope is the whole structure below them. On "Todos"
@@ -426,6 +439,9 @@ class ProposalsController extends Controller
                     // Only insurance policies (not funding policies)
                     $q->where('business_sector_id', $businessSector->id);
                 });
+
+            // LF-100341 — as apólices do CEO ficam fora da carteira do coordenador.
+            \App\Support\ProductionScope::forViewer($user, $policiesQuery, 'policies.user_id');
 
             // Apply user filter for policies. See the note on $requestedUserIds
             // above: same narrowing, so a team counter and this list agree.
@@ -911,6 +927,14 @@ class ProposalsController extends Controller
             if ($proposal->business_sector_id == 2) {
                 return redirect()->route('proposal.review-funding-specific', ['id' => $id]);
             }
+            abort(404);
+        }
+
+        // LF-100341 — a mesma regra da lista «Rever Propostas»: uma proposta
+        // criada pelo CEO é produção pessoal dele e um coordenador não a abre,
+        // nem digitando o id. Sem isto o detalhe mostrava a proposta e, através
+        // dela, a apólice que reviewPolicy() já recusa.
+        if (! \App\Support\ProductionScope::viewerMaySee($user, $proposal->creator_id !== null ? (int) $proposal->creator_id : null)) {
             abort(404);
         }
 
@@ -1424,22 +1448,98 @@ class ProposalsController extends Controller
 
         $oldStatus = $proposal->status;
         $policy = $existingPolicy; // Use existing policy if it exists
-        if ($newStatus->slug == 'insurance-approved' && !$existingPolicy) {
-            $policyNumber = $proposal->proposalDetails->insuranceType->rv_code . '/' . $validatedData['number'];
 
-            $policy = Policy::create([
-                'number' => $policyNumber,
-                'start_date' => Carbon::now(),
-                'base_api' => $validatedData['base_api'],
-                'complementary_api' => $validatedData['complementary_api'],
-                'insurance_type_id' => $proposal->proposalDetails->insurance_type_id,
-                'policy_status_id' => PolicyStatus::where('slug', 'active')->first()->id,
-                'payment_splitting_id' => $proposal->proposalDetails->payment_splitting_id,
-                'user_id' => $proposal->creator_id,
-                'proposal_id'  => $proposal->id,
-                'taxpayer_number' => $proposal->proposalDetails->policyHolder->taxpayer_number
-            ]);
+        // LF-100155 — everything that writes goes inside one transaction.
+        //
+        // `number`, `base_api` and `complementary_api` below are read straight
+        // out of $validatedData, and the rules that are meant to require them
+        // are closures. A closure rule is NOT implicit, so Laravel's
+        // presentOrRuleIsImplicit() skips it entirely when the key is absent
+        // from the request — an absent key reaches this code unvalidated. The
+        // policy is created here but the proposal's own status is only saved
+        // further down, so anything failing in between used to leave an
+        // ORPHANED Policy: the proposal never advanced, and every retry then
+        // hit `abort(403, 'Cannot edit proposal that already has a policy')`,
+        // stranding the process for good.
+        //
+        // Guarding each read with `?? null` instead would be worse, not better:
+        // `null` on `number` is exactly how a malformed "RV01/" policy number
+        // would get minted. The right shape is to keep failing loudly and leave
+        // nothing behind.
+        $policyWasCreated = false;
+        $policyNumber = null;
+        $pdeadsConsultant = null;
+        $pdeadsPoliciesCount = 0;
 
+        DB::transaction(function () use (
+            $proposal,
+            $newStatus,
+            $existingPolicy,
+            $validatedData,
+            &$policy,
+            &$policyWasCreated,
+            &$policyNumber,
+            &$pdeadsConsultant,
+            &$pdeadsPoliciesCount
+        ) {
+            if ($newStatus->slug == 'insurance-approved' && !$existingPolicy) {
+                $policyNumber = $proposal->proposalDetails->insuranceType->rv_code . '/' . $validatedData['number'];
+
+                $policy = Policy::create([
+                    'number' => $policyNumber,
+                    'start_date' => Carbon::now(),
+                    'base_api' => $validatedData['base_api'],
+                    'complementary_api' => $validatedData['complementary_api'],
+                    'insurance_type_id' => $proposal->proposalDetails->insurance_type_id,
+                    'policy_status_id' => PolicyStatus::where('slug', 'active')->first()->id,
+                    'payment_splitting_id' => $proposal->proposalDetails->payment_splitting_id,
+                    'user_id' => $proposal->creator_id,
+                    'proposal_id'  => $proposal->id,
+                    'taxpayer_number' => $proposal->proposalDetails->policyHolder->taxpayer_number
+                ]);
+                $policyWasCreated = true;
+
+                // Check if consultant reached 5 active policies (PDEADS eligibility - LF-030)
+                // Only the write happens here; the email is sent after commit.
+                try {
+                    $consultant = \App\Models\User::find($policy->user_id);
+                    if ($consultant && $consultant->hasRole('Consultant') && is_null($consultant->pdeads_eligible_at)) {
+                        $activePoliciesCount = \App\Models\Policy::where('user_id', $consultant->id)
+                            ->whereNull('cancel_date')
+                            ->count();
+
+                        if ($activePoliciesCount >= 5) {
+                            // Atomic update: only proceeds if pdeads_eligible_at is still null (race condition prevention)
+                            $updated = \App\Models\User::where('id', $consultant->id)
+                                ->whereNull('pdeads_eligible_at')
+                                ->update(['pdeads_eligible_at' => now()]);
+
+                            if ($updated) {
+                                $pdeadsConsultant = $consultant;
+                                $pdeadsPoliciesCount = $activePoliciesCount;
+                            }
+                        }
+                    }
+                } catch (\Exception $e) {
+                    \Illuminate\Support\Facades\Log::warning('Failed to process PDEADS eligibility check: ' . $e->getMessage());
+                }
+            }
+
+            $proposal->proposal_status_id = $newStatus->id;
+            $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
+                'proposal_status_id' => $newStatus->id,
+                'user_id' => auth()->user()->id,
+                'description' => $validatedData['notes'] ?? null
+            ]));
+
+            $proposal->save();
+        });
+
+        // Notifications are dispatched only once the transaction has committed.
+        // EmailNotificationService::send() swallows every exception internally,
+        // so it can never be the cause of a rollback — but sending from inside
+        // the transaction would announce a policy that could still be undone.
+        if ($policyWasCreated) {
             // Send policy created notification
             try {
                 \App\Services\EmailNotificationService::send('policy_created', [
@@ -1472,41 +1572,18 @@ class ProposalsController extends Controller
                 \Illuminate\Support\Facades\Log::warning('Failed to send policy created client notification: ' . $e->getMessage());
             }
 
-            // Check if consultant reached 5 active policies (PDEADS eligibility - LF-030)
-            try {
-                $consultant = \App\Models\User::find($policy->user_id);
-                if ($consultant && $consultant->hasRole('Consultant') && is_null($consultant->pdeads_eligible_at)) {
-                    $activePoliciesCount = \App\Models\Policy::where('user_id', $consultant->id)
-                        ->whereNull('cancel_date')
-                        ->count();
-
-                    if ($activePoliciesCount >= 5) {
-                        // Atomic update: only proceeds if pdeads_eligible_at is still null (race condition prevention)
-                        $updated = \App\Models\User::where('id', $consultant->id)
-                            ->whereNull('pdeads_eligible_at')
-                            ->update(['pdeads_eligible_at' => now()]);
-
-                        if ($updated) {
-                            \App\Services\EmailNotificationService::send('pdeads_eligible', [
-                                'consultant_name' => $consultant->name,
-                                'active_policies_count' => $activePoliciesCount,
-                                'eligible_since' => now()->format('d/m/Y'),
-                            ], $policy);
-                        }
-                    }
+            if ($pdeadsConsultant) {
+                try {
+                    \App\Services\EmailNotificationService::send('pdeads_eligible', [
+                        'consultant_name' => $pdeadsConsultant->name,
+                        'active_policies_count' => $pdeadsPoliciesCount,
+                        'eligible_since' => now()->format('d/m/Y'),
+                    ], $policy);
+                } catch (\Exception $e) {
+                    \Illuminate\Support\Facades\Log::warning('Failed to send PDEADS eligibility notification: ' . $e->getMessage());
                 }
-            } catch (\Exception $e) {
-                \Illuminate\Support\Facades\Log::warning('Failed to process PDEADS eligibility check: ' . $e->getMessage());
             }
         }
-        $proposal->proposal_status_id = $newStatus->id;
-        $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
-            'proposal_status_id' => $newStatus->id,
-            'user_id' => auth()->user()->id,
-            'description' => $validatedData['notes']
-        ]));
-
-        $proposal->save();
 
         // Send email notification
         try {
@@ -1856,41 +1933,67 @@ class ProposalsController extends Controller
 
         $oldStatus = $proposal->status;
         $newStatus = ProposalStatus::where('id', $validatedData['new_status'])->first();
-        // LF-349: the number is assigned once and never changes. The form posts
-        // it back on every submit (the field is read-only and pre-filled), and a
-        // process that already carries a number has had it quoted to the client,
-        // to the bank and on its documents — so an already-numbered process keeps
-        // what it has, whatever the request says. Only a process that somehow
-        // reached this screen without one is numbered here.
-        if (!$proposal->number) {
-            $proposal->number = !empty($validatedData['number'])
-                ? $validatedData['number']
-                : Proposal::generateNumber();
-        }
-        $proposal->proposal_status_id = $newStatus->id;
-        $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
-            'proposal_status_id' => $newStatus->id,
-            'user_id' => auth()->user()->id,
-            'description' => $validatedData['notes']
-        ]));
-        $proposal->save();
 
+        // LF-100155 — everything that writes goes inside one transaction.
+        //
+        // `deed_date` and `deed_amount` below are read straight out of
+        // $validatedData, and the rules that are meant to require them are
+        // closures. A closure rule is NOT implicit, so Laravel's
+        // presentOrRuleIsImplicit() skips it entirely when the key is absent
+        // from the request — an absent key reaches this code unvalidated. That
+        // read sits AFTER $proposal->save(), so without a transaction a request
+        // that dies there left the process on "Escriturado", with a history row
+        // and no funding at all — and that status is what feeds the commission
+        // engine and fundings:audit-producers.
+        //
+        // Guarding each read with `?? null` instead would be worse, not better:
+        // it would turn a loud failure into a deed silently dated today
+        // (Carbon::parse(null) === now()) for a null amount. The right shape is
+        // to keep failing loudly and leave nothing behind.
         $funding = null;
-        if ($newStatus->slug == 'funding-deeded') {
-            $funding = Funding::create([
-                // The process's own number, not the posted one: the financiamento
-                // and the processo must answer to the same reference (LF-349).
-                'number' => $proposal->number,
-                // Responsável → Criador, both gated on being able to earn. No
-                // confirmation dialog on this path (it is a single status change,
-                // not the financeira's bulk screen), so an unattributable process
-                // lands here silently and is picked up by fundings:audit-producers.
-                'user_id' => \App\Services\ProcessAssignmentService::fundingProducerId($proposal),
-                'deed_date' => Carbon::parse($validatedData['deed_date']),
-                'deed_amount' => $validatedData['deed_amount'],
-                'proposal_id'  => $proposal->id,
-            ]);
 
+        DB::transaction(function () use ($proposal, $newStatus, $validatedData, &$funding) {
+            // LF-349: the number is assigned once and never changes. The form posts
+            // it back on every submit (the field is read-only and pre-filled), and a
+            // process that already carries a number has had it quoted to the client,
+            // to the bank and on its documents — so an already-numbered process keeps
+            // what it has, whatever the request says. Only a process that somehow
+            // reached this screen without one is numbered here.
+            if (!$proposal->number) {
+                $proposal->number = !empty($validatedData['number'])
+                    ? $validatedData['number']
+                    : Proposal::generateNumber();
+            }
+            $proposal->proposal_status_id = $newStatus->id;
+            $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
+                'proposal_status_id' => $newStatus->id,
+                'user_id' => auth()->user()->id,
+                'description' => $validatedData['notes'] ?? null
+            ]));
+            $proposal->save();
+
+            if ($newStatus->slug == 'funding-deeded') {
+                $funding = Funding::create([
+                    // The process's own number, not the posted one: the financiamento
+                    // and the processo must answer to the same reference (LF-349).
+                    'number' => $proposal->number,
+                    // Responsável → Criador, both gated on being able to earn. No
+                    // confirmation dialog on this path (it is a single status change,
+                    // not the financeira's bulk screen), so an unattributable process
+                    // lands here silently and is picked up by fundings:audit-producers.
+                    'user_id' => \App\Services\ProcessAssignmentService::fundingProducerId($proposal),
+                    'deed_date' => Carbon::parse($validatedData['deed_date']),
+                    'deed_amount' => $validatedData['deed_amount'],
+                    'proposal_id'  => $proposal->id,
+                ]);
+            }
+        });
+
+        // Notifications are dispatched only once the transaction has committed.
+        // EmailNotificationService::send() swallows every exception internally,
+        // so it can never be the cause of a rollback — but sending from inside
+        // the transaction would announce work that could still be undone.
+        if ($funding) {
             // Send funding created notification
             try {
                 \App\Services\EmailNotificationService::send('funding_created', [
@@ -1976,28 +2079,20 @@ class ProposalsController extends Controller
             // Delete associated policy if exists (cascade)
             $policy = Policy::where('proposal_id', $proposal->id)->first();
             if ($policy) {
-                // #region agent log
-                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'E','location'=>'ProposalsController.php:866','message'=>'Before policy payments access in proposal delete','data'=>['policy_id'=>$policy->id],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                // #endregion
                 // Delete policy payments
                 try {
                     $paymentsRelation = $policy->payments();
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'E','location'=>'ProposalsController.php:870','message'=>'Policy payments relation result','data'=>['is_null'=>is_null($paymentsRelation),'type'=>gettype($paymentsRelation)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
                     if ($paymentsRelation !== null) {
                         $paymentsRelation->delete();
                     } else {
                         \App\Models\PolicyPayment::where('policy_id', $policy->id)->delete();
                     }
                 } catch (\Exception $e) {
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'E','location'=>'ProposalsController.php:876','message'=>'Policy payments error','data'=>['error'=>$e->getMessage(),'trace'=>$e->getTraceAsString()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
                     \App\Models\PolicyPayment::where('policy_id', $policy->id)->delete();
                 }
-                // Delete commission policies if they exist
-                \App\Models\CommissionPolicy::where('policy_number', $policy->number)->delete();
+                // Delete commission policies if they exist — excepto as de
+                // meses pagos, que são o histórico do que foi pago (LF-100434).
+                CommissionMonthLock::deleteOpenCommissionPolicies((string) $policy->number, ['entry' => 'ProposalsController::deleteInsuranceProposal', 'user_id' => $user->id]);
                 $policy->delete();
             }
 
@@ -2009,15 +2104,9 @@ class ProposalsController extends Controller
 
             // Delete insurance proposal details and related data
             if ($insuranceProposal) {
-                // #region agent log
-                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'B','location'=>'ProposalsController.php:880','message'=>'Before policyHolder access','data'=>['insurance_proposal_id'=>$insuranceProposal->id,'has_policyholder_method'=>method_exists($insuranceProposal, 'policyHolder')],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                // #endregion
                 // Delete policyholder using relationship method
                 try {
                     $policyHolderRelation = $insuranceProposal->policyHolder();
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'B','location'=>'ProposalsController.php:883','message'=>'policyHolder relation result','data'=>['is_null'=>is_null($policyHolderRelation),'type'=>gettype($policyHolderRelation)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
                     if ($policyHolderRelation !== null) {
                         $policyHolder = $policyHolderRelation->first();
                         if ($policyHolder) {
@@ -2025,21 +2114,12 @@ class ProposalsController extends Controller
                         }
                     }
                 } catch (\Exception $e) {
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'B','location'=>'ProposalsController.php:890','message'=>'policyHolder error','data'=>['error'=>$e->getMessage(),'trace'=>$e->getTraceAsString()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
                     // Ignore if relationship doesn't exist
                 }
 
-                // #region agent log
-                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'C','location'=>'ProposalsController.php:894','message'=>'Before insuredPeople access','data'=>['insurance_proposal_id'=>$insuranceProposal->id],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                // #endregion
                 // Delete insured people using relationship method
                 try {
                     $insuredPeopleRelation = $insuranceProposal->insuredPeople();
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'C','location'=>'ProposalsController.php:897','message'=>'insuredPeople relation result','data'=>['is_null'=>is_null($insuredPeopleRelation),'type'=>gettype($insuredPeopleRelation)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
                     if ($insuredPeopleRelation !== null) {
                         $insuredPeople = $insuredPeopleRelation->get();
                         if ($insuredPeople && $insuredPeople->count() > 0) {
@@ -2049,9 +2129,6 @@ class ProposalsController extends Controller
                         }
                     }
                 } catch (\Exception $e) {
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'C','location'=>'ProposalsController.php:906','message'=>'insuredPeople error','data'=>['error'=>$e->getMessage(),'trace'=>$e->getTraceAsString()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
                     // Ignore if relationship doesn't exist
                 }
 
@@ -2062,16 +2139,10 @@ class ProposalsController extends Controller
                     // Ignore if relationship doesn't exist
                 }
 
-                // #region agent log
-                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'A','location'=>'ProposalsController.php:914','message'=>'Before insuranceDetails access','data'=>['insurance_proposal_id'=>$insuranceProposal->id,'insurance_type_id'=>$insuranceProposal->insurance_type_id],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                // #endregion
                 // Delete insurance details (HealthHolpitalizationProposal, etc.)
                 // insuranceDetails() can return null, so check first
                 try {
                     $insuranceDetailsMethod = $insuranceProposal->insuranceDetails();
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'A','location'=>'ProposalsController.php:917','message'=>'insuranceDetails method result','data'=>['is_null'=>is_null($insuranceDetailsMethod),'type'=>gettype($insuranceDetailsMethod)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
                     if ($insuranceDetailsMethod !== null) {
                         $insuranceDetails = $insuranceDetailsMethod->first();
                         if ($insuranceDetails) {
@@ -2079,9 +2150,6 @@ class ProposalsController extends Controller
                         }
                     }
                 } catch (\Exception $e) {
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'A','location'=>'ProposalsController.php:924','message'=>'insuranceDetails error','data'=>['error'=>$e->getMessage(),'trace'=>$e->getTraceAsString()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
                     // Ignore if relationship doesn't exist
                 }
 
@@ -2111,6 +2179,29 @@ class ProposalsController extends Controller
                 'message' => 'Insurance proposal deleted successfully',
             ]);
 
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException|\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            // LF-100206: um id que não existe (ou que não é de seguros) é 404 para quem
+            // pede JSON — o catch genérico abaixo transformava-o em HTTP 500.
+            DB::rollBack();
+
+            // Revisão E2: o ecrã de revisão apaga por Inertia, e um 404 é renderizado
+            // como PÁGINA (Errors/Private404), o que trocava o ecrã todo e não corria
+            // nem o onSuccess nem o onError. Para o Inertia vai-se para a lista com
+            // a mensagem em pt-PT (o porquê de não ser back() está logo abaixo).
+            if (request()->header('X-Inertia')) {
+                // Revisão: back() NÃO serve aqui. O único chamador é a própria página
+                // do registo, por isso voltar atrás é voltar ao detalhe do que acabou
+                // de se tentar apagar — que faz findOrFail e devolve o Private404,
+                // renderizado fora do middleware do Inertia e sem props (ver o
+                // comentário no bootstrap/app.php): o aviso era consumido sem nunca
+                // aparecer e o utilizador ficava num 404 mudo. Vai para a lista, como
+                // o caminho de sucesso já fazia, e leva a mensagem no flash.
+                return redirect()->route('proposal.review')
+                    ->with('error', 'Esta proposta já não existe.')
+                    ->withErrors(['message' => 'Esta proposta já não existe.', 'error' => 'Esta proposta já não existe.']);
+            }
+
+            throw $e;
         } catch (\Exception $e) {
             DB::rollBack();
             Log::error('Error deleting insurance proposal: ' . $e->getMessage(), [
@@ -2190,10 +2281,26 @@ class ProposalsController extends Controller
             // Delete proposal status history
             ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
 
+            // A conversa WhatsApp, como em ProcessManagementController::delete:
+            // a FK é nullOnDelete, e sem isto as linhas ficavam sem processo,
+            // com o telefone, o texto e — desde o LF-100371 — o caminho de um
+            // ficheiro do cliente que nenhum ecrã nem retirada voltaria a alcançar.
+            \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
+
+            // The process emails (LF-100372): no foreign key either.
+            \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
+            // Os emails ao cliente (LF-1459): também sem chave estrangeira.
+            \App\Services\ProcessClientEmailService::deleteRowsFor((int) $proposal->id);
+
             // Delete the proposal
             $proposal->delete();
 
             DB::commit();
+
+            // Os ficheiros da conversa (LF-100371), depois do commit.
+            \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
+            \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
+            \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
 
             Log::info('Funding proposal deleted by CEO', [
                 'proposal_id' => $id,
@@ -2500,6 +2607,12 @@ class ProposalsController extends Controller
         // Consultant can only view their own policies
         if ($user_role == 'Consultant' && $policy->user_id != $user->id) {
             abort(403, 'You can only view your own policies');
+        }
+
+        // LF-100341 — um coordenador não abre uma apólice da produção pessoal
+        // do CEO (ProductionScope), nem digitando o id.
+        if (! \App\Support\ProductionScope::viewerMaySee($user, $policy->user_id !== null ? (int) $policy->user_id : null)) {
+            abort(404);
         }
 
         // DE and DDJ can view their own and team's policies

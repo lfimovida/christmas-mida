@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -50,6 +51,19 @@ class RealEstateProcess extends Model
         'marketing_listing_text_updated_by' => 'integer',
         'marketing_listing_text_updated_at' => 'datetime',
         'auto_advance_enabled' => 'boolean',
+        // LF-100244 — ligação à análise de crédito.
+        'credit_proposal_id' => 'integer',
+        'credit_offer_id' => 'integer',
+        // LF-100383 — the property-documents round, closed by a button.
+        'property_docs_approved_at' => 'datetime',
+        'property_docs_approved_by' => 'integer',
+        'property_docs_returned_at' => 'datetime',
+        'property_docs_returned_by' => 'integer',
+        'credit_handoff_at' => 'datetime',
+        'credit_handoff_by' => 'integer',
+        'credit_approval_document_id' => 'integer',
+        'credit_approval_registered_at' => 'datetime',
+        'credit_approval_registered_by' => 'integer',
     ];
 
     /** Slug do sector de negócio criado pelo BusinessSectorSeeder. */
@@ -642,6 +656,32 @@ class RealEstateProcess extends Model
     }
 
     /**
+     * Why offers can't be taken yet, or null when they can. Offers open with the
+     * listing: before «Anúncio do Imóvel» a public link would only show the buyer
+     * «já não recebe propostas», and a manual offer would reach the owner before
+     * the property is on the market (Ricardo, 28/09/2026). Terminal stages keep
+     * the old rule (gate only).
+     */
+    public function offersBlockReason(): ?string
+    {
+        // The stage first: reaching «Anúncio do Imóvel» already requires the
+        // gate, so before it this is the one sentence that is true in full —
+        // «abrem depois do RGPD» read as if the RGPD alone would open them.
+        $current = array_search($this->stage, self::STAGES, true);
+        $advertising = array_search(self::ADVERTISING_STAGE, self::STAGES, true);
+
+        if ($current !== false && $current < $advertising) {
+            return 'As propostas de compra só abrem quando o processo chegar a «' . self::ADVERTISING_STAGE . '».';
+        }
+
+        if ($reason = $this->gateBlockReason()) {
+            return $reason . ' As propostas de compra abrem depois disso.';
+        }
+
+        return null;
+    }
+
+    /**
      * Data/hora (Lisboa) do próximo lembrete automático ao proprietário, ou
      * null quando não há lembrete a sair: processo fechado, lembretes
      * desligados, pendência do lado da L&F/consultor ou proprietário sem email.
@@ -770,6 +810,19 @@ class RealEstateProcess extends Model
         return $this->assignee ?? $this->creator;
     }
 
+    /**
+     * Who is told when the owner acts (LF-100383, Ricardo 28/09/2026): the
+     * consultant the card shows — assigned, else who created the process —
+     * and the CEO when neither exists any more, so the notice never goes to
+     * nobody. Read by EmailNotificationService as the type's
+     * `user_related_field` (same pattern as Proposal::structure_ddj_id).
+     */
+    public function getResponsibleConsultantIdAttribute(): ?int
+    {
+        return $this->responsibleConsultant()?->id
+            ?? User::role('CEO')->orderBy('id')->value('id');
+    }
+
     // ------------------------------------------- documentos do imóvel (F3)
 
     /** `documents.document_type` do material de marketing do imóvel. */
@@ -839,24 +892,27 @@ class RealEstateProcess extends Model
      *
      * Uma consulta para a lista e uma para os ficheiros — nunca uma por linha.
      *
+     * **Several files per row (LF-100383, as in credit).** A row lists every
+     * file sent for it — the team's (approved on upload) and the owner's
+     * (draft → submitted → approved/rejected). Nothing replaces anything.
+     *
      * **O que já foi entregue nunca desaparece (M1).** A lista que se aplica ao
      * processo pode mudar por baixo dele — basta alguém criar no backoffice uma
      * lista própria para o tipo do imóvel, ou mudar o tipo do imóvel — e as
-     * linhas novas têm ids novos. Cruzar só por id fazia os seis documentos que
-     * o proprietário entregou desaparecerem do processo e a etapa voltar a
-     * «incompleta». Por isso o cruzamento é em dois tempos:
+     * linhas novas têm ids novos. Por isso o cruzamento é em dois tempos:
      *
      *  1. **por id** — o caso normal;
-     *  2. **por título** — um ficheiro entregue para «Caderneta Predial» numa
-     *     lista antiga preenche a «Caderneta Predial» da lista nova. É
-     *     literalmente o mesmo documento, e o título é a identidade que a pessoa
-     *     vê. A linha mostra de onde veio (`delivered_under`), para não haver
-     *     magia escondida.
+     *  2. **por título** — os ficheiros entregues para «Caderneta Predial» numa
+     *     lista antiga juntam-se à «Caderneta Predial» da lista nova. A linha
+     *     mostra de onde vieram (`delivered_under`).
+     *
+     * INVARIANTE: um ficheiro está NO MÁXIMO numa linha. A fila de órfãos de um
+     * título é consumida pela primeira linha com esse título (H2): duas linhas
+     * iguais são um erro de configuração, nunca dois «entregues» com o mesmo
+     * ficheiro.
      *
      * O que sobra — entregue e sem correspondência na lista atual — vem no fim,
-     * com `applies_now = false` e `is_required = false`: fica visível e
-     * descarregável, mas não conta para a checklist estar completa, porque a
-     * L&F decidiu que já não é pedido.
+     * uma linha por ficheiro, com `applies_now = false` e `is_required = false`.
      *
      * @return \Illuminate\Support\Collection<int, array<string, mixed>>
      */
@@ -870,29 +926,8 @@ class RealEstateProcess extends Model
             ->get();
 
         $currentIds = $required->pluck('id')->all();
+        $returnedAt = $this->property_docs_returned_at;
 
-        // Only APPROVED files count (LF-100242, 23/09/2026). What the owner
-        // sends by link waits for the consultant and rides along its row as
-        // `received` — visible, never counted, so a wrong file cannot close the
-        // checklist and push the process to marketing on its own.
-        [$approved, $unreviewed] = $uploads->partition(fn (Document $d) => $d->review_status === 'approved');
-        $uploads = $approved;
-        $receivedByRequiredId = [];
-        foreach ($unreviewed as $doc) {
-            $receivedByRequiredId[(int) $doc->property_required_document_id] ??= $doc;
-        }
-
-        // INVARIANTE: um ficheiro preenche NO MÁXIMO uma linha.
-        //
-        // Não é uma coincidência da normalização — é a regra, e está imposta
-        // pela estrutura: cada ficheiro entra numa fila, e ser atribuído a uma
-        // linha **consome-o** dessa fila. Antes, atribuir só anotava o id num
-        // array que mais ninguém lia durante o `map`, por isso duas linhas com
-        // a mesma chave recebiam o MESMO documento, a checklist dava-se por
-        // completa e o processo avançava sozinho para o marketing com
-        // documentos por entregar (H2). Duas linhas iguais são um erro de
-        // configuração; o que não pode acontecer é esse erro virar uma etapa
-        // concluída em falso.
         $byRequiredId = [];
         $byTitle = [];
 
@@ -908,49 +943,34 @@ class RealEstateProcess extends Model
             $byTitle[PropertyRequiredDocument::titleKey($doc->propertyRequiredDocument?->title)][] = $doc;
         }
 
-        /** Tira o primeiro ficheiro de uma fila — e tira-o mesmo. */
-        $take = function (array &$queues, string|int $key): ?Document {
-            if (empty($queues[$key])) {
-                return null;
-            }
-
-            return array_shift($queues[$key]);
-        };
-
-        $rows = $required->map(function (PropertyRequiredDocument $item) use (&$byRequiredId, &$byTitle, $take, $receivedByRequiredId) {
-            $doc = $take($byRequiredId, (int) $item->id);
+        $rows = $required->map(function (PropertyRequiredDocument $item) use (&$byRequiredId, &$byTitle, $returnedAt) {
+            $files = $byRequiredId[(int) $item->id] ?? [];
             $deliveredUnder = null;
+            $key = PropertyRequiredDocument::titleKey($item->title);
 
-            if (! $doc) {
-                $doc = $take($byTitle, PropertyRequiredDocument::titleKey($item->title));
-                if ($doc) {
-                    $deliveredUnder = $doc->propertyRequiredDocument?->property_type;
-                }
+            if (! empty($byTitle[$key])) {
+                // Consumed here, so a second row with the same title gets none.
+                $orphans = $byTitle[$key];
+                unset($byTitle[$key]);
+                $deliveredUnder = $orphans[0]->propertyRequiredDocument?->property_type;
+                $files = collect($files)->concat($orphans)->sortByDesc('id')->values()->all();
             }
 
-            $received = $doc ? null : ($receivedByRequiredId[(int) $item->id] ?? null);
-
-            return self::checklistRow($item->id, $item->title, $item->subtitle, (bool) $item->is_required, true, $doc, $deliveredUnder, null, $received);
+            return self::checklistRow($item->id, $item->title, $item->subtitle, (bool) $item->is_required, true, $files, $deliveredUnder, null, $returnedAt);
         })->values();
 
         // O que sobrou nas filas dos órfãos: entregue, já não pedido. Visível e
-        // descarregável, fora da contagem.
-        //
-        // Se o título for quase igual ao de uma linha que ficou por preencher
-        // — «Certidão» entregue contra «Certidao» pedida —, o ecrã assinala-o.
-        // De propósito NÃO se cruzam: dobrar acentos arriscava juntar dois
-        // documentos diferentes, e o erro por defeito é o seguro. Mas quem está
-        // a olhar tem de ver a parecença, senão é o proprietário que paga a
-        // entregar outra vez o que já entregou.
-        $undeliveredLoose = $rows
+        // descarregável, fora da contagem. Se o título for quase igual ao de uma
+        // linha por aprovar, o ecrã assinala-o — de propósito NÃO se cruzam.
+        $unapprovedLoose = $rows
             ->filter(fn (array $row) => $row['applies_now'] && $row['document'] === null)
             ->mapWithKeys(fn (array $row) => [PropertyRequiredDocument::looseTitleKey($row['title']) => $row['title']]);
 
         $extras = collect($byTitle)
             ->flatten()
-            ->map(function (Document $d) use ($undeliveredLoose) {
+            ->map(function (Document $d) use ($unapprovedLoose, $returnedAt) {
                 $title = $d->propertyRequiredDocument?->title ?? 'Documento entregue';
-                $nearMatch = $undeliveredLoose->get(PropertyRequiredDocument::looseTitleKey($title));
+                $nearMatch = $unapprovedLoose->get(PropertyRequiredDocument::looseTitleKey($title));
 
                 return self::checklistRow(
                     $d->property_required_document_id,
@@ -958,11 +978,10 @@ class RealEstateProcess extends Model
                     'Entregue pelo proprietário. Já não faz parte da checklist deste imóvel.',
                     false,
                     false,
-                    $d,
+                    [$d],
                     $d->propertyRequiredDocument?->property_type,
-                    // Só quando os títulos não são MESMO o mesmo (esses já
-                    // teriam sido cruzados acima).
-                    $nearMatch !== $title ? $nearMatch : null
+                    $nearMatch !== $title ? $nearMatch : null,
+                    $returnedAt
                 );
             })
             ->values();
@@ -970,18 +989,45 @@ class RealEstateProcess extends Model
         return $rows->concat($extras)->values();
     }
 
-    /** Uma linha da checklist, na forma que o ecrã recebe. */
+    /**
+     * Uma linha da checklist, na forma que o ecrã recebe.
+     *
+     * @param  array<int, Document>  $files  newest first
+     */
     private static function checklistRow(
         $id,
         string $title,
         ?string $subtitle,
         bool $isRequired,
         bool $appliesNow,
-        ?Document $doc,
+        array $files,
         ?string $deliveredUnder,
         ?string $nearMatchTitle = null,
-        ?Document $received = null
+        $returnedAt = null
     ): array {
+        $isOwner = fn (Document $d) => $d->created_by === null;
+        $status = fn (Document $d) => $d->review_status ?: 'pending';
+
+        $approved = collect($files)->first(fn (Document $d) => $status($d) === 'approved');
+        $ownerFiles = collect($files)->filter($isOwner);
+        $pending = $ownerFiles->filter(fn (Document $d) => $d->submitted_at !== null && $status($d) === 'pending');
+        $drafts = $ownerFiles->filter(fn (Document $d) => $d->submitted_at === null && $status($d) === 'pending');
+        $rejected = $ownerFiles->filter(fn (Document $d) => $status($d) === 'rejected');
+        // A rejection blocks «Concluir e aprovar» only until it has been sent
+        // back to the owner: after «Devolver» the row is simply missing again.
+        // (In credit a rejected file the client leaves behind returns the
+        // documentation a second time — not repeated here.)
+        $rejectedOpen = $rejected->filter(fn (Document $d) => $returnedAt === null
+            || ($d->reviewed_at !== null && \Illuminate\Support\Carbon::parse($d->reviewed_at)->gt($returnedAt)));
+        // A row already accepted stays accepted: an extra file the owner added
+        // and the consultant turned down is informative only — it neither
+        // forces «Devolver» nor blocks «Concluir», and is not in the email
+        // (Ricardo, 28/09/2026).
+        if ($approved !== null) {
+            $rejectedOpen = collect();
+        }
+        $newestOwnerSubmitted = $ownerFiles->first(fn (Document $d) => $d->submitted_at !== null);
+
         return [
             'id' => $id,
             'title' => $title,
@@ -991,34 +1037,51 @@ class RealEstateProcess extends Model
             // checklist estar completa e o ecrã mostra-o à parte.
             'applies_now' => $appliesNow,
             'delivered_under' => $deliveredUnder,
-            // Título de uma linha por entregar que é quase igual a este (só
+            // Título de uma linha por aprovar que é quase igual a este (só
             // difere em acentos). Pista para quem olha, nunca um cruzamento.
             'near_match_title' => $nearMatchTitle,
-            'document' => $doc ? [
-                'id' => $doc->id,
-                'name' => $doc->name,
-                'uploaded_by' => $doc->creator?->name,
-                'uploaded_at_formatted' => $doc->created_at?->format('d-m-Y H:i:s'),
-            ] : null,
-            // What the owner sent by link and the consultant has not approved:
-            // 'pending' (to validate) or 'rejected' (with the reason he saw).
-            'received' => $received ? [
-                'id' => $received->id,
-                'name' => $received->name,
-                'status' => $received->review_status,
-                // false = the owner uploaded it but has not pressed «Submeter»
-                // yet: a draft the consultant does not see (as in credit).
-                'submitted' => $received->submitted_at !== null,
-                'note' => $received->review_note,
-                'uploaded_at_formatted' => $received->created_at?->format('d-m-Y H:i:s'),
-            ] : null,
+            // The row counts once ONE file on it is approved (the team's, or an
+            // owner file the consultant accepted). Kept as a single entry for
+            // the readers that only ask «is this row delivered?».
+            'document' => $approved ? self::checklistFile($approved) : null,
+            'files' => collect($files)->map(fn (Document $d) => self::checklistFile($d))->values()->all(),
+            'pending_count' => $pending->count(),
+            'draft_count' => $drafts->count(),
+            'rejected_open_count' => $rejectedOpen->count(),
+            // The owner's latest word on this row was turned down AND sent back
+            // to him: what he is asked to fix (email, reminder, his page). A
+            // rejection not yet returned stays the consultant's — the owner is
+            // only told on «Devolver ao proprietário», in one go.
+            'rejected_note' => $approved === null && $newestOwnerSubmitted && $status($newestOwnerSubmitted) === 'rejected'
+                && ! $rejectedOpen->contains($newestOwnerSubmitted)
+                ? ($newestOwnerSubmitted->review_note ?: 'rejeitado pelo consultor.')
+                : null,
+        ];
+    }
+
+    private static function checklistFile(Document $d): array
+    {
+        return [
+            'id' => $d->id,
+            'name' => $d->name,
+            'status' => $d->review_status ?: 'pending',
+            // false = the owner uploaded it but has not pressed «Submeter»
+            // yet: a draft the consultant does not see (as in credit).
+            'submitted' => $d->submitted_at !== null,
+            'note' => $d->review_note,
+            // Uploaded by the team: counts straight away, stays out of the
+            // validation round, and the owner cannot remove it.
+            'staff_upload' => $d->created_by !== null,
+            'uploaded_by' => $d->creator?->name,
+            'uploaded_at_formatted' => $d->created_at?->format('d-m-Y H:i:s'),
         ];
     }
 
     /**
      * What the owner still has to send: rows asked now, with no approved file
-     * and nothing waiting for validation — missing, or rejected (with the
-     * reason). Feeds the request email, the reminder and the pending side.
+     * and nothing waiting for validation — missing, a draft not submitted, or
+     * turned down (with the reason). Feeds the request email, the reminder and
+     * the pending side.
      *
      * @return array<int, array{id: int, title: string, is_required: bool, draft: bool, rejected_note: ?string}>
      */
@@ -1027,18 +1090,16 @@ class RealEstateProcess extends Model
         return $this->propertyDocumentChecklist()
             ->filter(fn (array $row) => $row['applies_now']
                 && $row['document'] === null
-                && ($row['received'] === null
-                    || $row['received']['status'] === 'rejected'
-                    || ! $row['received']['submitted']))
+                && $row['pending_count'] === 0
+                // Turned down but not sent back yet: the consultant's move.
+                && $row['rejected_open_count'] === 0)
             ->map(fn (array $row) => [
                 'id' => (int) $row['id'],
                 'title' => $row['title'],
                 'is_required' => (bool) $row['is_required'],
                 // Uploaded but not submitted: still his to do (press «Submeter»).
-                'draft' => $row['received'] !== null && ! $row['received']['submitted'] && $row['received']['status'] === 'pending',
-                'rejected_note' => $row['received'] !== null && $row['received']['status'] === 'rejected'
-                    ? ($row['received']['note'] ?: 'rejeitado pelo consultor.')
-                    : null,
+                'draft' => $row['draft_count'] > 0,
+                'rejected_note' => $row['rejected_note'],
             ])
             ->values()
             ->all();
@@ -1047,57 +1108,116 @@ class RealEstateProcess extends Model
     /** Owner files waiting for the consultant to approve or reject. */
     public function propertyDocumentsAwaitingReview(): int
     {
-        return $this->propertyDocumentChecklist()
-            ->filter(fn (array $row) => $row['applies_now']
-                && ($row['received']['status'] ?? null) === 'pending'
-                && ($row['received']['submitted'] ?? false))
-            ->count();
+        return (int) $this->propertyDocumentChecklist()
+            ->where('applies_now', true)
+            ->sum('pending_count');
     }
 
     private function propertyDocumentsPendingSide(): string
     {
-        $owesRequired = collect($this->propertyDocumentsOwedByOwner())->contains('is_required', true);
-        if ($owesRequired) {
+        $ready = $this->propertyDocumentsValidationSummary()['ready'];
+
+        // Turned down but not sent back yet: the owner does not know — the
+        // consultant has to press «Devolver».
+        if ($ready === 'return') {
+            return 'C';
+        }
+
+        if (collect($this->propertyDocumentsOwedByOwner())->contains('is_required', true)) {
             return 'Proprietário';
         }
 
-        return $this->propertyDocumentsAwaitingReview() > 0 ? 'C' : 'Proprietário';
+        return $this->propertyDocumentsAwaitingReview() > 0 || $ready === 'approve' ? 'C' : 'Proprietário';
     }
 
     /**
-     * A checklist está completa? Completa = todas as linhas **obrigatórias**
-     * têm ficheiro. É este o acontecimento que leva o processo ao marketing.
+     * Where the documents round stands, for the closing button (as credit's
+     * Proposal::fundingValidationSummary):
      *
-     * Uma lista vazia NÃO conta como completa: uma instalação sem checklist
-     * semeada empurraria todos os processos para o marketing sem que ninguém
-     * tivesse entregue nada (é o mesmo raciocínio do recurso de segurança do
-     * crédito, que nunca deixa um processo sem lista).
+     *  - `return`  — at least one owner file turned down and not yet sent back:
+     *                «Devolver ao proprietário» (even with others still pending);
+     *  - `approve` — nothing pending, nothing turned down, every required row
+     *                with an approved file: «Concluir e aprovar»;
+     *  - null      — not ready (pending files, required rows missing), or the
+     *                round is already approved.
+     *
+     * An empty list never approves: a checklist nobody seeded must not push
+     * every process to marketing.
+     *
+     * @return array{pending: int, rejected: int, missing_required: int, ready: ?string, approved: bool}
+     */
+    public function propertyDocumentsValidationSummary(): array
+    {
+        $rows = $this->propertyDocumentChecklist()->where('applies_now', true);
+
+        $pending = (int) $rows->sum('pending_count');
+        $rejected = (int) $rows->sum('rejected_open_count');
+        $missing = $rows->where('is_required', true)->filter(fn (array $row) => $row['document'] === null)->count();
+        $approved = $this->property_docs_approved_at !== null;
+
+        $ready = null;
+        if (! $approved && $rows->isNotEmpty()) {
+            if ($rejected > 0) {
+                $ready = 'return';
+            } elseif ($pending === 0 && $missing === 0) {
+                $ready = 'approve';
+            }
+        }
+
+        return [
+            'pending' => $pending,
+            'rejected' => $rejected,
+            'missing_required' => $missing,
+            'ready' => $ready,
+            'approved' => $approved,
+        ];
+    }
+
+    /**
+     * Sent back and the owner has not submitted anything since: the one rule
+     * both the owner's page (the note on top) and the consultant's card (the
+     * «Devolvidos ao proprietário» banner) read. Once he submits again the
+     * devolution is answered and neither shows it.
+     */
+    public function propertyDocumentsReturnOpen(): bool
+    {
+        if ($this->property_docs_returned_at === null || $this->property_docs_approved_at !== null) {
+            return false;
+        }
+
+        $lastSubmitted = $this->propertyDocuments()->whereNull('created_by')->max('submitted_at');
+
+        return $lastSubmitted === null
+            || \Illuminate\Support\Carbon::parse($lastSubmitted)->lte($this->property_docs_returned_at);
+    }
+
+    /**
+     * Os documentos do imóvel estão concluídos? Only once someone pressed
+     * «Concluir e aprovar» (LF-100383) — the last approval no longer does it on
+     * its own. É este o acontecimento que leva o processo ao marketing.
      */
     public function propertyDocumentsComplete(): bool
     {
-        $checklist = $this->propertyDocumentChecklist();
-
-        if ($checklist->isEmpty()) {
-            return false;
-        }
-
-        // `applies_now` exclui o que foi entregue e já não é pedido: essas
-        // linhas existem para não perder o trabalho do proprietário, não para
-        // contar (e `is_required` já é false nelas — a dupla condição é
-        // deliberada, para que acrescentar uma linha dessas nunca possa passar
-        // a contar por engano).
-        $mandatory = $checklist->where('applies_now', true)->where('is_required', true);
-
-        if ($mandatory->isEmpty()) {
-            // Todas opcionais (decisão da L&F no backoffice): a entrega deixa
-            // de ser um acontecimento verificável, por isso a etapa fica manual.
-            return false;
-        }
-
-        return $mandatory->every(fn (array $row) => $row['document'] !== null);
+        return $this->property_docs_approved_at !== null;
     }
 
-    /** Quantas linhas obrigatórias faltam — para a frase do detalhe. */
+    /**
+     * «Concluir e aprovar» only from the documents stage on, after the owner
+     * was sent the link — he always goes through it (Ricardo, 28/09/2026).
+     * Later stages stay allowed: a round reopened in «Marketing do Imóvel» by
+     * removing the only approved file is closed again there. One rule for the
+     * server and for the card's button.
+     */
+    public function canConcludePropertyDocuments(): bool
+    {
+        $at = array_search($this->stage, self::STAGES, true);
+
+        return $at !== false
+            && $at >= array_search(RealEstatePropertyDocsRequest::STAGE, self::STAGES, true)
+            && RealEstatePropertyDocsRequest::activeFor($this)?->sent_at !== null;
+    }
+
+    /** Quantas linhas obrigatórias ainda não têm ficheiro aprovado. */
     public function propertyDocumentsMissingCount(): int
     {
         return $this->propertyDocumentChecklist()
@@ -1144,5 +1264,203 @@ class RealEstateProcess extends Model
             ->last();
 
         return $row?->created_at;
+    }
+
+    // ------------------ propostas, CPCV e análise de crédito (F5, LF-100244)
+
+    public function offers(): HasMany
+    {
+        return $this->hasMany(RealEstateOffer::class)->orderByDesc('id');
+    }
+
+    public function offerLinks(): HasMany
+    {
+        return $this->hasMany(RealEstateOfferLink::class)->orderByDesc('id');
+    }
+
+    public function offerChoiceRequests(): HasMany
+    {
+        return $this->hasMany(RealEstateOfferChoiceRequest::class)->orderByDesc('id');
+    }
+
+    public function cpcv(): HasOne
+    {
+        return $this->hasOne(RealEstateCpcv::class);
+    }
+
+    public function creditProposal(): BelongsTo
+    {
+        return $this->belongsTo(Proposal::class, 'credit_proposal_id');
+    }
+
+    /**
+     * Offers have reached the owner by email since the process last entered
+     * «Anúncio do Imóvel» — the event that moves it to «Propostas Recebidas»
+     * (LF-100385). A request whose email did not leave keeps `sent_at` null and
+     * does not count. Neither does one from before a move back to «Anúncio»:
+     * the old request stays open, and counting it would push the process
+     * forward again (and restart the owner's reminders) with no new offers.
+     */
+    public function offersSentToOwner(): bool
+    {
+        $since = $this->stageHistories()
+            ->reorder('id', 'desc')
+            ->where('to_stage', self::ADVERTISING_STAGE)
+            ->value('created_at');
+
+        return $this->offerChoiceRequests()
+            ->whereNotNull('sent_at')
+            ->when($since, fn ($q) => $q->where('sent_at', '>=', $since))
+            ->exists();
+    }
+
+    /**
+     * The buyer's credit is handled by us and its credit process exists — the
+     * event that moves «CPCV» to «Processo em Análise de Crédito» (LF-100385).
+     */
+    public function creditHandedOffInternally(): bool
+    {
+        return $this->credit_mode === self::CREDIT_MODE_INTERNAL
+            && $this->credit_proposal_id !== null
+            && $this->creditProposal()->exists();
+    }
+
+    public function creditOffer(): BelongsTo
+    {
+        return $this->belongsTo(RealEstateOffer::class, 'credit_offer_id');
+    }
+
+    public function creditHandoffBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'credit_handoff_by');
+    }
+
+    public function creditApprovalDocument(): BelongsTo
+    {
+        return $this->belongsTo(Document::class, 'credit_approval_document_id');
+    }
+
+    /** As duas vias da Q7: análise nossa ou crédito trazido de fora. */
+    public const CREDIT_MODE_INTERNAL = 'interna';
+
+    public const CREDIT_MODE_EXTERNAL = 'externa';
+
+    public const CREDIT_MODES = [self::CREDIT_MODE_INTERNAL, self::CREDIT_MODE_EXTERNAL];
+
+    public const CREDIT_MODE_LABELS = [
+        self::CREDIT_MODE_INTERNAL => 'Análise de crédito connosco',
+        self::CREDIT_MODE_EXTERNAL => 'Crédito fora da empresa',
+    ];
+
+    /** A etapa em que a ligação ao crédito passa a fazer sentido (ecrãs 55/56). */
+    public const CREDIT_STAGE = 'Processo em Análise de Crédito';
+
+    /**
+     * As propostas que contam: registadas e ainda em jogo.
+     *
+     * Uma proposta que chegou pelo link e ainda não foi registada NÃO está
+     * aqui, de propósito — «recebida» não é «registada».
+     */
+    public function liveOffers()
+    {
+        return $this->offers()->live()->get();
+    }
+
+    /** O pedido de escolha activo (o único link do proprietário que abre). */
+    public function activeOfferChoiceRequest(): ?RealEstateOfferChoiceRequest
+    {
+        return RealEstateOfferChoiceRequest::activeFor($this);
+    }
+
+    /**
+     * A proposta que o proprietário escolheu, se escolheu **e se ela ainda
+     * está em vigor** — derivada do pedido activo, nunca guardada no processo.
+     * Se o pedido for substituído, a escolha deixa de valer com ele, e é assim
+     * que tem de ser: a escolha era sobre aquela lista.
+     *
+     * O `live()` não é decoração. Sem ele, o proprietário escolhia pelo link,
+     * o consultor recusava essa proposta, e o processo continuava a dizer que
+     * o negócio era aquele — uma afirmação verdadeira sobre um estado que já
+     * não existe, dentro da fatia que nomeia esse defeito.
+     */
+    public function ownerChosenOffer(): ?RealEstateOffer
+    {
+        $request = $this->activeOfferChoiceRequest();
+
+        if (! $request || ! $request->chosen_offer_id) {
+            return null;
+        }
+
+        return $this->offers()->live()->whereKey($request->chosen_offer_id)->first();
+    }
+
+    /**
+     * A proposta em que assenta o CPCV e a análise de crédito.
+     *
+     * ## Com o crédito aberto, o negócio deixa de ser derivado
+     *
+     * A partir do momento em que existe um processo de crédito, **o negócio é a
+     * proposta sobre a qual ele foi aberto** (`credit_offer_id`) e mais nada.
+     *
+     * A razão não é que o módulo de crédito mande — é a **pergunta que cada
+     * consumidor faz**, e o `credit_offer_id` responde certo a todas:
+     *
+     *  - `credit.deal` pergunta «para quem é este processo de crédito?». A
+     *    resposta é um facto do outro módulo, com titular, Gestora e RGPD
+     *    disparado em nome daquela pessoa;
+     *  - `cpcv.deal` pergunta «contra que proposta foram escritas estas
+     *    cláusulas?». É uma pergunta **sobre o passado**, que continua
+     *    verdadeira independentemente do que o crédito faça a seguir —
+     *    mostrar outra proposta seria o defeito da F3 ao contrário;
+     *  - o `openCreditAnalysis` continua protegido pela idempotência do
+     *    `open()`, e não precisa desta.
+     *
+     * O `live()` responde a «esta proposta ainda está em jogo?», que **não é a
+     * pergunta que aqueles dois cartões fazem**. Sem crédito aberto, é: e aí o
+     * `live()` está lá, nos dois ramos.
+     *
+     * Isto é a correcção do H1 da segunda ronda, e a forma importa. A guarda
+     * `assertNoOpenCreditProcess()` fecha o `acceptOffer`, mas **o negócio
+     * mudava por uma porta que a enumeração não apanhou**: recusar a proposta
+     * do crédito (o `rejectOffer` não tem guarda), enviar ao proprietário uma
+     * lista nova (o `sendOfferChoice` também não), e o proprietário escolher
+     * outra pelo link público — e este `dealOffer()` caía no ramo da escolha e
+     * devolvia a nova. O último passo é de alguém de fora.
+     *
+     * A resposta **não** é uma guarda em cada uma dessas portas — são três
+     * guardas onde cabe uma autoridade, e é a forma que já falhou uma vez.
+     *
+     * **Sem `live()` neste ramo, e de propósito.** Se a proposta do crédito for
+     * recusada ou retirada, o negócio continua a ser ela — é o que o processo
+     * de crédito diz. O que o ecrã tem de fazer é dizer que ela já não está em
+     * vigor (os payloads levam o estado), e não fingir que não há negócio
+     * nenhum: um `deal: null` ao lado de um crédito aberto é tão falso como o
+     * comprador errado.
+     *
+     * Sem crédito aberto, o negócio é derivado como antes: a aceite, e na falta
+     * dela a escolhida pelo proprietário — **as duas pelo mesmo `live()`**, que
+     * é a definição única de «esta proposta ainda conta» (H3 da primeira ronda).
+     */
+    public function dealOffer(): ?RealEstateOffer
+    {
+        if ($this->credit_proposal_id && $this->credit_offer_id) {
+            // Consulta explícita e não a relação: este caminho corre com o
+            // lazy loading proibido e `creditOffer` não vem no eager load.
+            return $this->offers()->whereKey($this->credit_offer_id)->first();
+        }
+
+        return $this->offers()->live()->whereNotNull('accepted_at')->latest('accepted_at')->first()
+            ?? $this->ownerChosenOffer();
+    }
+
+    /**
+     * O negócio está preso ao crédito? (e portanto já não muda por aqui)
+     *
+     * É o que o ecrã lê para explicar porque é que a proposta que mostra pode
+     * não ser a que o proprietário escolheu por último.
+     */
+    public function dealIsPinnedByCredit(): bool
+    {
+        return (bool) ($this->credit_proposal_id && $this->credit_offer_id);
     }
 }

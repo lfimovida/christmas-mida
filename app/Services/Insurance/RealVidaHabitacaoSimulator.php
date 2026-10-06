@@ -261,8 +261,10 @@ class RealVidaHabitacaoSimulator
         // em que alguém acrescentar o cache, as credenciais ficariam vazias, a
         // cotação falharia em TODOS os processos e a célula do Seguro de Vida
         // ficaria em branco em todos eles ao mesmo tempo.
-        $username = config('services.real_vida.vh.username');
-        $password = config('services.real_vida.vh.password');
+        // LF-100406: sem credenciais não se envia o SOAP (a Real Vida recusava-o
+        // e o log ganhava um erro por clique); InsurerNotConfiguredException
+        // é tratada por quem chama como a seguradora indisponível.
+        ['username' => $username, 'password' => $password] = RealVidaCredentials::for('vh');
 
         $soapBody = $this->buildSoapRequest($formData, $username, $password);
 

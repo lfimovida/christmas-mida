@@ -59,7 +59,10 @@ class RealEstatePropertyDocsRequest extends Model
         return $this->belongsTo(User::class, 'consultant_id');
     }
 
-    /** Uploads are accepted only while the process is in the documents stage. */
+    /**
+     * Uploads are accepted only while the process is in the documents stage
+     * and the round has not been approved («Concluir e aprovar» closes it).
+     */
     public function acceptsUploads(): bool
     {
         $process = $this->process;
@@ -67,7 +70,8 @@ class RealEstatePropertyDocsRequest extends Model
         return $this->superseded_at === null
             && $process !== null
             && ! $process->isCompleted()
-            && $process->stage === self::STAGE;
+            && $process->stage === self::STAGE
+            && $process->property_docs_approved_at === null;
     }
 
     public function publicUrl(): string

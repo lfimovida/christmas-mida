@@ -15,7 +15,7 @@ const toastErrors = (errors, fallback) =>
  * pedidos — no imobiliário ou no crédito — obrigava a uma migração e a um
  * deploy. Agora é a L&F que manda nas duas listas.
  */
-export default function RequiredDocuments({ auth, property, funding }) {
+export default function RequiredDocuments({ auth, property, funding, fundingProperty = null }) {
     const [tab, setTab] = useState("property");
     const { flash } = usePage().props;
     // O aviso não pode contar só com o toast: ele desaparece sozinho e isto é
@@ -66,10 +66,14 @@ export default function RequiredDocuments({ auth, property, funding }) {
                         </div>
                     )}
 
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                         {[
-                            { id: "property", label: "Documentos do Imóvel" },
-                            { id: "funding", label: "Documentos de Financiamento" },
+                            // Revisão B do #535: dois separadores do imóvel lado a lado
+                            // confundiam — cada um diz a que área pertence.
+                            { id: "property", label: "Imobiliário — Documentos do Imóvel" },
+                            { id: "funding", label: "Crédito — Documentos de Financiamento" },
+                            // LF-1460 — o pedido do imóvel na escolha do banco.
+                            ...(fundingProperty ? [{ id: "funding_property", label: "Crédito — Imóvel para a Avaliação Bancária" }] : []),
                         ].map((t) => (
                             <button
                                 key={t.id}
@@ -138,6 +142,8 @@ export default function RequiredDocuments({ auth, property, funding }) {
                                 existingTypes={property.groups.map((g) => g.type)}
                             />
                         </>
+                    ) : tab === "funding_property" && fundingProperty ? (
+                        <FundingPropertyTab fundingProperty={fundingProperty} />
                     ) : (
                         <>
                             <div className="rounded-2xl bg-white shadow-below px-5 py-4 text-sm text-gray-700">
@@ -299,6 +305,51 @@ function ListEditor({ list, group, withPerHolder = false, genericType = null, ge
                 <FaPlus className="w-3 h-3" />Adicionar documento
             </button>
         </section>
+    );
+}
+
+/**
+ * LF-1460 — documentos do imóvel que o banco pede para a avaliação: o
+ * interruptor «pedir na escolha do banco» e a lista (uma só, para todos os
+ * tipos de financiamento com imóvel).
+ */
+function FundingPropertyTab({ fundingProperty }) {
+    const [saving, setSaving] = useState(false);
+    const auto = !!fundingProperty.autoRequest;
+
+    const toggle = () => {
+        setSaving(true);
+        router.post(route("admin.required-documents.property-auto"), { enabled: !auto }, {
+            preserveScroll: true,
+            onSuccess: (page) => toastFlash(page, "Definição guardada."),
+            onError: (e) => toastErrors(e, "Não foi possível guardar a definição."),
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    return (
+        <>
+            <div className="rounded-2xl bg-white shadow-below px-5 py-4 text-sm text-gray-700 space-y-3">
+                <p>
+                    Quando o cliente escolhe o banco, o banco precisa dos documentos do imóvel para pedir a avaliação.
+                    O cliente recebe-os pedidos por email (e WhatsApp, se aceitou) e carrega-os na mesma página dos
+                    documentos, na secção «Imóvel». Os ficheiros ficam no processo, prontos a anexar ao envio ao banco.
+                </p>
+                <label className="flex items-start gap-3 cursor-pointer">
+                    <input type="checkbox" className="mt-1" checked={auto} disabled={saving} onChange={toggle} />
+                    <span>
+                        <strong>Pedir automaticamente quando o cliente escolhe o banco.</strong>{" "}
+                        Desligado, a gestora pede-os à mão no processo, em «Banco Selecionado».
+                    </span>
+                </label>
+                {(fundingProperty.typesWithoutProperty || []).length > 0 && (
+                    <p className="text-xs text-gray-500">
+                        Não se aplica a: {fundingProperty.typesWithoutProperty.join(", ")} (sem imóvel a avaliar).
+                    </p>
+                )}
+            </div>
+            <ListEditor list="funding_property" group={fundingProperty.group} />
+        </>
     );
 }
 

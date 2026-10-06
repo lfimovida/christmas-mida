@@ -2,11 +2,17 @@
 
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote')->hourly();
+
+// Every environment (dev, PR stagings and production) runs these entries from
+// the app's own Coolify scheduler container (`php artisan schedule:work`, same
+// image as the app, proc_open enabled — checked on production 29/09/2026). No
+// host cron is needed; adding one would run each task twice.
 
 Schedule::command('rgpd:check-expired')
     ->dailyAt('07:00')
@@ -51,6 +57,22 @@ Schedule::command('reminders:send-birthdays')
     ->onOneServer()
     ->withoutOverlapping();
 
+// Email dos processos (LF-100372): lê as caixas ligadas pelas gestoras. Cada
+// caixa tem a sua vez (next_poll_at, PROCESS_EMAIL_POLL_MINUTES) e a sua espera
+// depois de uma falha; o comando a cada minuto só apanha as que chegaram à vez.
+// withoutOverlapping: uma leitura lenta (primeira sincronização) não se
+// sobrepõe à seguinte — e a reserva por caixa (next_poll_at) protege também
+// contra o «Sincronizar agora» da página.
+Schedule::command('process-email:poll')
+    ->everyMinute()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(15)
+    // In the background: a slow read (several mailboxes, a first sync, a
+    // server timing out) must not delay banks:send-scheduled and the daily
+    // reminders that share this schedule:run (as whatsapp:retry-media).
+    ->runInBackground();
+
 // Envios agendados de documentos aos bancos. Corre a cada minuto para respeitar
 // a hora escolhida pela GC; só processa agendamentos "pending" já vencidos.
 Schedule::command('banks:send-scheduled')
@@ -72,14 +94,30 @@ Schedule::command('banks:send-daily-reminders')
 // frequência para apanhar as aulas cuja hora de fim já passou; marca-as como
 // concluídas e atribui os testes do módulo aos formandos. Idempotente (só
 // processa aulas ainda não concluídas e não re-atribui testes já atribuídos).
-// NOTE (prod): on prod, schedule:run does not fire (proc_open disabled) — this
-// entry must be mirrored as a direct artisan cron entry on the host, exactly
-// like banks:send-*. See the PR deploy-checklist. The 10-min overlap expiry
-// stops a hard-killed run from leaving a 24h lock that silently pauses sends.
+// The 10-min overlap expiry stops a hard-killed run from leaving a 24h lock that silently pauses sends.
 Schedule::command('academy:auto-send-tests')
     ->everyFiveMinutes()
     ->timezone('Europe/Lisbon')
     ->onOneServer()
+    ->withoutOverlapping(10);
+
+// LF-16 — arranque automático das turmas: uma turma "Agendada" passa a "Em
+// Curso" na data de início. Sem isto, a turma ficava presa em "Agendada" mesmo
+// depois de a data de início passar, e o acesso/entrega dos testes na área do
+// formador ficava bloqueado. Idempotente (só toca em turmas ainda "scheduled").
+// Corre de hora a hora (aos 10 minutos): a primeira corrida do dia (00:10 de
+// Lisboa) põe a turma "Em Curso" desde o início do seu primeiro dia, e as
+// seguintes apanham uma corrida perdida (contentor a reiniciar num deploy) ou
+// uma turma criada já com data de início passada, sem esperar pelo dia seguinte.
+// NOTE (prod): como o academy:auto-send-tests e os banks:send-*, onde o
+// schedule:run não dispara esta entrada TEM de ser espelhada como cron direto
+// de artisan no host. Ver o checklist de deploy do PR.
+Schedule::command('academy:advance-class-states')
+    ->hourlyAt(10)
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    // 10 min, como o academy:auto-send-tests: uma corrida morta a meio (deploy)
+    // não pode deixar o bloqueio de 24 h por omissão calar a corrida de hora a hora.
     ->withoutOverlapping(10);
 
 // O índice único em proposals.number é o que faz o token [LF-n] de um email a um
@@ -100,17 +138,30 @@ Schedule::command('bancos:indice-numero-processo --quiet-when-ok')
 // dentro do produto. Sem esta limpeza cresceria para sempre, em silêncio. A
 // janela está em services.whatsapp.unmatched_retention_days (90 dias).
 // Ver PurgeWhatsAppUnmatchedMessages e a LF-1132 (vista de administração).
-// NOTE (prod): on prod, schedule:run does not fire (proc_open disabled) — this
-// entry must be mirrored as a direct artisan cron entry on the host, exactly
-// like banks:send-* and academy:auto-send-tests. See the PR deploy-checklist.
-// It matters more here than anywhere else: this is the only table in the app
-// holding the words of people who never consented to anything, and the sweep
-// is the only thing that ever removes them.
 Schedule::command('whatsapp:purge-unmatched')
     ->dailyAt('06:30')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
+
+// Ficheiros WhatsApp por descarregar (LF-100371). O webhook pede a descarga logo
+// a seguir a responder à Meta (e, se esse pedido morrer, é isto que a apanha no
+// minuto seguinte); uma falha de rede, um 5xx, um 429 ou um 401 deixam a
+// mensagem à espera, com a hora da próxima tentativa, e é isto que a cumpre. A
+// Meta guarda o ficheiro cerca de 30 dias, mas o URL de descarga dura minutos —
+// cada tentativa volta a pedi-lo. Sem worker de filas (dev e prod usam `sync`),
+// é este agendamento que dá as repetições.
+// Limite de 10 por minuto: cada tentativa pode demorar até ~135 s (15 s para
+// pedir o URL + 120 s de descarga), por isso corre em segundo plano — uma
+// execução lenta não atrasa os lembretes de minuto a minuto que partilham este
+// schedule:run. O bloqueio de sobreposição expira ao fim de 15 minutos (a
+// reserva de uma tentativa), não das 24 h por omissão: um contentor morto a
+// meio de uma execução não pode parar as repetições um dia inteiro.
+Schedule::command('whatsapp:retry-media --limit=10')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(15)
+    ->runInBackground();
 
 // Lembrete diário ao proprietário dos processos de imobiliário (LF-1166).
 // Corre a cada minuto para respeitar a hora escolhida em cada processo; o
@@ -118,6 +169,69 @@ Schedule::command('whatsapp:purge-unmatched')
 // NOTE (prod): como os banks:send-*, precisa de entrada de cron directa no host.
 Schedule::command('reminders:real-estate-owner')
     ->everyMinute()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
+// LF-100391 — tickets que não chegaram ao ProjectsTasks (quadro em baixo, rede,
+// segredo trocado): repete o envio. Inerte sem PROJECTSTASKS_TICKETS_URL/SECRET.
+// Corre no serviço `scheduler` (schedule:work), que recebe as mesmas variáveis.
+Schedule::command('tickets:sync-projectstasks')
+    ->everyFifteenMinutes()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10);
+
+// Fontes oficiais da Mida (LF-100285 / LF-100417). Sem estas entradas nada
+// corria as sincronizações: em dev só houve uma corrida manual (23/09), e a
+// produção, que só tem o agendador, nunca teria legislação. Só com a Mida
+// ligada (os próprios comandos também se recusam sem ela). Ambas são
+// idempotentes: um documento com o mesmo checksum e embeddings completos fica
+// «inalterado» e não volta a gerar embeddings.
+//  - DRE: o feed RSS só traz o número do DIA (medido a 29/09: todos os itens
+//    das duas séries eram desse dia) e não há recuperação: uma corrida falhada
+//    ou um suplemento da tarde perdiam-se de vez. Por isso três tentativas por
+//    dia (05:30, 13:30, 21:30); as repetidas só voltam a descarregar os poucos
+//    atos relevantes do dia e saltam-nos pelo checksum. O --limit é o teto de
+//    atos RELEVANTES (a política LF filtra o feed antes de descarregar qualquer
+//    PDF); 20 só trava um dia anómalo.
+//  - IMPIC: circulares e orientações são raras; semanal chega, e cada corrida
+//    descarrega no máximo os 5 PDFs mais recentes das duas listagens.
+// Cada documento pode levar até ~1 min (download + pdftotext + embeddings), por
+// isso correm em segundo plano, como o whatsapp:retry-media: não atrasam os
+// lembretes de minuto a minuto que partilham este schedule:run. O bloqueio de
+// sobreposição expira ao fim de 60 min, não das 24 h por omissão.
+// Em segundo plano a saída iria para /dev/null e as falhas (feed em baixo,
+// embeddings sem chave, PDF sem texto) ficariam invisíveis: a saída fica em
+// storage/logs/mida-sync.log e uma saída ≠ 0 deixa um Log::error (o nível
+// que o LOG_STACK reencaminha para o GlitchTip; um warning ninguém lê).
+// ASF e Banco de Portugal ficam de fora: estão bloqueados por proteções
+// anti-automação (ver config/services.php) e falhariam todos os dias.
+Schedule::command('mida:sync-dre --limit=20')
+    ->cron('30 5,13,21 * * *')
+    ->timezone('Europe/Lisbon')
+    ->when(fn () => (bool) config('services.mida.enabled'))
+    ->onOneServer()
+    ->withoutOverlapping(60)
+    ->runInBackground()
+    ->appendOutputTo(storage_path('logs/mida-sync.log'))
+    ->onFailure(fn () => Log::error('Mida: mida:sync-dre terminou com falhas — ver storage/logs/mida-sync.log.'));
+
+Schedule::command('mida:sync-impic --limit=5')
+    ->weeklyOn(1, '05:45')
+    ->timezone('Europe/Lisbon')
+    ->when(fn () => (bool) config('services.mida.enabled'))
+    ->onOneServer()
+    ->withoutOverlapping(60)
+    ->runInBackground()
+    ->appendOutputTo(storage_path('logs/mida-sync.log'))
+    ->onFailure(fn () => Log::error('Mida: mida:sync-impic terminou com falhas — ver storage/logs/mida-sync.log.'));
+
+// Análises de FINE abandonadas (LF-100130). O PDF é gravado antes da
+// confirmação; «Cancelar» apaga-o, mas um separador fechado nunca o envia. Esta
+// passagem diária apaga os que têm mais de 24 h e nenhuma FINE submetida usa.
+Schedule::command('fines:purge-abandoned')
+    ->dailyAt('06:50')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();

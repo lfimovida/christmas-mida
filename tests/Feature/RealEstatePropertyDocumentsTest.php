@@ -171,17 +171,21 @@ class RealEstatePropertyDocumentsTest extends TestCase
             ->assertOk();
     }
 
-    public function test_uploading_again_replaces_the_previous_file(): void
+    public function test_uploading_again_adds_a_file_and_replaces_nothing(): void
     {
+        // LF-100383 — several files per row, as in credit.
         $item = $this->checklist()->first();
         $this->upload($item);
         $first = Document::where('property_required_document_id', $item->id)->sole();
 
         $this->upload($item)->assertSessionHasNoErrors();
 
-        $this->assertDatabaseMissing('documents', ['id' => $first->id]);
-        Storage::disk(DocumentStorageService::DISK)->assertMissing($first->path);
-        $this->assertSame(1, Document::where('property_required_document_id', $item->id)->count());
+        $this->assertDatabaseHas('documents', ['id' => $first->id]);
+        Storage::disk(DocumentStorageService::DISK)->assertExists($first->path);
+        $this->assertSame(2, Document::where('property_required_document_id', $item->id)->count());
+        $row = $this->process->fresh()->propertyDocumentChecklist()->firstWhere('id', $item->id);
+        $this->assertCount(2, $row['files']);
+        $this->assertTrue(collect($row['files'])->every(fn (array $f) => $f['staff_upload'] && $f['status'] === 'approved'));
     }
 
     public function test_a_document_from_another_property_list_is_refused(): void
@@ -237,13 +241,13 @@ class RealEstatePropertyDocumentsTest extends TestCase
 
     public function test_the_checklist_is_complete_only_when_every_mandatory_line_has_a_file(): void
     {
-        $this->assertFalse($this->process->fresh()->propertyDocumentsComplete());
+        $this->assertFalse($this->coversEveryRequiredRow($this->process->fresh()));
 
         foreach ($this->checklist() as $item) {
             $this->upload($item);
         }
 
-        $this->assertTrue($this->process->fresh()->propertyDocumentsComplete());
+        $this->assertTrue($this->coversEveryRequiredRow($this->process->fresh()));
     }
 
     public function test_optional_lines_do_not_block_completeness(): void
@@ -256,7 +260,7 @@ class RealEstatePropertyDocumentsTest extends TestCase
         }
 
         $fresh = $this->process->fresh();
-        $this->assertTrue($fresh->propertyDocumentsComplete());
+        $this->assertTrue($this->coversEveryRequiredRow($fresh));
         $this->assertSame(0, $fresh->propertyDocumentsMissingCount());
     }
 
@@ -282,7 +286,7 @@ class RealEstatePropertyDocumentsTest extends TestCase
         foreach ($this->checklist() as $item) {
             $this->upload($item);
         }
-        $this->assertTrue($this->process->fresh()->propertyDocumentsComplete());
+        $this->assertTrue($this->coversEveryRequiredRow($this->process->fresh()));
 
         // Alguém cria, no backoffice, uma lista própria para este tipo de imóvel
         // com OS MESMOS documentos. Os ids são novos.
@@ -301,7 +305,7 @@ class RealEstatePropertyDocumentsTest extends TestCase
         // Nenhuma linha fica por preencher e a etapa NÃO volta a incompleta.
         $this->assertSame(6, $checklist->count());
         $this->assertSame(0, $checklist->filter(fn (array $r) => $r['document'] === null)->count());
-        $this->assertTrue($fresh->propertyDocumentsComplete());
+        $this->assertTrue($this->coversEveryRequiredRow($fresh));
         $this->assertSame(0, $fresh->propertyDocumentsMissingCount());
         // E diz de onde veio, em vez de fingir que sempre esteve ali.
         $this->assertSame(
@@ -355,7 +359,7 @@ class RealEstatePropertyDocumentsTest extends TestCase
         // A caderneta preenche-se pelo título; as outras cinco ficam visíveis.
         $this->assertNotNull($checklist->firstWhere('title', 'Caderneta Predial')['document']);
         $this->assertSame(5, $checklist->where('applies_now', false)->count());
-        $this->assertTrue($fresh->propertyDocumentsComplete());
+        $this->assertTrue($this->coversEveryRequiredRow($fresh));
     }
 
     public function test_the_delivered_rows_carry_the_authorised_url_too(): void
@@ -428,7 +432,7 @@ class RealEstatePropertyDocumentsTest extends TestCase
 
         // Um ficheiro, uma linha preenchida — nunca duas.
         $this->assertSame(1, $checklist->filter(fn (array $r) => $r['document'] !== null)->count());
-        $this->assertFalse($fresh->propertyDocumentsComplete());
+        $this->assertFalse($this->coversEveryRequiredRow($fresh));
         $this->assertSame(1, $fresh->propertyDocumentsMissingCount());
     }
 
@@ -453,7 +457,7 @@ class RealEstatePropertyDocumentsTest extends TestCase
 
         $filled = $checklist->where('applies_now', true)->filter(fn (array $r) => $r['document'] !== null);
         $this->assertSame(1, $filled->count(), 'um ficheiro não pode preencher duas linhas');
-        $this->assertFalse($fresh->propertyDocumentsComplete());
+        $this->assertFalse($this->coversEveryRequiredRow($fresh));
     }
 
     public function test_two_files_fill_two_rows(): void
@@ -474,7 +478,7 @@ class RealEstatePropertyDocumentsTest extends TestCase
 
         $fresh = $this->process->fresh();
         $this->assertSame(2, $fresh->propertyDocumentChecklist()->filter(fn (array $r) => $r['document'] !== null)->count());
-        $this->assertTrue($fresh->propertyDocumentsComplete());
+        $this->assertTrue($this->coversEveryRequiredRow($fresh));
     }
 
     public function test_the_backoffice_refuses_titles_that_differ_only_by_spacing(): void
@@ -531,5 +535,15 @@ class RealEstatePropertyDocumentsTest extends TestCase
         $this->assertNotNull($extra);
         $this->assertFalse($extra['applies_now'], 'títulos com acentos diferentes não se cruzam');
         $this->assertSame('Certidao Permanente', $extra['near_match_title'], 'mas a parecença é assinalada');
+    }
+
+    /**
+     * Every required row has an approved file and nothing waits: what used to
+     * be «complete». Since LF-100383 only «Concluir e aprovar» makes the round
+     * complete, so these coverage rules are read from the closing button.
+     */
+    private function coversEveryRequiredRow(\App\Models\RealEstateProcess $process): bool
+    {
+        return $process->propertyDocumentsValidationSummary()['ready'] === 'approve';
     }
 }

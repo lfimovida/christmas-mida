@@ -9,7 +9,9 @@ return [
         'NationalCoordinator' => 'people',
         'FinancialDirector' => 'payments',
         'AdministrativeCoordinator' => 'analyse',
-        'OperationsDirector' => '',
+        // LF-1380 — aterra no próprio dashboard (separador Pessoal), como o
+        // Coordenador Nacional; sem isto caía no dashboard de Consultor.
+        'OperationsDirector' => 'people',
         'MarketingDirector' => '',
         'CEO' => '',
         'AcademyDirector' => '',
@@ -35,6 +37,13 @@ return [
     // (CountFeatureVisit). Keeps an F5 burst from inflating the "Navegar por
     // objetivo" ranking. Set to 0 locally to test without waiting.
     'feature_visit_throttle' => env('LF_FEATURE_VISIT_THROTTLE', 600),
+
+    // Painéis (/painel) para quem não é CEO/CreditManager/FinancialDirector.
+    // Estava num env() dentro de routes/web.php, que o `config:cache` esvazia.
+    // LF-100161 — env() de propósito, com o comportamento de sempre: não
+    // definida abre, VAZIA fecha (é o que o Coolify entrega hoje quando o campo
+    // está em branco). Razão em EMPTY_IS_NOT_UNSET, ComposeEnvDefaultsTest.
+    'dashboards_available' => filter_var(env('DASHBOARDS_AVAILABLE', true), FILTER_VALIDATE_BOOLEAN),
 
     'vp_coverages' => [
         // Mandatory coverages

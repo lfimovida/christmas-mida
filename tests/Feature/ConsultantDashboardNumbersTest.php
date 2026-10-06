@@ -231,10 +231,12 @@ class ConsultantDashboardNumbersTest extends TestCase
         // Submitted by someone else but she is Responsável: hers.
         $this->creditProcess('Cancelado', ['creator_id' => $this->other->id, 'assigned_id' => $this->consultant->id]);
 
-        // Last year's deed: in the all-time counters, out of the annual bar.
+        // A year-old deed: in the all-time counters, out of the 12-month bar.
+        // NoOverflow: on 29/02 subYear() would land on 01/03 of last year,
+        // which is inside the window (FundingTargetRollingWindowTest).
         Funding::create([
             'number' => 'LFS.01.002',
-            'deed_date' => now()->subYear()->toDateString(),
+            'deed_date' => now()->subYearNoOverflow()->toDateString(),
             'deed_amount' => 99000,
             'user_id' => $this->consultant->id,
             'proposal_id' => null,

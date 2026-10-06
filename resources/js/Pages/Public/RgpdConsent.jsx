@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { router, useForm, usePage } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
+import GuestFooter from "@/Components/Guest/GuestFooter";
 import WhatsAppConsentCheckbox from "@/Components/WhatsAppConsentCheckbox";
 
 // Os quatro campos que o titular confirma antes de consentir, na ordem do XD.
@@ -105,6 +106,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
     };
 
     return (
+        <>
         <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
             <SeoHead title="Consentimento RGPD" />
 
@@ -594,5 +596,8 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                 </div>
             )}
         </div>
+        {/* LF-100484: rodapé único das páginas públicas do crédito (entidade de crédito, config/credit_intermediary.php). */}
+        <GuestFooter variant="credit" />
+        </>
     );
 }

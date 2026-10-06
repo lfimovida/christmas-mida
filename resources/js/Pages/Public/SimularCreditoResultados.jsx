@@ -6,12 +6,17 @@ import CreditIntermediationDisclosure from "@/Components/Guest/CreditIntermediat
 import SimulationResults from "@/Components/CreditSimulator/SimulationResults";
 import ContactRequestCard from "@/Components/CreditSimulator/ContactRequestCard";
 import { FaUser } from "react-icons/fa";
+import { formatEuros } from "@/lib/realEstateProcess";
 
 // LF-264 / LF-100171 — resultados do simulador de crédito público. Esta
 // página é servida a partir da simulação em sessão, SEM lead: os cenários
 // vêm primeiro, e só depois deles aparece o passo opcional de contacto
 // (ContactRequestCard) — receber a simulação por email e/ou o contacto de um
 // gestor de crédito. É esse passo, e só ele, que grava uma lead.
+// LF-100420 — os montantes do resumo usam o MESMO formatador que a tabela de
+// resultados (formatEuros: «200 000,00 €», com espaço inquebrável). Antes o
+// resumo dizia «200 000 €» (Intl, que em pt-PT não agrupa 4 dígitos) e a
+// tabela logo abaixo «200000,00€».
 export default function SimularCreditoResultados({
     inputs = {},
     financingTypeLabel = "",
@@ -54,7 +59,7 @@ export default function SimularCreditoResultados({
                     <div className="max-w-4xl mx-auto space-y-8">
                         <p className="text-neutral-600 text-center max-w-2xl mx-auto">
                             Preparámos {scenarios.length} cenários para um empréstimo de{" "}
-                            <span className="font-semibold">{Number(inputs.loan_amount || 0).toLocaleString("pt-PT")} €</span> a{" "}
+                            <span className="font-semibold">{formatEuros(inputs.loan_amount || 0)}</span> a{" "}
                             <span className="font-semibold">{inputs.term_years} anos</span>. Compare a estrutura de taxa
                             de cada cenário — e fale connosco para negociarmos as melhores condições junto dos bancos.
                         </p>
@@ -72,7 +77,7 @@ export default function SimularCreditoResultados({
                             <div className="flex justify-between gap-4">
                                 <dt className="text-neutral-500">Montante do empréstimo</dt>
                                 <dd className="font-semibold text-neutral-900">
-                                    {Number(inputs.loan_amount || 0).toLocaleString("pt-PT")} €
+                                    {formatEuros(inputs.loan_amount || 0)}
                                 </dd>
                             </div>
                             <div className="flex justify-between gap-4">
@@ -83,7 +88,7 @@ export default function SimularCreditoResultados({
                                 <div className="flex justify-between gap-4">
                                     <dt className="text-neutral-500">Valor de aquisição</dt>
                                     <dd className="font-semibold text-neutral-900">
-                                        {Number(inputs.acquisition_value).toLocaleString("pt-PT")} €
+                                        {formatEuros(inputs.acquisition_value)}
                                     </dd>
                                 </div>
                             ) : null}
@@ -95,7 +100,7 @@ export default function SimularCreditoResultados({
                             ) : null}
                         </dl>
 
-                        <div className="bg-white border border-neutral-200 rounded-2xl p-6 sm:p-8 shadow-sm">
+                        <div className="bg-white border border-neutral-200 rounded-2xl p-4 sm:p-8 shadow-sm">
                             <SimulationResults
                                 scenarios={scenarios}
                                 insuranceUnavailable={insuranceUnavailable}
@@ -136,7 +141,7 @@ export default function SimularCreditoResultados({
                     </div>
                 </section>
             </div>
-            <GuestFooter />
+            <GuestFooter variant="credit" />
         </>
     );
 }

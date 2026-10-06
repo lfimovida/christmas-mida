@@ -1,5 +1,26 @@
 <?php
 
+use App\Support\EnvDefault;
+use Illuminate\Support\Env;
+
+/*
+ * LF-100406 — a específica (_VH/_VP) se tiver conteúdo, senão a geral. Vazia OU
+ * só com espaços conta como não definida: um espaço colado na Coolify não pode
+ * esconder as credenciais gerais. Lê-se a string CRUA do ambiente (não o
+ * env()/EnvDefault, que converte "true"/"false"/"null"): uma credencial é
+ * sempre texto e sai tal e qual, sem trim nem conversões.
+ */
+$realVida = static function (string $specific, string $general): ?string {
+    foreach ([$specific, $general] as $var) {
+        $value = Env::getRepository()->get($var);
+        if (filled($value)) {
+            return (string) $value;
+        }
+    }
+
+    return null;
+};
+
 return [
 
     /*
@@ -38,17 +59,23 @@ return [
      * incomparável que este PR corrige (H1), mas em todos os processos ao mesmo
      * tempo. É uma mina, não uma questão de estilo.
      *
-     * Os pares _VH/_VP recuam para as credenciais gerais quando não existem,
-     * exatamente como sempre fizeram.
+     * Os pares _VH/_VP recuam para as credenciais gerais quando não existem.
+     * LF-100406: pelo $realVida do topo (vazio conta como não definido), porque o docker-compose passa os quatro
+     * _VH/_VP como string VAZIA quando não estão definidos na Coolify — com
+     * env() o recuo nunca acontecia e as cotações saíam com credenciais vazias.
+     * Sem nenhuma das duas, fica null e o RealVidaCredentials recusa ir lá fora.
+     * ATENÇÃO: o docker-compose.yml só passa os quatro _VH/_VP; RV_USERNAME e
+     * RV_PASSWORD só chegam ao contentor se a Coolify os injectar por outra via
+     * (confirmar com printenv antes de contar com o recuo).
      */
     'real_vida' => [
         'vh' => [
-            'username' => env('RV_USERNAME_VH', env('RV_USERNAME')),
-            'password' => env('RV_PASSWORD_VH', env('RV_PASSWORD')),
+            'username' => $realVida('RV_USERNAME_VH', 'RV_USERNAME'),
+            'password' => $realVida('RV_PASSWORD_VH', 'RV_PASSWORD'),
         ],
         'vp' => [
-            'username' => env('RV_USERNAME_VP', env('RV_USERNAME')),
-            'password' => env('RV_PASSWORD_VP', env('RV_PASSWORD')),
+            'username' => $realVida('RV_USERNAME_VP', 'RV_USERNAME'),
+            'password' => $realVida('RV_PASSWORD_VP', 'RV_PASSWORD'),
         ],
     ],
 
@@ -60,17 +87,34 @@ return [
     ],
 
     'pdf_compression' => [
+        // LF-100120 (revisão HIGH-3) — env() de propósito: vazia continua DESLIGADA,
+        // como hoje. O serviço reescreve o PDF carregado NO SÍTIO (8 chamadores,
+        // incluindo documentos de clientes): o /ebook reamostra digitalizações a
+        // 150 dpi e o pdfwrite invalida assinaturas digitais. Ligar a compressão é
+        // uma decisão própria — define-se PDF_COMPRESSION_ENABLED explicitamente.
+        // Razão em EMPTY_IS_NOT_UNSET, tests/Unit/ComposeEnvDefaultsTest.php.
         'enabled' => env('PDF_COMPRESSION_ENABLED', true),
-        'gs_binary' => env('GS_BINARY', '/bin/gs'),
+        'gs_binary' => EnvDefault::get('GS_BINARY', '/bin/gs'),
         'gs_preset' => env('GS_PRESET', '/ebook'),
     ],
 
     // Mida — internal AI agent for LF Seguros staff. Backed by Azure OpenAI.
     // Disabled unless explicitly enabled AND a provider key/endpoint is set, so
     // the widget never renders in environments that aren't wired up.
+    // LF-100391 — cada ticket da plataforma cria (e acompanha) um card no
+    // ProjectsTasks. Inerte enquanto o URL ou o segredo estiverem vazios: sem
+    // eles nada sai da plataforma. O segredo é o TICKETS_INGEST_SECRET do
+    // quadro; nunca vive no repositório.
+    'projectstasks' => [
+        'tickets_url' => EnvDefault::get('PROJECTSTASKS_TICKETS_URL'),
+        'tickets_secret' => EnvDefault::get('PROJECTSTASKS_TICKETS_SECRET'),
+        'tickets_project' => EnvDefault::get('PROJECTSTASKS_TICKETS_PROJECT', 'lf-seguros'),
+    ],
+
     'mida' => [
-        'enabled' => env('MIDA_ENABLED', false),
-        'provider' => env('MIDA_PROVIDER', 'azure'),
+        'enabled' => EnvDefault::get('MIDA_ENABLED', false),
+        'visual_assets_enabled' => EnvDefault::get('MIDA_VISUAL_ASSETS_ENABLED', false),
+        'provider' => EnvDefault::get('MIDA_PROVIDER', 'azure'),
         // When on, Mida knows her own origin story (created by Francisco with
         // his daughter Luana's help) and tells it when asked where she came
         // from. Flag-gated so it can be turned on/off per environment.
@@ -85,7 +129,7 @@ return [
         // definida como "", e o default do env() só vale para chave AUSENTE —
         // sem isto um deploy sem a variável deixava toda a gente sem avatar/voz.
         // Valor literal `none` = ninguém (a única forma de desligar de todo).
-        'avatar_roles' => env('MIDA_AVATAR_ROLES') ?: 'CEO,MarketingDirector',
+        'avatar_roles' => env('MIDA_AVATAR_ROLES') ?: 'CEO,MarketingDirector,3D Designer',
         'voice_roles' => env('MIDA_VOICE_ROLES') ?: 'CEO,MarketingDirector',
 
         // Azure Speech (wave 2): neural pt-PT voice + cloud recognition for the
@@ -146,8 +190,8 @@ return [
         'azure' => [
             'endpoint' => env('MIDA_AZURE_ENDPOINT'),
             'api_key' => env('MIDA_AZURE_API_KEY'),
-            'deployment' => env('MIDA_AZURE_DEPLOYMENT', 'gpt-4-1'),
-            'api_version' => env('MIDA_AZURE_API_VERSION', '2024-10-21'),
+            'deployment' => EnvDefault::get('MIDA_AZURE_DEPLOYMENT', 'gpt-4-1'),
+            'api_version' => EnvDefault::get('MIDA_AZURE_API_VERSION', '2024-10-21'),
             // Embeddings deployment for the product-docs knowledge base. Shares
             // the same endpoint / api_key / api_version as the chat deployment.
             'embedding_deployment' => env('MIDA_AZURE_EMBEDDING_DEPLOYMENT', 'text-embedding-3-small'),
@@ -316,6 +360,22 @@ return [
         'timeout_seconds' => (int) env('MIDA_TIMEOUT_SECONDS', 90),
     ],
 
+    // LF-1468 — push para a app móvel (OneSignal, app «Grupo L&F App»). A app
+    // faz OneSignal.Login(users.id), por isso o destinatário é o external_id =
+    // users.id. INERTE sem a chave REST, e fora de produção mesmo com ela: o DEV
+    // é uma cópia de prod com os mesmos users.id na mesma app OneSignal, e um
+    // push de lá chegava a telemóveis reais (ver OneSignalPushService::ready()).
+    // A chave tem allowlist de IPs só de prod: noutro sítio a API responde 401.
+    'onesignal' => [
+        'app_id' => EnvDefault::get('ONESIGNAL_APP_ID', 'c5dac825-5bd0-4508-bcc1-859820e3d54e'),
+        'rest_key' => EnvDefault::get('ONESIGNAL_REST_KEY'),
+        'api_url' => 'https://api.onesignal.com/notifications',
+        // O link do push vai em data.url e a app só segue URLs deste domínio.
+        'link_base' => 'https://lfimovida.pt',
+        // Além de APP_ENV=production, o APP_URL tem de ser um destes hosts.
+        'allowed_hosts' => ['lfimovida.pt', 'www.lfimovida.pt'],
+    ],
+
     // WhatsApp Business Platform — Meta Cloud API (graph.facebook.com).
     // Outbound transactional channel (LF-152 Phase 1). INERT without
     // credentials: the WhatsAppService sends NOTHING unless the credentials are
@@ -372,6 +432,13 @@ return [
             'funding_documents_approved' => env('WHATSAPP_TEMPLATE_DOCS_APPROVED', 'funding_documents_approved'),
             'funding_approved_client' => env('WHATSAPP_TEMPLATE_CREDIT_APPROVED', 'funding_approved_client'),
             'funding_deeded_client' => env('WHATSAPP_TEMPLATE_DEEDED', 'funding_deeded_client'),
+
+            // LF-1460 — documentos do imóvel para a avaliação. Os templates
+            // ainda têm de ser criados e aprovados na Meta pela L&F; até lá o
+            // canal destes tipos fica em «Email» (o envio é recusado e só fica
+            // no log), exatamente como os restantes desta lista.
+            'funding_property_documents_request' => env('WHATSAPP_TEMPLATE_PROPERTY_DOCS_REQUEST', 'funding_property_documents_request'),
+            'funding_property_documents_reminder' => env('WHATSAPP_TEMPLATE_PROPERTY_DOCS_REMINDER', 'funding_property_documents_reminder'),
         ],
     ],
 
@@ -390,7 +457,7 @@ return [
     // Mida Azure OpenAI deployment for extraction — no separate AI stack. Inert
     // until FINE_EXTRACTION_ENABLED is on AND Mida's Azure endpoint/key are set.
     'fine' => [
-        'enabled' => env('FINE_EXTRACTION_ENABLED', false),
+        'enabled' => EnvDefault::get('FINE_EXTRACTION_ENABLED', false),
         // Confidence below this threshold flags a field for GC review in the UI.
         // `?:` (not the env default) so a present-but-empty env — docker-compose
         // passing `FINE_LOW_CONFIDENCE_THRESHOLD: ${...}` when unset expands to
@@ -433,6 +500,71 @@ return [
         // 200k chars is ~50k tokens worst case, well inside gpt-4o's 128k window
         // (~$0.06–0.12/call); the cap only guards against pathological uploads.
         'max_chars' => (int) env('FINE_MAX_CHARS', 200000),
+        // LF-100447 — quando o texto do PDF não se lê (vazio, digitalizado, ou
+        // fontes Type 3 sem ToUnicode que dão letras trocadas), as páginas vão
+        // ao modelo como imagens. pdftoppm é do mesmo poppler-utils que o
+        // pdftotext; `?:` pela mesma razão do pdftotext_bin.
+        'pdftoppm_bin' => trim((string) env('FINE_PDFTOPPM_BIN')) ?: 'pdftoppm',
+        // Páginas enviadas no máximo (as FINEs reais têm 18–29). Cada página A4
+        // a 1024 px ≈ 765 tokens de entrada: 30 páginas ≈ 23k tokens, que contam
+        // para a quota por minuto do deployment como o texto conta.
+        'vision_max_pages' => is_numeric(env('FINE_VISION_MAX_PAGES')) ? max(1, (int) env('FINE_VISION_MAX_PAGES')) : 30,
+        // Lado maior de cada página, em píxeis (ver FineExtractionService::pdfToImages).
+        'vision_scale_to' => is_numeric(env('FINE_VISION_SCALE_TO')) ? max(256, (int) env('FINE_VISION_SCALE_TO')) : 1024,
+        // Tokens de entrada que UM pedido de imagens pode pedir (páginas + prompt +
+        // resposta máxima, que o Azure reserva à cabeça na quota por minuto). Se a
+        // FINE não couber, lê-se em partes sequenciais, cada uma a completar o
+        // JSON da anterior. Medido em dev (01/10): ~900 tokens reais por página a
+        // 1024 px, mas o Azure reserva ~1250.
+        'vision_max_input_tokens' => is_numeric(env('FINE_VISION_MAX_INPUT_TOKENS')) ? max(1000, (int) env('FINE_VISION_MAX_INPUT_TOKENS')) : 36000,
+        'vision_tokens_per_page' => is_numeric(env('FINE_VISION_TOKENS_PER_PAGE')) ? max(1, (int) env('FINE_VISION_TOKENS_PER_PAGE')) : 1250,
+        // Páginas no máximo em CADA pedido de imagens (FINE_VISION_MAX_PAGES_PER_PART):
+        // em dev a 01/10, 20 imagens num só pedido voltaram vazias (chars 0) e 3
+        // páginas leram-se bem — por isso cada parte leva poucas, mesmo que no
+        // orçamento coubessem mais. Mínimo 2, pela sobreposição de uma página.
+        'vision_max_pages_per_part' => is_numeric(env('FINE_VISION_MAX_PAGES_PER_PART')) ? max(2, (int) env('FINE_VISION_MAX_PAGES_PER_PART')) : 6,
+        // Tempo máximo de UM pedido ao Azure na FINE (a Mida fica com 60 s): o
+        // modelo demora mais a ler 30 imagens do que 100k caracteres de texto.
+        'request_timeout_seconds' => is_numeric(env('FINE_REQUEST_TIMEOUT_SECONDS')) ? max(10, (int) env('FINE_REQUEST_TIMEOUT_SECONDS')) : 150,
+        // LF-100447 (seguimento) — OCR local antes da leitura por imagens: quando
+        // o texto não se lê, as páginas passam por pdftoppm + tesseract e o texto
+        // segue pelo caminho de uma FINE legível (um só pedido ao modelo). Só se
+        // o OCR falhar, passar o orçamento de tempo ou der texto ilegível é que
+        // as páginas vão como imagens. EnvDefault pela mesma razão do `?:` acima.
+        // "0", "false", "off" e "no" desligam o OCR; qualquer outra coisa deixa-o ligado.
+        'ocr_enabled' => filter_var(EnvDefault::get('FINE_OCR_ENABLED', true), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true,
+        'tesseract_bin' => trim((string) EnvDefault::get('FINE_TESSERACT_BIN')) ?: 'tesseract',
+        'pdfinfo_bin' => trim((string) EnvDefault::get('FINE_PDFINFO_BIN')) ?: 'pdfinfo',
+        'pdfunite_bin' => trim((string) EnvDefault::get('FINE_PDFUNITE_BIN')) ?: 'pdfunite',
+        'ocr_lang' => trim((string) EnvDefault::get('FINE_OCR_LANG')) ?: 'por',
+        // Lado maior da página renderizada, em píxeis (2400 ≈ A4 a 200 dpi, ~15 s
+        // para 27 páginas Type 3). É um limite de píxeis e não uma resolução: uma
+        // página enorme (planta, A0) custava gigabytes de memória a 200 dpi.
+        'ocr_scale_to' => max(600, (int) EnvDefault::get('FINE_OCR_SCALE_TO', 2400)),
+        // Processos de render/OCR ao mesmo tempo NUM pedido (cada um usa 1 CPU):
+        // por omissão metade dos CPUs da máquina, no máximo 6 (dev: 12 CPUs -> 6;
+        // a caixa de produção tem 4 -> 2).
+        'ocr_concurrency' => max(1, (int) EnvDefault::get('FINE_OCR_CONCURRENCY', fn () => max(1, min(6, intdiv(\App\Services\Fine\FineOcr::cpuCount(), 2))))),
+        // OCRs ao mesmo tempo no servidor, entre pedidos. Sem lugar livre em 10 s,
+        // lêem-se as páginas como imagens.
+        'ocr_max_runs' => max(1, (int) EnvDefault::get('FINE_OCR_MAX_RUNS', 2)),
+        // Orçamento de tempo de TODO o OCR; passado, lê-se como imagens. Fica bem
+        // abaixo dos 300 s do pedido web: o modelo ainda demora a seguir.
+        'ocr_budget_seconds' => max(1, (int) EnvDefault::get('FINE_OCR_BUDGET_SECONDS', 60)),
+        // Segundos a esperar por um lugar de OCR (ver ocr_max_runs) antes de desistir.
+        'ocr_slot_wait_seconds' => max(0, (int) EnvDefault::get('FINE_OCR_SLOT_WAIT_SECONDS', 10)),
+        // Tempo máximo de UM passo (render ou OCR de uma página); o orçamento acima
+        // é o de todo o OCR.
+        'ocr_step_timeout_seconds' => max(1, (int) EnvDefault::get('FINE_OCR_STEP_TIMEOUT_SECONDS', 60)),
+        // Depois destes segundos desde o início da extração (espera por lugar, OCR e
+        // pedido ao modelo incluídos) já não se tenta a leitura por imagem, depois
+        // de um OCR que falhou ou de um texto de OCR sem FINE: ela leva 2–4 min e
+        // o pedido web tem 300 s. Mais vale a mensagem que diz o que fazer.
+        'vision_after_ocr_seconds' => max(0, (int) EnvDefault::get('FINE_VISION_AFTER_OCR_SECONDS', 90)),
+        // Diretório do OCR (páginas de clientes, 0700); vazio = o /tmp do sistema.
+        'ocr_tmp_dir' => trim((string) EnvDefault::get('FINE_OCR_TMP_DIR')),
+        // `nice` dos processos de OCR (0 = sem nice).
+        'ocr_nice' => max(0, min(19, (int) EnvDefault::get('FINE_OCR_NICE', 10))),
     ],
 
 ];

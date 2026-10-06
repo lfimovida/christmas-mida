@@ -442,6 +442,94 @@ class SecondHolderTest extends TestCase
         $this->assertNotNull($consent->fresh()->rejected_at, 'the refusal still has to be recorded');
     }
 
+    /**
+     * A recusa do titular acrescentado deixa o processo vivo, por isso não é
+     * uma retirada: o link público dos documentos do 1.º titular continua a
+     * abrir (a explicar que falta o RGPD do novo titular), em vez do 404 de um
+     * processo expurgado (revisão do #309, 28/09).
+     */
+    public function test_the_added_titular_refusing_keeps_the_public_documents_link_open(): void
+    {
+        $this->proposalStatus('funding-rgpd-rejected');
+        $proposal = $this->makeProcess('Documentos Aprovados');
+        $this->addHolder($this->creditManager, $proposal);
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)
+            ->update(['docs_request_token' => 'tok-titular-recusou']);
+
+        // Âncora: antes da recusa o link abre e espera pelo RGPD do novo titular.
+        $this->get(route('public.docs.show', 'tok-titular-recusou'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('awaitingRgpd', true));
+
+        $consent = $this->consentForAddedHolder($proposal);
+        $this->post(route('public.rgpd.reject', ['token' => $consent->token]))->assertRedirect();
+        $this->assertNotNull($consent->fresh()->rejected_at);
+
+        $this->assertFalse(Proposal::find($proposal->id)->rgpdWithdrawn());
+        $this->get(route('public.docs.show', 'tok-titular-recusou'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('awaitingRgpd', true));
+    }
+
+    /**
+     * A corrida da revisão do #309: o pedido leu o processo vivo, a retirada
+     * terminou enquanto esperava pelo bloqueio, e o add() escrevia o novo
+     * titular num processo expurgado e repunha «RGPD enviado». A etapa relida
+     * debaixo do bloqueio recusa.
+     */
+    public function test_adding_a_titular_to_a_process_withdrawn_mid_request_is_refused(): void
+    {
+        $this->proposalStatus('funding-rgpd-rejected');
+        $proposal = $this->makeProcess('Documentos Aprovados');
+        $stale = Proposal::find($proposal->id);
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['stage' => 'Recusado RGPD']);
+
+        try {
+            \App\Services\SecondHolderService::add($stale, [
+                'name' => 'Maria Santos', 'email' => 'maria@teste.pt', 'phone' => '913333333', 'birth_date' => '1992-05-04',
+            ], $this->creditManager);
+            $this->fail('o titular foi acrescentado a um processo já retirado');
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $this->assertStringContainsString('Recusado RGPD', $e->errors()['titular'][0]);
+        }
+
+        $this->assertSame('Recusado RGPD', Proposal::find($proposal->id)->stage);
+        $this->assertSame(0, AccountHolder::where('email', 'maria@teste.pt')->count());
+    }
+
+    /** Controlo: o mesmo add() num processo vivo acrescenta o titular. */
+    public function test_adding_a_titular_to_a_live_process_through_the_service_still_works(): void
+    {
+        $proposal = $this->makeProcess('Documentos Aprovados');
+
+        \App\Services\SecondHolderService::add(Proposal::find($proposal->id), [
+            'name' => 'Maria Santos', 'email' => 'maria@teste.pt', 'phone' => '913333333', 'birth_date' => '1992-05-04',
+        ], $this->creditManager);
+
+        $this->assertSame(1, AccountHolder::where('email', 'maria@teste.pt')->count());
+        $this->assertSame('RGPD enviado', Proposal::find($proposal->id)->stage);
+    }
+
+    /** E o remove() de um titular num processo retirado a meio nunca o tira de «Recusado RGPD». */
+    public function test_removing_the_added_titular_never_reopens_a_process_withdrawn_mid_request(): void
+    {
+        $this->proposalStatus('funding-rgpd-rejected');
+        $proposal = $this->makeProcess('Documentos Aprovados');
+        $this->addHolder($this->creditManager, $proposal)->assertRedirect();
+        $fresh = Proposal::find($proposal->id);
+        $fresh->loadProposalDetails();
+        $added = $fresh->proposalDetails->accountHolders()->where('first_holder', false)->first();
+        $this->assertNotNull($added);
+
+        $stale = Proposal::find($proposal->id);
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['stage' => 'Recusado RGPD']);
+
+        \App\Services\SecondHolderService::remove($stale, $added, $this->creditManager);
+
+        $this->assertSame('Recusado RGPD', Proposal::find($proposal->id)->stage);
+        $this->assertNull(AccountHolder::find($added->id), 'os dados do titular acrescentado saem na mesma');
+    }
+
     public function test_the_original_titular_refusing_still_closes_the_process(): void
     {
         $this->proposalStatus('funding-rgpd-rejected');
@@ -502,6 +590,176 @@ class SecondHolderTest extends TestCase
 
         $this->assertSame(0, Document::where('account_holder_id', $holder->id)->count());
         $this->assertSame(0, ProposalRgpdConsent::where('account_holder_id', $holder->id)->count());
+    }
+
+    /**
+     * LF-100488: o 2.º titular removido não fica na linha «2.º titular
+     * adicionado» nem nas linhas de log de outros tipos (pedido RGPD, lembretes).
+     * Ficam os registos (evento, estado, datas, message_id); o 1.º titular
+     * não é tocado.
+     */
+    public function test_removing_the_added_titular_purges_his_history_lines_and_email_log_rows(): void
+    {
+        $ph = \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+        $proposal = $this->makeProcess('Documentos em validação');
+        $this->addHolder($this->creditManager, $proposal)->assertSessionHasNoErrors();
+
+        $mk = fn (string $type, string $email, string $name) => \App\Models\ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => $type,
+            'recipient_email' => $email, 'recipient_name' => $name,
+            'subject' => 'Pedido para ' . $name, 'context' => ['reminder_day' => 3],
+            'dedupe_key' => $type . '-k', 'sent_at' => now()->subDay(),
+        ]);
+        $mk('rgpd_consent_request', 'MARIA@teste.pt', 'Maria Santos');
+        $mk('rgpd_consent_reminder', 'maria@teste.pt', 'Maria Santos');
+        $kept = $mk('rgpd_consent_request', 'joao@teste.pt', 'João Silva');
+
+        // Uma linha de outro processo com o mesmo endereço não é tocada.
+        $other = $this->makeProcess('Novo');
+        $otherLog = \App\Models\ProposalEmailLog::create([
+            'proposal_id' => $other->id, 'email_type_key' => 'rgpd_consent_request',
+            'recipient_email' => 'maria@teste.pt', 'recipient_name' => 'Maria Santos',
+            'subject' => 'x', 'sent_at' => now(),
+        ]);
+
+        $historyIds = ProposalStatusHistory::where('proposal_id', $proposal->id)->pluck('id');
+        $this->assertTrue(ProposalStatusHistory::where('proposal_id', $proposal->id)
+            ->where('description', 'like', '%Maria Santos (maria@teste.pt)%')->exists(), 'fixture: a linha de adição existe');
+        $logCount = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)->count();
+
+        $this->removeAddedHolder($this->creditManager, $proposal);
+
+        // Linhas de histórico: o evento fica, o nome e o email saem.
+        foreach (ProposalStatusHistory::where('proposal_id', $proposal->id)->get() as $h) {
+            $this->assertStringNotContainsStringIgnoringCase('Maria', (string) $h->description);
+            $this->assertStringNotContainsStringIgnoringCase('maria@teste.pt', (string) $h->description);
+        }
+        $added = ProposalStatusHistory::whereIn('id', $historyIds)->where('description', 'like', '2.º titular adicionado:%')->first();
+        $this->assertNotNull($added, 'o evento da adição fica no histórico');
+        $this->assertStringContainsString($ph, $added->description);
+
+        // Logs: todas as linhas a ele endereçadas, de qualquer tipo, sem nome/endereço; as linhas ficam.
+        $logs = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)->get();
+        $this->assertSame($logCount, $logs->count());
+        $this->assertSame([], $logs->filter(fn ($l) => stripos((string) $l->recipient_email, 'maria') !== false
+            || stripos((string) $l->recipient_name, 'Maria') !== false || stripos((string) $l->subject, 'Maria') !== false)->all());
+        $this->assertContains('rgpd_consent_reminder', $logs->where('recipient_email', $ph)->pluck('email_type_key')->all());
+        $this->assertContains('rgpd_consent_request', $logs->where('recipient_email', $ph)->pluck('email_type_key')->all());
+
+        // O 1.º titular e o outro processo ficam como estavam.
+        $this->assertSame('joao@teste.pt', $kept->fresh()->recipient_email);
+        $this->assertSame('João Silva', $kept->fresh()->recipient_name);
+        $this->assertSame('maria@teste.pt', $otherLog->fresh()->recipient_email);
+    }
+
+    /**
+     * LF-100488 round 2: o histórico só perde as linhas que o código escreve
+     * sobre ele (adição exacta; «<nome> respondeu ao email «»), nunca o nome
+     * solto noutras linhas; o email só com fronteiras.
+     *
+     * @return array{0: Proposal, 1: array<string,int>} processo e ids das linhas de controlo
+     */
+    private function removeWithHistoryCollisions(string $firstName, string $removedName, string $removedEmail, array $controls): array
+    {
+        $proposal = $this->makeProcess('Documentos em validação');
+        $proposal->loadProposalDetails();
+        $proposal->proposalDetails->accountHolders()->where('first_holder', true)->update(['name' => $firstName]);
+        $this->addHolder($this->creditManager, $proposal, ['name' => $removedName, 'email' => $removedEmail])
+            ->assertSessionHasNoErrors();
+
+        $ids = [];
+        foreach ($controls as $key => $text) {
+            $ids[$key] = ProposalStatusHistory::create([
+                'proposal_id' => $proposal->id, 'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id' => $this->creditManager->id, 'description' => $text,
+            ])->id;
+        }
+        $this->removeAddedHolder($this->creditManager, $proposal)->assertRedirect();
+
+        return [$proposal, $ids];
+    }
+
+    private function assertHistoryUntouched(array $controls, array $ids): void
+    {
+        foreach ($controls as $key => $text) {
+            $this->assertSame($text, ProposalStatusHistory::find($ids[$key])->description, "linha de controlo «{$key}» foi alterada");
+        }
+    }
+
+    public function test_removal_does_not_touch_a_first_holder_whose_name_contains_the_removed_name(): void
+    {
+        $ph = \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+        $controls = [
+            'reply1' => 'Ana Silva Costa respondeu ao email «Docs» com 1 documento assinado — aguarda validação.',
+            'free'   => 'Nota: falei com a Ana Silva ontem.',
+        ];
+        [$proposal, $ids] = $this->removeWithHistoryCollisions('Ana Silva Costa', 'Ana Silva', 'ana.s@teste.pt', $controls + [
+            'reply2' => 'Ana Silva respondeu ao email «Docs» com 1 documento assinado — aguarda validação.',
+        ]);
+
+        $this->assertHistoryUntouched($controls, $ids);
+        $this->assertSame($ph . ' respondeu ao email «Docs» com 1 documento assinado — aguarda validação.',
+            ProposalStatusHistory::find($ids['reply2'])->description);
+    }
+
+    public function test_removal_keeps_the_first_holders_reply_lines_when_both_have_the_same_name(): void
+    {
+        $controls = ['reply' => 'João Silva respondeu ao email «Docs» com 1 documento assinado — aguarda validação.'];
+        [$proposal, $ids] = $this->removeWithHistoryCollisions('João Silva', 'João Silva', 'joao2@teste.pt', $controls);
+
+        $this->assertHistoryUntouched($controls, $ids);
+        // A linha da adição é inequívoca (leva o email dele) e foi limpa.
+        $added = ProposalStatusHistory::where('proposal_id', $proposal->id)->where('description', 'like', '2.º titular adicionado:%')->first();
+        $this->assertStringNotContainsString('joao2@teste.pt', $added->description);
+        $this->assertStringContainsString('2.º titular adicionado: ' . \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER . ' (', $added->description);
+    }
+
+    public function test_removal_of_a_short_or_common_word_name_leaves_other_lines_byte_for_byte(): void
+    {
+        foreach (['Sá', 'Banco'] as $i => $removed) {
+            $controls = [
+                'a' => 'Rui Sá respondeu ao email «Docs» com 1 documento assinado — aguarda validação.',
+                'b' => 'Proposta enviada ao Banco CGD. Sá Nogueira Lda.',
+            ];
+            [, $ids] = $this->removeWithHistoryCollisions('Rui Sá', $removed, "x{$i}@teste.pt", $controls);
+            $this->assertHistoryUntouched($controls, $ids);
+        }
+    }
+
+    public function test_removing_ana_does_not_touch_joana_but_does_scrub_her_own_address(): void
+    {
+        $ph = \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+        $controls = [
+            'joana' => 'Contacto: joana@teste.pt, anaa@teste.pt, x.ana@teste.pt, ana@teste.pt.pt e ana@teste.ptx.',
+        ];
+        [, $ids] = $this->removeWithHistoryCollisions('João Silva', 'Ana Lima', 'ana@teste.pt', $controls + [
+            'own' => 'Enviado para (ana@teste.pt) e ANA@teste.pt.',
+        ]);
+
+        $this->assertHistoryUntouched($controls, $ids);
+        $this->assertSame("Enviado para ({$ph}) e {$ph}.", ProposalStatusHistory::find($ids['own'])->description);
+    }
+
+    public function test_removal_clears_the_recipient_holder_id_of_his_process_notes_only(): void
+    {
+        $proposal = $this->makeProcess('Documentos em validação');
+        $this->addHolder($this->creditManager, $proposal)->assertSessionHasNoErrors();
+        $proposal->loadProposalDetails();
+        $holders = $proposal->proposalDetails->accountHolders;
+        $second = $holders->firstWhere('first_holder', false);
+        $first = $holders->firstWhere('first_holder', true);
+
+        $mk = fn (int $holderId) => \App\Models\ProcessNote::create([
+            'proposal_id' => $proposal->id, 'user_id' => $this->creditManager->id,
+            'note' => 'n', 'recipient_holder_id' => $holderId,
+        ]);
+        $toSecond = $mk($second->id);
+        $toFirst = $mk($first->id);
+
+        $this->removeAddedHolder($this->creditManager, $proposal)->assertRedirect();
+
+        $this->assertNull($toSecond->fresh()->recipient_holder_id);
+        $this->assertSame($first->id, $toFirst->fresh()->recipient_holder_id);
     }
 
     public function test_a_titular_registered_with_the_process_can_never_be_removed(): void
