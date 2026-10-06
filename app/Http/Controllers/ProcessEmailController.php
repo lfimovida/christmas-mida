@@ -423,6 +423,27 @@ class ProcessEmailController extends Controller
         ]);
     }
 
+    /**
+     * O que o compositor de email precisa (caixa, estado de envio, destinatários
+     * sugeridos, categorias para «Guardar como documento»): o mesmo que o fio
+     * devolve, sem os emails. Usado pela timeline do processo (LF-100452).
+     * A autorização é a de quem chama (ProcessEmailAccess::allows).
+     */
+    public static function composerContext(User $user, Proposal $proposal): array
+    {
+        $withdrawn = $proposal->stage === 'Recusado RGPD';
+
+        return [
+            'unread'               => self::unreadCount($user),
+            'mailbox'              => self::mailboxPayload($user),
+            'send'                 => self::sendState($user, $proposal),
+            'document_categories'  => $withdrawn ? [] : self::documentCategories($proposal),
+            'holders'              => self::holderOptions($proposal),
+            'suggested_recipients' => self::suggestedRecipients($proposal),
+            'token'                => \App\Services\BankEmailCorrelation::token($proposal),
+        ];
+    }
+
     /** Escrever ou responder, pela caixa dela. */
     public function send(Request $request, ProcessEmailSender $sender, $id): JsonResponse
     {
@@ -672,7 +693,7 @@ class ProcessEmailController extends Controller
         return ['allowed' => $reason === null, 'reason' => $reason, 'from' => $mailbox?->email];
     }
 
-    private static function attachmentPayload(Proposal $proposal, ProcessEmailAttachment $a, bool $withdrawn, bool $savedCopyExists): array
+    public static function attachmentPayload(Proposal $proposal, ProcessEmailAttachment $a, bool $withdrawn, bool $savedCopyExists): array
     {
         $stored = $a->status === ProcessEmailAttachment::STATUS_STORED;
         $url = $stored ? route('process.email.attachment', ['id' => $proposal->id, 'attachmentId' => $a->id]) : null;

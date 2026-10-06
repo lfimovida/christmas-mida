@@ -392,6 +392,85 @@ class WhatsAppService
     }
 
     /**
+     * LF-100467: the holders of a process, 1st titular first.
+     *
+     * @return \Illuminate\Support\Collection<int, \App\Models\AccountHolder>
+     */
+    public static function holdersOf(Proposal $proposal): \Illuminate\Support\Collection
+    {
+        return \App\Models\AccountHolder::query()
+            ->whereIn('funding_proposal_id', \App\Models\FundingProposal::where('proposal_id', $proposal->id)->pluck('id'))
+            ->orderByDesc('first_holder')
+            ->orderBy('id')
+            ->get();
+    }
+
+    /** The explicit default of a note to the client: the 1st titular, never «who wrote last». */
+    public static function defaultRecipientFor(Proposal $proposal): ?\App\Models\AccountHolder
+    {
+        $holders = self::holdersOf($proposal);
+
+        return $holders->firstWhere('first_holder', true) ?? $holders->first();
+    }
+
+    /**
+     * Does this holder share his handset with another holder of the process?
+     * Then an inbound message from that number cannot be told apart by phone.
+     */
+    public static function sharesPhoneWithAnotherHolder(\Illuminate\Support\Collection $holders, \App\Models\AccountHolder $holder): bool
+    {
+        $phone = PhoneNumber::toE164($holder->phone_number);
+
+        return $phone !== null && $holders->contains(
+            fn ($o) => (int) $o->id !== (int) $holder->id && PhoneNumber::toE164($o->phone_number) === $phone
+        );
+    }
+
+    /**
+     * Latest inbound message the given titular can be answered on: written by
+     * him, or from HIS number (a couple sharing a handset: the webhook can only
+     * attach the message to one of them, the window belongs to the number).
+     */
+    public static function lastInboundForHolder(Proposal $proposal, \App\Models\AccountHolder $holder): ?WhatsAppMessage
+    {
+        $phone = PhoneNumber::toE164($holder->phone_number);
+
+        return WhatsAppMessage::where('proposal_id', $proposal->id)
+            ->where('direction', 'inbound')
+            ->where(function ($q) use ($holder, $phone) {
+                $q->where('account_holder_id', $holder->id);
+                if ($phone !== null) {
+                    $q->orWhere('phone', $phone);
+                }
+            })
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->first();
+    }
+
+    /**
+     * The WhatsApp consent that covers this titular. Only the 1st titular can
+     * hold one (AccountHolder::recordWhatsAppOptIn); the 2nd is covered when he
+     * is reached on the very number the 1st consented on (a couple sharing a
+     * handset) — a different number has no consent and stays refused.
+     */
+    public static function optInFor(Proposal $proposal, \App\Models\AccountHolder $holder): bool
+    {
+        if ($holder->whatsapp_opt_in) {
+            return true;
+        }
+        if ($holder->first_holder) {
+            return false;
+        }
+        $first = self::defaultRecipientFor($proposal);
+
+        return $first !== null
+            && (bool) $first->whatsapp_opt_in
+            && PhoneNumber::toE164($holder->phone_number) !== null
+            && PhoneNumber::toE164($holder->phone_number) === PhoneNumber::toE164($first->phone_number);
+    }
+
+    /**
      * The number a reply on this process must be delivered to: the titular's
      * CURRENT phone on file, normalised.
      *
@@ -414,7 +493,7 @@ class WhatsAppService
      *   ok | disabled | not_configured | no_conversation | window_closed
      *   | no_opt_in | phone_mismatch
      */
-    public static function replyStateFor(Proposal $proposal): array
+    public static function replyStateFor(Proposal $proposal, ?\App\Models\AccountHolder $recipient = null): array
     {
         if (! self::enabled()) {
             return ['state' => 'disabled', 'window_expires_at' => null];
@@ -423,12 +502,16 @@ class WhatsAppService
             return ['state' => 'not_configured', 'window_expires_at' => null];
         }
 
-        $lastInbound = self::lastReplyableInboundFor($proposal);
+        // LF-100467: with an explicit recipient the window and the consent are
+        // asked about HIM; without one, as before, about the 1st titular.
+        $lastInbound = $recipient
+            ? self::lastInboundForHolder($proposal, $recipient)
+            : self::lastReplyableInboundFor($proposal);
         if (! $lastInbound) {
             // Somebody wrote, just not the titular we can answer. Saying "o
             // cliente ainda não escreveu" in front of a thread that visibly
             // contains a client message reads as a broken screen.
-            if (self::lastInboundFor($proposal)) {
+            if (! $recipient && self::lastInboundFor($proposal)) {
                 return ['state' => 'second_holder_only', 'window_expires_at' => null];
             }
 
@@ -443,10 +526,10 @@ class WhatsAppService
         // The RGPD opt-in gate applies to replies exactly as to template sends,
         // and it is asked about the holder's OWN phone — the number we would
         // actually write to — not about whatever number wrote in.
-        $holder = $lastInbound->account_holder_id
+        $holder = $recipient ?? ($lastInbound->account_holder_id
             ? \App\Models\AccountHolder::find($lastInbound->account_holder_id)
-            : null;
-        if (! $holder || ! self::optInSatisfied((bool) $holder->whatsapp_opt_in, $holder->phone_number)) {
+            : null);
+        if (! $holder || ! self::optInSatisfied(self::optInFor($proposal, $holder), $holder->phone_number)) {
             return ['state' => 'no_opt_in', 'window_expires_at' => $expiresAt];
         }
 

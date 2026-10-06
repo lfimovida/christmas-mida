@@ -22,6 +22,8 @@ class EmailNotificationSetting extends Model
         'include_assigned',
         'include_credit_manager',
         'mail_enabled',
+        // LF-1468: push (OneSignal, app móvel) para utilizadores; desligado por omissão.
+        'push_enabled',
     ];
 
     protected $casts = [
@@ -32,6 +34,7 @@ class EmailNotificationSetting extends Model
         'include_assigned' => 'boolean',
         'include_credit_manager' => 'boolean',
         'mail_enabled' => 'boolean',
+        'push_enabled' => 'boolean',
     ];
 
     /**

@@ -15,11 +15,13 @@ use App\Models\User;
  * alargar a visão de um papel não pode precisar de um PR.
  *
  * UMA definição, lida SÓ por esta classe: `visibility_scope_by_role` em
- * Definições Gerais, um mapa papel → âmbito. Os três ecrãs que a aplicam leem
+ * Definições Gerais, um mapa papel → âmbito. Os ecrãs que a aplicam leem
  * daqui e de mais lado nenhum — o organograma (OrganogramaController), o
- * separador Equipa do dashboard do DE/DDJ (DashboardController::team) e a lista
- * e ficha de candidatos (AcademyCandidatePolicy / AcademyCandidatesController).
- * Se um dia o valor mudar, muda nos três ao mesmo tempo.
+ * separador Equipa do dashboard do DE/DDJ (DashboardController::team), a lista
+ * e ficha de candidatos (AcademyCandidatePolicy / AcademyCandidatesController)
+ * e, desde o LF-1380, o dashboard do Diretor de Operações
+ * (DashboardController::readsWholeNetwork / structureScopeIds).
+ * Se um dia o valor mudar, muda em todos ao mesmo tempo.
  *
  * Exceção deliberada (LF-100196, decisão do André 29/09): o VALOR de carteira
  * que o DE/DDJ recebe em /equipa fica sempre na própria estrutura, seja qual
@@ -28,8 +30,12 @@ use App\Models\User;
  *
  * Âmbitos:
  *   - `propria_estrutura` — a equipa própria (subárvore por `supervisor_id`) e,
- *     no organograma, o superior direto. É o valor por omissão.
+ *     no organograma, o superior direto. É o valor por omissão dos papéis da
+ *     rede comercial (DE, DDJ, Consultor, Formando).
  *   - `rede_inteira`      — a rede toda, como antes desta definição existir.
+ *     É o valor por omissão do Diretor de Operações (LF-1380): antes de ser
+ *     governado ele já via a rede toda no organograma e nos candidatos, e a
+ *     entrada dele nesta definição não pode mudar o que esses ecrãs mostram.
  *
  * Só governa os papéis de ROLES. Para qualquer outro papel a resposta é
  * `rede_inteira`, o que quer dizer «esta definição não restringe nada»: cada
@@ -58,6 +64,10 @@ final class VisibilityScope
         // separador Equipa e os candidatos já lhes estão fechados.
         'Consultant' => 'Consultor',
         'Trainee' => 'Formando',
+        // LF-1380 — o dashboard do Diretor de Operações (separadores C's / DE's /
+        // DDJ's e os números da empresa: Leads, Crédito, Produção,
+        // Análise) e, pela regra geral, o organograma e os candidatos.
+        'OperationsDirector' => 'Diretor de Operações',
     ];
 
     /** Valor por omissão (e quando a linha da definição não existe ou está corrompida). */
@@ -66,6 +76,10 @@ final class VisibilityScope
         'JuniorDistrictDirector' => self::OWN_STRUCTURE,
         'Consultant' => self::OWN_STRUCTURE,
         'Trainee' => self::OWN_STRUCTURE,
+        // LF-1380 — rede inteira: é o que o Diretor de Operações via antes de
+        // entrar na definição (não era governado). A L&F restringe-o em
+        // Definições Gerais sem PR.
+        'OperationsDirector' => self::WHOLE_NETWORK,
     ];
 
     public const VALUES = [
@@ -76,15 +90,17 @@ final class VisibilityScope
     /**
      * Papéis que, somados a um papel governado, não dão mais visão do que ele —
      * ficam abaixo na hierarquia. Qualquer papel fora desta lista e fora de
-     * ROLES (CEO, Coordenador Nacional, Diretor de Operações…) vê mais, e a
-     * união dá-lhe a rede inteira.
+     * ROLES (CEO, Coordenador Nacional…) vê mais, e a união dá-lhe a rede
+     * inteira. O Diretor de Operações está em ROLES desde o LF-1380: alarga
+     * pela sua própria definição (por omissão, a rede inteira).
      */
     public const NARROWER_ROLES = ['Consultant', 'Trainee', 'RealEstateAgent', 'Inactive'];
 
     /**
      * O mapa completo papel → âmbito, com os valores por omissão por baixo do
      * que estiver gravado. Um valor desconhecido na BD cai no valor por omissão
-     * (o restrito), nunca na rede inteira.
+     * do papel (o restrito para a rede comercial; a rede inteira para o Diretor
+     * de Operações, que é o que ele via antes de ser governado).
      *
      * @return array<string, string>
      */

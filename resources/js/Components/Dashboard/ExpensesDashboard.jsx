@@ -39,6 +39,62 @@ import IconLFComissoesDiretores from "../IconLF/IconLFComissoesDiretores";
 import IconLFAdvogada from "../IconLF/IconLFAdvogada";
 import IconLFSeguros from "../IconLF/IconLFSeguros";
 import IconLFDiversos from "../IconLF/IconLFDiversos";
+import InfoTip from "@/Components/InfoTip";
+
+/**
+ * LF-1376 — o que cada número deste separador conta, lido em
+ * DashboardController::expenses(). Definições e verificação em
+ * docs/dashboards/financeira.md.
+ *
+ * Nota de leitura: «Despesas» aqui são só comissões e salários internos. Os
+ * ícones importados neste ficheiro (água, luz, renda, comida, contabilidade,
+ * IVA, IRC…) vêm do desenho original, que previa as despesas de funcionamento
+ * da empresa; essas não existem em tabela nenhuma da aplicação e, por isso,
+ * nunca aparecem. Está registado nas perguntas de produto.
+ */
+const HINTS = {
+    chart:
+        "Duas linhas do ano civil em curso, mês a mês. «Despesas» é a soma das comissões de cada mês (pelo mês A QUE a comissão diz respeito). «Entradas» é a soma do prémio total dos recibos de cliente pagos na Real Vida nesse mês — prémio do cliente, não receita da L&F, que recebe a comissão sobre ele. Os salários internos não entram na linha de despesas, mas entram no cartão «Total de Gastos deste Mês».",
+    totalGastos:
+        "Comissões com ano/mês iguais ao mês corrente mais os salários internos lançados para o mês corrente. A percentagem compara com o mês anterior. Antes de o fecho correr, o mês corrente está legitimamente a zeros.",
+    totalEntradas:
+        "Soma do prémio total dos recibos de cliente pagos na Real Vida com data de pagamento no mês corrente (policy_payments.premium_total). É o que o cliente pagou à seguradora, não o que a L&F recebeu — a parte da L&F é a comissão sobre esse prémio.",
+    items:
+        "Os gastos do mês corrente repartidos por tipo de linha de comissão — Comissões Pessoais (P), Comissões Equipa (T), Carteira Pessoal (WP) e Carteira Equipa (WT) — mais uma entrada «Salários Internos» quando há salários lançados no mês. Máximo de oito, do maior para o menor.",
+    maisCaras:
+        "Os quatro maiores gastos individuais do mês corrente: cada um é UMA linha de comissão (uma apólice de uma pessoa) ou o total de salário de uma pessoa, e o nome mostrado é o da pessoa, não o de uma rubrica de despesa. Período: mês corrente.",
+};
+
+/** Título de bloco com o seu ⓘ. */
+const BlockTitle = ({ title, hint }) => (
+    <span className="font-black text-lg sm:text-xl text-primary">
+        {title}
+        <InfoTip
+            label={`Como funciona "${title}"`}
+            className="ml-1 align-middle text-gray-400 hover:text-accent transition-colors"
+            contentClassName="text-left font-normal"
+        >
+            {hint}
+        </InfoTip>
+    </span>
+);
+
+/** Cartão de número com ⓘ e marcador para o teste de cobertura. */
+const NumberCard = ({ title, hint, children }) => (
+    <div className="p-2 sm:p-4" data-dashboard-card={title}>
+        <p className="font-black text-lg sm:text-xl pb-2 text-primary">
+            {title}
+            <InfoTip
+                label={`O que conta em "${title}"`}
+                className="ml-1 align-middle text-gray-400 hover:text-accent transition-colors"
+                contentClassName="text-left font-normal"
+            >
+                {hint}
+            </InfoTip>
+        </p>
+        {children}
+    </div>
+);
 
 export default function ExpensesDashboard({ resultados }) {
     const canceladosData = resultados?.dash?.cancelados || [];
@@ -61,9 +117,7 @@ export default function ExpensesDashboard({ resultados }) {
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20">
             <section className="py-4 sm:py-6 md:py-8 px-4 sm:px-6 md:px-10 pt-6 sm:pt-8 md:pt-10 mb-4 sm:mb-6 bg-white rounded-3xl rounded-tr-none flex flex-col space-y-6 sm:space-y-8">
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                    <span className="font-black text-lg sm:text-xl text-primary">
-                        Total de Despesas e Entradas deste Mês
-                    </span>
+                    <BlockTitle title="Total de Despesas e Entradas deste Mês" hint={HINTS.chart} />
                     <div className="w-full sm:w-40 flex justify-start sm:justify-end gap-2 sm:gap-0">
                         <span className="flex text-xs mr-1 text-primary whitespace-nowrap">
                             <IoAtCircle className="mr-1 p-0.5" /> Entradas
@@ -78,11 +132,18 @@ export default function ExpensesDashboard({ resultados }) {
                 </div>
             </section>
             <div className="flex flex-col xl:flex-row gap-4 sm:gap-6">
-                <div
-                    className={
-                        "w-full xl:w-1/2 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 content-start fill-accent"
-                    }
-                >
+                <div className={"w-full xl:w-1/2"}>
+                    {/* O grelhado nunca disse o que estava a repartir; o ⓘ do
+                        título diz por que tipos de linha de comissão é que o
+                        total do mês está dividido (LF-1376). */}
+                    <div className="p-2 sm:p-4 pb-0">
+                        <BlockTitle title="Gastos deste Mês por Tipo" hint={HINTS.items} />
+                    </div>
+                    <div
+                        className={
+                            "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 content-start fill-accent"
+                        }
+                    >
                     {(expenseItems.length > 0 ? expenseItems : []).map((item, index) => {
                         return (
                             <div key={index + 1} className="pt-0 pl-0 p-2 sm:p-4">
@@ -98,12 +159,10 @@ export default function ExpensesDashboard({ resultados }) {
                             </div>
                         );
                     })}
+                    </div>
                 </div>
                 <div className={"w-full xl:w-1/2 p-4 sm:p-6 bg-white rounded-2xl"}>
-                    <div className="p-2 sm:p-4">
-                        <p className="font-black text-lg sm:text-xl pb-2 text-primary">
-                            Total de Gastos deste Mês
-                        </p>
+                    <NumberCard title="Total de Gastos deste Mês" hint={HINTS.totalGastos}>
                         <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">
                             {totalGastos.toLocaleString("de-DE")}€
                         </p>
@@ -113,11 +172,8 @@ export default function ExpensesDashboard({ resultados }) {
                                 vs mês passado
                             </p>
                         )}
-                    </div>
-                    <div className="p-2 sm:p-4">
-                        <p className="font-black text-lg sm:text-xl pb-2 text-primary">
-                            Total de Entradas deste Mês
-                        </p>
+                    </NumberCard>
+                    <NumberCard title="Total de Entradas deste Mês" hint={HINTS.totalEntradas}>
                         <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">
                             {totalEntradas.toLocaleString("de-DE")}€
                         </p>
@@ -127,11 +183,8 @@ export default function ExpensesDashboard({ resultados }) {
                                 vs mês passado
                             </p>
                         )}
-                    </div>
-                    <div className="p-2 sm:p-4">
-                        <p className="font-black text-lg sm:text-xl pb-2 text-primary">
-                            Despesas Mais Caras deste Mês
-                        </p>
+                    </NumberCard>
+                    <NumberCard title="Despesas Mais Caras deste Mês" hint={HINTS.maisCaras}>
                         <div className={"grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-4"}>
                             {(despesasMaisCaras.length > 0 ? despesasMaisCaras : []).map((item, index) => {
                                 return (
@@ -154,7 +207,7 @@ export default function ExpensesDashboard({ resultados }) {
                                 );
                             })}
                         </div>
-                    </div>
+                    </NumberCard>
 
                     {/* "Navegar por objetivo" was a commented-out copy here (cards
     pointing at /em-breve). It is now the shared

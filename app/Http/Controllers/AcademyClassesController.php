@@ -315,6 +315,13 @@ class AcademyClassesController extends Controller
      */
     private function notifyTraineeEnrolled(AcademyClass $class, AcademyTrainee $trainee): void
     {
+        // LF-100253 — «tens formação marcada» só faz sentido numa turma que ainda
+        // vai acontecer ou está a decorrer: inscrever alguém numa turma cancelada
+        // ou já concluída (acerto de registos) não avisa o formando.
+        if (in_array($class->status, ['cancelled', 'completed'], true)) {
+            return;
+        }
+
         $email = $trainee->user?->email ?? $trainee->candidate?->email;
         if (!$email) {
             return;
@@ -326,6 +333,9 @@ class AcademyClassesController extends Controller
                 'class_name' => $class->nome,
                 'start_date' => $class->start_date?->format('d/m/Y'),
                 'end_date' => $class->end_date?->format('d/m/Y'),
+                // Numa turma que já arrancou o email diz «começou em», não «vai começar em».
+                'already_started' => $class->start_date !== null
+                    && $class->start_date->toDateString() <= now(AcademyClass::CALENDAR_TIMEZONE)->toDateString(),
                 'trainer_name' => $class->trainer?->user?->name,
                 'url' => route('academy.trainee.formacao'),
             ], $class, $email);

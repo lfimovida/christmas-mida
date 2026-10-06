@@ -33,9 +33,19 @@ consultores da L&F» em vez de «da equipa». Escolher alguém no carrossel
 continua a restringir tudo a essa pessoa; um id que não está na rede cai em
 «Todos».
 
-**O que não muda:** o Coordenador regional (`Coordinator`) e o CEO continuam
-a ver a subárvore (o CEO tem o mesmo problema; fica para o LF-1378 — basta
-acrescentar `'CEO'` a `NETWORK_WIDE_ROLES`).
+**LF-100341 (reunião de 25/09):** todos os coordenadores — `Coordinator`,
+`NationalCoordinator`, `NorthCoordinator` e `SouthCoordinator` — leem a rede
+nestes separadores (`NETWORK_WIDE_ROLES = ProductionScope::COORDINATOR_ROLES`),
+e têm ainda os separadores **Carteiras** e **Produção**: a carteira global de
+produção da rede **sem a produção pessoal do CEO** (apólices, escrituras e
+comissões WP/WT cujo `user_id` é o CEO; propostas cujo `creator_id` é o CEO).
+A regra vive numa só classe, `App\Support\ProductionScope`, que também filtra
+«Rever Propostas» e o detalhe da apólice para o Coordenador. Os regionais usam o
+painel do Coordenador.
+
+**O que não muda:** o CEO continua a ver a subárvore nestes separadores
+(fica para o LF-1378 — basta acrescentar `'CEO'` a `NETWORK_WIDE_ROLES`) e vê a
+própria produção nas Carteiras e na Produção.
 
 Convenções (iguais ao consultor): **período por defeito** = mês atual
 (`applyDateRange`); «Desde sempre» (`period=all`) retira o limite; cada

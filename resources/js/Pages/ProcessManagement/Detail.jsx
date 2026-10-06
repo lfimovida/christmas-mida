@@ -20,6 +20,7 @@ import PropertyDocsCard from "@/Components/ProcessManagement/PropertyDocsCard";
 import SendWithoutFineDialog from "@/Components/ProcessManagement/SendWithoutFineDialog";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
 import ProcessEmailCard from "@/Components/ProcessManagement/ProcessEmailCard";
+import ProcessTimeline from "@/Components/ProcessManagement/ProcessTimeline";
 import ClientEmailPanel from "@/Components/ProcessManagement/ClientEmailPanel";
 import MessageTextarea, { MessagePreview } from "@/Components/ProcessManagement/MessageTextarea";
 import FileInput from "@/Components/FileInput";
@@ -2483,21 +2484,38 @@ function AddSecondHolderCard({ proposalId, currentStage, firstHolderName }) {
 }
 
 // Process Notes Card Component (Comment List)
-function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false, canEmailClient = false, hasPartner = false, whatsappMeta = null }) {
+// `composerOnly` (LF-100452): a timeline única mostra as notas ela própria; o que
+// fica aqui é o compositor — atribuição, vias de entrega e anexo —, sem cartão
+// nem lista. `preset="whatsapp"` abre-o já atribuído ao Cliente e com a via
+// WhatsApp ligada.
+function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false, canEmailClient = false, hasPartner = false, whatsappMeta = null, composerOnly = false, preset = 'note', onDone = null, onCancel = null }) {
     const [notes, setNotes] = useState(initialNotes || []);
     const [newNote, setNewNote] = useState("");
     const [isSaving, setIsSaving] = useState(false);
     const [collapsed, setCollapsed] = useCollapseMemory('notes');
     // Atribuição da nota + canais de entrega do alerta.
-    const [assign, setAssign] = useState({ consultor: false, cliente: false, parceiro: false });
+    const [assign, setAssign] = useState({ consultor: false, cliente: preset === 'whatsapp', parceiro: false });
     const [assignOpen, setAssignOpen] = useState(true);
-    const [channels, setChannels] = useState({ email: false, site: false, whatsapp: false });
+    const [channels, setChannels] = useState({ email: false, site: false, whatsapp: preset === 'whatsapp' });
     const [channelsOpen, setChannelsOpen] = useState(true);
     // Um PDF ou uma imagem que segue ao cliente por WhatsApp, depois do texto
     // (LF-100371). Só com a via WhatsApp escolhida e para quem vê os documentos
     // do processo (whatsappMeta.can_attach); o servidor verifica tudo outra vez.
     const [attachment, setAttachment] = useState(null);
     const attachmentInputRef = useRef(null);
+
+    // LF-100467: a quem do casal segue a cópia ao cliente (WhatsApp e email).
+    // Explícito e visível; por omissão o 1.º titular, nunca «quem escreveu por
+    // último». O servidor volta a validar que o titular é deste processo.
+    const recipients = whatsappMeta?.recipients || [];
+    const defaultRecipientId = whatsappMeta?.default_recipient_id != null ? String(whatsappMeta.default_recipient_id) : '';
+    const [holderId, setHolderId] = useState(defaultRecipientId);
+    useEffect(() => {
+        if (!recipients.some((r) => String(r.id) === holderId)) setHolderId(defaultRecipientId);
+    }, [defaultRecipientId, recipients.length]);
+    const selectedRecipient = recipients.find((r) => String(r.id) === holderId) || null;
+    // O estado de resposta é o DESTE titular (janela, consentimento, telefone).
+    const replyMeta = selectedRecipient ? { ...whatsappMeta, reply_state: selectedRecipient.reply_state } : whatsappMeta;
 
     // O "outro" interlocutor interno depende de quem escreve a nota: se o autor
     // é o Consultor, o destinatário interno é a Gestora de Crédito; se é a
@@ -2529,7 +2547,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     // depois de uma mensagem do cliente. O servidor é o portão (replyStateFor);
     // isto é a mesma verdade mostrada antes de a pessoa escrever, para não
     // escrever uma mensagem que não vai sair.
-    const whatsappDisabled = !assign.cliente || whatsappMeta?.reply_state !== 'ok';
+    const whatsappDisabled = !assign.cliente || replyMeta?.reply_state !== 'ok';
     useEffect(() => {
         if (whatsappDisabled) {
             setChannels((c) => (c.whatsapp ? { ...c, whatsapp: false } : c));
@@ -2554,7 +2572,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     // partes do ecrã não dizerem o mesmo de maneiras diferentes.
     const whatsappChannelHint = !assign.cliente
         ? 'O WhatsApp só chega ao cliente — atribui a nota ao Cliente para ativares esta via.'
-        : (whatsappReplyHint(whatsappMeta) || 'O canal de WhatsApp não está disponível neste momento.');
+        : (whatsappReplyHint(replyMeta) || 'O canal de WhatsApp não está disponível neste momento.');
 
     // "Todos" só pode marcar o que está disponível.
     const availableChannels = [
@@ -2575,8 +2593,15 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
         setNewNote("");
         setAssign({ consultor: false, cliente: false, parceiro: false });
         setChannels({ email: false, site: false, whatsapp: false });
+        setHolderId(defaultRecipientId);
         clearAttachment();
     };
+
+    // O seletor aparece quando a nota segue ao cliente por WhatsApp ou email.
+    // Fica visível também enquanto um titular não predefinido está escolhido e o
+    // WhatsApp se desmarcou sozinho (sem consentimento): sem seletor, a escolha
+    // ficava escondida e o WhatsApp cinzento sem saída.
+    const showRecipient = assign.cliente && (channels.email || channels.whatsapp || (whatsappDisabled && holderId !== defaultRecipientId)) && recipients.length > 0;
 
     const assignedTo = () => {
         const tokens = [];
@@ -2597,6 +2622,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                 note: newNote,
                 assigned_to: assignedTo(),
                 delivery_channels: selectedChannels(),
+                ...(showRecipient && holderId ? { holder_id: Number(holderId) } : {}),
                 ...(sendAttachment ? { whatsapp_attachment: attachment } : {}),
             }, {
                 // Com um ficheiro o pedido vai em multipart; sem ele, fica como
@@ -2609,6 +2635,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                 preserveState: 'errors',
                 onSuccess: (page) => {
                     resetForm();
+                    onDone?.();
                     // A nota grava sempre, mas a cópia por email pode não ter
                     // saído — titular sem email, relay a recusar, ou o tipo
                     // desligado nas Definições de Email. Um "Nota adicionada"
@@ -2682,6 +2709,140 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
         return `${labels.slice(0, -1).join(", ")} e ${labels[labels.length - 1]}`;
     };
 
+    const newNoteForm = canAdd ? (
+        <div className={composerOnly ? "space-y-4" : "border-t border-gray-100 pt-5 mt-5 space-y-4"}>
+            {/* 8 linhas e redimensionável (LF-100174). */}
+            <MessageTextarea
+                value={newNote}
+                onChange={(e) => setNewNote(e.target.value)}
+                placeholder="Insere aqui as tuas observações…"
+            />
+
+            {/* Atribuição */}
+            <div>
+                <button type="button" onClick={() => setAssignOpen((v) => !v)} className="w-full flex items-center justify-between bg-gray-100 rounded-xl px-4 py-3 text-sm text-gray-600">
+                    <span>A quem queres atribuir esta nota?</span>
+                    <FaChevronDown className={`text-accent transition-transform ${assignOpen ? "rotate-180" : ""}`} />
+                </button>
+                {assignOpen && (
+                    <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
+                        {/* #159: o slot "consultor" é o interlocutor interno
+                            e o rótulo depende de quem escreve — Gestora de
+                            Crédito (autor Consultor) ou Consultor (autor GC/CEO). */}
+                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                            <input type="checkbox" checked={assign.consultor} onChange={(e) => setAssign((a) => ({ ...a, consultor: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> {counterpartLabel}
+                        </label>
+                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                            <input type="checkbox" checked={assign.cliente} onChange={(e) => setAssign((a) => ({ ...a, cliente: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Cliente
+                        </label>
+                        <label className={`flex items-center gap-2 text-sm ${hasPartner ? "text-gray-700 cursor-pointer" : "text-gray-400 cursor-not-allowed"}`} title={hasPartner ? undefined : "Associe um Parceiro de Negócio ao processo para o poder incluir."}>
+                            <input type="checkbox" disabled={!hasPartner} checked={hasPartner && assign.parceiro} onChange={(e) => setAssign((a) => ({ ...a, parceiro: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> Parceiro de Negócio
+                        </label>
+                    </div>
+                )}
+            </div>
+
+            {/* Canais de entrega */}
+            <div>
+                <button type="button" onClick={() => setChannelsOpen((v) => !v)} className="w-full flex items-center justify-between bg-gray-100 rounded-xl px-4 py-3 text-sm text-gray-600 text-left gap-2">
+                    <span>Por que via queres que seja entregue um alerta desta nota?</span>
+                    <FaChevronDown className={`text-accent transition-transform flex-shrink-0 ${channelsOpen ? "rotate-180" : ""}`} />
+                </button>
+                {channelsOpen && (
+                    <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
+                        {[
+                            ["email", "Email", false, undefined],
+                            ["site", `Site (apenas ${counterpartLabel.toLowerCase()})`, siteDisabled, `O Site só se aplica ao interlocutor interno — inclui ${counterpartLabel} na atribuição para o ativar.`],
+                            ["whatsapp", "WhatsApp (só ao cliente)", whatsappDisabled, whatsappChannelHint],
+                        ].map(([k, lbl, disabled, why]) => (
+                            <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-gray-400 cursor-not-allowed" : "text-gray-700 cursor-pointer"}`} title={disabled ? why : undefined}>
+                                <input type="checkbox" disabled={disabled} checked={disabled ? false : channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> {lbl}
+                            </label>
+                        ))}
+                        {canAttach && (
+                            <div className="ml-7 space-y-1">
+                                <p className="text-xs font-bold text-gray-600">
+                                    Anexo para o cliente (opcional) — PDF até 100 MB ou imagem JPG/PNG até 5 MB
+                                </p>
+                                {/* The platform's pt-PT file field (LF-100384): the
+                                    browser's own control reads «Choose File». */}
+                                <FileInput
+                                    ref={attachmentInputRef}
+                                    file={attachment}
+                                    accept={WHATSAPP_ATTACHMENT_ACCEPT}
+                                    onChange={(e) => setAttachment(e.target.files?.[0] || null)}
+                                    buttonClassName="bg-white text-primary hover:bg-gray-100 border border-gray-200"
+                                />
+                                {attachment && !attachmentProblem && (
+                                    <p className="text-[11px] text-gray-500">
+                                        Segue por WhatsApp a seguir ao texto da nota.{" "}
+                                        <button type="button" onClick={clearAttachment} className="font-bold underline underline-offset-2">Remover</button>
+                                    </p>
+                                )}
+                                {attachmentProblem && (
+                                    <p className="text-[11px] font-semibold text-red-600">{attachmentProblem}</p>
+                                )}
+                            </div>
+                        )}
+                        {/* "Todos" = todas as vias DISPONÍVEIS. Enumera-se a partir do
+                            estado em vez de as listar à mão: com os canais escritos um a
+                            um, o terceiro ficava de fora sem ninguém dar por isso. */}
+                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={availableChannels.length > 0 && availableChannels.every((k) => channels[k])}
+                                onChange={(e) => setChannels((c) => ({
+                                    ...c,
+                                    ...Object.fromEntries(availableChannels.map((k) => [k, e.target.checked])),
+                                }))}
+                                className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent"
+                            /> Todos
+                        </label>
+                    </div>
+                )}
+            </div>
+
+            {/* LF-100467 — destinatário explícito da cópia ao cliente. */}
+            {showRecipient && (
+                <div className="bg-gray-100 rounded-xl px-4 py-3 space-y-1.5" data-testid="note-recipient">
+                    <label htmlFor="note-recipient-select" className="block text-sm font-bold text-gray-700">Enviar ao cliente: a quem?</label>
+                    <select
+                        id="note-recipient-select"
+                        value={holderId}
+                        onChange={(e) => setHolderId(e.target.value)}
+                        className="w-full rounded-lg border-gray-300 text-sm"
+                    >
+                        {recipients.map((r) => (
+                            <option key={r.id} value={String(r.id)}>{r.label}{r.name ? ` ${r.name}` : ''}</option>
+                        ))}
+                    </select>
+                    {selectedRecipient && selectedRecipient.reply_state !== 'ok' && (
+                        <p className="text-xs text-amber-700" data-testid="note-recipient-hint">
+                            WhatsApp indisponível para o {selectedRecipient.label}: {whatsappReplyHint(selectedRecipient)}
+                        </p>
+                    )}
+                    {selectedRecipient && (
+                        <p className="text-xs text-gray-600">
+                            {channels.whatsapp && <span>WhatsApp: {selectedRecipient.phone || 'sem telefone'}</span>}
+                            {channels.whatsapp && channels.email && ' · '}
+                            {channels.email && <span>Email: {selectedRecipient.email || 'sem email'}</span>}
+                        </p>
+                    )}
+                </div>
+            )}
+
+            {/* Ações */}
+            <div className="flex justify-end gap-3">
+                <button type="button" onClick={() => { resetForm(); onCancel?.(); }} disabled={isSaving} className="bg-accent/80 text-white px-8 py-2.5 rounded-full text-sm font-bold hover:bg-accent disabled:opacity-50">Anular</button>
+                <button type="button" onClick={handleAddNote} disabled={!newNote.trim() || isSaving || !!attachmentProblem} className="bg-accent text-white px-8 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-50 inline-flex items-center gap-2">
+                    {isSaving ? (<><FaSpinner className="animate-spin" /> A guardar...</>) : "Adicionar Nota"}
+                </button>
+            </div>
+        </div>
+    ) : null;
+
+    if (composerOnly) return newNoteForm;
+
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             {/* Header */}
@@ -2725,7 +2886,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                     </div>
                                     {(note.assigned_to || (note.delivery_channels && note.delivery_channels.length > 0)) && (
                                         <div className="ml-14 mt-1 text-[11px] text-gray-400">
-                                            {assignedLabel(note.assigned_to, note.user) && <span>Para: {assignedLabel(note.assigned_to, note.user)}</span>}
+                                            {assignedLabel(note.assigned_to, note.user) && <span>Para: {assignedLabel(note.assigned_to, note.user)}{note.recipient_label ? ` (${note.recipient_label})` : ''}</span>}
                                             {channelsSummary(note.delivery_channels) && <span>{assignedLabel(note.assigned_to, note.user) ? " · " : ""}Via: {channelsSummary(note.delivery_channels)}</span>}
                                         </div>
                                     )}
@@ -2735,108 +2896,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                     </div>
 
                     {/* Nova nota */}
-                    {canAdd && (
-                        <div className="border-t border-gray-100 pt-5 mt-5 space-y-4">
-                            {/* 8 linhas e redimensionável (LF-100174). */}
-                            <MessageTextarea
-                                value={newNote}
-                                onChange={(e) => setNewNote(e.target.value)}
-                                placeholder="Insere aqui as tuas observações…"
-                            />
-
-                            {/* Atribuição */}
-                            <div>
-                                <button type="button" onClick={() => setAssignOpen((v) => !v)} className="w-full flex items-center justify-between bg-gray-100 rounded-xl px-4 py-3 text-sm text-gray-600">
-                                    <span>A quem queres atribuir esta nota?</span>
-                                    <FaChevronDown className={`text-accent transition-transform ${assignOpen ? "rotate-180" : ""}`} />
-                                </button>
-                                {assignOpen && (
-                                    <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
-                                        {/* #159: o slot "consultor" é o interlocutor interno
-                                            e o rótulo depende de quem escreve — Gestora de
-                                            Crédito (autor Consultor) ou Consultor (autor GC/CEO). */}
-                                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-                                            <input type="checkbox" checked={assign.consultor} onChange={(e) => setAssign((a) => ({ ...a, consultor: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> {counterpartLabel}
-                                        </label>
-                                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-                                            <input type="checkbox" checked={assign.cliente} onChange={(e) => setAssign((a) => ({ ...a, cliente: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Cliente
-                                        </label>
-                                        <label className={`flex items-center gap-2 text-sm ${hasPartner ? "text-gray-700 cursor-pointer" : "text-gray-400 cursor-not-allowed"}`} title={hasPartner ? undefined : "Associe um Parceiro de Negócio ao processo para o poder incluir."}>
-                                            <input type="checkbox" disabled={!hasPartner} checked={hasPartner && assign.parceiro} onChange={(e) => setAssign((a) => ({ ...a, parceiro: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> Parceiro de Negócio
-                                        </label>
-                                    </div>
-                                )}
-                            </div>
-
-                            {/* Canais de entrega */}
-                            <div>
-                                <button type="button" onClick={() => setChannelsOpen((v) => !v)} className="w-full flex items-center justify-between bg-gray-100 rounded-xl px-4 py-3 text-sm text-gray-600 text-left gap-2">
-                                    <span>Por que via queres que seja entregue um alerta desta nota?</span>
-                                    <FaChevronDown className={`text-accent transition-transform flex-shrink-0 ${channelsOpen ? "rotate-180" : ""}`} />
-                                </button>
-                                {channelsOpen && (
-                                    <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
-                                        {[
-                                            ["email", "Email", false, undefined],
-                                            ["site", `Site (apenas ${counterpartLabel.toLowerCase()})`, siteDisabled, `O Site só se aplica ao interlocutor interno — inclui ${counterpartLabel} na atribuição para o ativar.`],
-                                            ["whatsapp", "WhatsApp (só ao cliente)", whatsappDisabled, whatsappChannelHint],
-                                        ].map(([k, lbl, disabled, why]) => (
-                                            <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-gray-400 cursor-not-allowed" : "text-gray-700 cursor-pointer"}`} title={disabled ? why : undefined}>
-                                                <input type="checkbox" disabled={disabled} checked={disabled ? false : channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> {lbl}
-                                            </label>
-                                        ))}
-                                        {canAttach && (
-                                            <div className="ml-7 space-y-1">
-                                                <p className="text-xs font-bold text-gray-600">
-                                                    Anexo para o cliente (opcional) — PDF até 100 MB ou imagem JPG/PNG até 5 MB
-                                                </p>
-                                                {/* The platform's pt-PT file field (LF-100384): the
-                                                    browser's own control reads «Choose File». */}
-                                                <FileInput
-                                                    ref={attachmentInputRef}
-                                                    file={attachment}
-                                                    accept={WHATSAPP_ATTACHMENT_ACCEPT}
-                                                    onChange={(e) => setAttachment(e.target.files?.[0] || null)}
-                                                    buttonClassName="bg-white text-primary hover:bg-gray-100 border border-gray-200"
-                                                />
-                                                {attachment && !attachmentProblem && (
-                                                    <p className="text-[11px] text-gray-500">
-                                                        Segue por WhatsApp a seguir ao texto da nota.{" "}
-                                                        <button type="button" onClick={clearAttachment} className="font-bold underline underline-offset-2">Remover</button>
-                                                    </p>
-                                                )}
-                                                {attachmentProblem && (
-                                                    <p className="text-[11px] font-semibold text-red-600">{attachmentProblem}</p>
-                                                )}
-                                            </div>
-                                        )}
-                                        {/* "Todos" = todas as vias DISPONÍVEIS. Enumera-se a partir do
-                                            estado em vez de as listar à mão: com os canais escritos um a
-                                            um, o terceiro ficava de fora sem ninguém dar por isso. */}
-                                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-                                            <input
-                                                type="checkbox"
-                                                checked={availableChannels.length > 0 && availableChannels.every((k) => channels[k])}
-                                                onChange={(e) => setChannels((c) => ({
-                                                    ...c,
-                                                    ...Object.fromEntries(availableChannels.map((k) => [k, e.target.checked])),
-                                                }))}
-                                                className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent"
-                                            /> Todos
-                                        </label>
-                                    </div>
-                                )}
-                            </div>
-
-                            {/* Ações */}
-                            <div className="flex justify-end gap-3">
-                                <button type="button" onClick={resetForm} disabled={isSaving} className="bg-accent/80 text-white px-8 py-2.5 rounded-full text-sm font-bold hover:bg-accent disabled:opacity-50">Anular</button>
-                                <button type="button" onClick={handleAddNote} disabled={!newNote.trim() || isSaving || !!attachmentProblem} className="bg-accent text-white px-8 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-50 inline-flex items-center gap-2">
-                                    {isSaving ? (<><FaSpinner className="animate-spin" /> A guardar...</>) : "Adicionar Nota"}
-                                </button>
-                            </div>
-                        </div>
-                    )}
+                    {newNoteForm}
                 </>
             )}
         </div>
@@ -5839,6 +5899,27 @@ function whatsappReplyHint(meta) {
     }
 }
 
+// O aviso «este número está noutro processo» da conversa WhatsApp, para a
+// timeline única (LF-100452): a mesma frase e a mesma razão do WhatsAppLogCard.
+function WhatsAppSamePhoneNotice({ meta = null }) {
+    const others = meta?.other_processes_same_phone || [];
+    if (others.length === 0) return null;
+    return (
+        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            <span className="font-bold">Este número está noutro{others.length > 1 ? "s" : ""} processo{others.length > 1 ? "s" : ""} em curso.</span>{" "}
+            Confirma de qual o cliente está a falar antes de responder:{" "}
+            {others.map((p, i) => (
+                <span key={p.id}>
+                    {i > 0 && ", "}
+                    <a href={creditRoute("process.detail", { processId: p.id })} className="font-bold underline underline-offset-2">{p.number}</a>{" "}
+                    ({p.stage})
+                </span>
+            ))}
+            .
+        </div>
+    );
+}
+
 // Read-only thread. Writing to the client lives in "Notas sobre o processo"
 // (LF-152): the recipient and the delivery channel are chosen together there,
 // next to Email and Site, instead of in a second composer hidden inside this
@@ -7184,7 +7265,7 @@ function useLiveProcessState({ processId, revision, paused }) {
     }, [processId]);
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, docsRefreshDue = false, docsRefreshDueAt = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, lifeQuoteCoverages = "", stagePendingSideMap = {}, stateRevision = null, dpaCompositions = {} }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, docsRefreshDue = false, docsRefreshDueAt = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, lifeQuoteCoverages = "", stagePendingSideMap = {}, stateRevision = null, dpaCompositions = {}, timelineEnabled = false }) {
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
     // do painel de documentos submetidos, com os documentos selecionados).
     const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -9064,7 +9145,48 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             onResendClientEmailChange={setResendClientEmail}
                         />
 
-                        {/* Process Notes Section */}
+                        {/* LF-100452 — a timeline única substitui as Notas, a Conversa
+                            WhatsApp, o Email do processo e os Emails enviados. Com
+                            PROCESS_TIMELINE_ENABLED=false voltam os quatro cartões. */}
+                        {timelineEnabled && !proposal?.is_mock ? (
+                            <section className="mb-6 sm:mb-8">
+                                {/* LF-1459 — «Enviar email ao cliente» (e as respostas dos
+                                    links) vive fora da timeline: é um compositor com o seu
+                                    estado, como o das notas. O envio aparece na timeline
+                                    como «Enviado pela plataforma». */}
+                                {!!effectivePermissions.canSendClientEmail && (
+                                    <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below mb-4">
+                                        <ClientEmailPanel proposalId={proposal?.id} />
+                                    </div>
+                                )}
+                                <ProcessTimeline
+                                    proposalId={proposal?.id}
+                                    revision={stateRevision}
+                                    userId={auth?.user?.id}
+                                    canAddNote={effectivePermissions.canAddProcessNote}
+                                    whatsappMeta={proposal?.whatsappMeta || null}
+                                    whatsappHint={whatsappReplyHint(proposal?.whatsappMeta || null)}
+                                    notice={<WhatsAppSamePhoneNotice meta={proposal?.whatsappMeta || null} />}
+                                    saveCategoryOptions={whatsappSaveCategoryOptions(docCategoryOptions, identityCategoryId)}
+                                    holderOptions={docHolderOptions}
+                                    onDocumentsChanged={() => router.reload({ only: LIVE_SYNC_PROPS, preserveScroll: true, preserveState: true })}
+                                    renderNoteComposer={({ preset, onDone, onCancel }) => (
+                                        <ProcessNotesCard
+                                            key={preset}
+                                            composerOnly
+                                            preset={preset}
+                                            onDone={onDone}
+                                            onCancel={onCancel}
+                                            proposalId={proposal?.id}
+                                            auth={auth}
+                                            canAdd={effectivePermissions.canAddProcessNote}
+                                            hasPartner={!!businessPartnerData}
+                                            whatsappMeta={proposal?.whatsappMeta || null}
+                                        />
+                                    )}
+                                />
+                            </section>
+                        ) : (
                         <section className="mb-6 sm:mb-8">
                             <ProcessNotesCard
                                 proposalId={proposal?.id}
@@ -9076,6 +9198,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 whatsappMeta={proposal?.whatsappMeta || null}
                             />
                         </section>
+                        )}
 
                         {/* LF-1460 — Documentos do Imóvel (avaliação bancária): o pedido
                             ao cliente, o que ele já enviou e «Avaliação pedida em
@@ -9189,7 +9312,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
                         {/* WhatsApp conversation — read-only thread (LF-152). Writing
                             to the client is in "Notas sobre o processo". */}
-                        {!proposal?.is_mock && (
+                        {!timelineEnabled && !proposal?.is_mock && (
                             <section className="mb-6 sm:mb-8">
                                 <WhatsAppLogCard
                                     logs={proposal?.whatsappLogs || []}
@@ -9205,7 +9328,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             gestora ligados a este processo, nos dois sentidos,
                             com resposta e «Guardar como documento». Só para a
                             regra dos Bancos Mutuantes (permissão do servidor). */}
-                        {!proposal?.is_mock && effectivePermissions.canUseProcessEmail && (
+                        {!timelineEnabled && !proposal?.is_mock && effectivePermissions.canUseProcessEmail && (
                             <section className="mb-6 sm:mb-8">
                                 <ProcessEmailCard
                                     proposalId={proposal?.id}
@@ -9220,7 +9343,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             margin is the one that has to stay conditional,
                             because whichever card sits last here is followed by
                             the DEV simulator only outside production. */}
-                        {!proposal?.is_mock && (
+                        {!timelineEnabled && !proposal?.is_mock && (
                             <section className={devDebug?.remindersEnabled ? "mb-6 sm:mb-8" : ""}>
                                 <EmailLogCard logs={proposal?.emailLogs || []} />
                             </section>

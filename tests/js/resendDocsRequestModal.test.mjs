@@ -65,4 +65,16 @@ test('Detail.jsx: o botão só abre a pergunta quando o servidor a pede, e nunca
     assert.match(src, /onClick=\{\(\) => setRepairOpen\(true\)\}/);
 });
 
+// LF-100493: a opção «também devolver» só aparece quando o SERVIDOR a pergunta
+// (resend_asks_stage, que já exclui o que a plataforma recusa a partir da fase do
+// banco). O cliente não decide por si: sem recalcular a pergunta no JSX, e sem
+// «Reenviar e devolver» fora do modal e do banner de reparação.
+test('Detail.jsx: resendAsksStage vem só da prop do servidor, sem predicado próprio', () => {
+    const src = readFileSync(new URL('../../resources/js/Pages/ProcessManagement/Detail.jsx', import.meta.url), 'utf8');
+    assert.match(src, /resendAsksStage=\{!!docsRequest\.resend_asks_stage\}/);
+    assert.strictEqual((src.match(/resendAsksStage=\{/g) || []).length, 1);
+    // Sem pergunta, o botão reenvia sem devolver (o modal nunca abre).
+    assert.match(src, /resendAsksStage \? setResendChoiceOpen\(true\) : handleResendDocsRequest\(false\)/);
+});
+
 console.log(`${passed} ok`);

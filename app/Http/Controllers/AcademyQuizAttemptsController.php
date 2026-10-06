@@ -72,26 +72,56 @@ class AcademyQuizAttemptsController extends Controller
                 ->with('error', 'Tens de concluir todos os vídeos do módulo antes de iniciar este teste.');
         }
 
+        // Uma tentativa ainda por entregar retoma-se sempre (antes da guarda
+        // abaixo: quem tem uma entregue E uma a meio, de antes da guarda, não
+        // pode ficar impedido de acabar a que começou).
+        $attempt = AcademyQuizAttempt::where('quiz_id', $quiz->id)
+            ->where('trainee_id', $trainee->id)
+            ->where('status', 'in_progress')
+            ->first();
+        if ($attempt) {
+            return redirect()->route('academy.trainee.quiz-attempts.take', $attempt->id);
+        }
+
+        // LF-100237 — um teste já entregue não se repete por conta própria. Com a
+        // correção automática, uma tentativa só de escolha múltipla fica «Avaliada»
+        // na hora e sem formador pelo meio: sem esta guarda, bastava voltar a
+        // POSTar /iniciar para tentar até passar (o progresso guarda a melhor
+        // nota) e cada tentativa falhada avisava a Direção Financeira. A nova
+        // tentativa continua possível como a página de atribuição a descreve
+        // («Permitir nova tentativa a um formando»): voltar a atribuir o teste
+        // (ao formando ou à turma) depois da última entrega.
+        $lastFinished = AcademyQuizAttempt::where('quiz_id', $quiz->id)
+            ->where('trainee_id', $trainee->id)
+            ->whereIn('status', ['completed', 'graded'])
+            ->max('completed_at');
+        if ($lastFinished !== null) {
+            $reassignedAfter = \App\Models\AcademyQuizAssignment::where('quiz_id', $quiz->id)
+                ->where(function ($query) use ($trainee, $enrolledClassIds) {
+                    $query->where('trainee_id', $trainee->id)
+                        ->orWhereIn('class_id', $enrolledClassIds);
+                })
+                ->where('updated_at', '>', $lastFinished)
+                ->exists();
+
+            if (!$reassignedAfter) {
+                return redirect()->route('academy.trainee.quizzes')
+                    ->with('error', 'Já entregaste este teste de avaliação. Para uma nova tentativa, fala com o teu formador.');
+            }
+        }
+
         // Get any active enrollment (optional — trainee may have direct assignment without class)
         $enrollment = AcademyClassEnrollment::where('trainee_id', $trainee->id)
             ->where('status', 'enrolled')
             ->first();
 
-        // Resume existing in-progress attempt or create a new one
-        $attempt = AcademyQuizAttempt::where('quiz_id', $quiz->id)
-            ->where('trainee_id', $trainee->id)
-            ->where('status', 'in_progress')
-            ->first();
-
-        if (!$attempt) {
-            $attempt = AcademyQuizAttempt::create([
-                'quiz_id' => $quiz->id,
-                'trainee_id' => $trainee->id,
-                'enrollment_id' => $enrollment?->id,
-                'started_at' => now(),
-                'status' => 'in_progress',
-            ]);
-        }
+        $attempt = AcademyQuizAttempt::create([
+            'quiz_id' => $quiz->id,
+            'trainee_id' => $trainee->id,
+            'enrollment_id' => $enrollment?->id,
+            'started_at' => now(),
+            'status' => 'in_progress',
+        ]);
 
         // Redirect to the GET answering page so the browser URL is GET-able.
         // (Rendering inline here left the URL on the POST-only route, so a page
@@ -157,6 +187,18 @@ class AcademyQuizAttemptsController extends Controller
 
         $totalScore = 0;
         $maxScore = 0;
+        // LF-16 (correção do fluxo de testes) — um teste em que TODAS as perguntas
+        // são de correção automática (escolha múltipla / verdadeiro-falso, sem a
+        // opção "Outra") não tem nada para o formador avaliar à mão. Sem esta
+        // distinção a tentativa ficava presa em "Submetido" à espera de uma
+        // avaliação que nunca podia acontecer (o formulário de avaliação só
+        // aparece quando há perguntas manuais), e o formando nunca via a nota —
+        // que, no entanto, já estava calculada. Correção manual = pergunta de
+        // texto OU opção "Outra" escolhida (a regra do formulário de avaliação).
+        // As perguntas de texto contam-se no TESTE, não nas respostas enviadas:
+        // um pedido que omita uma resposta aberta não pode transformar o teste
+        // em correção automática e saltar o formador.
+        $needsManualGrading = $attempt->quiz->questions->contains(fn ($q) => $q->tipo === 'text');
 
         // Process each answer
         foreach ($validated['answers'] as $answerData) {
@@ -176,11 +218,15 @@ class AcademyQuizAttemptsController extends Controller
                 if ($selectedOption && $selectedOption->is_other_option) {
                     $isCorrect = null; // Requires manual grading
                     $pointsObtained = 0; // No points until trainer grades
+                    $needsManualGrading = true;
                 } else {
                     $isCorrect = $selectedOption ? $selectedOption->is_correct : false;
                     $pointsObtained = $isCorrect ? $question->pontuacao : 0;
                     $totalScore += $pointsObtained;
                 }
+            } elseif ($question->tipo === 'text') {
+                // Resposta aberta: só o formador a pode pontuar.
+                $needsManualGrading = true;
             }
 
             // Create answer record
@@ -193,12 +239,22 @@ class AcademyQuizAttemptsController extends Controller
             ]);
         }
 
-        // Update attempt
+        // Update attempt. Sem perguntas de correção manual, a tentativa é
+        // finalizada já como "Avaliado" (nota automática) e o formando vê o
+        // resultado na hora; com perguntas manuais, fica "Submetido" à espera do
+        // formador.
         $attempt->update([
             'completed_at' => now(),
             'score' => $totalScore,
-            'status' => 'completed',
+            'status' => $needsManualGrading ? 'completed' : 'graded',
+            'evaluated_at' => $needsManualGrading ? null : now(),
         ]);
+
+        // A nota automática é a final: se reprova, o aviso do LF-072 tem de sair
+        // aqui, porque esta tentativa nunca vai passar pela avaliação do formador.
+        if (!$needsManualGrading) {
+            $this->notifyIfReproved($attempt, (float) $totalScore);
+        }
 
         // Determine the correct route based on user role
         $user = Auth::user();
@@ -412,26 +468,7 @@ class AcademyQuizAttemptsController extends Controller
         }
 
         // Notify FinancialDirector if trainee scored below passing threshold (LF-072)
-        try {
-            $maxScore = $attempt->quiz->pontuacao_maxima ?? 0;
-            $passingThreshold = $attempt->quiz->passing_percentage ?? 0.5;
-            $isReproved = $maxScore > 0 && $validated['final_score'] < ($maxScore * $passingThreshold);
-
-            if ($isReproved) {
-                $traineeName = $attempt->trainee->user->name ?? 'Formando desconhecido';
-                \App\Services\EmailNotificationService::send('trainee_reproved', [
-                    'attempt_id' => $attempt->id,
-                    'trainee_user_id' => $attempt->trainee->user->id ?? null,
-                    'trainee_name' => $traineeName,
-                    'quiz_name' => $attempt->quiz->titulo ?? $attempt->quiz->title ?? 'Teste',
-                    'score' => $validated['final_score'],
-                    'max_score' => $maxScore,
-                    'date' => now()->format('d/m/Y'),
-                ], $attempt);
-            }
-        } catch (\Exception $e) {
-            \Illuminate\Support\Facades\Log::warning('Failed to send trainee reproved notification: ' . $e->getMessage());
-        }
+        $this->notifyIfReproved($attempt, (float) $validated['final_score']);
 
         // LF-100170 — a correção manual também pode fechar a Academia com
         // aproveitamento (perguntas de texto / opção "Outra").
@@ -442,5 +479,38 @@ class AcademyQuizAttemptsController extends Controller
         }
 
         return redirect()->back()->with('success', 'Teste de avaliação avaliado com sucesso.');
+    }
+
+    /**
+     * LF-072 — avisa (Definições de Email, tipo trainee_reproved) quando a nota
+     * final fica abaixo do limiar de aprovação. Chamado pela avaliação do
+     * formador e, desde o LF-100237, também pela correção automática de um teste
+     * sem perguntas manuais — que nunca passa pela avaliação do formador e, sem
+     * isto, reprovava em silêncio. Best effort: nunca parte a avaliação.
+     */
+    private function notifyIfReproved(AcademyQuizAttempt $attempt, float $finalScore): void
+    {
+        $attempt->loadMissing(['quiz', 'trainee.user']);
+
+        try {
+            $maxScore = $attempt->quiz->pontuacao_maxima ?? 0;
+            $passingThreshold = $attempt->quiz->passing_percentage ?? 0.5;
+            $isReproved = $maxScore > 0 && $finalScore < ($maxScore * $passingThreshold);
+
+            if ($isReproved) {
+                $traineeName = $attempt->trainee->user->name ?? 'Formando desconhecido';
+                \App\Services\EmailNotificationService::send('trainee_reproved', [
+                    'attempt_id' => $attempt->id,
+                    'trainee_user_id' => $attempt->trainee->user->id ?? null,
+                    'trainee_name' => $traineeName,
+                    'quiz_name' => $attempt->quiz->titulo ?? $attempt->quiz->title ?? 'Teste',
+                    'score' => $finalScore,
+                    'max_score' => $maxScore,
+                    'date' => now()->format('d/m/Y'),
+                ], $attempt);
+            }
+        } catch (\Exception $e) {
+            \Illuminate\Support\Facades\Log::warning('Failed to send trainee reproved notification: ' . $e->getMessage());
+        }
     }
 }

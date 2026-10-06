@@ -39,8 +39,11 @@ export default function ProductionDashboard({ resultados }) {
     const isAnonymized = resultados?.is_anonymized || false;
     const urlParams = new URLSearchParams(window.location.search);
 
-    const subject = selectedUser ? selectedUser.name : "Toda a empresa";
-    const who = selectedUser ? `de ${selectedUser.name}` : "de toda a empresa";
+    // LF-1380 — a Diretor de Operações restricted to their own structure gets
+    // the structure's production, and the payload says so (`scope`).
+    const scope = resultados?.scope ?? null;
+    const subject = selectedUser ? selectedUser.name : (scope?.subject ?? "Toda a empresa");
+    const who = selectedUser ? `de ${selectedUser.name}` : (scope?.who ?? "de toda a empresa");
     const selectedYear = urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : new Date().getFullYear();
 
     const insuranceYearly = resultados?.production?.insurance?.yearly || resultados?.production?.yearly || [];
