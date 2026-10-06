@@ -22,9 +22,6 @@ class PasswordController extends Controller
 
         Log::info('Legitimate password change via PasswordController', [
             'user_id' => $request->user()->id,
-            'user_email' => $request->user()->email,
-            'ip' => $request->ip(),
-            'user_agent' => $request->userAgent(),
         ]);
 
         $request->user()->update([

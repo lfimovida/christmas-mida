@@ -64,7 +64,6 @@ class PasswordCast implements CastsAttributes
                 if ($isLegitimatePasswordChange) {
                     \Illuminate\Support\Facades\Log::info('PasswordCast: Allowing legitimate password change', [
                         'user_id' => $model->id ?? null,
-                        'user_email' => $model->email ?? null,
                         'route' => $route,
                     ]);
                     return $value; // Allow the new hash for legitimate password changes
@@ -73,7 +72,6 @@ class PasswordCast implements CastsAttributes
                 // Block suspicious hash replacement
                 \Illuminate\Support\Facades\Log::error('PasswordCast: Blocked attempt to replace hash with different hash', [
                     'user_id' => $model->id ?? null,
-                    'user_email' => $model->email ?? null,
                     'original_prefix' => substr($originalValue, 0, 7),
                     'new_prefix' => substr($value, 0, 7),
                     'route' => $route,
