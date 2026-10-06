@@ -12,7 +12,11 @@
              (App\Support\PageMeta). Os crawlers de pré-visualização (WhatsApp,
              Facebook, LinkedIn) não correm JS; o atributo `inertia` deixa o
              <Head> do cliente substituí-los nas navegações seguintes. --}}
-        @php($meta = \App\Support\PageMeta::for(request(), $page ?? []))
+        {{-- Bloco @php e não @php(...): a forma em linha seguida de um bloco
+             @php … @endphp mais abaixo engole o HTML entre os dois. --}}
+        @php
+            $meta = \App\Support\PageMeta::for(request(), $page ?? []);
+        @endphp
         <title inertia>{{ $meta['title'] }}</title>
         @if ($meta['description'])
             <meta inertia name="description" content="{{ $meta['description'] }}">
