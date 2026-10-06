@@ -138,6 +138,9 @@ test('enquanto grava, o Esc não fecha (como antes da migração)', async () => 
     await page.waitForTimeout(400);
     assert.equal(await page.locator('[role="dialog"]').count(), 1);
     await page.evaluate(() => window.__setSaving(false));
+    // O closeable novo só chega ao Dialog no render seguinte: sem esperar, um
+    // Esc imediato (máquina carregada) ainda via o modal a gravar.
+    await page.waitForTimeout(150);
     await page.keyboard.press('Escape');
     await page.waitForSelector('[role="dialog"]', { state: 'detached' });
     await page.close();
