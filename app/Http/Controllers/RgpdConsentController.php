@@ -414,9 +414,12 @@ class RgpdConsentController extends Controller
             $result = RgpdConsentWithdrawalService::withdraw($consent, $validated['nif'], $request);
 
             return match ($result) {
-                RgpdConsentWithdrawalService::RESULT_OK,
-                RgpdConsentWithdrawalService::RESULT_ALREADY_WITHDRAWN =>
+                RgpdConsentWithdrawalService::RESULT_OK =>
                     redirect()->route('public.rgpd.show', ['token' => $consent->token]),
+                RgpdConsentWithdrawalService::RESULT_ALREADY_WITHDRAWN =>
+                    $consent->isRejected()
+                        ? redirect()->route('public.rgpd.show', ['token' => $consent->token])
+                        : back()->withErrors(['rgpd_withdraw' => 'O consentimento já foi retirado e os dados deste processo já foram apagados. Não é preciso fazer mais nada.']),
                 RgpdConsentWithdrawalService::RESULT_NIF_MISMATCH =>
                     back()->withErrors(['nif' => 'NIF não confere com o titular deste consentimento.']),
                 RgpdConsentWithdrawalService::RESULT_BLOCKED_FUNDING =>
