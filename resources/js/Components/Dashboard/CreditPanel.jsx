@@ -25,6 +25,10 @@ export default function CreditPanel({ resultados }) {
     const stages = resultados?.stages || {};
     const monthlyFundings = resultados?.monthly_fundings || {};
     const topUsers = resultados?.top_users || [];
+    // LF-1380 — a Diretor de Operações restricted to their own structure reads
+    // the structure's numbers here; the panel says so. Absent for every other
+    // role (the panel stays company-wide and unchanged for them).
+    const scopeWho = resultados?.scope?.who ?? null;
 
     const handleProposalStatusClick = (statusKey) => {
         // Get stage from resultados (matches processos page stages)
@@ -77,6 +81,11 @@ export default function CreditPanel({ resultados }) {
 
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col">
+            {scopeWho && (
+                <p className="text-xs sm:text-sm text-gray-600 mb-4" data-credit-scope>
+                    Financiamentos e processos {scopeWho}. As listas que os cartões abrem mostram todos os processos que podes ver.
+                </p>
+            )}
             {/* Summary Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 mb-6 sm:mb-8">
                 <div

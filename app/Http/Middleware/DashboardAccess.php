@@ -63,7 +63,19 @@ class DashboardAccess
      */
     public const ROUTE_ROLES = [
         // Análise (apólices/propostas de toda a empresa).
-        'dashboard.analyse' => ['CEO', 'SuperAdmin', 'AdministrativeCoordinator'],
+        //
+        // LF-1380 — o Diretor de Operações entra nos separadores que o dashboard
+        // dele desenha (OperationsDirectorDashboard.jsx): Análise, C's / DE's /
+        // DDJ's, Crédito e Produção (Leads e Cobranças estão em SELF_SCOPED).
+        // O que ele lê em cada um — a rede inteira ou só a estrutura dele — é a
+        // definição «âmbito de visibilidade por cargo» (VisibilityScope) que
+        // decide, no controlador (structureScopeIds / readsWholeNetwork); as
+        // Cobranças ficam sempre na estrutura (scopeFor, como as Apólices em
+        // Risco). Fica
+        // FORA de Contratos (o cartão abre /painel/consulta-contratos, que é só
+        // CEO|AdministrativeCoordinator), de Equipa, Carteiras, Pagamentos,
+        // Despesas e Total.
+        'dashboard.analyse' => ['CEO', 'SuperAdmin', 'AdministrativeCoordinator', 'OperationsDirector'],
 
         // Contratos (contagens e comissões de toda a empresa).
         'dashboard.contracts' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'AdministrativeCoordinator'],
@@ -75,9 +87,9 @@ class DashboardAccess
         // Sem AdministrativeCoordinator: decisão 3 de 20/09/2026 ([[LF-1375]],
         // PR #341) — o separador dela deixa de ser este.
         'dashboard.team' => ['CEO', 'TeamDirector', 'JuniorDistrictDirector'],
-        'dashboard.ddjs' => ['CEO', 'Coordinator', 'NationalCoordinator'],
-        'dashboard.des' => ['CEO', 'Coordinator', 'NationalCoordinator'],
-        'dashboard.cs' => ['CEO', 'Coordinator', 'NationalCoordinator'],
+        'dashboard.ddjs' => ['CEO', 'Coordinator', 'NationalCoordinator', 'OperationsDirector'],
+        'dashboard.des' => ['CEO', 'Coordinator', 'NationalCoordinator', 'OperationsDirector'],
+        'dashboard.cs' => ['CEO', 'Coordinator', 'NationalCoordinator', 'OperationsDirector'],
 
         // Fecho financeiro da empresa (comissões, salários, entradas).
         'dashboard.payments' => ['CEO', 'SuperAdmin', 'FinancialDirector'],
@@ -95,7 +107,7 @@ class DashboardAccess
         // CreditManager (Super Gestor(a) de Crédito) é o papel que aterra
         // aqui — o CreditTeamManager (Gestor(a) de Crédito) é de equipa e
         // este painel não tem variante por equipa.
-        'dashboard.credit' => ['CEO', 'SuperAdmin', 'CreditManager'],
+        'dashboard.credit' => ['CEO', 'SuperAdmin', 'CreditManager', 'OperationsDirector'],
 
         // Carteiras e Produção: a família de Coordenador é audiência
         // intencional — o controlador tem um ramo para ela. production()
@@ -118,7 +130,7 @@ class DashboardAccess
         // Merge com main (#374–#419): production() passou a anonimizar para os
         // quatro papéis de coordenação, como wallets() — a regra acima («as
         // listas seguem o que cada método sabe anonimizar») dá-lhes a rota.
-        'dashboard.production' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator'],
+        'dashboard.production' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator', 'OperationsDirector'],
     ];
 
     /**

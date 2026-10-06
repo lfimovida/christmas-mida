@@ -174,6 +174,9 @@ class VisibilityScopeTest extends TestCase
             [
                 'TeamDirector' => 'propria_estrutura', 'JuniorDistrictDirector' => 'propria_estrutura',
                 'Consultant' => 'propria_estrutura', 'Trainee' => 'propria_estrutura',
+                // LF-1380 — o Diretor de Operações entra com a rede inteira,
+                // que é o que via antes de ser governado.
+                'OperationsDirector' => 'rede_inteira',
             ],
             GeneralSetting::getValue(VisibilityScope::SETTING_KEY)
         );
@@ -410,6 +413,7 @@ class VisibilityScopeTest extends TestCase
                     'JuniorDistrictDirector' => 'Diretor Distrital Júnior',
                     'Consultant' => 'Consultor',
                     'Trainee' => 'Formando',
+                    'OperationsDirector' => 'Diretor de Operações',
                 ])
                 ->where('visibilityScope.current.Consultant', 'propria_estrutura'));
 
@@ -521,8 +525,10 @@ class VisibilityScopeTest extends TestCase
         // down() tira só as duas chaves novas e deixa a escolha do DE.
         $this->setScope('TeamDirector', VisibilityScope::WHOLE_NETWORK);
         $migration->down();
+        // (LF-1380: a linha nasce dos DEFAULTS, que já trazem o Diretor de
+        // Operações — o down() desta migração não é dono dessa chave.)
         $this->assertSame(
-            ['TeamDirector' => 'rede_inteira', 'JuniorDistrictDirector' => 'propria_estrutura'],
+            ['TeamDirector' => 'rede_inteira', 'JuniorDistrictDirector' => 'propria_estrutura', 'OperationsDirector' => 'rede_inteira'],
             GeneralSetting::getValue(VisibilityScope::SETTING_KEY)
         );
 
@@ -531,6 +537,7 @@ class VisibilityScopeTest extends TestCase
         $this->assertSame(
             [
                 'TeamDirector' => 'rede_inteira', 'JuniorDistrictDirector' => 'propria_estrutura',
+                'OperationsDirector' => 'rede_inteira',
                 'Consultant' => 'propria_estrutura', 'Trainee' => 'propria_estrutura',
             ],
             GeneralSetting::getValue(VisibilityScope::SETTING_KEY)
@@ -805,6 +812,7 @@ class VisibilityScopeTest extends TestCase
             [
                 'TeamDirector' => 'rede_inteira', 'JuniorDistrictDirector' => 'propria_estrutura',
                 'Consultant' => 'propria_estrutura', 'Trainee' => 'propria_estrutura',
+                'OperationsDirector' => 'rede_inteira',
             ],
             GeneralSetting::getValue(VisibilityScope::SETTING_KEY)
         );

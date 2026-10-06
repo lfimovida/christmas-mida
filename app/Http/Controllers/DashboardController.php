@@ -593,7 +593,12 @@ class DashboardController extends Controller
      *
      * Presentation, not authorization — see the note on PAYMENTS_HIDDEN_ROLES.
      */
-    private const ANALYSE_WITHOUT_EMISSIONS_ROLES = ['AdministrativeCoordinator'];
+    private const ANALYSE_WITHOUT_EMISSIONS_ROLES = [
+        'AdministrativeCoordinator',
+        // LF-1380 — a mesma regra (a decisão 5 de 20/09 deixa esses números só
+        // ao CEO) para o Diretor de Operações.
+        'OperationsDirector',
+    ];
 
     public function analyse()
     {
@@ -603,8 +608,13 @@ class DashboardController extends Controller
 
         $currentYear = now()->year;
 
+        // LF-1380 — Diretor de Operações em `propria_estrutura`: só as apólices
+        // da estrutura dele. null = toda a empresa (todos os outros papéis).
+        $scopeIds = $this->structureScopeIds(Auth::user());
+
         // Get cancelled policies by month for current year
         $cancelados = Policy::whereNotNull('cancel_date')
+            ->when($scopeIds !== null, fn ($q) => $q->whereIn('user_id', $scopeIds))
             ->whereYear('cancel_date', $currentYear)
             ->selectRaw('MONTH(cancel_date) as month, COUNT(*) as count')
             ->groupBy(DB::raw('MONTH(cancel_date)'))
@@ -620,7 +630,7 @@ class DashboardController extends Controller
         // START month — new business under a heading that says "recovered".
         // Nothing in the app calls a new policy recovered; the only recovery
         // the system knows is a reactivation, so that is what the chart shows.
-        $recuperados = $this->reactivationsByMonth($currentYear);
+        $recuperados = $this->reactivationsByMonth($currentYear, $scopeIds);
 
         // Fill arrays with 0 for missing months
         $canceladosArray = [];
@@ -650,12 +660,14 @@ class DashboardController extends Controller
             $endDay = $week === 4 ? now()->daysInMonth : $week * 7;
 
             $canceladosWeek = Policy::whereNotNull('cancel_date')
+                ->when($scopeIds !== null, fn ($q) => $q->whereIn('user_id', $scopeIds))
                 ->whereYear('cancel_date', $currentYear)
                 ->whereMonth('cancel_date', $currentMonth)
                 ->whereBetween(DB::raw('DAY(cancel_date)'), [$startDay, $endDay])
                 ->count();
 
             $recuperadosWeek = PolicyStatusHistory::where('status', 'reactivated')
+                ->when($scopeIds !== null, fn ($q) => $q->whereIn('policy_id', Policy::whereIn('user_id', $scopeIds)->select('id')))
                 ->whereYear('effective_date', $currentYear)
                 ->whereMonth('effective_date', $currentMonth)
                 ->whereBetween(DB::raw('DAY(effective_date)'), [$startDay, $endDay])
@@ -677,6 +689,8 @@ class DashboardController extends Controller
                 'recuperados' => $weeksData['recuperados']
             ],
             'bignumbers' => $bignumbers,
+            // LF-1380 — de quem são estes números, para os ⓘ (null = empresa).
+            'scope' => $this->structureScopeWording($scopeIds),
         ];
 
         $props = [
@@ -693,9 +707,10 @@ class DashboardController extends Controller
      * absent. One history row per reactivation (a policy cancelled and
      * recovered twice counts twice — each is a recovery).
      */
-    private function reactivationsByMonth(int $year): array
+    private function reactivationsByMonth(int $year, ?array $scopeIds = null): array
     {
         return PolicyStatusHistory::where('status', 'reactivated')
+            ->when($scopeIds !== null, fn ($q) => $q->whereIn('policy_id', Policy::whereIn('user_id', $scopeIds)->select('id')))
             ->whereYear('effective_date', $year)
             ->selectRaw('MONTH(effective_date) as month, COUNT(*) as count')
             ->groupBy(DB::raw('MONTH(effective_date)'))
@@ -740,6 +755,12 @@ class DashboardController extends Controller
      * who sees what: a consultant / trainee / real-estate agent sees only their
      * own leads (owned or assigned), a manager sees their whole structure plus
      * themselves, and the company-wide roles see everything. Null = no scoping.
+     *
+     * LF-1380 — one exception to "exactly": a Diretor de Operações whose
+     * visibility scope (VisibilityScope, Definições Gerais) is
+     * `propria_estrutura` gets their structure here, like a director, while
+     * the Leads CRM still shows them every lead. The CRM is not governed by
+     * that setting; the gap is recorded on the PR as an open decision.
      */
     private function leadsScopeIds(User $user, string $role): ?array
     {
@@ -755,7 +776,9 @@ class DashboardController extends Controller
         ];
 
         if (in_array($role, $companyWideRoles, true)) {
-            return null;
+            // null for every company-wide role except a Diretor de Operações
+            // restricted to their own structure (LF-1380).
+            return $this->structureScopeIds($user);
         }
 
         if (in_array($role, ['Consultant', 'Trainee', 'RealEstateAgent'], true)) {
@@ -1355,7 +1378,12 @@ class DashboardController extends Controller
      */
     private function subtreeMembers(User $user, string $role)
     {
-        $ids = $user->getAllSubordinates()->pluck('id')->unique();
+        // LF-1380 (revisão) — subtreeByRoot() em vez de getAllSubordinates():
+        // com o Diretor de Operações em `propria_estrutura` este caminho passa a
+        // servir mais um papel, e um ciclo em supervisor_id não pode pendurar o
+        // separador. Mesmo conjunto numa hierarquia sem ciclos (até 10 níveis);
+        // o próprio sai, como antes.
+        $ids = array_values(array_diff($this->subtreeByRoot([$user->id])[$user->id] ?? [], [$user->id]));
 
         return User::whereIn('id', $ids)
             ->whereHas('roles', fn ($q) => $q->where('name', $role))
@@ -1438,7 +1466,81 @@ class DashboardController extends Controller
     {
         $role = str_replace(' ', '', $user?->getRoleNames()->first() ?? '');
 
-        return in_array($role, self::NETWORK_WIDE_ROLES, true);
+        if (in_array($role, self::NETWORK_WIDE_ROLES, true)) {
+            return true;
+        }
+
+        // LF-1380 — para o Diretor de Operações quem decide é a definição de
+        // backoffice (VisibilityScope), pela definição DO PAPEL do dashboard,
+        // como team() faz para o DE/DDJ. Por omissão `rede_inteira`.
+        if (in_array($role, self::SCOPE_GOVERNED_NETWORK_ROLES, true)) {
+            return VisibilityScope::settingFor($role) === VisibilityScope::WHOLE_NETWORK;
+        }
+
+        return false;
+    }
+
+    /**
+     * LF-1380 — papéis cujo dashboard lê a rede inteira OU só a própria
+     * estrutura conforme a definição «âmbito de visibilidade por cargo»
+     * (VisibilityScope, Definições Gerais), em vez de o código o fixar como
+     * NETWORK_WIDE_ROLES faz para o Coordenador Nacional.
+     *
+     * A definição governa, para estes papéis, os separadores C's / DE's /
+     * DDJ's (tabMembers(), via readsWholeNetwork()) E os números de empresa do
+     * mesmo dashboard — Leads, Crédito, Produção e Análise — que leem
+     * structureScopeIds(). As Cobranças NÃO: ficam no âmbito das Apólices em
+     * Risco (scopeFor, a estrutura) com qualquer valor — ver charges(). Com `rede_inteira` tudo é a rede; com
+     * `propria_estrutura` tudo é a subárvore do utilizador (supervisor_id).
+     */
+    private const SCOPE_GOVERNED_NETWORK_ROLES = ['OperationsDirector'];
+
+    /**
+     * LF-1380 — os ids a que os números «de empresa» deste utilizador ficam
+     * limitados, ou null quando não há limite a aplicar AQUI.
+     *
+     * null para todos os papéis fora de SCOPE_GOVERNED_NETWORK_ROLES — cada
+     * separador continua a aplicar a regra que já tinha para eles — e para um
+     * Diretor de Operações em `rede_inteira`. Um Diretor de Operações em
+     * `propria_estrutura` recebe ele próprio mais toda a gente abaixo dele
+     * (supervisor_id), percorrida com subtreeByRoot(), que resiste a ciclos —
+     * o mesmo conjunto que getAllSubordinates() dá numa hierarquia sem ciclos
+     * e com menos de 10 níveis, que é a conta de subtreeMembers() nos
+     * separadores de estrutura e de scopeFor() nas Cobranças.
+     *
+     * @return int[]|null
+     */
+    private function structureScopeIds(User $user): ?array
+    {
+        $role = str_replace(' ', '', $user->getRoleNames()->first() ?? '');
+
+        if (! in_array($role, self::SCOPE_GOVERNED_NETWORK_ROLES, true) || self::readsWholeNetwork($user)) {
+            return null;
+        }
+
+        // subtreeByRoot() e não getAllSubordinates(): supervisor_id pode ter
+        // ciclos, e a recursão sem «já vistos» pendurava cinco separadores
+        // (revisão do LF-1380). A raiz vem incluída.
+        return array_values(array_map('intval', $this->subtreeByRoot([$user->id])[$user->id] ?? [$user->id]));
+    }
+
+    /**
+     * LF-1380 — de quem são os números de um separador de empresa, para os ⓘ
+     * (ProductionDashboard / Analyze / CreditPanel leem `scope.who`). null =
+     * o texto de sempre («de toda a empresa»).
+     *
+     * @param  int[]|null  $scopeIds
+     */
+    private function structureScopeWording(?array $scopeIds): ?array
+    {
+        if ($scopeIds === null) {
+            return null;
+        }
+
+        return [
+            'who' => 'da tua estrutura (tu e quem está abaixo de ti: ' . count($scopeIds) . ' pessoas)',
+            'subject' => 'A tua estrutura',
+        ];
     }
 
     /**
@@ -2800,6 +2902,13 @@ class DashboardController extends Controller
             return redirect()->route('dashboard');
         }
 
+        // LF-1380 (revisão) — o Diretor de Operações fica no ramo de baixo com
+        // QUALQUER das duas definições de âmbito, como em main: ele próprio +
+        // getTeamMembers() (a subárvore inteira). É o âmbito das Apólices em
+        // Risco (AtRiskPolicyService::scopeFor), para onde os cartões levam;
+        // dar-lhe a empresa com `rede_inteira` fazia o contador contar mais do
+        // que a lista que abre. Alargar as Cobranças e a lista ao mesmo tempo é
+        // decisão da L&F (registada no PR), não deste separador.
         if (in_array($user_role, self::CHARGES_COMPANY_WIDE_ROLES, true)) {
             $ownerIds = null;
         } else {
@@ -2840,12 +2949,23 @@ class DashboardController extends Controller
 
         $fundingSector = BusinessSector::where('slug', 'fundings')->first();
 
+        // LF-1380 — Diretor de Operações em `propria_estrutura`: só a estrutura
+        // dele. As escrituras por quem as fez (fundings.user_id, a mesma coluna
+        // da Produção) e os processos pela atribuição das páginas de crédito
+        // (creditProposalsFor: Responsável, ou quem submeteu quando não há).
+        // null = toda a empresa, como sempre para os outros papéis.
+        $scopeIds = $this->structureScopeIds(Auth::user());
+        $fundings = fn () => \App\Models\Funding::query()
+            ->when($scopeIds !== null, fn ($q) => $q->whereIn('user_id', $scopeIds));
+
         // Get funding statistics - count by stage to match processos page
-        $totalFundings = \App\Models\Funding::count();
-        $totalFundingAmount = round(\App\Models\Funding::sum('deed_amount'), 2);
+        $totalFundings = $fundings()->count();
+        $totalFundingAmount = round($fundings()->sum('deed_amount'), 2);
 
         // Get funding proposals by stage (matching processos page stages)
-        $baseQuery = Proposal::where('business_sector_id', $fundingSector->id ?? 0);
+        $baseQuery = $scopeIds !== null
+            ? $this->creditProposalsFor($scopeIds, $fundingSector->id ?? null)
+            : Proposal::where('business_sector_id', $fundingSector->id ?? 0);
 
         // Count by stage to match processos workflow
         $pendingDeedCount = (clone $baseQuery)->where('stage', 'Escrituras Agendada')->count();
@@ -2857,7 +2977,7 @@ class DashboardController extends Controller
 
         // Get monthly funding amounts for current year
         $currentYear = now()->year;
-        $monthlyFundings = \App\Models\Funding::whereYear('deed_date', $currentYear)
+        $monthlyFundings = $fundings()->whereYear('deed_date', $currentYear)
             ->selectRaw('MONTH(deed_date) as month, SUM(deed_amount) as total')
             ->groupBy(DB::raw('MONTH(deed_date)'))
             ->pluck('total', 'month')
@@ -2869,7 +2989,9 @@ class DashboardController extends Controller
         }
 
         // Get top users by escrituradas (stage = 'Escriturado') proposals amount
-        $topUsersByFunding = User::whereHas('proposals', function($query) use ($fundingSector) {
+        $topUsersByFunding = User::query()
+            ->when($scopeIds !== null, fn ($q) => $q->whereIn('id', $scopeIds))
+            ->whereHas('proposals', function($query) use ($fundingSector) {
                 $query->where('business_sector_id', $fundingSector->id ?? 0)
                       ->where('stage', 'Escriturado');
             })
@@ -2944,6 +3066,8 @@ class DashboardController extends Controller
             // de crédito e o cartão levava-o a um 403. O cartão só é clicável
             // quando o destino aceita quem está a ver.
             'can_open_production' => Auth::user()->hasAnyRole(DashboardAccess::ROUTE_ROLES['dashboard.production']),
+            // LF-1380 — de quem são estes números (null = toda a empresa).
+            'scope' => $this->structureScopeWording($scopeIds),
         ];
 
         $props = [
@@ -2981,15 +3105,29 @@ class DashboardController extends Controller
         $productionMonthlyMonth = request()->get('production_monthly_month', now()->month);
         $productionMonthlyYear = request()->get('production_monthly_year', now()->year);
 
+        // LF-1380 — Diretor de Operações em `propria_estrutura`: a produção da
+        // estrutura dele, e um ?user_id de fora dela cai em «toda a
+        // estrutura» (como o ?team_member dos separadores de equipa), para o
+        // parâmetro não servir para ler a produção de outra pessoa. null = toda
+        // a empresa, como sempre para os outros papéis.
+        $scopeIds = $this->structureScopeIds(Auth::user());
+
+        if ($scopeIds !== null && $selectedUserId && ! in_array((int) $selectedUserId, $scopeIds, true)) {
+            $selectedUserId = null;
+        }
+
         $user = null;
         if ($selectedUserId) {
             $user = User::find($selectedUserId);
         }
 
+        $inScope = fn ($q) => $q->when($scopeIds !== null, fn ($w) => $w->whereIn('user_id', $scopeIds));
+
         // Build base query for insurance policies
         $insuranceQuery = Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
-            ->whereYear('start_date', $productionYearlyYear);
+            ->whereYear('start_date', $productionYearlyYear)
+            ->tap($inScope);
 
         // If user_id is provided, filter for that user
         if ($user) {
@@ -3017,7 +3155,8 @@ class DashboardController extends Controller
         $monthlyInsuranceQuery = Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
             ->whereYear('start_date', $productionMonthlyYear)
-            ->whereMonth('start_date', $productionMonthlyMonth);
+            ->whereMonth('start_date', $productionMonthlyMonth)
+            ->tap($inScope);
 
         if ($user) {
             $monthlyInsuranceQuery->where('user_id', $user->id);
@@ -3037,7 +3176,8 @@ class DashboardController extends Controller
 
         // Funding: Yearly production (monthly totals for selected year)
         $fundingQuery = DB::table('fundings')
-            ->whereYear('deed_date', $productionYearlyYear);
+            ->whereYear('deed_date', $productionYearlyYear)
+            ->tap($inScope);
 
         if ($user) {
             $fundingQuery->where('user_id', $user->id);
@@ -3061,7 +3201,8 @@ class DashboardController extends Controller
         // Build query for monthly funding
         $monthlyFundingQuery = DB::table('fundings')
             ->whereYear('deed_date', $productionMonthlyYear)
-            ->whereMonth('deed_date', $productionMonthlyMonth);
+            ->whereMonth('deed_date', $productionMonthlyMonth)
+            ->tap($inScope);
 
         if ($user) {
             $monthlyFundingQuery->where('user_id', $user->id);
@@ -3106,7 +3247,9 @@ class DashboardController extends Controller
             ],
             'selected_user_id' => $selectedUserId ? (int)$selectedUserId : null,
             'selected_user' => $selectedUserData,
-            'is_anonymized' => $isCoordinator // Flag to indicate data is anonymized
+            'is_anonymized' => $isCoordinator, // Flag to indicate data is anonymized
+            // LF-1380 — de quem são estes números (null = toda a empresa).
+            'scope' => $this->structureScopeWording($scopeIds),
         ];
 
         $props = [
