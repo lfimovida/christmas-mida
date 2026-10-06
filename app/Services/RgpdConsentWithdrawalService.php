@@ -212,7 +212,18 @@ class RgpdConsentWithdrawalService
         return self::RESULT_OK;
     }
 
-    private static function isAnonymised(ProposalRgpdConsent $consent): bool
+    /**
+     * Quando a retirada que apagou este processo aconteceu: o `rejected_at` do
+     * titular que a fez (só uma data, nenhum dado pessoal). Null se não houver.
+     */
+    public static function withdrawnAt(ProposalRgpdConsent $consent): ?\Illuminate\Support\Carbon
+    {
+        $at = ProposalRgpdConsent::where('proposal_id', $consent->proposal_id)->whereNotNull('rejected_at')->max('rejected_at');
+
+        return $at ? \Illuminate\Support\Carbon::parse($at) : null;
+    }
+
+    public static function isAnonymised(ProposalRgpdConsent $consent): bool
     {
         return $consent->client_name === self::PURGED_PLACEHOLDER
             && $consent->client_nif === null;

@@ -10,6 +10,9 @@ use App\Models\User;
 use App\Services\RgpdConsentWithdrawalService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Notification;
+use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -44,6 +47,7 @@ class RgpdSecondHolderWithdrawalTest extends TestCase
         $response->assertSessionHasErrors(['rgpd_withdraw']);
         $response->assertSessionDoesntHaveErrors(['nif']);
         $this->assertStringContainsString(self::ALREADY, session('errors')->first('rgpd_withdraw'));
+        $this->assertStringContainsString(' em '.$first->fresh()->rejected_at->format('d/m/Y'), session('errors')->first('rgpd_withdraw'));
 
         $this->assertSame(
             RgpdConsentWithdrawalService::RESULT_ALREADY_WITHDRAWN,
@@ -64,6 +68,50 @@ class RgpdSecondHolderWithdrawalTest extends TestCase
         $response->assertSessionHasErrors(['nif' => self::MISMATCH]);
         $this->assertNull($first->fresh()->rejected_at);
         $this->assertSame('245678913', $first->fresh()->client_nif);
+    }
+
+    public function test_a_stale_second_holder_model_does_not_purge_or_notify_twice(): void
+    {
+        [$first, $second] = $this->makeTwoHolders();
+        $stale = ProposalRgpdConsent::find($second->id); // carregado antes da retirada do outro
+
+        RgpdConsentWithdrawalService::withdraw($first, '245678913', Request::create('/', 'POST'));
+        $this->assertNull($second->fresh()->rejected_at);
+
+        Mail::fake();
+        Notification::fake();
+        $result = RgpdConsentWithdrawalService::withdraw($stale, '245678914', Request::create('/', 'POST'));
+
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_ALREADY_WITHDRAWN, $result);
+        $this->assertNull($second->fresh()->rejected_at, 'a guarda dentro da transação não pode carimbar a segunda retirada');
+        Mail::assertNothingSent();
+        Mail::assertNothingQueued();
+        Notification::assertNothingSent();
+    }
+
+    public function test_the_wiped_holders_page_renders_the_withdrawn_state(): void
+    {
+        [$first, $second] = $this->makeTwoHolders();
+        $this->post(route('public.rgpd.reject', $first->token), ['nif' => '245678913']);
+
+        $this->get(route('public.rgpd.show', $second->token))->assertInertia(fn (Assert $page) => $page
+            ->component('Public/RgpdConsent')
+            ->where('state', 'withdrawn')
+            ->where('withdrawnAt', fn ($v) => $v !== null));
+    }
+
+    public function test_holder_one_refusing_before_signing_does_not_stop_a_signed_holder_two(): void
+    {
+        [$first, $second] = $this->makeTwoHolders();
+        // Titular 1 recusou ANTES de assinar: etapa terminal, nada apagado.
+        $first->forceFill(['signed_at' => null, 'rejected_at' => now()->subHour()])->save();
+        $this->assertSame('245678913', $first->fresh()->client_nif);
+
+        $this->get(route('public.rgpd.show', $second->token))->assertInertia(fn (Assert $page) => $page->where('state', 'accepted'));
+        $this->assertSame(
+            RgpdConsentWithdrawalService::RESULT_OK,
+            RgpdConsentWithdrawalService::withdraw($second->fresh(), '245678914', Request::create('/', 'POST')),
+        );
     }
 
     private function makeTwoHolders(): array

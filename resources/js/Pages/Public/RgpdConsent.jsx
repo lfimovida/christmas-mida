@@ -14,7 +14,7 @@ const DATA_FIELDS = [
     { key: "phone", label: "Contacto telefónico", type: "tel", placeholder: "Preenche o teu contacto" },
 ];
 
-export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, rejectedExplicit, isLateAddition, scopeDocuments = [], marketingConsent = null, whatsappOptIn = null }) {
+export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, withdrawnAt, rejectedExplicit, isLateAddition, scopeDocuments = [], marketingConsent = null, whatsappOptIn = null }) {
     const { data, setData, post, processing, errors, setError, clearErrors } = useForm({
         name: clientData?.name || "",
         email: clientData?.email || "",
@@ -485,6 +485,22 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                             {signedAt && (
                                 <p className="mt-10 text-sm text-neutral-400">
                                     Registado em {formatDate(signedAt)}
+                                </p>
+                            )}
+                        </div>
+                    )}
+
+                    {state === "withdrawn" && (
+                        <div className="text-center">
+                            <h1 className="mb-6 text-2xl font-black text-black sm:text-4xl">
+                                Consentimento já retirado
+                            </h1>
+                            <p className="mx-auto max-w-lg leading-relaxed text-neutral-700">
+                                O consentimento deste processo já foi retirado e os dados já foram apagados. Não é preciso fazer mais nada.
+                            </p>
+                            {withdrawnAt && (
+                                <p className="mt-6 text-sm text-neutral-400">
+                                    Retirado em {formatDate(withdrawnAt)}
                                 </p>
                             )}
                         </div>
