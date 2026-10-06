@@ -638,6 +638,11 @@ Route::middleware('auth')->group(function () {
         Route::get('/detalhe/{processId}/estado', [\App\Http\Controllers\ProcessManagementController::class, 'detailState'])
             ->name('process.detail.state');
 
+        // Timeline única do processo (LF-100452): só leitura; o acesso ao
+        // processo e a cada fonte é decidido no controlador/serviço.
+        Route::get('/detalhe/{processId}/timeline', [\App\Http\Controllers\ProcessManagementController::class, 'timeline'])
+            ->name('process.timeline');
+
         // API endpoints for drag-and-drop
         Route::patch('/{id}/priority', [\App\Http\Controllers\ProcessManagementController::class, 'updatePriority'])
             ->middleware('authz:canEditProposal')
