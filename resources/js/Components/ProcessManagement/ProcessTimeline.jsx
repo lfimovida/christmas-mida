@@ -176,13 +176,13 @@ export function Entry({ item, highlighted = false, expanded, onToggle, proposalI
                             <FaReply aria-hidden="true" /> Responder
                         </button>
                     )}
-                    {aiEnabled && ((source === "email" && !meta.purged && !meta.truncated && !!item.body) || (source === "platform" && item.status?.key !== "failed" && !meta.purged && !!(meta.subject || item.body))) && (
-                        <AiSummary
-                            payload={{ type: "single_email", source_type: source === "platform" ? "proposal_email_log" : "process_email", source_id: item.id }}
-                            label="Resumir com IA"
-                        />
-                    )}
                 </div>
+                {aiEnabled && ((source === "email" && !meta.purged && !meta.truncated && !!item.body) || (source === "platform" && item.status?.key !== "failed" && !meta.purged && !!(meta.subject || item.body))) && (
+                    <AiSummary
+                        payload={{ type: "single_email", source_type: source === "platform" ? "proposal_email_log" : "process_email", source_id: item.id }}
+                        label="Resumir com IA"
+                    />
+                )}
                 {footer}
             </div>
         </li>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Head, Link, router, useForm } from "@inertiajs/react";
 import axios from "axios";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
@@ -183,7 +183,7 @@ function ProcessDayCard({ process, day, aiEnabled, aiNotice, userId }) {
                             <p className="text-gray-800 break-words">{e.subject}</p>
                             {e.snippet && <p className="text-xs text-gray-500 break-words">{e.snippet}</p>}
                         </a>
-                        {aiEnabled && !e.purged && <AiSummary userId={userId} payload={{ type: "single_email", source_type: e.source_type || "process_email", source_id: e.id }} label="Resumir com IA" className="ml-2" />}
+                        {aiEnabled && !e.purged && <AiSummary userId={userId} payload={{ type: "single_email", source_type: e.source_type || "process_email", source_id: e.id }} label="Resumir com IA" className="mb-2" />}
                     </li>
                 ))}
             </ul>
@@ -281,17 +281,30 @@ export function MailboxSummary({ period: currentPeriod, userId = null }) {
     useEffect(() => { if (rangeKey) try { sessionStorage.setItem(rangeKey, JSON.stringify(range)); } catch (_) {} }, [rangeKey, range]);
     const iso = (value) => value && Number.isFinite(new Date(value).getTime()) ? new Date(value).toISOString() : null;
     const validRange = !!iso(from) && !!iso(to) && new Date(from).getTime() < new Date(to).getTime();
-    return <div className="mb-6 rounded-2xl bg-white p-4 shadow-below sm:p-6">
+    const rangeErrorId = useId();
+    const rangeInvalid = !!from && !!to && !validRange;
+    return <section className="mb-6 rounded-2xl bg-white p-4 shadow-below sm:p-6" aria-label="Resumo da caixa">
         <h2 className="text-primary font-extrabold text-base sm:text-lg">Resumo da caixa</h2>
-        <p className="mt-1 text-xs text-gray-500">{period?.from ? `Período desde a última visita: ${new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(period.from))} — ${new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(period.to || new Date()))}.` : "Visita a caixa uma vez para definir o início do primeiro período."}</p>
-        <AiSummary userId={userId} payload={{ type: "period", from: period?.from || null, to: period?.to || null }} label="Resumir emails desde a última visita" disabled={!period?.from || new Date(period.from).getTime() >= new Date(period.to).getTime()} />
-        <div className="mt-3 flex flex-wrap items-end gap-2 text-xs">
-            <label className="font-bold text-gray-600">Desde<input type="datetime-local" value={from} onChange={e => setFrom(e.target.value)} className="mt-1 block rounded-lg border-gray-300 text-sm" /></label>
-            <label className="font-bold text-gray-600">Até<input type="datetime-local" value={to} onChange={e => setTo(e.target.value)} className="mt-1 block rounded-lg border-gray-300 text-sm" /></label>
-            <AiSummary userId={userId} payload={{ type: "period", from: iso(from), to: iso(to) }} label="Resumir emails do período" disabled={!from || !to || !validRange} />
+        <div className="mt-4 grid min-w-0 gap-5 lg:grid-cols-2 lg:gap-6">
+            <div className="min-w-0 rounded-xl border border-gray-200 bg-gray-50 p-3 sm:p-4">
+                <h3 className="text-sm font-bold text-primary">Desde a última visita</h3>
+                <p className="mt-1 break-words text-xs leading-relaxed text-gray-600">{period?.from ? `${new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(period.from))} → ${new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(period.to || new Date()))}` : "Ainda não existe uma visita anterior. Escolhe um período para criar o primeiro resumo."}</p>
+                <AiSummary userId={userId} payload={{ type: "period", from: period?.from || null, to: period?.to || null }} label="Resumir novos emails" disabled={!period?.from || new Date(period.from).getTime() >= new Date(period.to).getTime()} className="[&_button]:w-full sm:[&_button]:w-auto" />
+            </div>
+            <div className="min-w-0 p-3 sm:p-4">
+                <h3 className="text-sm font-bold text-primary">Outro período</h3>
+                <div className="mt-2 grid min-w-0 gap-3 sm:grid-cols-2">
+                    <label className="min-w-0 text-xs font-semibold text-gray-600">Desde<input type="datetime-local" value={from} onChange={e => setFrom(e.target.value)} aria-invalid={rangeInvalid || undefined} aria-describedby={rangeInvalid ? rangeErrorId : undefined} className="mt-1 block min-w-0 w-full max-w-full rounded-lg border-gray-300 text-sm focus:border-primary focus:ring-primary" /></label>
+                    <label className="min-w-0 text-xs font-semibold text-gray-600">Até<input type="datetime-local" value={to} onChange={e => setTo(e.target.value)} aria-invalid={rangeInvalid || undefined} aria-describedby={rangeInvalid ? rangeErrorId : undefined} className="mt-1 block min-w-0 w-full max-w-full rounded-lg border-gray-300 text-sm focus:border-primary focus:ring-primary" /></label>
+                </div>
+                {rangeInvalid && <p id={rangeErrorId} className="mt-2 text-xs text-red-800">A data inicial tem de ser anterior à data final.</p>}
+                <AiSummary userId={userId} payload={{ type: "period", from: iso(from), to: iso(to) }} label="Resumir período" disabled={!from || !to || !validRange} className="[&_button]:w-full sm:[&_button]:w-auto" />
+            </div>
         </div>
-        {from && to && !validRange && <p className="mt-2 text-xs font-semibold text-red-700">A data inicial tem de ser anterior à data final.</p>}
-        <p className="mt-2 text-[11px] text-gray-500">São usados os emails visíveis dos teus processos, incluindo o fio partilhado e os envios da plataforma. Anexos não são incluídos.</p>
-        <p className="mt-1 text-[11px] text-gray-500">O Azure OpenAI recebe assunto e texto, sem mensagens citadas e com os dados pessoais substituídos. Os envios da plataforma podem conter apenas uma prévia.</p>
-    </div>;
+        <details className="mt-4 border-t border-gray-100 pt-3 text-[11px] text-gray-600">
+            <summary className="w-fit cursor-pointer rounded font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">O que é incluído no resumo?</summary>
+            <p className="mt-2">São usados os emails visíveis dos teus processos, incluindo o fio partilhado e os envios da plataforma. Anexos não são incluídos.</p>
+            <p className="mt-1">O Azure OpenAI recebe assunto e texto, sem mensagens citadas e com os dados pessoais substituídos. Os envios da plataforma podem conter apenas uma prévia.</p>
+        </details>
+    </section>;
 }

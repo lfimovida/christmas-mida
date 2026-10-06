@@ -18,7 +18,7 @@ const nodes = (tree, type) => { const result = []; walk(tree, node => { if (node
 
 test('first visit explains missing history while an explicit period remains available', () => {
     const tree = render(React.createElement(MailboxSummary, { period: { from: null, to: '2026-10-06T09:00:00Z', first_visit: true } }));
-    assert.match(walkText(tree), /primeiro período/);
+    assert.match(walkText(tree), /Ainda não existe uma visita anterior.*primeiro resumo/);
     assert.equal(nodes(tree, 'button')[0].props.disabled, true);
     const input = nodes(tree, 'input')[0];
     act(() => input.props.onChange({ target: { value: '2026-10-01T09:00' } }));
@@ -29,7 +29,7 @@ test('first visit explains missing history while an explicit period remains avai
 
 test('last visit period is labelled and explicit reversed dates disable only the manual action', () => {
     const tree = render(React.createElement(MailboxSummary, { period: { from: '2026-10-01T09:00:00Z', to: '2026-10-06T09:00:00Z', first_visit: false } }));
-    assert.match(walkText(tree), /Período desde a última visita/);
+    assert.match(walkText(tree), /Desde a última visita/);
     assert.equal(nodes(tree, 'button')[0].props.disabled, false);
     act(() => nodes(tree, 'input')[0].props.onChange({ target: { value: '2026-10-10T09:00' } }));
     assert.equal(nodes(tree, 'button')[1].props.disabled, true);
@@ -44,8 +44,8 @@ test("rendered completed summary exposes factual text, period and partial covera
     const text = walkText(tree);
     assert.match(text, /Duas mensagens recebidas/);
     assert.match(text, /5 de 8 emails/);
-    assert.match(text, /cobertura parcial/);
-    assert.match(text, /limite atingido/);
+    assert.match(text, /Cobertura parcial/);
+    assert.match(text, /Os 3 emails restantes não foram incluídos devido ao limite do resumo/);
     assert.match(text, /Período:/);
 });
 
@@ -55,6 +55,59 @@ test("completed state offers regeneration and failed state offers retry", () => 
     const labels = (tree) => { const found = []; walk(tree, n => { if (n.type === "button") found.push(walkText(n)); }); return found.join(" "); };
     assert.match(labels(completed), /Resumir de novo/);
     assert.match(labels(failed), /Tentar novamente/);
+});
+
+for (const [coverage, headline, note] of [
+    [{ total: 1, selected: 1, partial: false }, '1 email analisado', null],
+    [{ total: 4, selected: 4, partial: false }, '4 emails analisados', null],
+    [{ total: 4, selected: 4, partial: true }, '4 emails analisados', 'Alguns conteúdos estavam disponíveis apenas parcialmente.'],
+    [{ total: 45, selected: 40, partial: true, truncated: 5 }, '40 de 45 emails analisados', 'Os 5 emails restantes não foram incluídos devido ao limite do resumo.'],
+]) {
+    test(`coverage copy distinguishes ${headline} and partial content without inventing omissions`, () => {
+        const tree = render(React.createElement(AiSummary, { payload: { type: 'single_email', source_id: 1 }, initial: { status: 'completed', text: 'Resumo sintético.', coverage } }));
+        const text = walkText(tree);
+        assert.ok(text.includes(headline));
+        if (note) { assert.ok(text.includes(note)); assert.match(text, /Cobertura parcial/); }
+        else assert.doesNotMatch(text, /Cobertura parcial|parcialmente|não foram incluídos/);
+        if (coverage.selected === coverage.total) assert.doesNotMatch(text, /omitidos|restantes|limite/);
+        const paragraph = nodes(tree, 'p').find(node => walkText(node) === 'Resumo sintético.');
+        assert.match(paragraph.props.className, /overflow-wrap:anywhere/);
+        assert.match(find(tree, 'button').props.className, /focus-visible:outline-primary/);
+        assert.doesNotMatch(paragraph.props.className, /amber/);
+    });
+}
+
+test('empty summary is a neutral state without meaningless 0 of 0 coverage', () => {
+    const tree = render(React.createElement(AiSummary, { payload: { type: 'period' }, initial: { status: 'completed', text: 'Não há emails neste período.', coverage: { total: 0, selected: 0, partial: false } } }));
+    assert.match(walkText(tree), /Sem emails neste período/);
+    assert.match(walkText(tree), /Não foi necessário gerar um resumo/);
+    assert.doesNotMatch(walkText(tree), /0 de 0|0 emails|Cobertura parcial/);
+    assert.match(walkText(tree), /Resumir de novo/);
+});
+
+test('pending announces status and failed state exposes only the static error and retry action', () => {
+    const pending = render(React.createElement(AiSummary, { payload: { type: 'single_email', source_id: 1 }, initial: { status: 'pending' } }));
+    assert.equal(pending.children[0].props['aria-busy'], true);
+    assert.match(walkText(nodes(pending, 'div').find(node => node.props.role === 'status')), /A preparar o resumo/);
+    const failed = render(React.createElement(AiSummary, { payload: { type: 'single_email', source_id: 1 }, initial: { status: 'failed', error: 'RAW_EXCEPTION_SYNTHETIC_MARKER' } }));
+    assert.equal(nodes(failed, 'p').find(node => node.props.role === 'alert') !== undefined, true);
+    assert.match(walkText(failed), /Tentar novamente/);
+    assert.doesNotMatch(walkText(failed), /RAW_EXCEPTION/);
+});
+
+test('manual range fields stack on narrow screens and associate invalid dates with the nearby error', () => {
+    const tree = render(React.createElement(MailboxSummary, { period: { from: '2026-10-01T09:00:00Z', to: '2026-10-06T09:00:00Z' } }));
+    assert.deepEqual(nodes(tree, 'h3').map(walkText), ['Desde a última visita', 'Outro período']);
+    const fields = nodes(tree, 'input');
+    assert.ok(fields.every(node => /min-w-0 w-full max-w-full/.test(node.props.className)));
+    assert.ok(nodes(tree, 'div').some(node => /grid.*sm:grid-cols-2/.test(node.props.className)));
+    act(() => fields[0].props.onChange({ target: { value: '2026-10-10T09:00' } }));
+    const error = nodes(tree, 'p').find(node => node.props.id);
+    assert.match(walkText(error), /A data inicial/);
+    for (const field of nodes(tree, 'input')) {
+        assert.equal(field.props['aria-invalid'], true);
+        assert.equal(field.props['aria-describedby'], error.props.id);
+    }
 });
 
 test("timeline only offers eligible summaries for authorized visible sources", async () => {

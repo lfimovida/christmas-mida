@@ -106,8 +106,8 @@ function EmailItem({ item, canReply, onReply, onSave, highlighted = false, aiEna
                     </p>
                     {item.subject && <p className="text-sm font-semibold text-gray-700 break-words">{item.subject}</p>}
                     {item.body && <p className="text-xs text-gray-500 whitespace-pre-wrap break-words line-clamp-4">{item.body}</p>}
+                    {aiEnabled && !item.purged && <AiSummary payload={{ type: "single_email", source_type: "proposal_email_log", source_id: Number(String(item.id).replace(/^log-/, "")) }} label="Resumir com IA" />}
                     </div>
-                    {aiEnabled && !item.purged && <AiSummary payload={{ type: "single_email", source_type: "proposal_email_log", source_id: Number(String(item.id).replace(/^log-/, "")) }} label="Resumir com IA" className="mr-2" />}
                 </div>
         );
     }
@@ -151,8 +151,8 @@ function EmailItem({ item, canReply, onReply, onSave, highlighted = false, aiEna
                             <FaReply aria-hidden="true" /> Responder
                         </button>
                     )}
-                    {aiEnabled && item.kind === "email" && !item.purged && <AiSummary payload={{ type: "single_email", source_type: item.source_type || "process_email", source_id: item.id }} label="Resumir com IA" />}
                 </div>
+                {aiEnabled && item.kind === "email" && !item.purged && <AiSummary payload={{ type: "single_email", source_type: item.source_type || "process_email", source_id: item.id }} label="Resumir com IA" />}
             </div>
         </div>
     );

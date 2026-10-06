@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { usePage } from "@inertiajs/react";
+import { FaSpinner } from "react-icons/fa";
+import SecondaryButton from "@/Components/SecondaryButton";
 import { emailSummaryId, getEmailSummary, requestEmailSummary, staticSummaryError } from "@/lib/emailAiSummary";
 
 const ptDate = (value) => value ? new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "";
@@ -95,19 +97,36 @@ function Summary({ payload, label = "Resumir com IA", disabled = false, initial 
     };
 
     const coverage = summary?.coverage;
-    return <div className={className}>
-        {summary?.status === "completed" && <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-            <p className="font-bold">Resumo (IA){summary.stale ? " — há informação nova desde este resumo" : ""}</p>
-            <p className="mt-1 whitespace-pre-wrap">{summary.text}</p>
-            {coverage && <p className="mt-2 text-[11px] text-amber-800">Resumo baseado em {coverage.selected} de {coverage.total} emails{coverage.partial ? " (cobertura parcial)" : ""}{coverage.truncated ? " — limite atingido" : ""}.</p>}
-            {coverage?.partial && <p className="mt-1 text-[11px]">Alguns emails foram omitidos ou têm apenas uma prévia ou texto cortado.</p>}
-            {(summary.from || summary.to) && <p className="mt-1 text-[11px] text-gray-500">Período: {ptDate(summary.from)} — {ptDate(summary.to)}</p>}
-            {summary.generated_at && <p className="mt-1 text-[11px] text-gray-500">Gerado em {ptDate(summary.generated_at)}.</p>}
+    const completed = summary?.status === "completed";
+    const empty = completed && coverage?.total === 0;
+    const omitted = coverage ? coverage.total - coverage.selected : 0;
+    const action = <SecondaryButton type="button" onClick={start} disabled={disabled || busy} disableHoverScale className="min-h-[32px] max-w-full text-xs whitespace-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+        {busy ? "A resumir…" : (summary?.status === "completed" ? "Resumir de novo" : (summary?.status === "failed" ? "Tentar novamente" : label))}
+    </SecondaryButton>;
+    return <div className={`mt-2 min-w-0 max-w-full ${className}`} aria-busy={busy || summary?.status === "pending"}>
+        {completed && <div className={`rounded-xl border border-gray-200 px-3 py-3 text-xs ${empty ? "bg-white" : "bg-gray-50"}`}>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <p className="font-bold text-primary">{empty ? "Sem emails neste período" : "Resumo IA"}</p>
+                {!empty && summary.generated_at && <time dateTime={summary.generated_at} className="text-[11px] text-gray-600">Gerado em {ptDate(summary.generated_at)}</time>}
+            </div>
+            {empty ? <p className="mt-1 text-gray-600">Não foi necessário gerar um resumo.</p> : <>
+                <p className="mt-2 whitespace-pre-wrap break-words text-gray-800 [overflow-wrap:anywhere]">{summary.text}</p>
+                {summary.stale && <p className="mt-2 text-gray-600">Há informação nova desde este resumo.</p>}
+                {coverage && <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-gray-600">
+                    <span>{omitted > 0 ? `${coverage.selected} de ${coverage.total} emails analisados` : `${coverage.selected} ${coverage.selected === 1 ? "email analisado" : "emails analisados"}`}</span>
+                    {coverage.partial && <span className="rounded-full bg-accent-light px-2 py-0.5 font-semibold text-gray-800">Cobertura parcial</span>}
+                </div>}
+                {coverage?.partial && <p className="mt-1 text-[11px] text-gray-600">{omitted > 0
+                    ? (omitted === 1 ? "O email restante não foi incluído devido ao limite do resumo." : `Os ${omitted} emails restantes não foram incluídos devido ao limite do resumo.`)
+                    : "Alguns conteúdos estavam disponíveis apenas parcialmente."}</p>}
+            </>}
+            {(summary.from || summary.to) && <p className="mt-2 break-words text-[11px] text-gray-600">Período: {ptDate(summary.from)} — {ptDate(summary.to)}</p>}
+            <div className="mt-3 flex justify-end">{action}</div>
         </div>}
-        {summary?.status === "pending" && <p className="mt-2 text-xs text-gray-500">A preparar o resumo…</p>}
-        {(error || summary?.status === "failed") && <p className="mt-2 text-xs font-semibold text-red-700">{error || "Não foi possível gerar o resumo agora."}</p>}
-        <button type="button" onClick={start} disabled={disabled || busy} className="mt-2 text-xs font-bold text-primary hover:underline disabled:opacity-60">
-            {busy ? "A resumir…" : (summary?.status === "completed" ? "Resumir de novo" : (summary?.status === "failed" ? "Tentar novamente" : label))}
-        </button>
+        {(busy || summary?.status === "pending") && <div role="status" className="my-2 flex items-center gap-2 rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-600">
+            <FaSpinner className="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" /> A preparar o resumo…
+        </div>}
+        {(error || summary?.status === "failed") && <p role="alert" className="mb-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{error || "Não foi possível gerar o resumo agora."}</p>}
+        {!completed && action}
     </div>;
 }
