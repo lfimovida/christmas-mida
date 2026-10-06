@@ -1425,6 +1425,8 @@ class EmailNotificationTypesSeeder extends Seeder
                     'include_supervisor' => in_array($typeData['key'], $supervisorKeys, true),
                     'include_assigned' => in_array($typeData['key'], $assignedKeys, true),
                     'include_credit_manager' => in_array($typeData['key'], $creditManagerKeys, true),
+                    // LF-1468: o push liga-se tipo a tipo no ecrã; nenhum de origem.
+                    'push_enabled' => false,
                 ]
             );
         }

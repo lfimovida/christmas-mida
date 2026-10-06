@@ -1,4 +1,5 @@
 import NavButton from "@/Components/Dashboard/NavButton";
+import ChargesNavButton from "@/Components/Dashboard/ChargesNavButton";
 import PersonalDashboard from "@/Components/Dashboard/Personal";
 import TeamDashboard from "@/Components/Dashboard/Team";
 import LeadsDashboard from "@/Components/Dashboard/Leads";
@@ -13,7 +14,7 @@ export default function TeamDirectorDashboard({ role, reference, resultados }) {
                     <NavButton label="Equipa" path="dashboard.team" active={reference === 'team'} />
                     <NavButton label="Pessoal" path="dashboard" active={reference === 'people'} />
                     <NavButton label="Leads" path="dashboard.leads" active={reference === 'leads'} />
-                    <NavButton label="Cobranças" path="dashboard.charges" active={reference === 'charges'} />
+                    <ChargesNavButton active={reference === 'charges'} />
                 </div>
             </div>
 

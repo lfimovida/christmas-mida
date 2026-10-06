@@ -10,6 +10,7 @@ import NationalCoordinatorDashboard from "@/Components/Dashboard/NationalCoordin
 import MarketingDashboard from "@/Components/Dashboard/MarketingDashboard";
 import CEODashboard from "@/Components/Dashboard/CEODashboard";
 import CreditManagerDashboard from "@/Components/Dashboard/CreditManagerDashboard";
+import OperationsDirectorDashboard from "@/Components/Dashboard/OperationsDirectorDashboard";
 
 export default function Dashboard({ auth, role, reference, resultados }) {
     return (
@@ -94,8 +95,16 @@ export default function Dashboard({ auth, role, reference, resultados }) {
                     resultados={resultados}
                 />
             )}
+            {/* LF-1380 — até aqui o Diretor de Operações caía no de Consultor. */}
+            {role === "OperationsDirector" && (
+                <OperationsDirectorDashboard
+                    role={role}
+                    reference={reference}
+                    resultados={resultados}
+                />
+            )}
             {/* Default dashboard for roles without specific handling */}
-            {!["Consultant", "TeamDirector", "JuniorDistrictDirector", "Coordinator", "NorthCoordinator", "SouthCoordinator", "NationalCoordinator", "AdministrativeCoordinator", "FinancialDirector", "MarketingDirector", "CEO", "CreditManager"].includes(role) && (
+            {!["Consultant", "TeamDirector", "JuniorDistrictDirector", "Coordinator", "NorthCoordinator", "SouthCoordinator", "NationalCoordinator", "AdministrativeCoordinator", "FinancialDirector", "MarketingDirector", "CEO", "CreditManager", "OperationsDirector"].includes(role) && (
                 <ConsultantDashboard
                     role={role}
                     reference={reference}

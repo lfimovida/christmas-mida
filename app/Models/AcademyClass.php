@@ -27,6 +27,13 @@ class AcademyClass extends Model
         'end_date' => 'date:Y-m-d',
     ];
 
+    /**
+     * O calendário das turmas é o da Academia (Lisboa): «a turma começa hoje»
+     * decide-se neste fuso, seja qual for o APP_TIMEZONE do contentor. Em UTC,
+     * entre as 00:00 e a 01:00 de Lisboa no verão ainda é «ontem» (LF-100237).
+     */
+    public const CALENDAR_TIMEZONE = 'Europe/Lisbon';
+
     public function trainer()
     {
         return $this->belongsTo(AcademyTrainer::class, 'formador_id');

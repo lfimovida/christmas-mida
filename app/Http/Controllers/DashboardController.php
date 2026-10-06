@@ -18,10 +18,15 @@ use App\Models\BusinessSector;
 use App\Models\Funding;
 use App\Models\User;
 use App\Support\ProductionScope;
+use App\Models\ConsultantContract;
+use Illuminate\Support\Collection;
 use App\Support\VisibilityScope;
 use App\Models\PolicyPayment;
 use App\Models\SalaryPayment;
+use App\Models\Commission;
+use App\Models\CancellationDebtBalance;
 use App\Services\Reminders\AtRiskPolicyService;
+use App\Support\Features;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -172,6 +177,13 @@ class DashboardController extends Controller
         // Special case: CreditManager should always redirect to credit dashboard
         if ($user_role === 'CreditManager') {
             return redirect()->intended(route('dashboard.credit'));
+        }
+
+        // LF-1376 (proposta): com a flag ligada a Financeira aterra no «Fecho
+        // do mês». Com a flag desligada continua a valer config('lf.role_reference'),
+        // que a manda para «Pagamentos».
+        if ($this->financialTabsReorganised($user_role)) {
+            return redirect()->intended(route('dashboard.close'));
         }
 
         $roles_reference_map = config('lf.role_reference');
@@ -584,7 +596,12 @@ class DashboardController extends Controller
      *
      * Presentation, not authorization — see the note on PAYMENTS_HIDDEN_ROLES.
      */
-    private const ANALYSE_WITHOUT_EMISSIONS_ROLES = ['AdministrativeCoordinator'];
+    private const ANALYSE_WITHOUT_EMISSIONS_ROLES = [
+        'AdministrativeCoordinator',
+        // LF-1380 — a mesma regra (a decisão 5 de 20/09 deixa esses números só
+        // ao CEO) para o Diretor de Operações.
+        'OperationsDirector',
+    ];
 
     public function analyse()
     {
@@ -594,8 +611,13 @@ class DashboardController extends Controller
 
         $currentYear = now()->year;
 
+        // LF-1380 — Diretor de Operações em `propria_estrutura`: só as apólices
+        // da estrutura dele. null = toda a empresa (todos os outros papéis).
+        $scopeIds = $this->structureScopeIds(Auth::user());
+
         // Get cancelled policies by month for current year
         $cancelados = Policy::whereNotNull('cancel_date')
+            ->when($scopeIds !== null, fn ($q) => $q->whereIn('user_id', $scopeIds))
             ->whereYear('cancel_date', $currentYear)
             ->selectRaw('MONTH(cancel_date) as month, COUNT(*) as count')
             ->groupBy(DB::raw('MONTH(cancel_date)'))
@@ -611,7 +633,7 @@ class DashboardController extends Controller
         // START month — new business under a heading that says "recovered".
         // Nothing in the app calls a new policy recovered; the only recovery
         // the system knows is a reactivation, so that is what the chart shows.
-        $recuperados = $this->reactivationsByMonth($currentYear);
+        $recuperados = $this->reactivationsByMonth($currentYear, $scopeIds);
 
         // Fill arrays with 0 for missing months
         $canceladosArray = [];
@@ -641,12 +663,14 @@ class DashboardController extends Controller
             $endDay = $week === 4 ? now()->daysInMonth : $week * 7;
 
             $canceladosWeek = Policy::whereNotNull('cancel_date')
+                ->when($scopeIds !== null, fn ($q) => $q->whereIn('user_id', $scopeIds))
                 ->whereYear('cancel_date', $currentYear)
                 ->whereMonth('cancel_date', $currentMonth)
                 ->whereBetween(DB::raw('DAY(cancel_date)'), [$startDay, $endDay])
                 ->count();
 
             $recuperadosWeek = PolicyStatusHistory::where('status', 'reactivated')
+                ->when($scopeIds !== null, fn ($q) => $q->whereIn('policy_id', Policy::whereIn('user_id', $scopeIds)->select('id')))
                 ->whereYear('effective_date', $currentYear)
                 ->whereMonth('effective_date', $currentMonth)
                 ->whereBetween(DB::raw('DAY(effective_date)'), [$startDay, $endDay])
@@ -668,6 +692,8 @@ class DashboardController extends Controller
                 'recuperados' => $weeksData['recuperados']
             ],
             'bignumbers' => $bignumbers,
+            // LF-1380 — de quem são estes números, para os ⓘ (null = empresa).
+            'scope' => $this->structureScopeWording($scopeIds),
         ];
 
         $props = [
@@ -684,9 +710,10 @@ class DashboardController extends Controller
      * absent. One history row per reactivation (a policy cancelled and
      * recovered twice counts twice — each is a recovery).
      */
-    private function reactivationsByMonth(int $year): array
+    private function reactivationsByMonth(int $year, ?array $scopeIds = null): array
     {
         return PolicyStatusHistory::where('status', 'reactivated')
+            ->when($scopeIds !== null, fn ($q) => $q->whereIn('policy_id', Policy::whereIn('user_id', $scopeIds)->select('id')))
             ->whereYear('effective_date', $year)
             ->selectRaw('MONTH(effective_date) as month, COUNT(*) as count')
             ->groupBy(DB::raw('MONTH(effective_date)'))
@@ -731,6 +758,12 @@ class DashboardController extends Controller
      * who sees what: a consultant / trainee / real-estate agent sees only their
      * own leads (owned or assigned), a manager sees their whole structure plus
      * themselves, and the company-wide roles see everything. Null = no scoping.
+     *
+     * LF-1380 — one exception to "exactly": a Diretor de Operações whose
+     * visibility scope (VisibilityScope, Definições Gerais) is
+     * `propria_estrutura` gets their structure here, like a director, while
+     * the Leads CRM still shows them every lead. The CRM is not governed by
+     * that setting; the gap is recorded on the PR as an open decision.
      */
     private function leadsScopeIds(User $user, string $role): ?array
     {
@@ -746,7 +779,9 @@ class DashboardController extends Controller
         ];
 
         if (in_array($role, $companyWideRoles, true)) {
-            return null;
+            // null for every company-wide role except a Diretor de Operações
+            // restricted to their own structure (LF-1380).
+            return $this->structureScopeIds($user);
         }
 
         if (in_array($role, ['Consultant', 'Trainee', 'RealEstateAgent'], true)) {
@@ -1002,6 +1037,15 @@ class DashboardController extends Controller
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
 
+        // LF-1376 (proposta, atrás de Features::experimental): com a flag
+        // ligada estes quatro separadores deixam de fazer parte do painel da
+        // Financeira. Um URL antigo (ou um favorito) passa a aterrar no
+        // separador que os substituiu, em vez de num painel que a barra de
+        // separadores já não oferece. O CEO mantém-nos.
+        if ($this->financialTabRetired($user_role, 'contracts')) {
+            return redirect()->route('dashboard.close');
+        }
+
         if (in_array($user_role, self::STAFF_CONTRACTS_ROLES, true)) {
             return Inertia::render('Dashboard/Index', [
                 'role' => $user_role,
@@ -1025,14 +1069,28 @@ class DashboardController extends Controller
         $pendingStatuses = ProposalStatus::insurancePendingIds();
         $refusedStatus = ProposalStatus::where('slug', 'insurance-refused')->first();
 
+        // «Emissões na Real Vida». LF-100291: o selector de mês do bloco passa a
+        // filtrar no servidor (emissoes_month / emissoes_year). Sem mês, os
+        // totais de sempre. Com mês, cada número pela data que o define:
+        // apólice ativa pela data de início, cancelada pela data de
+        // cancelamento, proposta (pendente ou recusada) pela data de criação.
+        $emissoesMonth = (int) request()->query('emissoes_month', 0);
+        $emissoesYear = (int) request()->query('emissoes_year', $currentYear);
+        $inMonth = function ($query, string $column) use ($emissoesMonth, $emissoesYear) {
+            if ($emissoesMonth >= 1 && $emissoesMonth <= 12) {
+                $query->whereYear($column, $emissoesYear)->whereMonth($column, $emissoesMonth);
+            }
+            return $query;
+        };
+
         // Calculate contract statistics
-        $contratosFinalizados = Policy::where('policy_status_id', $activeStatus->id)->count();
-        $contratosPendentes = Proposal::where('business_sector_id', $insuranceSector->id)
-            ->whereIn('proposal_status_id', $pendingStatuses)
+        $contratosFinalizados = $inMonth(Policy::where('policy_status_id', $activeStatus->id), 'start_date')->count();
+        $contratosPendentes = $inMonth(Proposal::where('business_sector_id', $insuranceSector->id)
+            ->whereIn('proposal_status_id', $pendingStatuses), 'proposals.created_at')
             ->count();
-        $contratosRejeitadosCancelados = Policy::where('policy_status_id', $cancelledStatus->id)->count() +
-            Proposal::where('business_sector_id', $insuranceSector->id)
-                ->where('proposal_status_id', $refusedStatus->id)
+        $contratosRejeitadosCancelados = $inMonth(Policy::where('policy_status_id', $cancelledStatus->id), 'cancel_date')->count() +
+            $inMonth(Proposal::where('business_sector_id', $insuranceSector->id)
+                ->where('proposal_status_id', $refusedStatus->id), 'proposals.created_at')
                 ->count();
 
         // Get contracts signed this month
@@ -1053,12 +1111,22 @@ class DashboardController extends Controller
             : ($contratosAssinados > 0 ? 100 : 0);
 
         // Get chart data - gastosInternos by month (commission expenses)
+        //
+        // LF-1376 — a coluna do mês é `commissions.month` (o mês A QUE a
+        // comissão diz respeito), não MONTH(commissions.created_at) (o mês em
+        // que a geração correu). Os dois nunca coincidem: na base de dev cada
+        // uma das 71 comissões foi criada no mês SEGUINTE ao seu (2026-3
+        // criada em abril, 2026-7 criada em agosto), por isso o gráfico
+        // aparecia inteiro deslocado um mês para a frente e não batia certo
+        // com os cartões ao lado, que já liam year/month. Vale para os cinco
+        // gráficos que somam comissões por mês (Contratos, Despesas ×2, Total
+        // e Carteiras).
         $gastosInternos = CommissionPolicy::whereHas('commission', function($query) use ($currentYear) {
                 $query->where('year', $currentYear);
             })
-            ->selectRaw('MONTH(commissions.created_at) as month, SUM(total_commission) as total')
+            ->selectRaw('commissions.month as month, SUM(total_commission) as total')
             ->join('commissions', 'commission_policies.commission_id', '=', 'commissions.id')
-            ->groupBy(DB::raw('MONTH(commissions.created_at)'))
+            ->groupBy('commissions.month')
             ->pluck('total', 'month')
             ->toArray();
 
@@ -1088,19 +1156,16 @@ class DashboardController extends Controller
             ->values()
             ->toArray();
 
+        // LF-100291 — os dois blocos de arquivo vêm da biblioteca de contratos
+        // (consultant_contracts, PR #409); só «Emissões na Real Vida» conta
+        // apólices. Antes os três blocos serviam os mesmos três números.
+        $library = ConsultantContract::library();
+
         $resultados = [
-            'porcargo' => [
-                ['label' => 'Contratos Finalizados', 'value' => (string)$contratosFinalizados],
-                ['label' => 'Contratos Pendentes', 'value' => str_pad($contratosPendentes, 2, '0', STR_PAD_LEFT)],
-                ['label' => 'Contratos Rejeitados/ Cancelados', 'value' => str_pad($contratosRejeitadosCancelados, 2, '0', STR_PAD_LEFT)]
-            ],
-            'mediadores' => [
-                ['label' => 'Contratos Finalizados', 'value' => (string)$contratosFinalizados],
-                ['label' => 'Contratos Pendentes', 'value' => str_pad($contratosPendentes, 2, '0', STR_PAD_LEFT)],
-                ['label' => 'Contratos Rejeitados/ Cancelados', 'value' => str_pad($contratosRejeitadosCancelados, 2, '0', STR_PAD_LEFT)]
-            ],
-            'pdeads' => [
-                ['label' => 'Contratos Finalizados', 'value' => (string)$contratosFinalizados],
+            'porcargo' => $this->contractsByRole($library),
+            'mediadores' => $this->contractsByStatus($library->where('role', 'Consultant')),
+            'emissoes' => [
+                ['label' => 'Contratos Finalizados', 'value' => (string) $contratosFinalizados],
                 ['label' => 'Contratos Pendentes', 'value' => str_pad($contratosPendentes, 2, '0', STR_PAD_LEFT)],
                 ['label' => 'Contratos Rejeitados/ Cancelados', 'value' => str_pad($contratosRejeitadosCancelados, 2, '0', STR_PAD_LEFT)]
             ],
@@ -1123,6 +1188,47 @@ class DashboardController extends Controller
         ];
 
         return Inertia::render('Dashboard/Index', $props);
+    }
+
+    /**
+     * LF-100291 — «Contratos - Por cargo»: por cargo da biblioteca, quantas
+     * pessoas têm o contrato finalizado em arquivo, sobre quantas há. Um
+     * cartão por cargo, mesmo a zero, para a ausência se ver.
+     */
+    private function contractsByRole(Collection $library): array
+    {
+        return collect(ConsultantContract::HOLDER_ROLES)->map(function ($label, $role) use ($library) {
+            $people = $library->where('role', $role);
+            $done = $people->where('status', ConsultantContract::STATUS_FINALIZADO)->count();
+
+            return [
+                'role' => $role,
+                'label' => $label,
+                'finalizados' => $done,
+                'total' => $people->count(),
+                'value' => $done . ' de ' . $people->count(),
+            ];
+        })->values()->all();
+    }
+
+    /**
+     * LF-100291 — «Contratos - Mediadores»: os contratos dos consultores por
+     * estado. Quem não tem linha na biblioteca conta como pendente, como na
+     * página que o cartão abre (ConsultantContract::library).
+     */
+    private function contractsByStatus(Collection $rows): array
+    {
+        $labels = [
+            ConsultantContract::STATUS_FINALIZADO => 'Contratos Finalizados',
+            ConsultantContract::STATUS_PENDENTE => 'Contratos Pendentes',
+            ConsultantContract::STATUS_REJEITADO => 'Contratos Rejeitados',
+        ];
+
+        return collect($labels)->map(fn ($label, $status) => [
+            'status' => $status,
+            'label' => $label,
+            'value' => (string) $rows->where('status', $status)->count(),
+        ])->values()->all();
     }
 
     /**
@@ -1327,7 +1433,12 @@ class DashboardController extends Controller
      */
     private function subtreeMembers(User $user, string $role)
     {
-        $ids = $user->getAllSubordinates()->pluck('id')->unique();
+        // LF-1380 (revisão) — subtreeByRoot() em vez de getAllSubordinates():
+        // com o Diretor de Operações em `propria_estrutura` este caminho passa a
+        // servir mais um papel, e um ciclo em supervisor_id não pode pendurar o
+        // separador. Mesmo conjunto numa hierarquia sem ciclos (até 10 níveis);
+        // o próprio sai, como antes.
+        $ids = array_values(array_diff($this->subtreeByRoot([$user->id])[$user->id] ?? [], [$user->id]));
 
         return User::whereIn('id', $ids)
             ->whereHas('roles', fn ($q) => $q->where('name', $role))
@@ -1417,7 +1528,81 @@ class DashboardController extends Controller
     {
         $role = str_replace(' ', '', $user?->getRoleNames()->first() ?? '');
 
-        return in_array($role, self::NETWORK_WIDE_ROLES, true);
+        if (in_array($role, self::NETWORK_WIDE_ROLES, true)) {
+            return true;
+        }
+
+        // LF-1380 — para o Diretor de Operações quem decide é a definição de
+        // backoffice (VisibilityScope), pela definição DO PAPEL do dashboard,
+        // como team() faz para o DE/DDJ. Por omissão `rede_inteira`.
+        if (in_array($role, self::SCOPE_GOVERNED_NETWORK_ROLES, true)) {
+            return VisibilityScope::settingFor($role) === VisibilityScope::WHOLE_NETWORK;
+        }
+
+        return false;
+    }
+
+    /**
+     * LF-1380 — papéis cujo dashboard lê a rede inteira OU só a própria
+     * estrutura conforme a definição «âmbito de visibilidade por cargo»
+     * (VisibilityScope, Definições Gerais), em vez de o código o fixar como
+     * NETWORK_WIDE_ROLES faz para o Coordenador Nacional.
+     *
+     * A definição governa, para estes papéis, os separadores C's / DE's /
+     * DDJ's (tabMembers(), via readsWholeNetwork()) E os números de empresa do
+     * mesmo dashboard — Leads, Crédito, Produção e Análise — que leem
+     * structureScopeIds(). As Cobranças NÃO: ficam no âmbito das Apólices em
+     * Risco (scopeFor, a estrutura) com qualquer valor — ver charges(). Com `rede_inteira` tudo é a rede; com
+     * `propria_estrutura` tudo é a subárvore do utilizador (supervisor_id).
+     */
+    private const SCOPE_GOVERNED_NETWORK_ROLES = ['OperationsDirector'];
+
+    /**
+     * LF-1380 — os ids a que os números «de empresa» deste utilizador ficam
+     * limitados, ou null quando não há limite a aplicar AQUI.
+     *
+     * null para todos os papéis fora de SCOPE_GOVERNED_NETWORK_ROLES — cada
+     * separador continua a aplicar a regra que já tinha para eles — e para um
+     * Diretor de Operações em `rede_inteira`. Um Diretor de Operações em
+     * `propria_estrutura` recebe ele próprio mais toda a gente abaixo dele
+     * (supervisor_id), percorrida com subtreeByRoot(), que resiste a ciclos —
+     * o mesmo conjunto que getAllSubordinates() dá numa hierarquia sem ciclos
+     * e com menos de 10 níveis, que é a conta de subtreeMembers() nos
+     * separadores de estrutura e de scopeFor() nas Cobranças.
+     *
+     * @return int[]|null
+     */
+    private function structureScopeIds(User $user): ?array
+    {
+        $role = str_replace(' ', '', $user->getRoleNames()->first() ?? '');
+
+        if (! in_array($role, self::SCOPE_GOVERNED_NETWORK_ROLES, true) || self::readsWholeNetwork($user)) {
+            return null;
+        }
+
+        // subtreeByRoot() e não getAllSubordinates(): supervisor_id pode ter
+        // ciclos, e a recursão sem «já vistos» pendurava cinco separadores
+        // (revisão do LF-1380). A raiz vem incluída.
+        return array_values(array_map('intval', $this->subtreeByRoot([$user->id])[$user->id] ?? [$user->id]));
+    }
+
+    /**
+     * LF-1380 — de quem são os números de um separador de empresa, para os ⓘ
+     * (ProductionDashboard / Analyze / CreditPanel leem `scope.who`). null =
+     * o texto de sempre («de toda a empresa»).
+     *
+     * @param  int[]|null  $scopeIds
+     */
+    private function structureScopeWording(?array $scopeIds): ?array
+    {
+        if ($scopeIds === null) {
+            return null;
+        }
+
+        return [
+            'who' => 'da tua estrutura (tu e quem está abaixo de ti: ' . count($scopeIds) . ' pessoas)',
+            'subject' => 'A tua estrutura',
+        ];
     }
 
     /**
@@ -2120,6 +2305,15 @@ class DashboardController extends Controller
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
 
+        // LF-1376 (proposta, atrás de Features::experimental): com a flag
+        // ligada estes quatro separadores deixam de fazer parte do painel da
+        // Financeira. Um URL antigo (ou um favorito) passa a aterrar no
+        // separador que os substituiu, em vez de num painel que a barra de
+        // separadores já não oferece. O CEO mantém-nos.
+        if ($this->financialTabRetired($user_role, 'payments')) {
+            return redirect()->route('dashboard.close');
+        }
+
         if (in_array($user_role, self::PAYMENTS_HIDDEN_ROLES, true)) {
             return redirect()->route('dashboard');
         }
@@ -2155,7 +2349,26 @@ class DashboardController extends Controller
 
         $ultimoMes = $ultimoMesCommissions + $ultimoMesSalaries;
 
-        // Monthly objective (could be configurable, using last month * 1.1 as example)
+        // O mês ANTES do último, só para a variação do cartão «Último mês».
+        $penultimoMonth = $previousMonth > 1 ? $previousMonth - 1 : 12;
+        $penultimoYear = $previousMonth > 1 ? $previousYear : $previousYear - 1;
+
+        $penultimoMes = CommissionPolicy::whereHas('commission', function($query) use ($penultimoYear, $penultimoMonth) {
+                $query->where('year', $penultimoYear)
+                      ->where('month', $penultimoMonth);
+            })
+            ->sum('total_commission')
+            + SalaryPayment::where('year', $penultimoYear)
+                ->where('month', $penultimoMonth)
+                ->sum('amount');
+
+        // ATENÇÃO — «Objetivo Mensal» NÃO é um objetivo definido pela L&F: é o
+        // mês passado + 10%, escolhido como exemplo quando o ecrã foi feito
+        // («using last month * 1.1 as example»). Não existe em lado nenhum uma
+        // meta de gastos configurável — commission_settings só tem metas de
+        // produção (carteira e financiamentos). O tooltip do cartão diz isto
+        // por extenso, para o número não ser lido como uma decisão da empresa.
+        // Ver perguntas de produto em docs/dashboards/financeira.md.
         $objetivoMensal = $ultimoMes * 1.1;
 
         // Calculate variations
@@ -2163,9 +2376,13 @@ class DashboardController extends Controller
             ? round((($totalGastos - $ultimoMes) / $ultimoMes) * 100, 1)
             : ($totalGastos > 0 ? 100 : 0);
 
-        $variacaoUltimoMes = $ultimoMes > 0
-            ? round((($totalGastos - $ultimoMes) / $ultimoMes) * 100, 1)
-            : ($totalGastos > 0 ? 100 : 0);
+        // LF-1376 — era uma cópia exata de $variacaoGastos (este mês vs o mês
+        // passado) impressa debaixo do cartão «Último mês» com a legenda «vs
+        // mês passado», ou seja o mês passado comparado consigo próprio. Passa
+        // a ser o que a legenda promete: o último mês contra o anterior a ele.
+        $variacaoUltimoMes = $penultimoMes > 0
+            ? round((($ultimoMes - $penultimoMes) / $penultimoMes) * 100, 1)
+            : ($ultimoMes > 0 ? 100 : 0);
 
         $variacaoObjetivo = $objetivoMensal > 0
             ? round((($totalGastos - $objetivoMensal) / $objetivoMensal) * 100, 1)
@@ -2187,9 +2404,14 @@ class DashboardController extends Controller
             ->whereMonth('due_date', $currentMonth)
             ->count();
 
+        // LF-1376 — por `due_date`, não por `payment_date`. Um recibo em
+        // processo de anulação nunca foi pago, por isso `payment_date` é NULL
+        // em todos eles (54 de 54 na base de dev) e o cartão dava zero
+        // permanentemente, independentemente do mês. A data que estes recibos
+        // têm é a de vencimento — a mesma por que «Em falta» já filtrava.
         $grupoInternoPendentes = PolicyPayment::where('payment_status', $pendingStatus)
-            ->whereYear('payment_date', $currentYear)
-            ->whereMonth('payment_date', $currentMonth)
+            ->whereYear('due_date', $currentYear)
+            ->whereMonth('due_date', $currentMonth)
             ->count();
 
         // Pagamentos de Comissões - commission policies
@@ -2336,6 +2558,15 @@ class DashboardController extends Controller
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
 
+        // LF-1376 (proposta, atrás de Features::experimental): com a flag
+        // ligada estes quatro separadores deixam de fazer parte do painel da
+        // Financeira. Um URL antigo (ou um favorito) passa a aterrar no
+        // separador que os substituiu, em vez de num painel que a barra de
+        // separadores já não oferece. O CEO mantém-nos.
+        if ($this->financialTabRetired($user_role, 'expenses')) {
+            return redirect()->route('dashboard.close');
+        }
+
         $currentYear = now()->year;
         $currentMonth = now()->month;
         $previousMonth = $currentMonth > 1 ? $currentMonth - 1 : 12;
@@ -2345,9 +2576,10 @@ class DashboardController extends Controller
         $despesas = CommissionPolicy::whereHas('commission', function($query) use ($currentYear) {
                 $query->where('year', $currentYear);
             })
-            ->selectRaw('MONTH(commissions.created_at) as month, SUM(total_commission) as total')
+            // Mês = commissions.month, nunca MONTH(created_at) (ver contracts()).
+            ->selectRaw('commissions.month as month, SUM(total_commission) as total')
             ->join('commissions', 'commission_policies.commission_id', '=', 'commissions.id')
-            ->groupBy(DB::raw('MONTH(commissions.created_at)'))
+            ->groupBy('commissions.month')
             ->pluck('total', 'month')
             ->toArray();
 
@@ -2364,9 +2596,10 @@ class DashboardController extends Controller
             ->whereHas('commission', function($query) use ($currentYear) {
                 $query->where('year', $currentYear);
             })
-            ->selectRaw('MONTH(commissions.created_at) as month, SUM(total_commission) as total')
+            // Mês = commissions.month, nunca MONTH(created_at) (ver contracts()).
+            ->selectRaw('commissions.month as month, SUM(total_commission) as total')
             ->join('commissions', 'commission_policies.commission_id', '=', 'commissions.id')
-            ->groupBy(DB::raw('MONTH(commissions.created_at)'))
+            ->groupBy('commissions.month')
             ->pluck('total', 'month')
             ->toArray();
 
@@ -2543,6 +2776,15 @@ class DashboardController extends Controller
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
 
+        // LF-1376 (proposta, atrás de Features::experimental): com a flag
+        // ligada estes quatro separadores deixam de fazer parte do painel da
+        // Financeira. Um URL antigo (ou um favorito) passa a aterrar no
+        // separador que os substituiu, em vez de num painel que a barra de
+        // separadores já não oferece. O CEO mantém-nos.
+        if ($this->financialTabRetired($user_role, 'total')) {
+            return redirect()->route('dashboard.close');
+        }
+
         $currentYear = now()->year;
         $currentMonth = now()->month;
         $previousMonth = $currentMonth > 1 ? $currentMonth - 1 : 12;
@@ -2556,9 +2798,10 @@ class DashboardController extends Controller
             ->whereHas('user', function($query) {
                 $query->where('is_interno', true);
             })
-            ->selectRaw('MONTH(commissions.created_at) as month, SUM(total_commission) as total')
+            // Mês = commissions.month, nunca MONTH(created_at) (ver contracts()).
+            ->selectRaw('commissions.month as month, SUM(total_commission) as total')
             ->join('commissions', 'commission_policies.commission_id', '=', 'commissions.id')
-            ->groupBy(DB::raw('MONTH(commissions.created_at)'))
+            ->groupBy('commissions.month')
             ->pluck('total', 'month')
             ->toArray();
 
@@ -2721,6 +2964,13 @@ class DashboardController extends Controller
             return redirect()->route('dashboard');
         }
 
+        // LF-1380 (revisão) — o Diretor de Operações fica no ramo de baixo com
+        // QUALQUER das duas definições de âmbito, como em main: ele próprio +
+        // getTeamMembers() (a subárvore inteira). É o âmbito das Apólices em
+        // Risco (AtRiskPolicyService::scopeFor), para onde os cartões levam;
+        // dar-lhe a empresa com `rede_inteira` fazia o contador contar mais do
+        // que a lista que abre. Alargar as Cobranças e a lista ao mesmo tempo é
+        // decisão da L&F (registada no PR), não deste separador.
         if (in_array($user_role, self::CHARGES_COMPANY_WIDE_ROLES, true)) {
             $ownerIds = null;
         } else {
@@ -2761,12 +3011,23 @@ class DashboardController extends Controller
 
         $fundingSector = BusinessSector::where('slug', 'fundings')->first();
 
+        // LF-1380 — Diretor de Operações em `propria_estrutura`: só a estrutura
+        // dele. As escrituras por quem as fez (fundings.user_id, a mesma coluna
+        // da Produção) e os processos pela atribuição das páginas de crédito
+        // (creditProposalsFor: Responsável, ou quem submeteu quando não há).
+        // null = toda a empresa, como sempre para os outros papéis.
+        $scopeIds = $this->structureScopeIds(Auth::user());
+        $fundings = fn () => \App\Models\Funding::query()
+            ->when($scopeIds !== null, fn ($q) => $q->whereIn('user_id', $scopeIds));
+
         // Get funding statistics - count by stage to match processos page
-        $totalFundings = \App\Models\Funding::count();
-        $totalFundingAmount = round(\App\Models\Funding::sum('deed_amount'), 2);
+        $totalFundings = $fundings()->count();
+        $totalFundingAmount = round($fundings()->sum('deed_amount'), 2);
 
         // Get funding proposals by stage (matching processos page stages)
-        $baseQuery = Proposal::where('business_sector_id', $fundingSector->id ?? 0);
+        $baseQuery = $scopeIds !== null
+            ? $this->creditProposalsFor($scopeIds, $fundingSector->id ?? null)
+            : Proposal::where('business_sector_id', $fundingSector->id ?? 0);
 
         // Count by stage to match processos workflow
         $pendingDeedCount = (clone $baseQuery)->where('stage', 'Escrituras Agendada')->count();
@@ -2778,7 +3039,7 @@ class DashboardController extends Controller
 
         // Get monthly funding amounts for current year
         $currentYear = now()->year;
-        $monthlyFundings = \App\Models\Funding::whereYear('deed_date', $currentYear)
+        $monthlyFundings = $fundings()->whereYear('deed_date', $currentYear)
             ->selectRaw('MONTH(deed_date) as month, SUM(deed_amount) as total')
             ->groupBy(DB::raw('MONTH(deed_date)'))
             ->pluck('total', 'month')
@@ -2790,7 +3051,9 @@ class DashboardController extends Controller
         }
 
         // Get top users by escrituradas (stage = 'Escriturado') proposals amount
-        $topUsersByFunding = User::whereHas('proposals', function($query) use ($fundingSector) {
+        $topUsersByFunding = User::query()
+            ->when($scopeIds !== null, fn ($q) => $q->whereIn('id', $scopeIds))
+            ->whereHas('proposals', function($query) use ($fundingSector) {
                 $query->where('business_sector_id', $fundingSector->id ?? 0)
                       ->where('stage', 'Escriturado');
             })
@@ -2865,6 +3128,8 @@ class DashboardController extends Controller
             // de crédito e o cartão levava-o a um 403. O cartão só é clicável
             // quando o destino aceita quem está a ver.
             'can_open_production' => Auth::user()->hasAnyRole(DashboardAccess::ROUTE_ROLES['dashboard.production']),
+            // LF-1380 — de quem são estes números (null = toda a empresa).
+            'scope' => $this->structureScopeWording($scopeIds),
         ];
 
         $props = [
@@ -2909,6 +3174,17 @@ class DashboardController extends Controller
         $productionMonthlyMonth = request()->get('production_monthly_month', now()->month);
         $productionMonthlyYear = request()->get('production_monthly_year', now()->year);
 
+        // LF-1380 — Diretor de Operações em `propria_estrutura`: a produção da
+        // estrutura dele, e um ?user_id de fora dela cai em «toda a
+        // estrutura» (como o ?team_member dos separadores de equipa), para o
+        // parâmetro não servir para ler a produção de outra pessoa. null = toda
+        // a empresa, como sempre para os outros papéis.
+        $scopeIds = $this->structureScopeIds(Auth::user());
+
+        if ($scopeIds !== null && $selectedUserId && ! in_array((int) $selectedUserId, $scopeIds, true)) {
+            $selectedUserId = null;
+        }
+
         $user = null;
         if ($selectedUserId) {
             $user = User::find($selectedUserId);
@@ -2921,10 +3197,15 @@ class DashboardController extends Controller
             $selectedUserId = null;
         }
 
+        // LF-1380 — Diretor de Operações em «própria estrutura»: inerte para os
+        // outros papéis ($scopeIds === null). Aplicado sobre o $scoped() acima.
+        $inScope = fn ($q) => $q->when($scopeIds !== null, fn ($w) => $w->whereIn('user_id', $scopeIds));
+
         // Build base query for insurance policies
         $insuranceQuery = $scoped(Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
-            ->whereYear('start_date', $productionYearlyYear));
+            ->whereYear('start_date', $productionYearlyYear)
+            ->tap($inScope));
 
         // If user_id is provided, filter for that user
         if ($user) {
@@ -2952,7 +3233,8 @@ class DashboardController extends Controller
         $monthlyInsuranceQuery = $scoped(Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
             ->whereYear('start_date', $productionMonthlyYear)
-            ->whereMonth('start_date', $productionMonthlyMonth));
+            ->whereMonth('start_date', $productionMonthlyMonth)
+            ->tap($inScope));
 
         if ($user) {
             $monthlyInsuranceQuery->where('user_id', $user->id);
@@ -2972,7 +3254,8 @@ class DashboardController extends Controller
 
         // Funding: Yearly production (monthly totals for selected year)
         $fundingQuery = $scoped(DB::table('fundings')
-            ->whereYear('deed_date', $productionYearlyYear));
+            ->whereYear('deed_date', $productionYearlyYear)
+            ->tap($inScope));
 
         if ($user) {
             $fundingQuery->where('user_id', $user->id);
@@ -2996,7 +3279,8 @@ class DashboardController extends Controller
         // Build query for monthly funding
         $monthlyFundingQuery = $scoped(DB::table('fundings')
             ->whereYear('deed_date', $productionMonthlyYear)
-            ->whereMonth('deed_date', $productionMonthlyMonth));
+            ->whereMonth('deed_date', $productionMonthlyMonth)
+            ->tap($inScope));
 
         if ($user) {
             $monthlyFundingQuery->where('user_id', $user->id);
@@ -3041,7 +3325,9 @@ class DashboardController extends Controller
             ],
             'selected_user_id' => $selectedUserId ? (int)$selectedUserId : null,
             'selected_user' => $selectedUserData,
-            'is_anonymized' => $isCoordinator // Flag to indicate data is anonymized
+            'is_anonymized' => $isCoordinator, // Flag to indicate data is anonymized
+            // LF-1380 — de quem são estes números (null = toda a empresa).
+            'scope' => $this->structureScopeWording($scopeIds),
         ];
 
         $props = [
@@ -3228,9 +3514,10 @@ class DashboardController extends Controller
             ->whereHas('commission', function($query) use ($currentYear) {
                 $query->where('year', $currentYear);
             })
-            ->selectRaw('MONTH(commissions.created_at) as month, SUM(total_commission) as total')
+            // Mês = commissions.month, nunca MONTH(created_at) (ver contracts()).
+            ->selectRaw('commissions.month as month, SUM(total_commission) as total')
             ->join('commissions', 'commission_policies.commission_id', '=', 'commissions.id')
-            ->groupBy(DB::raw('MONTH(commissions.created_at)'))
+            ->groupBy('commissions.month')
             ->pluck('total', 'month')
             ->toArray();
 
@@ -3305,4 +3592,229 @@ class DashboardController extends Controller
 
         return Inertia::render('Dashboard/Index', $props);
     }
+
+    /**
+     * Roles that may open the Financeira's monthly close (LF-1376).
+     *
+     * The same two the underlying screens are gated to — /financeira/escriturados,
+     * /comissoes/gerar, /comissoes/financeira, /pagamentos/interno and
+     * /comissoes/divida-cancelados are all `role:CEO|FinancialDirector`. A tab
+     * that showed a number nobody could click through to would be a dead end.
+     *
+     * Public because routes/web.php builds the `role:` middleware from it: uma
+     * lista, não duas que podem divergir. Os dois painéis desenham mesmo o
+     * separador (CEODashboard.jsx e FinancialDirectorDashboard.jsx) — um papel
+     * que passe a rota sem ramo para desenhar apanha um ecrã em branco.
+     *
+     * ATENÇÃO a quem acrescentar aqui um papel: a rota abre-se no mesmo
+     * instante, mas as barras de separadores são JSX escrito à mão. Sem juntar
+     * o NavButton E o ramo `reference === 'close'` ao painel desse papel, ele
+     * passa a rota e aterra num ecrã em branco — e não há teste que apanhe
+     * isso, porque o lado PHP responde 200. Acrescenta-se o papel e o ramo na
+     * mesma alteração, sempre.
+     *
+     * (Na direção contrária a lista é segura: esvaziá-la dá `role:` com [''],
+     * e nenhum papel se chama '' — falha fechada.)
+     */
+    public const FINANCIAL_CLOSE_ROLES = ['CEO', 'FinancialDirector'];
+
+    /**
+     * Tabs the Financeira's dashboard retires while the experimental proposal
+     * is on (LF-1376): Contratos, Total, Despesas and Pagamentos.
+     *
+     * They stay reachable for the CEO, whose dashboard keeps them — only the
+     * Financeira is redirected, so that typing an old URL (or a bookmark) with
+     * the flag on lands on the tab that replaced them instead of on a page
+     * whose tab bar no longer offers it.
+     */
+    private const FINANCIAL_RETIRED_TABS = ['contracts', 'total', 'expenses', 'payments'];
+
+    /**
+     * True when this viewer is the Financeira AND the proposal is on, i.e. when
+     * the four retired tabs are not part of her dashboard any more.
+     */
+    private function financialTabsReorganised(string $userRole): bool
+    {
+        return $userRole === 'FinancialDirector' && Features::experimental();
+    }
+
+    /**
+     * True when THIS tab is one of the four the Financeira's dashboard retires.
+     *
+     * Takes the reference so the constant above is the single list — a tab
+     * added to it starts redirecting without touching five call sites, and a
+     * method that redirects without being on the list is a contradiction the
+     * reader can see.
+     */
+    private function financialTabRetired(string $userRole, string $reference): bool
+    {
+        return $this->financialTabsReorganised($userRole)
+            && in_array($reference, self::FINANCIAL_RETIRED_TABS, true);
+    }
+
+    /**
+     * The month the close tab opens on: `?ano=&mes=`, else the most recent month
+     * that actually has a commission run, else the current month.
+     *
+     * Defaulting to "now" is what makes the screen unreadable today — the run
+     * for a month happens in the month AFTER it (on dev every commission row of
+     * month M was created in M+1), so on any day before the close the current
+     * month is legitimately all zeros and the dashboard looks broken rather than
+     * empty. The last closed month is the one the Financeira is actually
+     * working on.
+     */
+    private function closeMonth(): array
+    {
+        $latest = Commission::query()
+            ->orderByDesc('year')
+            ->orderByDesc('month')
+            ->first(['year', 'month']);
+
+        $year = (int) request()->integer('ano', (int) ($latest->year ?? now()->year));
+        $month = (int) request()->integer('mes', (int) ($latest->month ?? now()->month));
+
+        if ($month < 1 || $month > 12) {
+            $month = (int) ($latest->month ?? now()->month);
+        }
+        if ($year < 2000 || $year > (int) now()->year + 1) {
+            $year = (int) ($latest->year ?? now()->year);
+        }
+
+        return [$year, $month];
+    }
+
+    /**
+     * The Fecho do mês tab (LF-1376) — PROPOSAL, behind Features::experimental().
+     *
+     * One screen for the work the role actually does, in the order it is done:
+     * mark the deeds (/financeira/escriturados), generate the commissions
+     * (/comissoes/gerar), collect the receipts and pay them
+     * (/comissoes/financeira), pay the internal salaries (/pagamentos/interno)
+     * and watch the cancellation debt (/comissoes/divida-cancelados).
+     *
+     * Every figure is company-wide — the Financeira closes for the whole
+     * company, there is no book to scope to — and every one of them is a count
+     * or a sum, never a name.
+     */
+    public function close()
+    {
+        abort_unless(Features::experimental(), 404);
+
+        $user = Auth::user();
+        $user_role = str_replace(' ', '', $user->getRoleNames()->first());
+
+        [$year, $month] = $this->closeMonth();
+
+        // ---- Antes de gerar -------------------------------------------------
+        // The queue /financeira/escriturados offers, by the same definition it
+        // uses: deeded credit processes with no Funding row yet. It is a queue,
+        // not a period — an unmarked deed from June is still unmarked today —
+        // so no date filter. Generating the commissions before this is empty
+        // leaves that production out of the run (LF-1400).
+        $fundingSectorId = BusinessSector::where('slug', 'fundings')->value('id');
+        $awaitingRegistration = Proposal::where('business_sector_id', $fundingSectorId ?? 0)
+            ->whereIn('stage', self::FUNDING_STAGES_DEEDED)
+            ->whereNotIn('id', Funding::whereNotNull('proposal_id')->select('proposal_id'))
+            ->count();
+
+        // ---- O fecho do mês escolhido ---------------------------------------
+        // commissions.year/month is the month being PAID FOR, which is the month
+        // the Financeira names. created_at is when the run was executed (always
+        // the following month) and is never used as the period here.
+        $monthly = fn () => Commission::where('year', $year)->where('month', $month);
+
+        $generated = $monthly()->count();
+        $withoutReceipt = $monthly()->doesntHave('receipt')->count();
+
+        $paidStatusId = CommissionStatus::where('slug', 'paid')->value('id');
+        if ($paidStatusId === null) {
+            // No "paid" status configured: nothing can be paid, so everything
+            // generated is still owed. Never split on a null id — `!= null`
+            // matches no row in SQL and would report zero of both.
+            $paidCount = 0;
+            $unpaidCount = $generated;
+            $unpaidAmount = (float) $monthly()->sum('net_amount');
+        } else {
+            $paidCount = $monthly()->where('commission_status_id', $paidStatusId)->count();
+            $unpaidQuery = fn () => $monthly()->where(function ($q) use ($paidStatusId) {
+                $q->where('commission_status_id', '!=', $paidStatusId)
+                    ->orWhereNull('commission_status_id');
+            });
+            $unpaidCount = $unpaidQuery()->count();
+            $unpaidAmount = (float) $unpaidQuery()->sum('net_amount');
+        }
+
+        // Same "Total Líquido" the Financeira list and the receipt PDF show:
+        // the stored net plus the manual acertos (ComissoesController::financial).
+        $netAmount = (float) $monthly()->sum('net_amount')
+            + (float) \App\Models\CommissionAdjustment::whereIn(
+                'commission_id',
+                $monthly()->select('id')
+            )->sum('amount');
+
+        // ---- A produção de crédito que entra no fecho -----------------------
+        // Deeds registered IN the month, by deed_date — the date the Financeira
+        // types on /financeira/escriturados, and the one the production chart
+        // and the consultant's "Efetuadas" counter use.
+        $deeds = Funding::whereYear('deed_date', $year)->whereMonth('deed_date', $month);
+        $deedCount = (clone $deeds)->count();
+        $deedAmount = (float) (clone $deeds)->sum('deed_amount');
+
+        // ---- Pagamentos internos e dívida -----------------------------------
+        $salaries = SalaryPayment::where('year', $year)->where('month', $month);
+        $salaryCount = (clone $salaries)->count();
+        $salaryAmount = (float) (clone $salaries)->sum('amount');
+
+        // Cancellation debt is a running ledger: the balance of a person is the
+        // balance_after of their LAST entry (CancellationDebtBalance::latestBalanceFor),
+        // not the sum of the entries. Only positive balances are debt; the
+        // ledger clamps at zero exactly as that accessor does. No period: a
+        // balance is a standing figure.
+        $latestEntryIds = CancellationDebtBalance::query()
+            ->selectRaw('MAX(id)')
+            ->groupBy('user_id');
+        $debtRows = CancellationDebtBalance::whereIn('id', $latestEntryIds)
+            ->where('balance_after', '>', 0);
+        $debtPeople = (clone $debtRows)->count();
+        $debtAmount = (float) (clone $debtRows)->sum('balance_after');
+
+        return Inertia::render('Dashboard/Index', [
+            'role' => $user_role,
+            'reference' => 'close',
+            'resultados' => [
+                'close' => [
+                    'year' => $year,
+                    'month' => $month,
+                    'queue' => [
+                        'awaiting_registration' => $awaitingRegistration,
+                        'route' => route('financial.escriturados'),
+                        'generate_route' => route('commissions.generate'),
+                    ],
+                    'commissions' => [
+                        'generated' => $generated,
+                        'without_receipt' => $withoutReceipt,
+                        'unpaid' => $unpaidCount,
+                        'paid' => $paidCount,
+                        'net_amount' => round($netAmount, 2),
+                        'unpaid_amount' => round($unpaidAmount, 2),
+                        'route' => route('commissions.financial'),
+                    ],
+                    'deeds' => [
+                        'count' => $deedCount,
+                        'amount' => round($deedAmount, 2),
+                    ],
+                    'salaries' => [
+                        'count' => $salaryCount,
+                        'amount' => round($salaryAmount, 2),
+                        'route' => route('payments.internal'),
+                    ],
+                    'debt' => [
+                        'people' => $debtPeople,
+                        'amount' => round($debtAmount, 2),
+                    ],
+                ],
+            ],
+        ]);
+    }
+
 }
