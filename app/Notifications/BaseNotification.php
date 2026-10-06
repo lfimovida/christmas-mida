@@ -140,10 +140,13 @@ abstract class BaseNotification extends Notification implements ShouldQueue
     public function toPush($notifiable): array
     {
         $title = \App\Models\EmailNotificationType::where('key', $this->getTypeKey())->value('name');
+        // «Nova nota (Notificação ao Staff)»: o sufixo entre parênteses é só
+        // para a lista das Definições de Email, não para o ecrã do telemóvel.
+        $title = trim((string) preg_replace('/\s*\([^)]*\)\s*$/u', '', (string) $title));
         $number = $this->pushProcessNumber();
 
         return [
-            'title' => $title ? (string) $title : 'Nova notificação',
+            'title' => $title !== '' ? $title : 'Nova notificação',
             'body' => $number ? "Processo nº {$number}" : 'Abra a app para ver o detalhe.',
         ];
     }

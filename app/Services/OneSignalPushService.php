@@ -86,7 +86,8 @@ class OneSignalPushService
                 'Authorization' => 'Key ' . config('services.onesignal.rest_key'),
             ])
                 ->acceptJson()
-                ->timeout(10)
+                ->connectTimeout(2)
+                ->timeout(3)
                 ->post((string) config('services.onesignal.api_url'), [
                     'app_id' => config('services.onesignal.app_id'),
                     'target_channel' => 'push',

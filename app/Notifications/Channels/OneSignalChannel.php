@@ -38,6 +38,7 @@ class OneSignalChannel
         $context = [
             'type' => $notification->logTypeKey(),
             'notification_id' => $notification->id,
+            'user_id' => $notifiable->getKey(),
         ];
 
         try {
@@ -45,18 +46,28 @@ class OneSignalChannel
                 return;
             }
 
-            $message = $notification->toPush($notifiable);
+            // Depois da resposta (terminate()): a fila de produção é síncrona e
+            // o envio, destinatário a destinatário, não pode segurar o pedido
+            // de quem mudou a fase ou submeteu o documento.
+            defer(function () use ($notifiable, $notification, $context) {
+                try {
+                    $message = $notification->toPush($notifiable);
 
-            $this->push->send(
-                (int) $notifiable->getKey(),
-                $message['title'],
-                $message['body'],
-                OneSignalPushService::bellLink($notification->id),
-                $context,
-            );
+                    $this->push->send(
+                        (int) $notifiable->getKey(),
+                        $message['title'],
+                        $message['body'],
+                        OneSignalPushService::bellLink($notification->id),
+                        $context,
+                    );
+                } catch (\Throwable $e) {
+                    Log::warning('Push (OneSignal) não enviado: erro a preparar a mensagem.', $context + [
+                        'error' => get_class($e),
+                    ]);
+                }
+            }, always: true);
         } catch (\Throwable $e) {
             Log::warning('Push (OneSignal) não enviado: erro a preparar a mensagem.', $context + [
-                'user_id' => $notifiable->getKey(),
                 'error' => get_class($e),
             ]);
         }

@@ -32,6 +32,9 @@ class OneSignalPushChannelTest extends TestCase
     /** A resposta do OneSignal falso (o Http::fake fica com o primeiro stub que casa). */
     private ?\Closure $oneSignal = null;
 
+    /** As opções (timeouts) do último pedido ao OneSignal falso. */
+    private array $lastOptions = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -40,9 +43,14 @@ class OneSignalPushChannelTest extends TestCase
         $this->seed(EmailNotificationTypesSeeder::class);
         Mail::fake();
         Http::preventStrayRequests();
-        Http::fake(['api.onesignal.com/*' => fn () => $this->oneSignal
-            ? ($this->oneSignal)()
-            : Http::response(['id' => 'abc-123'], 200)]);
+        // O push sai depois da resposta (defer): por omissão corre já; os testes
+        // do adiamento chamam withDefer().
+        $this->withoutDefer();
+        Http::fake(['api.onesignal.com/*' => function ($request, $options = []) {
+            $this->lastOptions = $options;
+
+            return $this->oneSignal ? ($this->oneSignal)() : Http::response(['id' => 'abc-123'], 200);
+        }]);
     }
 
     /** O servidor de produção: APP_ENV=production, APP_URL lfimovida.pt, chave presente. */
@@ -344,5 +352,86 @@ class OneSignalPushChannelTest extends TestCase
                 'notificationTypes',
                 fn ($types) => collect($types)->firstWhere('key', 'process_note_added')['setting']['push_enabled'] === false
             ));
+    }
+
+    public function test_the_push_leaves_after_the_response_and_a_failure_logs_one_line_without_personal_data(): void
+    {
+        $this->withDefer();
+        $this->asProduction();
+        $this->push('process_note_added', true);
+        $user = $this->user();
+
+        $user->notify($this->noteNotification());
+
+        // Dentro do pedido nada saiu: o envio está à espera do terminate().
+        Http::assertNothingSent();
+        $this->assertSame(1, $user->notifications()->count());
+
+        $calls = 0;
+        $this->oneSignal = function () use (&$calls) {
+            $calls++;
+            throw new \Illuminate\Http\Client\ConnectionException('down ' . self::CLIENT);
+        };
+        Log::spy();
+        app(\Illuminate\Support\Defer\DeferredCallbackCollection::class)->invoke();
+
+        $this->assertSame(1, $calls);
+        Log::shouldHaveReceived('warning')
+            ->withArgs(fn ($msg, $ctx = []) => str_contains($msg, 'sem resposta')
+                && ($ctx['error'] ?? null) === \Illuminate\Http\Client\ConnectionException::class
+                && ! str_contains(json_encode($ctx), 'Confidencial'))
+            ->once();
+    }
+
+    public function test_the_call_has_short_timeouts(): void
+    {
+        $this->asProduction();
+        $this->push('process_note_added', true);
+
+        $this->user()->notify($this->noteNotification());
+
+        $this->assertSame(2, $this->lastOptions['connect_timeout'] ?? null);
+        $this->assertSame(3, $this->lastOptions['timeout'] ?? null);
+    }
+
+    public function test_the_title_drops_the_parenthesised_suffix_of_the_type_name(): void
+    {
+        $this->asProduction();
+        $user = $this->user();
+        EmailNotificationType::where('key', 'process_note_added')->update(['name' => 'Nova Nota (Notificação ao Staff)']);
+
+        $this->assertSame('Nova Nota', $this->noteNotification()->toPush($user)['title']);
+    }
+
+    public function test_the_bell_link_opens_an_old_notification_and_marks_it_read(): void
+    {
+        $user = $this->user();
+        for ($i = 0; $i < 25; $i++) {
+            $user->notify($this->noteNotification());
+        }
+        $old = $user->notifications()->firstOrFail();
+        $old->forceFill(['created_at' => now()->subYear()])->save();
+
+        $this->actingAs($user)->get(route('notifications.index', ['id' => $old->id]))
+            ->assertInertia(fn ($page) => $page
+                ->where('highlightId', $old->id)
+                ->where('notifications.data', fn ($rows) => collect($rows)->pluck('id')->contains($old->id)));
+
+        $this->assertNotNull($old->fresh()->read_at);
+    }
+
+    public function test_a_foreign_notification_id_is_ignored_without_a_leak(): void
+    {
+        $user = $this->user();
+        $other = $this->user();
+        $other->notify($this->noteNotification());
+        $foreign = $other->notifications()->firstOrFail();
+
+        $this->actingAs($user)->get(route('notifications.index', ['id' => $foreign->id]))
+            ->assertInertia(fn ($page) => $page
+                ->where('highlightId', null)
+                ->where('notifications.data', fn ($rows) => ! collect($rows)->pluck('id')->contains($foreign->id)));
+
+        $this->assertNull($foreign->fresh()->read_at);
     }
 }

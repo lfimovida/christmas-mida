@@ -1,8 +1,15 @@
+import { useEffect } from "react";
 import { Head, Link, router, usePage } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 
-export default function NotificationsIndex({ auth, notifications }) {
+export default function NotificationsIndex({ auth, notifications, highlightId = null }) {
     const { unreadNotificationsCount = 0 } = usePage().props;
+
+    // LF-1468 — o link do push abre a página já a mostrar a notificação.
+    useEffect(() => {
+        if (!highlightId) return;
+        document.getElementById(`notification-${highlightId}`)?.scrollIntoView({ block: 'center' });
+    }, [highlightId]);
 
     const formatDate = (dateString) => {
         if (!dateString) return "N/A";
@@ -667,8 +674,11 @@ export default function NotificationsIndex({ auth, notifications }) {
                                     {unreadNotifications.map((notification) => (
                                         <div
                                             key={notification.id}
+                                            id={`notification-${notification.id}`}
                                             onClick={() => handleNotificationClick(notification)}
                                             className={`p-6 transition-all duration-200 cursor-pointer border-l-4 ${
+                                                notification.id === highlightId ? 'ring-2 ring-inset ring-primary ' : ''
+                                            }${
                                                 !notification.read_at
                                                     ? 'bg-gradient-to-r from-blue-50 to-white !border-primary hover:from-blue-100 hover:shadow-md'
                                                     : 'bg-white border-transparent hover:bg-gray-50 hover:border-gray-200'
@@ -726,8 +736,11 @@ export default function NotificationsIndex({ auth, notifications }) {
                                     {readNotifications.map((notification) => (
                                         <div
                                             key={notification.id}
+                                            id={`notification-${notification.id}`}
                                             onClick={() => handleNotificationClick(notification)}
-                                            className="p-6 transition-all duration-200 cursor-pointer border-l-4 bg-white border-transparent hover:bg-gray-50 hover:border-gray-200"
+                                            className={`p-6 transition-all duration-200 cursor-pointer border-l-4 bg-white border-transparent hover:bg-gray-50 hover:border-gray-200${
+                                                notification.id === highlightId ? ' ring-2 ring-inset ring-primary' : ''
+                                            }`}
                                         >
                                             <div className="flex items-start justify-between">
                                                 <div className="flex-1">
