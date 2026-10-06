@@ -738,13 +738,18 @@ class TeamDashboardNumbersTest extends TestCase
             // subordinates, so the scope is not empty and the block runs.
             $this->ddj->forceFill(['supervisor_id' => $this->ddj->id])->save();
 
-            // Non-empty scope is what makes the block run at all — the DDJ is
-            // now among his own subordinates, alongside the real ones.
+            // Non-empty scope is what makes the block run at all. LF-100342:
+            // the Equipa reads ProductionStructure, where supervising yourself
+            // gives you no parent — the DDJ is NOT among his own subordinates
+            // any more; the real ones keep the scope non-empty.
             $this->team($this->ddj)
                 ->assertStatus(200)
                 ->assertInertia(fn (Assert $page) => $page
                     ->where('resultados.team.scope_ids', function ($ids) {
-                        return in_array($this->ddj->id, collect($ids)->all(), true);
+                        $ids = collect($ids)->all();
+
+                        return in_array($this->ddjConsultant->id, $ids, true)
+                            && !in_array($this->ddj->id, $ids, true);
                     })
                 );
 
@@ -757,7 +762,10 @@ class TeamDashboardNumbersTest extends TestCase
                 ->assertStatus(200)
                 ->assertInertia(fn (Assert $page) => $page
                     ->where('resultados.team.scope_ids', function ($ids) {
-                        return in_array($this->de->id, collect($ids)->all(), true);
+                        $ids = collect($ids)->all();
+
+                        return in_array($this->deConsultant->id, $ids, true)
+                            && !in_array($this->de->id, $ids, true);
                     })
                 );
         } finally {
