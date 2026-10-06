@@ -37,23 +37,28 @@
 //   não é descoberto.
 // - O filtro é `.jsx`. Um painel `.tsx` escapa.
 // - A verificação de «ninguém desenha o botão à mão» é uma expressão regular
-//   caseira, `/NavButton[^>]*dashboard\.charges/s`: apanha um `<NavButton …
+//   caseira, `/<NavButton\b[^>]*dashboard\.charges/s`: apanha um `<NavButton …
 //   path="dashboard.charges">`, mas **não** apanha um
-//   `<Link href={route('dashboard.charges')}>` nem outra forma de lá chegar.
+//   `<Link href={route('dashboard.charges')}>`, nem um `<NavButton path={x}>`
+//   que receba a rota de uma lista, nem outra forma de lá chegar. Começa no
+//   `<` de propósito: sem ele, o `import NavButton` no topo de um ficheiro
+//   casava com um `"dashboard.charges"` numa lista de separadores abaixo
+//   (o OperationsDirectorDashboard.jsx tem uma, que o PHP lê).
 //
-// AO JUNTAR COM O PR #341
+// O CHÃO DEPOIS DO LF-1375 E DO LF-1380
 //
-// O #341 retira por completo o botão de Cobranças à Coordenadora
-// Administrativa (decisão 6 de 20/09). Nessa junção é preciso, **na mesma
-// alteração**, tirar `'AdministrativeCoordinator.jsx'` do chão E baixar o
-// `checked >= 6` para `>= 5` — senão o teste fica vermelho em dois sítios.
+// O LF-1375 retirou por completo o botão de Cobranças à Coordenadora
+// Administrativa (decisão 6 de 20/09): `'AdministrativeCoordinator.jsx'` saiu
+// do chão. O painel do Diretor de Operações (LF-1380) desenha o botão e entrou
+// no chão no seu lugar — por isso o mínimo continua em 6.
 //
 // Correr: `node tests/js/chargesTabCreditOnly.test.mjs`.
 import assert from 'node:assert';
 import { build } from 'esbuild';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
-import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, readFileSync } from 'node:fs';
+import { writeFileSync, readdirSync, readFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -80,9 +85,7 @@ export default function InfoTip({ label = 'Mais informação', children }) {
 globalThis.route = (name) => '/__route__/' + name;
 globalThis.window = { location: { search: '', pathname: '/painel', origin: 'http://localhost' }, history: { state: {}, replaceState() {} } };
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'charges-tab-'));
+const dir = bundleDir('charges-tab-');
 const inertiaStub = join(dir, 'inertia-stub.js');
 const infoTipStub = join(dir, 'infotip-stub.js');
 writeFileSync(inertiaStub, INERTIA_STUB);
@@ -100,14 +103,14 @@ const panels = readdirSync(dashboardDir)
 // a descoberta devolve vazio e o teste passaria sem verificar nada — é esta
 // lista que falha. Ver o cabeçalho antes de a apagar.
 //
-// #341 retira o botão à Coordenadora Administrativa: nessa junção, tirar
-// 'AdministrativeCoordinator.jsx' daqui E baixar o `>= 6` lá em baixo para 5.
+// A Coordenadora Administrativa não tem o botão (LF-1375, decisão 6 de 20/09):
+// o administrativeDashboardTooltips.test.mjs verifica essa ausência.
 for (const expected of [
-    'AdministrativeCoordinator.jsx',
     'CEODashboard.jsx',
     'Consultant.jsx',
     'FinancialDirectorDashboard.jsx',
     'JuniorDistrictDirectorDashboard.jsx',
+    'OperationsDirectorDashboard.jsx',
     'TeamDirectorDashboard.jsx',
 ]) {
     assert.ok(panels.includes(expected), `${expected} deixou de usar o ChargesNavButton`);
@@ -118,7 +121,7 @@ for (const f of readdirSync(dashboardDir).filter((f) => f.endsWith('.jsx'))) {
     if (f === 'ChargesNavButton.jsx') continue;
     const src = readFileSync(join(dashboardDir, f), 'utf8');
     assert.ok(
-        !/NavButton[^>]*dashboard\.charges/s.test(src),
+        !/<NavButton\b[^>]*dashboard\.charges/s.test(src),
         `${f} desenha o botão de Cobranças à mão — tem de usar o ChargesNavButton`,
     );
 }
@@ -182,8 +185,7 @@ for (const file of panels) {
 
 assert.strictEqual(checked, panels.length);
 // A outra metade do chão: sem isto, uma descoberta que devolva menos painéis
-// (ou nenhum) passa em silêncio. Ao juntar com o #341, baixar para 5 ao mesmo
-// tempo que se tira 'AdministrativeCoordinator.jsx' da lista acima.
+// (ou nenhum) passa em silêncio.
 assert.ok(checked >= 6, `esperavam-se pelo menos 6 painéis com o botão, verificados ${checked}`);
 
-console.log(`chargesTabCreditOnly: ok (${checked} painéis: ${panels.map((f) => f.replace('.jsx', '')).join(', ')})`);
+console.log(`  ok - chargesTabCreditOnly (${checked} painéis: ${panels.map((f) => f.replace('.jsx', '')).join(', ')})`);

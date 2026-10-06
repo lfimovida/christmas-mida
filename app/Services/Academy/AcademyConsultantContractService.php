@@ -763,7 +763,16 @@ class AcademyConsultantContractService
     private function notify(string $key, array $data, AcademyConsultantContract $contract, ?string $email = null): void
     {
         try {
-            EmailNotificationService::send($key, $data, $contract, $email);
+            // Chaves literais em cada send(): o ClientFacingKeysCoverageTest (LF-100152)
+            // deriva CLIENT_FACING_KEYS lendo-as do código; uma variável derrota-o.
+            // As três que levam o email do formando estão em CLIENT_FACING_KEYS.
+            match ($key) {
+                'academy_contract_ready' => EmailNotificationService::send('academy_contract_ready', $data, $contract, $email),
+                'academy_contract_validated' => EmailNotificationService::send('academy_contract_validated', $data, $contract, $email),
+                'academy_contract_rejected' => EmailNotificationService::send('academy_contract_rejected', $data, $contract, $email),
+                'academy_contract_received' => EmailNotificationService::send('academy_contract_received', $data, $contract),
+                default => throw new \InvalidArgumentException("Tipo de email do contrato desconhecido: {$key}"),
+            };
         } catch (\Throwable $e) {
             Log::warning("Falha ao enviar '{$key}': " . $e->getMessage());
         }

@@ -66,6 +66,10 @@ class EmailNotificationType extends Model
         'academy_day_document_issued',
         'academy_absence_advanced',
         'trainee_enrolled_in_class',
+        // Contrato de consultor (LF-100170) — minuta pronta, validado, rejeitado
+        'academy_contract_ready',
+        'academy_contract_validated',
+        'academy_contract_rejected',
         // Imobiliário — o proprietário do imóvel (entraram em main depois do
         // LF-100152; o ClientFacingKeysCoverageTest apanhou-os no merge)
         'real_estate_rgpd_consent_request',
