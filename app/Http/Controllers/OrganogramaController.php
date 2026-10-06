@@ -61,6 +61,23 @@ class OrganogramaController extends Controller
         ]);
         $newSupervisorId = (int) $validated['supervisor_id'];
 
+        // LF-1380 (revisão) — quem a definição «âmbito de visibilidade por
+        // cargo» restringe à própria estrutura (hoje, entre os EDIT_ROLES, só o
+        // Diretor de Operações pode estar nesse caso) só reestrutura DENTRO da
+        // estrutura que o organograma lhe mostra: a pessoa movida e o novo
+        // superior têm de ser ele próprio ou alguém abaixo dele. Sem isto podia
+        // puxar para baixo de si um DE de outra estrutura por um PATCH à mão e
+        // desfazer a restrição que o limita — esconder o nó não é recusar.
+        $viewer = Auth::user();
+        if (VisibilityScope::restrictsToOwnStructure($viewer)) {
+            $allowed = $this->collectDescendantIds($viewer->id);
+            $allowed[] = $viewer->id;
+
+            if (!in_array($user->id, $allowed, true) || !in_array($newSupervisorId, $allowed, true)) {
+                abort(403, 'Só pode reestruturar a sua própria estrutura.');
+            }
+        }
+
         if ($newSupervisorId === $user->id) {
             return back()->withErrors(['supervisor_id' => 'Um utilizador não pode ser supervisor de si próprio.']);
         }

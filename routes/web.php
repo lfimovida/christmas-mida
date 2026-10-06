@@ -461,6 +461,16 @@ Route::middleware('auth')->group(function () {
         Route::get('/credito', [DashboardController::class, 'credit'])->name('dashboard.credit');
         Route::get('/carteiras', [DashboardController::class, 'wallets'])->name('dashboard.wallets');
         Route::get('/producao', [DashboardController::class, 'production'])->name('dashboard.production');
+
+        // LF-1376 — «Fecho do mês» da Direção Financeira. É uma PROPOSTA:
+        // o controlador devolve 404 enquanto Features::experimental() estiver
+        // desligada (produção), por isso a rota não existe na prática fora de
+        // dev. O papel é o mesmo dos ecrãs que o separador atalha
+        // (/financeira/escriturados, /comissoes/gerar, /comissoes/financeira,
+        // /pagamentos/interno): CEO e Diretora Financeira.
+        Route::get('/fecho', [DashboardController::class, 'close'])
+            ->middleware(['role:'.implode('|', DashboardController::FINANCIAL_CLOSE_ROLES)])
+            ->name('dashboard.close');
     });
 
     // "Consulta de Contratos" — reached from the CONTRATOS dashboard cards.
@@ -1394,15 +1404,16 @@ Route::middleware('auth')->group(function () {
     // LF-1131) foi retirada: tudo vive no Centro de Leads. Os dois caminhos
     // antigos ficam como redirecionamentos porque há emails internos já
     // enviados com o link do detalhe («Ver Lead»): o índice vai para o Centro
-    // de Leads filtrado pela origem, o detalhe procura a lead migrada pelo id
+    // de Leads em «Todas» (LF-100481: o separador do simulador não existe; a
+    // exportação «Exportar leads do simulador (CSV)» está nessa vista), o detalhe procura a lead migrada pelo id
     // antigo (lead_credit_simulations.legacy_id).
-    Route::get('/admin/leads-simulador', fn () => redirect()->route('leads.index', ['origin' => 'simulador']));
+    Route::get('/admin/leads-simulador', fn () => redirect()->route('leads.index', ['origin' => 'todas']));
     Route::get('/admin/leads-simulador/{legacy}', function (int $legacy) {
         $leadId = \App\Models\LeadCreditSimulation::where('legacy_id', $legacy)->value('lead_id');
 
         return $leadId
             ? redirect()->route('leads.show', $leadId)
-            : redirect()->route('leads.index', ['origin' => 'simulador']);
+            : redirect()->route('leads.index', ['origin' => 'todas']);
     })->whereNumber('legacy');
 
     // Ranking Nacional (DDJ / DE / Consultores × Seguros / Crédito). Everyone sees everyone.

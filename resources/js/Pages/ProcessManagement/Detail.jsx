@@ -2504,6 +2504,19 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     const [attachment, setAttachment] = useState(null);
     const attachmentInputRef = useRef(null);
 
+    // LF-100467: a quem do casal segue a cópia ao cliente (WhatsApp e email).
+    // Explícito e visível; por omissão o 1.º titular, nunca «quem escreveu por
+    // último». O servidor volta a validar que o titular é deste processo.
+    const recipients = whatsappMeta?.recipients || [];
+    const defaultRecipientId = whatsappMeta?.default_recipient_id != null ? String(whatsappMeta.default_recipient_id) : '';
+    const [holderId, setHolderId] = useState(defaultRecipientId);
+    useEffect(() => {
+        if (!recipients.some((r) => String(r.id) === holderId)) setHolderId(defaultRecipientId);
+    }, [defaultRecipientId, recipients.length]);
+    const selectedRecipient = recipients.find((r) => String(r.id) === holderId) || null;
+    // O estado de resposta é o DESTE titular (janela, consentimento, telefone).
+    const replyMeta = selectedRecipient ? { ...whatsappMeta, reply_state: selectedRecipient.reply_state } : whatsappMeta;
+
     // O "outro" interlocutor interno depende de quem escreve a nota: se o autor
     // é o Consultor, o destinatário interno é a Gestora de Crédito; se é a
     // Gestora/CEO, é o Consultor. O valor gravado mantém-se "consultor" (o slot
@@ -2534,7 +2547,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     // depois de uma mensagem do cliente. O servidor é o portão (replyStateFor);
     // isto é a mesma verdade mostrada antes de a pessoa escrever, para não
     // escrever uma mensagem que não vai sair.
-    const whatsappDisabled = !assign.cliente || whatsappMeta?.reply_state !== 'ok';
+    const whatsappDisabled = !assign.cliente || replyMeta?.reply_state !== 'ok';
     useEffect(() => {
         if (whatsappDisabled) {
             setChannels((c) => (c.whatsapp ? { ...c, whatsapp: false } : c));
@@ -2559,7 +2572,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     // partes do ecrã não dizerem o mesmo de maneiras diferentes.
     const whatsappChannelHint = !assign.cliente
         ? 'O WhatsApp só chega ao cliente — atribui a nota ao Cliente para ativares esta via.'
-        : (whatsappReplyHint(whatsappMeta) || 'O canal de WhatsApp não está disponível neste momento.');
+        : (whatsappReplyHint(replyMeta) || 'O canal de WhatsApp não está disponível neste momento.');
 
     // "Todos" só pode marcar o que está disponível.
     const availableChannels = [
@@ -2580,8 +2593,15 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
         setNewNote("");
         setAssign({ consultor: false, cliente: false, parceiro: false });
         setChannels({ email: false, site: false, whatsapp: false });
+        setHolderId(defaultRecipientId);
         clearAttachment();
     };
+
+    // O seletor aparece quando a nota segue ao cliente por WhatsApp ou email.
+    // Fica visível também enquanto um titular não predefinido está escolhido e o
+    // WhatsApp se desmarcou sozinho (sem consentimento): sem seletor, a escolha
+    // ficava escondida e o WhatsApp cinzento sem saída.
+    const showRecipient = assign.cliente && (channels.email || channels.whatsapp || (whatsappDisabled && holderId !== defaultRecipientId)) && recipients.length > 0;
 
     const assignedTo = () => {
         const tokens = [];
@@ -2602,6 +2622,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                 note: newNote,
                 assigned_to: assignedTo(),
                 delivery_channels: selectedChannels(),
+                ...(showRecipient && holderId ? { holder_id: Number(holderId) } : {}),
                 ...(sendAttachment ? { whatsapp_attachment: attachment } : {}),
             }, {
                 // Com um ficheiro o pedido vai em multipart; sem ele, fica como
@@ -2781,6 +2802,35 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                 )}
             </div>
 
+            {/* LF-100467 — destinatário explícito da cópia ao cliente. */}
+            {showRecipient && (
+                <div className="bg-gray-100 rounded-xl px-4 py-3 space-y-1.5" data-testid="note-recipient">
+                    <label htmlFor="note-recipient-select" className="block text-sm font-bold text-gray-700">Enviar ao cliente: a quem?</label>
+                    <select
+                        id="note-recipient-select"
+                        value={holderId}
+                        onChange={(e) => setHolderId(e.target.value)}
+                        className="w-full rounded-lg border-gray-300 text-sm"
+                    >
+                        {recipients.map((r) => (
+                            <option key={r.id} value={String(r.id)}>{r.label}{r.name ? ` ${r.name}` : ''}</option>
+                        ))}
+                    </select>
+                    {selectedRecipient && selectedRecipient.reply_state !== 'ok' && (
+                        <p className="text-xs text-amber-700" data-testid="note-recipient-hint">
+                            WhatsApp indisponível para o {selectedRecipient.label}: {whatsappReplyHint(selectedRecipient)}
+                        </p>
+                    )}
+                    {selectedRecipient && (
+                        <p className="text-xs text-gray-600">
+                            {channels.whatsapp && <span>WhatsApp: {selectedRecipient.phone || 'sem telefone'}</span>}
+                            {channels.whatsapp && channels.email && ' · '}
+                            {channels.email && <span>Email: {selectedRecipient.email || 'sem email'}</span>}
+                        </p>
+                    )}
+                </div>
+            )}
+
             {/* Ações */}
             <div className="flex justify-end gap-3">
                 <button type="button" onClick={() => { resetForm(); onCancel?.(); }} disabled={isSaving} className="bg-accent/80 text-white px-8 py-2.5 rounded-full text-sm font-bold hover:bg-accent disabled:opacity-50">Anular</button>
@@ -2836,7 +2886,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                     </div>
                                     {(note.assigned_to || (note.delivery_channels && note.delivery_channels.length > 0)) && (
                                         <div className="ml-14 mt-1 text-[11px] text-gray-400">
-                                            {assignedLabel(note.assigned_to, note.user) && <span>Para: {assignedLabel(note.assigned_to, note.user)}</span>}
+                                            {assignedLabel(note.assigned_to, note.user) && <span>Para: {assignedLabel(note.assigned_to, note.user)}{note.recipient_label ? ` (${note.recipient_label})` : ''}</span>}
                                             {channelsSummary(note.delivery_channels) && <span>{assignedLabel(note.assigned_to, note.user) ? " · " : ""}Via: {channelsSummary(note.delivery_channels)}</span>}
                                         </div>
                                     )}

@@ -14,8 +14,15 @@
 
         <p>Olá {{ $data['trainee_name'] ?? 'Formando' }},</p>
 
-        <p>Foste inscrito(a) numa turma da Academia. A tua formação está marcada
-            @if(!empty($data['start_date'])) e vai começar em <strong>{{ $data['start_date'] }}</strong>@endif.</p>
+        <p>Foste inscrito(a) numa turma da Academia.
+            @if(!empty($data['start_date']) && !empty($data['already_started']))
+                A tua formação começou em <strong>{{ $data['start_date'] }}</strong>.
+            @elseif(!empty($data['start_date']))
+                A tua formação está marcada e vai começar em <strong>{{ $data['start_date'] }}</strong>.
+            @else
+                A tua formação está marcada.
+            @endif
+        </p>
 
         <div style="background-color: #f0f7ff; padding: 20px; border-radius: 5px; margin: 20px 0; border-left: 4px solid #3b82f6;">
             <h3 style="color: #1e40af; margin-top: 0;">{{ $data['class_name'] ?? 'A tua turma' }}</h3>

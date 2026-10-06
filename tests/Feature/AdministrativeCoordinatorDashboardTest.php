@@ -181,7 +181,7 @@ class AdministrativeCoordinatorDashboardTest extends TestCase
             ->where('resultados.staff.archived', 1)
             ->missing('resultados.porcargo')
             ->missing('resultados.mediadores')
-            ->missing('resultados.pdeads')
+            ->missing('resultados.emissoes')
         );
 
         // The CEO's Contratos tab is untouched: still policies.

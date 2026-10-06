@@ -576,7 +576,8 @@ class ProcessClientEmailTest extends TestCase
         $this->send($this->gc, $p, ['document_ids' => [$cc->id]])->assertOk();
 
         // Um Diretor de Equipa da estrutura vê o processo e é interno, mas o CC
-        // de um cliente de crédito é-lhe recusado — a regra única do LF-100415.
+        // de um cliente de crédito é-lhe recusado — a regra única do LF-100415 —
+        // e, desde a LF-100446, os outros documentos também: a caixa não decide.
         $director = $this->staff('TeamDirector', 'diretor@lfimovida.pt');
         $director->forceFill(['is_interno' => true])->save();
         $this->consultant->forceFill(['supervisor_id' => $director->id])->save();
@@ -584,10 +585,10 @@ class ProcessClientEmailTest extends TestCase
             $this->actingAs($director)->getJson(route('process.client-email.state', ['id' => $p->id]))->assertOk()->json('documents'),
             'id'
         );
-        $this->assertContains($plain->id, $docIds);
+        $this->assertNotContains($plain->id, $docIds);
         $this->assertNotContains($cc->id, $docIds);
         $this->send($director, $p, ['document_ids' => [$cc->id]])->assertForbidden();
-        $this->send($director, $p, ['document_ids' => [$plain->id]])->assertOk();
+        $this->send($director, $p, ['document_ids' => [$plain->id]])->assertForbidden();
     }
 
     public function test_consultant_in_copy_blocks_process_documents_he_cannot_see(): void
@@ -692,6 +693,9 @@ class ProcessClientEmailTest extends TestCase
         $link = ProcessClientEmailLink::where('account_holder_id', $h2->id)->sole();
         $this->assertNull($link->token);
         $this->assertNotNull($link->closed_at);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $link->recipient_email);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $link->recipient_name);
+        $this->assertSame($h1->email, ProcessClientEmailLink::where('account_holder_id', $h1->id)->value('recipient_email'));
         $this->get(route('public.client-email-reply.show', ['token' => $token]))->assertNotFound();
         $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => [$this->upload()]])->assertNotFound();
         $this->assertSame(0, Document::where('document_type', 'client_signed_reply')->count());
@@ -699,6 +703,56 @@ class ProcessClientEmailTest extends TestCase
         // O link do 1.º titular não é tocado.
         $this->assertSame($other, ProcessClientEmailLink::where('account_holder_id', $h1->id)->value('token'));
         $this->assertNull(ProcessClientEmailLink::where('account_holder_id', $h1->id)->value('closed_at'));
+    }
+
+    /**
+     * LF-100487 (ronda 2): o 2.º titular removido não fica nos três sítios do
+     * email ao cliente que não são o link dele. Fica o registo do envio.
+     */
+    public function test_removing_the_second_holder_purges_him_from_recipients_log_and_failure_rows(): void
+    {
+        [$p, $h1, $h2] = $this->process();
+        $h2->forceFill(['added_at' => now()->subDay()])->save();
+        $this->send($this->gc, $p, ['to' => ['holder1', 'holder2']])->assertOk();
+        foreach ([$h1, $h2] as $h) {
+            \App\Models\ProposalEmailLog::create([
+                'proposal_id' => $p->id, 'email_type_key' => \App\Models\ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE,
+                'recipient_email' => $h->email, 'recipient_name' => $h->name, 'subject' => 'x',
+                'context' => ['failed' => true, 'attempted_type_key' => 'process_client_email', 'holder_id' => $h->id],
+                'sent_at' => now(),
+            ]);
+        }
+        $ph = RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+        $email = ProcessClientEmail::where('proposal_id', $p->id)->sole();
+        $sentAt = $email->sent_at;
+        $logCount = \App\Models\ProposalEmailLog::where('proposal_id', $p->id)->count();
+
+        \App\Services\SecondHolderService::remove($p->fresh(), $h2->fresh(), $this->gc);
+
+        // (1) recipients JSON
+        $rec = collect($email->fresh()->recipients);
+        $r2 = $rec->firstWhere('holder_id', $h2->id);
+        $this->assertSame($ph, $r2['email']);
+        $this->assertSame($ph, $r2['name']);
+        $this->assertSame($h1->email, $rec->firstWhere('holder_id', $h1->id)['email']);
+        // (2) «Emails enviados» log rows
+        $logs = \App\Models\ProposalEmailLog::where('proposal_id', $p->id)->where('email_type_key', ProcessClientEmailService::TYPE_KEY)->get();
+        $this->assertCount(1, $logs->where('recipient_email', $ph));
+        $this->assertSame($ph, $logs->where('recipient_email', $ph)->first()->recipient_name);
+        $this->assertCount(1, $logs->where('recipient_email', $h1->email));
+        // (3) failure rows
+        $failed = \App\Models\ProposalEmailLog::where('email_type_key', \App\Models\ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE)->where('proposal_id', $p->id)->get();
+        $this->assertCount(1, $failed->where('recipient_email', $ph));
+        $this->assertCount(1, $failed->where('recipient_email', $h1->email));
+        // the send history stays
+        $this->assertSame($logCount, \App\Models\ProposalEmailLog::where('proposal_id', $p->id)->count());
+        $this->assertSame(ProcessClientEmail::STATUS_SENT, $email->fresh()->status);
+        $this->assertEquals($sentAt, $email->fresh()->sent_at);
+
+        // Both screens render the placeholder without breaking.
+        $state = $this->actingAs($this->gc)->getJson(route('process.client-email.state', ['id' => $p->id]))->assertOk()->json();
+        $this->assertStringContainsString($ph, json_encode($state));
+        $this->actingAs($this->gc)->getJson(route('process.email.thread', ['id' => $p->id]))->assertOk();
     }
 
     /** E mesmo que o titular desapareça por outro caminho, nada cai no 1.º titular. */
@@ -907,6 +961,38 @@ class ProcessClientEmailTest extends TestCase
         $other = ProcessClientEmail::where('proposal_id', $kept[0]->id)->sole();
         $this->assertNull($other->purged_at);
         Storage::disk('private')->assertExists(ProcessClientEmailAttachment::where('proposal_id', $kept[0]->id)->value('path'));
+    }
+
+    public function test_withdrawal_purges_the_consultant_cc_copy_row_address_and_name(): void
+    {
+        [$p, , , $consent] = $this->process();
+        $this->send($this->gc, $p, ['to' => ['holder1'], 'cc_consultant' => true])->assertOk();
+        $copy = ProposalEmailLog::where('proposal_id', $p->id)->where('recipient_email', $this->consultant->email)->first();
+        $this->assertNotNull($copy, 'a cópia ao consultor ficou registada');
+
+        $result = RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $result);
+
+        $this->assertSame(0, ProposalEmailLog::where('proposal_id', $p->id)->where('recipient_email', $this->consultant->email)->count());
+        $copy = $copy->fresh();
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $copy->recipient_email);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $copy->recipient_name);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $copy->subject);
+        $this->assertStringNotContainsString($this->consultant->name, json_encode(ProposalEmailLog::where('proposal_id', $p->id)->get()->toArray()));
+    }
+
+    public function test_a_withdrawal_mid_send_also_scrubs_the_consultant_cc_row(): void
+    {
+        [$p] = $this->process();
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $p->id)->update(['stage' => 'Recusado RGPD']);
+        $email = ProcessClientEmail::create(['proposal_id' => $p->id, 'subject' => 'x', 'body' => 'y', 'status' => 'sent']);
+        $m = new \ReflectionMethod(\App\Http\Controllers\ProcessClientEmailController::class, 'logSent');
+        $m->setAccessible(true);
+        $m->invoke(null, $p, $email, ['email' => $this->consultant->email, 'name' => $this->consultant->name, 'cc' => true], 0, null, true);
+
+        $row = ProposalEmailLog::where('proposal_id', $p->id)->sole();
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $row->recipient_email);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $row->recipient_name);
     }
 
     public function test_a_failed_send_leaves_no_files_and_a_red_line(): void

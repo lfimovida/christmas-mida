@@ -5,7 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Funding;
 use App\Models\Policy;
 use App\Models\PolicyStatus;
-use App\Models\Supervision;
+use App\Support\ProductionStructure;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -210,26 +210,10 @@ class RankingController extends Controller
      */
     private function orgMaps(Carbon $dateTo): array
     {
-        $allUsers = User::select(['id', 'supervisor_id'])->get();
-
-        $historicalParent = Supervision::select(['supervisor_id', 'user_id'])
-            ->where('start_date', '<=', $dateTo)
-            ->where(fn ($q) => $q->whereNull('end_date')->orWhere('end_date', '>=', $dateTo))
-            ->orderBy('start_date', 'desc')
-            ->get()
-            ->unique('user_id')
-            ->pluck('supervisor_id', 'user_id')
-            ->toArray();
-
-        $childrenByParent = [];
-        foreach ($allUsers as $u) {
-            $parentId = $historicalParent[$u->id] ?? $u->supervisor_id;
-            if ($parentId !== null) {
-                $childrenByParent[$parentId][] = $u->id;
-            }
-        }
-
-        return [$childrenByParent];
+        // LF-100342 — a mesma estrutura que os ecrãs de produção de equipa
+        // usam (pai efetivo: Supervision ativa na data, senão supervisor_id).
+        // Era esta a regra que aqui já estava; passou a viver num só sítio.
+        return [ProductionStructure::at($dateTo)->childrenMap()];
     }
 
     /**

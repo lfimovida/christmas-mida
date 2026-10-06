@@ -22,7 +22,7 @@ namespace App\Support;
  * O que torna isto grave nesta casa é o par de pontas: o texto entra por um
  * formulário PÚBLICO e ANÓNIMO (o simulador de crédito em /simular-credito,
  * onde o nome é validado apenas como `string|max:255`) e sai num ficheiro que
- * é aberto por quem tem acesso total às leads — CEO, SuperAdmin, Super
+ * é aberto por quem tem acesso total às leads — CEO e Super
  * Gestor(a) de Crédito. Escrita não autenticada -> leitura privilegiada.
  * A exportação até escreve um BOM UTF-8 e serve o ficheiro com extensão
  * `.csv` precisamente para o Excel o abrir de imediato: o vetor não é teórico.

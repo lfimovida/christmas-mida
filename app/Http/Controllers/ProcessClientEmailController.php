@@ -562,10 +562,9 @@ class ProcessClientEmailController extends Controller
         if ($withdrawn) {
             $context = array_intersect_key($context, array_flip(\App\Services\RgpdConsentWithdrawalService::EMAIL_LOG_KEEP_CONTEXT_KEYS));
             $subject = \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
-            if (empty($recipient['cc'])) {
-                $address = \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
-                $name = \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
-            }
+            // LF-100487: também a cópia ao consultor (Cc) sai sem endereço nem nome.
+            $address = \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+            $name = \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
         }
 
         try {

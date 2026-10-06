@@ -66,20 +66,46 @@ final class ProcessManagementAccess
         return $base->where(fn ($q) => $q->whereIn('creator_id', $ids)->orWhereIn('assigned_id', $ids));
     }
 
-    /** Internal status alone never grants another process's documents. Consultant uploads are separate. */
+    /**
+     * LF-100446 — os documentos NÃO-identidade de um processo de crédito
+     * (recibos, IRS, extratos, mapa do BdP, documentos do imóvel, respostas do
+     * cliente por email, ficheiros da conversa WhatsApp). UMA regra para a
+     * lista do detalhe, o ZIP, a porta genérica /documentos/{id}
+     * (DocumentsController), os anexos do email ao cliente e a Mida.
+     *
+     * Por cargo e relação ao processo, nunca pelo is_interno («Interno
+     * (pagamento de salário)»): decisão do André de 05/10/2026, a mesma que a
+     * LF-100415 (#473) tomou para os documentos de identidade.
+     *
+     *  - CreditManager, CEO: todos.
+     *  - CreditTeamManager (GC): os processos atribuídos a ela (LF-148).
+     *  - FinancialDirector, AdministrativeCoordinator: os processos que já
+     *    abrem (proposalsQuery) — os mesmos cargos transversais da regra do CC
+     *    (IdentityDocumentAccess::TRANSVERSAL_ROLES), para o painel não mostrar
+     *    a um cargo um CC que a regra do CC lhe recusa nem esconder-lhe os
+     *    recibos ao lado do CC que ela lhe dá. O FD tinha-os pela caixa (é
+     *    interno em prod); a AC passa a tê-los nos seus.
+     *  - A rede comercial (Consultor, TD, DDJ, Coordenadores) não vê a
+     *    documentação do crédito — como no CC de crédito. O Consultor só
+     *    SUBMETE no seu (canEditProposal, LF-253).
+     *  - Os restantes (OperationsDirector, Trainee, …): não.
+     */
+    public const DOCUMENT_ROLES_IN_SCOPE = ['FinancialDirector', 'AdministrativeCoordinator'];
+
     public static function canViewDocuments(User $user, Proposal $proposal): bool
     {
         $role = $user->getRoleNames()->first();
         if (in_array($role, ['CreditManager', 'CEO'], true)) {
             return true;
         }
-        if ($role === 'CreditTeamManager' && self::proposalAssignedToGc($proposal, $user)) {
-            return true;
+        if ($role === 'CreditTeamManager') {
+            return self::proposalAssignedToGc($proposal, $user);
         }
-        if ($role === 'Consultant') {
-            return false;
+        if (in_array($role, self::DOCUMENT_ROLES_IN_SCOPE, true)) {
+            return self::proposalsQuery($user)->whereKey($proposal->id)->exists();
         }
-        return (bool) $user->is_interno && self::proposalsQuery($user)->whereKey($proposal->id)->exists();
+
+        return false;
     }
 
     public static function hidesDocumentPanels(User $user): bool
@@ -91,9 +117,10 @@ final class ProcessManagementAccess
     {
         $role = $user->getRoleNames()->first();
 
+        // LF-100446: os cargos a quem canViewDocuments pode dizer que sim — por
+        // cargo, sem o is_interno.
         return self::allows($user) && !self::hidesDocumentPanels($user)
-            && !in_array($role, ['Consultant', 'Trainee'], true)
-            && (in_array($role, ['CreditManager', 'CreditTeamManager', 'CEO'], true) || $user->is_interno);
+            && in_array($role, ['CreditManager', 'CreditTeamManager', 'CEO', ...self::DOCUMENT_ROLES_IN_SCOPE], true);
     }
 
     public static function proposalAssignedToGc(Proposal $proposal, User $user): bool

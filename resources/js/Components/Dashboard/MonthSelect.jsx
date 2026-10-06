@@ -5,8 +5,10 @@ import "react-date-range/dist/styles.css"; // Main style file
 import "react-date-range/dist/theme/default.css"; // Theme css
 import { IoMdArrowDropdown } from "react-icons/io";
 
-const MonthSelect = ({ onRangeSelect, className }) => {
-    const [month, setMonth] = useState();
+// `value` (opcional): o mês já aplicado (ex.: lido do URL), para o selector não
+// mostrar «Mês» com números filtrados depois de recarregar a página.
+const MonthSelect = ({ onRangeSelect, className, value }) => {
+    const [month, setMonth] = useState(value);
 
     const months = [
         { label: 'JAN' },

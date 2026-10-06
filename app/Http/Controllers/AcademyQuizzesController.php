@@ -519,6 +519,11 @@ class AcademyQuizzesController extends Controller
                         'available_from' => $validated['available_from'] ?? now(),
                         'available_until' => $validated['available_until'] ?? null,
                     ]);
+                    // LF-100237 — voltar a atribuir é o que permite uma nova
+                    // tentativa (AcademyQuizAttemptsController::start compara o
+                    // updated_at com a última entrega). Com as mesmas datas o
+                    // update() não grava nada; o touch() marca a reatribuição.
+                    $existingAssignment->touch();
                     $assignmentsCreated[] = $existingAssignment;
                 } else {
                     // Create new assignment
