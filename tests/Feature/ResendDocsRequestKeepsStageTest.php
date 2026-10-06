@@ -705,47 +705,31 @@ class ResendDocsRequestKeepsStageTest extends TestCase
     }
 
     /** @dataProvider teamRoles */
-    public function test_team_roles_still_resend_without_returning_from_a_bank_stage(string $role): void
+    public function test_team_roles_plain_resend_from_a_bank_stage_hits_analysis_closed_not_the_new_refusal(string $role): void
     {
         // Reenviar sem devolver não mudou: a recusa nova não lhe toca.
         [$proposal, $actor] = $this->bankTeamProcess('Simulação banco', $role);
         $proposal->forceFill(['docs_submitted_at' => null, 'docs_approved_at' => null])->save();
 
-        $this->resend($proposal, $actor);
+        $this->resend($proposal, $actor)
+            ->assertSessionHasErrors(['docs_resend' => Proposal::ANALYSIS_CLOSED_RESEND_REFUSAL]);
 
-        $errors = session('errors') ? session('errors')->getBag('default')->all() : [];
+        $errors = session('errors')->getBag('default')->all();
         $this->assertNotContains(\App\Http\Controllers\ProcessManagementController::RESEND_RETURN_BANK_STAGE_REFUSAL, $errors);
         $this->assertSame('Simulação banco', $proposal->fresh()->stage);
     }
 
-    public function test_the_page_does_not_offer_the_return_choice_to_roles_the_platform_refuses(): void
+    public function test_an_owner_consultant_returning_from_a_bank_stage_gets_403_not_the_credit_refusal(): void
     {
-        $ask = function (Proposal $proposal, User $by) {
-            $value = 'missing';
-            $this->actingAs($by)->get(route('process.detail', ['processId' => $proposal->id]))
-                ->assertOk()
-                ->assertInertia(function ($page) use (&$value) {
-                    $value = $page->toArray()['props']['proposal']['docsRequest']['resend_asks_stage'] ?? 'missing';
-                });
+        foreach (['Simulação banco', 'Banco Selecionado'] as $stage) {
+            [$proposal] = $this->makeProcess($stage);
+            $owner = tap(User::factory()->create(['is_interno' => true]))->assignRole('Consultant');
+            $proposal->forceFill(['creator_id' => $owner->id, 'docs_submitted_at' => now(), 'docs_approved_at' => now()])->save();
+            $before = $this->untouched($proposal);
 
-            return $value;
-        };
+            $this->resend($proposal, $owner, ['return_to_docs_requested' => true])->assertForbidden();
 
-        // Um papel que VÊ documentos (lição LOW-1 do #555: TeamDirector/Coordinator
-        // recebem docsRequest null e a asserção não protegia nada). Hoje nenhum
-        // papel vê documentos E tem o direito de etapa sem ser da gestão de crédito,
-        // por isso a prop é defensiva: aqui prova-se que o bloco existe (premissa)
-        // e que a pergunta não é oferecida; a recusa do servidor é o teste de cima.
-        $viewer = tap(User::factory()->create(['is_interno' => true]))->assignRole('AdministrativeCoordinator');
-        [$early] = $this->makeProcess('Documentos em validação');
-        $early->forceFill(['creator_id' => $viewer->id])->save();
-        $this->actingAs($viewer)->get(route('process.detail', ['processId' => $early->id]))
-            ->assertOk()
-            ->assertInertia(fn ($page) => $this->assertIsArray($page->toArray()['props']['proposal']['docsRequest'] ?? null));
-
-        [$proposal, $manager] = $this->makeProcess('Simulação banco');
-        $proposal->forceFill(['creator_id' => $viewer->id])->save();
-        $this->assertTrue($ask($proposal, $manager), 'a gestão de crédito vê a pergunta');
-        $this->assertFalse($ask($proposal, $viewer), 'quem a plataforma recusa não vê a opção');
+            $this->assertSame($before, $this->untouched($proposal), $stage);
+        }
     }
 }

@@ -644,6 +644,12 @@ class ProcessManagementController extends Controller
         $returnToDocsRequested = (bool) ($validated['return_to_docs_requested'] ?? false);
         $repairSlots = $mismatchedType !== null && $returnToDocsRequested;
 
+        // Devolver muda a etapa: exige o mesmo direito que mudar a etapa à mão
+        // (o Consultor tem 'stage' restrito e não a pode mexer por aqui).
+        if ($returnToDocsRequested && !$this->canEditProposal($proposal, 'stage')) {
+            abort(403, 'Não tens permissão para alterar a etapa deste processo.');
+        }
+
         // LF-100493: devolver a etapa a partir da fase do banco desfaz a aprovação
         // do crédito: só a gestão de crédito, antes de qualquer escrita. Reenviar
         // sem devolver continua a ser de quem já podia.
@@ -668,12 +674,6 @@ class ProcessManagementController extends Controller
         // «Documentos requisitados» (e reinicia a janela do cliente) quando a
         // gestora o pede de forma explícita e o processo está para lá dessa etapa.
         // ($returnToDocsRequested vem validado acima.)
-
-        // Devolver muda a etapa: exige o mesmo direito que mudar a etapa à mão
-        // (o Consultor tem 'stage' restrito e não a pode mexer por aqui).
-        if ($returnToDocsRequested && !$this->canEditProposal($proposal, 'stage')) {
-            abort(403, 'Não tens permissão para alterar a etapa deste processo.');
-        }
 
         // A reparação reabre e devolve a etapa: na fase do banco desfaz a aprovação
         // do crédito, como a mudança de tipo — só a gestão de crédito (LF-100475).
