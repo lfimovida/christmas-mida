@@ -30,7 +30,7 @@ const errorMessage = (e, fallback) => {
     return e?.response?.data?.message || fallback;
 };
 
-function EmailBody({ text }) {
+export function EmailBody({ text }) {
     const [showQuoted, setShowQuoted] = useState(false);
     const [expanded, setExpanded] = useState(false);
     const { own, quoted } = splitQuoted(text);
@@ -63,7 +63,7 @@ function EmailBody({ text }) {
     );
 }
 
-function AttachmentChip({ attachment, onSave }) {
+export function AttachmentChip({ attachment, onSave }) {
     return (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-white px-2 py-1 text-xs">
             <FaPaperclip className="text-gray-400" aria-hidden="true" />
@@ -155,7 +155,7 @@ function EmailItem({ item, canReply, onReply, onSave, highlighted = false }) {
     );
 }
 
-function Composer({ data, replyTo, initialTo = "", onCancel, onSent, proposalId }) {
+export function Composer({ data, replyTo, initialTo = "", onCancel, onSent, proposalId }) {
     const mine = data?.mailbox?.email || "";
     const [to, setTo] = useState(replyTo ? replyRecipients(replyTo, mine).join(", ") : initialTo || "");
     const [cc, setCc] = useState("");
@@ -242,7 +242,7 @@ function Composer({ data, replyTo, initialTo = "", onCancel, onSent, proposalId 
     );
 }
 
-function SaveDocumentModal({ attachment, data, proposalId, onClose, onSaved }) {
+export function SaveDocumentModal({ attachment, data, proposalId, onClose, onSaved }) {
     const categories = data?.document_categories || [];
     const holders = data?.holders || [];
     const [categoryId, setCategoryId] = useState("");

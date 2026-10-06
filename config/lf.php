@@ -9,7 +9,9 @@ return [
         'NationalCoordinator' => 'people',
         'FinancialDirector' => 'payments',
         'AdministrativeCoordinator' => 'analyse',
-        'OperationsDirector' => '',
+        // LF-1380 — aterra no próprio dashboard (separador Pessoal), como o
+        // Coordenador Nacional; sem isto caía no dashboard de Consultor.
+        'OperationsDirector' => 'people',
         'MarketingDirector' => '',
         'CEO' => '',
         'AcademyDirector' => '',

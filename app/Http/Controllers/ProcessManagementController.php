@@ -212,7 +212,7 @@ class ProcessManagementController extends Controller
      * How a staff member's role reads on the page (pt-PT) — used by the process
      * notes and by the "Carregado por X (cargo)" provenance badge on documents.
      */
-    private static function roleDisplayLabel($user): string
+    public static function roleDisplayLabel($user): string
     {
         $role = $user?->getRoleNames()->first();
 
@@ -644,6 +644,19 @@ class ProcessManagementController extends Controller
         $returnToDocsRequested = (bool) ($validated['return_to_docs_requested'] ?? false);
         $repairSlots = $mismatchedType !== null && $returnToDocsRequested;
 
+        // Devolver muda a etapa: exige o mesmo direito que mudar a etapa à mão
+        // (o Consultor tem 'stage' restrito e não a pode mexer por aqui).
+        if ($returnToDocsRequested && !$this->canEditProposal($proposal, 'stage')) {
+            abort(403, 'Não tens permissão para alterar a etapa deste processo.');
+        }
+
+        // LF-100493: devolver a etapa a partir da fase do banco desfaz a aprovação
+        // do crédito: só a gestão de crédito, antes de qualquer escrita. Reenviar
+        // sem devolver continua a ser de quem já podia.
+        if ($returnToDocsRequested && !$repairSlots && ($refusal = $this->bankPhaseCreditRefusal($proposal, self::RESEND_RETURN_BANK_STAGE_REFUSAL))) {
+            return back()->withErrors(['docs_resend' => $refusal]);
+        }
+
         if ($proposal->docs_submitted_at && !$repairSlots) {
             return back()->withErrors(['docs_resend' => $mismatchedType !== null
                 ? 'Os documentos submetidos estão ligados à lista de «' . $mismatchedType . '», que já não é o tipo do processo. Usa «Reenviar e devolver» para os ligar à lista atual e pedir o que falta.'
@@ -662,10 +675,10 @@ class ProcessManagementController extends Controller
         // gestora o pede de forma explícita e o processo está para lá dessa etapa.
         // ($returnToDocsRequested vem validado acima.)
 
-        // Devolver muda a etapa: exige o mesmo direito que mudar a etapa à mão
-        // (o Consultor tem 'stage' restrito e não a pode mexer por aqui).
-        if ($returnToDocsRequested && !$this->canEditProposal($proposal, 'stage')) {
-            abort(403, 'Não tens permissão para alterar a etapa deste processo.');
+        // A reparação reabre e devolve a etapa: na fase do banco desfaz a aprovação
+        // do crédito, como a mudança de tipo — só a gestão de crédito (LF-100475).
+        if ($repairSlots && ($refusal = $this->bankPhaseCreditRefusal($proposal))) {
+            return back()->withErrors(['docs_resend' => $refusal]);
         }
 
         // Um processo encerrado não volta a receber o pedido de documentos.
@@ -749,11 +762,55 @@ class ProcessManagementController extends Controller
     public const TYPE_CHANGE_STAGE_LOCKED_REFUSAL = 'Só a gestão de crédito pode mudar o tipo depois da documentação submetida: '
         . 'mudar o tipo reabre a documentação e devolve o processo a «Documentos requisitados».';
 
+    /**
+     * LF-100475 (André, 06/10): a partir de uma etapa do banco (as de
+     * rejectBankStageForNonCreditRole, #524) reabrir por mudança de tipo desfaz a
+     * aprovação da equipa de crédito — só CreditManager, CEO e a Gestora de
+     * Crédito atribuída o podem, mesmo com o direito de etapa (Coordenador,
+     * Diretor de Equipa).
+     */
+    public const TYPE_CHANGE_BANK_STAGE_REFUSAL = 'Só a gestão de crédito pode mudar o tipo depois do envio aos bancos';
+
+    /**
+     * LF-100475: the bank-phase stages for THIS guard — BANK_STAGES (#524) plus
+     * «Banco Selecionado». #524 leaves it out because it is auto-managed (nobody
+     * sets it by hand), but here it sits between «Simulação de Bancos Enviada» and
+     * «Crédito Aprovado»: reopening from it also undoes the credit approval.
+     */
+    private const BANK_PHASE_STAGES = [
+        'Simulação banco',
+        'Simulação de Bancos Enviada',
+        'Banco Selecionado',
+        'Crédito Aprovado',
+        'Escrituras Agendada',
+    ];
+
+    /** LF-100493: o mesmo para «Reenviar e devolver» (sem mudança de tipo) a partir da fase do banco. */
+    public const RESEND_RETURN_BANK_STAGE_REFUSAL = 'Só a gestão de crédito pode devolver a etapa depois do envio aos bancos';
+
+    /** Refusal when the process is in the bank phase and the user is not credit management (null = fine). */
+    private function bankPhaseCreditRefusal(Proposal $proposal, string $message = self::TYPE_CHANGE_BANK_STAGE_REFUSAL): ?string
+    {
+        return in_array($proposal->stage, self::BANK_PHASE_STAGES, true) && !$this->canManageDocsValidation($proposal)
+            ? $message
+            : null;
+    }
+
     private function typeChangeLockedByStage(Proposal $proposal): bool
     {
-        return ($proposal->docs_submitted_at || $proposal->docs_approved_at)
-            && Proposal::stageIsPastDocsRequested($proposal->stage)
-            && !$this->canEditProposal($proposal, 'stage');
+        return $this->typeChangeLockedReason($proposal) !== null;
+    }
+
+    private function typeChangeLockedReason(Proposal $proposal): ?string
+    {
+        if (!($proposal->docs_submitted_at || $proposal->docs_approved_at)
+            || !Proposal::stageIsPastDocsRequested($proposal->stage)) {
+            return null;
+        }
+        if ($reason = $this->bankPhaseCreditRefusal($proposal)) {
+            return $reason;
+        }
+        return $this->canEditProposal($proposal, 'stage') ? null : self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL;
     }
 
     /**
@@ -810,7 +867,7 @@ class ProcessManagementController extends Controller
         // for a user without the stage right, so the UI never gets here. This
         // is the guard for a direct POST: refuse before writing anything.
         if ($this->typeChangeLockedByStage($proposal)) {
-            return back()->withErrors(['docs_resend' => self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL]);
+            return back()->withErrors(['docs_resend' => $this->typeChangeLockedReason($proposal)]);
         }
 
         $oldTypeLabel = ($validated['old_financing_type'] ?? null) ?: '—';
@@ -3368,6 +3425,11 @@ class ProcessManagementController extends Controller
             $agg(\App\Models\BankSendDraft::where('proposal_id', $proposal->id)),
             $agg(\App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)),
             $agg(\App\Models\ProposalEmailLog::where('proposal_id', $proposal->id), 'sent_at'),
+            // LF-100452: a timeline única mostra as notas e a conversa WhatsApp;
+            // uma nota nova, uma mensagem do cliente ou um estado de entrega
+            // (entregue/lido) mexem a assinatura e trazem-na sem F5.
+            $agg(\App\Models\ProcessNote::where('proposal_id', $proposal->id)),
+            $agg(\App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)),
             // LF-100372: an email read from a mailbox (or saved as a document)
             // reaches an open «Email do processo» card without an F5.
             $agg(\App\Models\ProcessEmail::where('proposal_id', $proposal->id)),
@@ -3423,6 +3485,101 @@ class ProcessManagementController extends Controller
             'revision' => $this->processStateRevision($proposal, $scopeQuery),
             'stage'    => $proposal->stage,
         ]);
+    }
+
+    /**
+     * A timeline única do processo (LF-100452): notas, WhatsApp, emails do
+     * processo e emails enviados pela plataforma, num só fio com filtros.
+     *
+     * O acesso ao PROCESSO é o do detalhe (checkAccess + a query filtrada por
+     * visibilidade, como a sentinela); o acesso a cada FONTE é o de cada uma —
+     * ver ProcessTimeline::allowedSources. Só leitura.
+     */
+    public function timeline($processId, Request $request)
+    {
+        $this->checkAccess();
+
+        if (! config('process_timeline.enabled') || str_starts_with((string) $processId, 'mock_process_')) {
+            abort(404);
+        }
+        // Em modo formação só existem processos de exercício: um id real é 404,
+        // como no detalhe (e não o 500 do fail-safe).
+        if (MockModeService::isMockModeEnabled()) {
+            abort(404);
+        }
+
+        $user = Auth::user();
+        $proposal = $this->getFilteredProposalsQuery()
+            ->where(function ($query) use ($processId) {
+                $query->where('number', $processId)
+                    ->orWhere('id', $processId);
+            })
+            ->firstOrFail();
+
+        $data = $request->validate([
+            'sources'   => 'nullable|array|max:4',
+            'sources.*' => 'string|in:note,whatsapp,email,platform',
+            'direction' => 'nullable|string|in:' . implode(',', \App\Services\ProcessTimeline\TimelineQuery::DIRECTIONS),
+            'person'    => 'nullable|integer|min:1',
+            'from'      => 'nullable|date_format:Y-m-d',
+            'to'        => 'nullable|date_format:Y-m-d|after_or_equal:from',
+            'q'         => 'nullable|string|max:100',
+            'limit'     => 'nullable|integer|min:1|max:' . \App\Services\ProcessTimeline\ProcessTimeline::MAX_LIMIT,
+            'cursor'    => 'nullable|string|max:200',
+        ]);
+
+        $cursor = \App\Services\ProcessTimeline\TimelineQuery::decodeCursor($data['cursor'] ?? null);
+        if (($data['cursor'] ?? null) && $cursor === null) {
+            abort(422, 'Cursor inválido.');
+        }
+
+        $context = new \App\Services\ProcessTimeline\TimelineContext(
+            $user,
+            $proposal,
+            $this->canViewProposalDocuments($proposal),
+            ProcessManagementAccess::hidesDocumentPanels($user),
+            $this->canViewProposalDocuments($proposal)
+                && $this->canEditProposal($proposal, 'upload_document')
+                && $proposal->stage !== 'Recusado RGPD',
+        );
+
+        $query = new \App\Services\ProcessTimeline\TimelineQuery(
+            sources: array_values($data['sources'] ?? []),
+            direction: $data['direction'] ?? null,
+            person: isset($data['person']) ? (int) $data['person'] : null,
+            from: $data['from'] ?? null,
+            to: $data['to'] ?? null,
+            search: isset($data['q']) && trim($data['q']) !== '' ? trim($data['q']) : null,
+            limit: (int) ($data['limit'] ?? 25),
+            cursor: $cursor,
+        );
+
+        $result = \App\Services\ProcessTimeline\ProcessTimeline::page($context, $query);
+        $unread = \App\Services\ProcessTimeline\ProcessTimeline::markOwnEmailsRead($context, $result['items']);
+
+        $response = [
+            'items'       => $result['items'],
+            'next_cursor' => $result['next_cursor'],
+            'unread'      => $unread,
+        ];
+
+        // O que só a primeira página precisa: as contagens, as fontes visíveis,
+        // as pessoas do filtro e o contexto do compositor de email.
+        if ($cursor === null) {
+            $response['counts'] = $result['counts'];
+            $allowed = \App\Services\ProcessTimeline\ProcessTimeline::allowedSources($context);
+            $response['sources'] = array_map(fn ($s) => ['key' => $s->key(), 'label' => $s->label()], $allowed);
+            $response['people'] = \App\Services\ProcessTimeline\ProcessTimeline::people($context);
+            $response['email'] = \App\Support\ProcessEmailAccess::allows($user, $proposal)
+                ? ProcessEmailController::composerContext($user, $proposal)
+                : null;
+            // Ponto de extensão da LF-100456: emails que a triagem sugere para
+            // este processo, à espera de confirmação. Vazio até lá.
+            $response['candidates'] = [];
+            $response['withdrawn'] = $proposal->stage === 'Recusado RGPD';
+        }
+
+        return response()->json($response);
     }
 
     /**
@@ -4017,17 +4174,23 @@ class ProcessManagementController extends Controller
             ];
         };
 
+        $noteRecipientHolders = \App\Services\WhatsAppService::holdersOf($proposal)->keyBy('id');
         $processNotes = \App\Models\ProcessNote::where('proposal_id', $proposal->id)
             ->with('user')
             ->orderBy('created_at', 'desc')
             ->get()
-            ->map(function ($note) use ($noteRoleInfo) {
+            ->map(function ($note) use ($noteRoleInfo, $noteRecipientHolders, $isCoordinator) {
                 $info = $noteRoleInfo($note->user);
                 return [
                     'id' => $note->id,
                     'note' => $note->note,
                     'assigned_to' => $note->assigned_to,
                     'delivery_channels' => $note->delivery_channels ?? [],
+                    // LF-100467: a quem do casal a nota ao cliente foi dirigida.
+                    'recipient_label' => ($h = $noteRecipientHolders->get($note->recipient_holder_id))
+                        // Coordenadores veem os titulares anonimizados: só o rótulo.
+                        ? (($h->first_holder ? '1.º titular' : '2.º titular') . ($isCoordinator ? '' : ' ' . $h->name))
+                        : null,
                     'user' => [
                         'id' => $note->user->id,
                         'name' => $note->user->name,
@@ -4559,7 +4722,9 @@ class ProcessManagementController extends Controller
                     // LF-100450: past «Documentos requisitados» the resend asks
                     // the gestora whether to also send the process back.
                     'resend_asks_stage'           => Proposal::stageIsPastDocsRequested($proposal->stage)
-                        && $this->canEditProposal($proposal, 'stage'),
+                        && $this->canEditProposal($proposal, 'stage')
+                        // LF-100493: o mesmo predicado do servidor — não se oferece o que ele recusa.
+                        && $this->bankPhaseCreditRefusal($proposal) === null,
                     // LF-1460: para lá da fase documental só se reenvia devolvendo.
                     'analysis_closed'             => $proposal->analysisDocsClosedByStage(),
                     // LF-100475 — documentos ligados à lista de outro tipo (mudança de
@@ -4571,12 +4736,14 @@ class ProcessManagementController extends Controller
                         && !in_array($proposal->stage, Proposal::CLOSED_STAGES, true)
                         && $this->canEditProposal($proposal, 'edit_holder')
                         && $this->canEditProposal($proposal, 'stage')
+                        && $this->bankPhaseCreditRefusal($proposal) === null
                         && $proposal->rgpdFullyAccepted(),
                     // O motivo verdadeiro quando não se pode reparar (null = pode, ou não há nada a reparar).
                     'repair_slots_blocked_reason' => $slotsTypeMismatch === null ? null : match (true) {
                         in_array($proposal->stage, Proposal::CLOSED_STAGES, true) => 'O processo está encerrado.',
                         empty($proposal->docs_request_token) => 'O pedido de documentos ainda não foi enviado.',
                         !$proposal->rgpdFullyAccepted() => 'O RGPD não está aceite por todos os titulares.',
+                        $this->bankPhaseCreditRefusal($proposal) !== null => self::TYPE_CHANGE_BANK_STAGE_REFUSAL,
                         !$this->canEditProposal($proposal, 'edit_holder') || !$this->canEditProposal($proposal, 'stage') => 'Só a gestão de crédito o pode corrigir.',
                         default => null,
                     },
@@ -4768,6 +4935,11 @@ class ProcessManagementController extends Controller
                     'id',
                     $messages->pluck('account_holder_id')->filter()->unique()
                 )->get()->keyBy('id');
+                // LF-100467: num casal com o MESMO telefone o webhook só sabe
+                // atribuir a mensagem a um dos dois (o mais recente), por isso
+                // «titular 1/2 (número partilhado)» é a verdade que a plataforma
+                // tem, em vez de um nome que pode ser o do outro.
+                $processHolders = \App\Services\WhatsAppService::holdersOf($proposal);
                 // «Guardar como documento» cria um documento do processo: pede
                 // ver os documentos E poder carregá-los.
                 $canSaveWhatsAppMedia = $canViewDocuments
@@ -4814,14 +4986,18 @@ class ProcessManagementController extends Controller
                     // Null when the phone matched nobody on this process — an
                     // unlabelled message is honest there, and the panel says so.
                     'holder_label'      => ($h = $holders->get($m->account_holder_id))
-                        ? ($h->first_holder ? '1.º titular' : '2.º titular')
+                        ? (($m->direction === 'inbound' && \App\Services\WhatsAppService::sharesPhoneWithAnotherHolder($processHolders, $h))
+                            ? 'Titular 1/2 (número partilhado)'
+                            : ($h->first_holder ? '1.º titular' : '2.º titular'))
                         : null,
-                    'holder_name'       => $isCoordinator ? null : $holders->get($m->account_holder_id)?->name,
+                    'holder_name'       => ($isCoordinator || ($m->direction === 'inbound' && ($h = $holders->get($m->account_holder_id)) && \App\Services\WhatsAppService::sharesPhoneWithAnotherHolder($processHolders, $h)))
+                        ? null
+                        : $holders->get($m->account_holder_id)?->name,
                     // O ficheiro da mensagem (LF-100371), com a mesma regra dos
                     // documentos do processo: quem não os vê sabe que houve um
                     // ficheiro, mas não o nome nem o caminho para o abrir.
                     'media'             => $m->media_type
-                        ? $this->whatsappMediaPayload($m, $proposal, $canViewDocuments, $canSaveWhatsAppMedia, $liveSavedDocs->get($m->media_document_id), $savedDocHolderLabels)
+                        ? self::whatsappMediaPayload($m, $proposal, $canViewDocuments, $canSaveWhatsAppMedia, $liveSavedDocs->get($m->media_document_id), $savedDocHolderLabels)
                         : null,
                 ])->values()->all();
             })(),
@@ -4829,8 +5005,14 @@ class ProcessManagementController extends Controller
             // sent right now (Meta's 24h customer-service window anchored on the
             // client's last inbound message) and, when it may not, why — so the
             // UI can hint that only approved templates remain available.
-            'whatsappMeta' => (function () use ($proposal, $canViewDocuments) {
-                $state = \App\Services\WhatsAppService::replyStateFor($proposal);
+            'whatsappMeta' => (function () use ($proposal, $canViewDocuments, $isCoordinator) {
+                // LF-100467: o mesmo estado por titular do compositor (o
+                // predefinido, o 1.º), para o painel e o compositor concordarem.
+                $state = \App\Services\WhatsAppService::replyStateFor($proposal, \App\Services\WhatsAppService::defaultRecipientFor($proposal));
+                if ($state['state'] === 'no_conversation' && \App\Services\WhatsAppService::lastInboundFor($proposal)) {
+                    // Só o 2.º titular escreveu, noutro número.
+                    $state = ['state' => 'second_holder_only', 'window_expires_at' => null];
+                }
 
                 // The OTHER live processes reachable on the same number.
                 //
@@ -4895,7 +5077,24 @@ class ProcessManagementController extends Controller
                         ])->values()->all();
                 }
 
+                // LF-100467: os destinatários possíveis de uma nota ao cliente,
+                // cada um com o seu estado de resposta. O 1.º titular é o
+                // predefinido; o seletor do compositor mostra o telefone e o
+                // email de cada um para o destino ser visível antes de enviar.
+                $recipients = \App\Services\WhatsAppService::holdersOf($proposal)
+                    ->map(fn ($h) => [
+                        'id'          => $h->id,
+                        'label'       => $h->first_holder ? '1.º titular' : '2.º titular',
+                        'name'        => $isCoordinator ? null : $h->name,
+                        'phone'       => $isCoordinator ? null : $h->phone_number,
+                        'email'       => $isCoordinator ? null : $h->email,
+                        'reply_state' => \App\Services\WhatsAppService::replyStateFor($proposal, $h)['state'],
+                    ])->values()->all();
+                $defaultRecipient = \App\Services\WhatsAppService::defaultRecipientFor($proposal);
+
                 return [
+                    'recipients'                  => $recipients,
+                    'default_recipient_id'        => $defaultRecipient?->id,
                     'reply_state'                 => $state['state'],
                     'window_expires_at_formatted' => $state['window_expires_at']?->format('d-m-Y H:i'),
                     'other_processes_same_phone'  => $others,
@@ -4955,7 +5154,7 @@ class ProcessManagementController extends Controller
             'canDeleteDocuments' => $this->canEditProposal($proposal, 'delete_document'),
             'canEditFundingDetails' => $this->canEditProposal($proposal, 'funding_details'),
             // LF-100475 — o tipo fica bloqueado (com a razão) para quem não pode devolver a etapa.
-            'financingTypeLockedReason' => $this->typeChangeLockedByStage($proposal) ? self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL : null,
+            'financingTypeLockedReason' => $this->typeChangeLockedReason($proposal),
             // Valor de Aquisição — restricted to the credit-management roles only.
             'canEditAcquisition' => in_array(
                 Auth::user()?->getRoleNames()->first(),
@@ -5083,6 +5282,8 @@ class ProcessManagementController extends Controller
             // filtrada por visibilidade construída no topo do método: reaproveitá-la
             // poupa montar outra igual só para a parte transversal da assinatura.
             'stateRevision' => $this->processStateRevision($proposal, $baseQuery),
+            // LF-100452: a timeline única substitui os cartões da comunicação.
+            'timelineEnabled' => (bool) config('process_timeline.enabled'),
             'from' => $request->query('from'),
             'filter' => $request->query('filter'),
             'stages' => $sideMenuData['stages'],
@@ -6317,7 +6518,7 @@ class ProcessManagementController extends Controller
      * Replaced rather than truncated so the line still reads as the sentence
      * that was sent, which is the whole point of showing the body at all.
      */
-    private static function withoutLinks(?string $body): ?string
+    public static function withoutLinks(?string $body): ?string
     {
         if ($body === null || $body === '') {
             return $body;
@@ -6899,6 +7100,10 @@ class ProcessManagementController extends Controller
             // a seguir ao texto da nota. O limite do validador é o maior da Meta
             // (documento, 100 MB); o de cada tipo é verificado abaixo.
             'whatsapp_attachment' => 'nullable|file|max:102400',
+            // LF-100467: o titular a quem a nota ao cliente vai (WhatsApp e
+            // email). Ausente (API, Mida) = o 1.º titular; nunca «quem escreveu
+            // por último». Tem de ser titular DESTE processo (verificado abaixo).
+            'holder_id' => 'nullable|integer',
         ]);
 
         // Normalise + whitelist the recipient tokens; drop anything unknown.
@@ -6908,6 +7113,20 @@ class ProcessManagementController extends Controller
 
         if (!$this->canEditProposal($proposal, 'add_note')) {
             abort(403, 'You do not have permission to add notes to this process');
+        }
+
+        // LF-100467: destinatário explícito da cópia ao cliente. Um titular de
+        // outro processo (ou inexistente) é um pedido inválido, não um envio.
+        $noteHolders = \App\Services\WhatsAppService::holdersOf($proposal);
+        if (!empty($validated['holder_id'])) {
+            $recipientHolder = $noteHolders->firstWhere('id', (int) $validated['holder_id']);
+            if (!$recipientHolder) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'holder_id' => 'O titular escolhido não pertence a este processo.',
+                ]);
+            }
+        } else {
+            $recipientHolder = \App\Services\WhatsAppService::defaultRecipientFor($proposal);
         }
 
         // LF-100472: «Recusado RGPD» está fechado e expurgado — uma nota dirigida
@@ -6941,6 +7160,11 @@ class ProcessManagementController extends Controller
             'note' => $validated['note'],
             'assigned_to' => !empty($targets) ? implode(',', $targets) : null,
             'delivery_channels' => !empty($validated['delivery_channels']) ? array_values($validated['delivery_channels']) : null,
+            // Só quando a nota segue mesmo ao cliente por email ou WhatsApp.
+            'recipient_holder_id' => in_array('cliente', $targets, true)
+                && array_intersect(['email', 'whatsapp'], $validated['delivery_channels'] ?? []) !== []
+                ? $recipientHolder?->id
+                : null,
         ]);
 
         // Load the user relationship
@@ -7070,8 +7294,8 @@ class ProcessManagementController extends Controller
                     }
                 }
                 if (in_array('cliente', $targets, true)) {
-                    $holders = $proposal->proposalDetails?->accountHolders;
-                    $holder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
+                    // LF-100467: o titular escolhido (por omissão o 1.º).
+                    $holder = $recipientHolder;
                     if ($holder && filter_var($holder->email, FILTER_VALIDATE_EMAIL)) {
                         // is_client: só a cópia do CLIENTE mostra os contactos da
                         // GC atribuída no rodapé (LF-100134); internos/parceiro
@@ -7246,7 +7470,7 @@ class ProcessManagementController extends Controller
             try {
                 // O mesmo estado que o painel da conversa mostra — uma só fonte
                 // de verdade para "posso escrever ao cliente agora?".
-                $state = \App\Services\WhatsAppService::replyStateFor($proposal);
+                $state = \App\Services\WhatsAppService::replyStateFor($proposal, $recipientHolder);
 
                 if ($state['state'] !== 'ok') {
                     // A interface desactiva a opção nestes estados, por isso
@@ -7262,8 +7486,10 @@ class ProcessManagementController extends Controller
                         default           => 'o canal não está disponível neste momento',
                     };
                 } else {
-                    $lastInbound = \App\Services\WhatsAppService::lastInboundFor($proposal);
-                    $waHolder = \App\Models\AccountHolder::find($lastInbound->account_holder_id);
+                    // LF-100467: o titular escolhido, nunca o do último inbound
+                    // (num casal com o mesmo número a mensagem recebida fica no
+                    // titular que o webhook apanhou primeiro).
+                    $waHolder = $recipientHolder;
                     $replyPhone = \App\Services\WhatsAppService::replyPhoneFor($waHolder);
 
                     if ($replyPhone === null) {
@@ -7286,7 +7512,7 @@ class ProcessManagementController extends Controller
                             $whatsappWentOut = true;
                         } else {
                             $sent = \App\Services\WhatsAppService::sendText(
-                                (bool) $waHolder?->whatsapp_opt_in,
+                                $waHolder ? \App\Services\WhatsAppService::optInFor($proposal, $waHolder) : false,
                                 $replyPhone,
                                 $processNote->note,
                                 $proposal,
@@ -7318,7 +7544,7 @@ class ProcessManagementController extends Controller
 
                             if (!$attachmentDuplicate) {
                                 $sentFile = \App\Services\WhatsAppService::sendMedia(
-                                    (bool) $waHolder?->whatsapp_opt_in,
+                                    $waHolder ? \App\Services\WhatsAppService::optInFor($proposal, $waHolder) : false,
                                     $replyPhone,
                                     $whatsappAttachment,
                                     $whatsappAttachmentMime,
@@ -7347,6 +7573,18 @@ class ProcessManagementController extends Controller
                 ]);
                 $whatsappProblem = 'erro inesperado ao enviar por WhatsApp';
             }
+        }
+
+        // LF-100467: a nota diz «Via: WhatsApp» só se a mensagem saiu mesmo;
+        // recusada (consentimento, janela, Meta), grava-se a via realmente usada.
+        if ($whatsappRequested && !$whatsappWentOut) {
+            $usedChannels = array_values(array_diff($processNote->delivery_channels ?? [], ['whatsapp']));
+            $processNote->forceFill([
+                'delivery_channels' => $usedChannels ?: null,
+                'recipient_holder_id' => array_intersect(['email', 'whatsapp'], $usedChannels) !== []
+                    ? $processNote->recipient_holder_id
+                    : null,
+            ])->save();
         }
 
         // Alerta "Site" (in-app / sino) — para o interlocutor interno, que tem
@@ -8991,7 +9229,7 @@ class ProcessManagementController extends Controller
      * endereço para o abrir. O endereço sozinho não bastaria (a rota recusa-o),
      * mas o nome do ficheiro já é informação do cliente.
      */
-    private function whatsappMediaPayload(\App\Models\WhatsAppMessage $m, Proposal $proposal, bool $canView, bool $canSave, ?Document $savedCopy = null, array $holderLabels = []): array
+    public static function whatsappMediaPayload(\App\Models\WhatsAppMessage $m, Proposal $proposal, bool $canView, bool $canSave, ?Document $savedCopy = null, array $holderLabels = []): array
     {
         $savedCopyExists = $savedCopy !== null;
         $status = $m->media_status;
@@ -10851,7 +11089,7 @@ class ProcessManagementController extends Controller
      *
      * @return array<int, string>
      */
-    private static function documentHolderLabels(Proposal $proposal): array
+    public static function documentHolderLabels(Proposal $proposal): array
     {
         $proposal->loadProposalDetails();
         $holders = $proposal->proposalDetails?->accountHolders;
@@ -11016,9 +11254,9 @@ class ProcessManagementController extends Controller
         // deste mesmo envio), para nunca ficar tipo novo com documentos velhos.
         if (($validated['financing_type'] ?? null) !== $oldType && $this->typeChangeLockedByStage($proposal)) {
             if ($request->header('X-Inertia')) {
-                return redirect()->back()->withErrors(['financing_type' => self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL]);
+                return redirect()->back()->withErrors(['financing_type' => $this->typeChangeLockedReason($proposal)]);
             }
-            return response()->json(['success' => false, 'message' => self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL], 422);
+            return response()->json(['success' => false, 'message' => $this->typeChangeLockedReason($proposal)], 422);
         }
         $fundingProposal->financing_type = $validated['financing_type'] ?? null;
         $fundingProposal->notes = $validated['notes'] ?? null;

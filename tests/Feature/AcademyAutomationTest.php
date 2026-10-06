@@ -248,9 +248,11 @@ class AcademyAutomationTest extends TestCase
 
         $response->assertRedirect(route('academy.trainee.quiz-attempts.show', $attempt->id));
 
+        // LF-100237: a single multiple-choice question has nothing to grade by
+        // hand, so the attempt is finalised as graded on submit.
         $this->assertDatabaseHas('academy_quiz_attempts', [
             'id' => $attempt->id,
-            'status' => 'completed',
+            'status' => 'graded',
         ]);
 
         // LF-306: the DA is notified.

@@ -461,6 +461,16 @@ Route::middleware('auth')->group(function () {
         Route::get('/credito', [DashboardController::class, 'credit'])->name('dashboard.credit');
         Route::get('/carteiras', [DashboardController::class, 'wallets'])->name('dashboard.wallets');
         Route::get('/producao', [DashboardController::class, 'production'])->name('dashboard.production');
+
+        // LF-1376 — «Fecho do mês» da Direção Financeira. É uma PROPOSTA:
+        // o controlador devolve 404 enquanto Features::experimental() estiver
+        // desligada (produção), por isso a rota não existe na prática fora de
+        // dev. O papel é o mesmo dos ecrãs que o separador atalha
+        // (/financeira/escriturados, /comissoes/gerar, /comissoes/financeira,
+        // /pagamentos/interno): CEO e Diretora Financeira.
+        Route::get('/fecho', [DashboardController::class, 'close'])
+            ->middleware(['role:'.implode('|', DashboardController::FINANCIAL_CLOSE_ROLES)])
+            ->name('dashboard.close');
     });
 
     // "Consulta de Contratos" — reached from the CONTRATOS dashboard cards.
@@ -627,6 +637,11 @@ Route::middleware('auth')->group(function () {
         // submeteu documentos, a etapa avançou sozinha) e se recarregar sozinha.
         Route::get('/detalhe/{processId}/estado', [\App\Http\Controllers\ProcessManagementController::class, 'detailState'])
             ->name('process.detail.state');
+
+        // Timeline única do processo (LF-100452): só leitura; o acesso ao
+        // processo e a cada fonte é decidido no controlador/serviço.
+        Route::get('/detalhe/{processId}/timeline', [\App\Http\Controllers\ProcessManagementController::class, 'timeline'])
+            ->name('process.timeline');
 
         // API endpoints for drag-and-drop
         Route::patch('/{id}/priority', [\App\Http\Controllers\ProcessManagementController::class, 'updatePriority'])

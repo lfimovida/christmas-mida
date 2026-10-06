@@ -639,4 +639,97 @@ class ResendDocsRequestKeepsStageTest extends TestCase
     {
         return ['Documentos requisitados' => ['Documentos requisitados'], 'Documentos em validação' => ['Documentos em validação'], 'Novo' => ['Novo']];
     }
+
+    // ---- LF-100493: devolver a partir da fase do banco só pela gestão de crédito ----
+
+    public static function teamRoles(): array
+    {
+        return [['TeamDirector'], ['Coordinator']];
+    }
+
+    public static function bankPhaseStages(): array
+    {
+        return [
+            ['Simulação banco'], ['Simulação de Bancos Enviada'], ['Banco Selecionado'],
+            ['Crédito Aprovado'], ['Escrituras Agendada'],
+        ];
+    }
+
+    /** A bank-phase process of the actor's team, docs approved. */
+    private function bankTeamProcess(string $stage, string $role): array
+    {
+        [$proposal] = $this->makeProcess($stage);
+        $actor = tap(User::factory()->create(['is_interno' => true]))->assignRole($role);
+        $owner = tap(User::factory()->create(['is_interno' => true, 'supervisor_id' => $actor->id]))->assignRole('Consultant');
+        $proposal->forceFill([
+            'creator_id' => $owner->id, 'docs_submitted_at' => now(), 'docs_approved_at' => now(),
+        ])->save();
+
+        return [$proposal->fresh(), $actor];
+    }
+
+    private function untouched(Proposal $proposal): array
+    {
+        $fresh = $proposal->fresh();
+
+        return [
+            $fresh->stage, (string) $fresh->docs_approved_at, (string) $fresh->docs_submitted_at,
+            (string) $fresh->docs_request_sent_at, $this->histories($proposal),
+            \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)->count(),
+        ];
+    }
+
+    /** @dataProvider teamRoles */
+    public function test_team_roles_cannot_return_from_any_bank_stage_and_nothing_is_written(string $role): void
+    {
+        foreach (array_column(self::bankPhaseStages(), 0) as $stage) {
+            [$proposal, $actor] = $this->bankTeamProcess($stage, $role);
+            $before = $this->untouched($proposal);
+            $this->assertNotNull($proposal->docs_approved_at);
+
+            $this->resend($proposal, $actor, ['return_to_docs_requested' => true])
+                ->assertSessionHasErrors(['docs_resend' => \App\Http\Controllers\ProcessManagementController::RESEND_RETURN_BANK_STAGE_REFUSAL]);
+
+            $this->assertSame($before, $this->untouched($proposal), $stage);
+        }
+    }
+
+    /** @dataProvider bankPhaseStages */
+    public function test_the_credit_manager_still_returns_from_each_bank_stage(string $stage): void
+    {
+        [$proposal, $manager] = $this->makeProcess($stage);
+
+        $this->resend($proposal, $manager, ['return_to_docs_requested' => true])->assertSessionHasNoErrors();
+
+        $this->assertSame('Documentos requisitados', $proposal->fresh()->stage);
+    }
+
+    /** @dataProvider teamRoles */
+    public function test_team_roles_plain_resend_from_a_bank_stage_hits_analysis_closed_not_the_new_refusal(string $role): void
+    {
+        // Reenviar sem devolver não mudou: a recusa nova não lhe toca.
+        [$proposal, $actor] = $this->bankTeamProcess('Simulação banco', $role);
+        $proposal->forceFill(['docs_submitted_at' => null, 'docs_approved_at' => null])->save();
+
+        $this->resend($proposal, $actor)
+            ->assertSessionHasErrors(['docs_resend' => Proposal::ANALYSIS_CLOSED_RESEND_REFUSAL]);
+
+        $errors = session('errors')->getBag('default')->all();
+        $this->assertNotContains(\App\Http\Controllers\ProcessManagementController::RESEND_RETURN_BANK_STAGE_REFUSAL, $errors);
+        $this->assertSame('Simulação banco', $proposal->fresh()->stage);
+    }
+
+    public function test_an_owner_consultant_returning_from_a_bank_stage_gets_403_not_the_credit_refusal(): void
+    {
+        foreach (['Simulação banco', 'Banco Selecionado'] as $stage) {
+            [$proposal] = $this->makeProcess($stage);
+            $owner = tap(User::factory()->create(['is_interno' => true]))->assignRole('Consultant');
+            $proposal->forceFill(['creator_id' => $owner->id, 'docs_submitted_at' => now(), 'docs_approved_at' => now()])->save();
+            $before = $this->untouched($proposal);
+
+            $this->resend($proposal, $owner, ['return_to_docs_requested' => true])->assertForbidden();
+
+            $this->assertSame($before, $this->untouched($proposal), $stage);
+        }
+    }
 }
