@@ -104,6 +104,8 @@ class EmailNotificationService
             }
 
             // Determine recipients
+            // loadMissing para o warning de papéis em falta poder nomear o tipo (LF-100169).
+            $setting->loadMissing('notificationType');
             $recipients = self::getRecipients($setting, $relatedModel, $dynamicEmail, $excludeUserId);
 
             if (empty($recipients)) {

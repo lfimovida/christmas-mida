@@ -104,4 +104,17 @@ class EmailNotificationMissingRoleTest extends TestCase
         $this->assertSame(collect([$ceo->id, $cm->id])->sort()->values()->all(), $this->ids($r));
         $this->assertSame([], $this->warnings());
     }
+
+    public function test_users_with_other_roles_are_excluded(): void
+    {
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+        $other = User::factory()->create();
+        $other->assignRole('Consultant');
+
+        $r = EmailNotificationService::getRecipients($this->setting('roles', ['CEO']));
+
+        $this->assertSame([$ceo->id], $this->ids($r));
+        $this->assertNotContains($other->id, $this->ids($r));
+    }
 }
