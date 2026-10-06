@@ -1582,8 +1582,9 @@ DB::table('process_emails')
             EmailNotificationService::send(
                 'rgpd_consent_expired',
                 [
-                    'client_name'     => $context['client_name'] ?? null,
-                    'client_email'    => $context['client_email'] ?? null,
+                    // LF-100375: depois da purga, o aviso à equipa traz só o número
+                    // do processo e ids — nunca o nome nem o email do titular
+                    // (a linha em `notifications` e o log de emails sobrevivem).
                     'proposal_id'     => $consent->proposal_id,
                     'proposal_number' => $proposal?->number,
                     'sent_at'         => $context['sent_at'] ?? null,
