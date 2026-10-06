@@ -1506,6 +1506,7 @@ DB::table('process_emails')
             ]);
 
         DB::table('process_email_summaries')->where('proposal_id', $proposal->id)->delete();
+        \App\Models\EmailAiSummary::purgeProposal((int) $proposal->id);
     }
 
     /**

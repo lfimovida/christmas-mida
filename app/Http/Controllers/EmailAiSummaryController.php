@@ -1,0 +1,79 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\EmailAiSummary;
+use App\Services\ProcessEmail\EmailAiSummarizer;
+use App\Support\ProcessEmailAccess;
+use App\Support\ReleaseClientEarly;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class EmailAiSummaryController extends Controller
+{
+    private function assertCanUseMailbox(Request $request): void
+    {
+        abort_unless(ProcessEmailAccess::canUseMailbox($request->user()), 404);
+    }
+
+    public function store(Request $request, EmailAiSummarizer $summarizer)
+    {
+        $this->assertCanUseMailbox($request);
+        \App\Services\MockModeService::ensureNotMockMode();
+        $data = $request->validate([
+            'type' => 'required|in:single_email,period',
+            'source_type' => 'required_if:type,single_email|in:process_email,proposal_email_log',
+            'source_id' => 'required_if:type,single_email|integer|min:1',
+            'from' => 'required_if:type,period|date',
+            'to' => 'required_if:type,period|date|after_or_equal:from',
+            'regenerate' => 'sometimes|boolean',
+        ]);
+        $criteria = ['type' => $data['type']];
+        if ($data['type'] === 'single_email') {
+            $criteria += ['source_type' => $data['source_type'], 'source_id' => (int) $data['source_id']];
+        } else {
+            foreach (['from', 'to'] as $field) {
+                // Offsets are mandatory: explicit intervals must be unambiguous around DST.
+                if (! preg_match('/(?:Z|[+-]\d{2}:\d{2})$/', $data[$field])) {
+                    throw ValidationException::withMessages(['summary' => 'Indica as datas com o respetivo fuso horário.']);
+                }
+                $criteria[$field] = Carbon::parse($data[$field])->setTimezone(config('app.timezone'))->toIso8601String();
+            }
+            if (Carbon::parse($criteria['to'])->gt(now()->addMinute())) {
+                throw ValidationException::withMessages(['summary' => 'O período não pode terminar no futuro.']);
+            }
+        }
+        $row = $summarizer->request($request->user(), $criteria, $request->boolean('regenerate'));
+        $payload = $summarizer->payload($row, $request->user());
+        if ($row->status === 'pending') {
+            $id = $row->id;
+            $generation = $row->generation;
+            ReleaseClientEarly::afterResponse(static fn () => app(EmailAiSummarizer::class)->generate($id, $generation));
+        }
+
+        return response()->json($payload, $row->status === 'pending' ? 202 : 200);
+    }
+
+    public function show(Request $request, EmailAiSummarizer $summarizer, int $summaryId)
+    {
+        abort_unless(ProcessEmailAccess::canUseMailbox($request->user()), 404);
+
+        return response()->json($summarizer->payload(EmailAiSummary::findOrFail($summaryId), $request->user()));
+    }
+
+    /** Capture the previous visit BEFORE advancing it, serialised per user. */
+    public static function visit(int $userId): array
+    {
+        return DB::transaction(function () use ($userId) {
+            DB::table('email_mailbox_visits')->insertOrIgnore(['user_id' => $userId, 'visited_at' => null]);
+            $previous = DB::table('email_mailbox_visits')->where('user_id', $userId)->lockForUpdate()->first();
+            $to = now()->startOfSecond();
+            DB::table('email_mailbox_visits')->where('user_id', $userId)->update(['visited_at' => $to]);
+
+            return ['from' => $previous->visited_at ? Carbon::parse($previous->visited_at)->toIso8601String() : null,
+                'to' => $to->toIso8601String(), 'first_visit' => $previous->visited_at === null];
+        });
+    }
+}

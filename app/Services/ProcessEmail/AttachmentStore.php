@@ -256,6 +256,7 @@ class AttachmentStore
         ProcessEmailAttachment::where('proposal_id', $proposalId)->delete();
         ProcessEmail::where('proposal_id', $proposalId)->delete();
         \App\Models\ProcessEmailSummary::where('proposal_id', $proposalId)->delete();
+        \App\Models\EmailAiSummary::purgeProposal($proposalId);
     }
 
     public static function purgeFilesFor(int $proposalId): void

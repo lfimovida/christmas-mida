@@ -19,6 +19,7 @@ import { handleToast } from "@/Components/toast";
 import { useCollapseMemory } from "@/lib/collapseMemory";
 import WhatsAppMedia from "@/Components/ProcessManagement/WhatsAppMedia";
 import { AttachmentChip, Composer, EmailBody, SaveDocumentModal } from "@/Components/ProcessManagement/ProcessEmailCard";
+import AiSummary from "@/Components/ProcessEmail/AiSummary";
 import { groupByDay, dayLabel } from "@/lib/processEmail";
 import {
     DEFAULT_FILTERS, activeFilterCount, appendPage, anchorFilters, buildParams, channelsLabel, hashAnchor, loadFilters, mergeFresh, noteAudience, noteClientLabel, saveFilters,
@@ -77,7 +78,7 @@ function Body({ item, expanded }) {
     return <p className={`whitespace-pre-wrap break-words text-sm text-gray-800 ${expanded ? "" : "line-clamp-2"}`}>{text}</p>;
 }
 
-function Entry({ item, highlighted = false, expanded, onToggle, proposalId, canReply, onReply, onSaveAttachment, saveCategoryOptions, holderOptions, footer = null }) {
+export function Entry({ item, highlighted = false, expanded, onToggle, proposalId, canReply, onReply, onSaveAttachment, saveCategoryOptions, holderOptions, footer = null, aiEnabled = false }) {
     const { source, meta } = item;
     const longer = (item.body || "").length > (item.preview || "").length + 1 || source === "email";
     const showToggle = longer && !(source === "email" && (meta.purged || meta.truncated));
@@ -174,6 +175,12 @@ function Entry({ item, highlighted = false, expanded, onToggle, proposalId, canR
                         <button type="button" onClick={() => onReply(item)} className="inline-flex items-center gap-1 min-h-[32px] sm:min-h-0 text-xs font-bold text-primary hover:underline">
                             <FaReply aria-hidden="true" /> Responder
                         </button>
+                    )}
+                    {aiEnabled && ((source === "email" && !meta.purged && !meta.truncated && !!item.body) || (source === "platform" && item.status?.key !== "failed" && !meta.purged && !!(meta.subject || item.body))) && (
+                        <AiSummary
+                            payload={{ type: "single_email", source_type: source === "platform" ? "proposal_email_log" : "process_email", source_id: item.id }}
+                            label="Resumir com IA"
+                        />
                     )}
                 </div>
                 {footer}
@@ -525,6 +532,7 @@ export default function ProcessTimeline({
                                                 onSaveAttachment={(a) => setSaving(a)}
                                                 saveCategoryOptions={saveCategoryOptions}
                                                 holderOptions={holderOptions}
+                                                aiEnabled={!!emailCtx?.ai_enabled && !data.withdrawn}
                                             />
                                         ))}
                                     </ol>
@@ -565,6 +573,7 @@ export default function ProcessTimeline({
                                         onSaveAttachment={() => {}}
                                         saveCategoryOptions={saveCategoryOptions}
                                         holderOptions={holderOptions}
+                                        aiEnabled={!!emailCtx?.ai_enabled && !data.withdrawn}
                                         footer={(onConfirmCandidate || onRejectCandidate) && (
                                             <div className="mt-2 flex gap-2">
                                                 {onConfirmCandidate && <button type="button" onClick={() => onConfirmCandidate(item)} className="rounded-full bg-primary px-3 py-1 text-xs font-bold text-white">É deste processo</button>}

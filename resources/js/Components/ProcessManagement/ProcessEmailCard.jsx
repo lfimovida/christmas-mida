@@ -3,6 +3,7 @@ import axios from "axios";
 import { FaChevronDown, FaEnvelope, FaPaperclip, FaReply } from "react-icons/fa";
 import Modal from "@/Components/Modal";
 import { handleToast } from "@/Components/toast";
+import AiSummary from "@/Components/ProcessEmail/AiSummary";
 import {
     splitQuoted,
     parseRecipients,
@@ -90,10 +91,10 @@ export function AttachmentChip({ attachment, onSave }) {
     );
 }
 
-function EmailItem({ item, canReply, onReply, onSave, highlighted = false }) {
+function EmailItem({ item, canReply, onReply, onSave, highlighted = false, aiEnabled = false }) {
     if (item.kind === "platform") {
         return (
-            <div className="flex justify-end">
+                <div className="flex justify-end">
                 <div className="max-w-[92%] sm:max-w-[80%] rounded-xl border border-dashed border-gray-300 bg-gray-50 px-3 py-2">
                     <p className="text-[11px] font-bold text-gray-500">
                         {item.client_email
@@ -105,8 +106,9 @@ function EmailItem({ item, canReply, onReply, onSave, highlighted = false }) {
                     </p>
                     {item.subject && <p className="text-sm font-semibold text-gray-700 break-words">{item.subject}</p>}
                     {item.body && <p className="text-xs text-gray-500 whitespace-pre-wrap break-words line-clamp-4">{item.body}</p>}
+                    </div>
+                    {aiEnabled && !item.purged && <AiSummary payload={{ type: "single_email", source_type: "proposal_email_log", source_id: Number(String(item.id).replace(/^log-/, "")) }} label="Resumir com IA" className="mr-2" />}
                 </div>
-            </div>
         );
     }
 
@@ -149,6 +151,7 @@ function EmailItem({ item, canReply, onReply, onSave, highlighted = false }) {
                             <FaReply aria-hidden="true" /> Responder
                         </button>
                     )}
+                    {aiEnabled && item.kind === "email" && !item.purged && <AiSummary payload={{ type: "single_email", source_type: item.source_type || "process_email", source_id: item.id }} label="Resumir com IA" />}
                 </div>
             </div>
         </div>
@@ -514,6 +517,7 @@ export default function ProcessEmailCard({ proposalId, revision = null, onDocume
                                                         canReply={canSend}
                                                         onReply={(it) => setComposer({ replyTo: it })}
                                                         onSave={(a) => setSaving(a)}
+                                                        aiEnabled={data.ai_enabled}
                                                     />
                                                 ))}
                                             </div>

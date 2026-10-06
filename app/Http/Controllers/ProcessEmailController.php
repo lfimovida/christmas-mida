@@ -154,6 +154,7 @@ class ProcessEmailController extends Controller
             'aiEnabled'  => ProcessEmailSummarizer::enabled(),
             'aiNotice'   => self::AI_NOTICE,
             'inboxDays'  => self::INBOX_DAYS,
+            'summaryPeriod' => EmailAiSummaryController::visit($user->id),
         ]);
     }
 
@@ -434,6 +435,7 @@ class ProcessEmailController extends Controller
         $withdrawn = $proposal->stage === 'Recusado RGPD';
 
         return [
+            'ai_enabled'           => ProcessEmailSummarizer::enabled() && ! $withdrawn,
             'unread'               => self::unreadCount($user),
             'mailbox'              => self::mailboxPayload($user),
             'send'                 => self::sendState($user, $proposal),

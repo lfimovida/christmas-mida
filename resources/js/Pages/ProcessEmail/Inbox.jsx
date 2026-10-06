@@ -4,6 +4,7 @@ import axios from "axios";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { handleToast, toastFlash } from "@/Components/toast";
 import ReconnectBanner from "@/Components/ProcessEmail/ReconnectBanner";
+import AiSummary from "@/Components/ProcessEmail/AiSummary";
 
 // LF-100372 + LF-100393 — a caixa inteligente da gestora: ligar a SUA caixa
 // @lfimovida.pt e ver, por dia e por processo, os emails dos processos dela,
@@ -182,6 +183,7 @@ function ProcessDayCard({ process, day, aiEnabled, aiNotice }) {
                             <p className="text-gray-800 break-words">{e.subject}</p>
                             {e.snippet && <p className="text-xs text-gray-500 break-words">{e.snippet}</p>}
                         </a>
+                        {aiEnabled && !e.purged && <AiSummary payload={{ type: "single_email", source_type: e.source_type || "process_email", source_id: e.id }} label="Resumir com IA" className="ml-2" />}
                     </li>
                 ))}
             </ul>
@@ -189,7 +191,7 @@ function ProcessDayCard({ process, day, aiEnabled, aiNotice }) {
     );
 }
 
-export default function Inbox({ auth, mailbox, days, onlyUnread, aiEnabled, aiNotice, inboxDays }) {
+export default function Inbox({ auth, mailbox, days, onlyUnread, aiEnabled, aiNotice, inboxDays, summaryPeriod = null }) {
     const markAllRead = () => router.post(route("process-email.read-all"), {}, {
         preserveScroll: true,
         onSuccess: (page) => toastFlash(page, "Emails marcados como lidos."),
@@ -208,6 +210,8 @@ export default function Inbox({ auth, mailbox, days, onlyUnread, aiEnabled, aiNo
 
                         <ReconnectBanner mailbox={mailbox} />
                         <MailboxPanel mailbox={mailbox} />
+
+                        {aiEnabled && <MailboxSummary period={summaryPeriod} />}
 
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                             <div className="flex gap-2 text-sm">
@@ -249,4 +253,28 @@ export default function Inbox({ auth, mailbox, days, onlyUnread, aiEnabled, aiNo
             </AuthenticatedLayout>
         </>
     );
+}
+
+export function MailboxSummary({ period }) {
+    const localDate = (value) => {
+        const date = new Date(value);
+        return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    };
+    const [from, setFrom] = useState(() => period?.from ? localDate(period.from) : "");
+    const [to, setTo] = useState(() => localDate(period?.to || Date.now()));
+    const iso = (value) => value && Number.isFinite(new Date(value).getTime()) ? new Date(value).toISOString() : null;
+    const validRange = !!iso(from) && !!iso(to) && new Date(from).getTime() <= new Date(to).getTime();
+    return <div className="mb-6 rounded-2xl bg-white p-4 shadow-below sm:p-6">
+        <h2 className="text-primary font-extrabold text-base sm:text-lg">Resumo da caixa</h2>
+        <p className="mt-1 text-xs text-gray-500">{period?.from ? `Período desde a última visita: ${new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(period.from))} — ${new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(period.to || new Date()))}.` : "Visita a caixa uma vez para definir o início do primeiro período."}</p>
+        <AiSummary payload={{ type: "period", from: period?.from || null, to: period?.to || null }} label="Resumir emails desde a última visita" disabled={!period?.from} />
+        <div className="mt-3 flex flex-wrap items-end gap-2 text-xs">
+            <label className="font-bold text-gray-600">Desde<input type="datetime-local" value={from} onChange={e => setFrom(e.target.value)} className="mt-1 block rounded-lg border-gray-300 text-sm" /></label>
+            <label className="font-bold text-gray-600">Até<input type="datetime-local" value={to} onChange={e => setTo(e.target.value)} className="mt-1 block rounded-lg border-gray-300 text-sm" /></label>
+            <AiSummary payload={{ type: "period", from: iso(from), to: iso(to) }} label="Resumir emails do período" disabled={!from || !to || !validRange} />
+        </div>
+        {from && to && !validRange && <p className="mt-2 text-xs font-semibold text-red-700">A data inicial tem de ser anterior à data final.</p>}
+        <p className="mt-2 text-[11px] text-gray-500">São usados os emails visíveis dos teus processos, incluindo o fio partilhado e os envios da plataforma. Anexos não são incluídos.</p>
+        <p className="mt-1 text-[11px] text-gray-500">O Azure OpenAI recebe assunto e texto, sem mensagens citadas e com os dados pessoais substituídos. Os envios da plataforma podem conter apenas uma prévia.</p>
+    </div>;
 }

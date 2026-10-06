@@ -805,6 +805,12 @@ Route::middleware('auth')->group(function () {
         // a regra dos Bancos Mutuantes), declarada aqui por nome.
         Route::get('/email', [\App\Http\Controllers\ProcessEmailController::class, 'inbox'])
             ->name('process-email.inbox');
+        Route::post('/email/resumos-ia', [\App\Http\Controllers\EmailAiSummaryController::class, 'store'])
+            ->middleware(['authz:assertCanUseMailbox', 'throttle:process-email-summarize'])
+            ->name('process-email.ai-summary');
+        Route::get('/email/resumos-ia/{summaryId}', [\App\Http\Controllers\EmailAiSummaryController::class, 'show'])
+            ->whereNumber('summaryId')
+            ->name('process-email.ai-summary-status');
         // Testa a palavra-passe no servidor de email: limitado, para a rota não
         // servir de banco de ensaio de palavras-passe.
         Route::post('/email/caixa', [\App\Http\Controllers\ProcessEmailController::class, 'connect'])

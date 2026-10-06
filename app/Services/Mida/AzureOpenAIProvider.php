@@ -150,6 +150,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
         $rateLimitedAttempts = 0;
         $waited = 0.0;
         while (true) {
+            $requestStartedAt = microtime(true);
             try {
                 $request = Http::withHeaders($this->headers());
                 if ($streaming) {
@@ -157,9 +158,13 @@ class AzureOpenAIProvider implements MidaStreamingProvider
                 }
                 $response = $request->timeout($streaming ? 120 : ($this->requestTimeoutSeconds ?? 60))->post($this->url(), $payload);
             } catch (ConnectionException $e) {
-                Log::error('Mida Azure OpenAI connection failed', ['error' => $e->getMessage(), 'streaming' => $streaming]);
+                Log::error('Mida Azure OpenAI connection failed', [
+                    'exception' => $e::class,
+                    'streaming' => $streaming,
+                    'latency_ms' => (int) round((microtime(true) - $requestStartedAt) * 1000),
+                ]);
 
-                throw new RuntimeException(self::UNREACHABLE_MESSAGE, 0, $e);
+                throw new RuntimeException(self::UNREACHABLE_MESSAGE);
             }
 
             // An error body on a streaming request is a normal JSON body; the
@@ -167,7 +172,6 @@ class AzureOpenAIProvider implements MidaStreamingProvider
             if ($response->status() === 400 && isset($payload['response_format']) && self::rejectsResponseFormat($response)) {
                 Log::warning('Azure OpenAI deployment rejected response_format — retrying once without it', [
                     'deployment' => $azure['deployment'],
-                    'body' => mb_substr($response->body(), 0, 500),
                 ]);
                 unset($payload['response_format']);
                 $this->responseFormatRejected[$formatKey] = true;
@@ -196,7 +200,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
             }
 
             if (! $response->successful()) {
-                throw $this->httpFailure($response->status(), (string) $response->body(), $streaming, $rateLimitedAttempts, $waited);
+                throw $this->httpFailure($response->status(), $streaming, $rateLimitedAttempts, $waited, (int) round((microtime(true) - $requestStartedAt) * 1000));
             }
 
             return $response;
@@ -256,14 +260,14 @@ class AzureOpenAIProvider implements MidaStreamingProvider
      * A user-facing RuntimeException carrying the Azure status, so the caller can
      * report the status to GlitchTip without re-parsing the message.
      */
-    private function httpFailure(int $status, string $body, bool $streaming, int $rateLimitedAttempts, float $waited): RuntimeException
+    private function httpFailure(int $status, bool $streaming, int $rateLimitedAttempts, float $waited, int $latencyMs): RuntimeException
     {
         Log::error('Mida Azure OpenAI error', [
             'status' => $status,
             'streaming' => $streaming,
-            'body' => mb_substr($body, 0, 1000),
             'rate_limited_attempts' => $rateLimitedAttempts,
             'waited_s' => round($waited, 1),
+            'latency_ms' => $latencyMs,
         ]);
 
         if ($status === 429) {
@@ -271,7 +275,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
                 ? self::RATE_LIMITED_MESSAGE
                 : 'O serviço de IA está sobrecarregado. Tente novamente dentro de alguns minutos.';
         } else {
-            $message = 'Falha ao contactar o serviço de IA (HTTP ' . $status . ').';
+            $message = 'Falha ao contactar o serviço de IA (HTTP '.$status.').';
         }
 
         return new MidaProviderException($message, $status);

@@ -1,0 +1,169 @@
+<?php
+
+namespace App\Services\ProcessEmail;
+
+use App\Http\Controllers\ProcessManagementController;
+use App\Models\ProcessEmail;
+use App\Models\Proposal;
+use App\Models\ProposalEmailLog;
+use App\Models\User;
+use App\Support\ProcessEmailAccess;
+use App\Support\ProcessManagementAccess;
+use Illuminate\Support\Carbon;
+use Illuminate\Validation\ValidationException;
+
+/** The authorised, normalised input set for mailbox AI summaries. */
+final class EmailSummarySources
+{
+    public const MAX_EMAILS = 40;
+
+    public const MAX_CHARS = 60000;
+
+    private const MAX_SUBJECT = 300;
+
+    private const MAX_BODY = 2000;
+
+    /** @return array{fingerprint:string,coverage:array,payload:array,links:array} */
+    public function select(User $user, array $criteria): array
+    {
+        if (! ProcessEmailAccess::canUseMailbox($user)) {
+            throw ValidationException::withMessages(['summary' => 'Não tens acesso à caixa de email.']);
+        }
+
+        $single = isset($criteria['source_type'], $criteria['source_id']);
+        if ($single) {
+            $rows = $this->single($user, (string) $criteria['source_type'], (int) $criteria['source_id'], $criteria['proposal_id'] ?? null);
+        } else {
+            $rows = $this->period($user, $criteria);
+        }
+
+        $all = [];
+        $recent = [];
+        $seen = [];
+        $total = 0;
+        $partialContent = false;
+        // Scan versions in bounded DB pages. Retain content for at most 40 emails.
+        foreach ($rows as $row) {
+            $all[] = array_intersect_key($row, array_flip(['proposal_id', 'source_type', 'id', 'version']));
+            $identity = $row['message_key'] ? $row['proposal_id'].':'.$row['message_key'] : $row['proposal_id'].':'.$row['source_type'].':'.$row['id'];
+            if (isset($seen[$identity])) {
+                continue;
+            }
+            $seen[$identity] = true;
+            $partialContent = $partialContent || $row['truncated'];
+            $total++;
+            $recent[] = $row;
+            usort($recent, fn ($a, $b) => [$b['sort'], $b['source_type'], $b['id']] <=> [$a['sort'], $a['source_type'], $a['id']]);
+            if (count($recent) > self::MAX_EMAILS) {
+                array_pop($recent);
+            }
+        }
+        usort($all, fn ($a, $b) => [$a['proposal_id'], $a['source_type'], $a['id']] <=> [$b['proposal_id'], $b['source_type'], $b['id']]);
+        $selected = [];
+        $chars = 2; // JSON array brackets; include metadata/escaping in the budget.
+        foreach ($recent as $row) {
+            $size = mb_strlen(json_encode($this->payloadFor($row), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) + (count($selected) > 0 ? 1 : 0);
+            if (count($selected) >= self::MAX_EMAILS || $chars + $size > self::MAX_CHARS) {
+                continue;
+            }
+            $selected[] = $row;
+            $chars += $size;
+        }
+        usort($selected, fn ($a, $b) => [$a['sort'], $a['source_type'], $a['id']] <=> [$b['sort'], $b['source_type'], $b['id']]);
+        $fingerprint = hash('sha256', json_encode(array_map(fn ($r) => [$r['proposal_id'], $r['source_type'], $r['id'], $r['version']], $all), JSON_UNESCAPED_UNICODE));
+
+        return [
+            'fingerprint' => $fingerprint,
+            'coverage' => ['total' => $total, 'selected' => count($selected), 'truncated' => max(0, $total - count($selected)), 'partial' => max(0, $total - count($selected)) > 0 || $partialContent, 'characters' => $chars, 'max_emails' => self::MAX_EMAILS, 'max_characters' => self::MAX_CHARS],
+            'payload' => array_map(fn ($r) => $this->payloadFor($r), $selected),
+            'links' => array_map(fn ($r) => ['source_type' => $r['source_type'], 'source_id' => $r['id'], 'proposal_id' => $r['proposal_id'], 'version' => $r['version']], $all),
+        ];
+    }
+
+    private function payloadFor(array $row): array
+    {
+        return array_intersect_key($row, array_flip(['direction', 'sent_at', 'source_type', 'subject', 'body']));
+    }
+
+    private function single(User $user, string $type, int $id, mixed $proposalId): array
+    {
+        if ($type === 'process_email') {
+            $q = ProcessEmail::query()->whereKey($id)->whereNull('purged_at')->with('proposal');
+        } elseif ($type === 'proposal_email_log') {
+            $q = ProposalEmailLog::query()->whereKey($id)->whereNotNull('sent_at')->with('proposal');
+        } else {
+            throw ValidationException::withMessages(['summary' => 'Email não encontrado.']);
+        }
+        $row = $q->first();
+        if (! $row || ($proposalId !== null && (int) $row->proposal_id !== (int) $proposalId) || ! ProcessEmailAccess::allows($user, $row->proposal) || $row->proposal->stage === 'Recusado RGPD' || ($type === 'process_email' && trim((string) $row->body_text) === '') || ($type === 'proposal_email_log' && (! $this->platformVisible($user, $row) || $this->failed($row) || (trim((string) $row->subject) === '' && trim((string) (($row->context ?? [])['body_preview'] ?? '')) === '')))) {
+            throw ValidationException::withMessages(['summary' => 'Email não encontrado.']);
+        }
+
+        return [$this->normalise($row, $type)];
+    }
+
+    private function period(User $user, array $criteria): \Generator
+    {
+        $allowed = ProcessEmailAccess::scopeProposals(Proposal::query(), $user)
+            ->where(fn ($q) => $q->whereNull('stage')->orWhere('stage', '!=', 'Recusado RGPD'))->pluck('id');
+        if (isset($criteria['proposal_id'])) {
+            $allowed = $allowed->filter(fn ($id) => (int) $id === (int) $criteria['proposal_id'])->values();
+        }
+        if (! isset($criteria['from'], $criteria['to'])) {
+            throw ValidationException::withMessages(['summary' => 'Indica o período do resumo.']);
+        }
+        $from = Carbon::parse($criteria['from'])->setTimezone(config('app.timezone'));
+        $to = Carbon::parse($criteria['to'])->setTimezone(config('app.timezone'));
+        // Same visibility as ProcessEmailController::thread: all mailbox owners
+        // within proposals authorised for this user. Never query a global mailbox.
+        $process = ProcessEmail::whereIn('proposal_id', $allowed)->whereNull('purged_at')->where('sent_at', '>', $from)->where('sent_at', '<=', $to)->with('proposal')->lazyById(100);
+        $platformAllowed = ProcessManagementAccess::allows($user)
+            ? ProcessManagementAccess::proposalsQuery($user)->whereIn('id', $allowed)->pluck('id') : [];
+        $logs = ProposalEmailLog::whereIn('proposal_id', $platformAllowed)->where('sent_at', '>', $from)->where('sent_at', '<=', $to)->with('proposal')->lazyById(100);
+        // Process emails take precedence over platform previews with the same Message-ID.
+        foreach ($process as $row) {
+            yield $this->normalise($row, 'process_email');
+        }
+        foreach ($logs as $row) {
+            if ($this->failed($row)) {
+                continue; // A failed attempt is not a sent email.
+            }
+            yield $this->normalise($row, 'proposal_email_log');
+        }
+    }
+
+    private function platformVisible(User $user, ProposalEmailLog $row): bool
+    {
+        return ProcessManagementAccess::allows($user)
+            && ProcessManagementAccess::proposalsQuery($user)->whereKey($row->proposal_id)->exists();
+    }
+
+    /** Same failed-attempt classification as the unified timeline PlatformSource. */
+    private function failed(ProposalEmailLog $row): bool
+    {
+        return in_array($row->email_type_key, [ProcessManagementController::BANK_EMAIL_FAILED_TYPE,
+            ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE, ProcessManagementController::PROCESS_NOTE_EMAIL_FAILED_TYPE], true)
+            || (bool) (($row->context ?? [])['failed'] ?? false);
+    }
+
+    private function normalise($row, string $type): array
+    {
+        $body = $type === 'process_email' ? (string) $row->body_text : (string) (($row->context ?? [])['body_preview'] ?? '');
+        $rawOriginalBody = $body;
+        $subject = trim((string) $row->subject);
+        $terms = $row->proposal ? ProcessEmailSummarizer::holderTerms($row->proposal) : [];
+        $subject = preg_replace(\App\Services\BankEmailCorrelation::TOKEN_PATTERN, '', $subject) ?? $subject;
+        $rawSubject = $subject;
+        $rawBody = ProcessEmailSummarizer::withoutQuotes($body);
+        $truncated = $type === 'proposal_email_log' || mb_strlen($rawSubject) > self::MAX_SUBJECT || mb_strlen($rawOriginalBody) > self::MAX_BODY;
+        $subject = ProcessEmailSummarizer::redact(mb_substr($rawSubject, 0, self::MAX_SUBJECT), $terms);
+        $body = ProcessEmailSummarizer::redact(mb_substr($rawBody, 0, self::MAX_BODY), $terms);
+        $truncated = $truncated || (bool) ($row->truncated ?? false)
+            || mb_strlen($subject) > self::MAX_SUBJECT || mb_strlen($body) > self::MAX_BODY;
+        $subject = mb_substr($subject, 0, self::MAX_SUBJECT);
+        $body = mb_substr($body, 0, self::MAX_BODY);
+        $message = $row->message_id ?? null;
+
+        return ['id' => (int) $row->id, 'source_type' => $type, 'proposal_id' => (int) $row->proposal_id, 'direction' => $type === 'process_email' ? $row->direction : ProcessEmail::DIRECTION_OUT, 'sent_at' => $row->sent_at?->toIso8601String(), 'sort' => $row->sent_at?->toIso8601String() ?? '', 'subject' => $subject, 'body' => $body, 'truncated' => $truncated, 'version' => hash('sha256', json_encode([$row->updated_at?->toIso8601String(), $row->sent_at?->toIso8601String(), $row->direction ?? null, $message, $rawSubject, $rawOriginalBody, $terms], JSON_UNESCAPED_UNICODE)), 'message_key' => $message ? strtolower(trim($message, " <>\t")) : null];
+    }
+}
