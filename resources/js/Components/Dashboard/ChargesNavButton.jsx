@@ -11,7 +11,7 @@ import NavButton from "@/Components/Dashboard/NavButton";
  *
  * Vive num componente próprio e não numa condição repetida em cada painel
  * porque o botão é desenhado em **seis** sítios (Consultor, Diretor de Equipa,
- * DDJ, Coordenadora Administrativa, Financeira e CEO) e a condição só estava
+ * DDJ, Diretor de Operações, Financeira e CEO) e a condição só estava
  * em um deles — e logo no único que, na prática, nunca precisa dela: as contas
  * sem `can_access_insurance` que existem são `CreditTeamManager`, um papel que
  * o `Pages/Dashboard/Index.jsx` não enumera e que por isso cai no painel de

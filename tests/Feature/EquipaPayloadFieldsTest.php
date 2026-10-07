@@ -53,6 +53,8 @@ class EquipaPayloadFieldsTest extends TestCase
         $this->seed(ProposalStatusSeeder::class);
     }
 
+    private int $agentCodeSeq = 100;
+
     private function sensitiveUser(string $role, string $name, ?User $supervisor = null, array $extra = []): User
     {
         $user = User::factory()->create(array_merge([
@@ -64,7 +66,10 @@ class EquipaPayloadFieldsTest extends TestCase
             'birth_date' => '1990-01-02',
             'phone_number' => '912345678',
             'morada' => 'Rua Secreta 1',
-            'agent_code' => 'AG'.random_int(100, 999),
+            // Sequencial e não random_int(100, 999): com nove utilizadores por
+            // teste, dois códigos iguais (users_agent_code_unique) saíam ~4% das
+            // vezes e paravam a suite com --stop-on-error.
+            'agent_code' => 'AG'.(++$this->agentCodeSeq),
         ], $extra));
         $user->assignRole($role);
 

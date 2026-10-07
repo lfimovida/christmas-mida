@@ -1,4 +1,5 @@
 import NavButton from "@/Components/Dashboard/NavButton";
+import ChargesNavButton from "@/Components/Dashboard/ChargesNavButton";
 import PersonalDashboard from "@/Components/Dashboard/Personal";
 import TeamDashboard from "@/Components/Dashboard/Team";
 import LeadsDashboard from "@/Components/Dashboard/Leads";
@@ -61,14 +62,24 @@ export default function OperationsDirectorDashboard({
         <>
             <div className="flex flex-col sm:flex-row justify-start sm:justify-end gap-2 sm:gap-0 overflow-x-auto pb-2 sm:pb-0">
                 <div className="flex gap-2 sm:gap-0 min-w-max sm:min-w-0">
-                    {OPERATIONS_DIRECTOR_TABS.map((tab) => (
-                        <NavButton
-                            key={tab.reference}
-                            label={tab.label}
-                            path={tab.path}
-                            active={reference === tab.reference}
-                        />
-                    ))}
+                    {OPERATIONS_DIRECTOR_TABS.map((tab) =>
+                        // Cobranças passa pelo ChargesNavButton (LF-1376): some
+                        // a uma conta só de crédito, a quem charges() dá 404.
+                        tab.reference === "charges" ? (
+                            <ChargesNavButton
+                                key={tab.reference}
+                                label={tab.label}
+                                active={reference === tab.reference}
+                            />
+                        ) : (
+                            <NavButton
+                                key={tab.reference}
+                                label={tab.label}
+                                path={tab.path}
+                                active={reference === tab.reference}
+                            />
+                        ),
+                    )}
                 </div>
             </div>
 
