@@ -105,4 +105,40 @@ class AcademyCandidateFilesEncryptedTest extends TestCase
         Storage::disk('private')->assertMissing($first->path);
         Storage::disk('private')->assertExists($second->path);
     }
+
+    /** Replacing an encrypted candidate file through a library route must be refused, file untouched, view still 200. */
+    private function assertReplacementRefused(string $method, string $url, User $actor, Document $doc): void
+    {
+        $before = Storage::disk('private')->get($doc->path);
+
+        $this->actingAs($actor)->call($method, $url, ['name' => 'x'], [], [
+            'file' => UploadedFile::fake()->createWithContent('evil.pdf', '%PDF-1.4 clear replacement'),
+        ])->assertNotFound();
+
+        $this->assertSame($before, Storage::disk('private')->get($doc->fresh()->path));
+        $this->assertSame($doc->path, $doc->fresh()->path);
+        $view = $this->actingAs($this->director)->get(route('documents.view', $doc->id));
+        $view->assertOk();
+        $this->assertSame(self::PDF, $view->streamedContent());
+    }
+
+    public function test_admin_documents_update_refuses_a_candidate_file(): void
+    {
+        Role::findOrCreate('SuperAdmin', 'web');
+        $admin = User::factory()->create();
+        $admin->assignRole('SuperAdmin');
+        $doc = $this->upload();
+
+        $this->assertReplacementRefused('PATCH', route('documents.update', $doc->id), $admin, $doc);
+        $this->actingAs($admin)->get(route('documents.edit', $doc->id))->assertNotFound();
+    }
+
+    public function test_academy_documents_update_refuses_a_candidate_file(): void
+    {
+        $doc = $this->upload();
+        $doc->update(['academy_specific' => true]);
+
+        $this->assertReplacementRefused('PUT', route('academy.documents.update', $doc->id), $this->director, $doc);
+        $this->actingAs($this->director)->get(route('academy.documents.edit', $doc->id))->assertNotFound();
+    }
 }
