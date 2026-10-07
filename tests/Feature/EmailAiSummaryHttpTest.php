@@ -76,9 +76,14 @@ class EmailAiSummaryHttpTest extends TestCase
         $service = app(EmailAiSummarizer::class);
         $row = $service->request($this->gc, $this->single($email));
         $this->assertSame('pending', $row->status);
+        $this->actingAs($this->gc)->getJson(route('process-email.ai-summary-status', $row->id))
+            ->assertOk()->assertJsonPath('id', $row->id)->assertJsonPath('status', 'pending');
+        $this->assertSame(0, $this->fake->calls);
         $this->assertSame($row->id, $service->request($this->gc, $this->single($email))->id);
         $service->generate($row->id, $row->generation);
         $service->generate($row->id, $row->generation);
+        $this->actingAs($this->gc)->getJson(route('process-email.ai-summary-status', $row->id))
+            ->assertOk()->assertJsonPath('id', $row->id)->assertJsonPath('status', 'completed');
         $this->assertSame(1, $this->fake->calls);
         $this->assertSame('completed', $row->fresh()->status);
         $this->assertSame($row->id, $service->request($this->gc, $this->single($email))->id);
