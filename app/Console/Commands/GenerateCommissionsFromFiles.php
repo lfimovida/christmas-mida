@@ -215,6 +215,13 @@ class GenerateCommissionsFromFiles extends Command
                 $currentIds = $newIds;
             }
 
+            // LF-1470: a base do Coordenador Nacional é a produção da empresa
+            // inteira — qualquer apólice mexida no ficheiro muda o seu extrato.
+            $affectedUserIds = array_values(array_unique(array_merge(
+                $affectedUserIds,
+                User::whereHas('roles', fn ($q) => $q->where('name', 'NationalCoordinator'))->pluck('id')->all()
+            )));
+
             $users = User::whereIn('id', $affectedUserIds)
                 ->whereHas('roles', function ($query) use ($commissionRoles) {
                     $query->whereIn('name', $commissionRoles);
