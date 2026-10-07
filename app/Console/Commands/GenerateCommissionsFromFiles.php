@@ -201,31 +201,9 @@ class GenerateCommissionsFromFiles extends Command
                 ->toArray();
             $matchedPolicyUserIds = array_unique(array_merge($matchedPolicyUserIds, $walletCancelUserIds));
 
-            // Expand to supervisors (up to 5 levels)
-            $affectedUserIds = $matchedPolicyUserIds;
-            $currentIds = $matchedPolicyUserIds;
-            for ($depth = 0; $depth < 5; $depth++) {
-                $supervisorIds = User::whereIn('id', $currentIds)
-                    ->whereNotNull('supervisor_id')
-                    ->pluck('supervisor_id')
-                    ->toArray();
-                $newIds = array_values(array_diff($supervisorIds, $affectedUserIds));
-                if (empty($newIds)) break;
-                $affectedUserIds = array_merge($affectedUserIds, $newIds);
-                $currentIds = $newIds;
-            }
-
-            // LF-1470: a base do Coordenador Nacional é a produção da empresa
-            // inteira — qualquer apólice mexida no ficheiro muda o seu extrato.
-            $affectedUserIds = array_values(array_unique(array_merge(
-                $affectedUserIds,
-                User::whereHas('roles', fn ($q) => $q->where('name', 'NationalCoordinator'))->pluck('id')->all()
-            )));
-
-            $users = User::whereIn('id', $affectedUserIds)
-                ->whereHas('roles', function ($query) use ($commissionRoles) {
-                    $query->whereIn('name', $commissionRoles);
-                })->get();
+            // Supervisores (até 5 níveis) e, LF-1470, sempre os Coordenadores
+            // Nacionais: a base deles é a produção da empresa inteira.
+            $users = CommissionGenerator::usersAffectedByFiles($matchedPolicyUserIds, $commissionRoles);
 
             $this->info("RVS matched " . count($matchedPolicyUserIds) . " policy owners (incl. wallet cancels) → generating for {$users->count()} users (incl. supervisors)");
         } else {

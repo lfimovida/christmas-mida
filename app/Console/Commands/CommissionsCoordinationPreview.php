@@ -2,6 +2,8 @@
 
 namespace App\Console\Commands;
 
+use App\Models\CommissionSetting;
+use App\Models\CommissionSettingAudit;
 use App\Models\RoleHistory;
 use App\Models\User;
 use App\Services\Commissions\ConsultantCommission;
@@ -79,9 +81,9 @@ class CommissionsCoordinationPreview extends Command
                 $type,
                 $g->count(),
                 $this->eur($g->sum('base_api')),
-                $this->pct($g->first()['base_rate']),
+                $this->pct($g->first()['base_rate']) . ' ' . $this->since($g->first()['policy']->insuranceType->slug, 'base_commission', $calc),
                 $this->eur($g->sum('complementary_api')),
-                $this->pct($g->first()['complementary_rate']),
+                $this->pct($g->first()['complementary_rate']) . ' ' . $this->since($g->first()['policy']->insuranceType->slug, 'complementary_commission', $calc),
                 $this->eur($g->sum('total_commission')),
             ])->values()->all();
         if ($rows) {
@@ -109,6 +111,28 @@ class CommissionsCoordinationPreview extends Command
         $this->line(sprintf('Produção própria paga como agente (P): %d linha(s) · %s € (rappel %s €, estornos -%s €)',
             $personal->nrActivePolicies(), $this->eur($personal->commission_receivable),
             $this->eur($personal->bonus_receivable), $this->eur($personal->commission_refund + $personal->bonus_refund)));
+    }
+
+    /**
+     * De quando é a taxa usada no mês: a data da última alteração auditada até
+     * ao fim do mês (é essa que CommissionSetting::getRate() devolve), ou a
+     * criação da definição; «config» quando não há linha nas Definições.
+     */
+    private function since(string $slug, string $key, NationalCoordinatorCommission $calc): string
+    {
+        $endOfMonth = $calc->periodEnd();
+        $setting = CommissionSetting::where('category', 'global')->where('role', 'NationalCoordinator')
+            ->where('insurance_type_slug', $slug)->where('setting_key', $key)->whereNull('user_id')->first();
+        if (! $setting) {
+            return '(config)';
+        }
+        $audit = CommissionSettingAudit::where('commission_setting_id', $setting->id)
+            ->where('created_at', '<=', $endOfMonth->copy()->endOfDay())
+            ->orderByDesc('created_at')->orderByDesc('id')
+            ->first();
+        $since = $audit?->created_at ?? $setting->created_at;
+
+        return '(desde ' . ($since ? Carbon::parse($since)->toDateString() : '—') . ')';
     }
 
     private function eur(float $v): string

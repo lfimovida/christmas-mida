@@ -5,6 +5,7 @@ namespace App\Services\Commissions;
 use App\Models\CommissionPolicy;
 use App\Models\Policy;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -20,7 +21,10 @@ use Illuminate\Support\Facades\Log;
  * Nacional»), por tipo de seguro, base e complementar em separado.
  *
  * As linhas de rede vão para o balde de equipa (tipo `T`): extrato, PDF,
- * exportações e totais já leem `T` como «Comissões Equipa».
+ * exportações e totais já leem `T` como «Comissões Equipa». O NIF do tomador
+ * fica EM BRANCO nessas linhas (RGPD): o coordenador não tem visibilidade
+ * sobre os clientes da empresa inteira; o número da apólice, o tipo, a data
+ * e os valores chegam para conferir o extrato.
  *
  * Quando um coordenador nacional aparece DENTRO da árvore de outro papel (um
  * supervisor que o tem como subordinado), o cálculo é o antigo: a rede da
@@ -81,6 +85,12 @@ class NationalCoordinatorCommission extends BaseCommissionCalculator
             ->get();
     }
 
+    /** Fim do mês da comissão (a data a que as taxas são lidas). */
+    public function periodEnd(): \Carbon\Carbon
+    {
+        return $this->date->copy();
+    }
+
     /** As apólices do próprio coordenador iniciadas no mês (ficam fora da base). */
     public function ownPoliciesInMonth(): Collection
     {
@@ -110,6 +120,7 @@ class NationalCoordinatorCommission extends BaseCommissionCalculator
 
         return [
             'policy' => $policy,
+            'nif' => '',
             'total_api' => $policy->totalApiAt($this->date),
             'total_commission' => $policy->getTotalCommissionAt($this->date, $rates['base'], $rates['complementary']),
             'charged_base_ammount' => $policy->getChargedBaseAmountAt($this->date),
@@ -157,11 +168,13 @@ class NationalCoordinatorCommission extends BaseCommissionCalculator
     /**
      * Estornos da base de rede: a regra dos 12 meses do diretor de equipa
      * (anulação no ciclo deste mês, menos de 12 meses de vida, meses pagos dos
-     * recibos RVS, taxa em vigor na data de início). Só se devolve o que foi
-     * pago: a apólice tem de ter uma linha de rede ativa (T/A, não excluída)
-     * num mês anterior deste coordenador, e ainda nenhuma devolução (T/C).
-     * Sem isto, a primeira anulação de uma apólice de agosto (mês em que o
-     * coordenador nada recebeu) seria descontada.
+     * recibos RVS). Só se devolve o que foi pago: a apólice tem de ter uma
+     * linha de rede ativa (T/A, não excluída) num mês anterior deste
+     * coordenador, e ainda nenhuma devolução (T/C). Sem isto, a primeira
+     * anulação de uma apólice de agosto (mês em que o coordenador nada
+     * recebeu) seria descontada. A taxa do estorno é a que ficou gravada na
+     * linha paga, não a das Definições à data de início: uma taxa tornada
+     * efetiva mais tarde (commissions:set-rate) devolve o que realmente pagou.
      */
     protected function calculateNetworkCancellations(): void
     {
@@ -178,12 +191,13 @@ class NationalCoordinatorCommission extends BaseCommissionCalculator
             ->get();
 
         foreach ($policies as $policy) {
-            if (! $policy->insuranceType || ! $this->wasPaidOnNetwork($policy)) {
+            $paid = $policy->insuranceType ? $this->paidNetworkRow($policy) : null;
+            if (! $paid) {
                 continue;
             }
 
             $cancelDate = \Carbon\Carbon::parse($policy->cancel_date);
-            $rates = $this->getCommissionRatesForPolicy($policy, \Carbon\Carbon::parse($policy->start_date));
+            $rates = ['base' => (float) $paid->base_rate, 'complementary' => (float) $paid->complementary_rate];
             $monthsCompleted = self::monthsCompletedForCancellation($policy, $this->date);
             $monthsRemaining = max(0, 12 - $monthsCompleted);
             $factor = $monthsRemaining / 12;
@@ -192,6 +206,7 @@ class NationalCoordinatorCommission extends BaseCommissionCalculator
 
             $team->addCancelledPolicy([
                 'policy' => $policy,
+                'nif' => '',
                 'total_api' => $policy->totalApiAt($cancelDate),
                 'total_commission' => $toReturn,
                 'charged_base_ammount' => $policy->getChargedBaseAmountAt($cancelDate),
@@ -210,21 +225,41 @@ class NationalCoordinatorCommission extends BaseCommissionCalculator
         }
     }
 
-    private function wasPaidOnNetwork(Policy $policy): bool
+    /**
+     * A linha de rede ativa (T/A, não excluída) que pagou esta apólice a este
+     * coordenador num mês anterior, ou null se não pagou ou já foi devolvida
+     * (T/C). As linhas guardam o número da apólice, não o id: procura-se pelo
+     * número atual e por todos os que a apólice teve (policy_number_changes),
+     * para que uma renumeração entre o pagamento e a anulação não salte o
+     * estorno.
+     */
+    private function paidNetworkRow(Policy $policy): ?CommissionPolicy
     {
+        $numbers = collect([$policy->number]);
+        if ($policy->id) {
+            $changes = DB::table('policy_number_changes')->where('policy_id', $policy->id)->get(['old_number', 'new_number']);
+            $numbers = $numbers->merge($changes->pluck('old_number'))->merge($changes->pluck('new_number'));
+        }
+        $numbers = $numbers->filter()->unique()->values()->all();
+
         $prior = fn ($q) => $q->where(function ($w) {
             $w->where('year', '<', $this->year)
                 ->orWhere(fn ($w2) => $w2->where('year', $this->year)->where('month', '<', $this->month));
         });
 
         $rows = CommissionPolicy::where('user_id', $this->user->id)
-            ->where('policy_number', $policy->number)
+            ->whereIn('policy_number', $numbers)
             ->where('type', 'T')
             ->whereNull('excluded_at')
             ->whereHas('commission', $prior)
-            ->pluck('status');
+            ->orderByDesc('id')
+            ->get();
 
-        return $rows->contains('A') && ! $rows->contains('C');
+        if ($rows->contains('status', 'C')) {
+            return null;
+        }
+
+        return $rows->firstWhere('status', 'A');
     }
 
     protected function computeTotalCommission()

@@ -6,6 +6,8 @@ use App\Models\BusinessSector;
 use App\Models\Commission;
 use App\Models\CommissionPolicy;
 use App\Models\CommissionSetting;
+use App\Models\CommissionSettingAudit;
+use App\Models\GeneralSetting;
 use App\Models\CommissionStatus;
 use App\Models\InsuranceType;
 use App\Models\Policy;
@@ -15,6 +17,8 @@ use App\Models\Supervision;
 use App\Models\User;
 use App\Services\Commissions\BaseCommissionCalculator;
 use App\Services\Commissions\CommissionGenerator;
+use App\Services\Mida\MidaToolRegistry;
+use Illuminate\Support\Facades\DB;
 use App\Services\Commissions\NationalCoordinatorCommission;
 use App\Services\Commissions\OperationsDirectorCommission;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -54,7 +58,7 @@ class NationalCoordinatorNetworkCommissionTest extends TestCase
     {
         parent::setUp();
 
-        foreach (['Consultant', 'TeamDirector', 'NationalCoordinator', 'OperationsDirector'] as $role) {
+        foreach (['Consultant', 'TeamDirector', 'NationalCoordinator', 'OperationsDirector', 'CEO'] as $role) {
             Role::findOrCreate($role, 'web');
         }
         CommissionStatus::firstWhere('slug', 'pending-receipt')
@@ -146,7 +150,8 @@ class NationalCoordinatorNetworkCommissionTest extends TestCase
             'is_reactivated' => false,
             'base_api' => $base,
             'complementary_api' => $comp,
-            'taxpayer_number' => '123456789',
+            // NIF único por apólice: os testes de RGPD procuram-no nos payloads.
+            'taxpayer_number' => (string) fake()->unique()->numberBetween(200000000, 299999999),
             'insurance_type_id' => $this->insuranceType($slug)->id,
             'policy_status_id' => $status->id,
             'user_id' => $owner->id,
@@ -368,5 +373,225 @@ class NationalCoordinatorNetworkCommissionTest extends TestCase
             ->assertExitCode(0);
 
         $this->assertSame($before, [Commission::count(), CommissionPolicy::count()]);
+    }
+
+    // ------------------------------------------------- estorno à taxa paga
+
+    /** Gera setembro, anula a c1 em outubro com 1 mês pago e devolve a apólice. */
+    private function payInSeptemberAndCancelInOctober(): Policy
+    {
+        $policy = $this->companyPolicies[0]; // c1 VH 1000 + 200
+        $this->generate($this->coordA, 9);
+        PolicyPayment::create([
+            'policy_id' => $policy->id, 'receipt_number' => 'R-X-1', 'payment_status' => 'paid',
+            'premium_total' => 100.0, 'premium_commercial' => 100.0,
+            'period_from' => '2026-09-03', 'period_to' => '2026-10-02', 'payment_date' => '2026-09-03',
+        ]);
+        $policy->update(['cancel_date' => '2026-10-15', 'cancellation_cycle_month' => 10, 'cancellation_cycle_year' => 2026]);
+
+        return $policy;
+    }
+
+    private function octoberNetworkClawbacks(): \Illuminate\Support\Collection
+    {
+        $october = $this->generate($this->coordA, 10);
+
+        return $october
+            ? CommissionPolicy::where('commission_id', $october->id)->where('type', 'T')->where('status', 'C')->get()
+            : collect();
+    }
+
+    public function test_network_clawback_uses_the_rate_actually_paid_not_the_settings_at_start_date(): void
+    {
+        $policy = $this->payInSeptemberAndCancelInOctober();
+
+        // A linha de setembro foi paga a 10 %/10 % (ex.: taxa tornada efetiva
+        // depois); as Definições à data de início dizem 5 %/3 %.
+        $paid = CommissionPolicy::where('user_id', $this->coordA->id)->where('policy_number', $policy->number)
+            ->where('type', 'T')->where('status', 'A')->firstOrFail();
+        $paid->update(['base_rate' => 0.10, 'complementary_rate' => 0.10, 'total_commission' => 120.00]);
+
+        $rows = $this->octoberNetworkClawbacks();
+
+        // 120 × 11/12 = 110, não 51,33.
+        $this->assertCount(1, $rows);
+        $this->assertEqualsWithDelta(110.00, (float) $rows->first()->total_commission, 0.01);
+        $this->assertEqualsWithDelta(0.10, (float) $rows->first()->base_rate, 0.0001);
+    }
+
+    public function test_an_excluded_paid_network_row_is_not_clawed_back(): void
+    {
+        $policy = $this->payInSeptemberAndCancelInOctober();
+        CommissionPolicy::where('user_id', $this->coordA->id)->where('policy_number', $policy->number)
+            ->where('type', 'T')->where('status', 'A')->update(['excluded_at' => now(), 'exclusion_reason' => 'teste']);
+
+        $this->assertCount(0, $this->octoberNetworkClawbacks());
+    }
+
+    public function test_a_renumbered_policy_is_still_clawed_back(): void
+    {
+        $policy = $this->payInSeptemberAndCancelInOctober();
+        $old = $policy->number;
+        $policy->update(['number' => '07/999001']);
+        DB::table('policy_number_changes')->insert([
+            'policy_id' => $policy->id, 'old_number' => $old, 'new_number' => '07/999001',
+            'reason' => 'teste', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $rows = $this->octoberNetworkClawbacks();
+
+        $this->assertCount(1, $rows);
+        $this->assertSame('07/999001', $rows->first()->policy_number);
+        $this->assertEqualsWithDelta(51.33, (float) $rows->first()->total_commission, 0.01);
+    }
+
+    // ------------------------------------------------------------------ RGPD
+
+    public function test_network_rows_carry_no_client_nif_while_producers_keep_theirs(): void
+    {
+        $this->generate($this->coordA, 9);
+        $this->generate($this->consultants[1], 9);
+        $companyNifs = collect($this->companyPolicies)->pluck('taxpayer_number')->all();
+
+        $network = CommissionPolicy::where('user_id', $this->coordA->id)->where('type', 'T')->get();
+        $this->assertCount(5, $network);
+        $this->assertSame([''], $network->pluck('nif')->unique()->values()->all());
+
+        // O consultor continua a ver o NIF do seu cliente; o coordenador o das suas.
+        $this->assertSame([$this->companyPolicies[0]->taxpayer_number],
+            CommissionPolicy::where('user_id', $this->consultants[1]->id)->where('type', 'P')->pluck('nif')->all());
+        $this->assertSame([$this->ownPolicy->taxpayer_number],
+            CommissionPolicy::where('user_id', $this->coordA->id)->where('type', 'P')->pluck('nif')->all());
+
+        GeneralSetting::publishCommissionMonth(self::YEAR, self::MONTH);
+
+        // Extrato (página /comissoes): as linhas aparecem, sem NIF de clientes da empresa.
+        $page = $this->actingAs($this->coordA)->get('/comissoes');
+        $page->assertOk();
+        $json = str_replace('\/', '/', json_encode($page->viewData('page')));
+        foreach ($companyNifs as $nif) {
+            $this->assertStringNotContainsString($nif, $json);
+        }
+        $this->assertStringContainsString($this->companyPolicies[0]->number, $json);
+
+        // Mida: a lista de linhas também não leva NIFs.
+        $mida = app(MidaToolRegistry::class)->execute('list_commission_policies', ['year' => self::YEAR, 'month' => self::MONTH, 'type' => 'T'], $this->coordA);
+        $midaJson = str_replace('\/', '/', json_encode($mida, JSON_UNESCAPED_UNICODE));
+        foreach ($companyNifs as $nif) {
+            $this->assertStringNotContainsString($nif, $midaJson);
+        }
+        $this->assertStringContainsString($this->companyPolicies[0]->number, $midaJson);
+    }
+
+    // ------------------------------------------------- geração por ficheiros
+
+    public function test_file_driven_generation_always_includes_the_national_coordinators(): void
+    {
+        $director = $this->makeUser('TeamDirector');
+        $this->consultants[2]->update(['supervisor_id' => $director->id]);
+        $roles = ['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'OperationsDirector', 'CreditTeamManager'];
+
+        // Só o c2 está nos ficheiros RVS.
+        $ids = CommissionGenerator::usersAffectedByFiles([$this->consultants[2]->id], $roles)->pluck('id')->sort()->values()->all();
+
+        $expected = collect([$this->consultants[2]->id, $director->id, $this->coordA->id, $this->coordB->id])->sort()->values()->all();
+        $this->assertSame($expected, $ids);
+    }
+
+    // ------------------------------------------------------- set-rate
+
+    private function ceo(): User
+    {
+        return User::role('CEO')->first() ?? $this->makeUser('CEO');
+    }
+
+    private function setRateArgs(array $extra = []): array
+    {
+        return array_merge([
+            '--role' => 'NationalCoordinator', '--category' => 'global', '--type' => 'home-life',
+            '--key' => 'base_commission', '--value' => '0.10', '--effective' => '2026-09-01',
+            '--by' => $this->ceo()->id,
+        ], $extra);
+    }
+
+    private function vhBaseSetting(): CommissionSetting
+    {
+        return CommissionSetting::where('category', 'global')->where('role', 'NationalCoordinator')
+            ->where('insurance_type_slug', 'home-life')->where('setting_key', 'base_commission')->firstOrFail();
+    }
+
+    public function test_set_rate_makes_a_rate_effective_from_a_past_month_with_an_audit_row(): void
+    {
+        $this->artisan('commissions:set-rate', $this->setRateArgs(['--confirm' => true]))
+            ->expectsOutputToContain('Valor atual: 0.05 · novo: 0.10 · efetivo desde 2026-09-01')
+            ->expectsOutputToContain('Gravado.')
+            ->assertExitCode(0);
+
+        $setting = $this->vhBaseSetting();
+        $this->assertSame('0.10', $setting->setting_value);
+        $audit = CommissionSettingAudit::where('commission_setting_id', $setting->id)->sole();
+        $this->assertSame(['0.05', '0.10', $this->ceo()->id], [$audit->old_value, $audit->new_value, (int) $audit->changed_by]);
+        $this->assertSame('2026-09-01 00:00:00', $audit->created_at->toDateTimeString());
+        $this->assertStringContainsString('retroativo', $audit->change_reason);
+
+        // Agosto continua a 5 %, setembro passa a 10 %.
+        $this->assertSame('0.05', CommissionSetting::getRate('global', 'NationalCoordinator', 'home-life', 'base_commission', \Carbon\Carbon::parse('2026-08-31')));
+        $this->assertSame('0.10', CommissionSetting::getRate('global', 'NationalCoordinator', 'home-life', 'base_commission', \Carbon\Carbon::parse('2026-09-30')));
+
+        // E chega ao cálculo de setembro: VH base 2300 × 10 % + 200 × 3 % + SH 11 = 247.
+        $summary = (new NationalCoordinatorCommission($this->coordA, self::MONTH, self::YEAR))->calculate();
+        $this->assertEqualsWithDelta(247.0, $summary->getTeam()->commission_receivable, 0.001);
+
+        // A pré-visualização diz que taxa usou e desde quando.
+        $this->artisan('commissions:coordination-preview', ['year' => 2026, 'month' => 9])
+            ->expectsOutputToContain('10 % (desde 2026-09-01)')
+            ->expectsOutputToContain('Comissão de coordenação: 247,00 €')
+            ->assertExitCode(0);
+    }
+
+    public function test_set_rate_dry_run_writes_nothing_and_no_flag_is_refused(): void
+    {
+        $this->artisan('commissions:set-rate', $this->setRateArgs(['--dry-run' => true]))
+            ->expectsOutputToContain('Depois (previsto)')
+            ->expectsOutputToContain('nada foi gravado')
+            ->assertExitCode(0);
+        $this->artisan('commissions:set-rate', $this->setRateArgs())
+            ->expectsOutputToContain('Recusado')
+            ->assertExitCode(1);
+
+        $this->assertSame('0.05', $this->vhBaseSetting()->setting_value);
+        $this->assertSame(0, CommissionSettingAudit::count());
+    }
+
+    public function test_set_rate_validates_like_the_settings_page(): void
+    {
+        $consultant = $this->consultants[1];
+        $cases = [
+            ['--value' => '5'],                       // 500 %: não é fração
+            ['--key' => 'api_threshold'],             // não é uma taxa
+            ['--type' => 'nao-existe'],               // definição inexistente
+            ['--effective' => '2099-01-01'],          // futuro
+            ['--effective' => '01/09/2026'],          // formato
+            ['--by' => $consultant->id],              // sem acesso às Definições
+        ];
+        foreach ($cases as $extra) {
+            $this->artisan('commissions:set-rate', array_merge($this->setRateArgs(['--confirm' => true]), $extra))->assertExitCode(1);
+        }
+        $this->assertSame('0.05', $this->vhBaseSetting()->setting_value);
+        $this->assertSame(0, CommissionSettingAudit::count());
+    }
+
+    public function test_set_rate_refuses_when_the_setting_changed_after_the_effective_date(): void
+    {
+        CommissionSettingAudit::create([
+            'commission_setting_id' => $this->vhBaseSetting()->id, 'old_value' => '0.04', 'new_value' => '0.05',
+            'changed_by' => $this->ceo()->id, 'change_reason' => 'página', 'created_at' => '2026-09-15 10:00:00',
+        ]);
+
+        $this->artisan('commissions:set-rate', $this->setRateArgs(['--confirm' => true]))
+            ->expectsOutputToContain('já foi alterada depois de 2026-09-01')
+            ->assertExitCode(1);
+        $this->assertSame('0.05', $this->vhBaseSetting()->setting_value);
+        $this->assertSame(1, CommissionSettingAudit::count());
     }
 }
