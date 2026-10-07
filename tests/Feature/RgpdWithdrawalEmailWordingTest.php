@@ -139,8 +139,45 @@ class RgpdWithdrawalEmailWordingTest extends TestCase
         $this->assertStringContainsString('bancos sobre este cliente', $with);
     }
 
+    /**
+     * LF-100375 — o aviso à equipa depois da purga trazia o nome e o email do
+     * titular para `notifications` e para o log de emails: os dados apagados
+     * reapareciam na caixa de notificações. Só o número do processo e ids.
+     */
+    public function test_the_staff_notice_after_a_purge_leaves_no_name_or_email_anywhere(): void
+    {
+        $consent = $this->consentedProcess('Confidencial Zyx', 'confidencial.zyx@teste.pt');
+        $logged = [];
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Log\Events\MessageLogged::class, function ($e) use (&$logged) {
+            $logged[] = $e->message . json_encode($e->context);
+        });
+
+        $this->assertSame(
+            RgpdConsentWithdrawalService::RESULT_OK,
+            RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'))
+        );
+
+        $needles = ['Confidencial', 'Zyx', 'confidencial.zyx'];
+        $notifications = DB::table('notifications')->get();
+        $this->assertNotEmpty(
+            $notifications->filter(fn ($n) => str_contains((string) $n->data, 'rgpd_consent_expired')),
+            'âncora: o aviso à equipa foi criado'
+        );
+        $haystacks = [
+            'notifications' => $notifications->pluck('data')->implode('|'),
+            'proposal_email_logs' => json_encode(DB::table('proposal_email_logs')->get()),
+            'log' => implode('|', $logged),
+        ];
+        foreach ($haystacks as $where => $text) {
+            foreach ($needles as $needle) {
+                $this->assertStringNotContainsStringIgnoringCase($needle, $text, "«{$needle}» ficou em {$where}");
+            }
+        }
+        $this->assertStringContainsString('9002', $haystacks['notifications'], 'o aviso refere o número do processo');
+    }
+
     /** Um processo de um titular com consentimento assinado, pronto a ser retirado. */
-    private function consentedProcess(): ProposalRgpdConsent
+    private function consentedProcess(string $name = 'Joana Martins', string $email = 'joana@teste.pt'): ProposalRgpdConsent
     {
         $this->seed(\Database\Seeders\RolesSeeder::class);
         $this->seed(\Database\Seeders\EmailNotificationTypesSeeder::class);
@@ -155,15 +192,15 @@ class RgpdWithdrawalEmailWordingTest extends TestCase
         ]);
         $details = FundingProposal::create(['proposal_id' => $proposal->id, 'financing_type' => 'Crédito Pessoal', 'requested_capital' => 100000]);
         $holder = (new AccountHolder())->forceFill([
-            'funding_proposal_id' => $details->id, 'name' => 'Joana Martins', 'email' => 'joana@teste.pt',
+            'funding_proposal_id' => $details->id, 'name' => $name, 'email' => $email,
             'phone_number' => '912345678', 'first_holder' => true,
         ]);
         $holder->save();
 
         $consent = new ProposalRgpdConsent();
         $consent->forceFill([
-            'proposal_id' => $proposal->id, 'account_holder_id' => $holder->id, 'client_name' => 'Joana Martins',
-            'client_email' => 'joana@teste.pt', 'client_nif' => '245678913', 'token' => \Illuminate\Support\Str::random(48),
+            'proposal_id' => $proposal->id, 'account_holder_id' => $holder->id, 'client_name' => $name,
+            'client_email' => $email, 'client_nif' => '245678913', 'token' => \Illuminate\Support\Str::random(48),
             'sent_at' => now()->subDays(3), 'signed_at' => now()->subDays(2),
         ])->save();
 
