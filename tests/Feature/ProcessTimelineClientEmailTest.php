@@ -312,39 +312,172 @@ class ProcessTimelineClientEmailTest extends TestCase
         $this->assertStringContainsString('caixa de email de', $items[0]['channel']['label']);
     }
 
-    public function test_a_mailbox_that_refuses_the_password_falls_back_to_the_platform_once(): void
+    /**
+     * A caixa dela com um SMTP de guião: cada envio consome o próximo passo —
+     * null = sai (fica em $sent), uma exceção = o transporte lança-a. Os
+     * códigos são os que o Symfony põe (UnexpectedResponseException leva o
+     * código da resposta; a falha do handleAuth, 535).
+     *
+     * @param  array<int, \Throwable|null>  $plan
+     */
+    private function scriptedMailbox(array $plan): object
     {
-        $p = $this->process();
-        $this->connectMailbox($this->gc, 'Segredo123');
-        $this->app->instance(SmtpMailerFactory::class, new class extends SmtpMailerFactory {
-            public int $made = 0;
+        $factory = new class($plan) extends SmtpMailerFactory {
+            public array $sent = [];
+
+            public function __construct(public array $plan)
+            {
+            }
 
             public function make(string $email, string $password): MailerContract
             {
-                $this->made++;
-                $transport = new class extends AbstractTransport {
+                $factory = $this;
+                $transport = new class($factory) extends AbstractTransport {
+                    public function __construct(private object $factory)
+                    {
+                        parent::__construct();
+                    }
+
                     protected function doSend(SentMessage $message): void
                     {
-                        throw new TransportException('Expected response code "235" but got code "535", with message "535 5.7.8 Error: authentication failed".');
+                        $step = array_shift($this->factory->plan);
+                        if ($step instanceof \Throwable) {
+                            throw $step;
+                        }
+                        $this->factory->sent[] = $message;
                     }
 
                     public function __toString(): string
                     {
-                        return 'falha://535';
+                        return 'guiao://caixa';
                     }
                 };
 
                 return new \Illuminate\Mail\Mailer('caixa', app('view'), $transport, app('events'));
             }
-        });
+        };
+        $this->app->instance(SmtpMailerFactory::class, $factory);
+
+        return $factory;
+    }
+
+    private static function authRefused(): TransportException
+    {
+        return new TransportException('Failed to authenticate on SMTP server with username "gc.ana@lfimovida.pt" using the following authenticators: "LOGIN". Authenticator "LOGIN" returned "Expected response code "235" but got code "535", with message "535 5.7.8 Error: authentication failed".".', 535);
+    }
+
+    public function test_a_mailbox_that_refuses_the_password_falls_back_to_the_platform_once(): void
+    {
+        $p = $this->process();
+        $this->connectMailbox($this->gc, 'Segredo123');
+        $box = $this->scriptedMailbox([self::authRefused(), self::authRefused()]);
 
         $res = $this->send($this->gc, $p)->assertOk()->assertJson(['via' => 'platform']);
         $this->assertStringContainsString('recusou a palavra-passe', (string) $res->json('warning'));
-        // Os dois titulares receberam UMA vez, pela plataforma.
+        $this->assertStringContainsString('pela plataforma para Joana Martins e Pedro Martins', (string) $res->json('warning'));
+        // Os dois titulares receberam UMA vez, pela plataforma; a caixa só foi
+        // tentada no primeiro (depois da recusa, já nem se tenta).
         Mail::assertSent(ProcessClientEmailMail::class, 2);
+        Mail::assertSent(ProcessClientEmailMail::class, fn ($m) => $m->hasTo('joana.martins@cliente.test'));
+        Mail::assertSent(ProcessClientEmailMail::class, fn ($m) => $m->hasTo('pedro.martins@cliente.test'));
+        $this->assertCount(1, $box->plan, 'a caixa foi tentada uma vez');
+        $this->assertSame([], $box->sent);
         $this->assertSame(ProcessClientEmail::VIA_PLATFORM, ProcessClientEmail::sole()->sent_via);
         $this->assertSame(0, ProcessEmail::count(), 'nada saiu pela caixa: nada no fio dela');
         $this->assertSame([], $this->imap->appended);
+    }
+
+    public function test_a_non_auth_mailbox_error_fails_the_send_and_never_falls_back_to_the_platform(): void
+    {
+        $p = $this->process();
+        $this->connectMailbox($this->gc, 'Segredo123');
+        // A ligação cai depois do DATA: o email pode ter saído. Repetir pela
+        // plataforma arriscava o cliente recebê-lo duas vezes.
+        $this->scriptedMailbox([
+            new TransportException('Connection to "smtp.caixa.test:465" has been closed unexpectedly.'),
+            new TransportException('Connection to "smtp.caixa.test:465" has been closed unexpectedly.'),
+        ]);
+
+        $res = $this->send($this->gc, $p)->assertStatus(422);
+        $this->assertStringContainsString('NÃO foi enviado', $res->json('errors.send.0'));
+        Mail::assertNothingSent();
+        $this->assertSame(ProcessClientEmail::STATUS_FAILED, ProcessClientEmail::sole()->status);
+        // LF-1133: a falha fica visível onde a equipa a procura, uma por titular.
+        $this->assertSame(2, ProposalEmailLog::where('proposal_id', $p->id)->where('email_type_key', ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE)->count());
+    }
+
+    public function test_a_550_whose_text_contains_535_is_not_a_password_refusal(): void
+    {
+        $p = $this->process();
+        $this->connectMailbox($this->gc, 'Segredo123');
+        // Âncora: o texto tem «535», o código é 550 (o que o Symfony põe na exceção).
+        $rcpt = new \Symfony\Component\Mailer\Exception\UnexpectedResponseException('Expected response code "250/251/252" but got code "550", with message "550 5.1.1 <joana.535@cliente.test>: Recipient address rejected".', 550);
+        $this->assertStringContainsString('535', $rcpt->getMessage());
+        $this->scriptedMailbox([$rcpt, null]);
+
+        $res = $this->send($this->gc, $p)->assertOk()->assertJson(['via' => 'mailbox']);
+        $this->assertStringNotContainsString('palavra-passe', (string) $res->json('warning'));
+        $this->assertStringContainsString('Não saiu para Joana Martins', (string) $res->json('warning'));
+        Mail::assertNothingSent();
+    }
+
+    public function test_holders_already_sent_by_mailbox_keep_their_sent_copy_when_a_later_one_is_refused(): void
+    {
+        $p = $this->process();
+        $this->connectMailbox($this->gc, 'Segredo123');
+        $box = $this->scriptedMailbox([null, self::authRefused()]);
+
+        $res = $this->send($this->gc, $p)->assertOk();
+        $warning = (string) $res->json('warning');
+        $this->assertStringContainsString('saiu pela tua caixa para Joana Martins', $warning);
+        $this->assertStringContainsString('pela plataforma para Pedro Martins', $warning);
+        // Joana: uma vez, pela caixa (com a cópia nos Enviados e no fio dela); Pedro: uma vez, pela plataforma.
+        $this->assertCount(1, $box->sent);
+        $this->assertSame('joana.martins@cliente.test', $box->sent[0]->getEnvelope()->getRecipients()[0]->getAddress());
+        Mail::assertSent(ProcessClientEmailMail::class, 1);
+        Mail::assertSent(ProcessClientEmailMail::class, fn ($m) => $m->hasTo('pedro.martins@cliente.test'));
+        $this->assertCount(1, $this->imap->appended);
+        $this->assertSame(1, ProcessEmail::where('user_id', $this->gc->id)->where('direction', 'out')->count());
+    }
+
+    public function test_an_inbound_email_with_a_message_id_equal_to_ours_is_never_hidden(): void
+    {
+        $p = $this->process();
+        $this->connectMailbox($this->gc, 'Segredo123');
+        $this->send($this->gc, $p, ['to' => ['holder1']])->assertOk()->assertJson(['via' => 'mailbox']);
+        $linkId = ProcessClientEmailLink::sole()->message_id;
+        // Um recebido (na caixa de outra pessoa) com o nosso Message-ID forjado.
+        $other = $this->staff('CreditManager', 'cm@lfimovida.pt');
+        $forged = ProcessEmail::create([
+            'proposal_id' => $p->id, 'user_id' => $other->id, 'direction' => 'in', 'message_id' => $linkId,
+            'message_id_hash' => ProcessEmail::hashMessageId($linkId), 'from_email' => 'x@fora.test',
+            'to' => [['email' => $other->email, 'name' => null]], 'subject' => 'Forjado', 'body_text' => 'olá',
+            'matched_by' => 'token', 'sent_at' => now(),
+        ]);
+
+        $items = collect($this->emailsChip($this->gc, $p)->json('items'));
+        // A cópia DELA continua escondida (uma entrada do envio)…
+        $this->assertSame(1, $items->where('source', 'client_email')->count());
+        $this->assertSame(['email:' . $forged->id], $items->where('source', 'email')->pluck('key')->values()->all());
+    }
+
+    public function test_the_emails_chip_count_matches_the_entries_shown(): void
+    {
+        $p = $this->process();
+        $this->send($this->gc, $p, ['to' => ['holder1']])->assertOk();
+        $token = ProcessClientEmailLink::latest('id')->value('token');
+        auth()->logout();
+        $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => [
+            UploadedFile::fake()->createWithContent('a.pdf', $this->pdfBytes('A')),
+            UploadedFile::fake()->createWithContent('b.pdf', $this->pdfBytes('B')),
+        ]])->assertSessionHasNoErrors();
+
+        $r = $this->emailsChip($this->gc, $p);
+        $chip = collect($r->json('chips'))->firstWhere('key', 'email');
+        // O número do filtro (soma das suas fontes, visibleChips) = entradas desenhadas.
+        $count = array_sum(array_map(fn ($s) => (int) $r->json("counts.$s"), $chip['sources']));
+        $this->assertSame(2, count($r->json('items')), 'o envio e UMA resposta com dois ficheiros');
+        $this->assertSame(count($r->json('items')), $count);
     }
 
     public function test_the_mailbox_switch_off_in_email_settings_sends_through_the_platform(): void

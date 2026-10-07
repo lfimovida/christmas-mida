@@ -99,14 +99,23 @@ class ClientEmailMailbox
         return $sent?->getSymfonySentMessage()?->toString();
     }
 
+    /** Os códigos SMTP de uma recusa de autenticação (RFC 4954). */
+    public const AUTH_CODES = [530, 534, 535];
+
     /**
      * O SMTP recusou a palavra-passe: nada saiu, por isso pode sair pela
      * plataforma sem o cliente o receber duas vezes. Qualquer outro erro
      * (pode ter saído a meio) NÃO volta a ser tentado por outro caminho.
+     *
+     * Pelo CÓDIGO da resposta que o transporte do Symfony põe na exceção
+     * (UnexpectedResponseException / a falha do EsmtpTransport::handleAuth,
+     * 535 por omissão) e nunca pelo texto: um «550 <joana.535@…> rejected»
+     * leva «535» no texto e não é uma recusa de palavra-passe (revisão A).
      */
     public static function isAuthFailure(\Throwable $e): bool
     {
-        return preg_match('/\b(535|534|530)\b|authenticat/i', $e->getMessage()) === 1;
+        return $e instanceof \Symfony\Component\Mailer\Exception\TransportExceptionInterface
+            && in_array((int) $e->getCode(), self::AUTH_CODES, true);
     }
 
     /**

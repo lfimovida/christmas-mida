@@ -451,9 +451,10 @@ class ProcessClientEmailController extends Controller
         $mailboxRefused = false;
         $raws = [];
         $viaMailbox = []; // Message-ID => [destinatários] dos que saíram pela caixa
+        $viaPlatformAfterRefusal = []; // quem recebeu pela plataforma depois de a caixa recusar
         $usedVia = null;
         $usedFrom = null;
-        $deliver = function (array $toRecipients, ?string $replyUrl, ?string $deadline, string $messageId, ?string $copyFor = null) use ($build, $sender, $gcSender, $proposal, $user, &$box, $mailbox, &$mailer, &$mailboxRefused, &$raws, &$viaMailbox, &$usedVia, &$usedFrom) {
+        $deliver = function (array $toRecipients, ?string $replyUrl, ?string $deadline, string $messageId, ?string $copyFor = null) use ($build, $sender, $gcSender, $proposal, $user, &$box, $mailbox, &$mailer, &$mailboxRefused, &$raws, &$viaMailbox, &$viaPlatformAfterRefusal, &$usedVia, &$usedFrom) {
             if ($box) {
                 try {
                     $mailer ??= $mailbox->mailer($box);
@@ -485,6 +486,11 @@ class ProcessClientEmailController extends Controller
                 },
                 ['proposal_id' => $proposal->id, 'email' => ProcessClientEmailService::TYPE_KEY],
             );
+            if ($mailboxRefused) {
+                foreach ($toRecipients as $r) {
+                    $viaPlatformAfterRefusal[] = $r['name'] ?: $r['email'];
+                }
+            }
         };
 
         // Uma retirada RGPD pode terminar DEPOIS do commit acima e a meio dos
@@ -596,12 +602,23 @@ class ProcessClientEmailController extends Controller
                 $isCopy = $messageId === $email->message_id && $cc !== [];
                 $mailbox->record($user, $proposal, $mailboxBox, (string) $messageId, ($isCopy ? 'Cópia: ' : '') . $email->subject, (string) $email->body, $recipients);
             }
-            if (! $mailboxRefused) {
-                $mailbox->copyToSentAfterResponse($mailboxBox, $raws);
-            }
+            // Os que JÁ saíram pela caixa têm a sua cópia nos Enviados, mesmo que
+            // a caixa tenha recusado a palavra-passe num destinatário seguinte
+            // (revisão A do #575): $raws só tem os que saíram por ela.
+            $mailbox->copyToSentAfterResponse($mailboxBox, $raws);
         }
         if ($mailboxRefused) {
-            $warnings[] = 'A tua caixa de email recusou a palavra-passe: o email saiu pela plataforma. Volta a ligar a caixa.';
+            // Por onde saiu cada um, sem dizer «pela plataforma» de quem saiu pela caixa.
+            $byMailbox = [];
+            foreach ($viaMailbox as $recipients) {
+                foreach ($recipients as $r) {
+                    $byMailbox[] = $r['name'] ?: $r['email'];
+                }
+            }
+            $warnings[] = 'A tua caixa de email recusou a palavra-passe'
+                . ($byMailbox ? ': saiu pela tua caixa para ' . implode(' e ', $byMailbox) . ' e' : ':')
+                . ($viaPlatformAfterRefusal ? ' pela plataforma para ' . implode(' e ', $viaPlatformAfterRefusal) . '.' : ' o resto não saiu.')
+                . ' Volta a ligar a caixa.';
         }
 
         Log::info('Email ao cliente enviado a partir do processo', [

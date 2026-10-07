@@ -40,14 +40,21 @@ final class EmailSource extends TimelineSource
         // LF-1469: um «Enviar email» ao cliente que saiu pela caixa dela fica
         // também no fio dela (process_emails, com o Message-ID desse email).
         // Na timeline já aparece como UMA entrada do envio (ClientEmailSource):
-        // a cópia aqui sai, para não o mostrar duas vezes.
+        // a cópia aqui sai, para não o mostrar duas vezes. Só a cópia DELA —
+        // enviada, na caixa de quem fez o envio (revisão A do #575): um email
+        // recebido com um Message-ID forjado igual ao nosso nunca se esconde.
         return ProcessEmail::query()->where('process_emails.proposal_id', $c->proposal->id)
-            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('process_client_email_links')
-                ->whereColumn('process_client_email_links.proposal_id', 'process_emails.proposal_id')
-                ->whereColumn('process_client_email_links.message_id', 'process_emails.message_id'))
-            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('process_client_emails')
-                ->whereColumn('process_client_emails.proposal_id', 'process_emails.proposal_id')
-                ->whereColumn('process_client_emails.message_id', 'process_emails.message_id'));
+            ->where(fn ($w) => $w->where('process_emails.direction', '!=', ProcessEmail::DIRECTION_OUT)
+                ->orWhere(fn ($own) => $own
+                    ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('process_client_email_links')
+                        ->join('process_client_emails', 'process_client_emails.id', '=', 'process_client_email_links.process_client_email_id')
+                        ->whereColumn('process_client_email_links.proposal_id', 'process_emails.proposal_id')
+                        ->whereColumn('process_client_email_links.message_id', 'process_emails.message_id')
+                        ->whereColumn('process_client_emails.user_id', 'process_emails.user_id'))
+                    ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('process_client_emails')
+                        ->whereColumn('process_client_emails.proposal_id', 'process_emails.proposal_id')
+                        ->whereColumn('process_client_emails.message_id', 'process_emails.message_id')
+                        ->whereColumn('process_client_emails.user_id', 'process_emails.user_id'))));
     }
 
     protected function applyFilters(Builder $q, TimelineQuery $f): void
