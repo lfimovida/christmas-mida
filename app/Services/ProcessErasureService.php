@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Http\Controllers\ProcessManagementController;
 use App\Models\MarketingConsent;
 use App\Models\ProposalRgpdConsent;
 use Illuminate\Support\Facades\DB;
@@ -37,42 +38,76 @@ class ProcessErasureService
     ];
 
     /**
-     * Dentro da transacção, DEPOIS de $proposal->delete(): em MyISAM estas
-     * tabelas não entram no rollback, por isso apagá-las por último estreita a
-     * janela em que um erro repõe o processo mas já não os seus dados.
+     * Dentro da transacção, ANTES de $proposal->delete(): os ids a apagar e os
+     * caminhos das FINEs antigas. Com as FKs ligadas (InnoDB), o delete do
+     * processo anula `proposal_rgpd_consents.proposal_id` (nullOnDelete) e apaga
+     * em cascata `fine_extractions`, por isso um `where proposal_id = X` feito
+     * depois já não encontra nada; com elas desligadas (MyISAM em dev/prod) nada
+     * muda. Recolher antes e apagar por id depois é correcto nos dois casos.
      *
      * Consentimentos RGPD: só os sem `rejected_at`. Os que têm são a PROVA do
      * Art. 7 (já anonimizados pela retirada: IPs, token) e ficam de propósito.
-     * Marketing: só o `credit_process` ligado a esses consentimentos; o do
-     * formulário público antigo (`financing`) é outra base legal e fica.
+     * FINEs `fine/{hash}.pdf` (11/08 a 23/08): a linha é o único ponteiro, por
+     * isso o caminho é lido aqui e o ficheiro apagado depois do commit.
+     *
+     * @return array{rows: array<string, list<int>>, consent_ids: list<int>, fine_paths: list<string>}
      */
-    public static function deleteRowsFor(int $proposalId): void
+    public static function collectFor(int $proposalId): array
     {
+        $rows = [];
         foreach (self::TABLES_BY_PROPOSAL_ID as $table) {
             if (Schema::hasTable($table)) {
-                DB::table($table)->where('proposal_id', $proposalId)->delete();
+                $rows[$table] = DB::table($table)->where('proposal_id', $proposalId)->pluck('id')->all();
             }
         }
 
-        $consentIds = ProposalRgpdConsent::where('proposal_id', $proposalId)
-            ->whereNull('rejected_at')
-            ->pluck('id');
+        return [
+            'rows'        => $rows,
+            'consent_ids' => ProposalRgpdConsent::where('proposal_id', $proposalId)
+                ->whereNull('rejected_at')
+                ->pluck('id')
+                ->all(),
+            'fine_paths'  => ProcessManagementController::fineFilePathsOutsideDirectory($proposalId),
+        ];
+    }
 
-        if ($consentIds->isNotEmpty()) {
+    /**
+     * Dentro da transacção, DEPOIS de $proposal->delete(), com o que collectFor()
+     * recolheu: em MyISAM estas tabelas não entram no rollback, por isso
+     * apagá-las por último estreita a janela em que um erro repõe o processo mas
+     * já não os seus dados. Apaga por id, nunca por proposal_id (ver collectFor).
+     *
+     * Marketing: só o `credit_process` ligado aos consentimentos apagados; o do
+     * formulário público antigo (`financing`) é outra base legal e fica.
+     */
+    public static function deleteRowsFor(array $collected): void
+    {
+        foreach ($collected['rows'] as $table => $ids) {
+            foreach (array_chunk($ids, 500) as $chunk) {
+                DB::table($table)->whereIn('id', $chunk)->delete();
+            }
+        }
+
+        $consentIds = $collected['consent_ids'];
+        if ($consentIds !== []) {
             MarketingConsent::query()
                 ->where('source', MarketingConsent::SOURCE_CREDIT_PROCESS)
                 ->where('consentable_type', (new ProposalRgpdConsent)->getMorphClass())
-                ->whereIn('consentable_id', $consentIds->all())
+                ->whereIn('consentable_id', $consentIds)
                 ->delete();
 
-            ProposalRgpdConsent::whereIn('id', $consentIds->all())->delete();
+            ProposalRgpdConsent::whereIn('id', $consentIds)->delete();
         }
     }
 
-    /** Depois do commit: FINEs e pastas do processo, nos dois discos, com o retorno verificado. */
-    public static function deleteFolderFor(int $proposalId): void
+    /**
+     * Depois do commit: FINEs (a pasta e os ficheiros antigos recolhidos antes de
+     * as linhas saírem) e as pastas do processo, nos dois discos, com o retorno
+     * verificado.
+     */
+    public static function deleteFolderFor(int $proposalId, array $collected): void
     {
-        \App\Http\Controllers\ProcessManagementController::purgeFines($proposalId);
+        ProcessManagementController::purgeFines($proposalId, $collected['fine_paths']);
 
         foreach (['private', 'public'] as $diskName) {
             foreach (['proposals', 'bank-attachments', 'client-report-insurance'] as $root) {

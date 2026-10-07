@@ -30,6 +30,30 @@ class DeleteCreditProcessErasesRgpdTest extends TestCase
 {
     use RefreshDatabase;
 
+    /**
+     * Fixo no teste, não lido do serviço: tirar uma tabela da lista do serviço
+     * tem de pôr isto a vermelho.
+     */
+    private const EXPECTED_TABLES = [
+        'proposal_email_logs',
+        'bank_fines',
+        'fine_extractions',
+        'proposal_client_reports',
+        'proposal_bank_managers',
+        'mida_message_proposals',
+        'proposal_bank_responses',
+        'bank_send_drafts',
+        'scheduled_bank_sends',
+    ];
+
+    /**
+     * Desligadas: dev/prod (MyISAM), onde não há FK a apagar nem a anular e o
+     * cascade/nullOnDelete não esconde a falta do apagamento em código.
+     * Ligadas (a subclasse ...WithForeignKeysTest): uma instalação InnoDB, onde o
+     * delete do processo anula/apaga as ligações antes de o serviço as ler.
+     */
+    protected bool $foreignKeys = false;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -39,9 +63,9 @@ class DeleteCreditProcessErasesRgpdTest extends TestCase
         BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
         Storage::fake('private');
         Storage::fake('public');
-        // Dev/prod têm tabelas MyISAM: não há FK a apagar nem a anular. Aqui (InnoDB)
-        // desliga-se, senão o cascade/nullOnDelete escondia a falta do apagamento em código.
-        Schema::disableForeignKeyConstraints();
+        $this->foreignKeys
+            ? Schema::enableForeignKeyConstraints()
+            : Schema::disableForeignKeyConstraints();
     }
 
     public function test_process_page_delete_erases_everything_of_that_process_only(): void
@@ -85,6 +109,13 @@ class DeleteCreditProcessErasesRgpdTest extends TestCase
     public function test_only_credit_process_marketing_is_deleted_and_public_form_rows_stay(): void
     {
         $p = $this->makeProcess('a@x.pt');
+        // O mesmo consentimento que o credit_process apagado: só o `source` os distingue.
+        $consent = ProposalRgpdConsent::where('client_email', "{$p->id}@c.pt")->firstOrFail();
+        MarketingConsent::create([
+            'email' => "fin-rgpd{$p->id}@marketing.pt", 'source' => 'financing', 'consent_text' => 'texto', 'consented' => true,
+            'consented_at' => now(), 'consentable_type' => $consent->getMorphClass(), 'consentable_id' => $consent->id,
+            'unsubscribe_token' => bin2hex(random_bytes(8)),
+        ]);
         MarketingConsent::create([
             'email' => "fin{$p->id}@marketing.pt", 'source' => 'financing', 'consent_text' => 'texto', 'consented' => true,
             'consented_at' => now(), 'consentable_type' => (new Proposal)->getMorphClass(), 'consentable_id' => $p->id,
@@ -94,19 +125,21 @@ class DeleteCreditProcessErasesRgpdTest extends TestCase
         $this->actingAs($this->makeUser('CEO'))->delete(route('process.delete', $p->id))->assertSuccessful();
 
         $this->assertSame(1, MarketingConsent::where('email', "fin{$p->id}@marketing.pt")->count(), 'outra base legal: fica');
+        $this->assertSame(1, MarketingConsent::where('email', "fin-rgpd{$p->id}@marketing.pt")->count(), 'financing do mesmo consentimento: fica');
         $this->assertSame(0, MarketingConsent::where('email', "{$p->id}@marketing.pt")->count());
     }
 
     public function test_no_row_with_the_proposal_id_is_left_in_the_named_tables(): void
     {
+        $this->assertEqualsCanonicalizing(self::EXPECTED_TABLES, ProcessErasureService::TABLES_BY_PROPOSAL_ID);
         $p = $this->makeProcess('a@x.pt');
-        foreach (ProcessErasureService::TABLES_BY_PROPOSAL_ID as $table) {
+        foreach (self::EXPECTED_TABLES as $table) {
             $this->assertGreaterThan(0, DB::table($table)->where('proposal_id', $p->id)->count(), "fixture {$table}");
         }
 
         $this->actingAs($this->makeUser('CEO'))->delete(route('process.delete', $p->id))->assertSuccessful();
 
-        foreach (ProcessErasureService::TABLES_BY_PROPOSAL_ID as $table) {
+        foreach (self::EXPECTED_TABLES as $table) {
             $this->assertSame(0, DB::table($table)->where('proposal_id', $p->id)->count(), $table);
         }
         foreach (['private', 'public'] as $disk) {
@@ -145,6 +178,11 @@ class DeleteCreditProcessErasesRgpdTest extends TestCase
         $this->assertSame(0, MarketingConsent::where('email', "{$p->id}@marketing.pt")->count(), 'marketing');
         $this->assertFalse(Storage::disk('private')->exists("proposals/{$p->id}/x/file.txt"));
         $this->assertTrue(Storage::disk('private')->directoryMissing("proposals/{$p->id}"), 'pasta');
+        foreach (['private', 'public'] as $disk) {
+            foreach (["fine/bank{$p->id}.pdf", "fine/ext{$p->id}.pdf"] as $path) {
+                $this->assertTrue(Storage::disk($disk)->missing($path), "FINE antiga {$disk}:{$path}");
+            }
+        }
     }
 
     private function assertKept(Proposal $p): void
@@ -155,6 +193,11 @@ class DeleteCreditProcessErasesRgpdTest extends TestCase
         $this->assertSame(1, ProposalStatusHistory::where('proposal_id', $p->id)->count());
         $this->assertSame(1, MarketingConsent::where('email', "{$p->id}@marketing.pt")->count());
         $this->assertTrue(Storage::disk('private')->exists("proposals/{$p->id}/x/file.txt"));
+        $this->assertTrue(Storage::disk('private')->exists("fine/bank{$p->id}.pdf"));
+        $this->assertTrue(Storage::disk('private')->exists("fine/ext{$p->id}.pdf"));
+        foreach (self::EXPECTED_TABLES as $table) {
+            $this->assertGreaterThan(0, DB::table($table)->where('proposal_id', $p->id)->count(), "kept {$table}");
+        }
     }
 
     private function makeUser(string $role): User
@@ -205,16 +248,22 @@ class DeleteCreditProcessErasesRgpdTest extends TestCase
             'proposal_id' => $proposal->id, 'proposal_status_id' => $status->id, 'user_id' => User::factory()->create()->id, 'description' => 'x',
         ]);
         Storage::disk('private')->put("proposals/{$proposal->id}/x/file.txt", 'x');
-        foreach (ProcessErasureService::TABLES_BY_PROPOSAL_ID as $table) {
+        foreach (self::EXPECTED_TABLES as $table) {
             if ($table !== 'proposal_email_logs') {
                 $this->seedRow($table, $proposal->id);
             }
         }
+        // As FINEs de 11/08 a 23/08: `fine/{hash}.pdf`, fora de fines/<id>; a linha é o
+        // único ponteiro (e fine_extractions sai em cascata com FKs ligadas).
+        DB::table('bank_fines')->where('proposal_id', $proposal->id)->update(['path' => "fine/bank{$proposal->id}.pdf"]);
+        DB::table('fine_extractions')->where('proposal_id', $proposal->id)->update(['stored_path' => "fine/ext{$proposal->id}.pdf"]);
         foreach (['private', 'public'] as $disk) {
             foreach (['bank-attachments', 'client-report-insurance', 'fines'] as $root) {
                 Storage::disk($disk)->put("{$root}/{$proposal->id}/f.pdf", 'x');
             }
             Storage::disk($disk)->put("proposals/{$proposal->id}/legacy.pdf", 'x');
+            Storage::disk($disk)->put("fine/bank{$proposal->id}.pdf", 'x');
+            Storage::disk($disk)->put("fine/ext{$proposal->id}.pdf", 'x');
         }
 
         return $proposal;
