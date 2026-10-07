@@ -90,4 +90,54 @@ test('o anexo da nota usa o campo pt-PT da plataforma, não o do browser', () =>
     assert.doesNotMatch(src, /<input[^>]*type="file"[^>]*accept=\{WHATSAPP_ATTACHMENT_ACCEPT\}/s, 'nenhum input nativo para o anexo');
 });
 
+// LF-1465 — «Transcrever» numa nota de voz.
+const voice = { ...stored, kind: 'audio', mime: 'audio/ogg', name: 'voz.ogg', can_save: false };
+
+test('uma nota de voz com endereço de transcrição mostra o botão «Transcrever»', () => {
+    const html = renderPage(WhatsAppMedia, { media: { ...voice, transcribe_url: '/processos/7/whatsapp/mensagens/9/transcrever', transcription: null }, messageId: 9, proposalId: 7 });
+    assert.ok(/<button[^>]*>Transcrever<\/button>/.test(html), html);
+    assert.ok(!html.includes('data-testid="whatsapp-transcription"'), html);
+});
+
+test('com texto guardado aparece o texto sob a nota e já não há botão', () => {
+    const html = renderPage(WhatsAppMedia, { media: { ...voice, transcribe_url: null, transcription: 'Bom dia, envio o recibo.', transcribed_at_formatted: '04-10-2026 16:00' }, messageId: 9, proposalId: 7 });
+    assert.ok(html.includes('Bom dia, envio o recibo.'), html);
+    assert.ok(html.includes('Transcrição · 04-10-2026 16:00'), html);
+    assert.ok(!html.includes('>Transcrever<'), html);
+});
+
+test('sem endereço nem texto (sem serviço configurado) não há botão; fora das notas de voz também não', () => {
+    const noUrl = renderPage(WhatsAppMedia, { media: { ...voice, transcribe_url: null, transcription: null }, messageId: 9, proposalId: 7 });
+    assert.ok(!noUrl.includes('Transcrever'), noUrl);
+    const doc = renderPage(WhatsAppMedia, { media: { ...stored, transcribe_url: '/x' }, messageId: 9, proposalId: 7 });
+    assert.ok(!doc.includes('Transcrever'), doc);
+});
+
+test('um áudio escondido (sem permissão) não deixa texto nem botão no HTML', () => {
+    const html = renderPage(WhatsAppMedia, { media: { kind: 'audio', status: 'stored', hidden: true }, messageId: 9, proposalId: 7 });
+    assert.ok(!html.includes('Transcrever') && !html.includes('Transcrição'), html);
+});
+
+test('sem fala: «Sem fala detetada» e «Tentar de novo»; o painel segue as props (useEffect)', () => {
+    const html = renderPage(WhatsAppMedia, { media: { ...voice, transcribe_url: '/x', transcription: null, transcription_no_speech: true }, messageId: 9, proposalId: 7 });
+    assert.ok(html.includes('Sem fala detetada'), html);
+    assert.ok(/<button[^>]*>Tentar de novo<\/button>/.test(html), html);
+    const src = readFileSync(new URL('../../resources/js/Components/ProcessManagement/WhatsAppMedia.jsx', import.meta.url), 'utf8');
+});
+
+test('áudio pending transporta status, tentativa, erro e endpoint de polling', () => {
+    const html = renderPage(WhatsAppMedia, { media: { ...voice, transcribe_url: '/transcrever', transcription_status_url: '/estado', transcription_status: 'pending', transcription_attempt: 'synthetic-attempt', transcription_error: null }, messageId: 9, proposalId: 7 });
+    assert.match(html, /A transcrever/);
+    assert.match(html, /disabled/);
+    const src = readFileSync(new URL('../../resources/js/Components/ProcessManagement/WhatsAppMedia.jsx', import.meta.url), 'utf8');
+    assert.match(src, /axios\.get\(transcriptionStatusUrl\)/);
+    assert.match(src, /transcription_attempt/);
+});
+
+test('a falha mostra a frase do servidor, ou uma genérica em pt-PT', () => {
+    assert.strictEqual(mod.transcriptionErrorMessage({ response: { data: { message: 'O serviço de transcrição está ocupado.' } } }), 'O serviço de transcrição está ocupado.');
+    assert.match(mod.transcriptionErrorMessage(new Error('Network Error')), /Não foi possível transcrever/);
+    assert.match(mod.transcriptionErrorMessage({ response: { data: { message: '' } } }), /Não foi possível transcrever/);
+});
+
 console.log(`\n${passed} ok`);

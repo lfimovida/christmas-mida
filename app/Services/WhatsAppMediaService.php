@@ -966,6 +966,13 @@ class WhatsAppMediaService
         'media_id'              => null,
         'media_error'           => null,
         'media_next_attempt_at' => null,
+        // LF-1465 — o que o cliente disse, escrito: sai com a mensagem.
+        'transcription_status'  => null,
+        'transcription_attempt' => null,
+        'transcription_started_at' => null,
+        'transcription_error'   => null,
+        'transcription'         => null,
+        'transcribed_at'        => null,
     ];
 
     /**

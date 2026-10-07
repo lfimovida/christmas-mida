@@ -40,6 +40,13 @@ class AppServiceProvider extends ServiceProvider
             }
         );
 
+        // LF-1465 — a transcrição das notas de voz do WhatsApp (Azure Speech);
+        // os testes trocam-no por um falso.
+        $this->app->bind(
+            \App\Services\Speech\SpeechTranscriber::class,
+            \App\Services\Speech\AzureSpeechTranscriber::class
+        );
+
         // LF-100372 — as caixas de email das gestoras lêem-se por IMAP; os
         // testes do poller trocam o conector por um falso.
         $this->app->bind(
@@ -111,6 +118,10 @@ class AppServiceProvider extends ServiceProvider
         // and (for the simulators) no CSRF, so they are the widest-open door on
         // the site — a per-IP cap is the baseline defence the #195 review asked
         // for (LF-100096). Generous enough for a real person filling forms.
+        // LF-1465 — «Transcrever» (cada chamada ao Azure custa dinheiro): 20/min por
+        // utilizador, contador só desta rota.
+        RateLimiter::for('whatsapp-transcribe', fn (Request $request) => Limit::perMinute(20)->by('whatsapp-transcribe:' . ($request->user()?->id ?? $request->ip())));
+
         RateLimiter::for('public-forms', function (Request $request) {
             return Limit::perMinute(20)->by($request->ip());
         });
