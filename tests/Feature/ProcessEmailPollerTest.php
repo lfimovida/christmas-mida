@@ -626,8 +626,73 @@ class ProcessEmailPollerTest extends TestCase
 
         $this->poller()->pollMailbox($mailbox->id);
 
-        $this->assertSame([$live->id], ProcessEmail::whereNotNull('proposal_id')->pluck('proposal_id')->all());
+        // Nada entra, nem como email da caixa sem processo (revisão A do #574).
+        $this->assertSame([$live->id], ProcessEmail::pluck('proposal_id')->all());
         $this->assertSame([], Storage::disk('private')->allFiles(AttachmentStore::DIRECTORY . '/' . $proposal->id));
+        $this->assertSame([], Storage::disk('private')->allFiles(AttachmentStore::DIRECTORY . '/' . AttachmentStore::MAILBOX_DIRECTORY));
+    }
+
+    /**
+     * LF-100454 — the same for a reply (no token) to one of our emails of a
+     * withdrawn process, from either folder.
+     */
+    public function test_a_reply_to_our_email_of_a_withdrawn_process_is_not_kept_in_her_mailbox_either(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        // One of our ids that has a log row (the platform's send) …
+        $logged = \App\Services\BankEmailCorrelation::messageId($proposal);
+        ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => 'documents_sent_to_bank',
+            'recipient_email' => 'simulacoes@bpi.test', 'recipient_name' => 'BPI', 'subject' => '[LF-5001]',
+            'message_id' => $logged, 'context' => ['bank_name' => 'BPI'], 'sent_at' => now()->subDays(2),
+        ]);
+        // … and one with only the shape of ours (its row anonymised or gone).
+        $shapeOnly = \App\Services\BankEmailCorrelation::messageId($proposal);
+        $proposal->update(['stage' => 'Recusado RGPD']);
+        $mailbox = $this->connectMailbox($gc);
+
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => 'Re: documentos', 'in_reply_to' => $logged, 'body' => 'NIF 245678913']));
+        $this->imap->deliver($gc->email, $this->rawEmail(['from' => $gc->email, 'subject' => 'Re: Re: documentos', 'references' => '<' . $shapeOnly . '>']), 'Sent');
+        // Anchor: an unrelated email still enters her mailbox.
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => 'Jantar']));
+
+        $this->poller()->pollMailbox($mailbox->id);
+
+        $this->assertSame(['Jantar'], ProcessEmail::pluck('subject')->all());
+    }
+
+    /**
+     * LF-100454 — an erased process (deleted, its emails with it): reconnecting
+     * the mailbox, or a UIDVALIDITY reset, re-reads the window, and the
+     * erased client's emails must not come back as unlinked mailbox emails.
+     */
+    public function test_an_erased_process_is_not_reimported_after_a_reconnect_or_a_uidvalidity_reset(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $mailbox = $this->connectMailbox($gc);
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] FINE', 'attachments' => [['a.pdf', 'application/pdf', $this->pdfBytes()]]]));
+        $this->poller()->pollMailbox($mailbox->id);
+        $this->assertSame(1, ProcessEmail::where('proposal_id', $proposal->id)->count());
+
+        // The process is erased: rows go, files go, the proposal row goes.
+        AttachmentStore::deleteRowsFor($proposal->id);
+        AttachmentStore::purgeFilesFor($proposal->id);
+        DB::table('proposals')->where('id', $proposal->id)->delete();
+
+        // UIDVALIDITY reset: the window is read again.
+        $this->imap->resetUidValidity($gc->email, 'INBOX', 777);
+        $this->due($mailbox);
+        $this->poller()->pollMailbox($mailbox->id);
+        $this->assertSame(0, ProcessEmail::count());
+
+        // Disconnect + reconnect: the first-read window again.
+        $mailbox->forceFill(['folders' => null, 'next_poll_at' => now()->subMinute()])->save();
+        $this->poller()->pollMailbox($mailbox->id);
+
+        $this->assertSame(0, ProcessEmail::count());
+        $this->assertSame([], Storage::disk('private')->allFiles(AttachmentStore::DIRECTORY));
     }
 
     public function test_auth_failures_back_off_then_stop_and_alert_her_once(): void
@@ -734,6 +799,33 @@ class ProcessEmailPollerTest extends TestCase
         $this->assertSame(0, $this->imap->opens);
         $this->assertSame(0, ProcessEmail::whereNotNull('proposal_id')->count());
         // A credencial de quem já não a usa não fica guardada.
+        $this->assertSame(0, DB::table('user_mailboxes')->count());
+    }
+
+    /**
+     * LF-100454 (revisão A do #574): losing access also forgets the copy of
+     * her mailbox — the unlinked emails, their files and the bell rows —
+     * while the emails of a process stay with the process.
+     */
+    public function test_losing_access_forgets_her_mailbox_copy_but_not_the_process_emails(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $mailbox = $this->connectMailbox($gc);
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] do processo']));
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => 'Pessoal', 'attachments' => [['p.pdf', 'application/pdf', $this->pdfBytes()]]]));
+        $this->poller()->pollMailbox($mailbox->id);
+        $this->assertSame(1, ProcessEmail::whereNull('proposal_id')->count());
+        $this->assertNotSame([], Storage::disk('private')->allFiles(AttachmentStore::DIRECTORY . '/' . AttachmentStore::MAILBOX_DIRECTORY));
+        $this->assertSame(1, DB::table('notifications')->where('type', \App\Notifications\MailboxNewEmailNotification::class)->where('data', 'like', '%Pessoal%')->count());
+
+        $gc->syncRoles(['Consultant']);
+        $this->due($mailbox);
+        $this->poller()->pollMailbox($mailbox->id);
+
+        $this->assertSame([$proposal->id], ProcessEmail::pluck('proposal_id')->all());
+        $this->assertSame([], Storage::disk('private')->allFiles(AttachmentStore::DIRECTORY . '/' . AttachmentStore::MAILBOX_DIRECTORY));
+        $this->assertSame(0, DB::table('notifications')->where('type', \App\Notifications\MailboxNewEmailNotification::class)->count());
         $this->assertSame(0, DB::table('user_mailboxes')->count());
     }
 }

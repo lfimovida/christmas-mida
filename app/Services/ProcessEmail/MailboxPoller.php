@@ -299,6 +299,15 @@ class MailboxPoller
                 // Todos os emails entram (LF-100454); $match diz se é de um
                 // processo dela.
                 $match = $this->matcher->match($owner, $headerMap);
+
+                // Aponta para um processo com o consentimento retirado ou
+                // apagado: não entra NADA (nem como email sem processo). Só o
+                // UID fica em log.
+                if ($match === null && $this->matcher->refusedForRgpd($headerMap)) {
+                    Log::info('Email da caixa não guardado: aponta para um processo retirado ou apagado (RGPD)', ['mailbox_id' => $mailbox->id, 'uid' => $uid]);
+                    $lastUid = max($lastUid, $uid);
+                    continue;
+                }
                 if ($bodies >= self::MAX_BODIES_PER_RUN) {
                     $completed = false;
                     break;

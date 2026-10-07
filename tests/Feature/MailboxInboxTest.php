@@ -511,4 +511,149 @@ class MailboxInboxTest extends TestCase
 
         $this->assertEqualsCanonicalizing(['Recente', 'Do processo'], ProcessEmail::pluck('subject')->all());
     }
+
+    // ------------------------------------------------------------------
+    // Revisão A do #574: a limpeza diária, os ficheiros, o sino, o IDOR
+    // ------------------------------------------------------------------
+
+    /** Um email sem processo, com um PDF no disco e a entrada do sino. */
+    private function unlinkedWithFile($owner, array $attrs = []): array
+    {
+        $email = $this->storeUnlinked($owner, $attrs);
+        AttachmentStore::storeFor($email, [['filename' => 'doc.pdf', 'mime' => 'application/pdf', 'content' => $this->pdfBytes()]]);
+        $owner->notifications()->create([
+            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'type' => MailboxNewEmailNotification::class,
+            'data' => ['type' => 'mailbox_new_email', 'data' => ['group' => 'g' . $email->id, 'from' => 'Amigo', 'subject' => $email->subject, 'count' => 1, 'email_id' => $email->id]],
+        ]);
+
+        return [$email, ProcessEmailAttachment::where('process_email_id', $email->id)->sole()->path];
+    }
+
+    private function bells($owner): int
+    {
+        return DB::table('notifications')->where('notifiable_id', $owner->id)->where('type', MailboxNewEmailNotification::class)->count();
+    }
+
+    public function test_the_prune_deletes_the_file_on_disk_and_the_bell_of_the_email(): void
+    {
+        config(['process_email.mailbox_retention_days' => 90]);
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $mailbox = $this->connectMailbox($gc);
+        [, $oldPath] = $this->unlinkedWithFile($gc, ['subject' => 'Velho', 'sent_at' => now()->subDays(91)]);
+        [, $newPath] = $this->unlinkedWithFile($gc, ['subject' => 'Recente', 'sent_at' => now()->subDays(1)]);
+
+        $this->poller()->pollMailbox($mailbox->id);
+
+        Storage::disk('private')->assertMissing($oldPath);
+        Storage::disk('private')->assertExists($newPath);
+        $this->assertSame(['Recente'], ProcessEmail::pluck('subject')->all());
+        $this->assertSame(1, ProcessEmailAttachment::count());
+        $this->assertSame(1, $this->bells($gc));
+    }
+
+    public function test_the_daily_sweep_prunes_an_auth_failed_mailbox_the_poller_no_longer_reads(): void
+    {
+        config(['process_email.mailbox_retention_days' => 90]);
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $mailbox = $this->connectMailbox($gc);
+        $mailbox->forceFill(['status' => UserMailbox::STATUS_AUTH_FAILED, 'next_poll_at' => null])->save();
+        [, $oldPath] = $this->unlinkedWithFile($gc, ['subject' => 'Velho', 'sent_at' => now()->subDays(200)]);
+        $this->unlinkedWithFile($gc, ['subject' => 'Recente', 'sent_at' => now()->subDays(2)]);
+
+        // O poller não lhe toca (auth_failed)…
+        $this->artisan('process-email:poll')->assertSuccessful();
+        $this->assertSame(2, ProcessEmail::count());
+
+        // …a limpeza diária sim.
+        $this->artisan('process-email:sweep-mailboxes')->assertSuccessful();
+
+        $this->assertSame(['Recente'], ProcessEmail::pluck('subject')->all());
+        Storage::disk('private')->assertMissing($oldPath);
+        $this->assertSame(1, $this->bells($gc));
+        $this->assertSame(1, UserMailbox::count(), 'a caixa dela fica (só o prazo)');
+    }
+
+    public function test_the_daily_sweep_forgets_the_mailbox_of_someone_who_lost_access_even_when_auth_failed(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $mailbox = $this->connectMailbox($gc);
+        $mailbox->forceFill(['status' => UserMailbox::STATUS_AUTH_FAILED, 'next_poll_at' => null])->save();
+        [, $path] = $this->unlinkedWithFile($gc, ['subject' => 'Recente', 'sent_at' => now()->subDays(2)]);
+        ProcessEmail::create([
+            'proposal_id' => $proposal->id, 'user_id' => $gc->id, 'direction' => 'in', 'folder' => 'INBOX',
+            'message_id_hash' => sha1('p'), 'subject' => 'Do processo', 'matched_by' => 'token', 'sent_at' => now(),
+        ]);
+        $gc->syncRoles(['Consultant']);
+
+        $this->artisan('process-email:sweep-mailboxes')->assertSuccessful();
+
+        $this->assertSame(['Do processo'], ProcessEmail::pluck('subject')->all());
+        Storage::disk('private')->assertMissing($path);
+        $this->assertSame(0, $this->bells($gc));
+        $this->assertSame(0, UserMailbox::count(), 'a credencial de quem perdeu o acesso sai');
+    }
+
+    public function test_the_daily_sweep_forgets_rows_left_without_a_mailbox_and_survives_the_switch_off(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $other = $this->staff('CreditTeamManager', 'outra.gc@lfimovida.pt');
+        $this->connectMailbox($other);
+        // Gravado por uma leitura que acabou depois de ela desligar: sem caixa.
+        [, $path] = $this->unlinkedWithFile($gc, ['subject' => 'Órfão', 'sent_at' => now()->subDay()]);
+        $this->storeUnlinked($other, ['subject' => 'Da outra', 'sent_at' => now()->subDay()]);
+
+        // Com o email desligado, a regra de quem pode usar a caixa diz «ninguém»:
+        // isso não é perder o acesso, a caixa da outra fica.
+        config(['process_email.enabled' => false]);
+        $this->artisan('process-email:sweep-mailboxes')->assertSuccessful();
+
+        $this->assertSame(['Da outra'], ProcessEmail::pluck('subject')->all());
+        Storage::disk('private')->assertMissing($path);
+        $this->assertSame(0, $this->bells($gc));
+        $this->assertSame(1, UserMailbox::count());
+    }
+
+    public function test_the_daily_sweep_deletes_orphan_files_left_by_a_failed_delete(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $this->connectMailbox($gc);
+        [, $kept] = $this->unlinkedWithFile($gc, ['sent_at' => now()->subDay()]);
+        $disk = Storage::disk('private');
+        $orphan = AttachmentStore::directoryFor(null, $gc->id) . '/' . \Illuminate\Support\Str::uuid() . '.pdf';
+        $fresh = AttachmentStore::directoryFor(null, $gc->id) . '/' . \Illuminate\Support\Str::uuid() . '.pdf';
+        $disk->put($orphan, 'x');
+        $disk->put($fresh, 'x');
+        touch($disk->path($orphan), time() - 7200);
+        touch($disk->path($kept), time() - 7200);
+
+        $this->artisan('process-email:sweep-mailboxes')->assertSuccessful();
+
+        $disk->assertMissing($orphan);
+        $disk->assertExists($kept);
+        // Um ficheiro acabado de escrever (a linha ainda vem a caminho) fica.
+        $disk->assertExists($fresh);
+    }
+
+    public function test_another_gestora_gets_404_on_her_attachment_link_and_forward(): void
+    {
+        $a = $this->staff('CreditTeamManager', 'gc.a@lfimovida.pt');
+        $b = $this->staff('CreditTeamManager', 'gc.b@lfimovida.pt');
+        [$bProcess] = $this->creditProcess($b, '7001');
+        $this->connectMailbox($a);
+        $this->connectMailbox($b);
+        [$email] = $this->unlinkedWithFile($a, ['subject' => 'Privado de A']);
+        $attachment = ProcessEmailAttachment::sole();
+
+        // Âncora: a dona abre o anexo.
+        $this->actingAs($a)->get(route('process-email.attachment', ['attachmentId' => $attachment->id]))->assertOk();
+
+        $this->actingAs($b)->get(route('process-email.attachment', ['attachmentId' => $attachment->id]))->assertNotFound();
+        $this->actingAs($b)->post(route('process-email.link', ['emailId' => $email->id]), ['proposal_id' => $bProcess->id])->assertNotFound();
+        $this->actingAs($b)->postJson(route('process-email.send'), ['mode' => 'forward', 'email_id' => $email->id, 'to' => ['fora@fora.test'], 'body' => 'x'])->assertNotFound();
+
+        $this->assertNull($email->fresh()->proposal_id);
+        $this->assertSame([], $this->smtp->sent());
+    }
 }

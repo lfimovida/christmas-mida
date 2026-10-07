@@ -73,6 +73,15 @@ Schedule::command('process-email:poll')
     // reminders that share this schedule:run (as whatsapp:retry-media).
     ->runInBackground();
 
+// LF-100454 — a retenção dos emails da caixa sem processo (90 dias, desligar,
+// perda de acesso), para todas as caixas, também as paradas em auth_failed
+// que o poller já não lê. Ver MailboxRetention.
+Schedule::command('process-email:sweep-mailboxes')
+    ->dailyAt('03:40')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // Envios agendados de documentos aos bancos. Corre a cada minuto para respeitar
 // a hora escolhida pela GC; só processa agendamentos "pending" já vencidos.
 Schedule::command('banks:send-scheduled')

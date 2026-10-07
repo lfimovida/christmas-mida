@@ -422,7 +422,7 @@ class RgpdRetentionInventoryTest extends TestCase
 
         // --- LF-100372 / LF-100393: email dos processos ---
         'process_emails.subject'                     => self::PURGED_TEXT . ' (purgeProcessEmails)',
-        'process_emails.body_text'                   => self::PURGED_TEXT . ' (purgeProcessEmails)',
+        'process_emails.body_text'                   => self::PURGED_TEXT . ' (purgeProcessEmails); sem processo (LF-100454): 90 dias / desligar / perda de acesso — ::MAILBOX_RETENTION',
         'process_emails.from_name'                   => self::PURGED_TEXT . ' (purgeProcessEmails)',
         'process_emails.from_email'                  => self::PURGED_TEXT . ' (purgeProcessEmails) num email recebido; fica quando é de um banco (contacto profissional) ou num enviado (a própria gestora)',
         'process_emails.to'                          => self::PURGED_TEXT . ' (purgeProcessEmails)',
@@ -436,7 +436,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'process_emails.matched_by'                  => 'mantida: como foi ligado ao processo (token/resposta/plataforma)',
         'process_emails.bank_name'                   => 'mantida: que banco escreveu',
         'process_email_attachments.original_name'    => self::PURGED_TEXT . ' (purgeProcessEmails)',
-        'process_email_attachments.path'             => self::PURGED_TEXT . ' (purgeProcessEmails: o ficheiro sai do disco com a pasta do processo)',
+        'process_email_attachments.path'             => self::PURGED_TEXT . ' (purgeProcessEmails: o ficheiro sai do disco com a pasta do processo); sem processo (LF-100454): com o email — ::MAILBOX_RETENTION',
         'process_email_attachments.sha256'           => self::PURGED_TEXT . ' (purgeProcessEmails)',
         'process_email_attachments.mime'             => 'mantida: que tipo de ficheiro era',
         'process_email_attachments.status'           => 'mantida: fica «purged»',
@@ -842,6 +842,43 @@ class RgpdRetentionInventoryTest extends TestCase
             foreach ($bucket as $table => $reason) {
                 $this->assertNotSame('', trim((string) $reason), "`{$table}` está classificada sem motivo.");
             }
+        }
+    }
+
+    /**
+     * LF-100454 — a OUTRA retenção de process_emails e process_email_attachments:
+     * os emails da caixa da gestora que NÃO estão ligados a um processo
+     * (proposal_id NULL). A retirada de consentimento não os alcança (não são
+     * de nenhum processo; um email que aponta para um processo retirado ou
+     * apagado nem chega a entrar — ProcessEmailMatcher::refusedForRgpd). A
+     * regra deles é a da caixa:
+     *  - corpo, assunto, endereços e anexos: 90 dias (mailbox_retention_days),
+     *    ou até ela desligar a caixa, ou até perder o acesso;
+     *  - as entradas do sino desses emails (remetente e assunto) vão com eles;
+     *  - um ficheiro que o disco não apagou é apanhado no sweep seguinte;
+     *  - garantido pela limpeza DIÁRIA, para todas as caixas, em qualquer estado.
+     * Marcador => ficheiro onde tem de estar.
+     */
+    private const MAILBOX_RETENTION = [
+        "->whereNull('proposal_id')->where('sent_at','<',now()->subDays(\$days))" => 'app/Services/ProcessEmail/MailboxRetention.php',
+        'ProcessEmailAttachment::whereIn(\'process_email_id\',$ids)->whereNull(\'proposal_id\')->delete();' => 'app/Services/ProcessEmail/MailboxRetention.php',
+        "->whereIn('data->data->email_id',\$gone)->delete();" => 'app/Services/ProcessEmail/MailboxRetention.php',
+        'if(!ProcessEmailAccess::eligible($user)){' => 'app/Services/ProcessEmail/MailboxRetention.php',
+        'self::sweepOrphanFiles()' => 'app/Services/ProcessEmail/MailboxRetention.php',
+        "Schedule::command('process-email:sweep-mailboxes')->dailyAt(" => 'routes/console.php',
+        'MailboxRetention::forgetMailbox((int)$user->id);' => 'app/Http/Controllers/ProcessEmailController.php',
+        '$this->matcher->refusedForRgpd($headerMap)' => 'app/Services/ProcessEmail/MailboxPoller.php',
+    ];
+
+    public function test_the_mailbox_copy_has_its_own_retention_and_it_is_scheduled(): void
+    {
+        foreach (self::MAILBOX_RETENTION as $marker => $file) {
+            $flat = preg_replace('/\s+/', '', file_get_contents(base_path($file)));
+            $this->assertStringContainsString(
+                preg_replace('/\s+/', '', $marker),
+                $flat,
+                "A retenção dos emails da caixa sem processo (LF-100454) perdeu um passo em {$file}: {$marker}",
+            );
         }
     }
 

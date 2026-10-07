@@ -76,6 +76,83 @@ class ProcessEmailMatcher
         return null;
     }
 
+    /**
+     * LF-100454 (revisão A do #574) — um email que aponta para um processo
+     * com o consentimento RGPD retirado, ou para um processo apagado, NÃO
+     * entra de todo, nem como email da caixa sem processo: entrava com o
+     * corpo e os anexos do cliente que pediu para ser esquecido, e voltava a
+     * entrar depois de cada religação da caixa ou mudança de UIDVALIDITY (o
+     * hash do Message-ID apagado já não o deduplica).
+     *
+     * Aponta para um processo quando:
+     *  - responde a um email nosso (um id lf.<processo>.… do nosso domínio,
+     *    ou um email guardado num processo) cujo processo foi retirado ou já
+     *    não existe;
+     *  - o assunto tem um token [LF-…] de um processo retirado, ou de um
+     *    número/«P<id>» que já não existe (só a plataforma escreve tokens).
+     *
+     * Para RECUSAR basta a forma do id (não é autenticação: o pior que um id
+     * forjado faz é o email não entrar na cópia da caixa — continua no servidor
+     * de email). Para LIGAR, o match() continua a exigir uma linha que existe.
+     *
+     * @param  array<string, string>  $headers
+     */
+    public function refusedForRgpd(array $headers): bool
+    {
+        $references = array_values(array_unique(array_merge(
+            MimeParser::messageIds($headers['in-reply-to'] ?? ''),
+            MimeParser::messageIds($headers['references'] ?? '')
+        )));
+
+        foreach ($references as $id) {
+            $proposalId = BankEmailCorrelation::proposalIdFromMessageId($id);
+            if ($proposalId !== null && self::goneOrWithdrawn(Proposal::whereKey($proposalId)->value('stage'), Proposal::whereKey($proposalId)->exists())) {
+                return true;
+            }
+        }
+
+        if ($references !== []) {
+            $variants = [];
+            foreach ($references as $id) {
+                $variants[] = $id;
+                $variants[] = '<' . $id . '>';
+            }
+            foreach (ProposalEmailLog::whereIn('message_id', $variants)->distinct()->pluck('proposal_id') as $proposalId) {
+                if (self::goneOrWithdrawn(Proposal::whereKey($proposalId)->value('stage'), Proposal::whereKey($proposalId)->exists())) {
+                    return true;
+                }
+            }
+        }
+
+        $hashes = array_values(array_filter(array_map(fn ($id) => ProcessEmail::hashMessageId($id), $references)));
+        if ($hashes !== []) {
+            $proposalIds = ProcessEmail::whereIn('message_id_hash', $hashes)->whereNotNull('proposal_id')->distinct()->pluck('proposal_id');
+            foreach ($proposalIds as $proposalId) {
+                $stage = Proposal::whereKey($proposalId)->value('stage');
+                if (self::goneOrWithdrawn($stage, Proposal::whereKey($proposalId)->exists())) {
+                    return true;
+                }
+            }
+        }
+
+        $reference = BankEmailCorrelation::processReferenceFromSubject(MimeParser::decodeHeader($headers['subject'] ?? ''));
+        if ($reference !== null && $reference !== '') {
+            $stages = preg_match('/^P(\d+)$/i', $reference, $m)
+                ? Proposal::whereKey((int) $m[1])->pluck('stage')
+                : Proposal::where('number', $reference)->pluck('stage');
+            if ($stages->isEmpty() || $stages->contains('Recusado RGPD')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function goneOrWithdrawn(?string $stage, bool $exists): bool
+    {
+        return ! $exists || $stage === 'Recusado RGPD';
+    }
+
     private function usable(User $owner, ?Proposal $proposal): bool
     {
         return $proposal !== null
