@@ -76,7 +76,11 @@ test('caixa ligada: lista com remetente, assunto, por ler e o número do process
 test('«atualizado há X» vem da última leitura do scheduler', () => {
     const iso = new Date(Date.now() - 3 * 60000).toISOString();
     assert.match(html({ mailbox: mailbox({ last_success_iso: iso }) }), /atualizado há 3 minutos/);
-    assert.match(html({ mailbox: mailbox({ refresh_pending: true, last_success_iso: iso }) }), /a ler a caixa…/);
+    // pedido: as duas coisas; nunca só «a ler…» (scheduler parado = sem fim)
+    const pending = html({ mailbox: mailbox({ refresh_pending: true, last_success_iso: iso }) });
+    assert.match(pending, /atualizado há 3 minutos · a ler a caixa…/);
+    const old = new Date(Date.now() - 3 * 24 * 3600000).toISOString();
+    assert.match(html({ mailbox: mailbox({ last_success_iso: old }) }), /atualizado há 3 dias/);
     assert.match(html(), /à espera da primeira leitura/);
 });
 
@@ -108,6 +112,14 @@ test('email aberto de um processo: link para o processo, sem «Ligar»', () => {
     assert.match(out, /data-testid="process-link"/);
     assert.match(out, /Processo 5001 — abrir/);
     assert.doesNotMatch(out, /data-testid="link-to-process"/);
+});
+
+test('o estado de envio de cada email vem do servidor (o caminho por onde sai)', () => {
+    const out = html({ selected: detail({ send: { allowed: true, reason: null, from: 'gc@lfimovida.pt' } }), send: { allowed: false, reason: 'caixa desligada', from: 'gc@lfimovida.pt' } });
+    assert.match(out, />Responder</);
+    const off = html({ selected: detail({ send: { allowed: false, reason: 'O envio de emails a partir dos processos está desligado em Definições de Email.', from: 'gc@lfimovida.pt' } }) });
+    assert.doesNotMatch(off, />Responder</);
+    assert.match(off, /a partir dos processos está desligado/);
 });
 
 test('envio desligado: sem botões de resposta, com o motivo', () => {

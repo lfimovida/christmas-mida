@@ -71,7 +71,8 @@ function MailboxPanel({ mailbox, now }) {
                         <span className="font-bold text-red-700">deixou de aceitar a palavra-passe</span>
                     ) : (
                         <span className="text-xs text-gray-500" data-testid="updated-ago">
-                            {mailbox.refresh_pending ? "a ler a caixa…" : ago || "à espera da primeira leitura (até um minuto)"}
+                            {ago || "à espera da primeira leitura (até um minuto)"}
+                            {mailbox.refresh_pending ? " · a ler a caixa…" : ""}
                             {mailbox.last_error && !failed ? ` · última tentativa falhou: ${mailbox.last_error}` : ""}
                         </span>
                     )}
@@ -293,7 +294,10 @@ function LinkToProcess({ email }) {
     );
 }
 
-function EmailDetail({ email, send, onCompose, backHref }) {
+function EmailDetail({ email, send: pageSend, onCompose, backHref }) {
+    // O servidor diz por onde a resposta a ESTE email sai (pelo processo ou
+    // pela caixa) e se esse interruptor está ligado.
+    const send = email.send || pageSend;
     const [showQuoted, setShowQuoted] = useState(false);
     const { own, quoted } = useMemo(() => splitQuoted(email.body), [email.body]);
     const refused = email.attachments.filter((a) => a.status !== "stored").length;
@@ -504,7 +508,7 @@ export default function Inbox({ auth, mailbox, emails, selected, filters, unread
                         )}
                     </div>
                 </div>
-                {composer && <Composer key={`${composer.mode}-${composer.email?.id ?? "new"}`} mode={composer.mode} email={composer.email} send={send} onClose={() => setComposer(null)} />}
+                {composer && <Composer key={`${composer.mode}-${composer.email?.id ?? "new"}`} mode={composer.mode} email={composer.email} send={composer.email?.send || send} onClose={() => setComposer(null)} />}
             </AuthenticatedLayout>
         </>
     );

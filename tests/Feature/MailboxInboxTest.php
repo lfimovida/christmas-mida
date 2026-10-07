@@ -656,4 +656,75 @@ class MailboxInboxTest extends TestCase
         $this->assertNull($email->fresh()->proposal_id);
         $this->assertSame([], $this->smtp->sent());
     }
+
+    // ------------------------------------------------------------------
+    // Revisão B do #574
+    // ------------------------------------------------------------------
+
+    public function test_a_dead_scheduler_never_shows_reading_forever(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $mailbox = $this->connectMailbox($gc);
+        $mailbox->forceFill(['last_success_at' => now()->subDays(3), 'next_poll_at' => now()->subDays(3)->addMinutes(5)])->save();
+
+        $this->actingAs($gc)->get(route('process-email.inbox'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('mailbox.refresh_pending', false)
+                ->where('mailbox.last_success_iso', $mailbox->fresh()->last_success_at->toIso8601String()));
+
+        // «Atualizar agora» acabado de pedir: sim, dentro da janela curta.
+        $this->actingAs($gc)->post(route('process-email.sync'))->assertSessionHasNoErrors();
+        $this->actingAs($gc)->get(route('process-email.inbox'))
+            ->assertInertia(fn (Assert $page) => $page->where('mailbox.refresh_pending', true));
+    }
+
+    public function test_forwarding_a_process_email_records_the_attachments_that_left(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $this->connectMailbox($gc);
+        $email = ProcessEmail::create([
+            'proposal_id' => $proposal->id, 'user_id' => $gc->id, 'direction' => 'in', 'folder' => 'INBOX',
+            'message_id' => 'cli-1@fora.test', 'message_id_hash' => ProcessEmail::hashMessageId('cli-1@fora.test'),
+            'from_email' => 'joana.martins@cliente.test', 'subject' => '[LF-5001] IRS', 'body_text' => 'segue', 'matched_by' => 'token', 'sent_at' => now(),
+        ]);
+        AttachmentStore::storeFor($email, [['filename' => 'IRS.pdf', 'mime' => 'application/pdf', 'content' => $this->pdfBytes()]]);
+
+        $this->actingAs($gc)->postJson(route('process-email.send'), ['mode' => 'forward', 'email_id' => $email->id, 'to' => ['simulacoes@bpi.test'], 'body' => 'Para análise'])
+            ->assertOk();
+
+        $sentNames = array_map(fn ($p) => $p->getFilename(), $this->smtp->sent()[0]->getOriginalMessage()->getAttachments());
+        $out = ProcessEmail::where('direction', 'out')->sole();
+        $this->assertSame($proposal->id, $out->proposal_id);
+        $storedNames = ProcessEmailAttachment::where('process_email_id', $out->id)->pluck('original_name')->all();
+        $this->assertSame(['IRS.pdf'], $sentNames);
+        $this->assertSame($sentNames, $storedNames);
+    }
+
+    public function test_the_page_uses_the_same_switch_as_the_server_for_each_email(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $this->connectMailbox($gc);
+        $this->setting('mailbox_email_send')->update(['is_enabled' => false]);
+        $processEmail = ProcessEmail::create([
+            'proposal_id' => $proposal->id, 'user_id' => $gc->id, 'direction' => 'in', 'folder' => 'INBOX',
+            'message_id' => 'b-1@bpi.test', 'message_id_hash' => ProcessEmail::hashMessageId('b-1@bpi.test'),
+            'from_email' => 'gestor@bpi.test', 'subject' => '[LF-5001] FINE', 'body_text' => 'x', 'matched_by' => 'token', 'sent_at' => now(),
+        ]);
+        $personal = $this->storeUnlinked($gc);
+
+        $this->actingAs($gc)->get(route('process-email.inbox', ['email' => $processEmail->id]))
+            ->assertInertia(fn (Assert $page) => $page->where('send.allowed', false)->where('selected.send.allowed', true));
+        $this->actingAs($gc)->get(route('process-email.inbox', ['email' => $personal->id]))
+            ->assertInertia(fn (Assert $page) => $page->where('selected.send.allowed', false));
+
+        // E o servidor faz o mesmo: a resposta ao email do processo sai.
+        $this->actingAs($gc)->postJson(route('process-email.send'), ['mode' => 'reply', 'email_id' => $processEmail->id, 'to' => ['gestor@bpi.test'], 'body' => 'ok'])->assertOk();
+        $this->actingAs($gc)->postJson(route('process-email.send'), ['mode' => 'reply', 'email_id' => $personal->id, 'to' => ['amigo@fora.test'], 'body' => 'ok'])->assertStatus(422);
+
+        $this->setting('process_email_reply')->update(['is_enabled' => false]);
+        $this->actingAs($gc)->get(route('process-email.inbox', ['email' => $processEmail->id]))
+            ->assertInertia(fn (Assert $page) => $page->where('selected.send.allowed', false));
+    }
 }

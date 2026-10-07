@@ -136,7 +136,9 @@ class ProcessEmailSender
             cc: array_map(fn ($e) => ['email' => $e, 'name' => null], $cc),
             date: new \DateTimeImmutable(),
             text: $body,
-            attachments: [],
+            // O que seguiu (um encaminhamento): fica no processo como saiu —
+            // a cópia dos Enviados é depois descartada como repetida.
+            attachments: array_map(fn ($f) => ['filename' => $f['name'], 'mime' => $f['mime'], 'content' => $f['content']], $files),
         ), ProcessEmail::DIRECTION_OUT, ProcessEmail::MATCHED_BY_PLATFORM, ['folder' => ProcessEmail::FOLDER_PLATFORM]);
         } catch (\Throwable $e) {
             // The email already left: reporting a failure here makes her send

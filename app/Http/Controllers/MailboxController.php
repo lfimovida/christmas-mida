@@ -50,6 +50,9 @@ class MailboxController extends Controller
 
     public const FOLDERS = ['todos', 'recebidos', 'enviados', 'por_ler'];
 
+    /** «A ler a caixa…» só até tantos minutos depois da vez pedida. */
+    public const PENDING_WINDOW_MINUTES = 2;
+
     /** Pode ligar uma caixa e abrir a página Email. */
     private function assertCanUseMailbox(): User
     {
@@ -164,8 +167,8 @@ class MailboxController extends Controller
         $forward = $data['mode'] === 'forward';
         $files = $forward ? $this->forwardFiles($original) : [];
 
-        $proposal = $original?->proposal_id ? Proposal::find($original->proposal_id) : null;
-        if ($proposal && ProcessEmailAccess::allows($user, $proposal)) {
+        $proposal = self::processRoute($user, $original);
+        if ($proposal) {
             if ($proposal->stage === 'Recusado RGPD') {
                 abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.', ['X-Refusal-Reason' => '1']);
             }
@@ -290,16 +293,35 @@ class MailboxController extends Controller
             'last_success_iso' => $mailbox?->last_success_at?->toIso8601String(),
             'poll_minutes'     => max(1, (int) config('process_email.poll_minutes')),
             // «Atualizar agora» pedido e ainda por fazer: o scheduler apanha-o no próximo minuto.
-            'refresh_pending'  => $mailbox && $mailbox->status === UserMailbox::STATUS_ACTIVE && $mailbox->next_poll_at && ! $mailbox->next_poll_at->isFuture(),
+            // Só na janela curta em que o scheduler a devia estar a ler: com o
+            // scheduler parado, a página não diz «a ler…» para sempre (revisão
+            // B do #574) — o «atualizado há X» mostra-se sempre.
+            'refresh_pending'  => $mailbox && $mailbox->status === UserMailbox::STATUS_ACTIVE && $mailbox->next_poll_at
+                && ! $mailbox->next_poll_at->isFuture() && $mailbox->next_poll_at->gte(now()->subMinutes(self::PENDING_WINDOW_MINUTES)),
         ];
     }
 
-    private static function sendState(?UserMailbox $mailbox): array
+    /**
+     * Por onde sai uma resposta/encaminhamento deste email: pelo PROCESSO
+     * (token, fio do processo, interruptor process_email_reply) quando é de um
+     * processo que ela gere; senão pela caixa (mailbox_email_send). Uma só
+     * fonte para o envio (send) e para o que a página mostra (detailPayload).
+     */
+    private static function processRoute(User $user, ?ProcessEmail $email): ?Proposal
+    {
+        $proposal = $email?->proposal_id ? Proposal::find($email->proposal_id) : null;
+
+        return $proposal && ProcessEmailAccess::allows($user, $proposal) ? $proposal : null;
+    }
+
+    private static function sendState(?UserMailbox $mailbox, string $switch = 'mailbox_email_send'): array
     {
         $reason = match (true) {
             ! $mailbox => 'Liga a tua caixa de email para escrever a partir daqui.',
             $mailbox->status !== UserMailbox::STATUS_ACTIVE => 'A tua caixa de email deixou de aceitar a palavra-passe. Volta a ligá-la.',
-            ! EmailNotificationService::isEnabled('mailbox_email_send') => 'O envio de emails a partir da caixa está desligado em Definições de Email.',
+            ! EmailNotificationService::isEnabled($switch) => $switch === 'process_email_reply'
+                ? 'O envio de emails a partir dos processos está desligado em Definições de Email.'
+                : 'O envio de emails a partir da caixa está desligado em Definições de Email.',
             default => null,
         };
 
@@ -365,6 +387,12 @@ class MailboxController extends Controller
             'truncated'  => (bool) $e->truncated,
             'date_label' => $e->sent_at?->format('d-m-Y H:i'),
             'can_reply'  => ! $withdrawn,
+            // O estado de envio DESTE email (o interruptor do caminho por onde
+            // a resposta sai), o mesmo que o send() aplica.
+            'send'       => self::sendState(
+                UserMailbox::where('user_id', $user->id)->first(),
+                self::processRoute($user, $e) ? 'process_email_reply' : 'mailbox_email_send',
+            ),
             'can_link'   => $e->proposal_id === null,
             'attachments' => $e->attachments->map(function (ProcessEmailAttachment $a) {
                 $stored = $a->status === ProcessEmailAttachment::STATUS_STORED;
