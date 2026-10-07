@@ -156,7 +156,7 @@ class AttachmentStore
             ];
 
             if ($mime !== null) {
-                $path = self::DIRECTORY . '/' . (int) $email->proposal_id . '/' . Str::uuid() . '.' . self::ALLOWED[$mime][0];
+                $path = self::directoryFor($email->proposal_id, (int) $email->user_id) . '/' . Str::uuid() . '.' . self::ALLOWED[$mime][0];
                 if ($disk->put($path, Crypt::encrypt($attachment['content'])) === false) {
                     throw new \RuntimeException('Não foi possível gravar um anexo de email no disco privado.');
                 }
@@ -189,14 +189,38 @@ class AttachmentStore
     }
 
     /**
-     * O caminho do ficheiro, só se estiver dentro da pasta do processo do anexo.
-     * Um caminho fora dali nunca é servido nem apagado a partir desta linha.
+     * A pasta dos anexos: a do processo, ou — num email da caixa ainda sem
+     * processo (LF-100454) — a da dona da caixa, process-emails/mailbox/{user}.
+     * «mailbox» nunca é o id de um processo, por isso o expurgo de um processo
+     * (purgeFilesFor, pasta process-emails/{id}) nunca lhe toca, e vice-versa.
+     */
+    public static function directoryFor(?int $proposalId, int $userId): string
+    {
+        return $proposalId
+            ? self::DIRECTORY . '/' . (int) $proposalId
+            : self::DIRECTORY . '/' . self::MAILBOX_DIRECTORY . '/' . $userId;
+    }
+
+    public const MAILBOX_DIRECTORY = 'mailbox';
+
+    /**
+     * O caminho do ficheiro, só se estiver dentro da pasta do anexo (a do
+     * processo, ou a da caixa da dona num email sem processo). Um caminho fora
+     * dali nunca é servido nem apagado a partir desta linha.
      */
     public static function safePathFor(ProcessEmailAttachment $attachment): ?string
     {
         $path = (string) $attachment->path;
-        $prefix = self::DIRECTORY . '/' . (int) $attachment->proposal_id . '/';
-        if ($path === '' || ! $attachment->proposal_id || ! str_starts_with($path, $prefix)
+        if ($attachment->proposal_id) {
+            $prefix = self::directoryFor((int) $attachment->proposal_id, 0) . '/';
+        } else {
+            $owner = (int) ProcessEmail::whereKey($attachment->process_email_id)->value('user_id');
+            if ($owner <= 0) {
+                return null;
+            }
+            $prefix = self::directoryFor(null, $owner) . '/';
+        }
+        if ($path === '' || ! str_starts_with($path, $prefix)
             || str_contains($path, '..') || str_contains($path, '\\') || str_contains(substr($path, strlen($prefix)), '/')) {
             return null;
         }

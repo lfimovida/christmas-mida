@@ -47,7 +47,12 @@ class ProcessEmailPollerTest extends TestCase
         return $this->app->make(MailboxPoller::class);
     }
 
-    public function test_only_process_emails_enter_and_the_rest_is_never_downloaded(): void
+    /**
+     * LF-100454: a caixa inteira entra (a página Email mostra-a), mas só o
+     * email de um processo dela fica LIGADO ao processo; o pessoal fica sem
+     * processo, só para ela.
+     */
+    public function test_only_process_emails_enter_a_process_and_the_rest_stays_in_her_mailbox(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         [$proposal] = $this->creditProcess($gc, '5001');
@@ -62,17 +67,20 @@ class ProcessEmailPollerTest extends TestCase
 
         $result = $this->poller()->pollMailbox($mailbox->id);
 
-        $this->assertSame(['ok' => true, 'stored' => 1], $result);
-        $email = ProcessEmail::sole();
+        $this->assertSame(['ok' => true, 'stored' => 2], $result);
+        $email = ProcessEmail::whereNotNull('proposal_id')->sole();
         $this->assertSame($proposal->id, $email->proposal_id);
         $this->assertSame('in', $email->direction);
         $this->assertSame('token', $email->matched_by);
         $this->assertSame('Segue a FINE.', $email->body_text);
 
-        // O email pessoal só foi visto pelos cabeçalhos; o corpo nunca foi pedido.
-        $this->assertSame([$process], array_column($this->imap->rawFetches, 'uid'));
-        $this->assertContains($personal, $this->imap->headerFetches[0]['uids']);
-        $this->assertSame(0, ProcessEmail::where('subject', 'like', '%Jantar%')->count());
+        // O email pessoal entra na caixa dela, sem processo.
+        $this->assertSame(0, ProcessEmail::whereNotNull('proposal_id')->where('subject', 'like', '%Jantar%')->count());
+        $mine = ProcessEmail::whereNull('proposal_id')->sole();
+        $this->assertSame('Jantar de sexta', $mine->subject);
+        $this->assertSame($gc->id, $mine->user_id);
+        $this->assertNull($mine->matched_by);
+        $this->assertEqualsCanonicalizing([$personal, $process], array_column($this->imap->rawFetches, 'uid'));
 
         // O PDF guardado cifrado no disco privado; o executável recusado, sem ficheiro.
         $stored = ProcessEmailAttachment::where('status', 'stored')->sole();
@@ -93,7 +101,7 @@ class ProcessEmailPollerTest extends TestCase
 
         $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] primeiro']));
         $this->poller()->pollMailbox($mailbox->id);
-        $this->assertSame(1, ProcessEmail::count());
+        $this->assertSame(1, ProcessEmail::whereNotNull('proposal_id')->count());
         $this->assertSame(1, $mailbox->fresh()->folders['INBOX']['last_uid']);
 
         $this->due($mailbox);
@@ -101,7 +109,7 @@ class ProcessEmailPollerTest extends TestCase
         $this->imap->headerFetches = [];
         $this->poller()->pollMailbox($mailbox->id);
 
-        $this->assertSame(2, ProcessEmail::count());
+        $this->assertSame(2, ProcessEmail::whereNotNull('proposal_id')->count());
         $inboxFetches = array_values(array_filter($this->imap->headerFetches, fn ($f) => $f['folder'] === 'INBOX'));
         $this->assertSame([[$second]], array_column($inboxFetches, 'uids'));
     }
@@ -121,9 +129,11 @@ class ProcessEmailPollerTest extends TestCase
 
         $this->poller()->pollMailbox($mailbox->id);
 
-        $this->assertSame([$mine->id], ProcessEmail::pluck('proposal_id')->all());
-        $this->assertSame(0, ProcessEmail::where('proposal_id', $theirs->id)->count());
-        $this->assertNotContains($forged, array_column($this->imap->rawFetches, 'uid'));
+        $this->assertSame([$mine->id], ProcessEmail::whereNotNull('proposal_id')->pluck('proposal_id')->all());
+        $this->assertSame(0, ProcessEmail::whereNotNull('proposal_id')->where('proposal_id', $theirs->id)->count());
+        // Entra na caixa dela, mas sem processo (nem no dela nem no da outra).
+        $this->assertNull(ProcessEmail::where('subject', 'like', '%6002%')->sole()->proposal_id);
+        $this->assertContains($forged, array_column($this->imap->rawFetches, 'uid'));
     }
 
     public function test_a_reply_to_our_message_id_matches_even_without_the_token_but_a_lookalike_id_does_not(): void
@@ -150,7 +160,7 @@ class ProcessEmailPollerTest extends TestCase
 
         $this->poller()->pollMailbox($mailbox->id);
 
-        $email = ProcessEmail::sole();
+        $email = ProcessEmail::whereNotNull('proposal_id')->sole();
         $this->assertSame('Resposta do banco', $email->subject);
         $this->assertSame('reply', $email->matched_by);
     }
@@ -183,10 +193,10 @@ class ProcessEmailPollerTest extends TestCase
 
         $this->poller()->pollMailbox($mailbox->id);
 
-        $this->assertSame(5, ProcessEmail::count());
+        $this->assertSame(5, ProcessEmail::whereNotNull('proposal_id')->count());
         $this->assertSame(['BPI'], ProposalBankResponse::whereNotNull('responded_at')->pluck('bank_name')->all());
-        $this->assertSame('BPI', ProcessEmail::where('from_email', 'gestor@bpi.test')->value('bank_name'));
-        $this->assertNull(ProcessEmail::where('from_email', 'cgd.falso@gmail.com')->value('bank_name'));
+        $this->assertSame('BPI', ProcessEmail::whereNotNull('proposal_id')->where('from_email', 'gestor@bpi.test')->value('bank_name'));
+        $this->assertNull(ProcessEmail::whereNotNull('proposal_id')->where('from_email', 'cgd.falso@gmail.com')->value('bank_name'));
         $this->assertNull(ProposalBankResponse::where('bank_name', 'BPI')->value('responded_by'));
     }
 
@@ -223,7 +233,7 @@ class ProcessEmailPollerTest extends TestCase
 
         $this->poller()->pollMailbox($mailbox->id);
 
-        $email = ProcessEmail::sole();
+        $email = ProcessEmail::whereNotNull('proposal_id')->sole();
         $this->assertSame($proposal->id, $email->proposal_id);
         $this->assertSame('reply', $email->matched_by);
         $this->assertNull($email->bank_name);
@@ -263,7 +273,7 @@ class ProcessEmailPollerTest extends TestCase
 
         $this->poller()->pollMailbox($mailbox->id);
 
-        $email = ProcessEmail::where('direction', 'in')->sole();
+        $email = ProcessEmail::whereNotNull('proposal_id')->where('direction', 'in')->sole();
         $this->assertSame($proposal->id, $email->proposal_id);
         $this->assertNull($email->bank_name);
         $this->assertSame(0, ProposalBankResponse::whereNotNull('responded_at')->count());
@@ -312,7 +322,7 @@ class ProcessEmailPollerTest extends TestCase
 
         $this->poller()->pollMailbox($mailbox->id);
 
-        $email = ProcessEmail::sole();
+        $email = ProcessEmail::whereNotNull('proposal_id')->sole();
         $this->assertTrue($email->truncated);
         $this->assertSame([], $this->imap->rawFetches);
         // A hora do Date do email, na hora da aplicação (não a hora da leitura).
@@ -339,7 +349,7 @@ class ProcessEmailPollerTest extends TestCase
 
         $this->assertSame(['in', 'in'], ProcessEmail::orderBy('id')->pluck('direction')->all());
         $this->assertSame(0, ProcessEmail::whereNotNull('read_at')->count());
-        $this->assertSame('atacante@evil.test', ProcessEmail::where('subject', '[LF-5001] b')->value('from_email'));
+        $this->assertSame('atacante@evil.test', ProcessEmail::whereNotNull('proposal_id')->where('subject', '[LF-5001] b')->value('from_email'));
     }
 
     public function test_a_transient_failure_retries_instead_of_losing_the_email(): void
@@ -364,11 +374,11 @@ class ProcessEmailPollerTest extends TestCase
         $this->app->instance(\App\Services\ProcessEmail\ProcessEmailRecorder::class, $recorder);
 
         $this->poller()->pollMailbox($mailbox->id);
-        $this->assertSame(0, ProcessEmail::count());
+        $this->assertSame(0, ProcessEmail::whereNotNull('proposal_id')->count());
 
         $this->due($mailbox);
         $this->poller()->pollMailbox($mailbox->id);
-        $this->assertSame(1, ProcessEmail::count());
+        $this->assertSame(1, ProcessEmail::whereNotNull('proposal_id')->count());
         $this->assertArrayNotHasKey('pending', $mailbox->fresh()->folders['INBOX']);
     }
 
@@ -387,7 +397,7 @@ class ProcessEmailPollerTest extends TestCase
         }
 
         $this->assertSame(['[LF-5001] envenenado', '[LF-5001] seguinte'], ProcessEmail::orderBy('id')->pluck('subject')->all());
-        $this->assertTrue((bool) ProcessEmail::where('subject', '[LF-5001] envenenado')->value('truncated'));
+        $this->assertTrue((bool) ProcessEmail::whereNotNull('proposal_id')->where('subject', '[LF-5001] envenenado')->value('truncated'));
         $this->assertSame(MailboxPoller::MAX_BODY_ATTEMPTS, count(array_filter($this->imap->rawFetches, fn ($f) => $f['uid'] === $bad)));
     }
 
@@ -403,7 +413,7 @@ class ProcessEmailPollerTest extends TestCase
         $new = $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] de hoje']));
         $this->poller()->pollMailbox($mailbox->id);
 
-        $this->assertSame(['[LF-5001] de hoje'], ProcessEmail::pluck('subject')->all());
+        $this->assertSame(['[LF-5001] de hoje'], ProcessEmail::whereNotNull('proposal_id')->pluck('subject')->all());
         $this->assertSame($new, $mailbox->fresh()->folders['INBOX']['last_uid']);
     }
 
@@ -417,13 +427,13 @@ class ProcessEmailPollerTest extends TestCase
         $this->imap->refuseRawUids = [$today];
 
         $this->poller()->pollMailbox($mailbox->id);
-        $this->assertSame(0, ProcessEmail::count());
+        $this->assertSame(0, ProcessEmail::whereNotNull('proposal_id')->count());
 
         $this->imap->refuseRawUids = [];
         $this->due($mailbox);
         $this->poller()->pollMailbox($mailbox->id);
 
-        $this->assertSame(['[LF-5001] de hoje'], ProcessEmail::pluck('subject')->all());
+        $this->assertSame(['[LF-5001] de hoje'], ProcessEmail::whereNotNull('proposal_id')->pluck('subject')->all());
     }
 
     public function test_a_reply_to_an_id_an_outsider_planted_does_not_mark_the_bank(): void
@@ -446,9 +456,9 @@ class ProcessEmailPollerTest extends TestCase
         $this->poller()->pollMailbox($mailbox->id);
 
         // Entra no processo (pela conversa), mas não diz que o banco respondeu.
-        $this->assertSame(2, ProcessEmail::count());
+        $this->assertSame(2, ProcessEmail::whereNotNull('proposal_id')->count());
         $this->assertSame(0, ProposalBankResponse::count());
-        $this->assertNull(ProcessEmail::where('from_email', 'gestor@bpi.test')->value('bank_name'));
+        $this->assertNull(ProcessEmail::whereNotNull('proposal_id')->where('from_email', 'gestor@bpi.test')->value('bank_name'));
 
         // Âncora: a resposta ao NOSSO email marca.
         $this->imap->deliver($gc->email, $this->rawEmail(['from' => 'gestor@bpi.test', 'subject' => 'Re: doc', 'in_reply_to' => 'lf.' . $proposal->id . '.aaaaaaaaaaaaaaaaaaaaaaaa@lfimovida.pt']));
@@ -483,7 +493,7 @@ class ProcessEmailPollerTest extends TestCase
             $this->poller()->pollMailbox($mailbox->id);
         }
 
-        $this->assertSame(['[LF-5001] seguinte'], ProcessEmail::pluck('subject')->all());
+        $this->assertSame(['[LF-5001] seguinte'], ProcessEmail::whereNotNull('proposal_id')->pluck('subject')->all());
         // O texto da exceção (que pode trazer dados do cliente) nunca vai para o log.
         \Illuminate\Support\Facades\Log::shouldNotHaveReceived('error', [\Mockery::any(), \Mockery::on(fn ($ctx) => str_contains(json_encode($ctx), 'Joana'))]);
     }
@@ -498,7 +508,7 @@ class ProcessEmailPollerTest extends TestCase
 
         $this->poller()->pollMailbox($mailbox->id);
 
-        $email = ProcessEmail::sole();
+        $email = ProcessEmail::whereNotNull('proposal_id')->sole();
         $this->assertLessThanOrEqual(8000, strlen($email->references));
         $this->assertStringContainsString('50@x.test>', $email->references);
     }
@@ -513,10 +523,10 @@ class ProcessEmailPollerTest extends TestCase
         }
 
         $this->poller()->pollMailbox($mailbox->id);
-        $this->assertSame(MailboxPoller::MAX_BODIES_PER_RUN, ProcessEmail::count());
+        $this->assertSame(MailboxPoller::MAX_BODIES_PER_RUN, ProcessEmail::whereNotNull('proposal_id')->count());
         $this->due($mailbox);
         $this->poller()->pollMailbox($mailbox->id);
-        $this->assertSame(MailboxPoller::MAX_BODIES_PER_RUN + 3, ProcessEmail::count());
+        $this->assertSame(MailboxPoller::MAX_BODIES_PER_RUN + 3, ProcessEmail::whereNotNull('proposal_id')->count());
     }
 
     public function test_a_uidvalidity_change_neither_duplicates_nor_re_downloads(): void
@@ -532,7 +542,7 @@ class ProcessEmailPollerTest extends TestCase
         $this->due($mailbox);
         $this->poller()->pollMailbox($mailbox->id);
 
-        $this->assertSame(1, ProcessEmail::count());
+        $this->assertSame(1, ProcessEmail::whereNotNull('proposal_id')->count());
         $this->assertSame([], $this->imap->rawFetches);
         $this->assertSame(9999, $mailbox->fresh()->folders['INBOX']['uidvalidity']);
     }
@@ -551,7 +561,7 @@ class ProcessEmailPollerTest extends TestCase
         $proposal->update(['stage' => 'Recusado RGPD']);
         $other = \App\Services\ProcessEmail\MimeParser::parse($this->rawEmail(['subject' => '[LF-5001] y', 'attachments' => [['b.pdf', 'application/pdf', $this->pdfBytes('b')]]]));
         $this->assertNull($recorder->record($gc, $proposal->fresh(), $other, 'in', 'token'));
-        $this->assertSame(1, ProcessEmail::count());
+        $this->assertSame(1, ProcessEmail::whereNotNull('proposal_id')->count());
         $this->assertCount(1, Storage::disk('private')->allFiles(AttachmentStore::DIRECTORY . '/' . $proposal->id));
     }
 
@@ -565,7 +575,7 @@ class ProcessEmailPollerTest extends TestCase
 
         $this->poller()->pollMailbox($mailbox->id);
 
-        $this->assertSame(now()->toDateString(), ProcessEmail::sole()->sent_at->toDateString());
+        $this->assertSame(now()->toDateString(), ProcessEmail::whereNotNull('proposal_id')->sole()->sent_at->toDateString());
     }
 
     public function test_a_utc_date_in_summer_is_stored_in_lisbon_time(): void
@@ -583,7 +593,7 @@ class ProcessEmailPollerTest extends TestCase
 
         $this->poller()->pollMailbox($mailbox->id);
 
-        $this->assertSame('2026-07-15 16:00', ProcessEmail::sole()->sent_at->format('Y-m-d H:i'));
+        $this->assertSame('2026-07-15 16:00', ProcessEmail::whereNotNull('proposal_id')->sole()->sent_at->format('Y-m-d H:i'));
     }
 
     public function test_the_same_message_in_inbox_and_sent_is_stored_once_as_hers(): void
@@ -598,7 +608,7 @@ class ProcessEmailPollerTest extends TestCase
 
         $this->poller()->pollMailbox($mailbox->id);
 
-        $email = ProcessEmail::sole();
+        $email = ProcessEmail::whereNotNull('proposal_id')->sole();
         $this->assertSame('out', $email->direction);
         $this->assertNotNull($email->read_at);
     }
@@ -616,7 +626,7 @@ class ProcessEmailPollerTest extends TestCase
 
         $this->poller()->pollMailbox($mailbox->id);
 
-        $this->assertSame([$live->id], ProcessEmail::pluck('proposal_id')->all());
+        $this->assertSame([$live->id], ProcessEmail::whereNotNull('proposal_id')->pluck('proposal_id')->all());
         $this->assertSame([], Storage::disk('private')->allFiles(AttachmentStore::DIRECTORY . '/' . $proposal->id));
     }
 
@@ -722,7 +732,7 @@ class ProcessEmailPollerTest extends TestCase
         $this->poller()->pollMailbox($mailbox->id);
 
         $this->assertSame(0, $this->imap->opens);
-        $this->assertSame(0, ProcessEmail::count());
+        $this->assertSame(0, ProcessEmail::whereNotNull('proposal_id')->count());
         // A credencial de quem já não a usa não fica guardada.
         $this->assertSame(0, DB::table('user_mailboxes')->count());
     }

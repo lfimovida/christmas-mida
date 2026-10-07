@@ -8,9 +8,10 @@ use App\Support\EnvDefault;
 |--------------------------------------------------------------------------
 |
 | Cada gestora liga a SUA caixa @lfimovida.pt (IMAP para ler, SMTP para
-| enviar do próprio endereço). Só entram na plataforma os emails de um
-| processo: o token `[LF-n]` no assunto, ou uma resposta a um Message-ID
-| que nós escrevemos. O resto da caixa nunca é descarregado.
+| enviar do próprio endereço). Desde o LF-100454 a página Email é a caixa
+| inteira (entrada e enviados): os emails de um processo (token `[LF-n]` no
+| assunto, ou resposta a um Message-ID que nós escrevemos) ficam ligados a
+| ele; os outros só a dona os vê, até ela os ligar a um processo.
 |
 | O servidor é fixo por configuração e NUNCA escolhido por quem liga a
 | caixa: um anfitrião escrito pelo utilizador faria o servidor da
@@ -58,6 +59,11 @@ return [
 
     // De quantos em quantos minutos cada caixa é lida.
     'poll_minutes' => (int) EnvDefault::get('PROCESS_EMAIL_POLL_MINUTES', 5),
+
+    // LF-100454 — os emails da caixa que NÃO estão ligados a um processo são
+    // uma cópia da caixa dela (que continua no servidor de email): apagados ao
+    // fim de tantos dias. Os de um processo seguem o processo (expurgo RGPD).
+    'mailbox_retention_days' => (int) EnvDefault::get('PROCESS_EMAIL_MAILBOX_RETENTION_DAYS', 90),
 
     // Uma mensagem acima disto guarda-se só com o cabeçalho e um aviso. 20 MB
     // em bruto (base64) são ~15 MB de anexo — o limite de 16 MB dos

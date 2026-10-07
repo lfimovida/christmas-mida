@@ -5,9 +5,14 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * Um email de um processo de crédito, lido na caixa de uma gestora ou enviado
- * por ela (LF-100372). Só texto: o HTML de um email nunca é guardado nem
- * desenhado. Ver App\Services\ProcessEmail\MailboxPoller para como entra.
+ * Um email da caixa de uma gestora, lido na caixa dela ou enviado por ela
+ * (LF-100372). Só texto: o HTML de um email nunca é guardado nem desenhado.
+ * Ver App\Services\ProcessEmail\MailboxPoller para como entra.
+ *
+ * LF-100454: com proposal_id = NULL é um email da caixa que não está ligado a
+ * nenhum processo — só a dona o vê (página Email), não entra em nenhuma
+ * timeline e é apagado com a caixa (MailboxRetention). Ligado a um processo
+ * (pelo poller, ou à mão: matched_by = manual) é um email do processo.
  */
 class ProcessEmail extends Model
 {
@@ -17,6 +22,8 @@ class ProcessEmail extends Model
     public const MATCHED_BY_TOKEN = 'token';
     public const MATCHED_BY_REPLY = 'reply';
     public const MATCHED_BY_PLATFORM = 'platform';
+    /** LF-100454: ligado à mão pela dona da caixa («Ligar a um processo»). */
+    public const MATCHED_BY_MANUAL = 'manual';
 
     /** A pasta de um email que saiu da plataforma (não foi lido de uma caixa). */
     public const FOLDER_PLATFORM = 'platform';

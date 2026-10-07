@@ -31,8 +31,8 @@ use App\Support\ProcessEmailAccess;
  * o email no processo 5001 da gestora B. Um processo com o consentimento RGPD
  * retirado também não recebe nada.
  *
- * Tudo o que não casa fica fora da plataforma — o poller nem chega a pedir o
- * corpo desses emails ao servidor.
+ * Tudo o que não casa fica sem processo: desde o LF-100454 é guardado na
+ * caixa da dona (só ela o vê) até ela o ligar a um processo à mão.
  */
 class ProcessEmailMatcher
 {
@@ -108,7 +108,10 @@ class ProcessEmailMatcher
         $hashes = array_filter(array_map(fn ($id) => ProcessEmail::hashMessageId($id), $references));
         // Por hash, os que SAÍRAM primeiro (um id pode estar guardado nos dois
         // sentidos, em caixas diferentes).
+        // Só os de um processo: um email da caixa sem processo (LF-100454)
+        // não liga nada, e não pode esconder o mesmo id guardado num processo.
         $stored = ProcessEmail::whereIn('message_id_hash', $hashes)
+            ->whereNotNull('proposal_id')
             ->orderByRaw("direction = 'out' ASC")
             ->orderBy('id')
             ->get(['proposal_id', 'message_id_hash', 'direction'])
