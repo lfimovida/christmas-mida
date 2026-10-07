@@ -132,6 +132,7 @@ export default function TeamMemberCarousel({
                             role={member.role}
                             photo={member.photo}
                             teamSize={member.team_size ?? null}
+                            isViewer={member.is_viewer === true}
                             active={selected === member.id}
                             onClick={() => onSelect(member.id)}
                         />
@@ -157,7 +158,7 @@ export default function TeamMemberCarousel({
     );
 }
 
-function TeamMemberCard({ name, role, photo, teamSize = null, active, onClick }) {
+function TeamMemberCard({ name, role, photo, teamSize = null, isViewer = false, active, onClick }) {
     // The "Todos" card carries no person, so it centres its label instead of
     // reserving space for an avatar that will never arrive.
     const isEveryone = role === undefined && photo === undefined;
@@ -183,6 +184,16 @@ function TeamMemberCard({ name, role, photo, teamSize = null, active, onClick })
                         {name}
                     </span>
                     {role && <span className="text-accent-ink text-xs leading-none">{role}</span>}
+
+                    {/* LF-100342 — o próprio também entra na produção de
+                        equipa (é quem administra a estrutura). O cartão dele
+                        conta só a produção pessoal; a estrutura está nos
+                        cartões dos outros. */}
+                    {isViewer && (
+                        <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold text-white">
+                            Tu
+                        </span>
+                    )}
 
                     <UserAvatar
                         photo={photo}

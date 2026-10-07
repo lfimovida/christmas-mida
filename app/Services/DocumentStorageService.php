@@ -124,6 +124,28 @@ class DocumentStorageService
     }
 
     /**
+     * Store an uploaded personal file ENCRYPTED on the private disk (LF-100129).
+     *
+     * Same layout and relative path as storePersonalFile(), but the bytes on
+     * disk are Crypt ciphertext. The caller must set `encrypted => true` on the
+     * Document row so documents.view / documents.download decrypt it (rows
+     * written before this stay clear with `encrypted = false` and keep being
+     * served as-is: read-both, no migration needed).
+     */
+    public static function storeEncryptedPersonalFile(UploadedFile $file, string $directory): string
+    {
+        // Content-based, like UploadedFile::store()/hashName(): the client name may lack
+        // or lie about the extension, and the extension decides how the file is served.
+        $extension = strtolower($file->guessExtension() ?: $file->getClientOriginalExtension());
+        $path = trim($directory, '/') . '/' . Str::random(40) . ($extension !== '' ? '.' . $extension : '');
+
+        // Stores 0600 or throws: never a Document row for bytes that never landed.
+        self::putEncrypted($path, Crypt::encrypt(file_get_contents($file->getRealPath())));
+
+        return $path;
+    }
+
+    /**
      * Compress a PDF file before encryption if applicable.
      *
      * @param UploadedFile $file
@@ -299,8 +321,9 @@ class DocumentStorageService
         }
 
         foreach ([self::DISK, 'public'] as $disk) {
-            if (Storage::disk($disk)->exists($path)) {
-                Storage::disk($disk)->delete($path);
+            if (Storage::disk($disk)->exists($path) && Storage::disk($disk)->delete($path) === false) {
+                // Disks are configured not to throw: a failed delete is only a false.
+                Log::warning('Could not delete stored file', ['disk' => $disk, 'path' => $path]);
             }
         }
     }

@@ -5,21 +5,25 @@ import CardBigNumbers from "@/Components/Dashboard/Card";
 
 // The ⓘ texts of this tab, in one place so docs/dashboards/administrativa.md
 // and the screen cannot drift apart (LF-1390 method). Each says WHAT is
-// counted, WHOSE it is and over WHICH period. Everything here is company-wide.
+// counted, WHOSE it is and over WHICH period. Company-wide unless the payload
+// says otherwise: LF-1380 — a Diretor de Operações restricted to their own
+// structure gets `resultados.scope.who` («da tua estrutura …»).
 const YEAR_NOTE = "Ano civil em curso, de janeiro a dezembro; não há seletor de ano.";
 const MONTH_NOTE =
     "Mês atual, dividido em quatro blocos de dias: 1–7, 8–14, 15–21 e 22 até ao fim do mês. O anel de cada bloco mostra a sua parte do total do mês.";
 
-export const HINTS = {
+export const hintsFor = (who = "de toda a empresa") => ({
     cancelados:
-        `Apólices de toda a empresa com data de cancelamento, contadas por mês dessa data. É esse o campo que a Real Vida atualiza todos os meses e que as comissões usam; o estado «Cancelada» sozinho não chega. ${YEAR_NOTE}`,
+        `Apólices ${who} com data de cancelamento, contadas por mês dessa data. É esse o campo que a Real Vida atualiza todos os meses e que as comissões usam; o estado «Cancelada» sozinho não chega. ${YEAR_NOTE}`,
     recuperados:
-        `Apólices de toda a empresa que voltaram a estar ativas depois de canceladas — cada reativação conta uma vez, no mês em que foi registada (a reativação feita na ficha da apólice e a que vem da sincronização de estados da Real Vida). Apólices novas não são «recuperadas» e não entram aqui; um cancelamento que a importação mensal de recibos desfaz por engano próprio também não, porque é corrigido sem passar por uma reativação. ${YEAR_NOTE}`,
+        `Apólices ${who} que voltaram a estar ativas depois de canceladas — cada reativação conta uma vez, no mês em que foi registada (a reativação feita na ficha da apólice e a que vem da sincronização de estados da Real Vida). Apólices novas não são «recuperadas» e não entram aqui; um cancelamento que a importação mensal de recibos desfaz por engano próprio também não, porque é corrigido sem passar por uma reativação. ${YEAR_NOTE}`,
     canceladosMes:
-        `Apólices de toda a empresa com data de cancelamento no mês atual, por semana dessa data. ${MONTH_NOTE}`,
+        `Apólices ${who} com data de cancelamento no mês atual, por semana dessa data. ${MONTH_NOTE}`,
     recuperadosMes:
-        `Reativações de apólices de toda a empresa no mês atual, por semana da reativação. ${MONTH_NOTE}`,
-};
+        `Reativações de apólices ${who} no mês atual, por semana da reativação. ${MONTH_NOTE}`,
+});
+
+export const HINTS = hintsFor();
 
 /**
  * @param {boolean} showEmissions - whether the «Emissões na Real Vida
@@ -36,6 +40,7 @@ export default function AnalyseDashboard({ resultados, showEmissions = true }) {
     const canceladosDataWeek = resultados?.weeks?.cancelados || [];
     const recuperadosDataWeek = resultados?.weeks?.recuperados || [];
     const bigNumbers = resultados?.bignumbers || [];
+    const HINTS = hintsFor(resultados?.scope?.who ?? undefined);
 
     // A chart of twelve zeros reads like a result ("nothing was recovered
     // this year"). Today it means something else: no reactivation has been

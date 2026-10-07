@@ -6,9 +6,10 @@ use App\Models\AcademyTrainee;
 use App\Models\AcademyTrainer;
 use App\Models\AcademyClass;
 use App\Models\AcademyClassEnrollment;
-use App\Models\RoleHistory;
+use App\Models\AcademyConsultantContract;
 use App\Models\User;
-use Carbon\Carbon;
+use App\Services\Academy\AcademyConsultantContractService;
+use App\Services\Academy\AcademyTraineeConversionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
@@ -181,6 +182,14 @@ class AcademyTraineesController extends Controller
             ->value('max_code');
         $nextAgentCode = $lastAgentCode ? (string) ((int) $lastAgentCode + 1) : '1';
 
+        // LF-100170 — contrato de consultor (minuta / entrega / decisão). Só a
+        // Academia / CEO vê e decide; o formador não.
+        $canReviewContract = $authUser->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector']);
+        $contract = $canReviewContract
+            ? AcademyConsultantContract::where('trainee_id', $trainee->id)
+                ->with(['validator:id,name', 'rejecter:id,name'])
+                ->first()
+            : null;
         // LF-262 — surface the Formulário de Acompanhamento records on the
         // formando detail. DA-facing only; trainers don't see call records.
         $canSeeAcompanhamentos = $authUser->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector']);
@@ -190,6 +199,8 @@ class AcademyTraineesController extends Controller
             'canComplete' => $canComplete,
             'nextAgentCode' => $nextAgentCode,
             'videoProgress' => $this->buildVideoProgress($trainee),
+            'contract' => $contract,
+            'canReviewContract' => $canReviewContract,
             'canManageAcompanhamentos' => $canSeeAcompanhamentos,
             'acompanhamentos' => $canSeeAcompanhamentos
                 ? $this->acompanhamentosFor($trainee)
@@ -432,54 +443,33 @@ class AcademyTraineesController extends Controller
             'agent_code.max'      => 'O código de agente não pode ter mais de 50 caracteres.',
         ]);
 
-        $targetRole = $request->target_role;
-        $today = Carbon::now()->format('Y-m-d');
-
-        // 1. Update trainee status and end date
-        $trainee->update(['status' => 'completed', 'training_end_date' => $today]);
-
-        // 2. Update linked candidate status
-        if ($trainee->candidate) {
-            $trainee->candidate->update(['status' => 'completed']);
+        // LF-100170: a conversão vive no serviço, partilhado com a validação da
+        // assinatura do contrato (que é o caminho normal). Este endpoint fica
+        // como via manual de recurso para formandos sem contrato no sistema.
+        try {
+            app(AcademyTraineeConversionService::class)->convert(
+                $trainee,
+                $request->target_role,
+                $request->agent_code,
+                $authUser
+            );
+        } catch (\RuntimeException $e) {
+            return redirect()->back()->withErrors(['error' => $e->getMessage()]);
         }
 
-        // 3. Close current RoleHistory entry (or backfill a missing Trainee entry)
-        $currentRH = RoleHistory::where('user_id', $trainee->user_id)->whereNull('end_date')->first();
-        if ($currentRH) {
-            $currentRH->update(['end_date' => $today]);
-        } else {
-            // No open RoleHistory found — trainee was likely created before role_history table existed.
-            // Backfill the Trainee entry using registration_date or training_start_date as start_date.
-            $traineeStartDate = $trainee->training_start_date
-                ?? $trainee->registration_date
-                ?? $trainee->created_at?->format('Y-m-d')
-                ?? $today;
+        // LF-100185 — esta via manual também é uma decisão: o formando passou a
+        // consultor, a cópia do BI/CC perdeu a finalidade. O botão está escondido
+        // quando já há contrato, mas o endpoint continua a existir (e uma página
+        // aberta antes de o contrato ser gerado ainda o mostra) — sem isto a
+        // cópia ficava legível para a Academia até a janela de retenção passar.
+        $contract = AcademyConsultantContract::where('trainee_id', $trainee->id)
+            ->whereNotNull('id_document_path')
+            ->first();
 
-            RoleHistory::create([
-                'user_id'            => $trainee->user_id,
-                'role_name'          => 'Trainee',
-                'start_date'         => $traineeStartDate,
-                'end_date'           => $today,
-                'changed_by_user_id' => $authUser->id,
-                'notes'              => 'Entrada retroativa como formando na Academia.',
-            ]);
+        if ($contract) {
+            app(AcademyConsultantContractService::class)
+                ->purgeIdDocument($contract, AcademyConsultantContract::PURGE_CONVERTED);
         }
-
-        // 4. Create new RoleHistory entry for target role
-        RoleHistory::create([
-            'user_id'            => $trainee->user_id,
-            'role_name'          => $targetRole,
-            'start_date'         => $today,
-            'end_date'           => null,
-            'changed_by_user_id' => $authUser->id,
-            'notes'              => 'Transição após conclusão da formação na Academia.',
-        ]);
-
-        // 5. Set the agent_code on the user
-        $trainee->user->update(['agent_code' => $request->agent_code]);
-
-        // 6. Sync Spatie role
-        $trainee->user->syncRoles([$targetRole]);
 
         return redirect()->back()->with('success', 'Formação concluída com sucesso!');
     }

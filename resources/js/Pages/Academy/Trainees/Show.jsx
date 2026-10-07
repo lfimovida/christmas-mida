@@ -7,6 +7,7 @@ import Modal from '@/Components/Modal';
 import { fieldClass } from '@/lib/fieldStyles';
 import { cn } from '@/lib/utils';
 import { Button } from "@/Components/ui/button";
+import ConsultantContractReview from '@/Components/Academy/ConsultantContractReview';
 
 const cargoToRole = {
     'Consultor': 'Consultant',
@@ -20,7 +21,7 @@ const roleLabels = {
     'JuniorDistrictDirector': 'Diretor(a) de Distrito Júnior',
 };
 
-export default function Show({ auth, trainee, canComplete, nextAgentCode, videoProgress = [], acompanhamentos = [], canManageAcompanhamentos = false }) {
+export default function Show({ auth, trainee, canComplete, nextAgentCode, videoProgress = [], contract = null, canReviewContract = false, acompanhamentos = [], canManageAcompanhamentos = false }) {
     const { errors } = usePage().props;
     const [showCompleteModal, setShowCompleteModal] = useState(false);
     const [targetRole, setTargetRole] = useState('');
@@ -146,7 +147,7 @@ export default function Show({ auth, trainee, canComplete, nextAgentCode, videoP
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-6">
                         <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">Detalhes do Formando</h2>
                         <div className="flex gap-2">
-                            {canComplete && (
+                            {canComplete && !contract && (
                                 <Button variant="primary"
                                     onClick={openCompleteModal}
                                 >
@@ -186,13 +187,18 @@ export default function Show({ auth, trainee, canComplete, nextAgentCode, videoP
                     </div>
 
                     {/* Completion tip */}
-                    {canComplete && (
+                    {canComplete && !contract && (
                         <div className="bg-green-50 border border-green-200 rounded-lg p-4 mb-6">
                             <p className="text-sm font-semibold text-green-800 mb-1">ℹ️ Concluir Formação</p>
                             <p className="text-xs text-green-700">
                                 Ao clicar em <strong>Concluir Formação</strong>, o formando transitará para o cargo para o qual se candidatou. O estado passará a <strong>Fim da formação</strong>, o acesso como formando será removido e será atribuído o novo cargo no sistema. Esta ação ficará registada no histórico de cargos do colaborador.
                             </p>
                         </div>
+                    )}
+
+                    {/* LF-100170 — Contrato de consultor: minuta → entrega → validação (= conversão) */}
+                    {canReviewContract && (
+                        <ConsultantContractReview trainee={trainee} contract={contract} nextAgentCode={nextAgentCode} />
                     )}
 
                     {/* Enrollments */}

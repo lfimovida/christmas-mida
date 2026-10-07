@@ -149,6 +149,9 @@ services:
       PROJECTSTASKS_TICKETS_URL: ${PROJECTSTASKS_TICKETS_URL}
       PROJECTSTASKS_TICKETS_SECRET: ${PROJECTSTASKS_TICKETS_SECRET}
       PROJECTSTASKS_TICKETS_PROJECT: ${PROJECTSTASKS_TICKETS_PROJECT}
+      # LF-1468 — push (OneSignal). Vazia = canal desligado. Só em produção:
+      # o código recusa enviar fora de APP_ENV=production + APP_URL lfimovida.pt.
+      ONESIGNAL_REST_KEY: ${ONESIGNAL_REST_KEY}
       # LF-100372 — email dos processos. DESLIGADO por omissão: liga-se com
       # PROCESS_EMAIL_ENABLED=true. As outras são opcionais (os defaults servem
       # a produção: mail.lfimovida.pt 993/465, TLS verificado, resumos por IA
@@ -252,6 +255,9 @@ services:
       PROJECTSTASKS_TICKETS_URL: ${PROJECTSTASKS_TICKETS_URL}
       PROJECTSTASKS_TICKETS_SECRET: ${PROJECTSTASKS_TICKETS_SECRET}
       PROJECTSTASKS_TICKETS_PROJECT: ${PROJECTSTASKS_TICKETS_PROJECT}
+      # LF-1468 — push (OneSignal). Vazia = canal desligado. Só em produção:
+      # o código recusa enviar fora de APP_ENV=production + APP_URL lfimovida.pt.
+      ONESIGNAL_REST_KEY: ${ONESIGNAL_REST_KEY}
       # LF-100372 — email dos processos. DESLIGADO por omissão: liga-se com
       # PROCESS_EMAIL_ENABLED=true. As outras são opcionais (os defaults servem
       # a produção: mail.lfimovida.pt 993/465, TLS verificado, resumos por IA

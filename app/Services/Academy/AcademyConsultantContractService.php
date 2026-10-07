@@ -1,0 +1,780 @@
+<?php
+
+namespace App\Services\Academy;
+
+use App\Models\AcademyConsultantContract;
+use App\Models\AcademyModule;
+use App\Models\AcademyQuizAttempt;
+use App\Models\AcademyTrainee;
+use App\Models\User;
+use App\Services\EmailNotificationService;
+use Barryvdh\DomPDF\Facade\Pdf;
+use Carbon\Carbon;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+
+/**
+ * LF-100170 — Academia → Consultor: fluxo automático.
+ *
+ *  1. O formando passa os testes (avaliação positiva) → o sistema gera a
+ *     minuta do contrato de consultor pré-preenchida com os dados da
+ *     candidatura e avisa-o por email.
+ *  2. O formando devolve o contrato assinado + cópia do BI/CC pela área do
+ *     formando (disco privado, tipo verificado no servidor).
+ *  3. Academia / CEO confere a assinatura contra o BI e Valida ou Rejeita
+ *     (com motivo). A validação é o que converte o formando em consultor e lhe
+ *     dá acesso à plataforma — via AcademyTraineeConversionService, o mesmo
+ *     código do antigo "Concluir Formação".
+ *
+ * Tudo o que envia email é best-effort (regra da casa): nunca trava o fluxo.
+ */
+class AcademyConsultantContractService
+{
+    public const DISK = 'private';
+
+    public const KIND_MINUTA = 'minuta';
+    public const KIND_ASSINADO = 'assinado';
+    public const KIND_IDENTIFICACAO = 'identificacao';
+
+    /** MIME aceites por ficheiro — verificados pelo conteúdo, não pela extensão. */
+    public const SIGNED_CONTRACT_MIMES = ['application/pdf'];
+    public const ID_DOCUMENT_MIMES = ['application/pdf', 'image/jpeg', 'image/png'];
+
+    private const MIME_EXTENSIONS = [
+        'application/pdf' => 'pdf',
+        'image/jpeg' => 'jpg',
+        'image/png' => 'png',
+    ];
+
+    public function __construct(private readonly AcademyTraineeConversionService $conversion)
+    {
+    }
+
+    // ------------------------------------------------------------------
+    // 1. Avaliação positiva → minuta
+    // ------------------------------------------------------------------
+
+    /** Fração da pontuação máxima que conta como aprovação (mesmo critério do aviso de reprovação, LF-072). */
+    public function passingThreshold(): float
+    {
+        $t = (float) config('academy.contract_passing_threshold', 0.5);
+
+        return ($t > 0 && $t <= 1) ? $t : 0.5;
+    }
+
+    /**
+     * Uma tentativa conta como aprovada quando está totalmente avaliada (as
+     * escolhas múltiplas são corrigidas na submissão; perguntas de texto ou a
+     * opção "Outra" só depois de o formador avaliar) e a pontuação atinge o
+     * limiar sobre a pontuação máxima do teste.
+     */
+    public function attemptPassed(AcademyQuizAttempt $attempt): bool
+    {
+        if (!in_array($attempt->status, ['completed', 'graded'], true)) {
+            return false;
+        }
+
+        $attempt->loadMissing(['quiz.questions', 'answers']);
+
+        if (!$attempt->quiz) {
+            return false;
+        }
+
+        // Ainda há respostas à espera de correção manual → não é uma avaliação.
+        if ($attempt->status !== 'graded' && $attempt->answers->contains(fn ($a) => $a->is_correct === null)) {
+            return false;
+        }
+
+        $max = (float) ($attempt->quiz->pontuacao_maxima ?? 0);
+        if ($max <= 0) {
+            $max = (float) $attempt->quiz->questions->sum('pontuacao');
+        }
+        if ($max <= 0) {
+            return false;
+        }
+
+        return (float) $attempt->score >= $max * $this->passingThreshold();
+    }
+
+    /**
+     * "Acabou a Academia" = tem uma tentativa aprovada num teste ativo de CADA
+     * módulo ativo do seu perfil que tenha testes. Sem módulos com teste não há
+     * nada que aprove — devolve false em vez de disparar contratos a esmo.
+     */
+    public function traineeCompletedAcademy(AcademyTrainee $trainee): bool
+    {
+        $trainee->loadMissing(['candidate', 'currentClass']);
+
+        $tipo = AcademyModule::tipoForCargo($trainee->candidate?->cargo_pretendido)
+            ?? $trainee->currentClass?->tipo
+            ?? 'consultor';
+
+        $moduleIds = AcademyModule::where('is_active', true)
+            ->where('tipo', $tipo)
+            ->whereHas('quizzes', fn ($q) => $q->where('is_active', true))
+            ->pluck('id');
+
+        if ($moduleIds->isEmpty()) {
+            return false;
+        }
+
+        $attempts = AcademyQuizAttempt::where('trainee_id', $trainee->id)
+            ->whereIn('status', ['completed', 'graded'])
+            ->with(['quiz.questions', 'answers'])
+            ->get();
+
+        foreach ($moduleIds as $moduleId) {
+            $passed = $attempts->first(fn ($a) => $a->quiz
+                && (int) $a->quiz->module_id === (int) $moduleId
+                && $a->quiz->is_active
+                && $this->attemptPassed($a));
+
+            if (!$passed) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Ponto de entrada chamado depois de uma tentativa ficar avaliada (submissão
+     * de escolha múltipla ou correção do formador). Gera a minuta UMA vez por
+     * formando, e só quando a Academia está concluída com aproveitamento.
+     */
+    public function handleEvaluatedAttempt(AcademyQuizAttempt $attempt): ?AcademyConsultantContract
+    {
+        $attempt->loadMissing(['trainee.candidate', 'trainee.user']);
+        $trainee = $attempt->trainee;
+
+        if (!$trainee || !$trainee->user) {
+            return null;
+        }
+
+        if (!in_array($trainee->status, ['registered', 'in_training'], true)) {
+            return null;
+        }
+
+        // Uma minuta por formando — mas um contrato EXPURGADO pela retenção
+        // (LF-1159) já não é contrato: os ficheiros saíram do disco e o processo
+        // de recrutamento tinha acabado. Contá-lo aqui tornava impossível a minuta
+        // nova que as duas páginas indicam como caminho para retomar: esta é a
+        // única entrada para o generateContract(), e a linha expurgada fica
+        // (revisão de 11/09). O generateContract() limpa a marca ao gerar.
+        if (AcademyConsultantContract::where('trainee_id', $trainee->id)->whereNull('contract_purged_at')->exists()) {
+            return null;
+        }
+
+        if (!$this->attemptPassed($attempt)) {
+            return null;
+        }
+
+        if (!$this->traineeCompletedAcademy($trainee)) {
+            return null;
+        }
+
+        return $this->generateContract($trainee, $attempt);
+    }
+
+    /**
+     * Gera a minuta em PDF (DomPDF) para o disco privado e cria o registo.
+     * Idempotente: um formando com registo mantém-no (a minuta é regenerada).
+     */
+    public function generateContract(AcademyTrainee $trainee, ?AcademyQuizAttempt $attempt = null): AcademyConsultantContract
+    {
+        $trainee->loadMissing(['candidate', 'user']);
+
+        $data = $this->contractData($trainee);
+        $bytes = Pdf::loadView('pdf.academy.consultant-contract', $data)
+            ->setPaper('a4')
+            ->output();
+
+        $path = sprintf('academy/contracts/%d/minuta-contrato-%s.pdf', $trainee->id, now()->format('Ymd-His'));
+        $this->putPrivate($path, $bytes);
+
+        $contract = AcademyConsultantContract::firstOrNew(['trainee_id' => $trainee->id]);
+        if ($contract->exists && $contract->contract_path) {
+            $this->deletePrivate($contract->contract_path, except: [$path]);
+        }
+        $contract->fill([
+            'triggered_by_attempt_id' => $attempt?->id ?? $contract->triggered_by_attempt_id,
+            'status' => $contract->exists ? $contract->status : AcademyConsultantContract::STATUS_GENERATED,
+            'contract_path' => $path,
+            'generated_at' => now(),
+        ]);
+
+        // Uma minuta nova depois da retenção (LF-1159) é um processo de
+        // recrutamento que RECOMEÇA — é o caminho que as duas páginas indicam
+        // ("peça à Academia uma minuta nova"). Sem isto a marca de expurgo ficava
+        // na linha: o acceptsSubmission() continuava falso (o formando não podia
+        // entregar) e a varredura, que só olha para linhas sem marca, nunca mais
+        // tocava na minuta nova — o expurgo fabricava o estado em que os dados
+        // que apagava ficavam para sempre (revisão de 11/09). Mesma lição do
+        // submit(), que limpa as marcas do BI/CC ao receber uma entrega nova.
+        //
+        // E recomeça mesmo: os ficheiros da entrega anterior já não existem, por
+        // isso o estado e a data dessa entrega também saem — senão a página do
+        // formando dizia "entrega recebida em …, aguarda validação" sobre nada.
+        if ($contract->contract_purged_at) {
+            // A cópia do BI/CC do ciclo anterior vai com ele. A varredura do
+            // BI/CC conta a partir do `submitted_at`, que aqui fica a NULL: um
+            // ficheiro deixado para trás nunca mais seria alcançado por ela
+            // (revisão de 11/09).
+            $this->deletePrivate($contract->id_document_path);
+
+            $contract->fill([
+                'status' => AcademyConsultantContract::STATUS_GENERATED,
+                'submitted_at' => null,
+                'signed_contract_path' => null,
+                'signed_contract_mime' => null,
+                'contract_purged_at' => null,
+                'contract_purge_reason' => null,
+                'id_document_path' => null,
+                'id_document_mime' => null,
+                'id_document_purged_at' => null,
+                'id_document_purge_reason' => null,
+            ]);
+        }
+
+        $contract->save();
+
+        $this->notify('academy_contract_ready', [
+            'trainee_name' => $data['nome'],
+            'trainee_user_id' => $trainee->user?->id,
+            'cargo' => $data['cargo'],
+            'contract_url' => route('academy.trainee.contract'),
+            'date' => now()->format('d/m/Y'),
+        ], $contract, $trainee->user?->email);
+
+        return $contract;
+    }
+
+    /**
+     * Campos pré-preenchidos a partir da candidatura (fonte principal) com o
+     * utilizador como fallback. Não se acrescentam campos ao formulário de
+     * inscrição: o que não existir sai em branco na minuta, marcado
+     * "(a preencher)".
+     */
+    public function contractData(AcademyTrainee $trainee): array
+    {
+        $c = $trainee->candidate;
+        $u = $trainee->user;
+
+        $birth = $c?->data_nascimento ?? $u?->birth_date;
+        if ($birth && !$birth instanceof Carbon) {
+            try {
+                $birth = Carbon::parse($birth);
+            } catch (\Throwable) {
+                $birth = null;
+            }
+        }
+
+        $ccValidity = $c?->validade_cc;
+        $codigoPostal = trim((string) ($c?->codigo_postal ?? ''));
+        $localidade = trim((string) ($c?->localidade ?? ''));
+
+        return [
+            'nome' => $c?->nome_completo ?: ($u?->name ?? ''),
+            'data_nascimento' => $birth?->format('d/m/Y') ?? '',
+            'nif' => $c?->nif ?: ($u?->taxpayer_number ?? ''),
+            'numero_cc' => $c?->numero_cc ?? '',
+            'validade_cc' => $ccValidity?->format('d/m/Y') ?? '',
+            'morada' => $c?->morada ?: ($u?->morada ?? ''),
+            'codigo_postal_localidade' => trim($codigoPostal . ' ' . $localidade),
+            'email' => $c?->email ?: ($u?->email ?? ''),
+            'telemovel' => $c?->telemovel ?: ($c?->contacto ?: ($u?->phone_number ?? '')),
+            'iban' => $u?->iban ?? '',
+            'cargo' => $c?->cargo_pretendido ?: 'Consultor',
+            'data_emissao' => now()->format('d/m/Y'),
+        ];
+    }
+
+    // ------------------------------------------------------------------
+    // 2. Devolução pelo formando
+    // ------------------------------------------------------------------
+
+    public function submit(AcademyConsultantContract $contract, UploadedFile $signedContract, UploadedFile $idDocument): void
+    {
+        if (!$contract->acceptsSubmission()) {
+            throw new \RuntimeException('Este contrato já foi validado.');
+        }
+
+        $signedMime = $this->detectMime($signedContract, self::SIGNED_CONTRACT_MIMES);
+        $idMime = $this->detectMime($idDocument, self::ID_DOCUMENT_MIMES);
+
+        $errors = [];
+        if (!$signedMime) {
+            $errors['signed_contract'] = 'O contrato assinado tem de ser um PDF.';
+        }
+        if (!$idMime) {
+            $errors['id_document'] = 'A cópia do BI/CC tem de ser um PDF, JPG ou PNG.';
+        }
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        $contract->loadMissing('trainee.user');
+        $stamp = now()->format('Ymd-His');
+        $dir = 'academy/contracts/' . $contract->trainee_id;
+
+        $signedPath = sprintf('%s/contrato-assinado-%s.%s', $dir, $stamp, self::MIME_EXTENSIONS[$signedMime]);
+        $idPath = sprintf('%s/identificacao-%s.%s', $dir, $stamp, self::MIME_EXTENSIONS[$idMime]);
+
+        // A verificação lá em cima é uma leitura feita antes de qualquer
+        // bloqueio: a varredura da retenção pode ter corrido entretanto e
+        // carimbado a linha (o purgeContractFiles() bloqueia esta mesma linha).
+        // Sem isto, uma entrega em curso aterrava num contrato já expurgado — o
+        // ficheiro ficava no disco e a varredura nunca mais lhe tocava, porque
+        // só olha para linhas sem marca (revisão de 11/09).
+        DB::transaction(function () use ($contract, $signedContract, $idDocument, $signedPath, $idPath, $signedMime, $idMime) {
+            $row = AcademyConsultantContract::whereKey($contract->id)->lockForUpdate()->first();
+            if (! $row || ! $row->acceptsSubmission()) {
+                throw new \RuntimeException('Este contrato já não aceita entregas.');
+            }
+
+        $this->putPrivate($signedPath, file_get_contents($signedContract->getRealPath()));
+        $this->putPrivate($idPath, file_get_contents($idDocument->getRealPath()));
+
+        // Uma nova entrega substitui a anterior — a cópia antiga do BI não fica a
+        // viver no disco. Os nomes levam carimbo ao segundo: duas entregas no
+        // mesmo segundo (duplo clique) produzem o MESMO caminho, e apagar o
+        // "anterior" apagaria o ficheiro acabado de gravar — daí a exclusão.
+        $this->deletePrivate($contract->signed_contract_path, except: [$signedPath, $idPath]);
+        $this->deletePrivate($contract->id_document_path, except: [$signedPath, $idPath]);
+
+        $contract->update([
+            'status' => AcademyConsultantContract::STATUS_SUBMITTED,
+            'signed_contract_path' => $signedPath,
+            'signed_contract_mime' => $signedMime,
+            'id_document_path' => $idPath,
+            'id_document_mime' => $idMime,
+            // Uma entrega nova traz um BI/CC novo: a marca de eliminação da
+            // cópia anterior (LF-100185) deixa de valer para esta.
+            'id_document_purged_at' => null,
+            'id_document_purge_reason' => null,
+            'submitted_at' => now(),
+        ]);
+        });
+
+        $traineeName = $contract->trainee?->user?->name ?? 'Formando';
+        $this->notify('academy_contract_received', [
+            'trainee_name' => $traineeName,
+            'trainee_id' => $contract->trainee_id,
+            'review_url' => route('academy.trainees.show', $contract->trainee_id),
+            'date' => now()->format('d/m/Y'),
+        ], $contract);
+    }
+
+    /**
+     * Verificação do tipo pelo CONTEÚDO (finfo sobre os bytes no disco),
+     * independente da extensão, do Content-Type que o browser declarou e do que
+     * o objeto UploadedFile diz de si próprio. Devolve o MIME detetado quando
+     * está na lista permitida, ou null.
+     */
+    private function detectMime(UploadedFile $file, array $allowed): ?string
+    {
+        $path = $file->getRealPath();
+        if (!$path || !is_file($path)) {
+            return null;
+        }
+
+        try {
+            $detected = (new \finfo(FILEINFO_MIME_TYPE))->file($path) ?: null;
+        } catch (\Throwable) {
+            $detected = null;
+        }
+
+        if (!$detected || !in_array($detected, $allowed, true) || !isset(self::MIME_EXTENSIONS[$detected])) {
+            return null;
+        }
+
+        return $detected;
+    }
+
+    // ------------------------------------------------------------------
+    // 3. Decisão
+    // ------------------------------------------------------------------
+
+    /**
+     * Validar = conferiu a assinatura contra o BI. É AQUI que o formando passa
+     * a consultor (ou DE / DDJ) e ganha acesso à plataforma.
+     */
+    public function validateSignature(AcademyConsultantContract $contract, User $actor, string $targetRole, string $agentCode): void
+    {
+        if (!$contract->awaitsDecision()) {
+            throw new \RuntimeException('Não há uma entrega completa (contrato assinado + BI/CC) para validar.');
+        }
+
+        $contract->loadMissing('trainee.user');
+        $trainee = $contract->trainee;
+
+        DB::transaction(function () use ($contract, $trainee, $actor, $targetRole, $agentCode) {
+            $this->conversion->convert(
+                $trainee,
+                $targetRole,
+                $agentCode,
+                $actor,
+                'Assinatura do contrato de consultor validada contra o BI/CC (LF-100170).'
+            );
+
+            $contract->update([
+                'status' => AcademyConsultantContract::STATUS_VALIDATED,
+                'validated_by' => $actor->id,
+                'validated_at' => now(),
+                'target_role' => $targetRole,
+            ]);
+        });
+
+        // LF-100185 — a conferência já foi feita: a cópia do BI/CC perdeu a
+        // finalidade e sai do disco na hora. Fica o registo de que existiu e de
+        // quem a conferiu (validated_by / validated_at + id_document_purged_at).
+        $this->purgeIdDocument($contract, AcademyConsultantContract::PURGE_VALIDATED);
+
+        $this->notify('academy_contract_validated', [
+            'trainee_name' => $trainee->user?->name ?? 'Formando',
+            'trainee_user_id' => $trainee->user?->id,
+            'target_role' => $targetRole,
+            'validated_by' => $actor->name,
+            'login_url' => route('login'),
+            'date' => now()->format('d/m/Y'),
+        ], $contract, $trainee->user?->email);
+    }
+
+    public function reject(AcademyConsultantContract $contract, User $actor, string $reason): void
+    {
+        if (!$contract->awaitsDecision()) {
+            throw new \RuntimeException('Não há uma entrega completa (contrato assinado + BI/CC) para rejeitar.');
+        }
+
+        $contract->loadMissing('trainee.user');
+
+        $contract->update([
+            'status' => AcademyConsultantContract::STATUS_REJECTED,
+            'rejected_by' => $actor->id,
+            'rejected_at' => now(),
+            'rejection_reason' => $reason,
+        ]);
+
+        // LF-100185 — rejeitada a entrega, a cópia do BI/CC também sai: o
+        // formando volta a enviar as duas peças quando corrigir o que falta.
+        $this->purgeIdDocument($contract, AcademyConsultantContract::PURGE_REJECTED);
+
+        $this->notify('academy_contract_rejected', [
+            'trainee_name' => $contract->trainee?->user?->name ?? 'Formando',
+            'trainee_user_id' => $contract->trainee?->user?->id,
+            'reason' => $reason,
+            'contract_url' => route('academy.trainee.contract'),
+            'date' => now()->format('d/m/Y'),
+        ], $contract, $contract->trainee?->user?->email);
+    }
+
+    // ------------------------------------------------------------------
+    // 4. Retenção da cópia do BI/CC (LF-100185)
+    // ------------------------------------------------------------------
+
+    /**
+     * Janela de retenção, em dias, para a cópia do BI/CC de uma entrega que
+     * ninguém decidiu. Um valor inválido (<= 0) cai no defeito de 30 dias em vez
+     * de significar "apagar tudo já" — mas o comando agendado NÃO corre com uma
+     * janela inválida (recusa-se e não apaga nada), para que um env mal
+     * preenchido não passe por 30 dias sem ninguém dar por isso.
+     */
+    public function idDocumentRetentionDays(): int
+    {
+        $days = (int) config('academy.contract_id_document_retention_days', 30);
+
+        return $days > 0 ? $days : 30;
+    }
+
+    /**
+     * Apaga do disco a cópia do BI/CC e deixa na linha a marca de que existiu:
+     * quando foi eliminada e porquê. Quem conferiu já está em validated_by /
+     * rejected_by. Idempotente — chamar duas vezes não estraga nada.
+     *
+     * O contrato assinado NÃO é tocado: esse tem finalidade contratual
+     * duradoura. Só o documento de identificação é que deixa de ter finalidade
+     * assim que a assinatura é conferida.
+     */
+    public function purgeIdDocument(AcademyConsultantContract $contract, string $reason): bool
+    {
+        $path = $contract->id_document_path;
+
+        if (!$path) {
+            return false;
+        }
+
+        $this->deletePrivate($path);
+
+        // Só se dá a cópia por eliminada quando ela SAIU MESMO do disco. Marcar a
+        // linha sem o ficheiro ter desaparecido era o pior dos dois mundos: o
+        // ponteiro (id_document_path) desaparecia, o comando agendado — que
+        // procura por id_document_path não nulo — nunca mais lhe tocava, e o
+        // formando lia na sua área que a cópia tinha sido eliminada quando não
+        // tinha. Falhar aqui deixa tudo como estava; a purga volta a ser tentada
+        // na corrida seguinte.
+        if (Storage::disk(self::DISK)->exists($path)) {
+            Log::error('LF-100185 — a cópia do BI/CC não saiu do disco privado; a linha fica por purgar.', [
+                'contract_id' => $contract->id,
+                'trainee_id' => $contract->trainee_id,
+                'reason' => $reason,
+            ]);
+
+            return false;
+        }
+
+        // Write only while the row still points at the file just removed. A
+        // resubmission that landed after $contract was loaded (the sweep loads
+        // its whole list up front; validation loads it before converting) carries
+        // a NEW ID copy — nulling that path would orphan the new file and leave a
+        // delivery nobody can decide.
+        $values = [
+            'id_document_path' => null,
+            'id_document_purged_at' => now(),
+            'id_document_purge_reason' => $reason,
+        ];
+
+        $updated = AcademyConsultantContract::whereKey($contract->id)
+            ->where('id_document_path', $path)
+            ->update($values);
+
+        if ($updated === 0) {
+            Log::warning('LF-100185 — the contract changed after it was loaded; ID copy purge skipped.', [
+                'contract_id' => $contract->id,
+                'trainee_id' => $contract->trainee_id,
+                'reason' => $reason,
+            ]);
+
+            return false;
+        }
+
+        $contract->forceFill($values)->syncOriginal();
+
+        return true;
+    }
+
+    /**
+     * Entregas com BI/CC ainda no disco cuja janela de retenção já passou —
+     * contadas a partir da entrega (submitted_at). As decididas (validadas ou
+     * rejeitadas) já foram purgadas na hora; isto é a rede para quem entregou e
+     * nunca chegou a ser decidido.
+     */
+    public function contractsWithExpiredIdDocument(?Carbon $now = null)
+    {
+        $cutoff = ($now ?? now())->copy()->subDays($this->idDocumentRetentionDays());
+
+        return AcademyConsultantContract::whereNotNull('id_document_path')
+            ->whereNotNull('submitted_at')
+            ->where('submitted_at', '<=', $cutoff)
+            ->orderBy('id');
+    }
+
+    // ------------------------------------------------------------------
+    // 5. Retenção do contrato de quem nunca foi convertido (LF-1159)
+    // ------------------------------------------------------------------
+
+    /**
+     * Janela de retenção, em dias, do contrato de um formando que nunca chegou
+     * a consultor. Mesma regra do BI/CC: um valor inválido cai no defeito aqui,
+     * mas o comando agendado recusa-se a correr com ele.
+     */
+    public function unconvertedContractRetentionDays(): int
+    {
+        $days = (int) config('academy.unconverted_contract_retention_days', 180);
+
+        return $days > 0 ? $days : 180;
+    }
+
+    /**
+     * Contratos cujos ficheiros já não têm finalidade: o formando não foi
+     * convertido e passou a janela sobre a ÚLTIMA coisa que aconteceu no
+     * contrato — a mais recente de rejeição, entrega e geração da minuta. A
+     * Academia não tem estado de desistência (LF-1159), por isso é este o
+     * "fim do processo de recrutamento" que o sistema sabe reconhecer.
+     *
+     * A mais RECENTE, e não a primeira que existir: o submit() não limpa o
+     * `rejected_at`, e com um COALESCE uma rejeição de há 120 dias ganhava a
+     * uma entrega feita hoje — a entrega nova era apagada na corrida dessa
+     * noite (revisão de 11/09). O epoch no lugar dos NULL é o que faz um
+     * contrato sem data nenhuma entrar na varredura em vez de ficar para
+     * sempre (`NULL <= ?` nunca é verdade), e é uma data, não um 0, para a
+     * comparação não misturar tipos.
+     *
+     * Um contrato validado nunca entra: validar é converter. Um contrato sem
+     * formando (linha órfã de uma conta apagada) entra — os ficheiros ficariam
+     * no disco sem ninguém.
+     */
+    public function contractsWithExpiredUnconvertedContract(?Carbon $now = null)
+    {
+        $cutoff = ($now ?? now())->copy()->subDays($this->unconvertedContractRetentionDays());
+
+        return AcademyConsultantContract::whereNull('contract_purged_at')
+            ->where(fn ($q) => $q->whereNotNull('contract_path')->orWhereNotNull('signed_contract_path'))
+            ->whereIn('status', [
+                AcademyConsultantContract::STATUS_GENERATED,
+                AcademyConsultantContract::STATUS_SUBMITTED,
+                AcademyConsultantContract::STATUS_REJECTED,
+            ])
+            ->whereDoesntHave('trainee', fn ($q) => $q->where('status', 'completed'))
+            ->whereRaw(
+                "GREATEST(COALESCE(rejected_at, '1970-01-01 00:00:01'), COALESCE(submitted_at, '1970-01-01 00:00:01'), COALESCE(generated_at, '1970-01-01 00:00:01')) <= ?",
+                [$cutoff]
+            )
+            ->orderBy('id');
+    }
+
+    /**
+     * Apaga do disco a minuta e o contrato assinado e deixa na linha a marca de
+     * que existiram. A minuta vai com o assinado: é gerada pré-preenchida com
+     * os mesmos nome, NIF, CC, morada e IBAN.
+     *
+     * Duas precauções: só se dá por purgado o que SAIU MESMO do disco (senão o
+     * ponteiro desaparecia e a varredura nunca mais lhe tocava), e nada — nem a
+     * linha nem os ficheiros — é tocado se a linha já não apontar para o que a
+     * varredura carregou: uma entrega nova que tenha chegado entretanto fica
+     * inteira.
+     */
+    public function purgeContractFiles(AcademyConsultantContract $contract, string $reason): bool
+    {
+        if (!$contract->contract_path && !$contract->signed_contract_path) {
+            return false;
+        }
+
+        // Tudo debaixo do bloqueio da linha, e o disco só é tocado DEPOIS de se
+        // confirmar que a linha ainda aponta para os ficheiros que a varredura
+        // carregou. A versão anterior apagava primeiro e só depois fazia a
+        // escrita condicional: uma entrega que chegasse entretanto ficava com a
+        // linha protegida mas com a minuta — que continuava a ser a dela — já
+        // fora do disco (revisão de 11/09). O bloqueio ordena isto contra o
+        // submit(), que escreve na mesma linha.
+        return DB::transaction(function () use ($contract, $reason) {
+            $row = AcademyConsultantContract::whereKey($contract->id)->lockForUpdate()->first();
+
+            if (!$row
+                || $row->contract_path !== $contract->contract_path
+                || $row->signed_contract_path !== $contract->signed_contract_path) {
+                Log::warning('LF-1159 — the contract changed after it was loaded; contract purge skipped.', [
+                    'contract_id' => $contract->id,
+                    'trainee_id' => $contract->trainee_id,
+                    'reason' => $reason,
+                ]);
+
+                return false;
+            }
+
+            $paths = array_values(array_filter([$row->contract_path, $row->signed_contract_path]));
+
+            foreach ($paths as $path) {
+                $this->deletePrivate($path);
+            }
+
+            $left = array_values(array_filter($paths, fn ($p) => Storage::disk(self::DISK)->exists($p)));
+
+            if ($left !== []) {
+                Log::error('LF-1159 — os ficheiros do contrato não saíram do disco privado; a linha fica por purgar.', [
+                    'contract_id' => $contract->id,
+                    'trainee_id' => $contract->trainee_id,
+                    'reason' => $reason,
+                    'paths' => $left,
+                ]);
+
+                return false;
+            }
+
+            $values = [
+                'contract_path' => null,
+                'signed_contract_path' => null,
+                'signed_contract_mime' => null,
+                'contract_purged_at' => now(),
+                'contract_purge_reason' => $reason,
+            ];
+
+            $row->forceFill($values)->save();
+            $contract->forceFill($values)->syncOriginal();
+
+            return true;
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Ficheiros
+    // ------------------------------------------------------------------
+
+    /**
+     * Resposta autenticada para um dos três ficheiros. Quem chama já autorizou;
+     * aqui só se garante que o tipo servido é o verificado no upload e que o
+     * browser não tenta adivinhar outro.
+     */
+    public function fileResponse(AcademyConsultantContract $contract, string $kind): BinaryFileResponse
+    {
+        [$path, $mime, $name] = match ($kind) {
+            self::KIND_MINUTA => [$contract->contract_path, 'application/pdf', 'minuta-contrato.pdf'],
+            self::KIND_ASSINADO => [$contract->signed_contract_path, $contract->signed_contract_mime ?: 'application/pdf', 'contrato-assinado'],
+            self::KIND_IDENTIFICACAO => [$contract->id_document_path, $contract->id_document_mime ?: 'application/octet-stream', 'identificacao'],
+            default => [null, null, null],
+        };
+
+        // LF-100185 — a cópia do BI/CC foi eliminada ao abrigo da regra de
+        // retenção: o pedido é legítimo mas o recurso deixou de existir de
+        // propósito (410 Gone), não é um 404 acidental.
+        if ($kind === self::KIND_IDENTIFICACAO && $contract->idDocumentPurged()) {
+            abort(410, 'A cópia do BI/CC foi eliminada em '
+                . $contract->id_document_purged_at->format('d/m/Y')
+                . ' — só era guardada para conferir a assinatura do contrato.');
+        }
+
+        if (!$path || !Storage::disk(self::DISK)->exists($path)) {
+            abort(404, 'Ficheiro não encontrado.');
+        }
+
+        $ext = self::MIME_EXTENSIONS[$mime] ?? null;
+        if ($ext && !str_ends_with($name, '.' . $ext)) {
+            $name .= '.' . $ext;
+        }
+
+        return response()->file(Storage::disk(self::DISK)->path($path), [
+            'Content-Type' => $mime,
+            'Content-Disposition' => 'inline; filename="' . $name . '"',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
+        ]);
+    }
+
+    private function putPrivate(string $path, string $bytes): void
+    {
+        $disk = Storage::disk(self::DISK);
+        if (!$disk->put($path, $bytes)) {
+            throw new \RuntimeException("Não foi possível guardar {$path} no disco privado.");
+        }
+        @chmod($disk->path($path), 0600);
+    }
+
+    /** Apaga um ficheiro do disco privado — nunca um dos caminhos em $except (o que acabou de ser gravado). */
+    private function deletePrivate(?string $path, array $except = []): void
+    {
+        if ($path && !in_array($path, $except, true) && Storage::disk(self::DISK)->exists($path)) {
+            Storage::disk(self::DISK)->delete($path);
+        }
+    }
+
+    private function notify(string $key, array $data, AcademyConsultantContract $contract, ?string $email = null): void
+    {
+        try {
+            // Chaves literais em cada send(): o ClientFacingKeysCoverageTest (LF-100152)
+            // deriva CLIENT_FACING_KEYS lendo-as do código; uma variável derrota-o.
+            // As três que levam o email do formando estão em CLIENT_FACING_KEYS.
+            match ($key) {
+                'academy_contract_ready' => EmailNotificationService::send('academy_contract_ready', $data, $contract, $email),
+                'academy_contract_validated' => EmailNotificationService::send('academy_contract_validated', $data, $contract, $email),
+                'academy_contract_rejected' => EmailNotificationService::send('academy_contract_rejected', $data, $contract, $email),
+                'academy_contract_received' => EmailNotificationService::send('academy_contract_received', $data, $contract),
+                default => throw new \InvalidArgumentException("Tipo de email do contrato desconhecido: {$key}"),
+            };
+        } catch (\Throwable $e) {
+            Log::warning("Falha ao enviar '{$key}': " . $e->getMessage());
+        }
+    }
+}

@@ -536,13 +536,20 @@ class TeamDashboardNumbersTest extends TestCase
         $this->policy($coordDirector, $thisMonth, null, 40);
         $this->policy($coordConsultant, $thisMonth, null, 60);
 
+        // LF-100341: o separador DE's do Coordenador é a rede — todos os DE's
+        // da empresa (os dois do setUp, o do CEO e o dele), sempre em âmbito
+        // individual: o consultor abaixo de cada DE não entra.
+        $allDirectors = collect([$this->de->id, $this->lonelyDe->id, $ceoDirector->id, $coordDirector->id])
+            ->sort()->values()->all();
+
         foreach ([[], ['team_scope' => 'team']] as $query) {
             $this->actingAs($coordinator)->get(route('dashboard.des', $query))
                 ->assertInertia(fn (Assert $page) => $page
                     ->where('reference', 'des')
                     ->where('resultados.team.scope', 'personal')
-                    ->where('resultados.team.scope_ids', [$coordDirector->id])
-                    ->where('resultados.policies.aprovadas', 1)
+                    ->where('resultados.team.scope_ids', fn ($ids) => collect($ids)->map(fn ($id) => (int) $id)->sort()->values()->all()
+                        === $allDirectors)
+                    ->where('resultados.policies.aprovadas', 2)
                 );
         }
     }
@@ -731,13 +738,18 @@ class TeamDashboardNumbersTest extends TestCase
             // subordinates, so the scope is not empty and the block runs.
             $this->ddj->forceFill(['supervisor_id' => $this->ddj->id])->save();
 
-            // Non-empty scope is what makes the block run at all — the DDJ is
-            // now among his own subordinates, alongside the real ones.
+            // Non-empty scope is what makes the block run at all. LF-100342:
+            // the Equipa reads ProductionStructure, where supervising yourself
+            // gives you no parent — the DDJ is NOT among his own subordinates
+            // any more; the real ones keep the scope non-empty.
             $this->team($this->ddj)
                 ->assertStatus(200)
                 ->assertInertia(fn (Assert $page) => $page
                     ->where('resultados.team.scope_ids', function ($ids) {
-                        return in_array($this->ddj->id, collect($ids)->all(), true);
+                        $ids = collect($ids)->all();
+
+                        return in_array($this->ddjConsultant->id, $ids, true)
+                            && !in_array($this->ddj->id, $ids, true);
                     })
                 );
 
@@ -750,7 +762,10 @@ class TeamDashboardNumbersTest extends TestCase
                 ->assertStatus(200)
                 ->assertInertia(fn (Assert $page) => $page
                     ->where('resultados.team.scope_ids', function ($ids) {
-                        return in_array($this->de->id, collect($ids)->all(), true);
+                        $ids = collect($ids)->all();
+
+                        return in_array($this->deConsultant->id, $ids, true)
+                            && !in_array($this->de->id, $ids, true);
                     })
                 );
         } finally {

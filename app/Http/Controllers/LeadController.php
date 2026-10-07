@@ -97,12 +97,15 @@ class LeadController extends Controller
     /**
      * LF-1137 — quem exporta a base de contactos em CSV e quem apaga uma lead
      * (direito ao esquecimento, RGPD). É a decisão do Francisco de 29/08 para
-     * as leads do simulador (LF-1131): CEO + SuperAdmin + Super Gestor(a) de
-     * Crédito (CreditManager). Ver uma lead é uma coisa; levar a lista inteira
-     * num ficheiro, ou apagar irreversivelmente, é outra. A decisão sobre GC /
-     * Diretor de Marketing continua em aberto na LF-1131.
+     * as leads do simulador (LF-1131): CEO + Super Gestor(a) de Crédito
+     * (CreditManager). LF-100491 (André, 06/10): o SuperAdmin saiu — é a conta
+     * técnica, não um papel comercial, e nem vê as leads dos consultores (não
+     * está em Lead::COMPANY_WIDE_ROLES, que não se toca). Ver uma lead é uma
+     * coisa; levar a lista inteira num ficheiro, ou apagar irreversivelmente,
+     * é outra. A decisão sobre GC / Diretor de Marketing continua em aberto na
+     * LF-1131.
      */
-    private const LEAD_ADMIN_ROLES = ['CEO', 'SuperAdmin', 'CreditManager'];
+    private const LEAD_ADMIN_ROLES = ['CEO', 'CreditManager'];
 
     /**
      * The user ids whose leads the viewer may see. Null means "no scoping"
@@ -293,10 +296,13 @@ class LeadController extends Controller
             : null;
     }
 
-    /** Whether this user may distribute pool leads to other consultants. */
-    private function canDistribute(string $role): bool
+    /**
+     * Whether this user may distribute pool leads to other consultants.
+     * Decide pela UNIÃO dos papéis (o `assignRole` acumula), não pelo primeiro.
+     */
+    private function canDistribute(User $user): bool
     {
-        return in_array($role, self::DISTRIBUTOR_ROLES, true);
+        return $user->hasAnyRole(self::DISTRIBUTOR_ROLES);
     }
 
     /** LF-1137 — exportar a base de contactos / apagar leads (ver LEAD_ADMIN_ROLES). */
@@ -460,7 +466,7 @@ class LeadController extends Controller
             'can' => [
                 'seeAll' => $scopeIds === null,
                 'assign' => true,
-                'distribute' => $this->canDistribute($role),
+                'distribute' => $this->canDistribute($user),
                 // LF-1137 — a exportação CSV das leads (a do LF-1131, agora por
                 // origem) e o apagamento RGPD vivem aqui.
                 'export' => $this->canManageLeads($user),
@@ -565,7 +571,7 @@ class LeadController extends Controller
             ],
             'can' => [
                 'seeAll' => $scopeIds === null,
-                'distribute' => $this->canDistribute($role),
+                'distribute' => $this->canDistribute($user),
                 'delete' => $this->canManageLeads($user),
             ],
         ]);
@@ -837,7 +843,7 @@ class LeadController extends Controller
         $user = Auth::user();
         $role = $this->currentRole($user);
 
-        if (! $this->canDistribute($role)) {
+        if (! $this->canDistribute($user)) {
             abort(403, 'Não tem permissão para distribuir leads.');
         }
 
@@ -897,7 +903,7 @@ class LeadController extends Controller
         $lead = $this->findScopedLead((int) $id, $user, $role);
 
         $isOwnerOfWork = $lead->assigned_consultant_id === $user->id;
-        if (! $this->canDistribute($role) && ! $isOwnerOfWork) {
+        if (! $this->canDistribute($user) && ! $isOwnerOfWork) {
             abort(403, 'Não tem permissão para resgatar esta lead.');
         }
 

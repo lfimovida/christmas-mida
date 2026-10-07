@@ -77,19 +77,20 @@ class DashboardPanelAccessTest extends TestCase
         'dashboard' => null,
         'dashboard.leads' => null,
         'dashboard.charges' => null,
-        'dashboard.analyse' => ['CEO', 'SuperAdmin', 'AdministrativeCoordinator'],
+        // LF-1380 — o Diretor de Operações entra nos separadores do dashboard dele.
+        'dashboard.analyse' => ['CEO', 'SuperAdmin', 'AdministrativeCoordinator', 'OperationsDirector'],
         'dashboard.contracts' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'AdministrativeCoordinator'],
         'dashboard.team' => ['CEO', 'TeamDirector', 'JuniorDistrictDirector'],
-        'dashboard.ddjs' => ['CEO', 'Coordinator', 'NationalCoordinator'],
-        'dashboard.des' => ['CEO', 'Coordinator', 'NationalCoordinator'],
-        'dashboard.cs' => ['CEO', 'Coordinator', 'NationalCoordinator'],
+        'dashboard.ddjs' => ['CEO', 'Coordinator', 'NationalCoordinator', 'OperationsDirector', 'NorthCoordinator', 'SouthCoordinator'],
+        'dashboard.des' => ['CEO', 'Coordinator', 'NationalCoordinator', 'OperationsDirector', 'NorthCoordinator', 'SouthCoordinator'],
+        'dashboard.cs' => ['CEO', 'Coordinator', 'NationalCoordinator', 'OperationsDirector', 'NorthCoordinator', 'SouthCoordinator'],
         'dashboard.payments' => ['CEO', 'SuperAdmin', 'FinancialDirector'],
         'dashboard.close' => ['CEO', 'FinancialDirector'],
         'dashboard.expenses' => ['CEO', 'SuperAdmin', 'FinancialDirector'],
         'dashboard.total' => ['CEO', 'SuperAdmin', 'FinancialDirector'],
-        'dashboard.credit' => ['CEO', 'SuperAdmin', 'CreditManager'],
+        'dashboard.credit' => ['CEO', 'SuperAdmin', 'CreditManager', 'OperationsDirector'],
         'dashboard.wallets' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'],
-        'dashboard.production' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator'],
+        'dashboard.production' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator', 'OperationsDirector'],
     ];
 
     /**
@@ -98,15 +99,13 @@ class DashboardPanelAccessTest extends TestCase
      * o pior caso: o PR da rota faz merge limpo (ficheiros diferentes) e a
      * rota nasce a devolver 403 a toda a gente.
      *
-     *  - dashboard.close — /painel/fecho, [[LF-1376]] / PR #343.
+     *  (Vazia: a dashboard.close, /painel/fecho, chegou com o #343.)
      *
      * Quando a rota chegar, tira-se daqui: o teste de cobertura fica vermelho
      * enquanto ela existir e continuar nesta lista, portanto não se esquece.
      * É o ponto 1 da lista de edições à mão no docblock da classe.
      */
-    private const PENDING_ROUTES = [
-        'dashboard.close',
-    ];
+    private const PENDING_ROUTES = [];
 
     /**
      * Os papéis a testar — todos os do RolesSeeder menos 'Inactive', que não

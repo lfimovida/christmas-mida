@@ -11,10 +11,12 @@ const STATUS_META = {
     rejeitado: { label: "Rejeitados", badge: "bg-red-100 text-red-800" },
 };
 
-export default function ConsultantContractsIndex({ consultants = [], counts = {}, filters = {}, statuses = [] }) {
+export default function ConsultantContractsIndex({ consultants = [], counts = {}, filters = {}, statuses = [], roles = [] }) {
     const { auth } = usePage().props;
     const [nome, setNome] = useState(filters.nome || "");
     const estado = filters.estado || null;
+    // LF-100291 — filtro por cargo (Consultores, DE, DDJ), vindo dos cartões «Por cargo».
+    const cargo = filters.cargo || null;
     const firstRender = useRef(true);
 
     // Debounced name search — keeps the chosen state filter in the querystring.
@@ -26,7 +28,7 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
         const handle = setTimeout(() => {
             router.get(
                 route("consultant-contracts.index"),
-                { ...(nome ? { nome } : {}), ...(estado ? { estado } : {}) },
+                { ...(nome ? { nome } : {}), ...(estado ? { estado } : {}), ...(cargo ? { cargo } : {}) },
                 { preserveState: true, preserveScroll: true, replace: true }
             );
         }, 350);
@@ -36,7 +38,15 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
     const selectState = (value) => {
         router.get(
             route("consultant-contracts.index"),
-            { ...(nome ? { nome } : {}), ...(value ? { estado: value } : {}) },
+            { ...(nome ? { nome } : {}), ...(value ? { estado: value } : {}), ...(cargo ? { cargo } : {}) },
+            { preserveState: true, preserveScroll: true, replace: true }
+        );
+    };
+
+    const selectRole = (value) => {
+        router.get(
+            route("consultant-contracts.index"),
+            { ...(nome ? { nome } : {}), ...(estado ? { estado } : {}), ...(value ? { cargo: value } : {}) },
             { preserveState: true, preserveScroll: true, replace: true }
         );
     };
@@ -86,6 +96,24 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
                     })}
                 </div>
 
+                {/* Role filter */}
+                {roles.length > 0 && (
+                    <div className="mb-4">
+                        <label htmlFor="contracts-role" className="sr-only">Cargo</label>
+                        <select
+                            id="contracts-role"
+                            value={cargo || ""}
+                            onChange={(e) => selectRole(e.target.value || null)}
+                            className="w-full sm:w-auto border border-neutral-300 rounded-lg px-3 py-2 text-sm focus:ring-accent focus:border-accent"
+                        >
+                            <option value="">Todos os cargos</option>
+                            {roles.map((r) => (
+                                <option key={r.value} value={r.value}>{r.label}</option>
+                            ))}
+                        </select>
+                    </div>
+                )}
+
                 {/* Name filter */}
                 <div className="relative mb-6">
                     <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-600" />
@@ -93,7 +121,7 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
                         type="text"
                         value={nome}
                         onChange={(e) => setNome(e.target.value)}
-                        placeholder="Procurar consultor pelo nome…"
+                        placeholder="Procurar pelo nome…"
                         className={cn(fieldClass(), "w-full pl-10 pr-3")}
                     />
                 </div>
@@ -101,7 +129,7 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
                 {/* Consultant list */}
                 {consultants.length === 0 ? (
                     <div className="bg-white rounded-2xl shadow-sm p-10 text-center text-neutral-600">
-                        Nenhum consultor encontrado com estes filtros.
+                        Ninguém encontrado com estes filtros.
                     </div>
                 ) : (
                     <div className="bg-white rounded-2xl shadow-sm divide-y divide-neutral-50">
@@ -119,7 +147,9 @@ export default function ConsultantContractsIndex({ consultants = [], counts = {}
                                         </div>
                                         <div className="min-w-0">
                                             <p className="font-semibold text-neutral-900 truncate">{c.name}</p>
-                                            {c.email && <p className="text-xs text-neutral-600 truncate">{c.email}</p>}
+                                            <p className="text-xs text-neutral-600 truncate">
+                                                {[c.role_label, c.email].filter(Boolean).join(" · ")}
+                                            </p>
                                         </div>
                                     </div>
                                     <div className="flex items-center gap-3 shrink-0">

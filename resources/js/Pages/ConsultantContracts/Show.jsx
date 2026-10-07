@@ -125,7 +125,7 @@ export default function ConsultantContractShow({ consultant, contract, statuses 
                             </div>
                         </div>
                     ) : (
-                        <p className="text-sm text-neutral-600">Ainda não existe contrato carregado para este consultor.</p>
+                        <p className="text-sm text-neutral-600">Ainda não existe contrato carregado para esta pessoa.</p>
                     )}
                 </div>
 

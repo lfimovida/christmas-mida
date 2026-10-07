@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Log;
 use Spatie\Permission\Traits\HasRoles;
 use App\Notifications\CustomResetPasswordNotification;
 use App\Casts\PasswordCast;
+use App\Services\Academy\AcademyConsultantContractService;
 use App\Models\Supervision;
 use App\Support\AccountDeletionGuard;
 
@@ -357,7 +358,6 @@ class User extends Authenticatable
                     // Log the legitimate password change and allow it to proceed
                     Log::info('Legitimate password change allowed', [
                         'user_id' => $user->id,
-                        'user_email' => $user->email,
                         'route' => $route,
                     ]);
                     // Continue with the save - don't block it
@@ -374,7 +374,6 @@ class User extends Authenticatable
                             $user->syncOriginal();
                             Log::warning('Password rehashing blocked - same hash detected', [
                                 'user_id' => $user->id,
-                                'user_email' => $user->email,
                             ]);
                             return;
                         }
@@ -386,7 +385,6 @@ class User extends Authenticatable
                             $user->syncOriginal();
                             Log::error('CRITICAL: Password rehashing blocked - attempting to change hash without user action', [
                                 'user_id' => $user->id,
-                                'user_email' => $user->email,
                                 'original_hash_prefix' => substr($originalPassword, 0, 7),
                                 'new_hash_prefix' => substr($newPassword, 0, 7),
                                 'route' => $route,
@@ -409,7 +407,6 @@ class User extends Authenticatable
                     $user->syncOriginal();
                     Log::warning('Attempt to clear password prevented', [
                         'user_id' => $user->id,
-                        'user_email' => $user->email,
                     ]);
                     return;
                 }
@@ -429,20 +426,35 @@ class User extends Authenticatable
                     }
                 }
                 
-                Log::warning('PASSWORD CHANGE DETECTED', [
+                Log::info('PASSWORD CHANGE DETECTED', [
                     'user_id' => $user->id,
-                    'user_email' => $user->email,
                     'is_creating' => $isCreating,
                     'route' => $route,
                     'controller' => $controller,
                     'method' => $method,
                     'request_method' => request()?->method(),
-                    'request_url' => request()?->fullUrl(),
-                    'request_ip' => request()?->ip(),
-                    'user_agent' => request()?->userAgent(),
                     'authenticated_user_id' => auth()->id(),
                     'timestamp' => now()->toIso8601String(),
                 ]);
+            }
+        });
+
+        // LF-100185 — apagar a conta apaga a cópia do BI/CC que ela deixou na
+        // Academia. O formando fica com user_id a NULL (onDelete('set null')),
+        // por isso a linha do contrato — e o ficheiro — sobreviveriam à conta.
+        // O contrato assinado tem finalidade contratual e fica; o documento de
+        // identificação, que só servia para conferir a assinatura, não.
+        static::deleting(function ($user) {
+            try {
+                AcademyConsultantContract::whereIn(
+                    'trainee_id',
+                    AcademyTrainee::where('user_id', $user->id)->pluck('id')
+                )->whereNotNull('id_document_path')->get()->each(
+                    fn ($contract) => app(AcademyConsultantContractService::class)
+                        ->purgeIdDocument($contract, AcademyConsultantContract::PURGE_USER_DELETED)
+                );
+            } catch (\Throwable $e) {
+                Log::warning('Falha ao purgar o BI/CC do contrato de Academia ao apagar o utilizador: ' . $e->getMessage());
             }
         });
     }

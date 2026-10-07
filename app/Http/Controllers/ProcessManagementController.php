@@ -212,7 +212,7 @@ class ProcessManagementController extends Controller
      * How a staff member's role reads on the page (pt-PT) — used by the process
      * notes and by the "Carregado por X (cargo)" provenance badge on documents.
      */
-    private static function roleDisplayLabel($user): string
+    public static function roleDisplayLabel($user): string
     {
         $role = $user?->getRoleNames()->first();
 
@@ -644,6 +644,19 @@ class ProcessManagementController extends Controller
         $returnToDocsRequested = (bool) ($validated['return_to_docs_requested'] ?? false);
         $repairSlots = $mismatchedType !== null && $returnToDocsRequested;
 
+        // Devolver muda a etapa: exige o mesmo direito que mudar a etapa à mão
+        // (o Consultor tem 'stage' restrito e não a pode mexer por aqui).
+        if ($returnToDocsRequested && !$this->canEditProposal($proposal, 'stage')) {
+            abort(403, 'Não tens permissão para alterar a etapa deste processo.');
+        }
+
+        // LF-100493: devolver a etapa a partir da fase do banco desfaz a aprovação
+        // do crédito: só a gestão de crédito, antes de qualquer escrita. Reenviar
+        // sem devolver continua a ser de quem já podia.
+        if ($returnToDocsRequested && !$repairSlots && ($refusal = $this->bankPhaseCreditRefusal($proposal, self::RESEND_RETURN_BANK_STAGE_REFUSAL))) {
+            return back()->withErrors(['docs_resend' => $refusal]);
+        }
+
         if ($proposal->docs_submitted_at && !$repairSlots) {
             return back()->withErrors(['docs_resend' => $mismatchedType !== null
                 ? 'Os documentos submetidos estão ligados à lista de «' . $mismatchedType . '», que já não é o tipo do processo. Usa «Reenviar e devolver» para os ligar à lista atual e pedir o que falta.'
@@ -662,10 +675,10 @@ class ProcessManagementController extends Controller
         // gestora o pede de forma explícita e o processo está para lá dessa etapa.
         // ($returnToDocsRequested vem validado acima.)
 
-        // Devolver muda a etapa: exige o mesmo direito que mudar a etapa à mão
-        // (o Consultor tem 'stage' restrito e não a pode mexer por aqui).
-        if ($returnToDocsRequested && !$this->canEditProposal($proposal, 'stage')) {
-            abort(403, 'Não tens permissão para alterar a etapa deste processo.');
+        // A reparação reabre e devolve a etapa: na fase do banco desfaz a aprovação
+        // do crédito, como a mudança de tipo — só a gestão de crédito (LF-100475).
+        if ($repairSlots && ($refusal = $this->bankPhaseCreditRefusal($proposal))) {
+            return back()->withErrors(['docs_resend' => $refusal]);
         }
 
         // Um processo encerrado não volta a receber o pedido de documentos.
@@ -749,11 +762,55 @@ class ProcessManagementController extends Controller
     public const TYPE_CHANGE_STAGE_LOCKED_REFUSAL = 'Só a gestão de crédito pode mudar o tipo depois da documentação submetida: '
         . 'mudar o tipo reabre a documentação e devolve o processo a «Documentos requisitados».';
 
+    /**
+     * LF-100475 (André, 06/10): a partir de uma etapa do banco (as de
+     * rejectBankStageForNonCreditRole, #524) reabrir por mudança de tipo desfaz a
+     * aprovação da equipa de crédito — só CreditManager, CEO e a Gestora de
+     * Crédito atribuída o podem, mesmo com o direito de etapa (Coordenador,
+     * Diretor de Equipa).
+     */
+    public const TYPE_CHANGE_BANK_STAGE_REFUSAL = 'Só a gestão de crédito pode mudar o tipo depois do envio aos bancos';
+
+    /**
+     * LF-100475: the bank-phase stages for THIS guard — BANK_STAGES (#524) plus
+     * «Banco Selecionado». #524 leaves it out because it is auto-managed (nobody
+     * sets it by hand), but here it sits between «Simulação de Bancos Enviada» and
+     * «Crédito Aprovado»: reopening from it also undoes the credit approval.
+     */
+    private const BANK_PHASE_STAGES = [
+        'Simulação banco',
+        'Simulação de Bancos Enviada',
+        'Banco Selecionado',
+        'Crédito Aprovado',
+        'Escrituras Agendada',
+    ];
+
+    /** LF-100493: o mesmo para «Reenviar e devolver» (sem mudança de tipo) a partir da fase do banco. */
+    public const RESEND_RETURN_BANK_STAGE_REFUSAL = 'Só a gestão de crédito pode devolver a etapa depois do envio aos bancos';
+
+    /** Refusal when the process is in the bank phase and the user is not credit management (null = fine). */
+    private function bankPhaseCreditRefusal(Proposal $proposal, string $message = self::TYPE_CHANGE_BANK_STAGE_REFUSAL): ?string
+    {
+        return in_array($proposal->stage, self::BANK_PHASE_STAGES, true) && !$this->canManageDocsValidation($proposal)
+            ? $message
+            : null;
+    }
+
     private function typeChangeLockedByStage(Proposal $proposal): bool
     {
-        return ($proposal->docs_submitted_at || $proposal->docs_approved_at)
-            && Proposal::stageIsPastDocsRequested($proposal->stage)
-            && !$this->canEditProposal($proposal, 'stage');
+        return $this->typeChangeLockedReason($proposal) !== null;
+    }
+
+    private function typeChangeLockedReason(Proposal $proposal): ?string
+    {
+        if (!($proposal->docs_submitted_at || $proposal->docs_approved_at)
+            || !Proposal::stageIsPastDocsRequested($proposal->stage)) {
+            return null;
+        }
+        if ($reason = $this->bankPhaseCreditRefusal($proposal)) {
+            return $reason;
+        }
+        return $this->canEditProposal($proposal, 'stage') ? null : self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL;
     }
 
     /**
@@ -810,7 +867,7 @@ class ProcessManagementController extends Controller
         // for a user without the stage right, so the UI never gets here. This
         // is the guard for a direct POST: refuse before writing anything.
         if ($this->typeChangeLockedByStage($proposal)) {
-            return back()->withErrors(['docs_resend' => self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL]);
+            return back()->withErrors(['docs_resend' => $this->typeChangeLockedReason($proposal)]);
         }
 
         $oldTypeLabel = ($validated['old_financing_type'] ?? null) ?: '—';
@@ -3368,6 +3425,11 @@ class ProcessManagementController extends Controller
             $agg(\App\Models\BankSendDraft::where('proposal_id', $proposal->id)),
             $agg(\App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)),
             $agg(\App\Models\ProposalEmailLog::where('proposal_id', $proposal->id), 'sent_at'),
+            // LF-100452: a timeline única mostra as notas e a conversa WhatsApp;
+            // uma nota nova, uma mensagem do cliente ou um estado de entrega
+            // (entregue/lido) mexem a assinatura e trazem-na sem F5.
+            $agg(\App\Models\ProcessNote::where('proposal_id', $proposal->id)),
+            $agg(\App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)),
             // LF-100372: an email read from a mailbox (or saved as a document)
             // reaches an open «Email do processo» card without an F5.
             $agg(\App\Models\ProcessEmail::where('proposal_id', $proposal->id)),
@@ -3423,6 +3485,101 @@ class ProcessManagementController extends Controller
             'revision' => $this->processStateRevision($proposal, $scopeQuery),
             'stage'    => $proposal->stage,
         ]);
+    }
+
+    /**
+     * A timeline única do processo (LF-100452): notas, WhatsApp, emails do
+     * processo e emails enviados pela plataforma, num só fio com filtros.
+     *
+     * O acesso ao PROCESSO é o do detalhe (checkAccess + a query filtrada por
+     * visibilidade, como a sentinela); o acesso a cada FONTE é o de cada uma —
+     * ver ProcessTimeline::allowedSources. Só leitura.
+     */
+    public function timeline($processId, Request $request)
+    {
+        $this->checkAccess();
+
+        if (! config('process_timeline.enabled') || str_starts_with((string) $processId, 'mock_process_')) {
+            abort(404);
+        }
+        // Em modo formação só existem processos de exercício: um id real é 404,
+        // como no detalhe (e não o 500 do fail-safe).
+        if (MockModeService::isMockModeEnabled()) {
+            abort(404);
+        }
+
+        $user = Auth::user();
+        $proposal = $this->getFilteredProposalsQuery()
+            ->where(function ($query) use ($processId) {
+                $query->where('number', $processId)
+                    ->orWhere('id', $processId);
+            })
+            ->firstOrFail();
+
+        $data = $request->validate([
+            'sources'   => 'nullable|array|max:4',
+            'sources.*' => 'string|in:note,whatsapp,email,platform',
+            'direction' => 'nullable|string|in:' . implode(',', \App\Services\ProcessTimeline\TimelineQuery::DIRECTIONS),
+            'person'    => 'nullable|integer|min:1',
+            'from'      => 'nullable|date_format:Y-m-d',
+            'to'        => 'nullable|date_format:Y-m-d|after_or_equal:from',
+            'q'         => 'nullable|string|max:100',
+            'limit'     => 'nullable|integer|min:1|max:' . \App\Services\ProcessTimeline\ProcessTimeline::MAX_LIMIT,
+            'cursor'    => 'nullable|string|max:200',
+        ]);
+
+        $cursor = \App\Services\ProcessTimeline\TimelineQuery::decodeCursor($data['cursor'] ?? null);
+        if (($data['cursor'] ?? null) && $cursor === null) {
+            abort(422, 'Cursor inválido.');
+        }
+
+        $context = new \App\Services\ProcessTimeline\TimelineContext(
+            $user,
+            $proposal,
+            $this->canViewProposalDocuments($proposal),
+            ProcessManagementAccess::hidesDocumentPanels($user),
+            $this->canViewProposalDocuments($proposal)
+                && $this->canEditProposal($proposal, 'upload_document')
+                && $proposal->stage !== 'Recusado RGPD',
+        );
+
+        $query = new \App\Services\ProcessTimeline\TimelineQuery(
+            sources: array_values($data['sources'] ?? []),
+            direction: $data['direction'] ?? null,
+            person: isset($data['person']) ? (int) $data['person'] : null,
+            from: $data['from'] ?? null,
+            to: $data['to'] ?? null,
+            search: isset($data['q']) && trim($data['q']) !== '' ? trim($data['q']) : null,
+            limit: (int) ($data['limit'] ?? 25),
+            cursor: $cursor,
+        );
+
+        $result = \App\Services\ProcessTimeline\ProcessTimeline::page($context, $query);
+        $unread = \App\Services\ProcessTimeline\ProcessTimeline::markOwnEmailsRead($context, $result['items']);
+
+        $response = [
+            'items'       => $result['items'],
+            'next_cursor' => $result['next_cursor'],
+            'unread'      => $unread,
+        ];
+
+        // O que só a primeira página precisa: as contagens, as fontes visíveis,
+        // as pessoas do filtro e o contexto do compositor de email.
+        if ($cursor === null) {
+            $response['counts'] = $result['counts'];
+            $allowed = \App\Services\ProcessTimeline\ProcessTimeline::allowedSources($context);
+            $response['sources'] = array_map(fn ($s) => ['key' => $s->key(), 'label' => $s->label()], $allowed);
+            $response['people'] = \App\Services\ProcessTimeline\ProcessTimeline::people($context);
+            $response['email'] = \App\Support\ProcessEmailAccess::allows($user, $proposal)
+                ? ProcessEmailController::composerContext($user, $proposal)
+                : null;
+            // Ponto de extensão da LF-100456: emails que a triagem sugere para
+            // este processo, à espera de confirmação. Vazio até lá.
+            $response['candidates'] = [];
+            $response['withdrawn'] = $proposal->stage === 'Recusado RGPD';
+        }
+
+        return response()->json($response);
     }
 
     /**
@@ -4565,7 +4722,9 @@ class ProcessManagementController extends Controller
                     // LF-100450: past «Documentos requisitados» the resend asks
                     // the gestora whether to also send the process back.
                     'resend_asks_stage'           => Proposal::stageIsPastDocsRequested($proposal->stage)
-                        && $this->canEditProposal($proposal, 'stage'),
+                        && $this->canEditProposal($proposal, 'stage')
+                        // LF-100493: o mesmo predicado do servidor — não se oferece o que ele recusa.
+                        && $this->bankPhaseCreditRefusal($proposal) === null,
                     // LF-1460: para lá da fase documental só se reenvia devolvendo.
                     'analysis_closed'             => $proposal->analysisDocsClosedByStage(),
                     // LF-100475 — documentos ligados à lista de outro tipo (mudança de
@@ -4577,12 +4736,14 @@ class ProcessManagementController extends Controller
                         && !in_array($proposal->stage, Proposal::CLOSED_STAGES, true)
                         && $this->canEditProposal($proposal, 'edit_holder')
                         && $this->canEditProposal($proposal, 'stage')
+                        && $this->bankPhaseCreditRefusal($proposal) === null
                         && $proposal->rgpdFullyAccepted(),
                     // O motivo verdadeiro quando não se pode reparar (null = pode, ou não há nada a reparar).
                     'repair_slots_blocked_reason' => $slotsTypeMismatch === null ? null : match (true) {
                         in_array($proposal->stage, Proposal::CLOSED_STAGES, true) => 'O processo está encerrado.',
                         empty($proposal->docs_request_token) => 'O pedido de documentos ainda não foi enviado.',
                         !$proposal->rgpdFullyAccepted() => 'O RGPD não está aceite por todos os titulares.',
+                        $this->bankPhaseCreditRefusal($proposal) !== null => self::TYPE_CHANGE_BANK_STAGE_REFUSAL,
                         !$this->canEditProposal($proposal, 'edit_holder') || !$this->canEditProposal($proposal, 'stage') => 'Só a gestão de crédito o pode corrigir.',
                         default => null,
                     },
@@ -4836,7 +4997,7 @@ class ProcessManagementController extends Controller
                     // documentos do processo: quem não os vê sabe que houve um
                     // ficheiro, mas não o nome nem o caminho para o abrir.
                     'media'             => $m->media_type
-                        ? $this->whatsappMediaPayload($m, $proposal, $canViewDocuments, $canSaveWhatsAppMedia, $liveSavedDocs->get($m->media_document_id), $savedDocHolderLabels)
+                        ? self::whatsappMediaPayload($m, $proposal, $canViewDocuments, $canSaveWhatsAppMedia, $liveSavedDocs->get($m->media_document_id), $savedDocHolderLabels)
                         : null,
                 ])->values()->all();
             })(),
@@ -4993,7 +5154,7 @@ class ProcessManagementController extends Controller
             'canDeleteDocuments' => $this->canEditProposal($proposal, 'delete_document'),
             'canEditFundingDetails' => $this->canEditProposal($proposal, 'funding_details'),
             // LF-100475 — o tipo fica bloqueado (com a razão) para quem não pode devolver a etapa.
-            'financingTypeLockedReason' => $this->typeChangeLockedByStage($proposal) ? self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL : null,
+            'financingTypeLockedReason' => $this->typeChangeLockedReason($proposal),
             // Valor de Aquisição — restricted to the credit-management roles only.
             'canEditAcquisition' => in_array(
                 Auth::user()?->getRoleNames()->first(),
@@ -5121,6 +5282,8 @@ class ProcessManagementController extends Controller
             // filtrada por visibilidade construída no topo do método: reaproveitá-la
             // poupa montar outra igual só para a parte transversal da assinatura.
             'stateRevision' => $this->processStateRevision($proposal, $baseQuery),
+            // LF-100452: a timeline única substitui os cartões da comunicação.
+            'timelineEnabled' => (bool) config('process_timeline.enabled'),
             'from' => $request->query('from'),
             'filter' => $request->query('filter'),
             'stages' => $sideMenuData['stages'],
@@ -6355,7 +6518,7 @@ class ProcessManagementController extends Controller
      * Replaced rather than truncated so the line still reads as the sentence
      * that was sent, which is the whole point of showing the body at all.
      */
-    private static function withoutLinks(?string $body): ?string
+    public static function withoutLinks(?string $body): ?string
     {
         if ($body === null || $body === '') {
             return $body;
@@ -9066,7 +9229,7 @@ class ProcessManagementController extends Controller
      * endereço para o abrir. O endereço sozinho não bastaria (a rota recusa-o),
      * mas o nome do ficheiro já é informação do cliente.
      */
-    private function whatsappMediaPayload(\App\Models\WhatsAppMessage $m, Proposal $proposal, bool $canView, bool $canSave, ?Document $savedCopy = null, array $holderLabels = []): array
+    public static function whatsappMediaPayload(\App\Models\WhatsAppMessage $m, Proposal $proposal, bool $canView, bool $canSave, ?Document $savedCopy = null, array $holderLabels = []): array
     {
         $savedCopyExists = $savedCopy !== null;
         $status = $m->media_status;
@@ -9525,9 +9688,12 @@ class ProcessManagementController extends Controller
      * row still points at elsewhere — between 11/08 and 23/08 "Analisar FINE"
      * stored under a flat `fine/` folder, and `submitAnalysedFine` promotes that
      * same path into `bank_fines.path`. Callers must run this BEFORE clearing
-     * the rows: for those files the row is the only pointer.
+     * the rows: for those files the row is the only pointer. A caller that must
+     * clear the rows first (a delete inside a transaction, files after commit)
+     * collects them with fineFilePathsOutsideDirectory() beforehand and passes
+     * them in as $outsidePaths.
      */
-    public static function purgeFines(Proposal|int $proposal): void
+    public static function purgeFines(Proposal|int $proposal, ?array $outsidePaths = null): void
     {
         $proposalId = $proposal instanceof Proposal ? $proposal->id : $proposal;
         $directory  = self::finesDirectory($proposal);
@@ -9572,24 +9738,38 @@ class ProcessManagementController extends Controller
             }
         }
 
-        self::purgeFileFinesOutsideDirectory($proposalId, self::finesDirectory($proposal));
+        self::purgeFileFinesOutsideDirectory($proposalId, $outsidePaths ?? self::fineFilePathsOutsideDirectory($proposal));
     }
 
     /**
-     * Deletes, one by one and on both disks, the FINE files this process's rows
-     * point at outside its own directory (the legacy flat `fine/{hash}.pdf`).
-     * Same failure handling as the directory delete: a file that stays on disk
-     * is logged as an error, never swallowed.
+     * The FINE files this process's rows point at outside its own directory
+     * (the legacy flat `fine/{hash}.pdf`). Read from the rows, so it must run
+     * while they still exist.
+     *
+     * @return list<string>
      */
-    private static function purgeFileFinesOutsideDirectory(int $proposalId, string $directory): void
+    public static function fineFilePathsOutsideDirectory(Proposal|int $proposal): array
     {
-        $paths = \App\Models\BankFine::where('proposal_id', $proposalId)->whereNotNull('path')->pluck('path')
+        $proposalId = $proposal instanceof Proposal ? $proposal->id : $proposal;
+        $directory  = self::finesDirectory($proposal);
+
+        return \App\Models\BankFine::where('proposal_id', $proposalId)->whereNotNull('path')->pluck('path')
             ->merge(FineExtraction::where('proposal_id', $proposalId)->whereNotNull('stored_path')->pluck('stored_path'))
             // Inside the directory they are already gone, and a path that
             // climbs out of the disk root is never followed.
             ->reject(fn (string $path) => str_starts_with($path, $directory . '/') || str_contains($path, '..'))
-            ->unique();
+            ->unique()
+            ->values()
+            ->all();
+    }
 
+    /**
+     * Deletes, one by one and on both disks, the given FINE files (see
+     * fineFilePathsOutsideDirectory). Same failure handling as the directory
+     * delete: a file that stays on disk is logged as an error, never swallowed.
+     */
+    private static function purgeFileFinesOutsideDirectory(int $proposalId, array $paths): void
+    {
         foreach ($paths as $path) {
             foreach ([self::FINE_DISK, 'public'] as $disk) {
                 try {
@@ -10926,7 +11106,7 @@ class ProcessManagementController extends Controller
      *
      * @return array<int, string>
      */
-    private static function documentHolderLabels(Proposal $proposal): array
+    public static function documentHolderLabels(Proposal $proposal): array
     {
         $proposal->loadProposalDetails();
         $holders = $proposal->proposalDetails?->accountHolders;
@@ -11091,9 +11271,9 @@ class ProcessManagementController extends Controller
         // deste mesmo envio), para nunca ficar tipo novo com documentos velhos.
         if (($validated['financing_type'] ?? null) !== $oldType && $this->typeChangeLockedByStage($proposal)) {
             if ($request->header('X-Inertia')) {
-                return redirect()->back()->withErrors(['financing_type' => self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL]);
+                return redirect()->back()->withErrors(['financing_type' => $this->typeChangeLockedReason($proposal)]);
             }
-            return response()->json(['success' => false, 'message' => self::TYPE_CHANGE_STAGE_LOCKED_REFUSAL], 422);
+            return response()->json(['success' => false, 'message' => $this->typeChangeLockedReason($proposal)], 422);
         }
         $fundingProposal->financing_type = $validated['financing_type'] ?? null;
         $fundingProposal->notes = $validated['notes'] ?? null;
@@ -13411,8 +13591,17 @@ class ProcessManagementController extends Controller
             // Os emails ao cliente (LF-1459): também sem chave estrangeira.
             \App\Services\ProcessClientEmailService::deleteRowsFor((int) $proposal->id);
 
+            // Log de emails, consentimentos RGPD, FINEs, relatórios, bancos (LF-100163,
+            // LF-100405): sem FK que apague em MyISAM. Ids e caminhos das FINEs lidos
+            // ANTES do delete do processo (com FKs ligadas ele anula/apaga as ligações);
+            // as linhas saem DEPOIS dele, para que um erro nele não deixe o processo
+            // reposto mas sem os seus dados.
+            $erasure = \App\Services\ProcessErasureService::collectFor((int) $proposal->id);
+
             // Delete the proposal
             $proposal->delete();
+
+            \App\Services\ProcessErasureService::deleteRowsFor($erasure);
 
             DB::commit();
 
@@ -13421,6 +13610,7 @@ class ProcessManagementController extends Controller
             \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
             \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
             \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
+            \App\Services\ProcessErasureService::deleteFolderFor((int) $proposal->id, $erasure);
 
             Log::info('Credit process deleted by CEO', [
                 'proposal_id' => $id,

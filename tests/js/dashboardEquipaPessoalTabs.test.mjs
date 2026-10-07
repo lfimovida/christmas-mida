@@ -102,7 +102,10 @@ await build({
             // (outros painéis, outros separadores, layout) é um stub vazio —
             // só interessa quem é aberto e para onde apontam os botões.
             const REAL_FROM_PAGE = /\/(CEODashboard|TeamDirectorDashboard|JuniorDistrictDirectorDashboard)(\.jsx)?$/;
-            const REAL_FROM_PANEL = /\/NavButton(\.jsx)?$/;
+            // Reais também: os botões (o de Cobranças é um NavButton com a guarda
+            // do LF-1376) e o useFeatures, de que o CEO lê a flag experimental
+            // (LF-1376) — um stub vazio não exporta o hook e o bundle não fecha.
+            const REAL_FROM_PANEL = /\/(NavButton|ChargesNavButton|Hooks\/useFeatures)(\.jsx?)?$/;
             b.onResolve({ filter: /.*/ }, (args) => {
                 const from = args.importer.replace(/\\/g, '/');
                 if (/\/Components\/Dashboard\/Personal(\.jsx)?$/.test(args.path)) return { path: stubPath.personal };

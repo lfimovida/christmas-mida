@@ -3,6 +3,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
+import { FaArrowLeft } from 'react-icons/fa';
 
 export default function Results({ auth, attempt, isTrainee, isFormador }) {
     const quiz = attempt.quiz;
@@ -58,6 +59,14 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
 
             <div className="py-6 sm:py-12">
                 <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
+                    {/* LF-100255 — navegação de regresso ao início do formando (o
+                        «Voltar aos Meus Testes» fica no fim de um resultado longo). */}
+                    <Link
+                        href={route('homepage')}
+                        className="inline-flex items-center gap-2 mb-4 text-sm font-semibold text-neutral-500 hover:text-primary transition-colors"
+                    >
+                        <FaArrowLeft /> Voltar ao Início
+                    </Link>
                     {/* Header */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6">
                         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-4">

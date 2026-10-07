@@ -434,9 +434,20 @@ class WhatsAppWebhookController extends Controller
             }
 
             // LF-1462: sino (agrupado, sem o texto do cliente) e email — quem,
-            // quando e com que acesso decide o serviço. Depois da resposta à
-            // Meta: a verificação de acesso faz uma consulta por destinatário e
-            // a fila de produção é síncrona, por isso não atrasa o 200.
+            // quando e com que acesso decide o serviço. A verificação de acesso
+            // faz uma consulta por destinatário e a fila de produção é
+            // síncrona. O defer() corre depois do controlador (e depois de cada
+            // job numa fila assíncrona) mas, em mod_php (php:8.2-apache), não
+            // liberta a Meta por si: a resposta só fecha quando o script acaba.
+            // O que fecha a resposta cedo é o handle(): Content-Length +
+            // Connection: close à mão (LF-100371), e o mod_deflate da imagem
+            // não comprime application/json. Medido em php:8.2-apache (revisão
+            // do #571, 07/10): a Meta recebe o 200 em ~7 ms, com ou sem gzip.
+            // ReleaseClientEarly acrescenta só proteção: ignore_user_abort,
+            // para o alerta correr até ao fim se a Meta fechar a ligação, e
+            // no-gzip por garantia se a configuração do Apache mudar
+            // (LF-100489).
+            \App\Support\ReleaseClientEarly::releaseThisResponse();
             $holderName = $holder->name;
             defer(function () use ($proposalId, $holderName, $body) {
                 try {

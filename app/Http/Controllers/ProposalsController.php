@@ -198,6 +198,14 @@ class ProposalsController extends Controller
                 ->toArray();
             $policyUsers = \App\Models\User::whereIn('id', $policyOwnerIds)->get(['id', 'name'])->sortBy('name')->values();
 
+            // LF-100341 — o Coordenador vê a produção da rede toda menos a
+            // pessoal do CEO (ProductionScope): o CEO também sai dos filtros.
+            if (\App\Support\ProductionScope::appliesTo($user)) {
+                $excludedOwners = \App\Support\ProductionScope::excludedOwnerIds();
+                $users = $users->reject(fn ($u) => in_array((int) $u->id, $excludedOwners, true))->values();
+                $policyUsers = $policyUsers->reject(fn ($u) => in_array((int) $u->id, $excludedOwners, true))->values();
+            }
+
         } else if ($user_role == 'AdministrativeCoordinator') {
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
             $statuses = ProposalStatus::insuranceStatuses();
@@ -257,6 +265,10 @@ class ProposalsController extends Controller
                     'insuranceProposal.policyHolder:id,insurance_proposal_id,name',
                 ])
                 ->byBusinessSectorSlug($businessSector->slug);
+
+            // LF-100341 — para um coordenador, a rede sem as propostas pessoais
+            // do CEO (as que ele criou). Para os outros papéis não muda nada.
+            \App\Support\ProductionScope::forViewer($user, $proposalsQuery, 'proposals.creator_id');
 
             // The Equipa tab reports on the viewer's DIRECT subordinates, while
             // this page's own scope is the whole structure below them. On "Todos"
@@ -427,6 +439,9 @@ class ProposalsController extends Controller
                     // Only insurance policies (not funding policies)
                     $q->where('business_sector_id', $businessSector->id);
                 });
+
+            // LF-100341 — as apólices do CEO ficam fora da carteira do coordenador.
+            \App\Support\ProductionScope::forViewer($user, $policiesQuery, 'policies.user_id');
 
             // Apply user filter for policies. See the note on $requestedUserIds
             // above: same narrowing, so a team counter and this list agree.
@@ -912,6 +927,14 @@ class ProposalsController extends Controller
             if ($proposal->business_sector_id == 2) {
                 return redirect()->route('proposal.review-funding-specific', ['id' => $id]);
             }
+            abort(404);
+        }
+
+        // LF-100341 — a mesma regra da lista «Rever Propostas»: uma proposta
+        // criada pelo CEO é produção pessoal dele e um coordenador não a abre,
+        // nem digitando o id. Sem isto o detalhe mostrava a proposta e, através
+        // dela, a apólice que reviewPolicy() já recusa.
+        if (! \App\Support\ProductionScope::viewerMaySee($user, $proposal->creator_id !== null ? (int) $proposal->creator_id : null)) {
             abort(404);
         }
 
@@ -2269,8 +2292,17 @@ class ProposalsController extends Controller
             // Os emails ao cliente (LF-1459): também sem chave estrangeira.
             \App\Services\ProcessClientEmailService::deleteRowsFor((int) $proposal->id);
 
+            // Log de emails, consentimentos RGPD, FINEs, relatórios, bancos (LF-100163,
+            // LF-100405): sem FK que apague em MyISAM. Ids e caminhos das FINEs lidos
+            // ANTES do delete do processo (com FKs ligadas ele anula/apaga as ligações);
+            // as linhas saem DEPOIS dele, para que um erro nele não deixe o processo
+            // reposto mas sem os seus dados.
+            $erasure = \App\Services\ProcessErasureService::collectFor((int) $proposal->id);
+
             // Delete the proposal
             $proposal->delete();
+
+            \App\Services\ProcessErasureService::deleteRowsFor($erasure);
 
             DB::commit();
 
@@ -2278,6 +2310,7 @@ class ProposalsController extends Controller
             \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
             \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
             \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
+            \App\Services\ProcessErasureService::deleteFolderFor((int) $proposal->id, $erasure);
 
             Log::info('Funding proposal deleted by CEO', [
                 'proposal_id' => $id,
@@ -2584,6 +2617,12 @@ class ProposalsController extends Controller
         // Consultant can only view their own policies
         if ($user_role == 'Consultant' && $policy->user_id != $user->id) {
             abort(403, 'You can only view your own policies');
+        }
+
+        // LF-100341 — um coordenador não abre uma apólice da produção pessoal
+        // do CEO (ProductionScope), nem digitando o id.
+        if (! \App\Support\ProductionScope::viewerMaySee($user, $policy->user_id !== null ? (int) $policy->user_id : null)) {
+            abort(404);
         }
 
         // DE and DDJ can view their own and team's policies

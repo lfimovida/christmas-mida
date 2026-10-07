@@ -43,7 +43,11 @@ export const usePage = () => ({ props: {
 } });
 export const Link = ({ children }) => children ?? null;
 export const Head = () => null;
-export const useForm = (data) => ({ data, setData() {}, post() {}, get() {}, processing: false, errors: {} });
+// Um formulário inerte: só precisa de renderizar (nada aqui submete).
+export const useForm = (data = {}) => ({
+    data, setData() {}, post() {}, get() {}, patch() {}, put() {}, delete() {}, reset() {},
+    errors: {}, processing: false, progress: null, recentlySuccessful: false,
+});
 `;
 
 /**
@@ -145,6 +149,10 @@ async function loadEntry(entryPoint, { inertiaStub = INERTIA_STUB, stubModal = f
             '@inertiajs/react': stub,
             ...(stubModal ? { '@/Components/Modal': modalStub } : {}),
         },
+        // Preferir a build ESM de cada pacote: a CJS do lucide-react faz
+        // `require('react')`, e o react fica externo — um require dinâmico que
+        // o bundle ESM não sabe resolver (segunda instância do React, hooks a falhar).
+        mainFields: ['module', 'main'],
         loader: { '.jsx': 'jsx', '.js': 'jsx', '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl', '.webp': 'dataurl' },
     });
 

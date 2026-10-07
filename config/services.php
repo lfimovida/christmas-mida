@@ -360,6 +360,22 @@ return [
         'timeout_seconds' => (int) env('MIDA_TIMEOUT_SECONDS', 90),
     ],
 
+    // LF-1468 — push para a app móvel (OneSignal, app «Grupo L&F App»). A app
+    // faz OneSignal.Login(users.id), por isso o destinatário é o external_id =
+    // users.id. INERTE sem a chave REST, e fora de produção mesmo com ela: o DEV
+    // é uma cópia de prod com os mesmos users.id na mesma app OneSignal, e um
+    // push de lá chegava a telemóveis reais (ver OneSignalPushService::ready()).
+    // A chave tem allowlist de IPs só de prod: noutro sítio a API responde 401.
+    'onesignal' => [
+        'app_id' => EnvDefault::get('ONESIGNAL_APP_ID', 'c5dac825-5bd0-4508-bcc1-859820e3d54e'),
+        'rest_key' => EnvDefault::get('ONESIGNAL_REST_KEY'),
+        'api_url' => 'https://api.onesignal.com/notifications',
+        // O link do push vai em data.url e a app só segue URLs deste domínio.
+        'link_base' => 'https://lfimovida.pt',
+        // Além de APP_ENV=production, o APP_URL tem de ser um destes hosts.
+        'allowed_hosts' => ['lfimovida.pt', 'www.lfimovida.pt'],
+    ],
+
     // WhatsApp Business Platform — Meta Cloud API (graph.facebook.com).
     // Outbound transactional channel (LF-152 Phase 1). INERT without
     // credentials: the WhatsAppService sends NOTHING unless the credentials are

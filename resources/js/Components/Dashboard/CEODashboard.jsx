@@ -1,4 +1,5 @@
 import NavButton from "@/Components/Dashboard/NavButton";
+import ChargesNavButton from "@/Components/Dashboard/ChargesNavButton";
 import TeamDashboard from "@/Components/Dashboard/Team";
 import PersonalDashboard from "@/Components/Dashboard/Personal";
 import PaymentsDashboard from "@/Components/Dashboard/Payments";
@@ -13,8 +14,18 @@ import MarketingDashboard from "@/Components/Dashboard/MarketingDashboard";
 import WalletsDashboard from "@/Components/Dashboard/WalletsDashboard";
 import CreditPanel from "@/Components/Dashboard/CreditPanel";
 import ProductionDashboard from "@/Components/Dashboard/ProductionDashboard";
+import FinancialClose from "@/Components/Dashboard/FinancialClose";
+import { useFeatures } from "@/Components/Hooks/useFeatures";
 
 export default function CEODashboard({ role, reference, resultados }) {
+    const { experimental } = useFeatures();
+
+    // LF-1376 — o «Fecho do mês» é o painel da Financeira, mas a rota aceita o
+    // CEO (os ecrãs que ele atalha são todos `role:CEO|FinancialDirector`), por
+    // isso o painel dele tem de o saber desenhar: um papel autorizado na rota
+    // sem ramo aqui apanhava um ecrã em branco. Só aparece com a flag ligada,
+    // porque é proposta; e NÃO retira nenhum separador ao CEO — a decisão de
+    // 20/09 sobre separadores é sobre o painel dela.
     return (
         <>
             <div className="flex flex-col sm:flex-row justify-start sm:justify-end gap-2 sm:gap-0 overflow-x-auto pb-2 sm:pb-0">
@@ -23,8 +34,11 @@ export default function CEODashboard({ role, reference, resultados }) {
                     <NavButton label="Equipa" path="dashboard.team" active={reference === 'team'} />
                     <NavButton label="Análise" path="dashboard.analyse" active={reference === 'analyse'} />
                     <NavButton label="Leads" path="dashboard.leads" active={reference === 'leads'} />
+                    {experimental && (
+                        <NavButton label="Fecho do mês" path="dashboard.close" active={reference === 'close'} />
+                    )}
                     <NavButton label="Contratos" path="dashboard.contracts" active={reference === 'contracts'} />
-                    <NavButton label="Cobranças" path="dashboard.charges" active={reference === 'charges'} />
+                    <ChargesNavButton active={reference === 'charges'} />
                     <NavButton label="Pagamentos" path="dashboard.payments" active={reference === 'payments'} />
                     <NavButton label="Despesas" path="dashboard.expenses" active={reference === 'expenses'} />
                     <NavButton label="Total" path="dashboard.total" active={reference === 'total'} />
@@ -41,6 +55,7 @@ export default function CEODashboard({ role, reference, resultados }) {
             {reference === "team" && <TeamDashboard resultados={resultados} />}
             {reference === "analyse" && <AnalyseDashboard resultados={resultados} />}
             {reference === "leads" && <LeadsDashboard resultados={resultados} />}
+            {reference === "close" && <FinancialClose resultados={resultados} />}
             {reference === "contracts" && <ContractsDashboard resultados={resultados} />}
             {reference === "charges" && <CollectionsPanel resultados={resultados} />}
             {reference === "payments" && <PaymentsDashboard resultados={resultados} />}

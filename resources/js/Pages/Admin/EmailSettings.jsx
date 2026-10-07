@@ -58,6 +58,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                 include_assigned: type.setting?.include_assigned ?? false,
                 include_credit_manager: type.setting?.include_credit_manager ?? false,
                 mail_enabled: type.setting?.mail_enabled ?? true,
+                push_enabled: type.setting?.push_enabled ?? false,
             };
             
             // Auto-convert old form_email recipient_type to new format (user_related with form_email field)
@@ -100,7 +101,8 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                 current.include_supervisor !== original.include_supervisor ||
                 current.include_assigned !== original.include_assigned ||
                 current.include_credit_manager !== original.include_credit_manager ||
-                current.mail_enabled !== original.mail_enabled
+                current.mail_enabled !== original.mail_enabled ||
+                current.push_enabled !== original.push_enabled
             );
         });
         setHasChanges(changed);
@@ -195,6 +197,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
             include_assigned: settings[typeId].include_assigned,
             include_credit_manager: settings[typeId].include_credit_manager,
             mail_enabled: settings[typeId].mail_enabled,
+            push_enabled: settings[typeId].push_enabled,
         }));
 
         router.post(
@@ -891,6 +894,30 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                         </label>
                                                                     </div>
                                                                 )}
+
+                                                                {/* LF-1468 — push para a app móvel (OneSignal), por tipo. Só
+                                                                    chega a utilizadores da plataforma com a app instalada e
+                                                                    só sai em produção. */}
+                                                                <div className="border-t pt-4">
+                                                                    <label className="flex items-start gap-3 cursor-pointer">
+                                                                        <input
+                                                                            type="checkbox"
+                                                                            checked={setting.push_enabled === true}
+                                                                            onChange={(e) => {
+                                                                                updateSetting(type.id, "push_enabled", e.target.checked);
+                                                                            }}
+                                                                            className="mt-1"
+                                                                        />
+                                                                        <span>
+                                                                            <span className="block text-sm font-medium text-neutral-700">
+                                                                                Push (app móvel)
+                                                                            </span>
+                                                                            <span className="block text-xs text-neutral-500">
+                                                                                Envia também uma notificação para o telemóvel dos utilizadores da plataforma que têm a app instalada. Só o tipo de aviso e o número do processo, nunca dados do cliente. Emails externos não recebem push.
+                                                                            </span>
+                                                                        </span>
+                                                                    </label>
+                                                                </div>
 
                                                                 {/* LF-100473 — Gestora de Crédito atribuída ao processo (só financiamentos) */}
                                                                 {type.category === "financing" && !/lead|^rgpd_consent_|^credit_simulation_sent$|^mailbox_connection_failed$/.test(type.key) && setting.user_related_field !== "form_email" && (
