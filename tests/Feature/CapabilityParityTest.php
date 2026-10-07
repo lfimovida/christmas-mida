@@ -49,6 +49,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\Middleware\Authorize;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Route as RouteFacade;
@@ -71,9 +72,9 @@ use Tests\TestCase;
  * Tem de estar verde antes e depois de cada PR de área: quando uma área troca
  * `role:A|B` por `can:x`, a resposta por papel não muda.
  *
- * O SuperAdmin compara-se pela matriz (`hasPermissionTo`), não por `can()`: o
- * Gate::before do AppServiceProvider diz «sim» a tudo para ele. Ver
- * test_superadmin_gate_before_would_widen_access.
+ * O SuperAdmin também se compara por `can()`: desde a decisão do André
+ * (07/10) o Gate::before do AppServiceProvider só lhe dá o «sim» automático
+ * fora do catálogo. Ver test_superadmin_answers_catalogue_capabilities_from_its_matrix.
  */
 class CapabilityParityTest extends TestCase
 {
@@ -313,24 +314,25 @@ class CapabilityParityTest extends TestCase
      * Sonda (sem trocar rotas reais): passa commissions.generate de
      * `role:CEO|FinancialDirector` para `can:comissoes.gerar` só dentro do
      * teste e prova que a rota continua na comparação, que o `can:` errado é
-     * apanhado e que o SuperAdmin a entrar pelo Gate::before põe o teste a
-     * vermelho — exatamente o que um PR de área não pode deixar passar.
+     * apanhado e que ninguém muda de resposta — o SuperAdmin incluído, que o
+     * `role:` recusa e o `can:` tem de continuar a recusar.
      */
     public function test_a_route_switched_to_can_stays_in_the_comparison(): void
     {
         $route = RouteFacade::getRoutes()->getByName('commissions.generate');
         $this->assertNotNull($route);
+        $superAdmin = $this->users['SuperAdmin'];
+        $before = array_map(fn (User $u) => $this->passesRouteGuardsToday($route, $u), $this->users);
+        $this->assertFalse($before['SuperAdmin'], 'Premissa: o role:CEO|FinancialDirector recusa o SuperAdmin.');
 
         $this->switchToCan($route, 'comissoes.gerar');
 
         $this->assertContains($route, $this->guardedRoutes(), 'Uma rota com `can:` saiu da comparação.');
         $this->assertSame([[Authorize::class, ['comissoes.gerar']]], $this->gatesOf($route));
         $this->assertSame([], $this->canMismatches([$route]));
-        $this->assertSame(
-            ['SuperAdmin × commissions.generate: hoje entra, comissoes.gerar recusado'],
-            $this->routeMismatches([$route]),
-            'Com o Gate::before atual, só o SuperAdmin muda de resposta — e a comparação tem de o ver.',
-        );
+        $this->assertSame([], $this->routeMismatches([$route]));
+        $this->assertSame($before, array_map(fn (User $u) => $this->passesRouteGuardsToday($route, $u), $this->users));
+        $this->assertFalse($this->passesRouteGuardsToday($route, $superAdmin));
 
         $this->switchToCan($route, 'comissoes.pagar');
 
@@ -338,30 +340,27 @@ class CapabilityParityTest extends TestCase
     }
 
     /**
-     * Fixa um facto que os PRs de área têm de resolver ANTES de trocar
-     * `role:` por `can:`: o Gate::before do AppServiceProvider faz `can()`
-     * devolver true ao SuperAdmin para tudo, incluindo rotas que hoje lhe são
-     * recusadas (comissões, processos, painel da equipa…). Quando o Gate::before
-     * for restringido, este teste falha e sai.
+     * Decisão do André (07/10): nas capacidades do catálogo o SuperAdmin
+     * responde pela sua matriz; fora dele (policies, «manage mida visual
+     * assets», qualquer outra habilidade) mantém o «sim» automático de sempre.
      */
-    public function test_superadmin_gate_before_would_widen_access(): void
+    public function test_superadmin_answers_catalogue_capabilities_from_its_matrix(): void
     {
         $superAdmin = $this->users['SuperAdmin'];
-        $widened = [];
 
-        foreach ($this->guardedRoutes() as $route) {
-            $capability = RouteCapabilities::for($route);
-            if ($capability === null) {
-                continue;
-            }
-            if ($superAdmin->can($capability) && ! $this->passesRouteGuardsToday($route, $superAdmin)) {
-                $widened[$capability] = true;
-            }
+        foreach (CapabilityCatalogue::names() as $capability) {
+            $this->assertSame($superAdmin->hasPermissionTo($capability), $superAdmin->can($capability), $capability);
         }
+        $this->assertFalse($superAdmin->can('comissoes.gerar'));
+        $this->assertTrue($superAdmin->can('admin.definicoes_gerais'));
 
-        $this->assertNotEmpty($widened);
-        $this->assertTrue($superAdmin->can('comissoes.gerar'));
-        $this->assertFalse($superAdmin->hasPermissionTo('comissoes.gerar'));
+        // Fora do catálogo: a resposta de hoje.
+        Permission::findOrCreate('manage mida visual assets', CapabilityCatalogue::GUARD);
+        $this->assertFalse($superAdmin->hasPermissionTo('manage mida visual assets'));
+        $this->assertTrue($superAdmin->can('manage mida visual assets'));
+        $this->assertTrue(Gate::forUser($superAdmin)->allows('habilidade-que-ninguem-definiu'));
+        $this->assertFalse($this->users['CEO']->can('manage mida visual assets'));
+        $this->assertFalse(Gate::forUser($this->users['CEO'])->allows('habilidade-que-ninguem-definiu'));
     }
 
     // ------------------------------------------------------- fora das rotas
@@ -481,12 +480,10 @@ class CapabilityParityTest extends TestCase
             ->all();
     }
 
-    /** A resposta da capacidade; o SuperAdmin pela matriz (Gate::before diz sempre sim). */
+    /** A resposta da capacidade: `can()`, para todos (o SuperAdmin incluído). */
     private function capabilityAnswer(User $user, string $capability): bool
     {
-        return $user->hasRole('SuperAdmin')
-            ? $user->hasPermissionTo($capability)
-            : $user->can($capability);
+        return $user->can($capability);
     }
 
     /** @return list<Route> rotas com pelo menos uma guarda por papel */
