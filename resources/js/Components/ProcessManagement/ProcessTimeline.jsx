@@ -274,7 +274,9 @@ export function ComposerButtons({ canWrite, canEmailClient, active = null, whats
                     {pendingSigned} {pendingSigned === 1 ? "documento assinado por validar" : "documentos assinados por validar"}
                 </span>
             )}
-            {!whatsappOk && canWrite && whatsappHint && <span className="text-[11px] text-gray-500 max-w-md">{whatsappHint}</span>}
+            {/* LF-1469 — a explicação de porque o WhatsApp está indisponível deixa
+                de ocupar uma linha ao lado dos botões: passa para o tooltip do
+                próprio botão «Enviar WhatsApp» (title={whatsappHint}, acima). */}
         </div>
     );
 }
