@@ -520,6 +520,107 @@ class ProcessTimelineClientEmailTest extends TestCase
     }
 
     // ------------------------------------------------------------------
+    // Ronda 4 (André, 07/10): «Enviar email» também escreve aos bancos do processo
+    // ------------------------------------------------------------------
+
+    /** O BPI é deste processo (já lhe foi enviado); a CGD está no cadastro mas não. */
+    private function banks(Proposal $p): array
+    {
+        // «Crédito Pessoal» só chega ao Novo Banco (BankEligibility, LF-267): aqui um produto aberto.
+        FundingProposal::where('proposal_id', $p->id)->update(['financing_type' => 'Crédito Habitação']);
+        $bpi = \App\Models\BankContact::updateOrCreate(['bank_name' => 'BPI'], ['email' => 'gestor@bpi.test', 'gestor_nome' => 'Gestor BPI']);
+        $cgd = \App\Models\BankContact::updateOrCreate(['bank_name' => 'CGD'], ['email' => 'gestor@cgd.test']);
+        ProposalEmailLog::create([
+            'proposal_id' => $p->id, 'email_type_key' => 'documents_sent_to_bank', 'recipient_email' => 'gestor@bpi.test',
+            'recipient_name' => 'BPI', 'subject' => 'Documentação', 'context' => [], 'sent_at' => now()->subDay(),
+        ]);
+
+        return [$bpi, $cgd];
+    }
+
+    public function test_bank_only_send_carries_the_token_has_no_reply_link_and_says_ao_banco(): void
+    {
+        $p = $this->process();
+        [$bpi] = $this->banks($p);
+
+        $this->send($this->gc, $p, ['to' => [], 'banks' => [$bpi->id]])->assertOk()->assertJson(['via' => 'platform']);
+
+        Mail::assertSent(ProcessClientEmailMail::class, 1);
+        $token = \App\Services\BankEmailCorrelation::token($p);
+        Mail::assertSent(ProcessClientEmailMail::class, fn ($m) => $m->hasTo('gestor@bpi.test')
+            && str_contains($m->subjectLine, $token)
+            && $m->replyUrl === null
+            && ! str_contains($m->render(), '/resposta/'));
+        // Nenhum link de resposta sem login.
+        $this->assertSame(0, ProcessClientEmailLink::whereNotNull('token')->count());
+        // O registo leva o Message-ID (a resposta do banco por email volta ao processo).
+        $log = ProposalEmailLog::where('email_type_key', ProcessClientEmailService::TYPE_KEY)->sole();
+        $this->assertSame('gestor@bpi.test', $log->recipient_email);
+        $this->assertNotNull($log->message_id);
+        $this->assertStringContainsString($token, $log->subject);
+
+        $item = collect($this->emailsChip($this->gc, $p)->json('items'))->firstWhere('source', 'client_email');
+        $this->assertStringContainsString('ao banco BPI', $item['channel']['label']);
+        $this->assertSame([], $item['meta']['links'], 'um banco não tem link de resposta');
+    }
+
+    public function test_holders_and_a_bank_together_each_get_their_own_email(): void
+    {
+        $p = $this->process();
+        [$bpi] = $this->banks($p);
+        $this->connectMailbox($this->gc, 'Segredo123');
+
+        $this->send($this->gc, $p, ['to' => ['holder1'], 'banks' => [$bpi->id]])->assertOk()->assertJson(['via' => 'mailbox']);
+
+        $sent = $this->smtp->sent();
+        $this->assertCount(2, $sent);
+        $token = \App\Services\BankEmailCorrelation::token($p);
+        $byTo = collect($sent)->keyBy(fn ($m) => $m->getEnvelope()->getRecipients()[0]->getAddress());
+        $this->assertStringContainsString($token, $byTo['gestor@bpi.test']->getOriginalMessage()->getSubject());
+        $this->assertStringNotContainsString('/resposta/', $byTo['gestor@bpi.test']->toString());
+        $this->assertStringContainsString('/resposta/', $byTo['joana.martins@cliente.test']->toString());
+        // Um link de resposta: o do titular.
+        $this->assertSame(1, ProcessClientEmailLink::whereNotNull('token')->count());
+        // Os dois ficam no fio dela e a timeline mostra o envio UMA vez.
+        $this->assertSame(2, ProcessEmail::where('direction', 'out')->count());
+        $items = $this->emailsChip($this->gc, $p)->json('items');
+        $this->assertSame(['client_email'], array_column($items, 'source'));
+        $this->assertStringContainsString('ao banco BPI', $items[0]['channel']['label']);
+    }
+
+    public function test_a_bank_that_is_not_of_this_process_is_refused(): void
+    {
+        $p = $this->process();
+        [, $cgd] = $this->banks($p);
+
+        $this->send($this->gc, $p, ['to' => [], 'banks' => [$cgd->id]])->assertStatus(422)->assertJsonValidationErrors('banks');
+        Mail::assertNothingSent();
+        $this->send($this->gc, $p, ['to' => []])->assertStatus(422)->assertJsonValidationErrors('to');
+    }
+
+    public function test_only_who_may_send_to_the_banks_sees_and_writes_to_them(): void
+    {
+        $p = $this->process();
+        [$bpi] = $this->banks($p);
+
+        // Controlo vivo: a gestora atribuída vê o BPI (e não a CGD).
+        $state = $this->actingAs($this->gc)->getJson(route('process.client-email.state', ['id' => $p->id]))->assertOk()->json();
+        $this->assertSame(['BPI'], array_column($state['banks'], 'bank_name'));
+
+        // O consultor escreve ao cliente mas não «envia aos bancos».
+        $state = $this->actingAs($this->consultant)->getJson(route('process.client-email.state', ['id' => $p->id]))->assertOk()->json();
+        $this->assertNotNull($state['recipients']['holder1'], 'o consultor escreve ao cliente');
+        $this->assertSame([], $state['banks']);
+        $this->send($this->consultant, $p, ['to' => ['holder1'], 'banks' => [$bpi->id]])->assertForbidden();
+        Mail::assertNothingSent();
+        $this->send($this->consultant, $p, ['to' => ['holder1']])->assertOk();
+
+        // Outra Gestora, fora do processo, não chega sequer ao compositor.
+        $other = $this->staff('CreditTeamManager', 'gc.outra@lfimovida.pt');
+        $this->send($other, $p, ['to' => [], 'banks' => [$bpi->id]])->assertForbidden();
+    }
+
+    // ------------------------------------------------------------------
     // A resposta do cliente pelo link (decisão 4)
     // ------------------------------------------------------------------
 

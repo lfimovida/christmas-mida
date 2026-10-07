@@ -82,11 +82,19 @@ final class ClientEmailSource extends TimelineSource
     {
         $from = $e->sent_from_name ? $e->sent_from_name . ($e->sent_from ? ' (' . $e->sent_from . ')' : '') : (string) $e->sent_from;
 
-        return match ($e->sent_via) {
+        $channel = match ($e->sent_via) {
             ProcessClientEmail::VIA_MAILBOX  => ['kind' => 'mailbox', 'label' => 'Pela caixa de email de ' . ($from ?: 'quem enviou')],
             ProcessClientEmail::VIA_PLATFORM => ['kind' => 'platform', 'label' => 'Pela plataforma' . ($from ? ', em nome de ' . $from : '')],
             default                          => ['kind' => 'platform', 'label' => 'Pela plataforma'],
         };
+        // LF-1469 (ronda 4): o «Enviar email» também escreve aos bancos do processo.
+        $banks = collect($e->recipients ?? [])->where('kind', 'bank')->pluck('name')->filter()->values()->all();
+        if ($banks !== []) {
+            $channel['label'] .= ' — ao banco ' . implode(' e ao banco ', $banks);
+            $channel['banks'] = $banks;
+        }
+
+        return $channel;
     }
 
     protected function toItems(Collection $rows, TimelineContext $c): array
