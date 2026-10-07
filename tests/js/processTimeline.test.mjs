@@ -111,7 +111,8 @@ test('a página da timeline trata mesmo esses hashes (e o sino e o email ainda o
     assert.ok(jsx.includes('timeline-do-processo'), 'sem linhas, desce ao cartão');
     const bell = readFileSync(new URL('../../resources/js/Pages/Notifications/Index.jsx', import.meta.url), 'utf8');
     assert.ok(bell.includes("'#conversa-whatsapp'"));
-    const ctrl = readFileSync(new URL('../../app/Http/Controllers/ProcessEmailController.php', import.meta.url), 'utf8');
+    // LF-100454: o link «abrir o processo» de um email vive agora na página Email (MailboxController).
+    const ctrl = readFileSync(new URL('../../app/Http/Controllers/MailboxController.php', import.meta.url), 'utf8');
     assert.ok(ctrl.includes('#email-do-processo'));
 });
 
