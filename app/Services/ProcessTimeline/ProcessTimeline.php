@@ -90,14 +90,17 @@ final class ProcessTimeline
 
         usort($items, fn ($a, $b) => [$b['_at']->getTimestamp(), $b['_rank'], $b['_id']] <=> [$a['_at']->getTimestamp(), $a['_rank'], $a['_id']]);
 
+        // Os ficheiros do mesmo envio do titular juntam-se ANTES do corte (revisão
+        // B do #575): uma entrada cortada a meio voltava na página seguinte com
+        // o resto dos ficheiros. O cursor fica no ficheiro mais antigo do grupo.
+        $items = self::groupReplies($items);
         $more = count($items) > $limit;
         $items = array_slice($items, 0, $limit);
         $items = self::linkNotes($items);
-        $items = self::groupReplies($items);
         $next = null;
         if ($more && $items) {
             $last = $items[count($items) - 1];
-            $next = TimelineQuery::encodeCursor($last['_at']->format('Y-m-d H:i:s'), $last['_rank'], $last['_id']);
+            $next = TimelineQuery::encodeCursor($last['_at']->format('Y-m-d H:i:s'), $last['_rank'], $last['_cursor_id'] ?? $last['_id']);
         }
 
         // As contagens dos filtros respeitam tudo MENOS a fonte escolhida: é o
@@ -113,7 +116,7 @@ final class ProcessTimeline
         }
 
         return [
-            'items'       => array_map(fn ($i) => array_diff_key($i, ['_at' => 1, '_id' => 1, '_rank' => 1, '_match' => 1]), $items),
+            'items'       => array_map(fn ($i) => array_diff_key($i, ['_at' => 1, '_id' => 1, '_rank' => 1, '_match' => 1, '_cursor_id' => 1]), $items),
             'next_cursor' => $next,
             'counts'      => $counts,
         ];
@@ -155,7 +158,8 @@ final class ProcessTimeline
     /**
      * LF-1469: os ficheiros que o titular devolveu no MESMO envio (mesmo link,
      * mesmo segundo) mostram-se numa entrada só, com os documentos todos.
-     * Como o linkNotes, corre depois do corte da página: o cursor não muda.
+     * Corre ANTES do corte da página; `_cursor_id` guarda o id mais baixo do
+     * grupo (o último na ordem), para a página seguinte começar depois dele.
      *
      * @param  array<int, array<string,mixed>>  $items
      */
@@ -175,6 +179,7 @@ final class ProcessTimeline
             $keep = $first[$key];
             $items[$keep]['meta']['documents'] = array_merge($items[$keep]['meta']['documents'], $item['meta']['documents']);
             $items[$keep]['meta']['files_count'] += $item['meta']['files_count'];
+            $items[$keep]['_cursor_id'] = min($items[$keep]['_cursor_id'] ?? $items[$keep]['_id'], $item['_id']);
             $drop[$i] = true;
         }
 

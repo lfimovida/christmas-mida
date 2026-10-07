@@ -3,6 +3,7 @@
 namespace App\Services\ProcessTimeline\Sources;
 
 use App\Http\Controllers\ProcessClientEmailController;
+use App\Http\Controllers\ProcessManagementController;
 use App\Models\ProcessClientEmail;
 use App\Services\ProcessTimeline\TimelineContext;
 use App\Services\ProcessTimeline\TimelineQuery;
@@ -18,15 +19,23 @@ use Illuminate\Support\Collection;
  * link de resposta e o que ele devolveu.
  *
  * Acesso: o do detalhe, o mesmo que estes envios já tinham quando apareciam
- * em «Enviados pela plataforma» (PlatformSource::allowed). Os anexos e os
- * documentos devolvidos só para quem vê os documentos do processo
- * (ProcessClientEmailController::emailPayload).
+ * em «Enviados pela plataforma» (PlatformSource::allowed) — mas com o que
+ * esse cartão mostrava: quem não escreve ao cliente (canWriteToClient, a
+ * guarda do compositor; p.ex. o OperationsDirector, que leva 403 no estado do
+ * compositor) recebe só a pré-visualização de 200 caracteres (a do
+ * body_preview de «Emails enviados»), nunca o texto inteiro nem o erro do
+ * SMTP (pode citar o endereço do cliente), e a pesquisa só lhe procura no
+ * assunto. Os anexos e os documentos devolvidos só para quem vê os
+ * documentos do processo (ProcessClientEmailController::emailPayload).
  */
 final class ClientEmailSource extends TimelineSource
 {
     public function key(): string { return 'client_email'; }
     public function label(): string { return 'Emails ao cliente'; }
     public function rank(): int { return 5; }
+
+    /** Quem pergunta pode ler o texto inteiro (fixado em base(), antes dos filtros). */
+    private bool $full = false;
 
     public function allowed(TimelineContext $c): bool
     {
@@ -39,6 +48,8 @@ final class ClientEmailSource extends TimelineSource
     {
         // «sending» é um envio a decorrer (ou interrompido a meio): ainda não é
         // um facto a mostrar. Os que falharam por inteiro ficam, a vermelho.
+        $this->full = $c->canWriteToClient;
+
         return ProcessClientEmail::query()->where('process_client_emails.proposal_id', $c->proposal->id)
             ->whereIn('process_client_emails.status', [ProcessClientEmail::STATUS_SENT, ProcessClientEmail::STATUS_FAILED]);
     }
@@ -53,7 +64,10 @@ final class ClientEmailSource extends TimelineSource
         }
         if ($f->search) {
             $like = self::like($f->search);
-            $q->where(fn ($w) => $w->where('process_client_emails.subject', 'like', $like)->orWhere('process_client_emails.body', 'like', $like));
+            // Sem o texto inteiro, a pesquisa não o pode adivinhar.
+            $q->where(fn ($w) => $this->full
+                ? $w->where('process_client_emails.subject', 'like', $like)->orWhere('process_client_emails.body', 'like', $like)
+                : $w->where('process_client_emails.subject', 'like', $like));
         }
     }
 
@@ -88,7 +102,8 @@ final class ClientEmailSource extends TimelineSource
             $purged = $e->purged_at !== null;
             $failed = $e->status === ProcessClientEmail::STATUS_FAILED;
             $payload = ProcessClientEmailController::emailPayload($e, $c->proposal, $c->canViewDocuments, $canValidate);
-            $body = $purged ? '' : (string) $e->body;
+            $full = $c->canWriteToClient;
+            $body = $purged ? '' : ($full ? (string) $e->body : (string) ProcessManagementController::emailBodyPreview($e->body, 200));
             $failedLinks = $e->links->where('status', \App\Models\ProcessClientEmailLink::STATUS_FAILED)->count();
 
             return $this->item($e->id, 'out', $e->sent_at ?? $e->created_at, [
@@ -104,12 +119,12 @@ final class ClientEmailSource extends TimelineSource
                 'meta'       => [
                     'subject'           => $purged ? null : $e->subject,
                     'purged'            => $purged,
-                    'error'             => $failed && ! $purged ? $e->error : null,
+                    'error'             => $failed && ! $purged && $full ? $e->error : null,
                     'attachment_names'  => $payload['attachments'],
                     'attachments_count' => $payload['attachments_count'],
                     'links'             => $payload['links'],
                     'can_validate'      => $canValidate,
-                    'can_reply'         => ! $withdrawn && ! $purged,
+                    'can_reply'         => $full && ! $withdrawn && ! $purged,
                 ],
             ]);
         })->all();

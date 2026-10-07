@@ -205,6 +205,71 @@ class ProcessTimelineClientEmailTest extends TestCase
         $this->assertSame([], $this->tl($this->gc, $p, ['person' => $this->consultant->id])->json('items'));
     }
 
+    public function test_who_cannot_write_to_the_client_gets_a_preview_only_and_never_the_smtp_error(): void
+    {
+        $p = $this->process();
+        $long = 'Olá Joana. ' . str_repeat('Texto longo da mensagem ao cliente. ', 30) . 'FIM-SEGREDO';
+        $this->send($this->gc, $p, ['to' => ['holder1'], 'body' => $long])->assertOk();
+        ProcessClientEmail::create([
+            'proposal_id' => $p->id, 'user_id' => $this->gc->id, 'subject' => 'Falhado', 'body' => 'x',
+            'recipients' => [], 'status' => ProcessClientEmail::STATUS_FAILED,
+            'error' => '550 <joana.martins@cliente.test> mailbox unavailable', 'created_at' => now(),
+        ]);
+        $ops = $this->staff('OperationsDirector', 'ops@lfimovida.pt');
+        // Premissa: a direção de operações vê o processo mas não escreve ao cliente.
+        $this->actingAs($ops)->getJson(route('process.client-email.state', ['id' => $p->id]))->assertForbidden();
+
+        // Controlo vivo: a gestora atribuída lê tudo, com o erro do envio falhado.
+        $mine = collect($this->emailsChip($this->gc, $p)->json('items'))->keyBy('title');
+        $this->assertSame($long, $mine["Processo nº {$p->number} — Abertura de conta"]['body']);
+        $this->assertStringContainsString('550', (string) $mine['Falhado']['meta']['error']);
+        $this->assertTrue($mine["Processo nº {$p->number} — Abertura de conta"]['meta']['can_reply']);
+        $this->assertCount(1, $this->tl($this->gc, $p, ['q' => 'FIM-SEGREDO'])->json('items'));
+
+        $theirs = collect($this->emailsChip($ops, $p)->json('items'))->keyBy('title');
+        $sent = $theirs["Processo nº {$p->number} — Abertura de conta"];
+        // Âncora positiva: é a entrada do envio, com o começo do texto…
+        $this->assertSame('client_email', $sent['source']);
+        $this->assertStringStartsWith('Olá Joana.', $sent['body']);
+        // …mas só a pré-visualização: nem o fim do texto, nem o erro, nem «Responder».
+        $this->assertLessThanOrEqual(203, mb_strlen($sent['body']));
+        $this->assertStringNotContainsString('FIM-SEGREDO', json_encode($theirs->all(), JSON_UNESCAPED_UNICODE));
+        $this->assertNull($theirs['Falhado']['meta']['error']);
+        $this->assertStringNotContainsString('550', json_encode($theirs->all()));
+        $this->assertFalse($sent['meta']['can_reply']);
+        // A pesquisa não adivinha o texto que ele não vê.
+        $this->assertSame([], $this->tl($ops, $p, ['q' => 'FIM-SEGREDO'])->json('items'));
+    }
+
+    public function test_a_reply_with_several_files_is_one_entry_across_pages_and_counts_once(): void
+    {
+        $p = $this->process();
+        $this->send($this->gc, $p, ['to' => ['holder1']])->assertOk();
+        $token = ProcessClientEmailLink::latest('id')->value('token');
+        auth()->logout();
+        $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => [
+            UploadedFile::fake()->createWithContent('a.pdf', $this->pdfBytes('A')),
+            UploadedFile::fake()->createWithContent('b.pdf', $this->pdfBytes('B')),
+            UploadedFile::fake()->createWithContent('c.pdf', $this->pdfBytes('C')),
+        ]])->assertSessionHasNoErrors();
+
+        $first = $this->emailsChip($this->gc, $p);
+        $this->assertSame(1, $first->json('counts.client_reply'), 'uma entrada, não três ficheiros');
+
+        // Página a página (1 entrada por página): a resposta aparece UMA vez, com os três.
+        $sources = collect($first->json('chips'))->firstWhere('key', 'email')['sources'];
+        $walked = [];
+        $cursor = null;
+        $pages = 0;
+        do {
+            $r = $this->tl($this->gc, $p, array_filter(['sources' => $sources, 'limit' => 1, 'cursor' => $cursor]));
+            $walked = array_merge($walked, $r->json('items'));
+            $cursor = $r->json('next_cursor');
+        } while ($cursor && ++$pages < 10);
+        $this->assertSame(['client_reply', 'client_email'], array_column($walked, 'source'));
+        $this->assertCount(3, $walked[0]['meta']['documents']);
+    }
+
     // ------------------------------------------------------------------
     // Com caixa: pelo SMTP dela, no fio dela, nos Enviados dela
     // ------------------------------------------------------------------

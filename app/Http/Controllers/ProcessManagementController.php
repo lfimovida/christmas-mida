@@ -3543,6 +3543,7 @@ class ProcessManagementController extends Controller
             $this->canViewProposalDocuments($proposal)
                 && $this->canEditProposal($proposal, 'upload_document')
                 && $proposal->stage !== 'Recusado RGPD',
+            $this->canWriteToClient($proposal),
         );
 
         $query = new \App\Services\ProcessTimeline\TimelineQuery(

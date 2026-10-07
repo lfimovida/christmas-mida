@@ -43,6 +43,28 @@ final class ClientReplySource extends TimelineSource
         return 'process_client_email_attachments.id';
     }
 
+    /**
+     * Uma entrada por envio do titular (mesmo link, mesmo segundo), como o
+     * ProcessTimeline::groupReplies as mostra — a contagem do filtro conta
+     * entradas, não ficheiros (revisão B do #575).
+     */
+    public function count(TimelineContext $c, TimelineQuery $f): int
+    {
+        $q = $this->filtered($c, $f)->toBase();
+        $q->columns = null;
+
+        return (int) $q->selectRaw('COUNT(DISTINCT COALESCE(process_client_email_attachments.process_client_email_link_id, 0), process_client_email_attachments.created_at) AS n')->value('n');
+    }
+
+    /**
+     * Mais linhas do que a página: os ficheiros de um envio juntam-se ANTES do
+     * corte (ProcessTimeline::page), e um envio tem até MAX_LINK_FILES.
+     */
+    public function fetch(TimelineContext $c, TimelineQuery $f, int $limit): array
+    {
+        return parent::fetch($c, $f, $limit + ProcessClientEmailLink::MAX_LINK_FILES);
+    }
+
     protected function base(TimelineContext $c): Builder
     {
         return ProcessClientEmailAttachment::query()
@@ -94,6 +116,8 @@ final class ClientReplySource extends TimelineSource
                     'documents'       => $document && $c->canViewDocuments ? [$document] : [],
                     'files_count'     => 1,
                     'can_validate'    => $c->canViewDocuments && \App\Http\Controllers\ProcessClientEmailController::canManageLinks($c->user, $c->proposal),
+                    // Para o texto «abre-o em Documentos do processo» (só a quem os vê).
+                    'can_view_documents' => $c->canViewDocuments,
                     'purged'          => $purged,
                 ],
                 '_match'  => ($a->process_client_email_link_id ?? 0) . '@' . $a->created_at?->format('Y-m-d H:i:s'),
