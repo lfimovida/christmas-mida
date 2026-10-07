@@ -131,15 +131,19 @@ class LeadPoolTest extends TestCase
 
     /**
      * LF-100221: distribui-se pela UNIÃO dos papéis, não pelo primeiro. O
-     * `assignRole` acumula, por isso a ordem de atribuição não pode contar.
+     * `assignRole` acumula. Nota: `getRoleNames()->first()` segue o id do papel,
+     * não a ordem de atribuição, por isso os dois casos chegam ao controlador
+     * com Consultant como «primeiro»: o que provam é que um distribuidor que
+     * NÃO é o primeiro papel ganha o direito (a mutação «só primeiro papel»
+     * deixa ambos vermelhos). A ordem real por id fica para LF-100503.
      *
      * @return array<string, array{0: list<string>}>
      */
     public static function distributorRoleOrders(): array
     {
         return [
-            'Consultant primeiro' => [['Consultant', 'FinancialDirector']],
-            'FinancialDirector primeiro' => [['FinancialDirector', 'Consultant']],
+            'atribuido Consultant depois FinancialDirector' => [['Consultant', 'FinancialDirector']],
+            'atribuido FinancialDirector depois Consultant' => [['FinancialDirector', 'Consultant']],
         ];
     }
 
