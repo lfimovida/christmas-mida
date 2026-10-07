@@ -16,7 +16,7 @@ class PollProcessEmails extends Command
 {
     protected $signature = 'process-email:poll {--mailbox= : Ler só esta caixa (id), se for a vez dela}';
 
-    protected $description = 'Lê as caixas de email das gestoras e liga aos processos os emails com [LF-n] ou respostas aos nossos.';
+    protected $description = 'Lê as caixas de email das gestoras (todos os emails; liga aos processos os que têm [LF-n] ou respondem aos nossos).';
 
     public function handle(MailboxPoller $poller): int
     {
@@ -29,7 +29,7 @@ class PollProcessEmails extends Command
         $mailboxId = $this->option('mailbox');
         $stats = $poller->pollDue($mailboxId !== null ? (int) $mailboxId : null);
 
-        $this->info("Caixas lidas: {$stats['mailboxes']}; emails de processo novos: {$stats['stored']}; caixas com falha: {$stats['failed']}.");
+        $this->info("Caixas lidas: {$stats['mailboxes']}; emails novos: {$stats['stored']}; caixas com falha: {$stats['failed']}.");
 
         return self::SUCCESS;
     }

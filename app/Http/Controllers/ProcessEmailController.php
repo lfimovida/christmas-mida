@@ -17,7 +17,6 @@ use App\Services\MockModeService;
 use App\Services\ProcessEmail\AttachmentStore;
 use App\Services\ProcessEmail\MailboxConnector;
 use App\Services\ProcessEmail\MailboxException;
-use App\Services\ProcessEmail\MailboxPoller;
 use App\Services\ProcessEmail\ProcessEmailSender;
 use App\Services\ProcessEmail\ProcessEmailSummarizer;
 use App\Services\ProcessEmail\SmtpMailerFactory;
@@ -25,14 +24,11 @@ use App\Support\ProcessEmailAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
-use Inertia\Inertia;
-use Inertia\Response;
 use Symfony\Component\HttpFoundation\HeaderUtils;
 
 /**
@@ -46,9 +42,6 @@ class ProcessEmailController extends Controller
 {
     /** Emails de um processo mostrados no fio (os mais recentes). */
     private const THREAD_LIMIT = 200;
-
-    /** Dias da caixa inteligente. */
-    private const INBOX_DAYS = 14;
 
     // ------------------------------------------------------------------
     // Guardas
@@ -83,79 +76,7 @@ class ProcessEmailController extends Controller
     // Caixa inteligente
     // ------------------------------------------------------------------
 
-    public function inbox(Request $request): Response
-    {
-        $user = $this->assertCanUseMailbox();
-        $onlyUnread = $request->boolean('por_ler');
-
-        $allowedIds = ProcessEmailAccess::scopeProposals(Proposal::query(), $user)->select('id');
-
-        $emails = ProcessEmail::where('user_id', $user->id)
-            ->whereIn('proposal_id', $allowedIds)
-            ->whereNull('purged_at')
-            ->where('sent_at', '>=', now()->subDays(self::INBOX_DAYS)->startOfDay())
-            ->when($onlyUnread, fn ($q) => $q->where('direction', ProcessEmail::DIRECTION_IN)->whereNull('read_at'))
-            ->withCount('attachments')
-            ->orderByDesc('sent_at')
-            ->orderByDesc('id')
-            ->limit(400)
-            ->get();
-
-        $proposals = Proposal::whereIn('id', $emails->pluck('proposal_id')->unique())->get()->keyBy('id');
-        $summaries = ProcessEmailSummary::whereIn('proposal_id', $proposals->keys())
-            ->where('day', '>=', now()->subDays(self::INBOX_DAYS)->toDateString())
-            ->get()
-            ->keyBy(fn ($s) => $s->proposal_id . '|' . $s->day->toDateString());
-
-        $days = $emails
-            ->groupBy(fn ($e) => $e->sent_at->toDateString())
-            ->map(function ($dayEmails, $day) use ($proposals, $summaries) {
-                $processes = $dayEmails->groupBy('proposal_id')->map(function ($group, $proposalId) use ($proposals, $summaries, $day) {
-                    $proposal = $proposals->get($proposalId);
-                    $summary = $summaries->get($proposalId . '|' . $day);
-
-                    return [
-                        'proposal_id'  => (int) $proposalId,
-                        'number'       => $proposal ? self::processLabel($proposal) : ('#' . $proposalId),
-                        'holder'       => $proposal ? self::firstHolderName($proposal) : null,
-                        'url'          => route('process.detail', ['processId' => $proposalId]) . '#email-do-processo',
-                        'unread_count' => $group->where('direction', ProcessEmail::DIRECTION_IN)->whereNull('read_at')->count(),
-                        'emails'       => $group->sortBy('sent_at')->values()->map(fn ($e) => [
-                            'id'                => $e->id,
-                            'direction'         => $e->direction,
-                            'from'              => $e->direction === ProcessEmail::DIRECTION_OUT ? 'Tu' : ($e->from_name ?: $e->from_email),
-                            'bank_name'         => $e->bank_name,
-                            'subject'           => $e->subject,
-                            'snippet'           => Str::limit(preg_replace('/\s+/', ' ', ProcessEmailSummarizer::withoutQuotes((string) $e->body_text)), 180),
-                            'time'              => $e->sent_at?->format('H:i'),
-                            'unread'            => $e->direction === ProcessEmail::DIRECTION_IN && $e->read_at === null,
-                            'attachments_count' => (int) $e->attachments_count,
-                        ])->all(),
-                        'summary'      => $summary && $proposal ? [
-                            'text'  => $summary->summary,
-                            'stale' => self::summaryIsStale($summary, ProcessEmailSummarizer::dayFingerprint($proposal, $day)),
-                        ] : null,
-                    ];
-                })->values()->all();
-
-                return [
-                    'day'       => $day,
-                    'label'     => self::dayLabel($day),
-                    'processes' => $processes,
-                ];
-            })
-            ->values()
-            ->all();
-
-        return Inertia::render('ProcessEmail/Inbox', [
-            'mailbox'    => self::mailboxPayload($user),
-            'days'       => $days,
-            'onlyUnread' => $onlyUnread,
-            'aiEnabled'  => ProcessEmailSummarizer::enabled(),
-            'aiNotice'   => self::AI_NOTICE,
-            'inboxDays'  => self::INBOX_DAYS,
-        ]);
-    }
+    // A página Email (a caixa inteira) é o MailboxController (LF-100454).
 
     public const AI_NOTICE = 'O resumo é pedido ao serviço de IA da plataforma (Azure OpenAI). Vai a hora, o sentido, o assunto e o texto de cada email do dia, '
         . 'sem as mensagens citadas; os nomes e NIF dos titulares, endereços de email, NIF, IBAN e telefones são substituídos antes do envio. '
@@ -234,19 +155,29 @@ class ProcessEmailController extends Controller
         return redirect()->back()->with('success', 'Caixa de email ligada. Os emails dos teus processos começam a aparecer dentro de um minuto.');
     }
 
-    /** Desliga a caixa: a linha (e a palavra-passe) é apagada. Os emails já ligados a processos ficam. */
+    /**
+     * Desliga a caixa: a linha (e a palavra-passe) é apagada, e com ela a
+     * cópia da caixa na plataforma — os emails sem processo (LF-100454). Os
+     * emails já ligados a processos ficam: são dados do processo.
+     */
     public function disconnect(Request $request)
     {
         $user = $this->assertCanUseMailbox();
 
         UserMailbox::where('user_id', $user->id)->delete();
+        \App\Services\ProcessEmail\MailboxRetention::forgetMailbox((int) $user->id);
         Log::info('Caixa de email desligada', ['user_id' => $user->id]);
 
         return redirect()->back()->with('success', 'Caixa de email desligada e palavra-passe apagada.');
     }
 
-    /** «Sincronizar agora»: lê a caixa já, em vez de esperar pela vez dela. */
-    public function syncNow(Request $request, MailboxPoller $poller)
+    /**
+     * «Atualizar agora»: antecipa a vez da caixa para o próximo minuto do
+     * scheduler. NÃO lê a caixa neste pedido (LF-100454): uma leitura IMAP
+     * dentro de um pedido web prendia o browser (mod_php) e repetia, em
+     * paralelo, o trabalho do process-email:poll.
+     */
+    public function syncNow(Request $request)
     {
         $user = $this->assertCanUseMailbox();
 
@@ -265,19 +196,11 @@ class ProcessEmailController extends Controller
             return redirect()->back()->with('success', 'A caixa já está a ser lida. Atualiza a página dentro de instantes.');
         }
 
-        UserMailbox::whereKey($mailbox->id)->update(['next_poll_at' => now()->subSecond()]);
-        $result = $poller->pollMailbox($mailbox->id);
+        UserMailbox::whereKey($mailbox->id)
+            ->where('status', UserMailbox::STATUS_ACTIVE)
+            ->update(['next_poll_at' => now()->subSecond()]);
 
-        if ($result === null) {
-            return redirect()->back()->with('success', 'A caixa já está a ser lida. Atualiza a página dentro de instantes.');
-        }
-        if (! $result['ok']) {
-            throw ValidationException::withMessages(['sync' => 'Não foi possível ler a caixa agora. Vê o estado da ligação acima.']);
-        }
-
-        return redirect()->back()->with('success', $result['stored'] === 1
-            ? '1 email novo dos teus processos.'
-            : $result['stored'] . ' emails novos dos teus processos.');
+        return redirect()->back()->with('success', 'A caixa vai ser lida dentro de um minuto. A lista atualiza-se sozinha.');
     }
 
     // ------------------------------------------------------------------
@@ -631,9 +554,9 @@ class ProcessEmailController extends Controller
     // ------------------------------------------------------------------
 
     /**
-     * Os emails recebidos por ler na caixa inteligente dela: os mesmos que a
-     * página mostra (os seus processos, os últimos INBOX_DAYS dias), para o
-     * número no envelope nunca apontar para uma lista vazia.
+     * Os emails recebidos por ler na caixa dela: os mesmos que o filtro «Por
+     * ler» da página Email mostra (LF-100454: a caixa inteira, com ou sem
+     * processo), para o número no envelope nunca apontar para uma lista vazia.
      */
     public static function unreadCount(User $user): int
     {
@@ -641,8 +564,6 @@ class ProcessEmailController extends Controller
             ->where('direction', ProcessEmail::DIRECTION_IN)
             ->whereNull('read_at')
             ->whereNull('purged_at')
-            ->where('sent_at', '>=', now()->subDays(self::INBOX_DAYS)->startOfDay())
-            ->whereIn('proposal_id', ProcessEmailAccess::scopeProposals(Proposal::query(), $user)->select('id'))
             ->count();
     }
 
@@ -859,32 +780,5 @@ class ProcessEmailController extends Controller
     {
         return $day['count'] !== (int) $summary->email_count
             || $day['last_id'] !== (int) $summary->last_email_id;
-    }
-
-    private static function processLabel(Proposal $proposal): string
-    {
-        return trim((string) $proposal->number) !== '' ? (string) $proposal->number : ('P' . $proposal->id);
-    }
-
-    private static function firstHolderName(Proposal $proposal): ?string
-    {
-        $proposal->loadProposalDetails();
-        $holders = $proposal->proposalDetails?->accountHolders;
-        $first = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
-
-        return $first?->name;
-    }
-
-    private static function dayLabel(string $day): string
-    {
-        $date = Carbon::parse($day);
-        if ($date->isToday()) {
-            return 'Hoje';
-        }
-        if ($date->isYesterday()) {
-            return 'Ontem';
-        }
-
-        return $date->format('d-m-Y');
     }
 }

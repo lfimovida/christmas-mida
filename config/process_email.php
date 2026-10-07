@@ -8,9 +8,11 @@ use App\Support\EnvDefault;
 |--------------------------------------------------------------------------
 |
 | Cada gestora liga a SUA caixa @lfimovida.pt (IMAP para ler, SMTP para
-| enviar do próprio endereço). Só entram na plataforma os emails de um
-| processo: o token `[LF-n]` no assunto, ou uma resposta a um Message-ID
-| que nós escrevemos. O resto da caixa nunca é descarregado.
+| enviar do próprio endereço). Desde o LF-100454 a página Email é a caixa
+| inteira (entrada e enviados): os emails de um processo (token `[LF-n]` no
+| assunto, ou resposta a um Message-ID que nós escrevemos) são guardados e
+| ficam ligados a ele; os outros são só uma linha de índice (o texto lê-se
+| do servidor ao abrir), até ela os ligar a um processo.
 |
 | O servidor é fixo por configuração e NUNCA escolhido por quem liga a
 | caixa: um anfitrião escrito pelo utilizador faria o servidor da
@@ -58,6 +60,21 @@ return [
 
     // De quantos em quantos minutos cada caixa é lida.
     'poll_minutes' => (int) EnvDefault::get('PROCESS_EMAIL_POLL_MINUTES', 5),
+
+    // LF-100454 — as linhas de ÍNDICE da caixa (emails sem processo: só
+    // cabeçalhos, sem texto) são apagadas ao fim de tantos dias. Os de um
+    // processo seguem o processo (expurgo RGPD).
+    'mailbox_retention_days' => (int) EnvDefault::get('PROCESS_EMAIL_MAILBOX_RETENTION_DAYS', 90),
+
+    // LF-100454 — teto de anexos de email GUARDADOS por processo (bytes). Acima
+    // dele o anexo fica só no servidor de email (a linha diz porquê). 0 = sem teto.
+    'max_attachment_bytes_per_process' => (int) EnvDefault::get('PROCESS_EMAIL_MAX_ATTACHMENT_BYTES_PER_PROCESS', 200 * 1024 * 1024),
+
+    // LF-100454 — o resumo mensal de tamanho (linhas de índice, emails de
+    // processo guardados, bytes dos anexos) vai para este webhook do Discord
+    // (canal lf-alerts; o valor está no cofre como discord-lf-alerts-webhook).
+    // Vazio = não envia.
+    'size_report_webhook' => (string) EnvDefault::get('PROCESS_EMAIL_SIZE_REPORT_WEBHOOK', ''),
 
     // Uma mensagem acima disto guarda-se só com o cabeçalho e um aviso. 20 MB
     // em bruto (base64) são ~15 MB de anexo — o limite de 16 MB dos

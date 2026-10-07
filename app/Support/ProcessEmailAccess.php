@@ -42,8 +42,18 @@ final class ProcessEmailAccess
     /** Pode ligar uma caixa e abrir a caixa de email da plataforma. */
     public static function canUseMailbox(?User $user): bool
     {
-        return self::enabled()
-            && $user !== null
+        return self::enabled() && self::eligible($user);
+    }
+
+    /**
+     * A regra de quem, sem o interruptor geral. A limpeza diária da caixa
+     * (LF-100454, MailboxRetention::sweep) usa-a: com o email desligado
+     * (PROCESS_EMAIL_ENABLED=false) ninguém pode usar a caixa, mas isso não é
+     * «perdeu o acesso» — não pode apagar a caixa de toda a gente.
+     */
+    public static function eligible(?User $user): bool
+    {
+        return $user !== null
             // No can_access_insurance here: /processos is not behind
             // insurance.access, and that flag is exactly what marks the
             // credit-only accounts (the Gestoras de Crédito) this is for.

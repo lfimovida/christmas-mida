@@ -685,6 +685,36 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => null,
                 ],
             ],
+            // LF-100454 — a caixa de email da gestora na página Email.
+            [
+                'key' => 'mailbox_new_email',
+                'name' => 'Email novo na caixa da gestora',
+                'description' => 'Quando chega um email novo à caixa de email que a gestora ligou à plataforma. Entra no sino dela (agrupado por remetente e assunto; nunca o texto do email). O email e o push estão desligados por omissão.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'mail_enabled' => false,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
+                'key' => 'mailbox_email_send',
+                'name' => 'Email da gestora enviado a partir da caixa de email',
+                'description' => 'Quando a gestora escreve, responde ou encaminha um email na página Email da plataforma, pela SUA caixa. As respostas a um email de um processo seguem o tipo «Email da gestora enviado a partir do processo». Desligado, a plataforma não envia (a caixa continua visível).',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
             [
                 'key' => 'process_note_added',
                 'name' => 'Nova Nota em Processo de Financiamento',
@@ -1486,6 +1516,8 @@ class EmailNotificationTypesSeeder extends Seeder
                     'include_credit_manager' => in_array($typeData['key'], $creditManagerKeys, true),
                     // LF-1468: o push liga-se tipo a tipo no ecrã; nenhum de origem.
                     'push_enabled' => false,
+                    // LF-100454: o aviso de email novo nasce só no sino.
+                    'mail_enabled' => $defaultSetting['mail_enabled'] ?? true,
                 ]
             );
         }

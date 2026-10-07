@@ -422,7 +422,7 @@ class RgpdRetentionInventoryTest extends TestCase
 
         // --- LF-100372 / LF-100393: email dos processos ---
         'process_emails.subject'                     => self::PURGED_TEXT . ' (purgeProcessEmails)',
-        'process_emails.body_text'                   => self::PURGED_TEXT . ' (purgeProcessEmails)',
+        'process_emails.body_text'                   => self::PURGED_TEXT . ' (purgeProcessEmails); sem processo (LF-100454): nunca guardada (só índice) — ::MAILBOX_RETENTION',
         'process_emails.from_name'                   => self::PURGED_TEXT . ' (purgeProcessEmails)',
         'process_emails.from_email'                  => self::PURGED_TEXT . ' (purgeProcessEmails) num email recebido; fica quando é de um banco (contacto profissional) ou num enviado (a própria gestora)',
         'process_emails.to'                          => self::PURGED_TEXT . ' (purgeProcessEmails)',
@@ -436,7 +436,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'process_emails.matched_by'                  => 'mantida: como foi ligado ao processo (token/resposta/plataforma)',
         'process_emails.bank_name'                   => 'mantida: que banco escreveu',
         'process_email_attachments.original_name'    => self::PURGED_TEXT . ' (purgeProcessEmails)',
-        'process_email_attachments.path'             => self::PURGED_TEXT . ' (purgeProcessEmails: o ficheiro sai do disco com a pasta do processo)',
+        'process_email_attachments.path'             => self::PURGED_TEXT . ' (purgeProcessEmails: o ficheiro sai do disco com a pasta do processo); sem processo (LF-100454): nunca guardado — ::MAILBOX_RETENTION',
         'process_email_attachments.sha256'           => self::PURGED_TEXT . ' (purgeProcessEmails)',
         'process_email_attachments.mime'             => 'mantida: que tipo de ficheiro era',
         'process_email_attachments.status'           => 'mantida: fica «purged»',
@@ -846,6 +846,45 @@ class RgpdRetentionInventoryTest extends TestCase
             foreach ($bucket as $table => $reason) {
                 $this->assertNotSame('', trim((string) $reason), "`{$table}` está classificada sem motivo.");
             }
+        }
+    }
+
+    /**
+     * LF-100454 — a OUTRA retenção de process_emails: as linhas de ÍNDICE da
+     * caixa da gestora (proposal_id NULL). Regra do André (07/10): a
+     * plataforma não é uma cópia da caixa — um email sem processo guarda só
+     * pasta, UID, hash do Message-ID, remetente, destinatários, data, assunto,
+     * lido, tem anexos e tamanho; nunca texto nem anexos (esses vêm do
+     * servidor de email quando ela o abre). Um email que aponta para um
+     * processo retirado ou apagado nem índice deixa (refusedForRgpd). O índice:
+     *  - 90 dias (mailbox_retention_days), ou até ela desligar a caixa, ou até
+     *    perder o acesso; as entradas do sino desses emails vão com ele;
+     *  - só linhas de índice (sem texto, sem expurgo): nada que outro fluxo ou
+     *    o expurgo RGPD tenha deixado;
+     *  - garantido pela limpeza DIÁRIA, para todas as caixas, em qualquer estado.
+     * Marcador => ficheiro onde tem de estar.
+     */
+    private const MAILBOX_RETENTION = [
+        "return \$query->whereNull('proposal_id')->whereNull('body_text')->whereNull('purged_at');" => 'app/Models/ProcessEmail.php',
+        "->indexOnly()->where('sent_at','<',now()->subDays(\$days))" => 'app/Services/ProcessEmail/MailboxRetention.php',
+        "->whereIn('data->data->email_id',\$gone)->delete();" => 'app/Services/ProcessEmail/MailboxRetention.php',
+        'if(!ProcessEmailAccess::eligible($user)){' => 'app/Services/ProcessEmail/MailboxRetention.php',
+        "Schedule::command('process-email:sweep-mailboxes')->dailyAt(" => 'routes/console.php',
+        'MailboxRetention::forgetMailbox((int)$user->id);' => 'app/Http/Controllers/ProcessEmailController.php',
+        '$this->matcher->refusedForRgpd($headerMap)' => 'app/Services/ProcessEmail/MailboxPoller.php',
+        // O índice nunca leva texto nem anexos.
+        "returnProcessEmail::create(\$index+['proposal_id'=>null,'matched_by'=>null]);" => 'app/Services/ProcessEmail/ProcessEmailRecorder.php',
+    ];
+
+    public function test_the_mailbox_copy_has_its_own_retention_and_it_is_scheduled(): void
+    {
+        foreach (self::MAILBOX_RETENTION as $marker => $file) {
+            $flat = preg_replace('/\s+/', '', file_get_contents(base_path($file)));
+            $this->assertStringContainsString(
+                preg_replace('/\s+/', '', $marker),
+                $flat,
+                "A retenção do índice da caixa (LF-100454) perdeu um passo em {$file}: {$marker}",
+            );
         }
     }
 

@@ -14,6 +14,8 @@ use Illuminate\Support\Facades\Log;
 /**
  * A leitura das caixas ligadas (comando process-email:poll, a cada minuto;
  * cada caixa é lida de process_email.poll_minutes em process_email.poll_minutes).
+ * Só o scheduler lê: nenhum pedido web abre uma ligação IMAP para ler (o
+ * «Atualizar agora» da página só antecipa a vez da caixa — LF-100454).
  *
  * Incremental por UID: por pasta guarda-se o UIDVALIDITY e o último UID lido,
  * e cada leitura pede só o que veio depois. A primeira leitura (ou uma mudança
@@ -21,10 +23,21 @@ use Illuminate\Support\Facades\Log;
  * process_email.initial_sync_days dias; a deduplicação por Message-ID impede
  * que um email já guardado entre duas vezes.
  *
- * De cada email novo pedem-se SÓ os cabeçalhos de correlação. O corpo e os
- * anexos só saem do servidor quando o email casa com um processo que a dona da
- * caixa gere (ProcessEmailMatcher). O resto da caixa nunca é descarregado nem
- * guardado.
+ * LF-100454: a página Email é a caixa inteira. Regra do André (07/10): a
+ * plataforma não é uma cópia da caixa. Os emails que casam com um processo que
+ * a dona da caixa gere (ProcessEmailMatcher) são descarregados e guardados
+ * inteiros, ligados ao processo, como no #450; todos os outros ficam só como
+ * linha de ÍNDICE (cabeçalhos: remetente, destinatários, data, assunto, tem
+ * anexos, tamanho) — o corpo deles nunca sai do servidor de email na leitura
+ * (MailboxLiveReader lê-o quando ela o abre; MailboxRetention diz quanto tempo
+ * fica o índice). A deduplicação por Message-ID (por
+ * dona) faz a leitura idempotente: ler duas vezes o mesmo email não o grava
+ * duas vezes, nem avisa duas vezes.
+ *
+ * Email novo que chega (recebido, depois de ela ligar a caixa, que não seja
+ * uma resposta automática) → MailboxNewEmailAlert: sino dela, agrupado por
+ * remetente e assunto, e push/email se as Definições de Email o pedirem.
+ * Nunca o corpo.
  *
  * Falhas:
  *  - Palavra-passe recusada: nova tentativa daqui a AUTH_BACKOFF_MINUTES; à
@@ -55,8 +68,20 @@ class MailboxPoller
     /** Emails novos vistos por pasta numa leitura (só cabeçalhos). */
     public const MAX_HEADERS_PER_FOLDER = 500;
 
-    /** Emails de processo descarregados por leitura; o resto fica para a próxima. */
-    public const MAX_BODIES_PER_RUN = 50;
+    /**
+     * Emails descarregados por leitura; o resto fica para a próxima, que é
+     * marcada para daqui a CATCH_UP_MINUTES em vez de poll_minutes (a 1.ª
+     * leitura de uma caixa cheia apanha-se em poucos minutos).
+     */
+    public const MAX_BODIES_PER_RUN = 100;
+
+    public const CATCH_UP_MINUTES = 1;
+
+    /** Emails recebidos nesta leitura que dão aviso (ver MailboxNewEmailAlert). */
+    private array $fresh = [];
+
+    /** Ficou alguma pasta por ler até ao fim nesta leitura. */
+    private bool $backlog = false;
 
     /**
      * Tentativas de descarregar UM email (entre leituras). A marca é gravada
@@ -71,6 +96,7 @@ class MailboxPoller
         private readonly MailboxConnector $connector,
         private readonly ProcessEmailMatcher $matcher,
         private readonly ProcessEmailRecorder $recorder,
+        private readonly MailboxNewEmailAlert $alert,
     ) {
     }
 
@@ -128,6 +154,8 @@ class MailboxPoller
         if (! $owner || ! ProcessEmailAccess::canUseMailbox($owner)) {
             Log::info('Caixa de email desligada: a dona já não usa o email dos processos', ['mailbox_id' => $mailbox->id]);
             $mailbox->delete();
+            // A cópia da caixa dela (os emails sem processo) vai com a caixa.
+            MailboxRetention::forgetMailbox((int) $mailbox->user_id);
 
             return null;
         }
@@ -141,6 +169,8 @@ class MailboxPoller
         }
 
         $stored = 0;
+        $this->fresh = [];
+        $this->backlog = false;
         try {
             $session = $this->connector->open($mailbox->email, (string) $password);
             try {
@@ -171,8 +201,21 @@ class MailboxPoller
             'last_error_code'      => null,
             'last_error_at'        => null,
             'alerted_at'           => null,
-            'next_poll_at'         => now()->addMinutes(max(1, (int) config('process_email.poll_minutes'))),
+            'next_poll_at'         => now()->addMinutes($this->backlog ? self::CATCH_UP_MINUTES : max(1, (int) config('process_email.poll_minutes'))),
         ])->save();
+
+        // Fora do caminho da leitura: um aviso ou uma limpeza que falhe não
+        // faz a leitura falhar (os emails já estão gravados).
+        try {
+            $this->alert->notify($owner, $this->fresh);
+        } catch (\Throwable $e) {
+            Log::warning('Aviso de email novo não enviado', ['mailbox_id' => $mailbox->id, 'exception' => get_class($e)]);
+        }
+        try {
+            MailboxRetention::prune((int) $owner->id);
+        } catch (\Throwable $e) {
+            Log::warning('Limpeza dos emails antigos da caixa falhou', ['mailbox_id' => $mailbox->id, 'exception' => get_class($e)]);
+        }
 
         return ['ok' => true, 'stored' => $stored];
     }
@@ -251,69 +294,104 @@ class MailboxPoller
                 // Já guardado (a mesma mensagem noutra pasta, ou relida depois
                 // de uma mudança de UIDVALIDITY): nem se pede o corpo.
                 $hash = ProcessEmail::hashMessageId(MimeParser::messageIds($headerMap['message-id'] ?? '')[0] ?? null);
-                if ($hash !== null && ProcessEmail::where('user_id', $owner->id)->where('message_id_hash', $hash)->exists()) {
+                $existing = $hash !== null
+                    ? ProcessEmail::where('user_id', $owner->id)->where('message_id_hash', $hash)->first(['id', 'proposal_id', 'folder', 'imap_uid'])
+                    : null;
+                if ($existing) {
+                    // Uma linha de índice aponta para onde o email está AGORA:
+                    // é por aí que o texto se lê ao abrir. A que nasceu de um
+                    // envio da plataforma (sem UID) ganha o da cópia nos
+                    // Enviados; a da mesma pasta, o UID novo depois de uma
+                    // mudança de UIDVALIDITY.
+                    if ($existing->proposal_id === null && ($existing->imap_uid === null || $existing->folder === $folder)) {
+                        ProcessEmail::whereKey($existing->id)->update([
+                            'folder' => mb_substr($folder, 0, 190), 'imap_uid' => $uid, 'uid_validity' => (int) $info['uidvalidity'],
+                            'size' => (int) $entry['size'], 'updated_at' => now(),
+                        ]);
+                    }
                     $lastUid = max($lastUid, $uid);
                     continue;
                 }
 
+                // Todos os emails entram (LF-100454); $match diz se é de um
+                // processo dela.
                 $match = $this->matcher->match($owner, $headerMap);
-                if ($match !== null) {
-                    if ($bodies >= self::MAX_BODIES_PER_RUN) {
+
+                // Aponta para um processo com o consentimento retirado ou
+                // apagado: não entra NADA (nem como email sem processo). Só o
+                // UID fica em log.
+                if ($match === null && $this->matcher->refusedForRgpd($headerMap)) {
+                    Log::info('Email da caixa não guardado: aponta para um processo retirado ou apagado (RGPD)', ['mailbox_id' => $mailbox->id, 'uid' => $uid]);
+                    $lastUid = max($lastUid, $uid);
+                    continue;
+                }
+
+                // Sem processo: só a linha de índice, a partir dos cabeçalhos
+                // que já temos. O corpo nunca sai do servidor (regra do André,
+                // 07/10): lê-se quando ela o abre.
+                if ($match === null) {
+                    if ($this->storeIndex($mailbox, $owner, $folder, (int) $info['uidvalidity'], $uid, $entry, $headerMap, $direction)) {
+                        $stored++;
+                    }
+                    $lastUid = max($lastUid, $uid);
+                    continue;
+                }
+                if ($bodies >= self::MAX_BODIES_PER_RUN) {
+                    $completed = false;
+                    break;
+                }
+                $bodies++;
+
+                $attempts = ($pending && (int) $pending['uid'] === $uid) ? (int) $pending['attempts'] : 0;
+                $save(['uid' => $uid, 'attempts' => $attempts + 1]);
+                $markerActive = true;
+
+                $gaveUp = $attempts > self::MAX_BODY_ATTEMPTS;
+                $failed = null;
+                try {
+                    $headersOnly = $attempts >= self::MAX_BODY_ATTEMPTS
+                        || (int) $entry['size'] > (int) config('process_email.max_message_bytes');
+                    if ($this->storeEmail($mailbox, $owner, $session, $folder, (int) $info['uidvalidity'], $uid, $entry, $headerMap, $match, $direction, $headersOnly)) {
+                        $stored++;
+                    }
+                } catch (MailboxException $e) {
+                    if ($e->kind === MailboxException::CONNECTION) {
+                        // A ligação caiu: a leitura inteira repete-se mais
+                        // tarde (a tentativa já ficou contada).
+                        throw $e;
+                    }
+                    $failed = $e;
+                    if (! $gaveUp) {
+                        Log::error('Email da caixa não descarregado; nova tentativa na próxima leitura', self::failureContext($mailbox, $uid, $attempts + 1, $e));
                         $completed = false;
                         break;
                     }
-                    $bodies++;
-
-                    $attempts = ($pending && (int) $pending['uid'] === $uid) ? (int) $pending['attempts'] : 0;
-                    $save(['uid' => $uid, 'attempts' => $attempts + 1]);
-                    $markerActive = true;
-
-                    $gaveUp = $attempts > self::MAX_BODY_ATTEMPTS;
-                    $failed = null;
-                    try {
-                        $headersOnly = $attempts >= self::MAX_BODY_ATTEMPTS
-                            || (int) $entry['size'] > (int) config('process_email.max_message_bytes');
-                        if ($this->storeMatched($mailbox, $owner, $session, $folder, (int) $info['uidvalidity'], $uid, $entry, $headerMap, $match, $direction, $headersOnly)) {
-                            $stored++;
-                        }
-                    } catch (MailboxException $e) {
-                        if ($e->kind === MailboxException::CONNECTION) {
-                            // A ligação caiu: a leitura inteira repete-se mais
-                            // tarde (a tentativa já ficou contada).
-                            throw $e;
-                        }
-                        $failed = $e;
-                        if (! $gaveUp) {
-                            Log::error('Email de processo não descarregado; nova tentativa na próxima leitura', self::failureContext($mailbox, $uid, $attempts + 1, $e));
-                            $completed = false;
-                            break;
-                        }
-                    } catch (\Throwable $e) {
-                        $failed = $e;
-                        // Uma falha passageira (bloqueio da base de dados, disco)
-                        // não pode perder o email: a pasta pára aqui e a próxima
-                        // leitura tenta outra vez — até MAX_BODY_ATTEMPTS, e
-                        // depois só com os cabeçalhos. Se nem assim se deixa
-                        // gravar, fica em log e a leitura segue: um email não
-                        // prende a pasta para sempre.
-                        if (! $gaveUp) {
-                            Log::error('Email de processo não gravado; nova tentativa na próxima leitura', self::failureContext($mailbox, $uid, $attempts + 1, $e));
-                            $completed = false;
-                            break;
-                        }
+                } catch (\Throwable $e) {
+                    $failed = $e;
+                    // Uma falha passageira (bloqueio da base de dados, disco)
+                    // não pode perder o email: a pasta pára aqui e a próxima
+                    // leitura tenta outra vez — até MAX_BODY_ATTEMPTS, e
+                    // depois só com os cabeçalhos. Se nem assim se deixa
+                    // gravar, fica em log e a leitura segue: um email não
+                    // prende a pasta para sempre.
+                    if (! $gaveUp) {
+                        Log::error('Email da caixa não gravado; nova tentativa na próxima leitura', self::failureContext($mailbox, $uid, $attempts + 1, $e));
+                        $completed = false;
+                        break;
                     }
-                    if ($failed !== null) {
-                        Log::error('Email de processo abandonado depois de todas as tentativas', self::failureContext($mailbox, $uid, $attempts + 1, $failed));
-                    }
-
-                    $pending = null;
-                    $markerActive = false;
-                    $lastUid = max($lastUid, $uid);
-                    $save();
-                    continue;
+                }
+                if ($failed !== null) {
+                    Log::error('Email da caixa abandonado depois de todas as tentativas', self::failureContext($mailbox, $uid, $attempts + 1, $failed));
                 }
 
+                $pending = null;
+                $markerActive = false;
                 $lastUid = max($lastUid, $uid);
+                $save();
+            }
+
+            if (! $completed) {
+                $this->backlog = true;
             }
 
             // Primeira leitura (ou UIDVALIDITY nova) lida até ao fim: o que
@@ -331,23 +409,67 @@ class MailboxPoller
         return $stored;
     }
 
-    private function storeMatched(UserMailbox $mailbox, $owner, MailboxSession $session, string $folder, int $uidvalidity, int $uid, array $entry, array $headerMap, array $match, string $direction, bool $headersOnly): bool
+    /** A linha de índice de um email sem processo (sem pedir o corpo). */
+    private function storeIndex(UserMailbox $mailbox, $owner, string $folder, int $uidvalidity, int $uid, array $entry, array $headerMap, string $direction): bool
+    {
+        $parsed = $this->headersOnly($headerMap);
+        $connectedAt = $mailbox->connected_at ?? now();
+        $before = $parsed->date !== null && Carbon::instance($parsed->date)->lt($connectedAt);
+
+        $email = $this->recorder->record($owner, null, $parsed, $direction, null, [
+            'folder'          => $folder,
+            'uid'             => $uid,
+            'uidvalidity'     => $uidvalidity,
+            'mailbox_id'      => $mailbox->id,
+            'read'            => $before,
+            'has_attachments' => self::looksLikeItHasAttachments($headerMap['content-type'] ?? ''),
+            'size'            => (int) $entry['size'],
+        ]);
+
+        if ($email !== null && $direction === ProcessEmail::DIRECTION_IN && ! $before && ! $parsed->autoGenerated) {
+            $this->fresh[] = $email;
+        }
+
+        return $email !== null;
+    }
+
+    /** Do cabeçalho só: multipart/mixed é como os programas de email mandam anexos. */
+    public static function looksLikeItHasAttachments(string $contentType): bool
+    {
+        return (bool) preg_match('#^\s*multipart/mixed\b#i', $contentType);
+    }
+
+    /** @param  array{proposal: \App\Models\Proposal, matched_by: string, log: ?\App\Models\ProposalEmailLog, ours: bool}|null  $match */
+    private function storeEmail(UserMailbox $mailbox, $owner, MailboxSession $session, string $folder, int $uidvalidity, int $uid, array $entry, array $headerMap, ?array $match, string $direction, bool $headersOnly): bool
     {
         if ($headersOnly) {
-            Log::warning('Email de processo guardado só com os cabeçalhos', ['mailbox_id' => $mailbox->id, 'uid' => $uid, 'size' => $entry['size']]);
+            Log::warning('Email da caixa guardado só com os cabeçalhos', ['mailbox_id' => $mailbox->id, 'uid' => $uid, 'size' => $entry['size']]);
         }
 
         $parsed = $headersOnly
             ? $this->headersOnly($headerMap)
             : MimeParser::parse($session->fetchRaw($uid));
 
-        return $this->recorder->record($owner, $match['proposal'], $parsed, $direction, $match['matched_by'], [
+        // O que chegou antes de ela ligar a caixa entra já lido e sem aviso:
+        // a 1.ª leitura traz os últimos initial_sync_days dias, e eram dezenas
+        // de «por ler» e de avisos de emails que ela já viu no programa dela.
+        $connectedAt = $mailbox->connected_at ?? now();
+        $before = $parsed->date !== null && Carbon::instance($parsed->date)->lt($connectedAt);
+
+        $email = $this->recorder->record($owner, $match['proposal'] ?? null, $parsed, $direction, $match['matched_by'] ?? null, [
             'folder'      => $folder,
             'uid'         => $uid,
             'uidvalidity' => $uidvalidity,
             'mailbox_id'  => $mailbox->id,
             'truncated'   => $headersOnly,
-        ], $match['log'], (bool) ($match['ours'] ?? false)) !== null;
+            'read'        => $before,
+        ], $match['log'] ?? null, (bool) ($match['ours'] ?? false));
+
+        if ($email !== null && $direction === ProcessEmail::DIRECTION_IN && ! $before && ! $parsed->autoGenerated) {
+            $this->fresh[] = $email;
+        }
+
+        return $email !== null;
     }
 
     /**
@@ -382,7 +504,7 @@ class MailboxPoller
             subject: $parsed->subject,
             fromEmail: $parsed->fromEmail,
             fromName: $parsed->fromName,
-            to: [],
+            to: $parsed->to,
             cc: [],
             date: $parsed->date,
             text: '',
@@ -404,6 +526,17 @@ class MailboxPoller
         }
 
         return ($mailbox->connected_at ?? now())->copy()->subDays(max(1, (int) config('process_email.initial_sync_days')));
+    }
+
+    /**
+     * LF-100454: uma palavra-passe recusada numa leitura NA HORA (abrir um
+     * email do índice) conta como a do poller — com a mesma espera e o mesmo
+     * «auth_failed» à terceira — para cliques repetidos não martelarem o
+     * servidor de email (fail2ban, bloqueio da conta).
+     */
+    public function recordAuthFailure(UserMailbox $mailbox, string $kind): void
+    {
+        $this->authFailure($mailbox->fresh() ?? $mailbox, $kind);
     }
 
     private function authFailure(UserMailbox $mailbox, string $kind): void
