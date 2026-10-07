@@ -3,7 +3,7 @@
     "type": "module",
     "scripts": {
         "dev": "vite",
-        "build": "vite build && cp public/build/.vite/manifest.json public/build/manifest.json || copy public\\build\\.vite\\manifest.json public\\build\\manifest.json",
+        "build": "vite build && node -e \"require('fs').existsSync('public/build/manifest.json')||(console.error('ERRO: public/build/manifest.json nao existe apos o build; o @vite do Laravel daria 500. Ver build.manifest em vite.config.js.'),process.exit(1))\"",
         "mock": "node json-server.js",
         "test:js": "node tests/js/run.mjs",
         "test:e2e": "playwright test",
