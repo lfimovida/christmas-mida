@@ -62,7 +62,12 @@ class RgpdConsentWithdrawalService
      */
     public static function withdraw(ProposalRgpdConsent $consent, string $confirmedNif, Request $request): string
     {
-        if ($consent->isRejected()) {
+        // Um co-titular que não foi quem retirou: a retirada do outro já
+        // anonimizou a linha dele (nome «Removido», NIF a NULL). Sem este
+        // ramo, o confronto de NIF abaixo comparava com NULL e acusava-o de
+        // se ter enganado. O estado anonimizado reconhece-se sem guardar
+        // nenhum dado pessoal.
+        if ($consent->isRejected() || self::isAnonymised($consent)) {
             return self::RESULT_ALREADY_WITHDRAWN;
         }
 
@@ -139,7 +144,7 @@ class RgpdConsentWithdrawalService
             // Duas retiradas do mesmo consentimento em simultâneo passavam as duas
             // a verificação antes do bloqueio; a segunda repetia o expurgo (inócuo)
             // mas reescrevia rejected_at/rejected_ip e reenviava os avisos.
-            if ($consent->isRejected()) {
+            if ($consent->isRejected() || self::isAnonymised($consent)) {
                 $alreadyWithdrawn = true;
 
                 return;
@@ -205,6 +210,23 @@ class RgpdConsentWithdrawalService
         self::purgeLateNotificationLogs($proposal, $context);
 
         return self::RESULT_OK;
+    }
+
+    /**
+     * Quando a retirada que apagou este processo aconteceu: o `rejected_at` do
+     * titular que a fez (só uma data, nenhum dado pessoal). Null se não houver.
+     */
+    public static function withdrawnAt(ProposalRgpdConsent $consent): ?\Illuminate\Support\Carbon
+    {
+        $at = ProposalRgpdConsent::where('proposal_id', $consent->proposal_id)->whereNotNull('rejected_at')->max('rejected_at');
+
+        return $at ? \Illuminate\Support\Carbon::parse($at) : null;
+    }
+
+    public static function isAnonymised(ProposalRgpdConsent $consent): bool
+    {
+        return $consent->client_name === self::PURGED_PLACEHOLDER
+            && $consent->client_nif === null;
     }
 
     private static function markConsentRejected(ProposalRgpdConsent $consent, Request $request): void
@@ -1583,8 +1605,9 @@ DB::table('process_emails')
             EmailNotificationService::send(
                 'rgpd_consent_expired',
                 [
-                    'client_name'     => $context['client_name'] ?? null,
-                    'client_email'    => $context['client_email'] ?? null,
+                    // LF-100375: depois da purga, o aviso à equipa traz só o número
+                    // do processo e ids — nunca o nome nem o email do titular
+                    // (a linha em `notifications` e o log de emails sobrevivem).
                     'proposal_id'     => $consent->proposal_id,
                     'proposal_number' => $proposal?->number,
                     'sent_at'         => $context['sent_at'] ?? null,

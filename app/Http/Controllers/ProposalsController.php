@@ -2292,8 +2292,17 @@ class ProposalsController extends Controller
             // Os emails ao cliente (LF-1459): também sem chave estrangeira.
             \App\Services\ProcessClientEmailService::deleteRowsFor((int) $proposal->id);
 
+            // Log de emails, consentimentos RGPD, FINEs, relatórios, bancos (LF-100163,
+            // LF-100405): sem FK que apague em MyISAM. Ids e caminhos das FINEs lidos
+            // ANTES do delete do processo (com FKs ligadas ele anula/apaga as ligações);
+            // as linhas saem DEPOIS dele, para que um erro nele não deixe o processo
+            // reposto mas sem os seus dados.
+            $erasure = \App\Services\ProcessErasureService::collectFor((int) $proposal->id);
+
             // Delete the proposal
             $proposal->delete();
+
+            \App\Services\ProcessErasureService::deleteRowsFor($erasure);
 
             DB::commit();
 
@@ -2301,6 +2310,7 @@ class ProposalsController extends Controller
             \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
             \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
             \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
+            \App\Services\ProcessErasureService::deleteFolderFor((int) $proposal->id, $erasure);
 
             Log::info('Funding proposal deleted by CEO', [
                 'proposal_id' => $id,

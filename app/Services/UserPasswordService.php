@@ -42,16 +42,17 @@ class UserPasswordService
             // Send the notification
             $user->notify(new SetPasswordNotification($token, $isAcademy));
 
-            Log::info("Set password email sent to: {$user->email}", [
+            Log::info('Set password email sent', [
                 'user_id' => $user->id,
                 'is_academy' => $isAcademy,
             ]);
 
             return true;
         } catch (\Exception $e) {
-            Log::error("Failed to send set password email: " . $e->getMessage(), [
+            // O texto da excepção do transporte de email traz o destinatário: só a classe.
+            Log::error('Failed to send set password email', [
+                'exception' => get_class($e),
                 'user_id' => $user->id,
-                'email' => $user->email,
             ]);
             return false;
         }

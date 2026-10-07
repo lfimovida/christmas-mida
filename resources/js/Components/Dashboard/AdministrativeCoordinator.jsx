@@ -1,5 +1,4 @@
 import NavButton from "@/Components/Dashboard/NavButton";
-import ChargesNavButton from "@/Components/Dashboard/ChargesNavButton";
 import AnalyseDashboard from "./Analyze";
 import ProductionDashboard from "./ProductionDashboard";
 import LeadsDashboard from "./Leads";
@@ -25,7 +24,6 @@ export default function AdministrativeCoordinatorDashboard({
         <>
             <div className="flex flex-col sm:flex-row justify-start sm:justify-end gap-2 sm:gap-0 overflow-x-auto pb-2 sm:pb-0">
                 <div className="flex gap-2 sm:gap-0 min-w-max sm:min-w-0">
-                    <ChargesNavButton active={reference === "charges"} />
                     <NavButton
                         label="Contratos"
                         path="dashboard.contracts"

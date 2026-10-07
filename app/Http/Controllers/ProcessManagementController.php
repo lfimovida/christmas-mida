@@ -9688,9 +9688,12 @@ class ProcessManagementController extends Controller
      * row still points at elsewhere — between 11/08 and 23/08 "Analisar FINE"
      * stored under a flat `fine/` folder, and `submitAnalysedFine` promotes that
      * same path into `bank_fines.path`. Callers must run this BEFORE clearing
-     * the rows: for those files the row is the only pointer.
+     * the rows: for those files the row is the only pointer. A caller that must
+     * clear the rows first (a delete inside a transaction, files after commit)
+     * collects them with fineFilePathsOutsideDirectory() beforehand and passes
+     * them in as $outsidePaths.
      */
-    public static function purgeFines(Proposal|int $proposal): void
+    public static function purgeFines(Proposal|int $proposal, ?array $outsidePaths = null): void
     {
         $proposalId = $proposal instanceof Proposal ? $proposal->id : $proposal;
         $directory  = self::finesDirectory($proposal);
@@ -9735,24 +9738,38 @@ class ProcessManagementController extends Controller
             }
         }
 
-        self::purgeFileFinesOutsideDirectory($proposalId, self::finesDirectory($proposal));
+        self::purgeFileFinesOutsideDirectory($proposalId, $outsidePaths ?? self::fineFilePathsOutsideDirectory($proposal));
     }
 
     /**
-     * Deletes, one by one and on both disks, the FINE files this process's rows
-     * point at outside its own directory (the legacy flat `fine/{hash}.pdf`).
-     * Same failure handling as the directory delete: a file that stays on disk
-     * is logged as an error, never swallowed.
+     * The FINE files this process's rows point at outside its own directory
+     * (the legacy flat `fine/{hash}.pdf`). Read from the rows, so it must run
+     * while they still exist.
+     *
+     * @return list<string>
      */
-    private static function purgeFileFinesOutsideDirectory(int $proposalId, string $directory): void
+    public static function fineFilePathsOutsideDirectory(Proposal|int $proposal): array
     {
-        $paths = \App\Models\BankFine::where('proposal_id', $proposalId)->whereNotNull('path')->pluck('path')
+        $proposalId = $proposal instanceof Proposal ? $proposal->id : $proposal;
+        $directory  = self::finesDirectory($proposal);
+
+        return \App\Models\BankFine::where('proposal_id', $proposalId)->whereNotNull('path')->pluck('path')
             ->merge(FineExtraction::where('proposal_id', $proposalId)->whereNotNull('stored_path')->pluck('stored_path'))
             // Inside the directory they are already gone, and a path that
             // climbs out of the disk root is never followed.
             ->reject(fn (string $path) => str_starts_with($path, $directory . '/') || str_contains($path, '..'))
-            ->unique();
+            ->unique()
+            ->values()
+            ->all();
+    }
 
+    /**
+     * Deletes, one by one and on both disks, the given FINE files (see
+     * fineFilePathsOutsideDirectory). Same failure handling as the directory
+     * delete: a file that stays on disk is logged as an error, never swallowed.
+     */
+    private static function purgeFileFinesOutsideDirectory(int $proposalId, array $paths): void
+    {
         foreach ($paths as $path) {
             foreach ([self::FINE_DISK, 'public'] as $disk) {
                 try {
@@ -13563,8 +13580,17 @@ class ProcessManagementController extends Controller
             // Os emails ao cliente (LF-1459): também sem chave estrangeira.
             \App\Services\ProcessClientEmailService::deleteRowsFor((int) $proposal->id);
 
+            // Log de emails, consentimentos RGPD, FINEs, relatórios, bancos (LF-100163,
+            // LF-100405): sem FK que apague em MyISAM. Ids e caminhos das FINEs lidos
+            // ANTES do delete do processo (com FKs ligadas ele anula/apaga as ligações);
+            // as linhas saem DEPOIS dele, para que um erro nele não deixe o processo
+            // reposto mas sem os seus dados.
+            $erasure = \App\Services\ProcessErasureService::collectFor((int) $proposal->id);
+
             // Delete the proposal
             $proposal->delete();
+
+            \App\Services\ProcessErasureService::deleteRowsFor($erasure);
 
             DB::commit();
 
@@ -13573,6 +13599,7 @@ class ProcessManagementController extends Controller
             \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
             \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
             \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
+            \App\Services\ProcessErasureService::deleteFolderFor((int) $proposal->id, $erasure);
 
             Log::info('Credit process deleted by CEO', [
                 'proposal_id' => $id,

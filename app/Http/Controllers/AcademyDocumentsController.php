@@ -131,7 +131,8 @@ class AcademyDocumentsController extends Controller
     public function edit($id)
     {
         $user = Auth::user();
-        $document = Document::where('academy_specific', true)->with(['assignedUsers' => self::assignedUserColumns()])->findOrFail($id);
+        // LF-100129: candidate files are encrypted and live on the candidate page; not editable here.
+        $document = Document::where('academy_specific', true)->whereNull('candidate_id')->with(['assignedUsers' => self::assignedUserColumns()])->findOrFail($id);
 
         // Check permissions: AcademyDirector/top management OR Trainer who created the document
         $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin']);
@@ -301,7 +302,7 @@ class AcademyDocumentsController extends Controller
     public function update(Request $request, $id)
     {
         $user = Auth::user();
-        $document = Document::where('academy_specific', true)->findOrFail($id);
+        $document = Document::where('academy_specific', true)->whereNull('candidate_id')->findOrFail($id);
 
         // Check permissions: AcademyDirector/top management OR Trainer who created the document
         $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin']);

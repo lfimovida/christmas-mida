@@ -28,6 +28,16 @@ import React from 'react';
 export const Link = ({ href, children }) => React.createElement('a', { href }, children);
 export const usePage = () => ({ props: { routeAccess: { reviewProposals: true } } });
 `;
+// Desde o LF-1376 (#343) o WalletsDashboard tem um ⓘ (InfoTip) em cada título.
+// O InfoTip real traz o Radix, cujo react-remove-scroll faz `require('react')`
+// em CommonJS — o que um bundle ESM com o react externo não sabe resolver. Os
+// outros testes de painéis trocam-no por este stub; aqui também.
+const INFOTIP_STUB = `
+import React from 'react';
+export default function InfoTip({ label = 'Mais informação', children }) {
+    return React.createElement('span', { 'data-infotip': label }, children);
+}
+`;
 const CHART_STUB = `export const Bar = () => null;`;
 
 globalThis.route = (name, params = {}) => {
@@ -41,6 +51,8 @@ const inertiaStub = join(dir, 'inertia-stub.js');
 const chartStub = join(dir, 'chart-stub.js');
 writeFileSync(inertiaStub, INERTIA_STUB);
 writeFileSync(chartStub, CHART_STUB);
+const infoTipStub = join(dir, 'infotip-stub.js');
+writeFileSync(infoTipStub, INFOTIP_STUB);
 const out = join(dir, 'wallets.mjs');
 
 await build({
@@ -54,6 +66,10 @@ await build({
     define: { 'import.meta.env': '{}' },
     external: ['react', 'react-dom', 'react/jsx-runtime'],
     alias: { '@': join(root, 'resources/js'), '@inertiajs/react': inertiaStub, 'react-chartjs-2': chartStub },
+    plugins: [{
+        name: 'infotip-stub',
+        setup(b) { b.onResolve({ filter: /(^|\/)InfoTip(\.jsx)?$/ }, () => ({ path: infoTipStub })); },
+    }],
     loader: { '.jsx': 'jsx', '.js': 'jsx', '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl', '.webp': 'dataurl' },
 });
 

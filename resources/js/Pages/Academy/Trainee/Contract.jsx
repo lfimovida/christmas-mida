@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { needsNewDelivery, awaitsValidation, traineePurgeNotice, traineePurgedDeliveryBadge, contractPurgeNotice, signedContractFootnote } from '@/Utils/idDocumentPurge';
-import { Head, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, useForm, usePage } from '@inertiajs/react';
+import { FaArrowLeft } from 'react-icons/fa';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 
@@ -93,6 +94,13 @@ export default function Contract({ auth, trainee, contract, limits }) {
 
             <div className="py-12">
                 <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+                    {/* LF-100255 — navegação de regresso ao início do formando. */}
+                    <Link
+                        href={route('homepage')}
+                        className="inline-flex items-center gap-2 text-sm font-semibold text-gray-500 hover:text-primary transition-colors"
+                    >
+                        <FaArrowLeft /> Voltar ao Início
+                    </Link>
                     {flash?.success && (
                         <div className="bg-green-50 border border-green-200 text-green-800 rounded-lg p-4 text-sm">
                             {flash.success}

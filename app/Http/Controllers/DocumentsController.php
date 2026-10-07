@@ -404,6 +404,7 @@ class DocumentsController extends Controller
         // a linha desaparece — p. ex. um recibo de vencimento de um processo
         // (proposal_id preenchido, document_type e identity_document_type NULL).
         $query = Document::with(['creator', 'assignedUsers'])
+            ->whereNull('candidate_id')
             ->whereNot(fn ($q) => $q
                 ->where(fn ($t) => $t
                     ->where(fn ($c) => $c->whereNotNull('document_type')->where('document_type', 'cc'))
@@ -565,7 +566,7 @@ class DocumentsController extends Controller
      */
     public function edit($id)
     {
-        $document = $this->findManageableDocument($id, ['assignedUsers']);
+        $document = $this->findManageableDocument($id, ['assignedUsers'], false);
         $users = User::orderBy('name')->get(['id', 'name']);
 
         // Get available roles for assignment (excluding some system roles)
@@ -594,7 +595,7 @@ class DocumentsController extends Controller
      */
     public function update(Request $request, $id)
     {
-        $document = $this->findManageableDocument($id);
+        $document = $this->findManageableDocument($id, [], false);
 
         $validated = $request->validate([
             'name' => 'nullable|string|max:255',
@@ -684,7 +685,7 @@ class DocumentsController extends Controller
      */
     public function assignUsers(Request $request, $id)
     {
-        $document = $this->findManageableDocument($id);
+        $document = $this->findManageableDocument($id, [], false);
 
         $validated = $request->validate([
             'user_ids' => 'required|array',
@@ -707,9 +708,17 @@ class DocumentsController extends Controller
      * rota genérica. Um documento de identidade de proposta é 404 aqui para
      * todos: vive no processo, com a regra de IdentityDocumentAccess.
      */
-    private function findManageableDocument($id, array $with = []): Document
+    private function findManageableDocument($id, array $with = [], bool $allowCandidate = true): Document
     {
         $document = Document::with($with)->findOrFail($id);
+
+        // LF-100129: a candidate's file (CC, certidão, IBAN) is stored encrypted and
+        // is managed on the candidate page. Replacing it here would write clear
+        // bytes under an encrypted=1 row (documents.view then 500s). Delete stays
+        // allowed (the candidate page itself deletes through documents.destroy).
+        if (!$allowCandidate && $document->candidate_id !== null) {
+            abort(404);
+        }
 
         if ($this->isClientIdentityDocument($document)) {
             abort(404);

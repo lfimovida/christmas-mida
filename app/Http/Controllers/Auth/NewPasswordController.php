@@ -49,10 +49,6 @@ class NewPasswordController extends Controller
             function ($user) use ($request) {
                 Log::info('Legitimate password reset via NewPasswordController', [
                     'user_id' => $user->id,
-                    'user_email' => $user->email,
-                    'request_email' => $request->email,
-                    'ip' => $request->ip(),
-                    'user_agent' => $request->userAgent(),
                 ]);
 
                 $user->forceFill([

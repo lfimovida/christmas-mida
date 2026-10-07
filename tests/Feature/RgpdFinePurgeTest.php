@@ -267,7 +267,7 @@ class RgpdFinePurgeTest extends TestCase
         // processo, incluindo o deste titular — sem o repor, a segunda
         // retirada parava no confronto de NIF e nunca chegava ao expurgo, que
         // é justamente o que este teste quer correr uma segunda vez.
-        ProposalRgpdConsent::where('id', $coHolder->id)->update(['client_nif' => '245678914']);
+        ProposalRgpdConsent::where('id', $coHolder->id)->update(['client_nif' => '245678914', 'client_name' => 'Titular Dois']);
         $second = RgpdConsentWithdrawalService::withdraw($coHolder->fresh(), '245678914', Request::create('/', 'POST'));
         $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $second);
 

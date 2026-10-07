@@ -50,7 +50,13 @@ class RgpdConsentController extends Controller
 
         // isRejected() takes precedence over isSigned() because a retired
         // consent still has signed_at set (we only stamp rejected_at on top).
+        // A co-holder wiped by the OTHER titular's withdrawal has no rejected_at
+        // of his own: his row is anonymised instead (LF-100193).
+        $wiped = $consent->isSigned() && !$consent->isRejected()
+            && RgpdConsentWithdrawalService::isAnonymised($consent);
+
         $state = match (true) {
+            $wiped                  => 'withdrawn',
             $isBlockedByFunding     => 'withdrawal_blocked',
             $consent->isRejected()  => 'expired',
             $consent->isSigned()    => 'accepted',
@@ -74,6 +80,7 @@ class RgpdConsentController extends Controller
             ],
             'signedAt' => $consent->signed_at?->toIso8601String(),
             'rejectedAt' => $consent->rejected_at?->toIso8601String(),
+            'withdrawnAt' => $wiped ? RgpdConsentWithdrawalService::withdrawnAt($consent)?->toIso8601String() : null,
             // True when the client actively pressed "Recusar" (ip captured).
             // False when the cron timeout set rejected_at automatically.
             'rejectedExplicit' => $consent->rejected_ip !== null,
@@ -414,9 +421,12 @@ class RgpdConsentController extends Controller
             $result = RgpdConsentWithdrawalService::withdraw($consent, $validated['nif'], $request);
 
             return match ($result) {
-                RgpdConsentWithdrawalService::RESULT_OK,
-                RgpdConsentWithdrawalService::RESULT_ALREADY_WITHDRAWN =>
+                RgpdConsentWithdrawalService::RESULT_OK =>
                     redirect()->route('public.rgpd.show', ['token' => $consent->token]),
+                RgpdConsentWithdrawalService::RESULT_ALREADY_WITHDRAWN =>
+                    $consent->isRejected()
+                        ? redirect()->route('public.rgpd.show', ['token' => $consent->token])
+                        : back()->withErrors(['rgpd_withdraw' => 'O consentimento já foi retirado'.(($at = RgpdConsentWithdrawalService::withdrawnAt($consent)) ? ' em '.$at->format('d/m/Y') : '').' e os dados deste processo já foram apagados. Não é preciso fazer mais nada.']),
                 RgpdConsentWithdrawalService::RESULT_NIF_MISMATCH =>
                     back()->withErrors(['nif' => 'NIF não confere com o titular deste consentimento.']),
                 RgpdConsentWithdrawalService::RESULT_BLOCKED_FUNDING =>

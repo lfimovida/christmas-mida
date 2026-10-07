@@ -22,7 +22,8 @@ import assert from 'node:assert';
 import { build } from 'esbuild';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -49,9 +50,7 @@ export default function InfoTip({ label = 'Mais informação', children }) {
 globalThis.route = (name) => '/__route__/' + name;
 globalThis.window = { location: { search: '', pathname: '/painel', origin: 'http://localhost' }, history: { state: {}, replaceState() {} } };
 
-const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
-mkdirSync(cache, { recursive: true });
-const dir = mkdtempSync(join(cache, 'financial-tooltips-'));
+const dir = bundleDir('financial-tooltips-');
 const inertiaStub = join(dir, 'inertia-stub.js');
 const infoTipStub = join(dir, 'infotip-stub.js');
 writeFileSync(inertiaStub, INERTIA_STUB);
@@ -316,6 +315,6 @@ for (const section of ['Pagamentos de Carteira por Mês (' + new Date().getFullY
 }
 
 console.log(
-    `financialDashboardTooltips: ok (${fecho} Fecho, ${pagamentos} Pagamentos, ${despesas} Despesas, ` +
+    `  ok - financialDashboardTooltips (${fecho} Fecho, ${pagamentos} Pagamentos, ${despesas} Despesas, ` +
     `${total} Total, ${contratos} Contratos, ${carteiras}+${carteiraPessoa} Carteiras; barra verificada nas duas configurações da flag)`,
 );

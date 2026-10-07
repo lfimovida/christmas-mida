@@ -666,7 +666,10 @@ class AcademyCandidatesController extends Controller
         // documents.download, which authorize first (see
         // DocumentsController::canAccessDocument candidate branch — scoped on
         // the AcademyCandidatePolicy viewDocuments ability).
-        $path = DocumentStorageService::storePersonalFile($file, 'academy/candidates/' . $candidate->id);
+        // Encrypted at rest (LF-100129): bytes on disk are ciphertext and the row
+        // carries encrypted=true, so documents.view/download decrypt in memory.
+        // Rows uploaded before this stay clear (encrypted=false) and are still served.
+        $path = DocumentStorageService::storeEncryptedPersonalFile($file, 'academy/candidates/' . $candidate->id);
 
         // Delete existing document of the same type if it exists — drop the file
         // too, not just the row, so a replaced document does not linger on disk.
@@ -687,6 +690,7 @@ class AcademyCandidatesController extends Controller
             // Not web-served any more; the frontend uses documents.view.
             'url' => null,
             'is_public' => false,
+            'encrypted' => true,
             'academy_specific' => true,
             'document_type' => $validated['document_type'],
             'candidate_id' => $candidate->id,
