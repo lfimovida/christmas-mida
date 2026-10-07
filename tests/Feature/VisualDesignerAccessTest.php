@@ -65,7 +65,11 @@ class VisualDesignerAccessTest extends TestCase
     {
         return '/'.ltrim(preg_replace_callback('/\{(\w+)\??\}/', function ($match) use ($route) {
             $pattern = $route->wheres[$match[1]] ?? null;
-            foreach (['1', 'bust', 'abc', 'a'] as $candidate) {
+            // A 1.ª alternativa de uma lista de literais (ex.: 'minuta|assinado|
+            // identificacao', LF-100170): sem ela o URI não casava com a rota,
+            // dava 404 do router e o middleware nem chegava a ser medido.
+            $firstAlternative = $pattern !== null ? explode('|', $pattern)[0] : null;
+            foreach (array_filter(['1', 'bust', 'abc', 'a', $firstAlternative]) as $candidate) {
                 if ($pattern === null || preg_match('#^(?:'.$pattern.')$#', $candidate)) {
                     return $candidate;
                 }
