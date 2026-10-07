@@ -169,7 +169,7 @@ class ProcessEmailHttpTest extends TestCase
         $this->connectMailbox($gc);
         $this->storeEmail($gc, $mine, []);
         // Na caixa dela, mas de um processo que entretanto passou para outra gestora.
-        $this->storeEmail($gc, $reassigned, []);
+        $this->storeEmail($gc, $reassigned, ['sent_at' => now()->subMinute()]);
         // Mais antigo, já lido.
         $this->storeEmail($gc, $mine, ['sent_at' => now()->subDays(20), 'read_at' => now()]);
         // Na caixa da OUTRA gestora: nunca conta para ela.
