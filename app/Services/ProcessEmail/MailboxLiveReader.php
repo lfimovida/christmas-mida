@@ -16,9 +16,11 @@ use Illuminate\Support\Facades\Log;
  *    descarregar um anexo e «Ligar a um processo» passam todos por aqui.
  *  - Nada é gravado: o texto e os anexos ficam só em memória, neste pedido
  *    (cache por id dentro da instância).
- *  - Tempo máximo curto (LIVE_TIMEOUT_SECONDS) e nunca rebenta: uma falha do
+ *  - Tempo máximo curto para a leitura inteira (LIVE_TIMEOUT_SECONDS, uma
+ *    hora-limite no ImapClient) e nunca rebenta: uma falha do
  *    servidor é um MailboxReadFailed com a frase para a página. O log leva só
- *    o id e o tipo de falha, nunca o conteúdo.
+ *    o id e o tipo de falha, nunca o conteúdo. Uma palavra-passe recusada
+ *    conta para o auth_failed como no poller (MailboxPoller::recordAuthFailure).
  *  - O UIDVALIDITY tem de ser o que o índice guardou: com outro, o UID aponta
  *    para outra mensagem — melhor dizer «tenta daqui a um minuto» (a leitura
  *    seguinte acerta o índice) do que mostrar o email errado.
@@ -30,8 +32,10 @@ class MailboxLiveReader
     /** @var array<int, ParsedEmail> */
     private array $cache = [];
 
-    public function __construct(private readonly MailboxConnector $connector)
-    {
+    public function __construct(
+        private readonly MailboxConnector $connector,
+        private readonly MailboxPoller $poller,
+    ) {
     }
 
     /** @throws MailboxReadFailed */
@@ -44,6 +48,12 @@ class MailboxLiveReader
         if ($mailbox->status !== UserMailbox::STATUS_ACTIVE) {
             throw new MailboxReadFailed('A tua caixa de email deixou de aceitar a palavra-passe. Volta a ligá-la para abrir este email.');
         }
+        // Em espera depois de uma palavra-passe recusada: não se tenta outra
+        // vez antes da hora (é assim que o servidor bloqueia uma conta).
+        if (in_array($mailbox->last_error_code, [MailboxException::AUTH, MailboxException::CREDENTIAL], true)
+            && $mailbox->next_poll_at && $mailbox->next_poll_at->isFuture()) {
+            throw new MailboxReadFailed('O servidor de email recusou a palavra-passe há pouco. Tenta depois das ' . $mailbox->next_poll_at->format('H:i') . ', ou volta a ligar a caixa.');
+        }
         if ($email->imap_uid === null || $email->folder === null || $email->folder === ProcessEmail::FOLDER_PLATFORM) {
             throw new MailboxReadFailed('Este email ainda não chegou à pasta dos Enviados do servidor. Tenta daqui a um minuto.');
         }
@@ -54,11 +64,16 @@ class MailboxLiveReader
         try {
             $password = (string) $mailbox->password;
         } catch (DecryptException) {
+            $this->poller->recordAuthFailure($mailbox, MailboxException::CREDENTIAL);
             throw new MailboxReadFailed('A palavra-passe guardada já não é válida. Volta a ligar a caixa de email.');
         }
 
+        // Tempo máximo da leitura INTEIRA (ligar, entrar, ler), não por leitura de socket.
         $previous = config('process_email.timeout');
-        config(['process_email.timeout' => min(max(5, (int) $previous), self::LIVE_TIMEOUT_SECONDS)]);
+        config([
+            'process_email.timeout'       => min(max(5, (int) $previous), self::LIVE_TIMEOUT_SECONDS),
+            'process_email.live_deadline' => microtime(true) + self::LIVE_TIMEOUT_SECONDS,
+        ]);
         try {
             $session = $this->connector->open($mailbox->email, $password);
             try {
@@ -74,6 +89,9 @@ class MailboxLiveReader
             throw $e;
         } catch (MailboxException $e) {
             Log::info('Email da caixa não lido do servidor', ['email_id' => $email->id, 'kind' => $e->kind]);
+            if ($e->isAuth()) {
+                $this->poller->recordAuthFailure($mailbox, $e->kind);
+            }
             throw new MailboxReadFailed($e->isAuth()
                 ? 'O servidor de email recusou a palavra-passe. Volta a ligar a caixa.'
                 : 'Não foi possível ler este email no servidor de email agora. Tenta de novo dentro de instantes.');
@@ -81,7 +99,7 @@ class MailboxLiveReader
             Log::warning('Email da caixa não lido do servidor', ['email_id' => $email->id, 'exception' => get_class($e)]);
             throw new MailboxReadFailed('Não foi possível ler este email no servidor de email agora. Tenta de novo dentro de instantes.');
         } finally {
-            config(['process_email.timeout' => $previous]);
+            config(['process_email.timeout' => $previous, 'process_email.live_deadline' => null]);
         }
 
         // O mesmo email? (um UID reutilizado depois de apagado não pode

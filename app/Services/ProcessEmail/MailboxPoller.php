@@ -528,6 +528,17 @@ class MailboxPoller
         return ($mailbox->connected_at ?? now())->copy()->subDays(max(1, (int) config('process_email.initial_sync_days')));
     }
 
+    /**
+     * LF-100454: uma palavra-passe recusada numa leitura NA HORA (abrir um
+     * email do índice) conta como a do poller — com a mesma espera e o mesmo
+     * «auth_failed» à terceira — para cliques repetidos não martelarem o
+     * servidor de email (fail2ban, bloqueio da conta).
+     */
+    public function recordAuthFailure(UserMailbox $mailbox, string $kind): void
+    {
+        $this->authFailure($mailbox->fresh() ?? $mailbox, $kind);
+    }
+
     private function authFailure(UserMailbox $mailbox, string $kind): void
     {
         $previousAuth = in_array($mailbox->last_error_code, [MailboxException::AUTH, MailboxException::CREDENTIAL], true)

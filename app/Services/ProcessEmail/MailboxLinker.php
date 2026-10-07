@@ -25,7 +25,9 @@ use Illuminate\Validation\ValidationException;
  * bloqueado e a etapa relida (um processo retirado não recebe nada).
  *
  * Desligar volta ao índice: o texto e os anexos guardados saem (ficheiros
- * apagados com o resultado verificado), a linha fica só com os cabeçalhos.
+ * apagados com o resultado verificado) e os resumos por IA feitos a partir
+ * dele também (ProcessEmailSummaryInvalidator); a linha fica só com os
+ * cabeçalhos.
  * Só num email ligado À MÃO (matched_by = manual): um email que o poller
  * ligou por token/resposta é do processo pelo próprio email.
  */
@@ -83,6 +85,9 @@ class MailboxLinker
             $attachments = ProcessEmailAttachment::where('process_email_id', $email->id)->lockForUpdate()->get();
             $paths = $attachments->map(fn ($a) => AttachmentStore::safePathFor($a))->filter()->values()->all();
             ProcessEmailAttachment::where('process_email_id', $email->id)->delete();
+
+            // O que a IA escreveu a partir deste texto sai com ele.
+            ProcessEmailSummaryInvalidator::forgetEmail((int) $email->proposal_id, $email);
 
             ProcessEmail::whereKey($email->id)->update([
                 'proposal_id' => null,

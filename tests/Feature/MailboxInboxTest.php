@@ -909,4 +909,138 @@ class MailboxInboxTest extends TestCase
         $this->actingAs($gc)->get(route('process-email.inbox', ['email' => $processEmail->id]))
             ->assertInertia(fn (Assert $page) => $page->where('selected.send.allowed', false));
     }
+
+    // ------------------------------------------------------------------
+    // Ronda 4 (revisão da ronda 3)
+    // ------------------------------------------------------------------
+
+    public function test_unlinking_also_deletes_the_ai_summary_made_from_that_text(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $this->connectMailbox($gc);
+        $email = $this->indexed($gc, ['subject' => 'IRS', 'body' => 'Rendimento de 30 mil']);
+        $this->actingAs($gc)->post(route('process-email.link', ['emailId' => $email->id]), ['proposal_id' => $proposal->id])->assertSessionHasNoErrors();
+        $day = $email->fresh()->sent_at->toDateString();
+        \App\Models\ProcessEmailSummary::create(['proposal_id' => $proposal->id, 'day' => $day, 'summary' => 'O cliente declarou 30 mil.', 'email_count' => 1, 'last_email_id' => $email->id]);
+        // Âncora: o resumo de OUTRO dia fica.
+        \App\Models\ProcessEmailSummary::create(['proposal_id' => $proposal->id, 'day' => now()->subDays(5)->toDateString(), 'summary' => 'outro dia', 'email_count' => 1, 'last_email_id' => 1]);
+
+        $this->actingAs($gc)->post(route('process-email.unlink', ['emailId' => $email->id]))->assertSessionHasNoErrors();
+
+        $this->assertSame(['outro dia'], \App\Models\ProcessEmailSummary::pluck('summary')->all());
+    }
+
+    public function test_a_uidvalidity_change_never_shows_another_message_even_without_a_message_id(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $mailbox = $this->connectMailbox($gc);
+        // Sem Message-ID: o hash é o da posição, e só o UIDVALIDITY a protege.
+        $raw = "From: Amigo <amigo@fora.test>\r\nTo: {$gc->email}\r\nSubject: Sem id\r\nDate: " . now()->format(DATE_RFC2822) . "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nTexto do primeiro\r\n";
+        $this->imap->deliver($gc->email, $raw);
+        $this->poller()->pollMailbox($mailbox->id);
+        $email = ProcessEmail::sole();
+
+        // A pasta é recriada no servidor: o mesmo UID passa a ser outra mensagem.
+        $this->imap->accounts[mb_strtolower($gc->email)]['folders']['INBOX']['messages'][$email->imap_uid] =
+            "From: Outro <outro@fora.test>\r\nTo: {$gc->email}\r\nSubject: Outra\r\nContent-Type: text/plain\r\n\r\nTexto de outra mensagem\r\n";
+        $this->imap->resetUidValidity($gc->email, 'INBOX', 9999);
+
+        $this->actingAs($gc)->get(route('process-email.inbox', ['email' => $email->id]))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('selected.live_error', 'A pasta deste email mudou no servidor. Tenta daqui a um minuto.')
+                ->where('selected.body', ''));
+    }
+
+    public function test_a_refused_password_on_a_live_read_counts_like_the_poller_and_stops_retrying(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $mailbox = $this->connectMailbox($gc);
+        $email = $this->indexed($gc, ['subject' => 'Ler']);
+        $this->imap->setPassword($gc->email, 'mudou-no-servidor');
+
+        $this->actingAs($gc)->get(route('process-email.inbox', ['email' => $email->id]))
+            ->assertInertia(fn (Assert $page) => $page->where('selected.live_error', 'O servidor de email recusou a palavra-passe. Volta a ligar a caixa.'));
+        $mailbox->refresh();
+        $this->assertSame(1, (int) $mailbox->consecutive_failures);
+        $this->assertSame('auth', $mailbox->last_error_code);
+        $this->assertTrue($mailbox->next_poll_at->isFuture());
+        $opens = $this->imap->opens;
+
+        // Clicar outra vez durante a espera não tenta entrar.
+        $this->actingAs($gc)->get(route('process-email.inbox', ['email' => $email->id]))
+            ->assertInertia(fn (Assert $page) => $page->where('selected.live_error', fn ($m) => str_starts_with($m, 'O servidor de email recusou a palavra-passe há pouco.')));
+        $this->assertSame($opens, $this->imap->opens);
+    }
+
+    public function test_the_live_read_has_one_deadline_for_the_whole_session(): void
+    {
+        $client = new \App\Services\ProcessEmail\ImapClient('mail.test', 993, true, 10, 1024, microtime(true) - 1);
+        $stream = fopen('php://memory', 'r+');
+        fwrite($stream, "* OK pronto\r\n");
+        rewind($stream);
+        (new \ReflectionProperty($client, 'stream'))->setValue($client, $stream);
+
+        try {
+            (new \ReflectionMethod($client, 'readLine'))->invoke($client);
+            $this->fail('passada a hora-limite, não se lê mais nada');
+        } catch (\App\Services\ProcessEmail\MailboxException $e) {
+            $this->assertSame(\App\Services\ProcessEmail\MailboxException::CONNECTION, $e->kind);
+        }
+
+        // E a leitura na hora põe-na (e tira-a no fim).
+        config(['process_email.live_deadline' => null]);
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $mailbox = $this->connectMailbox($gc);
+        $seen = null;
+        $this->app->instance(\App\Services\ProcessEmail\MailboxConnector::class, new class($this->imap, $seen) implements \App\Services\ProcessEmail\MailboxConnector {
+            public function __construct(private $inner, public &$seen) {}
+            public function open(string $email, string $password): \App\Services\ProcessEmail\MailboxSession
+            {
+                $this->seen = config('process_email.live_deadline');
+
+                return $this->inner->open($email, $password);
+            }
+        });
+        $email = $this->indexed($gc, ['subject' => 'Ler']);
+        $this->app->make(\App\Services\ProcessEmail\MailboxLiveReader::class)->read($mailbox, $email);
+        $this->assertIsFloat($seen);
+        $this->assertLessThanOrEqual(microtime(true) + \App\Services\ProcessEmail\MailboxLiveReader::LIVE_TIMEOUT_SECONDS, $seen);
+        $this->assertNull(config('process_email.live_deadline'));
+    }
+
+    public function test_an_empty_webhook_sends_nothing_and_logs_nothing(): void
+    {
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Http::fake();
+        Log::spy();
+        config(['process_email.size_report_webhook' => '']);
+
+        $this->artisan('process-email:sweep-mailboxes --report')->assertSuccessful();
+
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    /**
+     * Os dois agendamentos e as variáveis dos dois PRs que mexeram nos mesmos
+     * sítios (#574 e #575): perder um num merge fica vermelho.
+     */
+    public function test_both_the_sweep_and_the_dev_autolink_stay_scheduled_and_configured(): void
+    {
+        $flat = fn (string $file) => preg_replace('/\s+/', '', file_get_contents(base_path($file)));
+
+        $console = $flat('routes/console.php');
+        $this->assertStringContainsString("Schedule::command('process-email:sweep-mailboxes')->dailyAt(", $console);
+        $this->assertStringContainsString("Schedule::command('process-email:dev-autolink')->hourly()", $console);
+        $this->assertStringContainsString("->when(fn()=>(bool)config('process_email.dev_autolink'));", $console);
+
+        $compose = file_get_contents(base_path('docker-compose.yml'));
+        foreach (['PROCESS_EMAIL_DEV_AUTOLINK', 'PROCESS_EMAIL_MAILBOX_RETENTION_DAYS', 'PROCESS_EMAIL_MAX_ATTACHMENT_BYTES_PER_PROCESS', 'PROCESS_EMAIL_SIZE_REPORT_WEBHOOK'] as $var) {
+            $this->assertSame(2, substr_count($compose, "{$var}: \${{$var}}"), "{$var} no app e no scheduler");
+        }
+        $this->assertStringContainsString('process-email:dev-autolink', file_get_contents(base_path('docker/entrypoint.sh')));
+        $this->assertArrayHasKey('dev_autolink', config('process_email'));
+        $this->assertArrayHasKey('mailbox_retention_days', config('process_email'));
+    }
 }
