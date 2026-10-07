@@ -13562,11 +13562,14 @@ class ProcessManagementController extends Controller
             \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
             // Os emails ao cliente (LF-1459): também sem chave estrangeira.
             \App\Services\ProcessClientEmailService::deleteRowsFor((int) $proposal->id);
-            // O log de emails e os consentimentos RGPD (LF-100163, LF-100405): sem FK que apague.
-            \App\Services\ProcessErasureService::deleteRowsFor((int) $proposal->id);
 
             // Delete the proposal
             $proposal->delete();
+
+            // Log de emails, consentimentos RGPD, FINEs, relatórios, bancos (LF-100163,
+            // LF-100405): sem FK que apague em MyISAM. Depois do delete do processo, para
+            // que um erro nele não deixe o processo reposto mas sem os seus dados.
+            \App\Services\ProcessErasureService::deleteRowsFor((int) $proposal->id);
 
             DB::commit();
 
