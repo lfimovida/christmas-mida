@@ -71,4 +71,10 @@ return [
     // NENHUM dado de cliente sai para o serviço de IA. Usam o Azure OpenAI da
     // Mida (services.mida.azure) e exigem que ele esteja configurado.
     'ai_summaries' => filter_var(EnvDefault::get('PROCESS_EMAIL_AI_SUMMARIES', false), FILTER_VALIDATE_BOOLEAN),
+
+    // LF-1469 — SÓ DEV: liga a caixa de testes (MAIL_USERNAME/MAIL_PASSWORD)
+    // a todas as pessoas que podem ter caixa (process-email:dev-autolink).
+    // O comando recusa em produção (APP_ENV=production ou APP_URL em
+    // lfimovida.pt), mesmo com isto ligado.
+    'dev_autolink' => filter_var(EnvDefault::get('PROCESS_EMAIL_DEV_AUTOLINK', false), FILTER_VALIDATE_BOOLEAN),
 ];

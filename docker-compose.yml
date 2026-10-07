@@ -169,6 +169,9 @@ services:
       PROCESS_EMAIL_AI_SUMMARIES: ${PROCESS_EMAIL_AI_SUMMARIES}
       PROCESS_EMAIL_MAX_MESSAGE_BYTES: ${PROCESS_EMAIL_MAX_MESSAGE_BYTES}
       PROCESS_EMAIL_TIMEOUT: ${PROCESS_EMAIL_TIMEOUT}
+      # LF-1469 — SÓ DEV: liga a caixa de testes (MAIL_USERNAME/MAIL_PASSWORD) a
+      # todos os CEO/CreditManager/CreditTeamManager. Recusa em produção.
+      PROCESS_EMAIL_DEV_AUTOLINK: ${PROCESS_EMAIL_DEV_AUTOLINK}
     volumes:
       - storage:/var/www/html/storage
     depends_on:
@@ -275,6 +278,9 @@ services:
       PROCESS_EMAIL_AI_SUMMARIES: ${PROCESS_EMAIL_AI_SUMMARIES}
       PROCESS_EMAIL_MAX_MESSAGE_BYTES: ${PROCESS_EMAIL_MAX_MESSAGE_BYTES}
       PROCESS_EMAIL_TIMEOUT: ${PROCESS_EMAIL_TIMEOUT}
+      # LF-1469 — SÓ DEV: liga a caixa de testes (MAIL_USERNAME/MAIL_PASSWORD) a
+      # todos os CEO/CreditManager/CreditTeamManager. Recusa em produção.
+      PROCESS_EMAIL_DEV_AUTOLINK: ${PROCESS_EMAIL_DEV_AUTOLINK}
     volumes:
       - storage:/var/www/html/storage
     depends_on:
