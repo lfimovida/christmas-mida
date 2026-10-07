@@ -86,6 +86,59 @@ class PasswordChangeLogHasNoPiiTest extends TestCase
         $this->assertNoPii($user);
     }
 
+    public function test_hook_do_user_bloqueia_password_em_texto_simples_fora_das_rotas(): void
+    {
+        $user = User::factory()->create(['password' => 'Antiga#2026-lfA1']);
+        $before = $user->fresh()->password;
+        $this->capture();
+
+        // Texto simples: a cast faz o hash e só o hook saving o trava.
+        $user->password = self::NEW;
+        $user->save();
+
+        $this->assertSame($before, $user->fresh()->password);
+        $this->assertNotEmpty(
+            array_filter($this->lines, fn ($l) => str_contains($l[0], 'CRITICAL')),
+            'o hook saving tem de registar o bloqueio'
+        );
+        $this->assertNoPii($user);
+    }
+
+    public function test_hook_do_user_bloqueia_setrawattributes_fora_das_rotas(): void
+    {
+        $user = User::factory()->create(['password' => 'Antiga#2026-lfA1']);
+        $before = $user->fresh()->password;
+        $this->capture();
+
+        $user->setRawAttributes(array_merge($user->getAttributes(), ['password' => Hash::make(self::NEW)]));
+        $user->save();
+
+        $this->assertSame($before, $user->fresh()->password);
+        $this->assertNotEmpty(array_filter($this->lines, fn ($l) => str_contains($l[0], 'CRITICAL')));
+        $this->assertNoPii($user);
+    }
+
+    public function test_falha_do_mailer_nao_regista_o_endereco(): void
+    {
+        $user = User::factory()->create();
+        $this->app->instance(
+            \Illuminate\Contracts\Notifications\Dispatcher::class,
+            \Mockery::mock(\Illuminate\Contracts\Notifications\Dispatcher::class)
+                ->shouldReceive('send')
+                ->andThrow(new \RuntimeException('Connection refused for <'.$user->email.'>'))
+                ->getMock()
+        );
+        $this->capture();
+
+        $this->assertFalse(\App\Services\UserPasswordService::sendSetPasswordEmail($user));
+
+        $this->assertNotEmpty($this->lines);
+        foreach ($this->lines as [$message, $context]) {
+            $this->assertStringNotContainsString($user->email, $message.json_encode($context));
+            $this->assertArrayNotHasKey('email', $context);
+        }
+    }
+
     public function test_guarda_continua_a_bloquear_escrita_fora_das_rotas_de_password(): void
     {
         $user = User::factory()->create(['password' => 'Antiga#2026-lfA1']);
