@@ -173,7 +173,11 @@ function Entry({ item, highlighted = false, expanded, onToggle, proposalId, canR
                             ))}
                         </ul>
                     ) : (
-                        <p className="mt-1 text-xs text-gray-500">{meta.purged ? "Documento removido (RGPD)." : `${meta.files_count} ${meta.files_count === 1 ? "documento assinado" : "documentos assinados"} — abre-o em Documentos do processo.`}</p>
+                        <p className="mt-1 text-xs text-gray-500">
+                            {meta.purged
+                                ? "Documento removido (RGPD)."
+                                : `${meta.files_count} ${meta.files_count === 1 ? "documento assinado devolvido" : "documentos assinados devolvidos"}${meta.can_view_documents ? " — abre-o em Documentos do processo." : "."}`}
+                        </p>
                     )
                 )}
                 {(audience || via) && (
@@ -278,7 +282,8 @@ export function ComposerButtons({ canWrite, canEmailClient, active = null, whats
 /** Os filtros por origem: «Tudo» e os que o cargo vê (visibleChips), com as contagens. */
 export function FilterChips({ chips, total, active, onPick }) {
     return (
-        <div className="mb-3 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Filtrar por origem" data-testid="tl-chips">
+        // flex-wrap (revisão B): a 390 px os cinco filtros passam à linha seguinte em vez de fugirem do ecrã.
+        <div className="mb-3 flex flex-wrap gap-2 pb-1" role="tablist" aria-label="Filtrar por origem" data-testid="tl-chips">
             {[{ key: "all", label: "Tudo", count: total }, ...chips].map((c) => {
                 const on = active === c.key;
                 const Icon = CHIP_ICONS[c.key];
