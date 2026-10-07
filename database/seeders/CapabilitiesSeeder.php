@@ -174,8 +174,9 @@ class CapabilitiesSeeder extends Seeder
         'paineis.carteiras' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'],
         'paineis.producao' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator', 'OperationsDirector'],
 
-        // MidaAccess::DEFAULT_ROLES — substituído em run() pela definição
-        // `mida_visible_roles`, quando existe (é o que decide hoje).
+        // = MidaAccess::DEFAULT_ROLES (o teste confirma). run() grava a
+        // definição `mida_visible_roles` quando existe: até à fase 2 a fonte de
+        // verdade é Definições Gerais e nada pode ler esta capacidade.
         'mida.usar' => ['CEO', 'SuperAdmin', 'MarketingDirector', '3D Designer'],
         'mida.modo_deus' => ['CEO', 'SuperAdmin'],
     ];
@@ -184,35 +185,41 @@ class CapabilitiesSeeder extends Seeder
      * Atributos do papel: o que o papel decide e não é acesso.
      *
      * - homepage: a página Homepage/<x>.jsx (HomepageController::pageFor(homepageRole())).
-     * - visibility_scope: VisibilityScope::for() de um utilizador só com este papel
-     *   (os cinco papéis da definição seguem-na: substituído em run()).
+     * - visibility_scope: SÓ para os cinco papéis governados pela definição
+     *   «âmbito de visibilidade por papel» (VisibilityScope::ROLES); null = o
+     *   papel não é governado por ela. NÃO quer dizer «vê tudo»: o âmbito das
+     *   linhas (próprio / atribuído / subárvore / tudo) continua no código de
+     *   cada área (p.ex. ProcessManagementAccess::proposalsQuery). Os literais
+     *   são os VisibilityScope::DEFAULTS (o teste confirma); run() grava o
+     *   valor da definição no momento do seed. Até à fase 2 a fonte de verdade
+     *   é Definições Gerais e nada pode ler esta coluna (o teste falha).
      * - hierarchy_level: StaffController::ROLE_RANKS (menor = mais autoridade);
      *   VisibilityScope::NARROWER_ROLES é exatamente o nível >= 9.
      * - commission_plan: a classe de GenericCommissionMethods::getCommissionClasses(), ou null.
      */
     public const ATTRIBUTES = [
-        'SuperAdmin' => ['homepage' => 'CEO', 'visibility_scope' => 'rede_inteira', 'hierarchy_level' => 0, 'commission_plan' => null],
-        'CEO' => ['homepage' => 'CEO', 'visibility_scope' => 'rede_inteira', 'hierarchy_level' => 1, 'commission_plan' => null],
-        'FinancialDirector' => ['homepage' => 'FinancialDirector', 'visibility_scope' => 'rede_inteira', 'hierarchy_level' => 2, 'commission_plan' => null],
+        'SuperAdmin' => ['homepage' => 'CEO', 'visibility_scope' => null, 'hierarchy_level' => 0, 'commission_plan' => null],
+        'CEO' => ['homepage' => 'CEO', 'visibility_scope' => null, 'hierarchy_level' => 1, 'commission_plan' => null],
+        'FinancialDirector' => ['homepage' => 'FinancialDirector', 'visibility_scope' => null, 'hierarchy_level' => 2, 'commission_plan' => null],
         'OperationsDirector' => ['homepage' => 'OperationsDirector', 'visibility_scope' => 'rede_inteira', 'hierarchy_level' => 2, 'commission_plan' => 'operations_director'],
-        'MarketingDirector' => ['homepage' => 'MarketingDirector', 'visibility_scope' => 'rede_inteira', 'hierarchy_level' => 2, 'commission_plan' => null],
-        'AcademyDirector' => ['homepage' => 'AcademyDirector', 'visibility_scope' => 'rede_inteira', 'hierarchy_level' => 2, 'commission_plan' => null],
-        'CreditManager' => ['homepage' => 'CreditManager', 'visibility_scope' => 'rede_inteira', 'hierarchy_level' => 2, 'commission_plan' => null],
-        'RealEstateManager' => ['homepage' => 'RealEstateManager', 'visibility_scope' => 'rede_inteira', 'hierarchy_level' => 2, 'commission_plan' => null],
-        'NationalCoordinator' => ['homepage' => 'NationalCoordinator', 'visibility_scope' => 'rede_inteira', 'hierarchy_level' => 3, 'commission_plan' => 'national_coordinator'],
-        'AdministrativeCoordinator' => ['homepage' => 'AdministrativeCoordinator', 'visibility_scope' => 'rede_inteira', 'hierarchy_level' => 3, 'commission_plan' => null],
-        'Trainer' => ['homepage' => 'Trainer', 'visibility_scope' => 'rede_inteira', 'hierarchy_level' => 3, 'commission_plan' => null],
-        '3D Designer' => ['homepage' => '3DDesigner', 'visibility_scope' => 'rede_inteira', 'hierarchy_level' => 3, 'commission_plan' => null],
-        'NorthCoordinator' => ['homepage' => 'NorthCoordinator', 'visibility_scope' => 'rede_inteira', 'hierarchy_level' => 4, 'commission_plan' => null],
-        'SouthCoordinator' => ['homepage' => 'SouthCoordinator', 'visibility_scope' => 'rede_inteira', 'hierarchy_level' => 4, 'commission_plan' => null],
-        'CreditTeamManager' => ['homepage' => 'CreditTeamManager', 'visibility_scope' => 'rede_inteira', 'hierarchy_level' => 4, 'commission_plan' => 'credit_team_manager'],
-        'Coordinator' => ['homepage' => 'Coordinator', 'visibility_scope' => 'rede_inteira', 'hierarchy_level' => 5, 'commission_plan' => 'coordinator'],
+        'MarketingDirector' => ['homepage' => 'MarketingDirector', 'visibility_scope' => null, 'hierarchy_level' => 2, 'commission_plan' => null],
+        'AcademyDirector' => ['homepage' => 'AcademyDirector', 'visibility_scope' => null, 'hierarchy_level' => 2, 'commission_plan' => null],
+        'CreditManager' => ['homepage' => 'CreditManager', 'visibility_scope' => null, 'hierarchy_level' => 2, 'commission_plan' => null],
+        'RealEstateManager' => ['homepage' => 'RealEstateManager', 'visibility_scope' => null, 'hierarchy_level' => 2, 'commission_plan' => null],
+        'NationalCoordinator' => ['homepage' => 'NationalCoordinator', 'visibility_scope' => null, 'hierarchy_level' => 3, 'commission_plan' => 'national_coordinator'],
+        'AdministrativeCoordinator' => ['homepage' => 'AdministrativeCoordinator', 'visibility_scope' => null, 'hierarchy_level' => 3, 'commission_plan' => null],
+        'Trainer' => ['homepage' => 'Trainer', 'visibility_scope' => null, 'hierarchy_level' => 3, 'commission_plan' => null],
+        '3D Designer' => ['homepage' => '3DDesigner', 'visibility_scope' => null, 'hierarchy_level' => 3, 'commission_plan' => null],
+        'NorthCoordinator' => ['homepage' => 'NorthCoordinator', 'visibility_scope' => null, 'hierarchy_level' => 4, 'commission_plan' => null],
+        'SouthCoordinator' => ['homepage' => 'SouthCoordinator', 'visibility_scope' => null, 'hierarchy_level' => 4, 'commission_plan' => null],
+        'CreditTeamManager' => ['homepage' => 'CreditTeamManager', 'visibility_scope' => null, 'hierarchy_level' => 4, 'commission_plan' => 'credit_team_manager'],
+        'Coordinator' => ['homepage' => 'Coordinator', 'visibility_scope' => null, 'hierarchy_level' => 5, 'commission_plan' => 'coordinator'],
         'JuniorDistrictDirector' => ['homepage' => 'JuniorDistrictDirector', 'visibility_scope' => 'propria_estrutura', 'hierarchy_level' => 6, 'commission_plan' => 'junior_district_director'],
         'TeamDirector' => ['homepage' => 'TeamDirector', 'visibility_scope' => 'propria_estrutura', 'hierarchy_level' => 7, 'commission_plan' => 'team_director'],
         'Consultant' => ['homepage' => 'Consultant', 'visibility_scope' => 'propria_estrutura', 'hierarchy_level' => 9, 'commission_plan' => 'consultant'],
-        'RealEstateAgent' => ['homepage' => 'RealEstateAgent', 'visibility_scope' => 'rede_inteira', 'hierarchy_level' => 9, 'commission_plan' => null],
+        'RealEstateAgent' => ['homepage' => 'RealEstateAgent', 'visibility_scope' => null, 'hierarchy_level' => 9, 'commission_plan' => null],
         'Trainee' => ['homepage' => 'Trainee', 'visibility_scope' => 'propria_estrutura', 'hierarchy_level' => 10, 'commission_plan' => null],
-        'Inactive' => ['homepage' => 'Default', 'visibility_scope' => 'rede_inteira', 'hierarchy_level' => 99, 'commission_plan' => null],
+        'Inactive' => ['homepage' => 'Default', 'visibility_scope' => null, 'hierarchy_level' => 99, 'commission_plan' => null],
     ];
 
     public function run(): void

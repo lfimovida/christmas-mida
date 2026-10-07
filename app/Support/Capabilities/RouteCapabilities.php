@@ -16,7 +16,10 @@ use Illuminate\Support\Str;
  * de hoje, papel a papel.
  *
  * Ninguém na aplicação lê isto ainda. Quando o PR de uma área trocar o
- * `role:A|B` por `can:capacidade`, a linha correspondente sai daqui.
+ * `role:A|B` por `can:capacidade`, a linha FICA: o teste passa a correr o
+ * `can:` (Authorize) como guarda da rota, exige que a capacidade do `can:`
+ * seja a desta linha e continua a comparar papel × rota — é assim que apanha
+ * o SuperAdmin a ganhar acesso pelo Gate::before.
  *
  * O padrão casa com o nome da rota (Str::is); uma rota sem nome casa por
  * `uri:<uri>`. A PRIMEIRA linha que casa ganha — as específicas vêm antes.

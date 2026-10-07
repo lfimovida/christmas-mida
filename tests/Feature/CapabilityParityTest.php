@@ -45,7 +45,10 @@ use App\Support\VisibilityScope;
 use App\Support\VisualDesignerAccess;
 use Database\Seeders\CapabilitiesSeeder;
 use Database\Seeders\RolesSeeder;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\Middleware\Authorize;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Route as RouteFacade;
@@ -89,6 +92,9 @@ class CapabilityParityTest extends TestCase
         BlockNationalCoordinator::class,
         CreditSimulatorSettingsAccess::class,
         RequiredDocumentsSettingsAccess::class,
+        // `can:<capacidade>`: a guarda que os PRs de área põem no lugar do
+        // `role:`. Sem ela, uma rota migrada saía da comparação.
+        Authorize::class,
     ];
 
     /** routeAccess (HandleInertiaRequests) => capacidade. */
@@ -156,12 +162,15 @@ class CapabilityParityTest extends TestCase
 
     // ------------------------------------------------------------ catálogo
 
-    public function test_the_catalogue_has_between_60_and_90_well_formed_capabilities(): void
+    public function test_the_catalogue_is_well_formed(): void
     {
         $names = CapabilityCatalogue::names();
 
+        // O desenho estimou 60–90 para a fase 0; os PRs de área (ferramentas da
+        // Mida, avanço de etapa, âmbitos) vão acrescentar. O teto só existe para
+        // um catálogo que explode (uma capacidade por rota) dar nas vistas.
         $this->assertGreaterThanOrEqual(60, count($names));
-        $this->assertLessThanOrEqual(90, count($names));
+        $this->assertLessThanOrEqual(150, count($names));
 
         foreach (CapabilityCatalogue::CAPABILITIES as $name => $description) {
             $this->assertMatchesRegularExpression('/^[a-z_]+\.[a-z_]+$/', $name);
@@ -180,6 +189,54 @@ class CapabilityParityTest extends TestCase
         }
 
         $this->assertEqualsCanonicalizing($roles, array_keys(CapabilitiesSeeder::ATTRIBUTES));
+    }
+
+    /**
+     * run() grava as definições de Definições Gerais por cima destes literais;
+     * sem isto, mudar um literal não punha nada a vermelho.
+     */
+    public function test_the_literals_that_run_overrides_equal_the_code_defaults(): void
+    {
+        $this->assertEqualsCanonicalizing(MidaAccess::DEFAULT_ROLES, CapabilitiesSeeder::GRANTS['mida.usar']);
+
+        foreach (CapabilitiesSeeder::ATTRIBUTES as $role => $attributes) {
+            $this->assertSame(VisibilityScope::DEFAULTS[$role] ?? null, $attributes['visibility_scope'], "{$role}.visibility_scope");
+        }
+    }
+
+    /**
+     * mida.usar e roles.visibility_scope são cópias de duas definições que
+     * continuam editáveis em Definições Gerais (mida_visible_roles,
+     * visibility_scope_by_role). Até a fase 2 substituir as definições, a
+     * fonte de verdade é a página e ninguém pode ler as cópias.
+     */
+    public function test_nothing_reads_the_setting_backed_copies_before_phase_2(): void
+    {
+        $patterns = [
+            '/[\'"]mida\.usar[\'"]/',
+            '/->visibility_scope\b/',
+            '/roles\.visibility_scope/',
+            '/(pluck|value|where|whereIn|select|orderBy|get)\(\s*[\'"]visibility_scope[\'"]/',
+        ];
+        $readers = [];
+
+        foreach ([app_path(), base_path('routes'), resource_path('js')] as $dir) {
+            $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS));
+            foreach ($files as $file) {
+                $path = $file->getPathname();
+                if (! preg_match('/\.(php|js|jsx)$/', $path) || str_contains($path, 'Support/Capabilities/')) {
+                    continue;
+                }
+                $source = file_get_contents($path);
+                foreach ($patterns as $pattern) {
+                    if (preg_match($pattern, $source)) {
+                        $readers[] = str_replace(base_path().'/', '', $path)." ({$pattern})";
+                    }
+                }
+            }
+        }
+
+        $this->assertSame([], $readers, "Código que lê uma cópia de uma definição antes da fase 2:\n".implode("\n", $readers));
     }
 
     public function test_the_seeder_is_idempotent_and_leaves_permissions_outside_the_catalogue_alone(): void
@@ -233,28 +290,51 @@ class CapabilityParityTest extends TestCase
 
     public function test_every_role_answers_the_same_on_every_guarded_route(): void
     {
-        $mismatches = [];
-        $checked = 0;
+        $routes = $this->guardedRoutes();
 
-        foreach ($this->guardedRoutes() as $route) {
-            $key = RouteCapabilities::key($route);
-            $capability = RouteCapabilities::for($route);
-
-            foreach ($this->users as $role => $user) {
-                $today = $this->passesRouteGuardsToday($route, $user);
-                $new = in_array($key, RouteCapabilities::OPEN, true)
-                    ? $this->passesGlobalGuards($route, $user)
-                    : ($capability !== null && $this->capabilityAnswer($user, $capability));
-                $checked++;
-
-                if ($today !== $new) {
-                    $mismatches[] = sprintf('%s × %s: hoje %s, %s %s', $role, $key, $today ? 'entra' : 'recusado', $capability ?? '—', $new ? 'entra' : 'recusado');
-                }
-            }
-        }
-
-        $this->assertGreaterThan(4000, $checked);
+        $this->assertGreaterThan(4000, count($routes) * count($this->users));
+        $mismatches = $this->routeMismatches($routes);
         $this->assertSame([], $mismatches, "Papel × rota com resposta diferente:\n".implode("\n", $mismatches));
+    }
+
+    /**
+     * Uma rota que um PR de área passou para `can:x` continua guardada (o
+     * Authorize conta como guarda) e a sua linha em RouteCapabilities::MAP
+     * fica: o `can:` tem de pedir a capacidade dessa linha.
+     */
+    public function test_every_can_route_asks_for_the_capability_of_its_map_line(): void
+    {
+        $wrong = $this->canMismatches($this->guardedRoutes());
+
+        $this->assertSame([], $wrong, "Rota(s) com `can:` diferente da linha em RouteCapabilities::MAP:\n".implode("\n", $wrong));
+    }
+
+    /**
+     * Sonda (sem trocar rotas reais): passa commissions.generate de
+     * `role:CEO|FinancialDirector` para `can:comissoes.gerar` só dentro do
+     * teste e prova que a rota continua na comparação, que o `can:` errado é
+     * apanhado e que o SuperAdmin a entrar pelo Gate::before põe o teste a
+     * vermelho — exatamente o que um PR de área não pode deixar passar.
+     */
+    public function test_a_route_switched_to_can_stays_in_the_comparison(): void
+    {
+        $route = RouteFacade::getRoutes()->getByName('commissions.generate');
+        $this->assertNotNull($route);
+
+        $this->switchToCan($route, 'comissoes.gerar');
+
+        $this->assertContains($route, $this->guardedRoutes(), 'Uma rota com `can:` saiu da comparação.');
+        $this->assertSame([[Authorize::class, ['comissoes.gerar']]], $this->gatesOf($route));
+        $this->assertSame([], $this->canMismatches([$route]));
+        $this->assertSame(
+            ['SuperAdmin × commissions.generate: hoje entra, comissoes.gerar recusado'],
+            $this->routeMismatches([$route]),
+            'Com o Gate::before atual, só o SuperAdmin muda de resposta — e a comparação tem de o ver.',
+        );
+
+        $this->switchToCan($route, 'comissoes.pagar');
+
+        $this->assertSame(['commissions.generate: can:comissoes.pagar, MAP comissoes.gerar'], $this->canMismatches([$route]));
     }
 
     /**
@@ -367,7 +447,14 @@ class CapabilityParityTest extends TestCase
             $role = Role::findByName($roleName, CapabilityCatalogue::GUARD);
 
             $this->assertSame(HomepageController::pageFor(HomepageController::homepageRole($roleName)), $role->homepage, "{$roleName}.homepage");
-            $this->assertSame(VisibilityScope::for($user), $role->visibility_scope, "{$roleName}.visibility_scope");
+            // Só os papéis da definição têm valor; null = não governado por ela
+            // (VisibilityScope::for() diz «rede_inteira», mas isso NÃO é o
+            // âmbito das linhas: ver ProcessManagementAccess::proposalsQuery).
+            $this->assertSame(
+                array_key_exists($roleName, VisibilityScope::ROLES) ? VisibilityScope::for($user) : null,
+                $role->visibility_scope,
+                "{$roleName}.visibility_scope",
+            );
             $this->assertSame(StaffController::ROLE_RANKS[$roleName], (int) $role->hierarchy_level, "{$roleName}.hierarchy_level");
             $this->assertSame($plans[$roleName] ?? null, $role->commission_plan, "{$roleName}.commission_plan");
             $this->assertSame(
@@ -423,12 +510,70 @@ class CapabilityParityTest extends TestCase
                 continue;
             }
             [$class, $params] = array_pad(explode(':', $middleware, 2), 2, null);
+            $params = $params === null ? [] : explode(',', $params);
+            // Um `can:` só é guarda de papel quando pede uma capacidade do
+            // catálogo (os `can:` de policies sobre um modelo são outra coisa).
+            if ($class === Authorize::class && CapabilityCatalogue::describe($params[0] ?? '') === null) {
+                continue;
+            }
             if (in_array($class, self::ROUTE_GATES, true)) {
-                $gates[] = [$class, $params === null ? [] : explode(',', $params)];
+                $gates[] = [$class, $params];
             }
         }
 
         return $gates;
+    }
+
+    /** @param list<Route> $routes @return list<string> papel × rota com resposta diferente */
+    private function routeMismatches(array $routes): array
+    {
+        $mismatches = [];
+
+        foreach ($routes as $route) {
+            $key = RouteCapabilities::key($route);
+            $capability = RouteCapabilities::for($route);
+
+            foreach ($this->users as $role => $user) {
+                $today = $this->passesRouteGuardsToday($route, $user);
+                $new = in_array($key, RouteCapabilities::OPEN, true)
+                    ? $this->passesGlobalGuards($route, $user)
+                    : ($capability !== null && $this->capabilityAnswer($user, $capability));
+
+                if ($today !== $new) {
+                    $mismatches[] = sprintf('%s × %s: hoje %s, %s %s', $role, $key, $today ? 'entra' : 'recusado', $capability ?? '—', $new ? 'entra' : 'recusado');
+                }
+            }
+        }
+
+        return $mismatches;
+    }
+
+    /** @param list<Route> $routes @return list<string> rotas cujo `can:` não é a linha do MAP */
+    private function canMismatches(array $routes): array
+    {
+        $wrong = [];
+        foreach ($routes as $route) {
+            foreach ($this->gatesOf($route) as [$class, $params]) {
+                if ($class === Authorize::class && $params[0] !== RouteCapabilities::for($route)) {
+                    $wrong[] = sprintf('%s: can:%s, MAP %s', RouteCapabilities::key($route), $params[0], RouteCapabilities::for($route) ?? '—');
+                }
+            }
+        }
+
+        return $wrong;
+    }
+
+    /** Só para a sonda: troca o `role:` da rota por `can:<capacidade>` neste processo. */
+    private function switchToCan(Route $route, string $capability): void
+    {
+        $middleware = array_values(array_filter(
+            (array) $route->getAction('middleware'),
+            fn ($m) => ! is_string($m) || (! str_starts_with($m, 'role:') && ! str_starts_with($m, 'can:')),
+        ));
+        $middleware[] = 'can:'.$capability;
+
+        $route->setAction(array_merge($route->getAction(), ['middleware' => $middleware]));
+        $route->computedMiddleware = null;
     }
 
     /**
@@ -458,6 +603,8 @@ class CapabilityParityTest extends TestCase
         $request->setRouteResolver(fn () => $route);
         $request->setUserResolver(fn () => $user);
         $request->setLaravelSession(app('session.store'));
+        // O Authorize (`can:`) pergunta ao Gate, que lê o utilizador da guarda.
+        Auth::guard()->setUser($user);
 
         foreach ($this->gatesOf($route) as [$class, $params]) {
             $passed = false;
@@ -467,7 +614,7 @@ class CapabilityParityTest extends TestCase
 
                     return response('ok');
                 }, ...$params);
-            } catch (HttpExceptionInterface) {
+            } catch (HttpExceptionInterface|AuthorizationException) {
                 $passed = false;
             }
             if (! $passed) {
