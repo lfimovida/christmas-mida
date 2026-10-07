@@ -21,18 +21,24 @@ class ProcessEmailMessage extends Mailable
 {
     /**
      * @param  array<int, string>  $references
+     * @param  array<int, array{content: string, name: string, mime: string}>  $files  anexos de um
+     *         email encaminhado (LF-100454): só os que a plataforma guardou e verificou
      */
     public function __construct(
         public readonly string $bodyText,
         private readonly string $messageIdValue,
         private readonly ?string $inReplyToValue = null,
         private readonly array $references = [],
+        private readonly array $files = [],
     ) {
     }
 
     public function build(): static
     {
         $this->text('emails.process-email.plain', ['bodyText' => $this->bodyText]);
+        foreach ($this->files as $file) {
+            $this->attachData($file['content'], $file['name'], ['mime' => $file['mime']]);
+        }
 
         $this->withSymfonyMessage(function (Email $message) {
             $headers = $message->getHeaders();

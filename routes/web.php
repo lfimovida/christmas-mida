@@ -803,8 +803,22 @@ Route::middleware('auth')->group(function () {
         // caixa @lfimovida.pt; os emails de um processo aparecem no detalhe e
         // na caixa inteligente. Autorização no controlador (ProcessEmailAccess:
         // a regra dos Bancos Mutuantes), declarada aqui por nome.
-        Route::get('/email', [\App\Http\Controllers\ProcessEmailController::class, 'inbox'])
+        // LF-100454 — a página Email é a caixa de email de cada gestora: todos
+        // os emails da caixa ligada (MailboxController; só os DELA).
+        Route::get('/email', [\App\Http\Controllers\MailboxController::class, 'index'])
             ->name('process-email.inbox');
+        Route::post('/email/enviar', [\App\Http\Controllers\MailboxController::class, 'send'])
+            ->middleware(['authz:assertCanUseMailbox', 'throttle:process-email-send'])
+            ->name('process-email.send');
+        Route::post('/email/{emailId}/processo', [\App\Http\Controllers\MailboxController::class, 'link'])
+            ->whereNumber('emailId')
+            ->middleware('authz:assertCanUseMailbox')
+            ->name('process-email.link');
+        Route::get('/email/processos', [\App\Http\Controllers\MailboxController::class, 'processSearch'])
+            ->name('process-email.processes');
+        Route::get('/email/anexos/{attachmentId}', [\App\Http\Controllers\MailboxController::class, 'attachment'])
+            ->whereNumber('attachmentId')
+            ->name('process-email.attachment');
         // Testa a palavra-passe no servidor de email: limitado, para a rota não
         // servir de banco de ensaio de palavras-passe.
         Route::post('/email/caixa', [\App\Http\Controllers\ProcessEmailController::class, 'connect'])

@@ -155,24 +155,33 @@ class ProcessEmailHttpTest extends TestCase
                 ->where('routeAccess.processEmail', true));
     }
 
+    /**
+     * LF-100454: the envelope counts what the «Por ler» filter of her mailbox
+     * shows — the whole mailbox, with or without a process — and the process
+     * number and link only appear for a process she still manages.
+     */
     public function test_the_envelope_counts_only_what_her_inbox_shows(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         $otherGc = $this->staff('CreditTeamManager', 'outra.gc@lfimovida.pt');
         [$mine] = $this->creditProcess($gc, '5001');
         [$reassigned] = $this->creditProcess($otherGc, '5002', 'Rui Costa', '123456789');
+        $this->connectMailbox($gc);
         $this->storeEmail($gc, $mine, []);
         // Na caixa dela, mas de um processo que entretanto passou para outra gestora.
         $this->storeEmail($gc, $reassigned, []);
-        // Mais antigo do que a caixa inteligente mostra.
-        $this->storeEmail($gc, $mine, ['sent_at' => now()->subDays(20)]);
+        // Mais antigo, já lido.
+        $this->storeEmail($gc, $mine, ['sent_at' => now()->subDays(20), 'read_at' => now()]);
+        // Na caixa da OUTRA gestora: nunca conta para ela.
+        $this->storeEmail($otherGc, $reassigned, []);
 
         $this->actingAs($gc)->get(route('process-email.inbox'))
             ->assertInertia(fn (Assert $page) => $page
-                ->where('processEmailUnread', 1)
-                ->has('days', 1)
-                ->has('days.0.processes', 1)
-                ->where('days.0.processes.0.proposal_id', $mine->id));
+                ->where('processEmailUnread', 2)
+                ->has('emails.data', 3)
+                ->where('emails.data.0.process.number', '5001')
+                ->where('emails.data.1.process', null)
+                ->where('emails.data.1.linked', true));
     }
 
     public function test_the_thread_is_split_by_who_each_email_is_with(): void
@@ -705,6 +714,29 @@ class ProcessEmailHttpTest extends TestCase
         $this->actingAs($gc)->post(route('process-email.sync'))
             ->assertSessionHasErrors(['sync' => 'A última leitura falhou (sem ligação ao servidor de email). A próxima tentativa é às ' . now()->addMinutes(30)->format('H:i') . '.']);
         $this->assertSame(0, $this->imap->opens);
+    }
+
+    /**
+     * LF-100454: «Atualizar agora» never reads the mailbox inside the web
+     * request (mod_php would hold the browser); it only brings the mailbox's
+     * turn forward, and the scheduler reads it.
+     */
+    public function test_sync_now_only_brings_the_turn_forward_and_the_scheduler_reads(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $mailbox = $this->connectMailbox($gc);
+        $mailbox->forceFill(['next_poll_at' => now()->addMinutes(4)])->save();
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] novo']));
+
+        $this->actingAs($gc)->post(route('process-email.sync'))->assertSessionHasNoErrors()->assertRedirect();
+
+        $this->assertSame(0, $this->imap->opens, 'o pedido web não abre a caixa');
+        $this->assertSame(0, ProcessEmail::count());
+        $this->assertFalse($mailbox->fresh()->next_poll_at->isFuture());
+
+        $this->artisan('process-email:poll')->assertSuccessful();
+        $this->assertSame(1, ProcessEmail::where('proposal_id', $proposal->id)->count());
     }
 
     public function test_with_ai_off_nothing_is_sent(): void

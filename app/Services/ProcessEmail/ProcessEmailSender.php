@@ -52,7 +52,11 @@ class ProcessEmailSender
      *
      * @throws ValidationException
      */
-    public function send(User $user, Proposal $proposal, array $to, array $cc, string $subject, string $body, ?ProcessEmail $replyTo = null): ?ProcessEmail
+    /**
+     * @param  array<int, array{content: string, name: string, mime: string}>  $files  anexos guardados de
+     *         um email encaminhado da caixa (LF-100454)
+     */
+    public function send(User $user, Proposal $proposal, array $to, array $cc, string $subject, string $body, ?ProcessEmail $replyTo = null, array $files = []): ?ProcessEmail
     {
         $fail = fn (string $field, string $message) => throw ValidationException::withMessages([$field => $message]);
 
@@ -93,7 +97,7 @@ class ProcessEmailSender
         $messageId = BankEmailCorrelation::messageId($proposal);
         [$inReplyTo, $references] = self::threadHeaders($replyTo);
 
-        $mailable = (new ProcessEmailMessage($body, $messageId, $inReplyTo, $references))
+        $mailable = (new ProcessEmailMessage($body, $messageId, $inReplyTo, $references, $files))
             ->from($mailbox->email, $user->name)
             ->to($to)
             ->subject($finalSubject);
