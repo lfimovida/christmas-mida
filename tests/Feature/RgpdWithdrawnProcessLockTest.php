@@ -43,6 +43,7 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         'deleteDocument'       => 'apaga; não traz dados novos do cliente',
         'showDetail'           => 'leitura',
         'timeline'             => 'LF-100452 (#512): leitura da timeline; o canEditProposal() só decide se a página oferece o upload; a única escrita é markOwnEmailsRead(), que marca como lidos os emails do PRÓPRIO utilizador (read_at: estado da equipa, não dado do titular). Isenção decidida pelo André a 07/10',
+        'processBankRecipients' => 'LF-1469 (#575): leitura; só calcula a lista de bancos do processo que o utilizador pode escolher no «Enviar email» (bancos já contactados, com contacto por processo ou que responderam); não escreve. Isenção decidida pelo André a 07/10',
         'quoteLifeInsurance'   => 'simula e devolve o resultado; não escreve no processo',
         'resendDocsRequest'    => 'já recusa pelo rgpdFullyAccepted(), que é falso depois de uma retirada',
         'sendDocsReminder'     => 'sai no rgpdFullyAccepted() antes de qualquer escrita (o consentimento retirado tem rejected_at); se lá chegasse, ESCREVIA — o envio deixa uma linha em proposal_email_logs pelo listener do NotificationSent',
