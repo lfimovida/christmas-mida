@@ -23,6 +23,8 @@ const KEY_LABELS = {
     show_total_cost_public: "Custo total na página pública",
     simulador_publico_ativo: "Simulador público ativo",
     dpa_composicao: "Composição do DPA por banco",
+    "rates.euribor_6m": "Euribor 6 meses",
+    "rates.euribor_12m": "Euribor 12 meses",
 };
 
 const label = (key) => KEY_LABELS[key] || key;

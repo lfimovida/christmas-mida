@@ -238,7 +238,7 @@ return [
                 'series_i' => [
                     'allowed_document_types' => [
                         'Lei', 'Decreto-Lei', 'Decreto Regulamentar', 'Portaria',
-                        'Resolução do Conselho de Ministros', 'Lei Orgânica',
+                        'Resolução do Conselho de Ministros', 'Lei Orgânica', 'Declaração de Retificação',
                     ],
                     // The RSS concatenates issuer and summary without a field
                     // separator. Only exact, known prefixes are extracted.
@@ -248,6 +248,11 @@ return [
                         'Finanças',
                     ],
                     'topics' => [
+                        'fiscal' => [
+                            'imposto municipal sobre as transmissões onerosas', 'cimt',
+                            'imposto municipal sobre transmissões', 'imt',
+                            'imposto do selo', 'orçamento do estado',
+                        ],
                         'insurance' => [
                             'atividade seguradora', 'empresas de seguros', 'contrato de seguro',
                             'contratos de seguro', 'distribuição de seguros', 'mediação de seguros',

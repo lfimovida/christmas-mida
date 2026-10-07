@@ -1461,6 +1461,12 @@ Route::middleware('auth')->group(function () {
         Route::get('/historico', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'history'])->name('admin.commission-settings.history');
     });
 
+    Route::get('admin/variaveis-dinamicas', [\App\Http\Controllers\Admin\DynamicSettingsController::class, 'index'])
+        ->name('admin.dynamic-settings.index');
+    Route::post('admin/variaveis-dinamicas/{proposal}/decidir', [\App\Http\Controllers\Admin\DynamicSettingsController::class, 'decide'])
+        ->middleware('authz:canDecide')
+        ->whereNumber('proposal')->name('admin.dynamic-settings.decide');
+
     // LF-264 (A1/A2/A3) — valores regulatórios do simulador de crédito
     // (escalões de IMT, Imposto do Selo, apresentação da TAEG). CEO/SuperAdmin.
     Route::group(['prefix' => 'admin/definicoes-simulador-credito', 'middleware' => [\App\Http\Middleware\CreditSimulatorSettingsAccess::class]], function () {

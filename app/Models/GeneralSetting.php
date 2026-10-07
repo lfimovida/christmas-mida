@@ -9,6 +9,18 @@ class GeneralSetting extends Model
 {
     use HasFactory;
 
+    public const VH_EURIBOR_RULE = 'nullable|numeric|min:0|max:5';
+
+    /** Version of the same row snapshot shown by the form or locked by a writer. */
+    public static function vhEuriborVersion(?self $setting): string
+    {
+        return hash('sha256', json_encode([
+            'vh_default_euribor',
+            self::castValue($setting?->value, $setting?->type ?? 'string'),
+            $setting?->value, $setting?->type, $setting?->updated_at?->toISOString(),
+        ], JSON_THROW_ON_ERROR));
+    }
+
     protected $fillable = [
         'key',
         'value',
@@ -199,4 +211,3 @@ class GeneralSetting extends Model
         $setting->save();
     }
 }
-
