@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\RoleHistory;
 use App\Models\User;
+use App\Services\Commissions\ConsultantCommission;
 use App\Services\Commissions\NationalCoordinatorCommission;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
@@ -103,6 +104,11 @@ class CommissionsCoordinationPreview extends Command
                 $this->eur((float) $p->base_api), $this->eur((float) $p->complementary_api),
                 $p->cancel_date ? ' · anulada ' . Carbon::parse($p->cancel_date)->toDateString() : ''));
         }
+
+        $personal = (new ConsultantCommission($user, $month, $year))->personalProductionSummary();
+        $this->line(sprintf('Produção própria paga como agente (P): %d linha(s) · %s € (rappel %s €, estornos -%s €)',
+            $personal->nrActivePolicies(), $this->eur($personal->commission_receivable),
+            $this->eur($personal->bonus_receivable), $this->eur($personal->commission_refund + $personal->bonus_refund)));
     }
 
     private function eur(float $v): string

@@ -42,9 +42,23 @@ class NationalCoordinatorCommission extends BaseCommissionCalculator
         }
 
         $this->calculateWalletValue();
+        $this->calculatePersonalProduction();
         $this->calculateNetworkProduction();
 
         return $this->computeTotalCommission();
+    }
+
+    /**
+     * Produção própria, paga como agente (P): a mesma regra e as mesmas taxas
+     * do consultor (`first_year`/Consultant), com estornos e reposições.
+     * Não corre o ConsultantCommission::calculate() inteiro porque esse
+     * verifica e grava o desbloqueio de carteira de consultor; a carteira do
+     * coordenador continua a ser a da base (WP, como até aqui).
+     */
+    protected function calculatePersonalProduction(): void
+    {
+        $consultant = new ConsultantCommission($this->user, $this->month, $this->year);
+        $this->commissionsSummary->setPersonal($consultant->personalProductionSummary());
     }
 
     /**

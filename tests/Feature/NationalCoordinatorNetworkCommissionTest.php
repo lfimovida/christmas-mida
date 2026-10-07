@@ -246,6 +246,17 @@ class NationalCoordinatorNetworkCommissionTest extends TestCase
         $this->assertEqualsWithDelta(0.10, $row['base_rate'], 0.0001);
     }
 
+    public function test_own_policies_pay_as_agent_without_a_collected_receipt(): void
+    {
+        $summary = (new NationalCoordinatorCommission($this->coordA, self::MONTH, self::YEAR))->calculate();
+        $personal = $summary->getPersonal()->getActivePolicies();
+
+        $this->assertSame([$this->ownPolicy->id], $personal->map(fn ($r) => $r['policy']->id)->values()->all());
+        // Taxa de consultor (first_year, 12 % no config): 400 × 12 % = 48.
+        $this->assertEqualsWithDelta(48.0, $personal->first()['total_commission'], 0.001);
+        $this->assertEqualsWithDelta(132.0 + 48.0, $summary->gross_commission - $summary->getPersonal()->bonus_receivable, 0.001);
+    }
+
     public function test_generation_saves_the_network_as_team_lines_and_own_policy_as_personal(): void
     {
         $commission = $this->generate($this->coordA, self::MONTH);
@@ -257,6 +268,9 @@ class NationalCoordinatorNetworkCommissionTest extends TestCase
             $team->pluck('policy_number')->sort()->values()->all(),
         );
         $this->assertEqualsWithDelta(132.0, $team->sum('total_commission'), 0.01);
+
+        $personal = CommissionPolicy::where('commission_id', $commission->id)->where('type', 'P')->get();
+        $this->assertSame([$this->ownPolicy->number], $personal->pluck('policy_number')->all());
 
         // O coordenador sem produção também tem extrato (o Samartinho nunca teve).
         $this->assertNotNull($this->generate($this->coordB, self::MONTH));
