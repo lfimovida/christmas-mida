@@ -56,7 +56,7 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
 
     useEffect(() => {
         if (open && state) {
-            setChosen(defaultRecipients(state.recipients));
+            setChosen({ ...defaultRecipients(state.recipients), banks: [] });
             // «Responder» numa entrada de email ao cliente (LF-1469): o assunto vem preenchido.
             setSubject(initialSubject || state.subject_default || "");
             setBody("");
@@ -70,7 +70,11 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
     const { recipients, documents = [], limits = {} } = state;
     const chosenDocs = documents.filter((d) => docIds.includes(d.id));
     const problems = attachmentProblems(files, chosenDocs, limits);
-    const noHolder = !chosen.holder1 && !chosen.holder2;
+    const bankOptions = state.banks || [];
+    const chosenBanks = chosen.banks || [];
+    const toggleBank = (id) => setChosen((c) => ({ ...c, banks: (c.banks || []).includes(id) ? c.banks.filter((x) => x !== id) : [...(c.banks || []), id] }));
+    // Titulares, bancos do processo, ou os dois (LF-1469, ronda 4).
+    const noHolder = !chosen.holder1 && !chosen.holder2 && chosenBanks.length === 0;
     const blocked = !!state.refusal;
     const copyWarning = consultantCopyWarning(chosen, docIds, state.consultant_document_ids);
 
@@ -78,13 +82,14 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
 
     const send = async () => {
         setError(null);
-        if (noHolder) return setError("Escolhe pelo menos um titular.");
+        if (noHolder) return setError("Escolhe pelo menos um titular ou um banco.");
         if (problems.length) return setError(problems[0]);
         setSending(true);
         try {
             const payload = sendPayload({ chosen, subject, body, documentIds: docIds });
             const form = new FormData();
             payload.to.forEach((t) => form.append("to[]", t));
+            payload.banks.forEach((b) => form.append("banks[]", String(b)));
             form.append("cc_consultant", payload.cc_consultant ? "1" : "0");
             form.append("subject", payload.subject);
             form.append("body", payload.body);
@@ -144,6 +149,7 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
                         ? <>Sai pela plataforma, em nome de <strong>{state.sender.name || state.sender.address}</strong> ({state.sender.address}){state.sender.is_gc ? "" : " — o processo não tem Gestora de Crédito atribuída"}.</>
                         : "Sai pelo remetente de clientes da plataforma."}
                     {" "}Cada titular recebe o seu email, com o seu botão «Responder com o documento assinado» (válido {state.reply_days} dias, sem login). A cópia ao consultor segue à parte, sem esse botão.
+                    {bankOptions.length > 0 && " Cada banco recebe o seu email, com a referência do processo no assunto (a resposta volta ao processo) e sem esse botão."}
                 </p>
 
                 {blocked && (
@@ -154,6 +160,27 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
                     <p className="text-xs font-bold text-gray-600">Para</p>
                     {recipientRow("holder1", recipients?.holder1)}
                     {recipientRow("holder2", recipients?.holder2, "opcional")}
+                    {bankOptions.length > 0 && (
+                        <div data-testid="client-email-banks">
+                            <p className="text-xs font-bold text-gray-600 pt-1">Bancos do processo</p>
+                            {bankOptions.map((b) => (
+                                <label key={b.id} className="mt-1.5 flex items-start gap-2 text-sm text-gray-700 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        name="bank"
+                                        value={b.id}
+                                        checked={chosenBanks.includes(b.id)}
+                                        onChange={() => toggleBank(b.id)}
+                                        className="mt-0.5 w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent"
+                                    />
+                                    <span className="min-w-0">
+                                        <span className="font-semibold">{b.bank_name}</span>
+                                        <span className="block text-xs text-gray-500 break-all">{b.gestor_nome ? `${b.gestor_nome} · ` : ""}{b.email}</span>
+                                    </span>
+                                </label>
+                            ))}
+                        </div>
+                    )}
                     {recipients?.consultant && (
                         <>
                             <p className="text-xs font-bold text-gray-600 pt-1">Cópia</p>

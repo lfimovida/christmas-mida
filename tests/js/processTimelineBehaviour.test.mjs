@@ -89,6 +89,8 @@ const STATE = {
     mailbox: { address: 'ana.gestora@lfimovida.pt', name: 'Ana Gestora' },
     recipients: { holder1: { label: '1.º titular', name: 'Joana Martins', email: 'joana@cliente.test' }, holder2: null, consultant: null },
     can_attach_documents: false, documents: [], limits: {}, reply_days: 14, consultant_document_ids: [], can_validate: false, emails: [],
+    // LF-1469 (ronda 4): os bancos do processo, para quem pode «enviar aos bancos».
+    banks: [{ id: 7, bank_name: 'BPI', email: 'gestor@bpi.test', gestor_nome: 'Gestor BPI' }],
 };
 const SOURCES = ['note', 'whatsapp', 'email', 'client_email', 'client_reply', 'platform'];
 
@@ -186,4 +188,33 @@ test('«Responder» num email ao cliente abre o mesmo modal com «Re: assunto»'
 
     assert.ok(dialog(tree), 'o modal abriu');
     assert.equal(subjectInput(tree).props.value, `Re: ${SUBJECT}`);
+});
+
+test('o modal mostra os bancos do processo e envia ao banco escolhido (só banco, sem titulares)', async () => {
+    const tree = await mount();
+    await act(async () => { await button(tree, 'Enviar email').props.onClick(); });
+    await flush();
+    const d = dialog(tree);
+    const group = findAll(d, (n) => n.props?.['data-testid'] === 'client-email-banks')[0];
+    assert.ok(group, 'o grupo «Bancos do processo»');
+    assert.match(textOf(group), /Bancos do processo/);
+    assert.match(textOf(group), /BPI/);
+
+    // Tira o 1.º titular (vem marcado), escolhe o BPI, escreve e envia.
+    const boxes = () => findAll(dialog(tree), (n) => n.type === 'input' && n.props.type === 'checkbox');
+    const holder = boxes().find((n) => n.props.checked && n.props.name !== 'bank');
+    await act(async () => { holder.props.onChange({ target: { checked: false } }); });
+    const bank = boxes().find((n) => n.props.name === 'bank' && String(n.props.value) === '7');
+    assert.equal(bank.props.checked, false);
+    await act(async () => { bank.props.onChange({ target: { checked: true } }); });
+    const body = findAll(dialog(tree), (n) => n.type === 'textarea')[0];
+    await act(async () => { body.props.onChange({ target: { value: 'Bom dia, segue a informação.' } }); });
+    globalThis.__tl.calls = [];
+    await act(async () => { await button(tree, 'Enviar').props.onClick(); });
+    await flush();
+
+    const post = globalThis.__tl.calls.find((c) => c.url.includes('client-email.send'));
+    assert.ok(post, 'enviou');
+    assert.deepEqual(post.body.getAll('banks[]'), ['7']);
+    assert.deepEqual(post.body.getAll('to[]'), []);
 });
