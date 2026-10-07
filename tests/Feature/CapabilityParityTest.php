@@ -50,6 +50,7 @@ use Illuminate\Auth\Middleware\Authorize;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Inertia\Testing\AssertableInertia;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Route as RouteFacade;
@@ -217,11 +218,16 @@ class CapabilityParityTest extends TestCase
             '/[\'"]mida\.usar[\'"]/',
             '/->visibility_scope\b/',
             '/roles\.visibility_scope/',
-            '/(pluck|value|where|whereIn|select|orderBy|get)\(\s*[\'"]visibility_scope[\'"]/',
+            '/(pluck|value|where|whereIn|select|orderBy|get|getAttribute|getRawOriginal|only)\(\s*[\'"]visibility_scope[\'"]/',
+            // $role['visibility_scope'], $roles[0]['visibility_scope'] (PHP)
+            '/\$\w*roles?\w*(\[[^\]]*\])*\[\s*[\'"]visibility_scope[\'"]\s*\]/i',
+            // role.visibility_scope, role?.visibility_scope, role["visibility_scope"] (JS)
+            '/\brole\??\.visibility_scope\b/i',
+            '/\brole\??\.?\[\s*[\'"]visibility_scope[\'"]\s*\]/i',
         ];
         $readers = [];
 
-        foreach ([app_path(), base_path('routes'), resource_path('js')] as $dir) {
+        foreach ([app_path(), base_path('routes'), resource_path('js'), resource_path('views')] as $dir) {
             $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS));
             foreach ($files as $file) {
                 $path = $file->getPathname();
@@ -238,6 +244,20 @@ class CapabilityParityTest extends TestCase
         }
 
         $this->assertSame([], $readers, "Código que lê uma cópia de uma definição antes da fase 2:\n".implode("\n", $readers));
+    }
+
+    /** /registrar mandava Role::all() inteiro ao browser: os atributos do papel iam junto. */
+    public function test_the_register_page_sends_only_the_role_fields_it_uses(): void
+    {
+        $this->actingAs($this->users['SuperAdmin'])
+            ->get(route('register'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Auth/Register')
+                ->has('roles', count($this->users), fn (AssertableInertia $role) => $role
+                    ->hasAll(['id', 'name', 'display_name'])
+                    ->etc()
+                    ->missingAll(['visibility_scope', 'homepage', 'hierarchy_level', 'commission_plan', 'guard_name'])));
     }
 
     public function test_the_seeder_is_idempotent_and_leaves_permissions_outside_the_catalogue_alone(): void
@@ -308,6 +328,28 @@ class CapabilityParityTest extends TestCase
         $wrong = $this->canMismatches($this->guardedRoutes());
 
         $this->assertSame([], $wrong, "Rota(s) com `can:` diferente da linha em RouteCapabilities::MAP:\n".implode("\n", $wrong));
+    }
+
+    /**
+     * Um `can:` com forma de capacidade (`area.verbo`) que não está no catálogo
+     * — um erro de escrita, ou uma capacidade posta na rota antes de entrar no
+     * catálogo — não conta como guarda (gatesOf), a rota sairia da comparação e
+     * o Gate::before deixava o SuperAdmin entrar. Por isso pára aqui.
+     */
+    public function test_no_route_asks_can_for_a_capability_outside_the_catalogue(): void
+    {
+        $unknown = $this->unknownCapabilityCans(RouteFacade::getRoutes()->getRoutes());
+
+        $this->assertSame([], $unknown, "`can:` com uma capacidade que não está no catálogo:\n".implode("\n", $unknown));
+    }
+
+    public function test_a_typo_in_a_can_capability_is_caught(): void
+    {
+        $route = RouteFacade::getRoutes()->getByName('pdeads.eligible');
+        $this->switchToCan($route, 'financeira.pdead');
+
+        $this->assertNotContains($route, $this->guardedRoutes(), 'Premissa: o can: desconhecido não é guarda.');
+        $this->assertSame(['pdeads.eligible: can:financeira.pdead'], $this->unknownCapabilityCans([$route]));
     }
 
     /**
@@ -543,6 +585,25 @@ class CapabilityParityTest extends TestCase
         }
 
         return $mismatches;
+    }
+
+    /** @param list<Route> $routes @return list<string> `can:area.verbo` fora do catálogo */
+    private function unknownCapabilityCans(array $routes): array
+    {
+        $unknown = [];
+        foreach ($routes as $route) {
+            foreach (app('router')->gatherRouteMiddleware($route) as $middleware) {
+                if (! is_string($middleware) || ! str_starts_with($middleware, Authorize::class.':')) {
+                    continue;
+                }
+                $ability = explode(',', substr($middleware, strlen(Authorize::class) + 1))[0];
+                if (preg_match('/^[a-z_]+\.[a-z_]+$/', $ability) && CapabilityCatalogue::describe($ability) === null) {
+                    $unknown[] = RouteCapabilities::key($route).': can:'.$ability;
+                }
+            }
+        }
+
+        return $unknown;
     }
 
     /** @param list<Route> $routes @return list<string> rotas cujo `can:` não é a linha do MAP */
