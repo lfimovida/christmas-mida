@@ -1,0 +1,117 @@
+<?php
+
+namespace App\Services\ProcessTimeline\Sources;
+
+use App\Http\Controllers\ProcessClientEmailController;
+use App\Models\ProcessClientEmail;
+use App\Services\ProcessTimeline\TimelineContext;
+use App\Services\ProcessTimeline\TimelineQuery;
+use App\Services\ProcessTimeline\TimelineSource;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
+
+/**
+ * LF-1469 — os emails que uma PESSOA enviou ao cliente pelo «Enviar email»
+ * (process_client_emails, #535/LF-1459): uma entrada por envio (não uma por
+ * destinatário, como em «Automáticos»), com quem enviou, por onde saiu (a
+ * caixa dela ou a plataforma em nome de alguém) e, por titular, o estado do
+ * link de resposta e o que ele devolveu.
+ *
+ * Acesso: o do detalhe, o mesmo que estes envios já tinham quando apareciam
+ * em «Enviados pela plataforma» (PlatformSource::allowed). Os anexos e os
+ * documentos devolvidos só para quem vê os documentos do processo
+ * (ProcessClientEmailController::emailPayload).
+ */
+final class ClientEmailSource extends TimelineSource
+{
+    public function key(): string { return 'client_email'; }
+    public function label(): string { return 'Emails ao cliente'; }
+    public function rank(): int { return 5; }
+
+    public function allowed(TimelineContext $c): bool
+    {
+        return true;
+    }
+
+    protected function timeExpr(): string { return 'COALESCE(process_client_emails.sent_at, process_client_emails.created_at)'; }
+
+    protected function base(TimelineContext $c): Builder
+    {
+        // «sending» é um envio a decorrer (ou interrompido a meio): ainda não é
+        // um facto a mostrar. Os que falharam por inteiro ficam, a vermelho.
+        return ProcessClientEmail::query()->where('process_client_emails.proposal_id', $c->proposal->id)
+            ->whereIn('process_client_emails.status', [ProcessClientEmail::STATUS_SENT, ProcessClientEmail::STATUS_FAILED]);
+    }
+
+    protected function applyFilters(Builder $q, TimelineQuery $f): void
+    {
+        if ($f->direction === 'in' || $f->direction === 'internal') {
+            $q->whereRaw('1 = 0');
+        }
+        if ($f->person !== null) {
+            $q->where('process_client_emails.user_id', $f->person);
+        }
+        if ($f->search) {
+            $like = self::like($f->search);
+            $q->where(fn ($w) => $w->where('process_client_emails.subject', 'like', $like)->orWhere('process_client_emails.body', 'like', $like));
+        }
+    }
+
+    public function people(TimelineContext $c): array
+    {
+        return $this->base($c)->join('users', 'users.id', '=', 'process_client_emails.user_id')
+            ->distinct()->pluck('users.name', 'users.id')->all();
+    }
+
+    /** Por onde saiu, dito por extenso (decisão 5). */
+    public static function channel(ProcessClientEmail $e): array
+    {
+        $from = $e->sent_from_name ? $e->sent_from_name . ($e->sent_from ? ' (' . $e->sent_from . ')' : '') : (string) $e->sent_from;
+
+        return match ($e->sent_via) {
+            ProcessClientEmail::VIA_MAILBOX  => ['kind' => 'mailbox', 'label' => 'Pela caixa de email de ' . ($from ?: 'quem enviou')],
+            ProcessClientEmail::VIA_PLATFORM => ['kind' => 'platform', 'label' => 'Pela plataforma' . ($from ? ', em nome de ' . $from : '')],
+            default                          => ['kind' => 'platform', 'label' => 'Pela plataforma'],
+        };
+    }
+
+    protected function toItems(Collection $rows, TimelineContext $c): array
+    {
+        if ($rows->isEmpty()) {
+            return [];
+        }
+        $rows->load(['attachments.document', 'sender', 'links']);
+        $canValidate = $c->canViewDocuments && ProcessClientEmailController::canManageLinks($c->user, $c->proposal);
+        $withdrawn = $c->withdrawn();
+
+        return $rows->map(function (ProcessClientEmail $e) use ($c, $canValidate, $withdrawn) {
+            $purged = $e->purged_at !== null;
+            $failed = $e->status === ProcessClientEmail::STATUS_FAILED;
+            $payload = ProcessClientEmailController::emailPayload($e, $c->proposal, $c->canViewDocuments, $canValidate);
+            $body = $purged ? '' : (string) $e->body;
+            $failedLinks = $e->links->where('status', \App\Models\ProcessClientEmailLink::STATUS_FAILED)->count();
+
+            return $this->item($e->id, 'out', $e->sent_at ?? $e->created_at, [
+                'author'     => ['name' => $e->sender?->name ?? 'Utilizador removido', 'role' => 'Equipa', 'kind' => 'staff'],
+                'title'      => $purged ? 'Conteúdo removido (RGPD)' : ($e->subject ?: '(sem assunto)'),
+                'preview'    => self::preview($body),
+                'body'       => $body,
+                'recipients' => $purged ? [] : $payload['to'],
+                'channel'    => self::channel($e),
+                'status'     => $failed
+                    ? ['key' => 'failed', 'label' => 'Falhou', 'tone' => 'danger']
+                    : ($failedLinks > 0 ? ['key' => 'partial', 'label' => 'Não saiu para todos', 'tone' => 'danger'] : null),
+                'meta'       => [
+                    'subject'           => $purged ? null : $e->subject,
+                    'purged'            => $purged,
+                    'error'             => $failed && ! $purged ? $e->error : null,
+                    'attachment_names'  => $payload['attachments'],
+                    'attachments_count' => $payload['attachments_count'],
+                    'links'             => $payload['links'],
+                    'can_validate'      => $canValidate,
+                    'can_reply'         => ! $withdrawn && ! $purged,
+                ],
+            ]);
+        })->all();
+    }
+}

@@ -3490,6 +3490,8 @@ class ProcessManagementController extends Controller
     /**
      * A timeline única do processo (LF-100452): notas, WhatsApp, emails do
      * processo e emails enviados pela plataforma, num só fio com filtros.
+     * LF-1469: mais os emails que uma pessoa enviou ao cliente e as respostas
+     * do cliente pelo link, juntos aos emails da caixa no filtro «Emails».
      *
      * O acesso ao PROCESSO é o do detalhe (checkAccess + a query filtrada por
      * visibilidade, como a sentinela); o acesso a cada FONTE é o de cada uma —
@@ -3517,8 +3519,8 @@ class ProcessManagementController extends Controller
             ->firstOrFail();
 
         $data = $request->validate([
-            'sources'   => 'nullable|array|max:4',
-            'sources.*' => 'string|in:note,whatsapp,email,platform',
+            'sources'   => 'nullable|array|max:6',
+            'sources.*' => 'string|in:note,whatsapp,email,client_email,client_reply,platform',
             'direction' => 'nullable|string|in:' . implode(',', \App\Services\ProcessTimeline\TimelineQuery::DIRECTIONS),
             'person'    => 'nullable|integer|min:1',
             'from'      => 'nullable|date_format:Y-m-d',
@@ -3569,6 +3571,8 @@ class ProcessManagementController extends Controller
             $response['counts'] = $result['counts'];
             $allowed = \App\Services\ProcessTimeline\ProcessTimeline::allowedSources($context);
             $response['sources'] = array_map(fn ($s) => ['key' => $s->key(), 'label' => $s->label()], $allowed);
+            // LF-1469: os filtros do ecrã (Notas · WhatsApp · Emails · Automáticos), cada um com as suas fontes.
+            $response['chips'] = \App\Services\ProcessTimeline\ProcessTimeline::chips($context);
             $response['people'] = \App\Services\ProcessTimeline\ProcessTimeline::people($context);
             $response['email'] = \App\Support\ProcessEmailAccess::allows($user, $proposal)
                 ? ProcessEmailController::composerContext($user, $proposal)

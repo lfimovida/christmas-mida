@@ -3,6 +3,8 @@
 namespace App\Services\ProcessTimeline;
 
 use App\Models\ProcessEmail;
+use App\Services\ProcessTimeline\Sources\ClientEmailSource;
+use App\Services\ProcessTimeline\Sources\ClientReplySource;
 use App\Services\ProcessTimeline\Sources\EmailSource;
 use App\Services\ProcessTimeline\Sources\NoteSource;
 use App\Services\ProcessTimeline\Sources\PlatformSource;
@@ -27,7 +29,38 @@ final class ProcessTimeline
     /** @return array<int, TimelineSource> */
     public static function sources(): array
     {
-        return [new NoteSource(), new WhatsAppSource(), new EmailSource(), new PlatformSource()];
+        return [new NoteSource(), new WhatsAppSource(), new EmailSource(), new ClientEmailSource(), new ClientReplySource(), new PlatformSource()];
+    }
+
+    /**
+     * LF-1469 (decisão 3): os filtros do ecrã — Tudo · Notas · WhatsApp ·
+     * Emails · Automáticos — e as fontes de cada um. «Emails» = os fios da
+     * caixa da gestora + os emails que uma pessoa enviou ao cliente + as
+     * respostas do cliente pelo link. Um filtro aparece se o utilizador pode
+     * ver pelo menos uma das suas fontes.
+     *
+     * @var array<string, array{label: string, sources: array<int, string>}>
+     */
+    public const CHIPS = [
+        'note'     => ['label' => 'Notas', 'sources' => ['note']],
+        'whatsapp' => ['label' => 'WhatsApp', 'sources' => ['whatsapp']],
+        'email'    => ['label' => 'Emails', 'sources' => ['email', 'client_email', 'client_reply']],
+        'platform' => ['label' => 'Automáticos', 'sources' => ['platform']],
+    ];
+
+    /** @return array<int, array{key: string, label: string, sources: array<int, string>}> os filtros visíveis para este utilizador */
+    public static function chips(TimelineContext $c): array
+    {
+        $allowed = array_map(fn (TimelineSource $s) => $s->key(), self::allowedSources($c));
+        $chips = [];
+        foreach (self::CHIPS as $key => $chip) {
+            $visible = array_values(array_intersect($chip['sources'], $allowed));
+            if ($visible !== []) {
+                $chips[] = ['key' => $key, 'label' => $chip['label'], 'sources' => $visible];
+            }
+        }
+
+        return $chips;
     }
 
     /** @return array<int, TimelineSource> as fontes que este utilizador pode ver */
@@ -60,6 +93,7 @@ final class ProcessTimeline
         $more = count($items) > $limit;
         $items = array_slice($items, 0, $limit);
         $items = self::linkNotes($items);
+        $items = self::groupReplies($items);
         $next = null;
         if ($more && $items) {
             $last = $items[count($items) - 1];
@@ -113,6 +147,35 @@ final class ProcessTimeline
                 $items[$key]['meta']['whatsapp'] = ['label' => $wa['status']['label'], 'tone' => $wa['status']['tone'], 'message_id' => $wa['id']];
                 break;
             }
+        }
+
+        return array_values(array_diff_key($items, $drop));
+    }
+
+    /**
+     * LF-1469: os ficheiros que o titular devolveu no MESMO envio (mesmo link,
+     * mesmo segundo) mostram-se numa entrada só, com os documentos todos.
+     * Como o linkNotes, corre depois do corte da página: o cursor não muda.
+     *
+     * @param  array<int, array<string,mixed>>  $items
+     */
+    private static function groupReplies(array $items): array
+    {
+        $first = [];
+        $drop = [];
+        foreach ($items as $i => $item) {
+            if ($item['source'] !== 'client_reply' || empty($item['_match'])) {
+                continue;
+            }
+            $key = $item['_match'];
+            if (! isset($first[$key])) {
+                $first[$key] = $i;
+                continue;
+            }
+            $keep = $first[$key];
+            $items[$keep]['meta']['documents'] = array_merge($items[$keep]['meta']['documents'], $item['meta']['documents']);
+            $items[$keep]['meta']['files_count'] += $item['meta']['files_count'];
+            $drop[$i] = true;
         }
 
         return array_values(array_diff_key($items, $drop));

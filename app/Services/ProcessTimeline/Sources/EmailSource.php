@@ -37,7 +37,17 @@ final class EmailSource extends TimelineSource
 
     protected function base(TimelineContext $c): Builder
     {
-        return ProcessEmail::query()->where('process_emails.proposal_id', $c->proposal->id);
+        // LF-1469: um «Enviar email» ao cliente que saiu pela caixa dela fica
+        // também no fio dela (process_emails, com o Message-ID desse email).
+        // Na timeline já aparece como UMA entrada do envio (ClientEmailSource):
+        // a cópia aqui sai, para não o mostrar duas vezes.
+        return ProcessEmail::query()->where('process_emails.proposal_id', $c->proposal->id)
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('process_client_email_links')
+                ->whereColumn('process_client_email_links.proposal_id', 'process_emails.proposal_id')
+                ->whereColumn('process_client_email_links.message_id', 'process_emails.message_id'))
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('process_client_emails')
+                ->whereColumn('process_client_emails.proposal_id', 'process_emails.proposal_id')
+                ->whereColumn('process_client_emails.message_id', 'process_emails.message_id'));
     }
 
     protected function applyFilters(Builder $q, TimelineQuery $f): void
@@ -89,6 +99,9 @@ final class EmailSource extends TimelineSource
                     'kind' => $inbound ? ($e->bank_name ? 'bank' : 'client') : 'staff',
                 ],
                 'title'      => $e->subject ?: '(sem assunto)',
+                'channel'    => $inbound
+                    ? ['kind' => 'mailbox', 'label' => 'Recebido na caixa de email de ' . ($owners[$e->user_id] ?? 'uma gestora')]
+                    : ['kind' => 'mailbox', 'label' => 'Pela caixa de email de ' . ($owners[$e->user_id] ?? 'uma gestora') . ($e->from_email ? ' (' . $e->from_email . ')' : '')],
                 'preview'    => self::preview($body),
                 'body'       => $bodyCut ? mb_substr($body, 0, self::BODY_LIMIT) : $body,
                 'recipients' => collect($e->to ?? [])->pluck('email')->all(),
