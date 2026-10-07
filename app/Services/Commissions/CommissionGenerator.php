@@ -11,6 +11,43 @@ use InvalidArgumentException;
 
 class CommissionGenerator
 {
+    /**
+     * Quem regenerar numa geração a partir de ficheiros RVS: os utilizadores
+     * tocados pelos ficheiros, os seus supervisores (até 5 níveis) e SEMPRE
+     * os Coordenadores Nacionais (LF-1470: a base deles é a produção da
+     * empresa inteira, por isso qualquer apólice mexida muda o seu extrato).
+     * Só ficam os que têm um dos papéis com comissão. Partilhado pela página
+     * (CommissionController::generateCommissionsPost) e pelo comando
+     * commission:generate-from-files.
+     *
+     * @return \Illuminate\Support\Collection<int, User>
+     */
+    public static function usersAffectedByFiles(array $seedUserIds, array $commissionRoles)
+    {
+        $affectedUserIds = array_values(array_unique($seedUserIds));
+        $currentIds = $affectedUserIds;
+        for ($depth = 0; $depth < 5; $depth++) {
+            $supervisorIds = User::whereIn('id', $currentIds)
+                ->whereNotNull('supervisor_id')
+                ->pluck('supervisor_id')
+                ->toArray();
+            $newIds = array_values(array_diff($supervisorIds, $affectedUserIds));
+            if (empty($newIds)) break;
+            $affectedUserIds = array_merge($affectedUserIds, $newIds);
+            $currentIds = $newIds;
+        }
+
+        $affectedUserIds = array_values(array_unique(array_merge(
+            $affectedUserIds,
+            User::whereHas('roles', fn ($q) => $q->where('name', 'NationalCoordinator'))->pluck('id')->all()
+        )));
+
+        return User::whereIn('id', $affectedUserIds)
+            ->whereHas('roles', function ($query) use ($commissionRoles) {
+                $query->whereIn('name', $commissionRoles);
+            })->get();
+    }
+
     public function generateCommission(User $user, $month, $year)
     {
         $currentDate = Carbon::now();
