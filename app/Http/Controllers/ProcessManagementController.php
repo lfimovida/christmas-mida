@@ -239,6 +239,63 @@ class ProcessManagementController extends Controller
             && $this->canEditProposal($proposal, 'add_note');
     }
 
+    /**
+     * LF-1469 (ronda 4) — quem pode escrever aos BANCOS deste processo a partir
+     * do «Enviar email»: exatamente quem pode «enviar aos bancos» hoje
+     * (sendDocumentsToBanks): Gestora de Crédito / Super Gestora / CEO pelo
+     * mesmo cargo, a Gestora só nos processos dela (assertBankManagerProcessScope).
+     */
+    public function canEmailBanks(Proposal $proposal): bool
+    {
+        if (MockModeService::isMockModeEnabled()) {
+            return false;
+        }
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (! in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            return false;
+        }
+        try {
+            $this->assertBankManagerProcessScope($proposal);
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * LF-1469 (ronda 4) — os bancos DESTE processo a quem o «Enviar email» pode
+     * escrever: os que já receberam o processo (documents_sent_to_bank), os que
+     * têm contacto próprio no processo (proposal_bank_managers, #526) e os que
+     * já responderam — com o email resolvido como na grelha de envio aos bancos
+     * (bankContactsResolvedFor: o do processo por cima do cadastro, e só os
+     * bancos que o produto permite). Sem email válido, não entra.
+     *
+     * @return array<int, array{id: int, bank_name: string, email: string, gestor_nome: ?string}>
+     */
+    public function processBankRecipients(Proposal $proposal): array
+    {
+        $names = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'documents_sent_to_bank')->pluck('recipient_name')
+            ->merge(\App\Models\ProposalBankManager::where('proposal_id', $proposal->id)->pluck('bank_name'))
+            ->merge(\App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)->pluck('bank_name'))
+            ->filter()->map(fn ($n) => mb_strtolower(trim((string) $n)))->unique()->flip();
+
+        if ($names->isEmpty()) {
+            return [];
+        }
+
+        return $this->bankContactsResolvedFor($proposal)
+            ->filter(fn ($bc) => $names->has(mb_strtolower(trim((string) $bc->bank_name)))
+                && filter_var((string) $bc->email, FILTER_VALIDATE_EMAIL) !== false)
+            ->map(fn ($bc) => [
+                'id'          => (int) $bc->id,
+                'bank_name'   => (string) $bc->bank_name,
+                'email'       => mb_strtolower(trim((string) $bc->email)),
+                'gestor_nome' => $bc->gestor_nome ?: null,
+            ])->values()->all();
+    }
+
     private function canEditProposal($proposal, $action = null): bool
     {
         $user = Auth::user();
@@ -3490,6 +3547,8 @@ class ProcessManagementController extends Controller
     /**
      * A timeline única do processo (LF-100452): notas, WhatsApp, emails do
      * processo e emails enviados pela plataforma, num só fio com filtros.
+     * LF-1469: mais os emails que uma pessoa enviou ao cliente e as respostas
+     * do cliente pelo link, juntos aos emails da caixa no filtro «Emails».
      *
      * O acesso ao PROCESSO é o do detalhe (checkAccess + a query filtrada por
      * visibilidade, como a sentinela); o acesso a cada FONTE é o de cada uma —
@@ -3517,8 +3576,8 @@ class ProcessManagementController extends Controller
             ->firstOrFail();
 
         $data = $request->validate([
-            'sources'   => 'nullable|array|max:4',
-            'sources.*' => 'string|in:note,whatsapp,email,platform',
+            'sources'   => 'nullable|array|max:6',
+            'sources.*' => 'string|in:note,whatsapp,email,client_email,client_reply,platform',
             'direction' => 'nullable|string|in:' . implode(',', \App\Services\ProcessTimeline\TimelineQuery::DIRECTIONS),
             'person'    => 'nullable|integer|min:1',
             'from'      => 'nullable|date_format:Y-m-d',
@@ -3541,6 +3600,7 @@ class ProcessManagementController extends Controller
             $this->canViewProposalDocuments($proposal)
                 && $this->canEditProposal($proposal, 'upload_document')
                 && $proposal->stage !== 'Recusado RGPD',
+            $this->canWriteToClient($proposal),
         );
 
         $query = new \App\Services\ProcessTimeline\TimelineQuery(
@@ -3569,6 +3629,8 @@ class ProcessManagementController extends Controller
             $response['counts'] = $result['counts'];
             $allowed = \App\Services\ProcessTimeline\ProcessTimeline::allowedSources($context);
             $response['sources'] = array_map(fn ($s) => ['key' => $s->key(), 'label' => $s->label()], $allowed);
+            // LF-1469: os filtros do ecrã (Notas · WhatsApp · Emails · Automáticos), cada um com as suas fontes.
+            $response['chips'] = \App\Services\ProcessTimeline\ProcessTimeline::chips($context);
             $response['people'] = \App\Services\ProcessTimeline\ProcessTimeline::people($context);
             $response['email'] = \App\Support\ProcessEmailAccess::allows($user, $proposal)
                 ? ProcessEmailController::composerContext($user, $proposal)

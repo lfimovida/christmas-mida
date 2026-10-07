@@ -98,7 +98,9 @@ class ProcessTimelineTest extends TestCase
         $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
         [$proposal] = $this->creditProcess($gc, '7001');
         $rows = $this->populate($proposal, $gc);
-        $all = ['note', 'whatsapp', 'email', 'platform'];
+        // LF-1469: + os emails que uma pessoa enviou ao cliente e as respostas
+        // pelo link (o acesso do detalhe, como em «Automáticos» antes).
+        $all = ['note', 'whatsapp', 'email', 'client_email', 'client_reply', 'platform'];
 
         $consultant = $this->staff('Consultant', 'co@lfimovida.pt');
         $proposal->forceFill(['creator_id' => $consultant->id])->save();
@@ -107,8 +109,16 @@ class ProcessTimelineTest extends TestCase
             // papel => fontes que vê
             'CEO'           => $all,
             'CreditManager' => $all,
-            'Consultant'    => ['note', 'whatsapp', 'platform'], // criador do processo; sem email (ProcessEmailAccess)
+            'Consultant'    => ['note', 'whatsapp', 'client_email', 'client_reply', 'platform'], // criador do processo; sem a caixa (ProcessEmailAccess)
         ];
+        // Os filtros do ecrã (decisão 3): «Emails» para os três cargos, com as
+        // fontes que cada um vê — o consultor sem os fios da caixa.
+        $chips = [
+            'CEO'           => ['note' => ['note'], 'whatsapp' => ['whatsapp'], 'email' => ['email', 'client_email', 'client_reply'], 'platform' => ['platform']],
+            'CreditManager' => ['note' => ['note'], 'whatsapp' => ['whatsapp'], 'email' => ['email', 'client_email', 'client_reply'], 'platform' => ['platform']],
+            'Consultant'    => ['note' => ['note'], 'whatsapp' => ['whatsapp'], 'email' => ['client_email', 'client_reply'], 'platform' => ['platform']],
+        ];
+        $populated = ['note', 'whatsapp', 'email', 'platform'];
 
         foreach ($matrix as $role => $expected) {
             $user = $role === 'Consultant' ? $consultant : $this->staff($role, strtolower($role) . '@lfimovida.pt');
@@ -117,11 +127,13 @@ class ProcessTimelineTest extends TestCase
             $this->assertSame($expected, array_column($response->json('sources'), 'key'), $role . ': fontes');
             $seen = array_values(array_unique(array_column($response->json('items'), 'source')));
             sort($seen);
-            $want = $expected;
+            $want = array_values(array_intersect($expected, $populated));
             sort($want);
             $this->assertSame($want, $seen, $role . ': itens por fonte');
-            $this->assertCount(count($expected) === 4 ? 6 : 4, $response->json('items'), $role . ': nº de itens');
+            $this->assertCount(in_array('email', $expected, true) ? 6 : 4, $response->json('items'), $role . ': nº de itens');
             $this->assertEqualsCanonicalizing($expected, array_keys($response->json('counts')), $role . ': contagens só das fontes permitidas');
+            $this->assertSame($chips[$role], array_column($response->json('chips'), 'sources', 'key'), $role . ': filtros');
+            $this->assertSame(['Notas', 'WhatsApp', 'Emails', 'Automáticos'], array_column($response->json('chips'), 'label'), $role . ': nomes dos filtros');
         }
         $this->assertNotNull($rows['mailIn']);
     }
@@ -324,7 +336,7 @@ class ProcessTimelineTest extends TestCase
         $this->assertSame('Lido', $byKey['whatsapp:' . $rows['waOut']->id]['status']['label']);
     }
 
-    public function test_client_emails_and_stage_emails_render_as_platform_rows_with_their_context(): void
+    public function test_stage_emails_render_as_automatic_rows_and_person_sent_client_emails_leave_them(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
         [$proposal] = $this->creditProcess($gc, '7002');
@@ -340,14 +352,17 @@ class ProcessTimelineTest extends TestCase
 
         $items = collect($this->tl($gc, $proposal, ['limit' => 50])->assertOk()->json('items'))->keyBy('key');
 
-        $m = $items['platform:' . $manual->id];
-        $this->assertSame('out', $m['direction']);
-        $this->assertSame('Olá, envio em anexo', $m['preview']);
-        $this->assertContains('Manual', $m['meta']['badges']);
-        $this->assertContains('Cópia', $m['meta']['badges']);
-        $this->assertNotEmpty($m['title']);
-        $this->assertStringNotContainsString('_', $m['title']);
+        // Âncora positiva: o automático da etapa está lá, com o seu contexto e
+        // o canal «sistema» (decisão 5).
         $this->assertContains('Etapa: Crédito Aprovado', $items['platform:' . $stage->id]['meta']['badges']);
+        $this->assertSame('system', $items['platform:' . $stage->id]['channel']['kind']);
+        $this->assertNotEmpty($items['platform:' . $stage->id]['title']);
+        $this->assertStringNotContainsString('_', $items['platform:' . $stage->id]['title']);
+        // LF-1469 (decisão 3): o email que uma PESSOA escreveu ao cliente não é
+        // um «Automático» — vive em «Emails», uma entrada por envio
+        // (ClientEmailSource, ProcessTimelineClientEmailTest).
+        $this->assertArrayNotHasKey('platform:' . $manual->id, $items->all());
+        $this->assertSame(1, $this->tl($gc, $proposal, ['limit' => 50])->json('counts.platform'));
     }
 
     public function test_cursor_pages_walk_every_item_exactly_once_even_with_ties_in_the_same_second(): void
@@ -441,7 +456,7 @@ class ProcessTimelineTest extends TestCase
 
         $r = $this->tl($gc, $proposal, ['sources' => ['note'], 'direction' => 'in'])->assertOk();
         $this->assertSame([], $r->json('items'));
-        $this->assertSame(['note' => 0, 'whatsapp' => 1, 'email' => 1, 'platform' => 0], $r->json('counts'));
+        $this->assertSame(['note' => 0, 'whatsapp' => 1, 'email' => 1, 'client_email' => 0, 'client_reply' => 0, 'platform' => 0], $r->json('counts'));
     }
 
     public function test_empty_process_gives_empty_page_but_still_describes_its_sources(): void
@@ -452,7 +467,7 @@ class ProcessTimelineTest extends TestCase
         $r = $this->tl($gc, $proposal)->assertOk();
         $this->assertSame([], $r->json('items'));
         $this->assertNull($r->json('next_cursor'));
-        $this->assertSame(['note' => 0, 'whatsapp' => 0, 'email' => 0, 'platform' => 0], $r->json('counts'));
+        $this->assertSame(['note' => 0, 'whatsapp' => 0, 'email' => 0, 'client_email' => 0, 'client_reply' => 0, 'platform' => 0], $r->json('counts'));
         $this->assertSame([], $r->json('candidates'));
         $this->assertSame([], $r->json('people'));
     }

@@ -52,7 +52,9 @@ test('the first holder is the default recipient only when he has an email', () =
 
 test('the payload names the holders, the copy and the documents as the server expects', () => {
     const p = sendPayload({ chosen: { holder1: true, holder2: true, consultant: true }, subject: '  Processo nº 5 — x ', body: 'Olá', documentIds: [3, 4] });
-    assert.deepStrictEqual(p, { to: ['holder1', 'holder2'], cc_consultant: true, subject: 'Processo nº 5 — x', body: 'Olá', document_ids: [3, 4] });
+    assert.deepStrictEqual(p, { to: ['holder1', 'holder2'], banks: [], cc_consultant: true, subject: 'Processo nº 5 — x', body: 'Olá', document_ids: [3, 4] });
+    // LF-1469 (ronda 4): só bancos, sem titulares.
+    assert.deepStrictEqual(sendPayload({ chosen: { banks: [7, 9] } }), { to: [], banks: [7, 9], cc_consultant: false, subject: '', body: '', document_ids: [] });
     assert.deepStrictEqual(sendPayload({ chosen: { holder2: true } }).to, ['holder2']);
 });
 

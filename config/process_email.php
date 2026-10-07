@@ -61,9 +61,9 @@ return [
     // De quantos em quantos minutos cada caixa é lida.
     'poll_minutes' => (int) EnvDefault::get('PROCESS_EMAIL_POLL_MINUTES', 5),
 
-    // LF-100454 — os emails da caixa que NÃO estão ligados a um processo são
-    // uma cópia da caixa dela (que continua no servidor de email): apagados ao
-    // fim de tantos dias. Os de um processo seguem o processo (expurgo RGPD).
+    // LF-100454 — as linhas de ÍNDICE da caixa (emails sem processo: só
+    // cabeçalhos, sem texto) são apagadas ao fim de tantos dias. Os de um
+    // processo seguem o processo (expurgo RGPD).
     'mailbox_retention_days' => (int) EnvDefault::get('PROCESS_EMAIL_MAILBOX_RETENTION_DAYS', 90),
 
     // LF-100454 — teto de anexos de email GUARDADOS por processo (bytes). Acima
@@ -88,4 +88,10 @@ return [
     // NENHUM dado de cliente sai para o serviço de IA. Usam o Azure OpenAI da
     // Mida (services.mida.azure) e exigem que ele esteja configurado.
     'ai_summaries' => filter_var(EnvDefault::get('PROCESS_EMAIL_AI_SUMMARIES', false), FILTER_VALIDATE_BOOLEAN),
+
+    // LF-1469 — SÓ DEV: liga a caixa de testes (MAIL_USERNAME/MAIL_PASSWORD)
+    // a todas as pessoas que podem ter caixa (process-email:dev-autolink).
+    // O comando recusa em produção (APP_ENV=production ou APP_URL em
+    // lfimovida.pt), mesmo com isto ligado.
+    'dev_autolink' => filter_var(EnvDefault::get('PROCESS_EMAIL_DEV_AUTOLINK', false), FILTER_VALIDATE_BOOLEAN),
 ];

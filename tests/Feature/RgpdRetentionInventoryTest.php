@@ -449,6 +449,10 @@ class RgpdRetentionInventoryTest extends TestCase
         'process_client_emails.status'                               => 'mantida: sending/sent/failed, o facto do envio',
         'process_client_emails.error'                                => 'expurgada (purgeFor): passa a NULL (o erro do SMTP pode citar o endereço)',
         'process_client_emails.message_id'                           => 'mantida: identificador técnico (lf.{processo}.{aleatório}@domínio), sem dados da pessoa — só serve para uma resposta antiga voltar ao processo',
+        // LF-1469: por onde saiu e de que remetente — o endereço e o nome de quem trabalha na L&F, nunca do cliente.
+        'process_client_emails.sent_via'                             => 'mantida: mailbox/platform, o canal do envio',
+        'process_client_emails.sent_from'                            => 'mantida: o endereço @lfimovida.pt (ou dos financiamentos) que ficou no From — da equipa, não do titular',
+        'process_client_emails.sent_from_name'                       => 'mantida: o nome da pessoa da equipa em cujo nome saiu — não do titular',
         'process_client_email_links.recipient_email'                 => self::PURGED_TEXT . ' (purgeFor)',
         'process_client_email_links.recipient_name'                  => self::PURGED_TEXT . ' (purgeFor)',
         'process_client_email_links.status'                          => 'mantida: sending/sent/failed, o facto do envio',

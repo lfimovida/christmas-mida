@@ -111,6 +111,7 @@ final class WhatsAppSource extends TimelineSource
                     'kind' => $inbound ? 'client' : ($m->user_id ? 'staff' : 'system'),
                 ],
                 'title'   => $inbound ? 'Mensagem do cliente' : ($template ?: 'Mensagem enviada'),
+                'channel' => ['kind' => 'whatsapp', 'label' => $inbound ? 'Recebido por WhatsApp' : ($m->user_id ? 'Por WhatsApp, pelo número da plataforma' : 'Por WhatsApp, automático')],
                 'preview' => $body ? self::preview($body) : ($media ? 'Ficheiro' : ($inbound ? 'Mensagem sem texto' : 'Modelo: ' . ($template ?: ''))),
                 'body'    => (string) $body,
                 'status'  => $inbound ? null : ['key' => $m->status, 'label' => $statusLabel, 'tone' => $tone],
