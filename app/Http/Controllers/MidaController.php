@@ -90,7 +90,7 @@ class MidaController extends Controller
         if (! is_array($entry)
             || ! is_string($entry['token'] ?? null)
             || ! is_int($entry['expires_at'] ?? null)
-            || $entry['expires_at'] - self::SPEECH_TOKEN_SAFETY <= $now) {
+            || $now >= $entry['expires_at'] - self::SPEECH_TOKEN_SAFETY) {
             $raw = $this->mintSpeechToken($key, $region);
             $entry = [
                 'token' => $raw,
@@ -160,7 +160,7 @@ class MidaController extends Controller
         ])->timeout(10)->post("https://{$region}.api.cognitive.microsoft.com/sts/v1.0/issueToken");
 
         if (! $response->successful()) {
-            Log::warning('Mida speech token request failed', ['status' => $response->status(), 'body' => mb_substr($response->body(), 0, 300)]);
+            Log::warning('Mida speech token request failed', ['status' => $response->status()]);
             throw new RuntimeException('Azure Speech token request failed');
         }
 
@@ -222,7 +222,7 @@ class MidaController extends Controller
         $messages = $conversation->messages()
             ->whereIn('role', ['user', 'assistant'])
             ->orderBy('created_at')->orderBy('id')
-            ->get(['id', 'role', 'content', 'created_at']);
+            ->get(['id', 'role', 'content', 'content_format', 'tool_calls', 'created_at']);
 
         return response()->json([
             'conversation' => $conversation->only(['id', 'title']),
@@ -242,7 +242,7 @@ class MidaController extends Controller
             $assistant = $chat->send($conversation, Auth::user(), $validated['message']);
         } catch (RuntimeException $e) {
             // Expected, user-facing failures (timeout, provider down, etc.).
-            return response()->json(['message' => $e->getMessage()], 503);
+            return response()->json(['message' => \App\Services\Mida\MidaProviderException::publicMessage($e instanceof \App\Services\Mida\MidaProviderException ? $e->status : null)], 503);
         } catch (\Throwable $e) {
             app(MidaErrorReporter::class)->captureTurnFailure($e, Auth::user(), $conversation->id, 'send');
 
@@ -295,11 +295,11 @@ class MidaController extends Controller
 
         $response = new StreamedResponse(function () use ($chat, $conversation, $user, $validated) {
             $emit = function (string $event, array $data): void {
-                echo 'event: ' . $event . "\n";
+                echo 'event: '.$event."\n";
                 // INVALID_UTF8_SUBSTITUTE: a delta can end mid-multibyte-character
                 // on the wire, and json_encode returning false would silently ship
                 // an empty `data:` line instead of the text.
-                echo 'data: ' . json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n\n";
+                echo 'data: '.json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)."\n\n";
                 $this->flush();
             };
 
@@ -315,7 +315,7 @@ class MidaController extends Controller
             } catch (RuntimeException $e) {
                 // Expected, user-facing failures (timeout, provider down). Already
                 // reported to GlitchTip by MidaChatService with the Azure status.
-                $emit('error', ['message' => $e->getMessage()]);
+                $emit('error', ['message' => \App\Services\Mida\MidaProviderException::publicMessage($e instanceof \App\Services\Mida\MidaProviderException ? $e->status : null)]);
             } catch (\Throwable $e) {
                 app(MidaErrorReporter::class)->captureTurnFailure($e, $user, $conversation->id, 'stream');
 

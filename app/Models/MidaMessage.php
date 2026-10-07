@@ -15,6 +15,22 @@ class MidaMessage extends Model
 
     protected $guarded = [];
 
+    protected $hidden = ['content_format', 'tool_calls'];
+
+    public function getContentAttribute(#[\SensitiveParameter] ?string $value): ?string
+    {
+        if (($this->attributes['content_format'] ?? 'legacy') !== 'fragments') {
+            $versions = $this->tool_calls['memory_versions'] ?? [];
+            if ($versions !== [] && ! app(\App\Services\Mida\MidaFragmentStore::class)->legacyVisible((int) $this->getKey(), $versions)) {
+                return 'Removido';
+            }
+
+            return $value;
+        }
+
+        return app(\App\Services\Mida\MidaFragmentStore::class)->rendered((int) $this->getKey()) ?: 'Removido';
+    }
+
     protected $casts = [
         'tool_calls' => 'array',
         'tokens_used' => 'integer',

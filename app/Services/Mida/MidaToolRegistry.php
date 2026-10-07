@@ -16,7 +16,6 @@ use App\Models\CancellationDebtBalance;
 use App\Models\Commission;
 use App\Models\CommissionPolicy;
 use App\Models\CommissionSetting;
-use App\Models\Document;
 use App\Models\FineExtraction;
 use App\Models\Funding;
 use App\Models\GeneralSetting;
@@ -26,9 +25,9 @@ use App\Models\PolicyStatus;
 use App\Models\ProcessNote;
 use App\Models\Proposal;
 use App\Models\User;
+use App\Services\Fine\FineReportWriter;
 use App\Services\Reminders\AtRiskPolicyService;
 use App\Services\Reminders\ClientContactVisibility;
-use App\Services\Fine\FineReportWriter;
 use App\Services\SimulationMapService;
 use App\Support\BankNameMatcher;
 use App\Support\ProcessManagementAccess;
@@ -306,6 +305,17 @@ class MidaToolRegistry
         $decoded = json_decode((string) ($result['content'] ?? ''), true);
         $decoded = is_array($decoded) ? $decoded : [];
 
+        if ($tool === 'list_processes') {
+            return array_values(array_unique(array_filter(array_map(
+                static fn ($process) => (int) ($process['id'] ?? 0),
+                $decoded['processes'] ?? []
+            ))));
+        }
+
+        if ($tool === 'list_leads' && isset($result['process_links'])) {
+            return array_values(array_unique(array_filter(array_map('intval', $result['process_links']))));
+        }
+
         if ($argument = self::PROCESS_ARGUMENT[$tool] ?? null) {
             // O processo que a ferramenta RESOLVEU manda sobre o argumento: um
             // pedido por número («5011») não traz o id interno no argumento.
@@ -424,11 +434,16 @@ class MidaToolRegistry
     /**
      * Execute a tool call. Returns ['ok' => bool, 'content' => string-json].
      */
-    public function execute(string $name, array $args, User $user): array
+    public static function isKnownTool(string $name): bool
+    {
+        return array_key_exists($name, self::TOOL_LABELS);
+    }
+
+    public function execute(#[\SensitiveParameter] string $name, #[\SensitiveParameter] array $args, #[\SensitiveParameter] User $user): array
     {
         $catalog = $this->catalog();
         if (! isset($catalog[$name])) {
-            return $this->fail("Ferramenta desconhecida: {$name}");
+            return $this->fail('Ferramenta desconhecida.');
         }
 
         // $args are the model's own tool-call arguments, so anything it can name it can
@@ -513,7 +528,7 @@ class MidaToolRegistry
             // never leave this method — MidaErrorReporter reports keys only.
             $this->reporter->captureToolFailure($e, $name, $args, $user, $this->conversationId);
 
-            return $this->fail('Erro ao executar a ferramenta: '.$e->getMessage());
+            return $this->fail('Erro ao executar a ferramenta. Tente novamente.');
         }
     }
 
@@ -532,7 +547,7 @@ class MidaToolRegistry
             return $this->fail($result['message']);
         }
 
-        return $this->ok(array_filter([
+        $reply = $this->ok(array_filter([
             'saved' => true,
             'key' => $result['memory']->key,
             'value' => $result['memory']->value,
@@ -540,6 +555,9 @@ class MidaToolRegistry
             'evicted' => $result['evicted'] ?? null,
             'note' => 'Confirme ao utilizador, numa frase curta, o que ficou memorizado.',
         ], fn ($v) => $v !== null));
+        $reply['memory_sources'] = [['id' => $result['memory']->id, 'key' => $result['memory']->key, 'value' => $result['memory']->value]];
+
+        return $reply;
     }
 
     private function forgetFact(array $args, User $user): array
@@ -615,9 +633,7 @@ class MidaToolRegistry
     {
         $proposal = $this->processFromArgs($args, 'id', fn () => $this->processLookupQuery($user));
         if (! $proposal) {
-            $said = trim((string) (($args['process_number'] ?? '') !== '' ? $args['process_number'] : ($args['id'] ?? '')));
-
-            return $this->fail(trim("Processo {$said}") . ' não encontrado ou sem acesso.');
+            return $this->fail('Processo não encontrado ou sem acesso.');
         }
 
         $notes = ProcessNote::where('proposal_id', $proposal->id)
@@ -1268,11 +1284,11 @@ class MidaToolRegistry
     /** Read-only platform checklist, verdicts and FINE availability; never file contents. */
     private function getProcessDocumentsStatus(array $args, User $user): array
     {
-        if (!ProcessManagementAccess::offersDocumentReview($user)) {
+        if (! ProcessManagementAccess::offersDocumentReview($user)) {
             return $this->fail('A plataforma não disponibiliza a revisão documental ao seu perfil.');
         }
         $proposal = $this->processFromArgs($args, 'process_id', fn () => ProcessManagementAccess::proposalsQuery($user));
-        if (!$proposal || !ProcessManagementAccess::canViewDocuments($user, $proposal)) {
+        if (! $proposal || ! ProcessManagementAccess::canViewDocuments($user, $proposal)) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
         if ($proposal->rgpdWithdrawn()) {
@@ -1282,13 +1298,13 @@ class MidaToolRegistry
         $proposal->loadProposalDetails();
         // Detail.jsx only renders the checklist inside this documentary window.
         $documentsAvailable = $proposal->showsOtherDocuments() || $proposal->docs_submitted_at
-            || (!$proposal->docs_approved_at && $proposal->docs_last_rejection_at)
-            || ($proposal->proposalDetails?->accountHolders ?? collect())->contains(fn ($holder) => !empty($holder->identity_document_type));
+            || (! $proposal->docs_approved_at && $proposal->docs_last_rejection_at)
+            || ($proposal->proposalDetails?->accountHolders ?? collect())->contains(fn ($holder) => ! empty($holder->identity_document_type));
         $review = $documentsAvailable ? $proposal->fundingDocumentReview() : ['checklist' => [], 'other_documents_count' => 0];
         $checklist = collect($review['checklist']);
         $required = $checklist->where('is_required', true);
         $missing = $required->where('category_status', 'nao_submetido')->map(fn ($row) => $row['title']
-            . ($row['holder_name'] ? ' — ' . $row['holder_name'] : ''))->values();
+            .($row['holder_name'] ? ' — '.$row['holder_name'] : ''))->values();
         $files = $checklist->flatMap(fn ($row) => array_map(fn ($file) => $file + [
             'holder_name' => $row['holder_name'], 'required_document_id' => $row['required_document_id'],
         ], $row['files']))->unique('id');
@@ -1350,7 +1366,7 @@ class MidaToolRegistry
         // «Processo nº: 5011».
         $reference = (string) preg_replace('/^(?:(?:gc|processo|proc\.?|n\.?\s*[º°o]\.?|nr\.?|numero|número)\s*|[#:]\s*)+/iu', '', $reference);
         $reference = rtrim($reference, " \t.,;:!?");
-        if ($reference === '' || !preg_match('/^[A-Za-z0-9][A-Za-z0-9.\-\/]*$/', $reference)) {
+        if ($reference === '' || ! preg_match('/^[A-Za-z0-9][A-Za-z0-9.\-\/]*$/', $reference)) {
             return null;
         }
 
@@ -1364,7 +1380,7 @@ class MidaToolRegistry
     {
         $summary = ['applicable' => $proposal->showsSimulationMap(), 'total' => 0,
             'by_bank_scenario' => [], 'scenarios' => [], 'missing' => []];
-        if (!$summary['applicable']) {
+        if (! $summary['applicable']) {
             return $summary;
         }
         // Bulk preload: the existing resolver can reuse these across every scenario.
@@ -1383,12 +1399,12 @@ class MidaToolRegistry
             foreach ($scenario['banks'] as $bank) {
                 $name = (string) ($bank['bank_name'] ?? '');
                 if ($name === '' || BankNameMatcher::isCurrentLoan($name)
-                    || !$writer->hasOffer($bank)) {
+                    || ! $writer->hasOffer($bank)) {
                     continue;
                 }
                 $valid = isset($resolved[$name]) && SimulationMapService::hasLiveSourceFine($bank, $liveById);
                 $banks[] = ['bank' => $name, 'has_valid_fine' => $valid];
-                if (!$valid) {
+                if (! $valid) {
                     $summary['missing'][] = ['bank' => $name, 'scenario_index' => $scenario['index'],
                         'scenario_type' => $scenario['type']];
                 }
@@ -1477,23 +1493,24 @@ class MidaToolRegistry
         $total = (clone $query)->count();
         $limit = min(max((int) ($args['limit'] ?? 15), 1), 40);
 
-        $rows = $query->with(['assignedConsultant:id,name', 'owner:id,name'])
-            ->orderByDesc('updated_at')->limit($limit)->get()
-            ->map(fn (Lead $l) => [
-                'id' => $l->id,
-                'name' => $l->name,
-                'phone' => $l->phone,
-                'email' => $l->email,
-                'status' => $l->status,
-                'interest' => $l->interest,
-                'source' => Lead::normaliseSource($l->source),
-                'assigned_to' => optional($l->assignedConsultant)->name,
-                'owner' => optional($l->owner)->name,
-                'last_contacted_at' => optional($l->last_contacted_at)->toDateString(),
-                'created_at' => optional($l->created_at)->toDateString(),
-            ])->values();
+        $records = $query->with(['assignedConsultant:id,name', 'owner:id,name'])
+            ->orderByDesc('updated_at')->limit($limit)->get();
+        $rows = $records->map(fn (Lead $l) => [
+            'id' => $l->id,
+            'name' => $l->name,
+            'phone' => $l->phone,
+            'email' => $l->email,
+            'status' => $l->status,
+            'interest' => $l->interest,
+            'source' => Lead::normaliseSource($l->source),
+            'assigned_to' => optional($l->assignedConsultant)->name,
+            'owner' => optional($l->owner)->name,
+            'last_contacted_at' => optional($l->last_contacted_at)->toDateString(),
+            'created_at' => optional($l->created_at)->toDateString(),
+        ])->values();
 
-        return $this->ok(['returned' => $rows->count(), 'total_matching' => $total, 'leads' => $rows]);
+        return $this->ok(['returned' => $rows->count(), 'total_matching' => $total, 'leads' => $rows])
+            + ['process_links' => $records->pluck('proposal_id', 'id')->all()];
     }
 
     /** Lead counts per pipeline stage, within the caller's scope. */
@@ -2619,6 +2636,12 @@ class MidaToolRegistry
     // --------------------------------------------------------------- HELPERS --
 
     /** Only the added case-manager lookup uses the platform's assignment scope. */
+    public function canReadProcess(User $user, int $processId): bool
+    {
+        return $this->processLookupQuery($user)->whereKey($processId)
+            ->where('stage', '!=', 'Recusado RGPD')->exists();
+    }
+
     private function processLookupQuery(User $user)
     {
         return $user->getRoleNames()->first() === 'CreditTeamManager'
@@ -2873,12 +2896,12 @@ class MidaToolRegistry
             if (is_array($decoded) && array_key_exists('success', $decoded)) {
                 return ($decoded['success'] ?? false)
                     ? $this->ok($decoded)
-                    : $this->fail($decoded['message'] ?? 'A operação não foi concluída.');
+                    : $this->fail('A operação não foi concluída.');
             }
 
             $errorsAfter = $this->flashedErrors();
             if ($errorsAfter !== [] && $errorsAfter !== $errorsBefore) {
-                return $this->fail('A operação foi recusada: '.implode(' ', $errorsAfter));
+                return $this->fail('A operação foi recusada. Verifique os dados do pedido.');
             }
 
             if ($onRedirect !== null) {
@@ -2888,9 +2911,9 @@ class MidaToolRegistry
             // Redirect / non-JSON success path.
             return $this->ok(['success' => true]);
         } catch (ValidationException $e) {
-            return $this->fail('Validação falhou: '.implode(' ', collect($e->errors())->flatten()->all()));
+            return $this->fail('Validação falhou. Verifique os dados do pedido.');
         } catch (HttpExceptionInterface $e) {
-            return $this->fail($e->getMessage() ?: ('Pedido rejeitado (HTTP '.$e->getStatusCode().').'));
+            return $this->fail('Pedido rejeitado (HTTP '.$e->getStatusCode().').');
         }
     }
 

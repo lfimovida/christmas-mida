@@ -54,6 +54,7 @@ class ProcessErasureService
      */
     public static function collectFor(int $proposalId): array
     {
+        RgpdConsentWithdrawalService::purgeMidaMessages(\App\Models\Proposal::find($proposalId));
         $rows = [];
         foreach (self::TABLES_BY_PROPOSAL_ID as $table) {
             if (Schema::hasTable($table)) {
@@ -62,12 +63,12 @@ class ProcessErasureService
         }
 
         return [
-            'rows'        => $rows,
+            'rows' => $rows,
             'consent_ids' => ProposalRgpdConsent::where('proposal_id', $proposalId)
                 ->whereNull('rejected_at')
                 ->pluck('id')
                 ->all(),
-            'fine_paths'  => ProcessManagementController::fineFilePathsOutsideDirectory($proposalId),
+            'fine_paths' => ProcessManagementController::fineFilePathsOutsideDirectory($proposalId),
         ];
     }
 
@@ -111,7 +112,7 @@ class ProcessErasureService
 
         foreach (['private', 'public'] as $diskName) {
             foreach (['proposals', 'bank-attachments', 'client-report-insurance'] as $root) {
-                self::deleteDirectory($diskName, $root . '/' . $proposalId, $proposalId);
+                self::deleteDirectory($diskName, $root.'/'.$proposalId, $proposalId);
             }
         }
     }
@@ -126,15 +127,15 @@ class ProcessErasureService
             if (! $disk->deleteDirectory($directory) || ! $disk->directoryMissing($directory)) {
                 Log::error('Eliminar processo: a pasta do processo NÃO saiu do disco', [
                     'proposal_id' => $proposalId,
-                    'disk'        => $diskName,
-                    'directory'   => $directory,
+                    'disk' => $diskName,
+                    'directory' => $directory,
                 ]);
             }
         } catch (\Throwable $e) {
             Log::error('Eliminar processo: erro a apagar a pasta do processo', [
                 'proposal_id' => $proposalId,
-                'disk'        => $diskName,
-                'error'       => $e->getMessage(),
+                'disk' => $diskName,
+                'error' => $e->getMessage(),
             ]);
         }
     }

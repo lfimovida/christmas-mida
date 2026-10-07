@@ -27,8 +27,7 @@ class MidaManualService
     public function __construct(
         private readonly MidaEmbedder $embedder,
         private readonly MidaDocumentChunker $chunker,
-    ) {
-    }
+    ) {}
 
     /**
      * (Re)build the retrieval chunks for a single article.
@@ -80,7 +79,7 @@ class MidaManualService
         } catch (Throwable $e) {
             Log::warning('MidaManualService::reindexArticle failed', [
                 'article_id' => $article->id,
-                'error' => $e->getMessage(),
+                'error_class' => $e::class,
             ]);
         }
     }
@@ -93,7 +92,7 @@ class MidaManualService
         } catch (Throwable $e) {
             Log::warning('MidaManualService::removeArticle failed', [
                 'article_id' => $articleId,
-                'error' => $e->getMessage(),
+                'error_class' => $e::class,
             ]);
         }
     }
@@ -191,7 +190,7 @@ class MidaManualService
                     'slug' => $article->slug,
                     'content' => $chunk->content,
                     'score' => $score,
-                    'citation' => 'Manual: ' . $article->title,
+                    'citation' => 'Manual: '.$article->title,
                 ];
             })
             ->filter(fn (array $r) => $r['score'] >= $minScore)
@@ -217,7 +216,7 @@ class MidaManualService
         $summary = trim((string) ($article->summary ?? ''));
         $body = trim((string) ($article->body ?? ''));
 
-        $context = trim($title . ($summary !== '' ? "\n" . $summary : ''));
+        $context = trim($title.($summary !== '' ? "\n".$summary : ''));
 
         // No body: index the title + summary as a single chunk.
         if ($body === '') {
@@ -243,9 +242,9 @@ class MidaManualService
         return array_map(function (array $c) use ($context) {
             $heading = $c['heading'] ?? null;
             $embed = trim(
-                $context . "\n"
-                . ($heading ? $heading . "\n" : '')
-                . $c['content']
+                $context."\n"
+                .($heading ? $heading."\n" : '')
+                .$c['content']
             );
 
             return [

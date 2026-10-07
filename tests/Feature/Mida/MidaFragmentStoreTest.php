@@ -1,0 +1,115 @@
+<?php
+
+namespace Tests\Feature\Mida;
+
+use App\Models\BusinessSector;
+use App\Models\MidaConversation;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\User;
+use App\Services\Mida\MidaFragmentStore;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+class MidaFragmentStoreTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function fixtures(): array
+    {
+        Role::findOrCreate('CEO', 'web');
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+        $status = new ProposalStatus;
+        $status->forceFill(['slug' => 'funding-pending-validation', 'name' => 'Pendente', 'business_sector_id' => 2])->save();
+        $user = User::factory()->create();
+        $user->assignRole('CEO');
+        $make = fn () => Proposal::create(['business_sector_id' => 2, 'proposal_status_id' => $status->id, 'stage' => 'Novo', 'priority' => 'media']);
+        $a = $make();
+        $b = $make();
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Synthetic']);
+        $message = $chat->messages()->create(['role' => 'assistant', 'content' => null]);
+
+        return [$user, $a, $b, $chat, $message];
+    }
+
+    public function test_selective_purge_preserves_b_general_and_conversation(): void
+    {
+        [$user,$a,$b,$chat,$message] = $this->fixtures();
+        $store = new MidaFragmentStore;
+        $snapshot = $store->snapshot([$a->id, $b->id], $user);
+        $this->assertSame(3, $store->write($message, [['proposal_id' => $a->id, 'content' => 'PRIVATE_A'], ['proposal_id' => $b->id, 'content' => 'PRIVATE_B'], ['content' => 'GENERAL']], $user, $snapshot));
+        $this->assertNull(DB::table('mida_messages')->where('id', $message->id)->value('content'));
+        $store->purge($a->id);
+        $this->assertSame("PRIVATE_B\n\nGENERAL", $message->fresh()->content);
+        $this->assertDatabaseMissing('mida_message_proposals', ['mida_message_id' => $message->id, 'proposal_id' => $a->id]);
+        $this->assertDatabaseHas('mida_message_proposals', ['mida_message_id' => $message->id, 'proposal_id' => $b->id]);
+        $this->assertDatabaseHas('mida_conversations', ['id' => $chat->id]);
+        $store->purge($b->id);
+        $this->assertSame('GENERAL', $message->fresh()->content);
+        $this->assertDatabaseMissing('mida_message_fragments', ['content' => 'PRIVATE_A']);
+        $this->assertDatabaseMissing('mida_message_fragments', ['content' => 'PRIVATE_B']);
+    }
+
+    public function test_stale_writer_cannot_restore_a_or_mapping_b_remains(): void
+    {
+        [$user,$a,$b,$chat,$message] = $this->fixtures();
+        $store = new MidaFragmentStore;
+        $snapshot = $store->snapshot([$a->id, $b->id], $user);
+        $store->purge($a->id);
+        $this->assertSame(1, $store->write($message, [['proposal_id' => $a->id, 'content' => 'OLD_A'], ['proposal_id' => $b->id, 'content' => 'VALID_B']], $user, $snapshot));
+        $this->assertSame('VALID_B', $message->fresh()->content);
+        $this->assertDatabaseMissing('mida_message_proposals', ['proposal_id' => $a->id]);
+        $this->assertDatabaseMissing('mida_message_fragments', ['content' => 'OLD_A']);
+    }
+
+    public function test_deleted_conversation_rejects_writer(): void
+    {
+        [$user,$a,$b,$chat,$message] = $this->fixtures();
+        $store = new MidaFragmentStore;
+        $snapshot = $store->snapshot([$a->id], $user);
+        DB::table('mida_conversations')->where('id', $chat->id)->delete();
+        $this->assertSame(0, $store->write($message, [['proposal_id' => $a->id, 'content' => 'STALE']], $user, $snapshot));
+        $this->assertDatabaseMissing('mida_message_fragments', ['content' => 'STALE']);
+    }
+
+    public function test_writer_and_history_revalidate_process_access_after_role_change(): void
+    {
+        [$user, $a, $b, $chat, $message] = $this->fixtures();
+        $store = new MidaFragmentStore;
+        $snapshot = $store->snapshot([$a->id], $user);
+        $store->write($message, [['proposal_id' => $a->id, 'content' => 'PREVIOUSLY_ALLOWED']], $user, $snapshot);
+        Role::findOrCreate('Consultant', 'web');
+        $user->syncRoles(['Consultant']);
+        $this->assertSame('Removido', $message->fresh()->content);
+        $late = $chat->messages()->create(['role' => 'assistant', 'content' => null]);
+        $this->assertSame(0, $store->write($late, [['proposal_id' => $a->id, 'content' => 'NO_LONGER_ALLOWED']], $user, $snapshot));
+        $this->assertSame('Removido', $store->question($chat, 'PRIVATE_QUESTION', $user, [$a->id], $snapshot)->content);
+        $this->assertDatabaseMissing('mida_message_fragments', ['content' => 'NO_LONGER_ALLOWED']);
+    }
+
+    public function test_selective_purge_and_stale_write_with_real_myisam_fragment_storage(): void
+    {
+        [$user,$a,$b,$chat,$message] = $this->fixtures();
+        // A connection-local temporary table exercises MyISAM without changing permanent engines.
+        DB::statement('CREATE TEMPORARY TABLE mida_message_fragments (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, message_id BIGINT UNSIGNED NOT NULL, position INT UNSIGNED NOT NULL, proposal_id BIGINT UNSIGNED NULL, content LONGTEXT NULL, state VARCHAR(16) NOT NULL, lifecycle_version BIGINT UNSIGNED NULL, created_at TIMESTAMP NULL, updated_at TIMESTAMP NULL, UNIQUE KEY message_position (message_id, position)) ENGINE=MyISAM');
+        try {
+            $schema = DB::selectOne('SHOW CREATE TABLE mida_message_fragments');
+            $this->assertStringContainsString('ENGINE=MyISAM', array_values((array) $schema)[1]);
+            $store = new MidaFragmentStore;
+            $snapshot = $store->snapshot([$a->id, $b->id], $user);
+            $store->write($message, [['proposal_id' => $a->id, 'content' => 'MYISAM_A'], ['proposal_id' => $b->id, 'content' => 'MYISAM_B']], $user, $snapshot);
+            $store->purge($a->id);
+            $this->assertSame('MYISAM_B', $message->fresh()->content);
+            $late = $chat->messages()->create(['role' => 'assistant', 'content' => null]);
+            $this->assertSame(0, $store->write($late, [['proposal_id' => $a->id, 'content' => 'STALE_MYISAM_A']], $user, $snapshot));
+            $this->assertDatabaseMissing('mida_message_proposals', ['proposal_id' => $a->id]);
+            $this->assertDatabaseMissing('mida_message_fragments', ['content' => 'STALE_MYISAM_A']);
+            $store->purge($b->id);
+            $this->assertSame('', $store->rendered($message->id));
+        } finally {
+            DB::statement('DROP TEMPORARY TABLE mida_message_fragments');
+        }
+    }
+}

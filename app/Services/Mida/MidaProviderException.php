@@ -15,8 +15,15 @@ use RuntimeException;
  */
 class MidaProviderException extends RuntimeException
 {
-    public function __construct(string $message, public readonly ?int $status = null)
+    public function __construct(#[\SensitiveParameter] string $message, public readonly ?int $status = null)
     {
         parent::__construct($message);
+    }
+
+    public static function publicMessage(?int $status): string
+    {
+        return $status === 429
+            ? 'O serviço de IA está sobrecarregado. Tente novamente dentro de alguns minutos.'
+            : 'Não foi possível concluir o pedido da Mida. Tente novamente.';
     }
 }

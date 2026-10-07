@@ -9,6 +9,7 @@ use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
+use SensitiveParameter;
 
 /**
  * Azure OpenAI chat-completions provider for Mida.
@@ -53,30 +54,30 @@ class AzureOpenAIProvider implements MidaStreamingProvider
     private array $responseFormatRejected = [];
 
     /**
-     * @param int|null $maxTokens Limite de tokens da RESPOSTA para esta instância.
-     *   null = o da Mida (`services.mida.max_tokens`, MIDA_MAX_TOKENS, 2048).
-     *   A extração da FINE (LF-1165) precisa de muito mais: uma FINE da CGD com
-     *   vários cenários, devolvida com {value, confidence} por campo, não cabe
-     *   em 2048 tokens — chegava cortada e o JSON não descodificava.
-     * @param int|null $rateLimitBudgetSeconds LF-100211 (R1) — espera TOTAL
-     *   máxima em 429. null = a política da Mida (3 tentativas × Retry-After).
-     *   Com orçamento, cada espera é a MAIOR das indicações do Azure
-     *   (retry-after-ms, Retry-After, x-ratelimit-reset-tokens/-requests) mais
-     *   um jitter: no stress test de 10/09 o Retry-After dizia 30 s mas a janela
-     *   de tokens só repunha aos 87 s, e a 3.ª tentativa caía outra vez em 429.
-     * @param int $rateLimitMaxAttempts Pedidos HTTP no máximo quando há 429.
-     * @param float|null $temperature LF-100211 (N1) — temperatura desta
-     *   instância; null = a da Mida (MIDA_TEMPERATURE, 0.4). A FINE usa 0: com
-     *   0.4 a mesma FINE devolvia spread/TAN diferentes entre execuções.
-     * @param array|null $responseFormat LF-100211 (M1/O1) — `response_format`
-     *   do pedido; a FINE usa JSON mode (`{"type": "json_object"}`, suportado
-     *   em api-version 2024-10-21 no gpt-4o e no gpt-4.1). Um deployment que o
-     *   recuse com 400 leva UMA nova tentativa sem ele, registada no log.
-     * @param int|null $requestTimeoutSeconds LF-100447 — tempo máximo de cada
-     *   pedido sem streaming; null = 60 s (a Mida). A FINE lida como imagens
-     *   (até 30 páginas) demora mais do que um minuto a responder.
-     * @param Closure(float): void|null $sleeper Espera em segundos; os testes
-     *   injetam um que só regista, para não dormirem de verdade.
+     * @param  int|null  $maxTokens  Limite de tokens da RESPOSTA para esta instância.
+     *                               null = o da Mida (`services.mida.max_tokens`, MIDA_MAX_TOKENS, 2048).
+     *                               A extração da FINE (LF-1165) precisa de muito mais: uma FINE da CGD com
+     *                               vários cenários, devolvida com {value, confidence} por campo, não cabe
+     *                               em 2048 tokens — chegava cortada e o JSON não descodificava.
+     * @param  int|null  $rateLimitBudgetSeconds  LF-100211 (R1) — espera TOTAL
+     *                                            máxima em 429. null = a política da Mida (3 tentativas × Retry-After).
+     *                                            Com orçamento, cada espera é a MAIOR das indicações do Azure
+     *                                            (retry-after-ms, Retry-After, x-ratelimit-reset-tokens/-requests) mais
+     *                                            um jitter: no stress test de 10/09 o Retry-After dizia 30 s mas a janela
+     *                                            de tokens só repunha aos 87 s, e a 3.ª tentativa caía outra vez em 429.
+     * @param  int  $rateLimitMaxAttempts  Pedidos HTTP no máximo quando há 429.
+     * @param  float|null  $temperature  LF-100211 (N1) — temperatura desta
+     *                                   instância; null = a da Mida (MIDA_TEMPERATURE, 0.4). A FINE usa 0: com
+     *                                   0.4 a mesma FINE devolvia spread/TAN diferentes entre execuções.
+     * @param  array|null  $responseFormat  LF-100211 (M1/O1) — `response_format`
+     *                                      do pedido; a FINE usa JSON mode (`{"type": "json_object"}`, suportado
+     *                                      em api-version 2024-10-21 no gpt-4o e no gpt-4.1). Um deployment que o
+     *                                      recuse com 400 leva UMA nova tentativa sem ele, registada no log.
+     * @param  int|null  $requestTimeoutSeconds  LF-100447 — tempo máximo de cada
+     *                                           pedido sem streaming; null = 60 s (a Mida). A FINE lida como imagens
+     *                                           (até 30 páginas) demora mais do que um minuto a responder.
+     * @param  Closure(float): void|null  $sleeper  Espera em segundos; os testes
+     *                                              injetam um que só regista, para não dormirem de verdade.
      */
     public function __construct(
         private readonly ?int $maxTokens = null,
@@ -97,7 +98,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
         return 'azure';
     }
 
-    public function chat(array $messages, array $tools = []): array
+    public function chat(#[SensitiveParameter] array $messages, #[SensitiveParameter] array $tools = []): array
     {
         $response = $this->send($this->payload($messages, $tools), streaming: false);
 
@@ -121,7 +122,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
      *    ignore the option, in which case the tokens land as 0 rather than
      *    breaking the turn (accounting degrades, the reply does not).
      */
-    public function chatStream(array $messages, array $tools, callable $onDelta): array
+    public function chatStream(#[SensitiveParameter] array $messages, #[SensitiveParameter] array $tools, callable $onDelta): array
     {
         $payload = $this->payload($messages, $tools);
         $payload['stream'] = true;
@@ -138,11 +139,11 @@ class AzureOpenAIProvider implements MidaStreamingProvider
      * One request with the retry policy of this instance; returns a 2xx or
      * throws a user-facing RuntimeException.
      */
-    private function send(array $payload, bool $streaming): Response
+    private function send(#[SensitiveParameter] array $payload, bool $streaming): Response
     {
         [, $azure] = $this->config();
 
-        $formatKey = rtrim((string) $azure['endpoint'], '/') . "|{$azure['deployment']}|{$azure['api_version']}";
+        $formatKey = rtrim((string) $azure['endpoint'], '/')."|{$azure['deployment']}|{$azure['api_version']}";
         if ($this->responseFormat !== null && ! isset($this->responseFormatRejected[$formatKey])) {
             $payload['response_format'] = $this->responseFormat;
         }
@@ -157,9 +158,9 @@ class AzureOpenAIProvider implements MidaStreamingProvider
                 }
                 $response = $request->timeout($streaming ? 120 : ($this->requestTimeoutSeconds ?? 60))->post($this->url(), $payload);
             } catch (ConnectionException $e) {
-                Log::error('Mida Azure OpenAI connection failed', ['error' => $e->getMessage(), 'streaming' => $streaming]);
+                Log::error('Mida Azure OpenAI connection failed', ['error_class' => $e::class, 'streaming' => $streaming]);
 
-                throw new RuntimeException(self::UNREACHABLE_MESSAGE, 0, $e);
+                throw new RuntimeException(self::UNREACHABLE_MESSAGE);
             }
 
             // An error body on a streaming request is a normal JSON body; the
@@ -167,12 +168,12 @@ class AzureOpenAIProvider implements MidaStreamingProvider
             if ($response->status() === 400 && isset($payload['response_format']) && self::rejectsResponseFormat($response)) {
                 Log::warning('Azure OpenAI deployment rejected response_format — retrying once without it', [
                     'deployment' => $azure['deployment'],
-                    'body' => mb_substr($response->body(), 0, 500),
                 ]);
                 unset($payload['response_format']);
                 $this->responseFormatRejected[$formatKey] = true;
                 // Revisão L-3: o pedido recusado conta para o máximo de pedidos.
                 $rateLimitedAttempts++;
+
                 continue;
             }
 
@@ -190,6 +191,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
                         }
                         ($this->sleeper)($wait);
                         $waited += $wait;
+
                         continue;
                     }
                 }
@@ -234,7 +236,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
         ];
     }
 
-    private function payload(array $messages, array $tools): array
+    private function payload(#[SensitiveParameter] array $messages, #[SensitiveParameter] array $tools): array
     {
         [$cfg] = $this->config();
 
@@ -256,12 +258,11 @@ class AzureOpenAIProvider implements MidaStreamingProvider
      * A user-facing RuntimeException carrying the Azure status, so the caller can
      * report the status to GlitchTip without re-parsing the message.
      */
-    private function httpFailure(int $status, string $body, bool $streaming, int $rateLimitedAttempts, float $waited): RuntimeException
+    private function httpFailure(int $status, #[SensitiveParameter] string $body, bool $streaming, int $rateLimitedAttempts, float $waited): RuntimeException
     {
         Log::error('Mida Azure OpenAI error', [
             'status' => $status,
             'streaming' => $streaming,
-            'body' => mb_substr($body, 0, 1000),
             'rate_limited_attempts' => $rateLimitedAttempts,
             'waited_s' => round($waited, 1),
         ]);
@@ -271,7 +272,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
                 ? self::RATE_LIMITED_MESSAGE
                 : 'O serviço de IA está sobrecarregado. Tente novamente dentro de alguns minutos.';
         } else {
-            $message = 'Falha ao contactar o serviço de IA (HTTP ' . $status . ').';
+            $message = 'Falha ao contactar o serviço de IA (HTTP '.$status.').';
         }
 
         return new MidaProviderException($message, $status);
@@ -368,7 +369,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
      *
      * @param  \Psr\Http\Message\StreamInterface  $body
      */
-    private function consume($body, callable $onDelta): array
+    private function consume(#[SensitiveParameter] $body, callable $onDelta): array
     {
         $buffer = '';
         $content = '';
@@ -481,7 +482,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
         ];
     }
 
-    private function parse(array $body): array
+    private function parse(#[SensitiveParameter] array $body): array
     {
         $choice = $body['choices'][0] ?? [];
         $message = $choice['message'] ?? [];
