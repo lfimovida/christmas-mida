@@ -358,7 +358,6 @@ class User extends Authenticatable
                     // Log the legitimate password change and allow it to proceed
                     Log::info('Legitimate password change allowed', [
                         'user_id' => $user->id,
-                        'user_email' => $user->email,
                         'route' => $route,
                     ]);
                     // Continue with the save - don't block it
@@ -375,7 +374,6 @@ class User extends Authenticatable
                             $user->syncOriginal();
                             Log::warning('Password rehashing blocked - same hash detected', [
                                 'user_id' => $user->id,
-                                'user_email' => $user->email,
                             ]);
                             return;
                         }
@@ -387,7 +385,6 @@ class User extends Authenticatable
                             $user->syncOriginal();
                             Log::error('CRITICAL: Password rehashing blocked - attempting to change hash without user action', [
                                 'user_id' => $user->id,
-                                'user_email' => $user->email,
                                 'original_hash_prefix' => substr($originalPassword, 0, 7),
                                 'new_hash_prefix' => substr($newPassword, 0, 7),
                                 'route' => $route,
@@ -410,7 +407,6 @@ class User extends Authenticatable
                     $user->syncOriginal();
                     Log::warning('Attempt to clear password prevented', [
                         'user_id' => $user->id,
-                        'user_email' => $user->email,
                     ]);
                     return;
                 }
@@ -430,17 +426,13 @@ class User extends Authenticatable
                     }
                 }
                 
-                Log::warning('PASSWORD CHANGE DETECTED', [
+                Log::info('PASSWORD CHANGE DETECTED', [
                     'user_id' => $user->id,
-                    'user_email' => $user->email,
                     'is_creating' => $isCreating,
                     'route' => $route,
                     'controller' => $controller,
                     'method' => $method,
                     'request_method' => request()?->method(),
-                    'request_url' => request()?->fullUrl(),
-                    'request_ip' => request()?->ip(),
-                    'user_agent' => request()?->userAgent(),
                     'authenticated_user_id' => auth()->id(),
                     'timestamp' => now()->toIso8601String(),
                 ]);
