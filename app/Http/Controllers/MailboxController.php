@@ -12,6 +12,8 @@ use App\Services\MockModeService;
 use App\Services\ProcessEmail\AttachmentStore;
 use App\Services\ProcessEmail\MailboxEmailSender;
 use App\Services\ProcessEmail\MailboxLinker;
+use App\Services\ProcessEmail\MailboxLiveReader;
+use App\Services\ProcessEmail\MailboxReadFailed;
 use App\Services\ProcessEmail\ProcessEmailSender;
 use App\Services\ProcessEmail\ProcessEmailSummarizer;
 use App\Support\ProcessEmailAccess;
@@ -37,9 +39,13 @@ use Symfony\Component\HttpFoundation\HeaderUtils;
  * nunca é vista por outra pessoa, nem pelo CEO. Um email ligado a um processo
  * vê-se também no processo (timeline, #512), com a regra do processo.
  *
- * Nenhuma ação aqui lê a caixa por IMAP: a leitura é do scheduler
- * (process-email:poll). Só o envio fala com o servidor de email no pedido —
- * o SMTP tem de responder para ela saber se o email saiu.
+ * Regra do André (07/10): a plataforma não é uma cópia da caixa. A lista é
+ * o ÍNDICE que o scheduler mantém (process-email:poll); um email ligado a um
+ * processo está guardado inteiro, os outros só como cabeçalhos. Abrir, citar,
+ * encaminhar, descarregar um anexo ou ligar um email do índice lê-o do
+ * servidor de email NESTE pedido (MailboxLiveReader: tempo curto, nada
+ * gravado, falha = mensagem na página). O envio também fala com o servidor
+ * (SMTP) no pedido: ela tem de saber se o email saiu.
  */
 class MailboxController extends Controller
 {
@@ -73,12 +79,14 @@ class MailboxController extends Controller
             ->findOrFail((int) $emailId);
     }
 
-    public function index(Request $request): Response
+    public function index(Request $request, MailboxLiveReader $reader): Response
     {
         $user = $this->assertCanUseMailbox();
 
         $folder = in_array($request->query('pasta'), self::FOLDERS, true) ? $request->query('pasta') : 'todos';
         $search = trim(mb_substr((string) $request->query('q', ''), 0, 100));
+        $since = self::dateParam($request->query('desde'));
+        $until = self::dateParam($request->query('ate'));
         $mailbox = UserMailbox::where('user_id', $user->id)->first();
 
         $selected = null;
@@ -90,7 +98,7 @@ class MailboxController extends Controller
                 if ($email->direction === ProcessEmail::DIRECTION_IN && $email->read_at === null) {
                     $email->forceFill(['read_at' => now()])->save();
                 }
-                $selected = $this->detailPayload($user, $email);
+                $selected = $this->detailPayload($user, $email, $mailbox, $reader);
             }
         }
 
@@ -107,13 +115,19 @@ class MailboxController extends Controller
                 default     => null,
             };
 
+            // A pesquisa é no ÍNDICE: assunto, remetente e data (o texto dos
+            // emails sem processo não está na plataforma).
             if ($search !== '') {
                 $like = '%' . addcslashes($search, '\\%_') . '%';
                 $query->where(fn ($q) => $q->where('subject', 'like', $like)
                     ->orWhere('from_email', 'like', $like)
-                    ->orWhere('from_name', 'like', $like)
-                    ->orWhere('to', 'like', $like)
-                    ->orWhere('body_text', 'like', $like));
+                    ->orWhere('from_name', 'like', $like));
+            }
+            if ($since) {
+                $query->where('sent_at', '>=', $since->startOfDay());
+            }
+            if ($until) {
+                $query->where('sent_at', '<=', $until->endOfDay());
             }
 
             $page = $query->orderByDesc('sent_at')->orderByDesc('id')
@@ -136,7 +150,7 @@ class MailboxController extends Controller
             'mailbox'  => self::mailboxState($user, $mailbox),
             'emails'   => $emails,
             'selected' => $selected,
-            'filters'  => ['pasta' => $folder, 'q' => $search],
+            'filters'  => ['pasta' => $folder, 'q' => $search, 'desde' => $since?->toDateString(), 'ate' => $until?->toDateString()],
             'unread'   => ProcessEmailController::unreadCount($user),
             'send'     => self::sendState($mailbox),
         ]);
@@ -148,7 +162,7 @@ class MailboxController extends Controller
      * — com o token e no fio do processo, pelo interruptor
      * process_email_reply. O resto sai pela caixa (mailbox_email_send).
      */
-    public function send(Request $request, MailboxEmailSender $mailboxSender, ProcessEmailSender $processSender): JsonResponse
+    public function send(Request $request, MailboxEmailSender $mailboxSender, ProcessEmailSender $processSender, MailboxLiveReader $reader): JsonResponse
     {
         $user = $this->assertCanUseMailbox();
 
@@ -165,7 +179,7 @@ class MailboxController extends Controller
 
         $original = $data['mode'] !== 'new' ? $this->ownEmail($user, $data['email_id']) : null;
         $forward = $data['mode'] === 'forward';
-        $files = $forward ? $this->forwardFiles($original) : [];
+        $files = $forward ? $this->forwardFiles($user, $original, $reader) : [];
 
         $proposal = self::processRoute($user, $original);
         if ($proposal) {
@@ -196,6 +210,46 @@ class MailboxController extends Controller
         }
 
         return response()->json(['success' => true, 'id' => $email->id, 'message' => 'Email enviado.']);
+    }
+
+    /** «Desligar do processo»: só um email ligado à mão; volta a ser só índice. */
+    public function unlink(Request $request, MailboxLinker $linker, $emailId)
+    {
+        $user = $this->assertCanUseMailbox();
+        $email = $this->ownEmail($user, $emailId);
+
+        $linker->unlink($user, $email);
+
+        return redirect()->back()->with('success', 'Email desligado do processo.');
+    }
+
+    /**
+     * Um anexo de um email do ÍNDICE, lido do servidor de email e enviado ao
+     * browser sem ficar guardado. Só os tipos que a plataforma serve
+     * (PDF/JPEG/PNG verificados pelos bytes); os outros abrem-se no programa
+     * de email. Mesmos cabeçalhos do anexo guardado.
+     */
+    public function liveAttachment(Request $request, MailboxLiveReader $reader, $emailId, $index)
+    {
+        $user = $this->assertCanUseMailbox();
+        $email = $this->ownEmail($user, $emailId);
+        $mailbox = UserMailbox::where('user_id', $user->id)->first();
+        if (! $mailbox || $email->proposal_id !== null) {
+            abort(404);
+        }
+
+        try {
+            $parsed = $reader->read($mailbox, $email);
+        } catch (MailboxReadFailed $e) {
+            abort(503, $e->getMessage(), ['X-Refusal-Reason' => '1']);
+        }
+
+        $attachment = collect(MailboxLiveReader::attachments($parsed))->firstWhere('index', (int) $index);
+        if (! $attachment || $attachment['refusal'] !== null || $attachment['mime'] === null) {
+            abort(404, 'Anexo não disponível aqui: abre-o no teu programa de email.');
+        }
+
+        return response($attachment['content'], 200, self::attachmentHeaders($request, $attachment['name'], $attachment['mime']));
     }
 
     /** «Ligar a um processo» (manual). */
@@ -267,19 +321,35 @@ class MailboxController extends Controller
             abort(404, 'Ficheiro não encontrado.');
         }
 
-        $name = AttachmentStore::downloadName($attachment);
+        return response($content, 200, self::attachmentHeaders($request, AttachmentStore::downloadName($attachment), (string) $attachment->mime));
+    }
+
+    private static function attachmentHeaders(Request $request, string $name, string $mime): array
+    {
         $ascii = Str::ascii($name);
         $headers = [
-            'Content-Type'           => array_key_exists((string) $attachment->mime, AttachmentStore::ALLOWED) ? $attachment->mime : 'application/octet-stream',
+            'Content-Type'           => array_key_exists($mime, AttachmentStore::ALLOWED) ? $mime : 'application/octet-stream',
             'Content-Disposition'    => HeaderUtils::makeDisposition($request->boolean('download') ? 'attachment' : 'inline', $name, $ascii !== '' ? str_replace(['/', '\\', '%'], '_', $ascii) : 'anexo'),
             'X-Content-Type-Options' => 'nosniff',
             'Cache-Control'          => 'private, no-cache, no-store, must-revalidate',
         ];
-        if (str_starts_with((string) $attachment->mime, 'image/')) {
+        if (str_starts_with($mime, 'image/')) {
             $headers['Content-Security-Policy'] = 'sandbox';
         }
 
-        return response($content, 200, $headers);
+        return $headers;
+    }
+
+    private static function dateParam($value): ?\Illuminate\Support\Carbon
+    {
+        if (! is_string($value) || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)) {
+            return null;
+        }
+        try {
+            return \Illuminate\Support\Carbon::createFromFormat('Y-m-d', $value);
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     // ------------------------------------------------------------------
@@ -367,23 +437,56 @@ class MailboxController extends Controller
             'sent_label'        => self::dateLabel($e),
             'unread'            => $e->direction === ProcessEmail::DIRECTION_IN && $e->read_at === null,
             'attachments_count' => (int) $e->attachments_count,
+            'has_attachments'   => (bool) $e->has_attachments || (int) $e->attachments_count > 0,
             'process'           => $e->proposal_id ? ($processes[$e->proposal_id] ?? null) : null,
             'linked'            => $e->proposal_id !== null,
         ];
     }
 
-    private function detailPayload(User $user, ProcessEmail $e): array
+    private function detailPayload(User $user, ProcessEmail $e, UserMailbox $mailbox, MailboxLiveReader $reader): array
     {
         $processes = $this->processesFor($user, $e->proposal_id ? [$e->proposal_id] : []);
         $proposal = $e->proposal_id ? Proposal::find($e->proposal_id) : null;
         $withdrawn = $proposal?->stage === 'Recusado RGPD';
 
+        // Um email do índice: o texto e os anexos vêm do servidor, agora.
+        $live = null;
+        $liveError = null;
+        if ($e->proposal_id === null) {
+            try {
+                $live = $reader->read($mailbox, $e);
+            } catch (MailboxReadFailed $failed) {
+                $liveError = $failed->getMessage();
+            }
+        }
+
+        $attachments = $e->proposal_id === null
+            ? collect($live ? MailboxLiveReader::attachments($live) : [])->map(function (array $a) use ($e) {
+                $url = $a['refusal'] === null && $a['mime'] !== null
+                    ? route('process-email.live-attachment', ['emailId' => $e->id, 'index' => $a['index']])
+                    : null;
+
+                return [
+                    'id'           => 'live-' . $a['index'],
+                    'name'         => $a['name'],
+                    'size_label'   => AttachmentStore::sizeLabel($a['size']),
+                    'status'       => $url ? 'stored' : 'refused',
+                    'refusal'      => $a['refusal'] !== null ? (AttachmentStore::REFUSAL_REASONS[$a['refusal']] ?? 'não disponível') . ' — abre-o no teu programa de email' : null,
+                    'url'          => $url,
+                    'download_url' => $url ? $url . '?download=1' : null,
+                ];
+            })->values()->all()
+            : null;
+
         return $this->listPayload($e->loadCount('attachments'), $processes) + [
             'from_email' => $e->from_email,
             'from_name'  => $e->from_name,
             'to_emails'  => collect($e->to ?? [])->pluck('email')->filter()->values()->all(),
-            'cc_emails'  => collect($e->cc ?? [])->pluck('email')->filter()->values()->all(),
-            'body'       => (string) $e->body_text,
+            'cc_emails'  => collect($live ? $live->cc : ($e->cc ?? []))->pluck('email')->filter()->values()->all(),
+            'body'       => $live ? $live->text : (string) $e->body_text,
+            'live'       => $e->proposal_id === null,
+            'live_error' => $liveError,
+            'can_unlink' => $e->matched_by === ProcessEmail::MATCHED_BY_MANUAL && $proposal && ProcessEmailAccess::allows($user, $proposal),
             'truncated'  => (bool) $e->truncated,
             'date_label' => $e->sent_at?->format('d-m-Y H:i'),
             'can_reply'  => ! $withdrawn,
@@ -393,8 +496,8 @@ class MailboxController extends Controller
                 UserMailbox::where('user_id', $user->id)->first(),
                 self::processRoute($user, $e) ? 'process_email_reply' : 'mailbox_email_send',
             ),
-            'can_link'   => $e->proposal_id === null,
-            'attachments' => $e->attachments->map(function (ProcessEmailAttachment $a) {
+            'can_link'   => $e->proposal_id === null && $liveError === null,
+            'attachments' => $attachments ?? $e->attachments->map(function (ProcessEmailAttachment $a) {
                 $stored = $a->status === ProcessEmailAttachment::STATUS_STORED;
                 $url = $stored ? route('process-email.attachment', ['attachmentId' => $a->id]) : null;
 
@@ -412,16 +515,40 @@ class MailboxController extends Controller
     }
 
     /**
-     * Os anexos que um encaminhamento leva: os que a plataforma guardou e
-     * verificou (PDF/JPEG/PNG). Os recusados nunca chegaram ao disco e a
-     * página di-lo antes de enviar.
+     * Os anexos que um encaminhamento leva: os que a plataforma serve
+     * (PDF/JPEG/PNG verificados) — guardados, num email de processo; lidos
+     * agora do servidor, num email do índice. Os outros não seguem e a página
+     * di-lo antes de enviar.
      *
      * @return array<int, array{content: string, name: string, mime: string}>
      */
-    private function forwardFiles(ProcessEmail $email): array
+    private function forwardFiles(User $user, ProcessEmail $email, MailboxLiveReader $reader): array
     {
         $files = [];
         $total = 0;
+        if ($email->proposal_id === null) {
+            $mailbox = UserMailbox::where('user_id', $user->id)->first();
+            if (! $mailbox) {
+                throw ValidationException::withMessages(['body' => 'Liga primeiro a tua caixa de email.']);
+            }
+            try {
+                $parsed = $reader->read($mailbox, $email);
+            } catch (MailboxReadFailed $e) {
+                throw ValidationException::withMessages(['body' => $e->getMessage()]);
+            }
+            foreach (MailboxLiveReader::attachments($parsed) as $a) {
+                if ($a['refusal'] !== null || $a['mime'] === null) {
+                    continue;
+                }
+                $total += $a['size'];
+                if ($total > self::MAX_FORWARD_BYTES) {
+                    throw ValidationException::withMessages(['body' => 'Os anexos deste email passam de 20 MB: encaminha-o a partir do teu programa de email.']);
+                }
+                $files[] = ['content' => $a['content'], 'name' => $a['name'], 'mime' => $a['mime']];
+            }
+
+            return $files;
+        }
         foreach (ProcessEmailAttachment::where('process_email_id', $email->id)->where('status', ProcessEmailAttachment::STATUS_STORED)->get() as $attachment) {
             $content = AttachmentStore::read($attachment);
             if ($content === null) {

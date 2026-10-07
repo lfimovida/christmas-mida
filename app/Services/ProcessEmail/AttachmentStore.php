@@ -43,6 +43,8 @@ class AttachmentStore
         'content_mismatch'   => 'o conteúdo não corresponde ao tipo',
         'executable'         => 'parece um programa ou um script',
         'empty'              => 'ficheiro vazio',
+        // LF-100454: o processo passou o teto de anexos guardados.
+        'process_quota'      => 'o processo passou o limite de anexos guardados; fica no servidor de email',
     ];
 
     /**
@@ -155,8 +157,20 @@ class AttachmentStore
                 'refusal_reason'   => $refusal,
             ];
 
+            // LF-100454 — teto por processo (process_email.max_attachment_bytes_per_process):
+            // acima dele o anexo não é guardado — fica no servidor de email e
+            // a linha diz porquê.
+            if ($mime !== null && self::overProcessQuota((int) $email->proposal_id, strlen($attachment['content']))) {
+                Log::warning('Anexo de email não guardado: o processo passou o limite de anexos', [
+                    'proposal_id' => $email->proposal_id,
+                    'size'        => strlen($attachment['content']),
+                ]);
+                $row['refusal_reason'] = 'process_quota';
+                $mime = null;
+            }
+
             if ($mime !== null) {
-                $path = self::directoryFor($email->proposal_id, (int) $email->user_id) . '/' . Str::uuid() . '.' . self::ALLOWED[$mime][0];
+                $path = self::DIRECTORY . '/' . (int) $email->proposal_id . '/' . Str::uuid() . '.' . self::ALLOWED[$mime][0];
                 if ($disk->put($path, Crypt::encrypt($attachment['content'])) === false) {
                     throw new \RuntimeException('Não foi possível gravar um anexo de email no disco privado.');
                 }
@@ -176,6 +190,21 @@ class AttachmentStore
         }
     }
 
+    /** Guardar mais $bytes passava o teto deste processo. */
+    public static function overProcessQuota(int $proposalId, int $bytes): bool
+    {
+        $cap = (int) config('process_email.max_attachment_bytes_per_process');
+        if ($cap <= 0 || $proposalId <= 0) {
+            return false;
+        }
+
+        $used = (int) ProcessEmailAttachment::where('proposal_id', $proposalId)
+            ->where('status', ProcessEmailAttachment::STATUS_STORED)
+            ->sum('size');
+
+        return $used + $bytes > $cap;
+    }
+
     /** O conteúdo decifrado de um anexo guardado. */
     public static function read(ProcessEmailAttachment $attachment): ?string
     {
@@ -189,38 +218,14 @@ class AttachmentStore
     }
 
     /**
-     * A pasta dos anexos: a do processo, ou — num email da caixa ainda sem
-     * processo (LF-100454) — a da dona da caixa, process-emails/mailbox/{user}.
-     * «mailbox» nunca é o id de um processo, por isso o expurgo de um processo
-     * (purgeFilesFor, pasta process-emails/{id}) nunca lhe toca, e vice-versa.
-     */
-    public static function directoryFor(?int $proposalId, int $userId): string
-    {
-        return $proposalId
-            ? self::DIRECTORY . '/' . (int) $proposalId
-            : self::DIRECTORY . '/' . self::MAILBOX_DIRECTORY . '/' . $userId;
-    }
-
-    public const MAILBOX_DIRECTORY = 'mailbox';
-
-    /**
-     * O caminho do ficheiro, só se estiver dentro da pasta do anexo (a do
-     * processo, ou a da caixa da dona num email sem processo). Um caminho fora
-     * dali nunca é servido nem apagado a partir desta linha.
+     * O caminho do ficheiro, só se estiver dentro da pasta do processo do anexo.
+     * Um caminho fora dali nunca é servido nem apagado a partir desta linha.
      */
     public static function safePathFor(ProcessEmailAttachment $attachment): ?string
     {
         $path = (string) $attachment->path;
-        if ($attachment->proposal_id) {
-            $prefix = self::directoryFor((int) $attachment->proposal_id, 0) . '/';
-        } else {
-            $owner = (int) ProcessEmail::whereKey($attachment->process_email_id)->value('user_id');
-            if ($owner <= 0) {
-                return null;
-            }
-            $prefix = self::directoryFor(null, $owner) . '/';
-        }
-        if ($path === '' || ! str_starts_with($path, $prefix)
+        $prefix = self::DIRECTORY . '/' . (int) $attachment->proposal_id . '/';
+        if ($path === '' || ! $attachment->proposal_id || ! str_starts_with($path, $prefix)
             || str_contains($path, '..') || str_contains($path, '\\') || str_contains(substr($path, strlen($prefix)), '/')) {
             return null;
         }

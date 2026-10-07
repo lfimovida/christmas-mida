@@ -8,7 +8,9 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * LF-100454 — a caixa de email dentro da app: TODOS os emails da caixa ligada
- * (entrada e enviados), não só os de um processo.
+ * (entrada e enviados), não só os de um processo. Regra do André (07/10): a
+ * plataforma NÃO é uma cópia da caixa — um email sem processo é só uma linha
+ * de ÍNDICE (sem texto, sem anexos); o texto lê-se do servidor ao abrir.
  *
  *  - process_emails.proposal_id passa a aceitar NULL: um email da caixa que
  *    ainda não está ligado a nenhum processo. Só a dona da caixa o vê; quando
@@ -17,16 +19,15 @@ use Illuminate\Support\Facades\Schema;
  *    RGPD desse processo.
  *  - process_emails.matched_by passa a aceitar NULL (sem processo) e ganha o
  *    valor «manual» (ligado à mão pela gestora).
- *  - process_email_attachments.proposal_id passa a aceitar NULL pelo mesmo
- *    motivo; o ficheiro de um email sem processo fica em
- *    process-emails/mailbox/{user_id}/ e muda para a pasta do processo quando o
- *    email é ligado.
+ *  - process_email_attachments NÃO muda: só um email de processo tem anexos
+ *    guardados (proposal_id continua obrigatório).
+ *  - process_emails.has_attachments / size: o que a linha de índice diz dos
+ *    anexos e do tamanho, a partir do cabeçalho.
  *  - índice (user_id, sent_at) para a lista paginada da caixa.
  *
- * Retenção dos emails sem processo (a regra do #450 para os corpos, ver
- * App\Services\ProcessEmail\MailboxRetention): são uma cópia da caixa dela, que
- * continua no servidor de email. Apagados ao desligar a caixa, quando a dona
- * deixa de poder usar a caixa, e ao fim de process_email.mailbox_retention_days.
+ * Retenção das linhas de índice (App\Services\ProcessEmail\MailboxRetention):
+ * apagadas ao desligar a caixa, quando a dona deixa de poder usar a caixa, e
+ * ao fim de process_email.mailbox_retention_days (limpeza diária).
  *
  * Dois tipos novos em Definições de Email (regra da casa):
  *  - mailbox_new_email — aviso de email novo na caixa (sino da dona; email e
@@ -57,13 +58,19 @@ return new class extends Migration
             $table->unsignedBigInteger('proposal_id')->nullable()->change();
             $table->string('matched_by', 16)->nullable()->change();
         });
-        Schema::table('process_email_attachments', function (Blueprint $table) {
-            $table->unsignedBigInteger('proposal_id')->nullable()->change();
-        });
 
         if (! collect(Schema::getIndexes('process_emails'))->contains(fn ($i) => $i['name'] === 'process_emails_user_id_sent_at_index')) {
             Schema::table('process_emails', function (Blueprint $table) {
                 $table->index(['user_id', 'sent_at']);
+            });
+        }
+
+        // A linha de índice (regra do André, 07/10): tem anexos? que tamanho?
+        // — do cabeçalho, sem descarregar nada.
+        if (! Schema::hasColumn('process_emails', 'has_attachments')) {
+            Schema::table('process_emails', function (Blueprint $table) {
+                $table->boolean('has_attachments')->default(false)->after('subject');
+                $table->unsignedBigInteger('size')->nullable()->after('has_attachments');
             });
         }
 
@@ -101,6 +108,11 @@ return new class extends Migration
             }
         }
 
+        if (Schema::hasColumn('process_emails', 'has_attachments')) {
+            Schema::table('process_emails', function (Blueprint $table) {
+                $table->dropColumn(['has_attachments', 'size']);
+            });
+        }
         if (collect(Schema::getIndexes('process_emails'))->contains(fn ($i) => $i['name'] === 'process_emails_user_id_sent_at_index')) {
             Schema::table('process_emails', function (Blueprint $table) {
                 $table->dropIndex(['user_id', 'sent_at']);

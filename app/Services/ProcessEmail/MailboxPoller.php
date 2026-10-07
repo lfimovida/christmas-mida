@@ -23,11 +23,14 @@ use Illuminate\Support\Facades\Log;
  * process_email.initial_sync_days dias; a deduplicação por Message-ID impede
  * que um email já guardado entre duas vezes.
  *
- * LF-100454: a página Email é a caixa inteira, por isso TODOS os emails novos
- * da caixa de entrada e dos enviados são guardados (só texto, como sempre). Os
- * que casam com um processo que a dona da caixa gere (ProcessEmailMatcher)
- * ficam ligados a ele; os outros ficam sem processo, visíveis só para ela
- * (MailboxRetention diz quanto tempo). A deduplicação por Message-ID (por
+ * LF-100454: a página Email é a caixa inteira. Regra do André (07/10): a
+ * plataforma não é uma cópia da caixa. Os emails que casam com um processo que
+ * a dona da caixa gere (ProcessEmailMatcher) são descarregados e guardados
+ * inteiros, ligados ao processo, como no #450; todos os outros ficam só como
+ * linha de ÍNDICE (cabeçalhos: remetente, destinatários, data, assunto, tem
+ * anexos, tamanho) — o corpo deles nunca sai do servidor de email na leitura
+ * (MailboxLiveReader lê-o quando ela o abre; MailboxRetention diz quanto tempo
+ * fica o índice). A deduplicação por Message-ID (por
  * dona) faz a leitura idempotente: ler duas vezes o mesmo email não o grava
  * duas vezes, nem avisa duas vezes.
  *
@@ -291,7 +294,21 @@ class MailboxPoller
                 // Já guardado (a mesma mensagem noutra pasta, ou relida depois
                 // de uma mudança de UIDVALIDITY): nem se pede o corpo.
                 $hash = ProcessEmail::hashMessageId(MimeParser::messageIds($headerMap['message-id'] ?? '')[0] ?? null);
-                if ($hash !== null && ProcessEmail::where('user_id', $owner->id)->where('message_id_hash', $hash)->exists()) {
+                $existing = $hash !== null
+                    ? ProcessEmail::where('user_id', $owner->id)->where('message_id_hash', $hash)->first(['id', 'proposal_id', 'folder', 'imap_uid'])
+                    : null;
+                if ($existing) {
+                    // Uma linha de índice aponta para onde o email está AGORA:
+                    // é por aí que o texto se lê ao abrir. A que nasceu de um
+                    // envio da plataforma (sem UID) ganha o da cópia nos
+                    // Enviados; a da mesma pasta, o UID novo depois de uma
+                    // mudança de UIDVALIDITY.
+                    if ($existing->proposal_id === null && ($existing->imap_uid === null || $existing->folder === $folder)) {
+                        ProcessEmail::whereKey($existing->id)->update([
+                            'folder' => mb_substr($folder, 0, 190), 'imap_uid' => $uid, 'uid_validity' => (int) $info['uidvalidity'],
+                            'size' => (int) $entry['size'], 'updated_at' => now(),
+                        ]);
+                    }
                     $lastUid = max($lastUid, $uid);
                     continue;
                 }
@@ -305,6 +322,17 @@ class MailboxPoller
                 // UID fica em log.
                 if ($match === null && $this->matcher->refusedForRgpd($headerMap)) {
                     Log::info('Email da caixa não guardado: aponta para um processo retirado ou apagado (RGPD)', ['mailbox_id' => $mailbox->id, 'uid' => $uid]);
+                    $lastUid = max($lastUid, $uid);
+                    continue;
+                }
+
+                // Sem processo: só a linha de índice, a partir dos cabeçalhos
+                // que já temos. O corpo nunca sai do servidor (regra do André,
+                // 07/10): lê-se quando ela o abre.
+                if ($match === null) {
+                    if ($this->storeIndex($mailbox, $owner, $folder, (int) $info['uidvalidity'], $uid, $entry, $headerMap, $direction)) {
+                        $stored++;
+                    }
                     $lastUid = max($lastUid, $uid);
                     continue;
                 }
@@ -381,6 +409,36 @@ class MailboxPoller
         return $stored;
     }
 
+    /** A linha de índice de um email sem processo (sem pedir o corpo). */
+    private function storeIndex(UserMailbox $mailbox, $owner, string $folder, int $uidvalidity, int $uid, array $entry, array $headerMap, string $direction): bool
+    {
+        $parsed = $this->headersOnly($headerMap);
+        $connectedAt = $mailbox->connected_at ?? now();
+        $before = $parsed->date !== null && Carbon::instance($parsed->date)->lt($connectedAt);
+
+        $email = $this->recorder->record($owner, null, $parsed, $direction, null, [
+            'folder'          => $folder,
+            'uid'             => $uid,
+            'uidvalidity'     => $uidvalidity,
+            'mailbox_id'      => $mailbox->id,
+            'read'            => $before,
+            'has_attachments' => self::looksLikeItHasAttachments($headerMap['content-type'] ?? ''),
+            'size'            => (int) $entry['size'],
+        ]);
+
+        if ($email !== null && $direction === ProcessEmail::DIRECTION_IN && ! $before && ! $parsed->autoGenerated) {
+            $this->fresh[] = $email;
+        }
+
+        return $email !== null;
+    }
+
+    /** Do cabeçalho só: multipart/mixed é como os programas de email mandam anexos. */
+    public static function looksLikeItHasAttachments(string $contentType): bool
+    {
+        return (bool) preg_match('#^\s*multipart/mixed\b#i', $contentType);
+    }
+
     /** @param  array{proposal: \App\Models\Proposal, matched_by: string, log: ?\App\Models\ProposalEmailLog, ours: bool}|null  $match */
     private function storeEmail(UserMailbox $mailbox, $owner, MailboxSession $session, string $folder, int $uidvalidity, int $uid, array $entry, array $headerMap, ?array $match, string $direction, bool $headersOnly): bool
     {
@@ -446,7 +504,7 @@ class MailboxPoller
             subject: $parsed->subject,
             fromEmail: $parsed->fromEmail,
             fromName: $parsed->fromName,
-            to: [],
+            to: $parsed->to,
             cc: [],
             date: $parsed->date,
             text: '',

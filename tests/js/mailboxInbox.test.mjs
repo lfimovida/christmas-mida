@@ -148,6 +148,30 @@ test('compositor: novo email tem campo de assunto; encaminhar lista os anexos qu
     assert.match(fwd, /Mensagem encaminhada/);
 });
 
+test('regra do André: o texto de um email sem processo é lido do servidor; falha = mensagem', () => {
+    const live = html({ selected: detail({ live: true, live_error: null }) });
+    assert.match(live, /Lido agora do teu servidor de email \(não fica guardado na plataforma\)/);
+    const failed = html({ selected: detail({ live: true, live_error: 'Não foi possível ler este email no servidor de email agora. Tenta de novo dentro de instantes.', body: '', can_link: false }) });
+    assert.match(failed, /data-testid="live-error"/);
+    assert.match(failed, /Tenta de novo dentro de instantes/);
+    assert.doesNotMatch(failed, /data-testid="link-to-process"/);
+});
+
+test('um email ligado à mão pode ser desligado; um ligado pelo token não', () => {
+    const manual = html({ selected: detail({ process: { id: 9, number: '5001', url: '#' }, linked: true, can_link: false, can_unlink: true, live: false }) });
+    assert.match(manual, /data-testid="unlink-from-process"/);
+    const token = html({ selected: detail({ process: { id: 9, number: '5001', url: '#' }, linked: true, can_link: false, can_unlink: false, live: false }) });
+    assert.doesNotMatch(token, /data-testid="unlink-from-process"/);
+});
+
+test('a pesquisa diz o que procura (assunto, remetente, data) e o índice marca anexos', () => {
+    const out = html({ emails: emails([listItem({ has_attachments: true, attachments_count: 0 })]) });
+    assert.match(out, /data-testid="search-scope"/);
+    assert.match(out, /procura no assunto, no remetente e na data/);
+    assert.match(out, /type="date"/);
+    assert.match(out, /aria-label="tem anexos"/);
+});
+
 // ---------------------------------------------------------------- lib
 
 test('updatedAgo', () => {

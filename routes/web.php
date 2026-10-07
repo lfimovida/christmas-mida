@@ -814,6 +814,15 @@ Route::middleware('auth')->group(function () {
             ->whereNumber('emailId')
             ->middleware('authz:assertCanUseMailbox')
             ->name('process-email.link');
+        Route::post('/email/{emailId}/desligar-processo', [\App\Http\Controllers\MailboxController::class, 'unlink'])
+            ->whereNumber('emailId')
+            ->middleware('authz:assertCanUseMailbox')
+            ->name('process-email.unlink');
+        // Anexo de um email do índice: lido do servidor de email, não guardado.
+        Route::get('/email/{emailId}/anexos-servidor/{index}', [\App\Http\Controllers\MailboxController::class, 'liveAttachment'])
+            ->whereNumber('emailId')
+            ->whereNumber('index')
+            ->name('process-email.live-attachment');
         Route::get('/email/processos', [\App\Http\Controllers\MailboxController::class, 'processSearch'])
             ->name('process-email.processes');
         Route::get('/email/anexos/{attachmentId}', [\App\Http\Controllers\MailboxController::class, 'attachment'])

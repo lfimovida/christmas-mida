@@ -134,9 +134,11 @@ function MailboxPanel({ mailbox, now }) {
 
 function Toolbar({ filters, onCompose, canCompose }) {
     const [q, setQ] = useState(filters.q || "");
+    const [since, setSince] = useState(filters.desde || "");
+    const [until, setUntil] = useState(filters.ate || "");
     const search = (e) => {
         e.preventDefault();
-        router.get(route("process-email.inbox"), { pasta: filters.pasta, q: q || undefined }, { preserveState: true, preserveScroll: true });
+        router.get(route("process-email.inbox"), { pasta: filters.pasta, q: q || undefined, desde: since || undefined, ate: until || undefined }, { preserveState: true, preserveScroll: true });
     };
     const markAllRead = () => router.post(route("process-email.read-all"), {}, {
         preserveScroll: true,
@@ -167,17 +169,26 @@ function Toolbar({ filters, onCompose, canCompose }) {
                     </button>
                 </div>
             </div>
-            <form onSubmit={search} role="search" className="flex gap-2">
+            <form onSubmit={search} role="search" className="flex flex-wrap gap-2">
                 <input
                     type="search"
                     value={q}
                     onChange={(e) => setQ(e.target.value)}
-                    placeholder="Pesquisar por assunto, remetente, destinatário ou texto"
-                    className="block w-full rounded-lg border-gray-300 text-sm"
+                    placeholder="Pesquisar por assunto ou remetente"
+                    className="block min-w-0 flex-1 rounded-lg border-gray-300 text-sm"
                     aria-label="Pesquisar emails"
                 />
+                <label className="flex items-center gap-1 text-xs text-gray-600">Desde
+                    <input type="date" value={since} onChange={(e) => setSince(e.target.value)} className="rounded-lg border-gray-300 text-sm" />
+                </label>
+                <label className="flex items-center gap-1 text-xs text-gray-600">Até
+                    <input type="date" value={until} onChange={(e) => setUntil(e.target.value)} className="rounded-lg border-gray-300 text-sm" />
+                </label>
                 <button type="submit" className="px-4 rounded-lg border border-gray-300 text-sm font-bold text-gray-600 hover:bg-gray-50">Pesquisar</button>
             </form>
+            <p className="text-xs text-gray-500" data-testid="search-scope">
+                A pesquisa procura no assunto, no remetente e na data. O texto dos emails que não são de um processo não fica guardado na plataforma: é lido do teu servidor de email quando abres o email.
+            </p>
         </div>
     );
 }
@@ -186,7 +197,7 @@ function EmailList({ emails, filters, selectedId }) {
     if (!emails.data.length) {
         return (
             <div className="bg-white rounded-2xl p-6 shadow-below text-sm text-gray-500" data-testid="empty-list">
-                {filters.q ? "Nenhum email encontrado." : filters.pasta === "por_ler" ? "Não há emails por ler." : "Ainda não há emails nesta pasta."}
+                {filters.q || filters.desde || filters.ate ? "Nenhum email encontrado." : filters.pasta === "por_ler" ? "Não há emails por ler." : "Ainda não há emails nesta pasta."}
             </div>
         );
     }
@@ -212,7 +223,7 @@ function EmailList({ emails, filters, selectedId }) {
                             <p className={`truncate text-sm ${e.unread ? "font-bold text-gray-900" : "text-gray-800"}`}>{e.subject || "(sem assunto)"}</p>
                             <div className="flex flex-wrap items-center gap-1.5">
                                 {e.process && <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[11px] font-bold text-primary">Processo {e.process.number}</span>}
-                                {e.attachments_count > 0 && <span className="text-[11px] text-gray-500">📎 {e.attachments_count}</span>}
+                                {e.has_attachments && <span className="text-[11px] text-gray-500" aria-label="tem anexos">📎{e.attachments_count > 0 ? ` ${e.attachments_count}` : ""}</span>}
                                 {e.snippet && <span className="truncate text-xs text-gray-500">{e.snippet}</span>}
                             </div>
                         </Link>
@@ -294,6 +305,22 @@ function LinkToProcess({ email }) {
     );
 }
 
+function UnlinkFromProcess({ email }) {
+    const unlink = () => {
+        if (!window.confirm("Desligar este email do processo? O texto e os anexos guardados no processo são apagados da plataforma; o email continua no teu servidor de email.")) return;
+        router.post(route("process-email.unlink", { emailId: email.id }), {}, {
+            preserveScroll: true,
+            onSuccess: (page) => toastFlash(page, "Email desligado do processo."),
+            onError: (errors) => handleToast({ message: errors.proposal_id || "Não foi possível desligar o email.", type: "error" }),
+        });
+    };
+    return (
+        <button type="button" onClick={unlink} className="mt-2 text-xs font-bold text-gray-500 underline hover:text-gray-700" data-testid="unlink-from-process">
+            Desligar do processo
+        </button>
+    );
+}
+
 function EmailDetail({ email, send: pageSend, onCompose, backHref }) {
     // O servidor diz por onde a resposta a ESTE email sai (pelo processo ou
     // pela caixa) e se esse interruptor está ligado.
@@ -323,11 +350,14 @@ function EmailDetail({ email, send: pageSend, onCompose, backHref }) {
                     </a>
                 ) : email.can_link ? (
                     <LinkToProcess email={email} />
-                ) : (
+                ) : email.live ? null : (
                     <span className="text-xs text-gray-500">Ligado a um processo que já não geres.</span>
                 )}
             </div>
 
+            {email.can_unlink && <UnlinkFromProcess email={email} />}
+            {email.live && !email.live_error && <p className="mt-2 text-[11px] text-gray-400">Lido agora do teu servidor de email (não fica guardado na plataforma).</p>}
+            {email.live_error && <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-800" role="alert" data-testid="live-error">{email.live_error}</p>}
             {email.truncated && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">Email grande de mais: guardado só com o cabeçalho. Abre-o no teu programa de email.</p>}
 
             <div className="mt-4 whitespace-pre-wrap break-words text-sm text-gray-900">{own}</div>

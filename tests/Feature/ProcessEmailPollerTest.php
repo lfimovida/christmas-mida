@@ -67,7 +67,7 @@ class ProcessEmailPollerTest extends TestCase
 
         $result = $this->poller()->pollMailbox($mailbox->id);
 
-        $this->assertSame(['ok' => true, 'stored' => 2], $result);
+        $this->assertSame(['ok' => true, 'stored' => 2], $result); // o do processo + a linha de índice
         $email = ProcessEmail::whereNotNull('proposal_id')->sole();
         $this->assertSame($proposal->id, $email->proposal_id);
         $this->assertSame('in', $email->direction);
@@ -80,7 +80,10 @@ class ProcessEmailPollerTest extends TestCase
         $this->assertSame('Jantar de sexta', $mine->subject);
         $this->assertSame($gc->id, $mine->user_id);
         $this->assertNull($mine->matched_by);
-        $this->assertEqualsCanonicalizing([$personal, $process], array_column($this->imap->rawFetches, 'uid'));
+        // Só como índice (regra do André, 07/10): o corpo nunca foi pedido.
+        $this->assertNull($mine->body_text);
+        $this->assertSame([$process], array_column($this->imap->rawFetches, 'uid'));
+        $this->assertContains($personal, $this->imap->headerFetches[0]['uids']);
 
         // O PDF guardado cifrado no disco privado; o executável recusado, sem ficheiro.
         $stored = ProcessEmailAttachment::where('status', 'stored')->sole();
@@ -133,7 +136,7 @@ class ProcessEmailPollerTest extends TestCase
         $this->assertSame(0, ProcessEmail::whereNotNull('proposal_id')->where('proposal_id', $theirs->id)->count());
         // Entra na caixa dela, mas sem processo (nem no dela nem no da outra).
         $this->assertNull(ProcessEmail::where('subject', 'like', '%6002%')->sole()->proposal_id);
-        $this->assertContains($forged, array_column($this->imap->rawFetches, 'uid'));
+        $this->assertNotContains($forged, array_column($this->imap->rawFetches, 'uid'));
     }
 
     public function test_a_reply_to_our_message_id_matches_even_without_the_token_but_a_lookalike_id_does_not(): void
@@ -629,7 +632,6 @@ class ProcessEmailPollerTest extends TestCase
         // Nada entra, nem como email da caixa sem processo (revisão A do #574).
         $this->assertSame([$live->id], ProcessEmail::pluck('proposal_id')->all());
         $this->assertSame([], Storage::disk('private')->allFiles(AttachmentStore::DIRECTORY . '/' . $proposal->id));
-        $this->assertSame([], Storage::disk('private')->allFiles(AttachmentStore::DIRECTORY . '/' . AttachmentStore::MAILBOX_DIRECTORY));
     }
 
     /**
@@ -664,19 +666,30 @@ class ProcessEmailPollerTest extends TestCase
 
     /**
      * LF-100454 — an erased process (deleted, its emails with it): reconnecting
-     * the mailbox, or a UIDVALIDITY reset, re-reads the window, and the
-     * erased client's emails must not come back as unlinked mailbox emails.
+     * the mailbox, or a UIDVALIDITY reset, re-reads the window. A reply to one
+     * of OUR emails of that process leaves nothing, not even an index row. A
+     * message whose only trace is a typed «[LF-5001]» can no longer be told
+     * apart from any unknown number: it comes back as an index row — headers
+     * only, no body, no file (rule of round 3: only withdrawn/erased processes
+     * identified by our ids are «store nothing»).
      */
     public function test_an_erased_process_is_not_reimported_after_a_reconnect_or_a_uidvalidity_reset(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         [$proposal] = $this->creditProcess($gc, '5001');
         $mailbox = $this->connectMailbox($gc);
-        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] FINE', 'attachments' => [['a.pdf', 'application/pdf', $this->pdfBytes()]]]));
+        $ours = \App\Services\BankEmailCorrelation::messageId($proposal);
+        ProposalEmailLog::create([
+            'proposal_id' => $proposal->id, 'email_type_key' => 'documents_sent_to_bank', 'recipient_email' => 'simulacoes@bpi.test',
+            'recipient_name' => 'BPI', 'subject' => '[LF-5001]', 'message_id' => $ours, 'context' => ['bank_name' => 'BPI'], 'sent_at' => now()->subDays(2),
+        ]);
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => 'Re: FINE', 'in_reply_to' => $ours, 'attachments' => [['a.pdf', 'application/pdf', $this->pdfBytes()]]]));
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] só o token', 'body' => 'texto do cliente']));
         $this->poller()->pollMailbox($mailbox->id);
-        $this->assertSame(1, ProcessEmail::where('proposal_id', $proposal->id)->count());
+        $this->assertSame(2, ProcessEmail::where('proposal_id', $proposal->id)->count());
 
-        // The process is erased: rows go, files go, the proposal row goes.
+        // The process is erased: rows go, files go, the proposal row goes
+        // (its log rows stay — the erasure anonymises them, never deletes).
         AttachmentStore::deleteRowsFor($proposal->id);
         AttachmentStore::purgeFilesFor($proposal->id);
         DB::table('proposals')->where('id', $proposal->id)->delete();
@@ -685,13 +698,17 @@ class ProcessEmailPollerTest extends TestCase
         $this->imap->resetUidValidity($gc->email, 'INBOX', 777);
         $this->due($mailbox);
         $this->poller()->pollMailbox($mailbox->id);
-        $this->assertSame(0, ProcessEmail::count());
+        $this->assertSame(['[LF-5001] só o token'], ProcessEmail::pluck('subject')->all());
 
         // Disconnect + reconnect: the first-read window again.
-        $mailbox->forceFill(['folders' => null, 'next_poll_at' => now()->subMinute()])->save();
+        ProcessEmail::query()->delete();
+        DB::table('user_mailboxes')->where('id', $mailbox->id)->update(['folders' => null, 'next_poll_at' => now()->subMinute()]);
         $this->poller()->pollMailbox($mailbox->id);
 
-        $this->assertSame(0, ProcessEmail::count());
+        $row = ProcessEmail::sole();
+        $this->assertSame('[LF-5001] só o token', $row->subject);
+        $this->assertNull($row->proposal_id);
+        $this->assertNull($row->body_text);
         $this->assertSame([], Storage::disk('private')->allFiles(AttachmentStore::DIRECTORY));
     }
 
@@ -803,8 +820,8 @@ class ProcessEmailPollerTest extends TestCase
     }
 
     /**
-     * LF-100454 (revisão A do #574): losing access also forgets the copy of
-     * her mailbox — the unlinked emails, their files and the bell rows —
+     * LF-100454 (revisão A do #574): losing access also forgets the index of
+     * her mailbox — the unlinked rows and the bell rows —
      * while the emails of a process stay with the process.
      */
     public function test_losing_access_forgets_her_mailbox_copy_but_not_the_process_emails(): void
@@ -816,7 +833,7 @@ class ProcessEmailPollerTest extends TestCase
         $this->imap->deliver($gc->email, $this->rawEmail(['subject' => 'Pessoal', 'attachments' => [['p.pdf', 'application/pdf', $this->pdfBytes()]]]));
         $this->poller()->pollMailbox($mailbox->id);
         $this->assertSame(1, ProcessEmail::whereNull('proposal_id')->count());
-        $this->assertNotSame([], Storage::disk('private')->allFiles(AttachmentStore::DIRECTORY . '/' . AttachmentStore::MAILBOX_DIRECTORY));
+        $this->assertNull(ProcessEmail::whereNull('proposal_id')->value('body_text'));
         $this->assertSame(1, DB::table('notifications')->where('type', \App\Notifications\MailboxNewEmailNotification::class)->where('data', 'like', '%Pessoal%')->count());
 
         $gc->syncRoles(['Consultant']);
@@ -824,7 +841,6 @@ class ProcessEmailPollerTest extends TestCase
         $this->poller()->pollMailbox($mailbox->id);
 
         $this->assertSame([$proposal->id], ProcessEmail::pluck('proposal_id')->all());
-        $this->assertSame([], Storage::disk('private')->allFiles(AttachmentStore::DIRECTORY . '/' . AttachmentStore::MAILBOX_DIRECTORY));
         $this->assertSame(0, DB::table('notifications')->where('type', \App\Notifications\MailboxNewEmailNotification::class)->count());
         $this->assertSame(0, DB::table('user_mailboxes')->count());
     }

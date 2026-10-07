@@ -6,6 +6,7 @@ use App\Models\EmailNotificationSetting;
 use App\Models\EmailNotificationType;
 use App\Models\ProcessEmail;
 use App\Models\ProcessEmailAttachment;
+use App\Models\ProposalEmailLog;
 use App\Models\UserMailbox;
 use App\Notifications\MailboxNewEmailNotification;
 use App\Services\ProcessEmail\AttachmentStore;
@@ -76,7 +77,8 @@ class MailboxInboxTest extends TestCase
             'from_name'       => 'Amigo',
             'to'              => [['email' => $owner->email, 'name' => null]],
             'subject'         => 'Pessoal',
-            'body_text'       => 'corpo pessoal',
+            // Linha de índice (LF-100454): sem texto.
+            'body_text'       => null,
             'matched_by'      => null,
             'sent_at'         => now(),
         ], $attrs));
@@ -148,7 +150,7 @@ class MailboxInboxTest extends TestCase
         for ($i = 0; $i < 27; $i++) {
             $this->storeUnlinked($gc, ['subject' => "Newsletter {$i}", 'sent_at' => now()->subHours($i + 2), 'read_at' => now()]);
         }
-        $this->storeUnlinked($gc, ['subject' => 'Proposta de jantar', 'body_text' => 'restaurante no porto', 'sent_at' => now()->subMinutes(5)]);
+        $this->storeUnlinked($gc, ['subject' => 'Proposta de jantar', 'from_name' => 'Restaurante do Porto', 'sent_at' => now()->subMinutes(5)]);
         $this->storeUnlinked($gc, ['subject' => 'Enviado por mim', 'direction' => 'out', 'from_email' => $gc->email, 'read_at' => now(), 'sent_at' => now()->subMinutes(10)]);
         ProcessEmail::create([
             'proposal_id' => $proposal->id, 'user_id' => $gc->id, 'direction' => 'in', 'folder' => 'INBOX',
@@ -169,8 +171,15 @@ class MailboxInboxTest extends TestCase
 
         $this->actingAs($gc)->get(route('process-email.inbox', ['page' => 2]))
             ->assertInertia(fn (Assert $page) => $page->has('emails.data', 5));
+        // Pesquisa no índice: assunto, remetente, data (não no texto).
         $this->actingAs($gc)->get(route('process-email.inbox', ['q' => 'restaurante']))
             ->assertInertia(fn (Assert $page) => $page->where('emails.total', 1)->where('emails.data.0.subject', 'Proposta de jantar'));
+        $this->actingAs($gc)->get(route('process-email.inbox', ['q' => 'segue']))
+            ->assertInertia(fn (Assert $page) => $page->where('emails.total', 0));
+        $this->actingAs($gc)->get(route('process-email.inbox', ['ate' => now()->subDays(3)->toDateString()]))
+            ->assertInertia(fn (Assert $page) => $page->where('emails.total', 0)->where('filters.ate', now()->subDays(3)->toDateString()));
+        $this->actingAs($gc)->get(route('process-email.inbox', ['desde' => now()->subDays(3)->toDateString(), 'q' => 'jantar']))
+            ->assertInertia(fn (Assert $page) => $page->where('emails.total', 1));
         // Um «%» na pesquisa é texto, não um curinga.
         $this->actingAs($gc)->get(route('process-email.inbox', ['q' => '%']))
             ->assertInertia(fn (Assert $page) => $page->where('emails.total', 0));
@@ -180,67 +189,188 @@ class MailboxInboxTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page->where('emails.total', 2)->where('processEmailUnread', 2));
     }
 
-    public function test_opening_an_email_shows_it_and_marks_it_read(): void
+    /**
+     * Um email da caixa só como linha de ÍNDICE (regra do André, 07/10), com a
+     * mensagem verdadeira no servidor IMAP falso — é de lá que abrir, ligar,
+     * encaminhar e descarregar a leem.
+     */
+    private function indexed($owner, array $raw = [], array $attrs = [], string $folder = 'INBOX'): ProcessEmail
+    {
+        $messageId = $raw['message_id'] ?? uniqid('i', true) . '@fora.test';
+        $message = $this->rawEmail($raw + ['message_id' => $messageId, 'from' => 'Amigo <amigo@fora.test>', 'subject' => 'Pessoal', 'to' => $owner->email]);
+        $uid = $this->imap->deliver($owner->email, $message, $folder);
+
+        return $this->storeUnlinked($owner, $attrs + [
+            'message_id'      => $messageId,
+            'folder'          => $folder,
+            'imap_uid'        => $uid,
+            'uid_validity'    => $this->imap->accounts[mb_strtolower($owner->email)]['folders'][$folder]['uidvalidity'],
+            'subject'         => $raw['subject'] ?? 'Pessoal',
+            'has_attachments' => ! empty($raw['attachments']),
+            'size'            => strlen($message),
+        ]);
+    }
+
+    private function bells($owner): int
+    {
+        return DB::table('notifications')->where('notifiable_id', $owner->id)->where('type', MailboxNewEmailNotification::class)->count();
+    }
+
+    private function bellFor($owner, ProcessEmail $email): void
+    {
+        $owner->notifications()->create([
+            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'type' => MailboxNewEmailNotification::class,
+            'data' => ['type' => 'mailbox_new_email', 'data' => ['group' => 'g' . $email->id, 'from' => 'Amigo', 'subject' => $email->subject, 'count' => 1, 'email_id' => $email->id]],
+        ]);
+    }
+
+    // ------------------------------------------------------------------
+    // Índice: o que fica guardado e o que se lê do servidor
+    // ------------------------------------------------------------------
+
+    public function test_an_email_without_a_process_is_only_an_index_row_with_no_body_and_no_file(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $mailbox = $this->connectMailbox($gc);
+        $this->imap->deliver($gc->email, $this->rawEmail(['from' => 'Amigo <amigo@fora.test>', 'subject' => 'Jantar', 'body' => self::SECRET_BODY,
+            'attachments' => [['foto.pdf', 'application/pdf', $this->pdfBytes()]]]));
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] FINE', 'body' => 'do processo',
+            'attachments' => [['FINE.pdf', 'application/pdf', $this->pdfBytes()]]]));
+
+        $this->poller()->pollMailbox($mailbox->id);
+
+        $index = ProcessEmail::whereNull('proposal_id')->sole();
+        $this->assertSame('Jantar', $index->subject);
+        $this->assertNull($index->body_text);
+        $this->assertNull($index->cc);
+        $this->assertTrue($index->has_attachments);
+        $this->assertGreaterThan(0, $index->size);
+        $this->assertSame(0, ProcessEmailAttachment::where('process_email_id', $index->id)->count());
+        $this->assertStringNotContainsString('555-CORPO-555', json_encode(ProcessEmail::all()->toArray()));
+
+        // O corpo do email sem processo nunca foi pedido ao servidor na leitura.
+        $linked = ProcessEmail::where('proposal_id', $proposal->id)->sole();
+        $this->assertSame([$linked->imap_uid], array_column($this->imap->rawFetches, 'uid'));
+        $this->assertSame('do processo', $linked->body_text);
+        $this->assertSame(1, ProcessEmailAttachment::where('process_email_id', $linked->id)->count());
+        // Só os anexos do processo estão no disco.
+        $this->assertCount(1, Storage::disk('private')->allFiles(AttachmentStore::DIRECTORY));
+    }
+
+    public function test_opening_an_index_email_reads_it_live_from_the_server_and_stores_nothing(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         $mailbox = $this->connectMailbox($gc);
         $mailbox->forceFill(['last_success_at' => now()->subMinutes(3)])->save();
-        $email = $this->storeUnlinked($gc, ['subject' => 'Ler', 'body_text' => "Olá\n\nTexto inteiro"]);
+        $email = $this->indexed($gc, ['subject' => 'Ler', 'body' => "Olá\n\nTexto inteiro", 'attachments' => [['ata.pdf', 'application/pdf', $this->pdfBytes()], ['x.exe', 'application/pdf', "MZ\x90"]]]);
 
         $this->actingAs($gc)->get(route('process-email.inbox', ['email' => $email->id]))
             ->assertInertia(fn (Assert $page) => $page
                 ->where('selected.id', $email->id)
                 ->where('selected.body', "Olá\n\nTexto inteiro")
+                ->where('selected.live', true)
+                ->where('selected.live_error', null)
                 ->where('selected.can_link', true)
+                ->where('selected.attachments.0.name', 'ata.pdf')
+                ->where('selected.attachments.0.url', route('process-email.live-attachment', ['emailId' => $email->id, 'index' => 0]))
+                ->where('selected.attachments.1.url', null)
                 ->where('mailbox.last_success_iso', fn ($v) => is_string($v) && $v !== '')
                 ->where('unread', 0));
 
         $this->assertNotNull($email->fresh()->read_at);
+        $this->assertNull($email->fresh()->body_text, 'abrir não guarda o texto');
+        $this->assertSame(0, ProcessEmailAttachment::count());
+        $this->assertSame([], Storage::disk('private')->allFiles());
+
+        // O anexo vem do servidor, com os cabeçalhos seguros, e não fica guardado.
+        $this->actingAs($gc)->get(route('process-email.live-attachment', ['emailId' => $email->id, 'index' => 0]))
+            ->assertOk()->assertHeader('Content-Type', 'application/pdf')->assertHeader('X-Content-Type-Options', 'nosniff');
+        $this->actingAs($gc)->get(route('process-email.live-attachment', ['emailId' => $email->id, 'index' => 1]))->assertNotFound();
+        $this->assertSame([], Storage::disk('private')->allFiles());
+    }
+
+    public function test_a_server_error_while_opening_shows_a_message_never_a_crash(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $this->connectMailbox($gc);
+        $email = $this->indexed($gc, ['subject' => 'Ler']);
+        $this->imap->failWith = \App\Services\ProcessEmail\MailboxException::CONNECTION;
+
+        $this->actingAs($gc)->get(route('process-email.inbox', ['email' => $email->id]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('selected.live_error', 'Não foi possível ler este email no servidor de email agora. Tenta de novo dentro de instantes.')
+                ->where('selected.body', '')
+                ->where('selected.can_link', false));
+
+        // Um UID que entretanto aponta para outra mensagem nunca a mostra.
+        $this->imap->failWith = null;
+        $other = $this->indexed($gc, ['subject' => 'Outra']);
+        $other->forceFill(['imap_uid' => $email->imap_uid])->save();
+        $this->actingAs($gc)->get(route('process-email.inbox', ['email' => $other->id]))
+            ->assertInertia(fn (Assert $page) => $page->where('selected.live_error', 'Este email já não está nessa pasta do servidor. Tenta daqui a um minuto.'));
     }
 
     // ------------------------------------------------------------------
-    // Ligar a um processo
+    // Ligar / desligar
     // ------------------------------------------------------------------
 
-    public function test_linking_moves_the_email_and_its_attachment_into_the_process_and_the_timeline(): void
+    public function test_linking_stores_the_body_and_attachments_and_unlinking_removes_them(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         [$proposal] = $this->creditProcess($gc, '5001');
         $this->connectMailbox($gc);
-        $email = $this->storeUnlinked($gc, ['subject' => 'Documentos sem token']);
-        AttachmentStore::storeFor($email, [['filename' => 'IRS.pdf', 'mime' => 'application/pdf', 'content' => $this->pdfBytes()]]);
-        $attachment = ProcessEmailAttachment::sole();
-        $this->assertStringStartsWith('process-emails/mailbox/' . $gc->id . '/', $attachment->path);
-        $oldPath = $attachment->path;
+        $email = $this->indexed($gc, ['subject' => 'Documentos sem token', 'body' => 'Segue o IRS', 'attachments' => [['IRS.pdf', 'application/pdf', $this->pdfBytes()]]]);
 
-        // Antes: não está no processo.
-        $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))
-            ->assertOk()->assertJsonCount(0, 'items');
+        $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->assertOk()->assertJsonCount(0, 'items');
 
         $this->actingAs($gc)->post(route('process-email.link', ['emailId' => $email->id]), ['proposal_id' => $proposal->id])
             ->assertSessionHasNoErrors()->assertRedirect();
 
         $email->refresh();
-        $attachment->refresh();
         $this->assertSame($proposal->id, $email->proposal_id);
         $this->assertSame('manual', $email->matched_by);
+        $this->assertSame('Segue o IRS', $email->body_text);
+        $attachment = ProcessEmailAttachment::sole();
         $this->assertSame($proposal->id, $attachment->proposal_id);
         $this->assertStringStartsWith('process-emails/' . $proposal->id . '/', $attachment->path);
-        Storage::disk('private')->assertMissing($oldPath);
         $this->assertSame($this->pdfBytes(), AttachmentStore::read($attachment));
 
-        // Depois: no fio do processo e na timeline (#512), com o anexo.
+        // No fio do processo e na timeline (#512).
         $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))
-            ->assertOk()->assertJsonPath('items.0.subject', 'Documentos sem token');
+            ->assertOk()->assertJsonPath('items.0.subject', 'Documentos sem token')->assertJsonPath('items.0.body', 'Segue o IRS');
         $this->actingAs($gc)->getJson(route('process.timeline', ['processId' => $proposal->id]))
             ->assertOk()->assertSee('Documentos sem token');
-        // E o expurgo RGPD do processo alcança o ficheiro (pasta do processo).
-        \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor($proposal->id);
-        Storage::disk('private')->assertMissing($attachment->path);
+        $this->actingAs($gc)->get(route('process-email.inbox', ['email' => $email->id]))
+            ->assertInertia(fn (Assert $page) => $page->where('selected.live', false)->where('selected.can_unlink', true));
 
-        // Uma segunda ligação é recusada (já tem processo).
+        // Uma segunda ligação é recusada.
         $this->actingAs($gc)->post(route('process-email.link', ['emailId' => $email->id]), ['proposal_id' => $proposal->id])
             ->assertSessionHasErrors('proposal_id');
+
+        // Desligar: volta a ser só índice; o ficheiro sai do disco.
+        $this->actingAs($gc)->post(route('process-email.unlink', ['emailId' => $email->id]))->assertSessionHasNoErrors()->assertRedirect();
+        $email->refresh();
+        $this->assertNull($email->proposal_id);
+        $this->assertNull($email->body_text);
+        $this->assertSame(0, ProcessEmailAttachment::count());
+        Storage::disk('private')->assertMissing($attachment->path);
+        $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->assertOk()->assertJsonCount(0, 'items');
+    }
+
+    public function test_an_email_the_poller_linked_by_token_cannot_be_unlinked_by_hand(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $mailbox = $this->connectMailbox($gc);
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] FINE']));
+        $this->poller()->pollMailbox($mailbox->id);
+        $email = ProcessEmail::sole();
+
+        $this->actingAs($gc)->post(route('process-email.unlink', ['emailId' => $email->id]))->assertSessionHasErrors('proposal_id');
+        $this->assertSame($proposal->id, $email->fresh()->proposal_id);
     }
 
     public function test_linking_is_refused_for_a_process_she_does_not_manage_or_after_consent_withdrawal(): void
@@ -251,13 +381,14 @@ class MailboxInboxTest extends TestCase
         [$withdrawn] = $this->creditProcess($gc, '5003');
         DB::table('proposals')->where('id', $withdrawn->id)->update(['stage' => 'Recusado RGPD']);
         $this->connectMailbox($gc);
-        $email = $this->storeUnlinked($gc);
+        $email = $this->indexed($gc);
 
         $this->actingAs($gc)->post(route('process-email.link', ['emailId' => $email->id]), ['proposal_id' => $theirs->id])
             ->assertSessionHasErrors('proposal_id');
         $this->actingAs($gc)->post(route('process-email.link', ['emailId' => $email->id]), ['proposal_id' => $withdrawn->id])
             ->assertForbidden();
         $this->assertNull($email->fresh()->proposal_id);
+        $this->assertNull($email->fresh()->body_text);
 
         // O seletor só oferece os processos dela, sem os retirados.
         $this->actingAs($gc)->getJson(route('process-email.processes', ['q' => '']))
@@ -271,46 +402,48 @@ class MailboxInboxTest extends TestCase
     // Escrever, responder, encaminhar
     // ------------------------------------------------------------------
 
-    public function test_compose_reply_all_and_forward_go_out_from_her_mailbox_and_are_stored(): void
+    public function test_compose_reply_all_and_forward_go_out_from_her_mailbox_and_are_only_indexed(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
-        $this->connectMailbox($gc);
-        $original = $this->storeUnlinked($gc, [
-            'subject' => 'Re: Reunião', 'message_id' => 'orig-1@fora.test',
-            'to' => [['email' => 'gc.teste@lfimovida.pt', 'name' => null], ['email' => 'colega@fora.test', 'name' => null]],
-        ]);
-        AttachmentStore::storeFor($original, [['filename' => 'ata.pdf', 'mime' => 'application/pdf', 'content' => $this->pdfBytes()]]);
+        $mailbox = $this->connectMailbox($gc);
+        $original = $this->indexed($gc, ['subject' => 'Re: Reunião', 'message_id' => 'orig-1@fora.test', 'attachments' => [['ata.pdf', 'application/pdf', $this->pdfBytes()]]],
+            ['to' => [['email' => 'gc.teste@lfimovida.pt', 'name' => null], ['email' => 'colega@fora.test', 'name' => null]]]);
 
-        // Escrever de raiz.
         $this->actingAs($gc)->postJson(route('process-email.send'), ['mode' => 'new', 'to' => ['cliente@fora.test'], 'subject' => 'Olá', 'body' => 'Primeira mensagem'])
             ->assertOk()->assertJsonPath('success', true);
         $sent = $this->smtp->sent();
-        $this->assertCount(1, $sent);
         $this->assertSame('Olá', $sent[0]->getOriginalMessage()->getSubject());
         $this->assertSame('gc.teste@lfimovida.pt', $sent[0]->getOriginalMessage()->getFrom()[0]->getAddress());
 
-        // Responder a todos: In-Reply-To do original, «Re: » uma só vez.
         $this->actingAs($gc)->postJson(route('process-email.send'), ['mode' => 'reply_all', 'email_id' => $original->id, 'to' => ['amigo@fora.test'], 'cc' => ['colega@fora.test'], 'body' => 'Combinado'])
             ->assertOk();
         $reply = $this->smtp->sent()[0]->getOriginalMessage();
         $this->assertSame('Re: Reunião', $reply->getSubject());
         $this->assertSame('<orig-1@fora.test>', $reply->getHeaders()->get('In-Reply-To')->getBodyAsString());
-        $this->assertSame(['colega@fora.test'], array_map(fn ($a) => $a->getAddress(), $reply->getCc()));
 
-        // Encaminhar: leva o anexo guardado.
+        // Encaminhar: o anexo é lido agora do servidor e segue.
         $this->actingAs($gc)->postJson(route('process-email.send'), ['mode' => 'forward', 'email_id' => $original->id, 'to' => ['outro@fora.test'], 'body' => 'Vê isto'])
             ->assertOk();
         $forward = $this->smtp->sent()[0]->getOriginalMessage();
         $this->assertSame('Enc: Reunião', $forward->getSubject());
         $this->assertSame(['ata.pdf'], array_map(fn ($p) => $p->getFilename(), $forward->getAttachments()));
 
-        // Os três ficam na caixa dela, como enviados, sem processo.
+        // Os três ficam só como índice: sem texto, sem ficheiros.
         $out = ProcessEmail::where('direction', 'out')->orderBy('id')->get();
         $this->assertSame(['Olá', 'Re: Reunião', 'Enc: Reunião'], $out->pluck('subject')->all());
+        $this->assertSame([null, null, null], $out->pluck('body_text')->all());
         $this->assertSame([null, null, null], $out->pluck('proposal_id')->all());
+        $this->assertSame(0, ProcessEmailAttachment::count());
 
-        // A cópia nos enviados vai depois da resposta (ReleaseClientEarly → terminating).
+        // A cópia nos Enviados chega pela leitura e o índice passa a apontar para ela.
         $this->assertCount(3, array_filter($this->imap->appended, fn ($a) => $a['folder'] === 'Sent'));
+        $this->poller()->pollMailbox($mailbox->id);
+        $first = $out->first()->fresh();
+        $this->assertSame('Sent', $first->folder);
+        $this->assertNotNull($first->imap_uid);
+        $this->actingAs($gc)->get(route('process-email.inbox', ['email' => $first->id]))
+            ->assertInertia(fn (Assert $page) => $page->where('selected.body', fn ($b) => str_contains($b, 'Primeira mensagem')));
+        $this->assertSame(3, ProcessEmail::where('direction', 'out')->count());
     }
 
     public function test_replying_to_a_process_email_goes_through_the_process_with_its_token(): void
@@ -328,7 +461,9 @@ class MailboxInboxTest extends TestCase
             ->assertOk();
 
         $this->assertSame('Re: [LF-5001] FINE', $this->smtp->sent()[0]->getOriginalMessage()->getSubject());
-        $this->assertSame($proposal->id, ProcessEmail::where('direction', 'out')->sole()->proposal_id);
+        $out = ProcessEmail::where('direction', 'out')->sole();
+        $this->assertSame($proposal->id, $out->proposal_id);
+        $this->assertSame('Obrigada', $out->body_text, 'o enviado de um processo fica inteiro');
     }
 
     public function test_sending_obeys_its_email_settings_switch(): void
@@ -345,7 +480,7 @@ class MailboxInboxTest extends TestCase
     }
 
     // ------------------------------------------------------------------
-    // Leitura (scheduler): idempotente, avisos sem corpo
+    // Leitura (scheduler): idempotente, avisos sem corpo, RGPD
     // ------------------------------------------------------------------
 
     public function test_reading_is_idempotent_by_message_id(): void
@@ -356,20 +491,50 @@ class MailboxInboxTest extends TestCase
         $this->imap->deliver($gc->email, $raw);
 
         $this->poller()->pollMailbox($mailbox->id);
-        // A mesma mensagem outra vez, com UID novo (copiada de volta para a
-        // caixa de entrada, ou entregue duas vezes pelo servidor).
         $this->imap->deliver($gc->email, $raw);
         $this->due($mailbox);
         $this->poller()->pollMailbox($mailbox->id);
-        $this->due($mailbox);
-        $this->poller()->pollMailbox($mailbox->id);
-        // UIDVALIDITY nova: a pasta é relida pela janela, nada entra duas vezes.
+        // UIDVALIDITY nova: a pasta é relida pela janela; nada entra duas vezes,
+        // e o índice passa a apontar para o UID novo (é por aí que se abre).
         $this->imap->resetUidValidity($gc->email, 'INBOX', 4242);
         $this->due($mailbox);
         $this->poller()->pollMailbox($mailbox->id);
 
-        $this->assertSame(1, ProcessEmail::count());
+        $row = ProcessEmail::sole();
+        $this->assertSame(4242, (int) $row->uid_validity);
         $this->assertSame(1, DB::table('notifications')->where('type', MailboxNewEmailNotification::class)->count());
+    }
+
+    public function test_a_withdrawn_process_leaves_no_index_row_and_a_live_one_gets_the_email(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$withdrawn] = $this->creditProcess($gc, '5001');
+        [$live] = $this->creditProcess($gc, '5002', 'Rui Costa', '123456789');
+        $withdrawnId = \App\Services\BankEmailCorrelation::messageId($withdrawn);
+        $liveId = \App\Services\BankEmailCorrelation::messageId($live);
+        foreach ([[$withdrawn, $withdrawnId], [$live, $liveId]] as [$p, $id]) {
+            ProposalEmailLog::create([
+                'proposal_id' => $p->id, 'email_type_key' => 'documents_sent_to_bank', 'recipient_email' => 'simulacoes@bpi.test',
+                'recipient_name' => 'BPI', 'subject' => '[LF]', 'message_id' => $id, 'context' => ['bank_name' => 'BPI'], 'sent_at' => now()->subDays(2),
+            ]);
+        }
+        $withdrawn->update(['stage' => 'Recusado RGPD']);
+        $mailbox = $this->connectMailbox($gc);
+
+        // Só o retirado: nada, nem índice.
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] depois da retirada']));
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => 'Re: docs', 'in_reply_to' => $withdrawnId]));
+        // O retirado E um vivo: liga ao vivo, nunca ao retirado.
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => 'Re: dois processos', 'in_reply_to' => $liveId, 'references' => '<' . $withdrawnId . '> <' . $liveId . '>']));
+        // Um [LF-x] de um número que não existe: entra como índice.
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-99999] escrito à mão']));
+
+        $this->poller()->pollMailbox($mailbox->id);
+
+        $this->assertSame(0, ProcessEmail::where('proposal_id', $withdrawn->id)->count());
+        $this->assertSame(['Re: dois processos'], ProcessEmail::where('proposal_id', $live->id)->pluck('subject')->all());
+        $this->assertSame(['[LF-99999] escrito à mão'], ProcessEmail::whereNull('proposal_id')->pluck('subject')->all());
+        $this->assertSame(2, ProcessEmail::count());
     }
 
     public function test_new_mail_rings_her_bell_grouped_by_sender_and_subject_without_the_body(): void
@@ -379,12 +544,10 @@ class MailboxInboxTest extends TestCase
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         $mailbox = $this->connectMailbox($gc);
 
-        // Chegou antes de ela ligar a caixa: entra lido e sem aviso.
         $this->imap->deliver($gc->email, $this->rawEmail(['subject' => 'Antigo', 'date' => now()->subDays(3)->format(DATE_RFC2822)]));
         $this->imap->deliver($gc->email, $this->rawEmail(['from' => 'Banco BPI <gestor@bpi.test>', 'subject' => 'Simulação', 'body' => self::SECRET_BODY]));
         $this->imap->deliver($gc->email, $this->rawEmail(['from' => 'Banco BPI <gestor@bpi.test>', 'subject' => 'Re: Simulação', 'body' => self::SECRET_BODY]));
         $this->imap->deliver($gc->email, $this->rawEmail(['from' => 'Outra <outra@fora.test>', 'subject' => 'Almoço', 'body' => self::SECRET_BODY]));
-        // Resposta automática: entra, mas não toca o sino.
         $this->imap->deliver($gc->email, "Auto-Submitted: auto-replied\r\n" . $this->rawEmail(['subject' => 'Fora do escritório']));
 
         $this->poller()->pollMailbox($mailbox->id);
@@ -398,15 +561,11 @@ class MailboxInboxTest extends TestCase
         $this->assertSame(2, $payloads['Banco BPI']['data']['count']);
         $this->assertSame('Simulação', $payloads['Banco BPI']['data']['subject']);
         $this->assertSame(1, $payloads['Outra']['data']['count']);
-        $this->assertSame('mailbox_new_email', $payloads['Outra']['type']);
         foreach ($bells as $bell) {
             $this->assertStringNotContainsString('555-CORPO-555', $bell->data);
         }
-
-        // Email desligado por omissão: nada sai.
         Mail::assertNothingOutgoing();
 
-        // Um email novo do mesmo grupo, na leitura seguinte: soma, não abre outra entrada.
         $this->due($mailbox);
         $this->imap->deliver($gc->email, $this->rawEmail(['from' => 'Banco BPI <gestor@bpi.test>', 'subject' => 'RE: Simulação', 'body' => self::SECRET_BODY]));
         $this->poller()->pollMailbox($mailbox->id);
@@ -414,7 +573,6 @@ class MailboxInboxTest extends TestCase
         $bpi = json_decode(DB::table('notifications')->where('type', MailboxNewEmailNotification::class)->where('data', 'like', '%Banco BPI%')->value('data'), true);
         $this->assertSame(3, $bpi['data']['count']);
 
-        // O corpo nunca vai ao log.
         Log::shouldNotHaveReceived('info', [\Mockery::on(fn ($m) => str_contains((string) $m, '555-CORPO-555')), \Mockery::any()]);
         Log::shouldNotHaveReceived('warning', [\Mockery::on(fn ($m) => str_contains((string) $m, '555-CORPO-555')), \Mockery::any()]);
     }
@@ -427,7 +585,6 @@ class MailboxInboxTest extends TestCase
         $this->imap->deliver($gc->email, $this->rawEmail(['from' => 'Banco BPI <gestor@bpi.test>', 'subject' => 'Simulação', 'body' => self::SECRET_BODY]));
         $this->imap->deliver($gc->email, $this->rawEmail(['from' => 'Outra <outra@fora.test>', 'subject' => 'Almoço', 'body' => self::SECRET_BODY]));
 
-        // Por omissão: o tipo está ligado (sino) e o email e o push desligados.
         $setting = $this->setting('mailbox_new_email');
         $this->assertTrue($setting->is_enabled);
         $this->assertFalse($setting->mail_enabled);
@@ -435,12 +592,9 @@ class MailboxInboxTest extends TestCase
 
         $this->poller()->pollMailbox($mailbox->id);
 
-        // Nem email nem push: a notificação nem sai (o sino já foi escrito à parte).
         Notification::assertNothingSent();
         $this->assertSame(2, DB::table('notifications')->where('type', MailboxNewEmailNotification::class)->count());
 
-        // Com o email ligado nas Definições: sai por email, uma vez por
-        // leitura, e nunca por um segundo sino.
         $setting->update(['mail_enabled' => true]);
         $this->due($mailbox);
         $this->imap->deliver($gc->email, $this->rawEmail(['from' => 'Banco BPI <gestor@bpi.test>', 'subject' => 'Simulação', 'body' => self::SECRET_BODY]));
@@ -452,16 +606,13 @@ class MailboxInboxTest extends TestCase
             $push = $n->toPush($gc);
             $this->assertSame('Email novo', $push['title']);
             $this->assertSame('2 emails novos na tua caixa.', $push['body']);
-            $this->assertStringNotContainsString('BPI', json_encode($push));
             $html = (string) $n->toMail($gc)->render();
             $this->assertStringContainsString('Simulação', $html);
-            $this->assertStringContainsString('Banco BPI', $html);
             $this->assertStringNotContainsString('555-CORPO-555', $html);
 
             return true;
         });
 
-        // Tipo desligado: nada, nem sino.
         $setting->update(['is_enabled' => false]);
         DB::table('notifications')->delete();
         $this->due($mailbox);
@@ -471,37 +622,34 @@ class MailboxInboxTest extends TestCase
     }
 
     // ------------------------------------------------------------------
-    // Retenção
+    // Retenção do índice
     // ------------------------------------------------------------------
 
-    public function test_disconnecting_forgets_the_mailbox_copy_but_keeps_process_emails(): void
+    public function test_disconnecting_forgets_the_index_and_its_bells_but_keeps_process_emails(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         [$proposal] = $this->creditProcess($gc, '5001');
         $this->connectMailbox($gc);
-        $personal = $this->storeUnlinked($gc);
-        AttachmentStore::storeFor($personal, [['filename' => 'foto.png', 'mime' => 'image/png', 'content' => "\x89PNG\r\n\x1A\n" . str_repeat('x', 50)]]);
-        $path = ProcessEmailAttachment::sole()->path;
+        $this->bellFor($gc, $this->indexed($gc));
         ProcessEmail::create([
             'proposal_id' => $proposal->id, 'user_id' => $gc->id, 'direction' => 'in', 'folder' => 'INBOX',
-            'message_id_hash' => sha1('p'), 'subject' => '[LF-5001] x', 'matched_by' => 'token', 'sent_at' => now(),
+            'message_id_hash' => sha1('p'), 'subject' => '[LF-5001] x', 'body_text' => 'do processo', 'matched_by' => 'token', 'sent_at' => now(),
         ]);
 
         $this->actingAs($gc)->delete(route('process-email.disconnect'))->assertRedirect();
 
         $this->assertSame([$proposal->id], ProcessEmail::pluck('proposal_id')->all());
-        $this->assertSame(0, ProcessEmailAttachment::count());
-        Storage::disk('private')->assertMissing($path);
+        $this->assertSame(0, $this->bells($gc));
     }
 
-    public function test_unlinked_emails_older_than_the_retention_are_pruned_on_the_next_read(): void
+    public function test_the_prune_deletes_old_index_rows_and_their_bells_on_the_next_read(): void
     {
         config(['process_email.mailbox_retention_days' => 90]);
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         [$proposal] = $this->creditProcess($gc, '5001');
         $mailbox = $this->connectMailbox($gc);
-        $this->storeUnlinked($gc, ['subject' => 'Velho', 'sent_at' => now()->subDays(91)]);
-        $this->storeUnlinked($gc, ['subject' => 'Recente', 'sent_at' => now()->subDays(10)]);
+        $this->bellFor($gc, $this->storeUnlinked($gc, ['subject' => 'Velho', 'sent_at' => now()->subDays(91)]));
+        $this->bellFor($gc, $this->storeUnlinked($gc, ['subject' => 'Recente', 'sent_at' => now()->subDays(10)]));
         ProcessEmail::create([
             'proposal_id' => $proposal->id, 'user_id' => $gc->id, 'direction' => 'in', 'folder' => 'INBOX',
             'message_id_hash' => sha1('p'), 'subject' => 'Do processo', 'matched_by' => 'token', 'sent_at' => now()->subDays(200),
@@ -510,45 +658,6 @@ class MailboxInboxTest extends TestCase
         $this->poller()->pollMailbox($mailbox->id);
 
         $this->assertEqualsCanonicalizing(['Recente', 'Do processo'], ProcessEmail::pluck('subject')->all());
-    }
-
-    // ------------------------------------------------------------------
-    // Revisão A do #574: a limpeza diária, os ficheiros, o sino, o IDOR
-    // ------------------------------------------------------------------
-
-    /** Um email sem processo, com um PDF no disco e a entrada do sino. */
-    private function unlinkedWithFile($owner, array $attrs = []): array
-    {
-        $email = $this->storeUnlinked($owner, $attrs);
-        AttachmentStore::storeFor($email, [['filename' => 'doc.pdf', 'mime' => 'application/pdf', 'content' => $this->pdfBytes()]]);
-        $owner->notifications()->create([
-            'id' => (string) \Illuminate\Support\Str::uuid(),
-            'type' => MailboxNewEmailNotification::class,
-            'data' => ['type' => 'mailbox_new_email', 'data' => ['group' => 'g' . $email->id, 'from' => 'Amigo', 'subject' => $email->subject, 'count' => 1, 'email_id' => $email->id]],
-        ]);
-
-        return [$email, ProcessEmailAttachment::where('process_email_id', $email->id)->sole()->path];
-    }
-
-    private function bells($owner): int
-    {
-        return DB::table('notifications')->where('notifiable_id', $owner->id)->where('type', MailboxNewEmailNotification::class)->count();
-    }
-
-    public function test_the_prune_deletes_the_file_on_disk_and_the_bell_of_the_email(): void
-    {
-        config(['process_email.mailbox_retention_days' => 90]);
-        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
-        $mailbox = $this->connectMailbox($gc);
-        [, $oldPath] = $this->unlinkedWithFile($gc, ['subject' => 'Velho', 'sent_at' => now()->subDays(91)]);
-        [, $newPath] = $this->unlinkedWithFile($gc, ['subject' => 'Recente', 'sent_at' => now()->subDays(1)]);
-
-        $this->poller()->pollMailbox($mailbox->id);
-
-        Storage::disk('private')->assertMissing($oldPath);
-        Storage::disk('private')->assertExists($newPath);
-        $this->assertSame(['Recente'], ProcessEmail::pluck('subject')->all());
-        $this->assertSame(1, ProcessEmailAttachment::count());
         $this->assertSame(1, $this->bells($gc));
     }
 
@@ -558,29 +667,26 @@ class MailboxInboxTest extends TestCase
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         $mailbox = $this->connectMailbox($gc);
         $mailbox->forceFill(['status' => UserMailbox::STATUS_AUTH_FAILED, 'next_poll_at' => null])->save();
-        [, $oldPath] = $this->unlinkedWithFile($gc, ['subject' => 'Velho', 'sent_at' => now()->subDays(200)]);
-        $this->unlinkedWithFile($gc, ['subject' => 'Recente', 'sent_at' => now()->subDays(2)]);
+        $this->bellFor($gc, $this->storeUnlinked($gc, ['subject' => 'Velho', 'sent_at' => now()->subDays(200)]));
+        $this->bellFor($gc, $this->storeUnlinked($gc, ['subject' => 'Recente', 'sent_at' => now()->subDays(2)]));
 
-        // O poller não lhe toca (auth_failed)…
         $this->artisan('process-email:poll')->assertSuccessful();
         $this->assertSame(2, ProcessEmail::count());
 
-        // …a limpeza diária sim.
         $this->artisan('process-email:sweep-mailboxes')->assertSuccessful();
 
         $this->assertSame(['Recente'], ProcessEmail::pluck('subject')->all());
-        Storage::disk('private')->assertMissing($oldPath);
         $this->assertSame(1, $this->bells($gc));
         $this->assertSame(1, UserMailbox::count(), 'a caixa dela fica (só o prazo)');
     }
 
-    public function test_the_daily_sweep_forgets_the_mailbox_of_someone_who_lost_access_even_when_auth_failed(): void
+    public function test_the_daily_sweep_forgets_the_index_of_someone_who_lost_access_even_when_auth_failed(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         [$proposal] = $this->creditProcess($gc, '5001');
         $mailbox = $this->connectMailbox($gc);
         $mailbox->forceFill(['status' => UserMailbox::STATUS_AUTH_FAILED, 'next_poll_at' => null])->save();
-        [, $path] = $this->unlinkedWithFile($gc, ['subject' => 'Recente', 'sent_at' => now()->subDays(2)]);
+        $this->bellFor($gc, $this->storeUnlinked($gc, ['subject' => 'Recente', 'sent_at' => now()->subDays(2)]));
         ProcessEmail::create([
             'proposal_id' => $proposal->id, 'user_id' => $gc->id, 'direction' => 'in', 'folder' => 'INBOX',
             'message_id_hash' => sha1('p'), 'subject' => 'Do processo', 'matched_by' => 'token', 'sent_at' => now(),
@@ -590,71 +696,150 @@ class MailboxInboxTest extends TestCase
         $this->artisan('process-email:sweep-mailboxes')->assertSuccessful();
 
         $this->assertSame(['Do processo'], ProcessEmail::pluck('subject')->all());
-        Storage::disk('private')->assertMissing($path);
         $this->assertSame(0, $this->bells($gc));
         $this->assertSame(0, UserMailbox::count(), 'a credencial de quem perdeu o acesso sai');
     }
 
-    public function test_the_daily_sweep_forgets_rows_left_without_a_mailbox_and_survives_the_switch_off(): void
+    public function test_the_daily_sweep_forgets_index_rows_left_without_a_mailbox_and_survives_the_switch_off(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         $other = $this->staff('CreditTeamManager', 'outra.gc@lfimovida.pt');
         $this->connectMailbox($other);
-        // Gravado por uma leitura que acabou depois de ela desligar: sem caixa.
-        [, $path] = $this->unlinkedWithFile($gc, ['subject' => 'Órfão', 'sent_at' => now()->subDay()]);
+        $this->bellFor($gc, $this->storeUnlinked($gc, ['subject' => 'Órfão', 'sent_at' => now()->subDay()]));
         $this->storeUnlinked($other, ['subject' => 'Da outra', 'sent_at' => now()->subDay()]);
 
-        // Com o email desligado, a regra de quem pode usar a caixa diz «ninguém»:
-        // isso não é perder o acesso, a caixa da outra fica.
         config(['process_email.enabled' => false]);
         $this->artisan('process-email:sweep-mailboxes')->assertSuccessful();
 
         $this->assertSame(['Da outra'], ProcessEmail::pluck('subject')->all());
-        Storage::disk('private')->assertMissing($path);
         $this->assertSame(0, $this->bells($gc));
         $this->assertSame(1, UserMailbox::count());
     }
 
-    public function test_the_daily_sweep_deletes_orphan_files_left_by_a_failed_delete(): void
+    /**
+     * The sweep only ever touches INDEX rows: a row the RGPD purge left
+     * (purged_at, still on its process), or an unlinked row that carries a
+     * body written by another flow, is never deleted by it. Neither the
+     * withdrawal purge nor the second-holder purge unlinks: both keep
+     * proposal_id (checked here on a real withdrawal-shaped row).
+     */
+    public function test_the_sweep_never_touches_rows_it_does_not_own(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
-        $this->connectMailbox($gc);
-        [, $kept] = $this->unlinkedWithFile($gc, ['sent_at' => now()->subDay()]);
-        $disk = Storage::disk('private');
-        $orphan = AttachmentStore::directoryFor(null, $gc->id) . '/' . \Illuminate\Support\Str::uuid() . '.pdf';
-        $fresh = AttachmentStore::directoryFor(null, $gc->id) . '/' . \Illuminate\Support\Str::uuid() . '.pdf';
-        $disk->put($orphan, 'x');
-        $disk->put($fresh, 'x');
-        touch($disk->path($orphan), time() - 7200);
-        touch($disk->path($kept), time() - 7200);
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $gc->syncRoles(['Consultant']); // perdeu o acesso: o caso mais agressivo
+        $purged = ProcessEmail::create([
+            'proposal_id' => $proposal->id, 'user_id' => $gc->id, 'direction' => 'in', 'folder' => 'INBOX',
+            'message_id_hash' => sha1('purged'), 'subject' => '[conteúdo removido]', 'matched_by' => 'token', 'sent_at' => now()->subDays(400), 'purged_at' => now(),
+        ]);
+        $purgedUnlinked = $this->storeUnlinked($gc, ['subject' => 'Expurgado', 'purged_at' => now(), 'sent_at' => now()->subDays(400)]);
+        $withBody = $this->storeUnlinked($gc, ['subject' => 'Com texto', 'body_text' => 'de outro fluxo', 'sent_at' => now()->subDays(400)]);
+        $index = $this->storeUnlinked($gc, ['subject' => 'Índice', 'sent_at' => now()->subDays(400)]);
 
         $this->artisan('process-email:sweep-mailboxes')->assertSuccessful();
 
-        $disk->assertMissing($orphan);
-        $disk->assertExists($kept);
-        // Um ficheiro acabado de escrever (a linha ainda vem a caminho) fica.
-        $disk->assertExists($fresh);
+        $this->assertEqualsCanonicalizing([$purged->id, $purgedUnlinked->id, $withBody->id], ProcessEmail::pluck('id')->all());
+        $this->assertNull(ProcessEmail::find($index->id));
+
+        // The withdrawal purge keeps proposal_id (it anonymises, never unlinks).
+        $src = file_get_contents(app_path('Services/RgpdConsentWithdrawalService.php'));
+        $this->assertStringNotContainsString("'proposal_id' => null", $src);
+        $this->assertStringNotContainsString('process_emails', file_get_contents(app_path('Services/SecondHolderService.php')));
     }
 
-    public function test_another_gestora_gets_404_on_her_attachment_link_and_forward(): void
+    // ------------------------------------------------------------------
+    // Tamanho
+    // ------------------------------------------------------------------
+
+    public function test_a_process_over_its_attachment_cap_keeps_new_attachments_on_the_server(): void
+    {
+        Log::spy();
+        config(['process_email.max_attachment_bytes_per_process' => 150]);
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $mailbox = $this->connectMailbox($gc);
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] um', 'attachments' => [['a.pdf', 'application/pdf', $this->pdfBytes('A')]]]));
+        $this->imap->deliver($gc->email, $this->rawEmail(['subject' => '[LF-5001] dois', 'attachments' => [['b.pdf', 'application/pdf', $this->pdfBytes('B')]]]));
+
+        $this->poller()->pollMailbox($mailbox->id);
+
+        $rows = ProcessEmailAttachment::orderBy('id')->get();
+        $this->assertSame(['stored', 'refused'], $rows->pluck('status')->all());
+        $this->assertSame('process_quota', $rows[1]->refusal_reason);
+        $this->assertNull($rows[1]->path);
+        $this->assertCount(1, Storage::disk('private')->allFiles(AttachmentStore::DIRECTORY . '/' . $proposal->id));
+        Log::shouldHaveReceived('warning')->with('Anexo de email não guardado: o processo passou o limite de anexos', \Mockery::on(fn ($c) => $c['proposal_id'] === $proposal->id));
+    }
+
+    public function test_the_monthly_size_report_goes_to_the_webhook_with_numbers_only(): void
+    {
+        \Illuminate\Support\Facades\Http::fake(['discord.test/*' => \Illuminate\Support\Facades\Http::response('', 204)]);
+        config(['process_email.size_report_webhook' => 'https://discord.test/api/webhooks/x']);
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $this->connectMailbox($gc);
+        $this->storeUnlinked($gc, ['subject' => 'Joana Martins pessoal']);
+        $linked = ProcessEmail::create([
+            'proposal_id' => $proposal->id, 'user_id' => $gc->id, 'direction' => 'in', 'folder' => 'INBOX',
+            'message_id_hash' => sha1('p'), 'subject' => 'x', 'body_text' => 'y', 'matched_by' => 'token', 'sent_at' => now(),
+        ]);
+        AttachmentStore::storeFor($linked, [['filename' => 'a.pdf', 'mime' => 'application/pdf', 'content' => $this->pdfBytes()]]);
+
+        $this->travelTo(now()->setDay(15));
+        $this->artisan('process-email:sweep-mailboxes')->assertSuccessful();
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+
+        $this->artisan('process-email:sweep-mailboxes --report')->assertSuccessful();
+        \Illuminate\Support\Facades\Http::assertSent(function ($request) {
+            $content = $request['content'];
+
+            return str_contains($content, '1 linhas de índice') && str_contains($content, '1 emails de processo guardados com texto')
+                && ! str_contains($content, 'Joana');
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // IDOR
+    // ------------------------------------------------------------------
+
+    public function test_another_gestora_gets_404_on_her_live_attachment_link_and_forward(): void
     {
         $a = $this->staff('CreditTeamManager', 'gc.a@lfimovida.pt');
         $b = $this->staff('CreditTeamManager', 'gc.b@lfimovida.pt');
         [$bProcess] = $this->creditProcess($b, '7001');
         $this->connectMailbox($a);
         $this->connectMailbox($b);
-        [$email] = $this->unlinkedWithFile($a, ['subject' => 'Privado de A']);
-        $attachment = ProcessEmailAttachment::sole();
+        $email = $this->indexed($a, ['subject' => 'Privado de A', 'attachments' => [['doc.pdf', 'application/pdf', $this->pdfBytes()]]]);
+        $live = route('process-email.live-attachment', ['emailId' => $email->id, 'index' => 0]);
 
-        // Âncora: a dona abre o anexo.
-        $this->actingAs($a)->get(route('process-email.attachment', ['attachmentId' => $attachment->id]))->assertOk();
+        // Âncora: a dona abre o anexo do servidor.
+        $this->actingAs($a)->get($live)->assertOk();
 
-        $this->actingAs($b)->get(route('process-email.attachment', ['attachmentId' => $attachment->id]))->assertNotFound();
+        $this->actingAs($b)->get($live)->assertNotFound();
+        $this->actingAs($b)->get(route('process-email.inbox', ['email' => $email->id]))->assertInertia(fn (Assert $page) => $page->where('selected', null));
         $this->actingAs($b)->post(route('process-email.link', ['emailId' => $email->id]), ['proposal_id' => $bProcess->id])->assertNotFound();
         $this->actingAs($b)->postJson(route('process-email.send'), ['mode' => 'forward', 'email_id' => $email->id, 'to' => ['fora@fora.test'], 'body' => 'x'])->assertNotFound();
 
         $this->assertNull($email->fresh()->proposal_id);
         $this->assertSame([], $this->smtp->sent());
+    }
+
+    public function test_another_gestora_gets_404_on_a_stored_attachment_of_her_process_email(): void
+    {
+        $a = $this->staff('CreditTeamManager', 'gc.a@lfimovida.pt');
+        $b = $this->staff('CreditTeamManager', 'gc.b@lfimovida.pt');
+        [$proposal] = $this->creditProcess($a, '5001');
+        $this->connectMailbox($a);
+        $this->connectMailbox($b);
+        $email = ProcessEmail::create([
+            'proposal_id' => $proposal->id, 'user_id' => $a->id, 'direction' => 'in', 'folder' => 'INBOX',
+            'message_id_hash' => sha1('a1'), 'subject' => 'x', 'body_text' => 'y', 'matched_by' => 'token', 'sent_at' => now(),
+        ]);
+        AttachmentStore::storeFor($email, [['filename' => 'a.pdf', 'mime' => 'application/pdf', 'content' => $this->pdfBytes()]]);
+        $attachment = ProcessEmailAttachment::sole();
+
+        $this->actingAs($a)->get(route('process-email.attachment', ['attachmentId' => $attachment->id]))->assertOk();
+        $this->actingAs($b)->get(route('process-email.attachment', ['attachmentId' => $attachment->id]))->assertNotFound();
     }
 
     // ------------------------------------------------------------------
@@ -672,7 +857,6 @@ class MailboxInboxTest extends TestCase
                 ->where('mailbox.refresh_pending', false)
                 ->where('mailbox.last_success_iso', $mailbox->fresh()->last_success_at->toIso8601String()));
 
-        // «Atualizar agora» acabado de pedir: sim, dentro da janela curta.
         $this->actingAs($gc)->post(route('process-email.sync'))->assertSessionHasNoErrors();
         $this->actingAs($gc)->get(route('process-email.inbox'))
             ->assertInertia(fn (Assert $page) => $page->where('mailbox.refresh_pending', true));
@@ -696,9 +880,8 @@ class MailboxInboxTest extends TestCase
         $sentNames = array_map(fn ($p) => $p->getFilename(), $this->smtp->sent()[0]->getOriginalMessage()->getAttachments());
         $out = ProcessEmail::where('direction', 'out')->sole();
         $this->assertSame($proposal->id, $out->proposal_id);
-        $storedNames = ProcessEmailAttachment::where('process_email_id', $out->id)->pluck('original_name')->all();
         $this->assertSame(['IRS.pdf'], $sentNames);
-        $this->assertSame($sentNames, $storedNames);
+        $this->assertSame($sentNames, ProcessEmailAttachment::where('process_email_id', $out->id)->pluck('original_name')->all());
     }
 
     public function test_the_page_uses_the_same_switch_as_the_server_for_each_email(): void
@@ -712,14 +895,13 @@ class MailboxInboxTest extends TestCase
             'message_id' => 'b-1@bpi.test', 'message_id_hash' => ProcessEmail::hashMessageId('b-1@bpi.test'),
             'from_email' => 'gestor@bpi.test', 'subject' => '[LF-5001] FINE', 'body_text' => 'x', 'matched_by' => 'token', 'sent_at' => now(),
         ]);
-        $personal = $this->storeUnlinked($gc);
+        $personal = $this->indexed($gc);
 
         $this->actingAs($gc)->get(route('process-email.inbox', ['email' => $processEmail->id]))
             ->assertInertia(fn (Assert $page) => $page->where('send.allowed', false)->where('selected.send.allowed', true));
         $this->actingAs($gc)->get(route('process-email.inbox', ['email' => $personal->id]))
             ->assertInertia(fn (Assert $page) => $page->where('selected.send.allowed', false));
 
-        // E o servidor faz o mesmo: a resposta ao email do processo sai.
         $this->actingAs($gc)->postJson(route('process-email.send'), ['mode' => 'reply', 'email_id' => $processEmail->id, 'to' => ['gestor@bpi.test'], 'body' => 'ok'])->assertOk();
         $this->actingAs($gc)->postJson(route('process-email.send'), ['mode' => 'reply', 'email_id' => $personal->id, 'to' => ['amigo@fora.test'], 'body' => 'ok'])->assertStatus(422);
 

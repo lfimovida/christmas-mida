@@ -88,8 +88,8 @@ class ProcessEmailMatcher
      *  - responde a um email nosso (um id lf.<processo>.… do nosso domínio,
      *    ou um email guardado num processo) cujo processo foi retirado ou já
      *    não existe;
-     *  - o assunto tem um token [LF-…] de um processo retirado, ou de um
-     *    número/«P<id>» que já não existe (só a plataforma escreve tokens).
+     *  - o assunto tem um token [LF-…] de um processo retirado (um número que
+     *    não existe não recusa: fica como linha de índice, sem corpo).
      *
      * Para RECUSAR basta a forma do id (não é autenticação: o pior que um id
      * forjado faz é o email não entrar na cópia da caixa — continua no servidor
@@ -140,7 +140,10 @@ class ProcessEmailMatcher
             $stages = preg_match('/^P(\d+)$/i', $reference, $m)
                 ? Proposal::whereKey((int) $m[1])->pluck('stage')
                 : Proposal::where('number', $reference)->pluck('stage');
-            if ($stages->isEmpty() || $stages->contains('Recusado RGPD')) {
+            // Um número que não existe NÃO recusa (revisão A, ronda 2): um
+            // «[LF-x]» escrito à mão por qualquer pessoa ficava fora da caixa.
+            // O processo apagado apanha-se pelas respostas aos nossos ids.
+            if ($stages->contains('Recusado RGPD')) {
                 return true;
             }
         }

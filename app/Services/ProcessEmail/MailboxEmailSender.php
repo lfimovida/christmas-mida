@@ -25,8 +25,10 @@ use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
  *    desvio de testes (MAIL_OVERRIDE_RECIPIENT), como todo o email.
  *  - Numa resposta, In-Reply-To/References do email respondido; num
  *    encaminhamento, os anexos que a plataforma guardou do original.
- *  - Fica gravado na caixa dela (sem processo) e a cópia vai para a pasta dos
- *    enviados DEPOIS da resposta ao browser (ReleaseClientEarly: em mod_php um
+ *  - Fica só como linha de ÍNDICE na caixa dela (regra do André, 07/10: sem
+ *    processo, o texto não fica na plataforma; lê-se dos Enviados quando ela
+ *    o abre) e a cópia vai para a pasta dos enviados DEPOIS da resposta ao
+ *    browser (ReleaseClientEarly: em mod_php um
  *    defer() não liberta o cliente). A cópia volta pela leitura seguinte e a
  *    deduplicação por Message-ID não a grava duas vezes.
  */

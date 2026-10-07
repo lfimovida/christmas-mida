@@ -34,10 +34,22 @@ class ProcessEmail extends Model
         'to'        => 'array',
         'cc'        => 'array',
         'truncated' => 'boolean',
+        'has_attachments' => 'boolean',
         'sent_at'   => 'datetime',
         'read_at'   => 'datetime',
         'purged_at' => 'datetime',
     ];
+
+    /**
+     * Uma linha de ÍNDICE da caixa (LF-100454): sem processo, sem texto, não
+     * expurgada. É só isto que a limpeza da caixa (MailboxRetention) alcança:
+     * uma linha que outro fluxo ou o expurgo RGPD deixou de propósito (com
+     * texto, ou com purged_at) nunca é apagada por ela.
+     */
+    public function scopeIndexOnly($query)
+    {
+        return $query->whereNull('proposal_id')->whereNull('body_text')->whereNull('purged_at');
+    }
 
     public function proposal()
     {
