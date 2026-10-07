@@ -67,7 +67,7 @@ class DynamicSettingsController extends Controller
         ]);
         $status = $this->service->decide($proposal, Auth::user(), $data['action'], $data['note'] ?? null);
 
-        return back()->with($status === 'stale' ? 'warning' : 'success',
+        return redirect()->route('admin.dynamic-settings.index', ['proposal' => $proposal], 303)->with($status === 'stale' ? 'warning' : 'success',
             $status === 'stale' ? 'A proposta ficou desatualizada e não foi aplicada.' : 'Decisão registada.');
     }
 }
