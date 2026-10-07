@@ -139,10 +139,12 @@ class WhatsAppWebhookReleaseEarlyTest extends TestCase
         $response = $this->postInbound('wamid.IN-release-1')->assertOk();
 
         // O handle() já devolve Content-Length + Connection: close à mão
-        // (LF-100371); o que só o ReleaseClientEarly acrescenta é tirar o
-        // pedido do mod_deflate (no-gzip, que traria o Content-Length abaixo)
-        // e fazer o PHP sobreviver à ligação fechada pela Meta para o alerta
-        // correr até ao fim. Este último é o que se observa fora do Apache.
+        // (LF-100371) e o mod_deflate da imagem não comprime JSON, por isso a
+        // Meta já recebia o 200 em ~7 ms antes deste PR (medido em
+        // php:8.2-apache). O que só o ReleaseClientEarly acrescenta, e o único
+        // que este teste discrimina, é o ignore_user_abort (o alerta sobrevive
+        // ao fecho da ligação pela Meta). As três asserções de cabeçalhos
+        // abaixo guardam o LF-100371, não este PR.
         $this->assertTrue((bool) ignore_user_abort(), 'o pedido ficou preparado para o alerta sobreviver ao fecho da ligação');
 
         $response->assertHeader('Content-Length', (string) strlen((string) $response->getContent()));
@@ -161,10 +163,13 @@ class WhatsAppWebhookReleaseEarlyTest extends TestCase
         ReleaseClientEarly::$sapi = 'apache2handler';
         $this->postInbound('wamid.IN-replay')->assertOk();
         Notification::assertCount(2);
+        $bellsAfterFirst = \Illuminate\Support\Facades\DB::table('notifications')->count();
 
         $this->postInbound('wamid.IN-replay')->assertOk();
 
         $this->assertSame(1, WhatsAppMessage::where('wa_message_id', 'wamid.IN-replay')->count());
         Notification::assertCount(2);
+        // O sino é escrito diretamente na BD (writeBell), fora do Notification::fake.
+        $this->assertSame($bellsAfterFirst, \Illuminate\Support\Facades\DB::table('notifications')->count(), 'a repetição não escreve um segundo sino');
     }
 }
