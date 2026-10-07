@@ -14,6 +14,7 @@ use App\Services\DocumentStorageService;
 use App\Services\EmailNotificationService;
 use App\Services\MockModeService;
 use App\Services\ProcessClientEmailService;
+use App\Services\ProcessEmail\ClientEmailMailbox;
 use App\Support\GcSenderFallback;
 use App\Support\ProcessManagementAccess;
 use Illuminate\Http\JsonResponse;
@@ -73,7 +74,7 @@ class ProcessClientEmailController extends Controller
     }
 
     /** Validar documentos e fechar links: a gestão de crédito (a regra do canManageDocsValidation). */
-    private static function canManageLinks($user, Proposal $proposal): bool
+    public static function canManageLinks($user, Proposal $proposal): bool
     {
         $role = $user->getRoleNames()->first();
 
@@ -142,48 +143,15 @@ class ProcessClientEmailController extends Controller
             ->orderByDesc('sent_at')
             ->limit(30)
             ->get()
-            ->map(function (ProcessClientEmail $e) use ($proposal, $canViewDocuments, $canValidate) {
-                $sent = $e->attachments->whereIn('source', [ProcessClientEmailAttachment::SOURCE_UPLOAD, ProcessClientEmailAttachment::SOURCE_DOCUMENT]);
-
-                return [
-                    'id'         => $e->id,
-                    'subject'    => $e->subject,
-                    'sent_at'    => $e->sent_at?->format('d-m-Y H:i'),
-                    'sent_by'    => $e->sender?->name,
-                    'to'         => collect($e->recipients ?? [])->map(fn ($r) => ($r['cc'] ?? false ? 'Cópia: ' : '') . ($r['name'] ?: $r['email']))->values()->all(),
-                    'attachments_count' => $sent->count(),
-                    'attachments' => $canViewDocuments ? $sent->map(fn ($a) => $a->original_name ?: 'Anexo')->values()->all() : [],
-                    // Um link por titular, cada um com o que esse titular devolveu.
-                    'links' => $e->links->where('status', ProcessClientEmailLink::STATUS_SENT)->values()->map(function (ProcessClientEmailLink $l) use ($e, $proposal, $canViewDocuments, $canValidate) {
-                        $replies = $e->attachments
-                            ->where('source', ProcessClientEmailAttachment::SOURCE_REPLY)
-                            ->where('process_client_email_link_id', $l->id)
-                            ->filter(fn ($a) => $a->document);
-                        $state = self::linkState($l, $proposal, $e);
-
-                        return [
-                            'id'          => $l->id,
-                            'recipient'   => $l->recipient_name ?: $l->recipient_email,
-                            'state'       => $state,
-                            'expires_at'  => $l->expires_at?->format('d-m-Y'),
-                            'last_reply_at' => $l->last_reply_at?->format('d-m-Y H:i'),
-                            'files_count' => (int) $l->files_count,
-                            'can_close'   => $canValidate && $state === 'open',
-                            'documents'   => $canViewDocuments ? $replies->map(fn ($a) => [
-                                'id'            => $a->document->id,
-                                'name'          => $a->document->name,
-                                'review_status' => $a->document->purged_at ? 'purged' : ($a->document->review_status ?: 'pending'),
-                                'view_url'      => $a->document->purged_at ? null : $a->document->viewUrl(),
-                            ])->values()->all() : [],
-                        ];
-                    })->all(),
-                ];
-            })->values()->all();
+            ->map(fn (ProcessClientEmail $e) => self::emailPayload($e, $proposal, $canViewDocuments, $canValidate))
+            ->values()->all();
 
         return response()->json([
             'refusal'          => self::refusal($proposal),
             'subject_default'  => 'Processo nº ' . self::processLabel($proposal) . ' — ',
             'sender'           => $sender ? ['name' => $sender['name'] ?? null, 'address' => $sender['address'], 'is_gc' => (bool) ($sender['is_gc'] ?? false)] : null,
+            // LF-1469: com a caixa de quem escreve ligada, sai por ela (o aviso do modal diz qual).
+            'mailbox'          => ($box = ClientEmailMailbox::usableFor($user, $proposal)) ? ['address' => $box['mailbox']->email, 'name' => $user->name] : null,
             'recipients'       => $recipients,
             'can_attach_documents' => $canViewDocuments,
             'documents'        => $documents,
@@ -203,6 +171,53 @@ class ProcessClientEmailController extends Controller
             'can_validate'     => $canValidate && $canViewDocuments,
             'emails'           => $emails,
         ]);
+    }
+
+    /**
+     * Um email ao cliente como o compositor e a timeline o mostram (LF-1469:
+     * a mesma forma nos dois sítios): os destinatários, os anexos e, por
+     * titular, o estado do link e o que ele devolveu. Os anexos e os
+     * documentos só para quem vê os documentos do processo.
+     *
+     * Espera as relações attachments.document, sender e links carregadas.
+     */
+    public static function emailPayload(ProcessClientEmail $e, Proposal $proposal, bool $canViewDocuments, bool $canValidate): array
+    {
+        $sent = $e->attachments->whereIn('source', [ProcessClientEmailAttachment::SOURCE_UPLOAD, ProcessClientEmailAttachment::SOURCE_DOCUMENT]);
+
+        return [
+            'id'         => $e->id,
+            'subject'    => $e->subject,
+            'sent_at'    => $e->sent_at?->format('d-m-Y H:i'),
+            'sent_by'    => $e->sender?->name,
+            'to'         => collect($e->recipients ?? [])->map(fn ($r) => ($r['cc'] ?? false ? 'Cópia: ' : '') . ($r['name'] ?: $r['email']))->values()->all(),
+            'attachments_count' => $sent->count(),
+            'attachments' => $canViewDocuments ? $sent->map(fn ($a) => $a->original_name ?: 'Anexo')->values()->all() : [],
+            // Um link por titular, cada um com o que esse titular devolveu.
+            'links' => $e->links->where('status', ProcessClientEmailLink::STATUS_SENT)->values()->map(function (ProcessClientEmailLink $l) use ($e, $proposal, $canViewDocuments, $canValidate) {
+                $replies = $e->attachments
+                    ->where('source', ProcessClientEmailAttachment::SOURCE_REPLY)
+                    ->where('process_client_email_link_id', $l->id)
+                    ->filter(fn ($a) => $a->document);
+                $state = self::linkState($l, $proposal, $e);
+
+                return [
+                    'id'          => $l->id,
+                    'recipient'   => $l->recipient_name ?: $l->recipient_email,
+                    'state'       => $state,
+                    'expires_at'  => $l->expires_at?->format('d-m-Y'),
+                    'last_reply_at' => $l->last_reply_at?->format('d-m-Y H:i'),
+                    'files_count' => (int) $l->files_count,
+                    'can_close'   => $canValidate && $state === 'open',
+                    'documents'   => $canViewDocuments ? $replies->map(fn ($a) => [
+                        'id'            => $a->document->id,
+                        'name'          => $a->document->name,
+                        'review_status' => $a->document->purged_at ? 'purged' : ($a->document->review_status ?: 'pending'),
+                        'view_url'      => $a->document->purged_at ? null : $a->document->viewUrl(),
+                    ])->values()->all() : [],
+                ];
+            })->all(),
+        ];
     }
 
     public function send(Request $request, $id): JsonResponse
@@ -411,22 +426,63 @@ class ProcessClientEmailController extends Controller
         $footerContact = $proposal->footerContact();
         $processNumber = self::processLabel($proposal);
         $gcSender = ! empty($sender['is_gc']) ? $sender : null;
-        $deliver = function (array $toRecipients, ?string $replyUrl, ?string $deadline, string $messageId, ?string $copyFor = null) use ($email, $files, $processNumber, $footerContact, $sender, $gcSender, $proposal) {
+        $build = fn (?array $from, array $toRecipients, ?string $replyUrl, ?string $deadline, string $messageId, ?string $copyFor) => new ProcessClientEmailMail(
+            subjectLine: $email->subject,
+            bodyText: $email->body,
+            processNumber: $processNumber,
+            toRecipients: $toRecipients,
+            files: $files,
+            replyUrl: $replyUrl,
+            replyDeadline: $deadline,
+            footerContact: $footerContact,
+            clientSender: $from,
+            outgoingMessageId: $messageId,
+            copyFor: $copyFor,
+        );
+
+        // LF-1469 (decisão 2): com a caixa de quem envia ligada e utilizável, o
+        // email sai pelo SMTP dela; sem ela, pela plataforma como antes (em nome
+        // da GC atribuída, com o recurso dos financiamentos do #495). O tipo
+        // process_client_email já foi verificado acima (refusal) para os dois.
+        $box = ClientEmailMailbox::usableFor($user, $proposal);
+        $mailboxBox = $box; // $box passa a null se a caixa recusar a meio; este fica
+        $mailbox = $box ? app(ClientEmailMailbox::class) : null;
+        $mailer = null;
+        $mailboxRefused = false;
+        $raws = [];
+        $viaMailbox = []; // Message-ID => [destinatários] dos que saíram pela caixa
+        $usedVia = null;
+        $usedFrom = null;
+        $deliver = function (array $toRecipients, ?string $replyUrl, ?string $deadline, string $messageId, ?string $copyFor = null) use ($build, $sender, $gcSender, $proposal, $user, &$box, $mailbox, &$mailer, &$mailboxRefused, &$raws, &$viaMailbox, &$usedVia, &$usedFrom) {
+            if ($box) {
+                try {
+                    $mailer ??= $mailbox->mailer($box);
+                    $from = ClientEmailMailbox::sender($box, $user);
+                    $raws[] = $mailbox->send($mailer, $build($from, $toRecipients, $replyUrl, $deadline, $messageId, $copyFor));
+                    $viaMailbox[$messageId] = $toRecipients;
+                    $usedVia ??= ProcessClientEmail::VIA_MAILBOX;
+                    $usedFrom ??= $from;
+
+                    return;
+                } catch (\Throwable $e) {
+                    if (! ClientEmailMailbox::isAuthFailure($e)) {
+                        throw $e;
+                    }
+                    // A caixa recusou a palavra-passe: nada saiu. Daqui em diante
+                    // pela plataforma (o cliente não o recebe duas vezes).
+                    Log::warning('Caixa de email recusou a palavra-passe no email ao cliente; segue pela plataforma', ['proposal_id' => $proposal->id, 'user_id' => $user->id]);
+                    $box = null;
+                    $mailboxRefused = true;
+                }
+            }
+
             GcSenderFallback::send(
                 $gcSender,
-                fn (?array $from) => Mail::send(new ProcessClientEmailMail(
-                    subjectLine: $email->subject,
-                    bodyText: $email->body,
-                    processNumber: $processNumber,
-                    toRecipients: $toRecipients,
-                    files: $files,
-                    replyUrl: $replyUrl,
-                    replyDeadline: $deadline,
-                    footerContact: $footerContact,
-                    clientSender: $from ?? $sender,
-                    outgoingMessageId: $messageId,
-                    copyFor: $copyFor,
-                )),
+                function (?array $from) use ($build, $sender, $toRecipients, $replyUrl, $deadline, $messageId, $copyFor, &$usedVia, &$usedFrom) {
+                    Mail::send($build($from ?? $sender, $toRecipients, $replyUrl, $deadline, $messageId, $copyFor));
+                    $usedVia ??= ProcessClientEmail::VIA_PLATFORM;
+                    $usedFrom ??= $from ?? $sender;
+                },
                 ['proposal_id' => $proposal->id, 'email' => ProcessClientEmailService::TYPE_KEY],
             );
         };
@@ -493,7 +549,13 @@ class ProcessClientEmailController extends Controller
             throw ValidationException::withMessages(['send' => 'O email NÃO foi enviado: ' . ($why ?: 'o servidor de email recusou a mensagem. Tenta de novo dentro de instantes.')]);
         }
 
-        $email->update(['status' => ProcessClientEmail::STATUS_SENT, 'sent_at' => now()]);
+        $email->update([
+            'status'         => ProcessClientEmail::STATUS_SENT,
+            'sent_at'        => now(),
+            'sent_via'       => $usedVia,
+            'sent_from'      => isset($usedFrom['address']) ? mb_substr((string) $usedFrom['address'], 0, 255) : null,
+            'sent_from_name' => isset($usedFrom['name']) ? mb_substr((string) $usedFrom['name'], 0, 255) : null,
+        ]);
 
         // «Emails enviados» e, desde o LF-100448, o fio do «Email do
         // processo» (separador do cliente): uma linha por destinatário, com o
@@ -525,17 +587,36 @@ class ProcessClientEmailController extends Controller
             }
         }
 
+        // Pela caixa dela: cada email que saiu fica no fio dela (process_emails,
+        // com o Message-ID desse email) e numa cópia na pasta dos enviados,
+        // depois de a resposta sair. Com a retirada RGPD feita, nada se grava
+        // (o recorder recusa um processo «Recusado RGPD»).
+        if ($viaMailbox && $mailbox && $mailboxBox) {
+            foreach ($viaMailbox as $messageId => $recipients) {
+                $isCopy = $messageId === $email->message_id && $cc !== [];
+                $mailbox->record($user, $proposal, $mailboxBox, (string) $messageId, ($isCopy ? 'Cópia: ' : '') . $email->subject, (string) $email->body, $recipients);
+            }
+            if (! $mailboxRefused) {
+                $mailbox->copyToSentAfterResponse($mailboxBox, $raws);
+            }
+        }
+        if ($mailboxRefused) {
+            $warnings[] = 'A tua caixa de email recusou a palavra-passe: o email saiu pela plataforma. Volta a ligar a caixa.';
+        }
+
         Log::info('Email ao cliente enviado a partir do processo', [
             'proposal_id' => $proposal->id,
             'email_id'    => $email->id,
             'holders'     => count($delivered),
             'attachments' => count($files),
+            'via'         => $usedVia,
         ]);
 
         return response()->json([
             'success' => true,
             'id'      => $email->id,
-            'message' => 'Email enviado ao cliente.',
+            'via'     => $usedVia,
+            'message' => $usedVia === ProcessClientEmail::VIA_MAILBOX ? 'Email enviado ao cliente pela tua caixa de email.' : 'Email enviado ao cliente.',
             'warning' => $warnings ? implode(' ', $warnings) : null,
         ]);
     }

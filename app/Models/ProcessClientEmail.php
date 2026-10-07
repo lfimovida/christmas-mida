@@ -20,6 +20,11 @@ class ProcessClientEmail extends Model
     public const STATUS_SENT = 'sent';
     public const STATUS_FAILED = 'failed';
 
+    /** LF-1469: saiu pela caixa ligada de quem enviou (SMTP dela, fica nos Enviados). */
+    public const VIA_MAILBOX = 'mailbox';
+    /** LF-1469: saiu pelo SMTP da plataforma, em nome da GC atribuída ou dos financiamentos. */
+    public const VIA_PLATFORM = 'platform';
+
     protected $guarded = [];
 
     protected $casts = [

@@ -660,7 +660,7 @@ class EmailNotificationTypesSeeder extends Seeder
             [
                 'key' => 'process_client_email',
                 'name' => 'Email ao cliente a partir do processo',
-                'description' => 'Quando a equipa escreve ao cliente a partir de «Notas sobre o processo» → «Enviar email ao cliente», com anexos (carregados na hora ou documentos do processo) e o botão «Responder com o documento assinado». Sai em nome da Gestora de Crédito atribuída (ou dos financiamentos, sem gestora). Desligado, o envio é recusado.',
+                'description' => 'Quando a equipa escreve ao cliente a partir de «Comunicação do processo» → «Enviar email», com anexos (carregados na hora ou documentos do processo) e o botão «Responder com o documento assinado». Sai pela caixa de email de quem envia, se a tiver ligada (e «Email da gestora enviado a partir do processo» estiver ligado); senão, pela plataforma em nome da Gestora de Crédito atribuída (ou dos financiamentos, sem gestora). Desligado, o envio é recusado nos dois caminhos.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
