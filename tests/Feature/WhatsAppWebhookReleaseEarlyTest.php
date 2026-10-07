@@ -164,12 +164,19 @@ class WhatsAppWebhookReleaseEarlyTest extends TestCase
         $this->postInbound('wamid.IN-replay')->assertOk();
         Notification::assertCount(2);
         $bellsAfterFirst = \Illuminate\Support\Facades\DB::table('notifications')->count();
+        $this->assertGreaterThan(0, $bellsAfterFirst, 'o primeiro envio escreve o sino');
+        $countInBell = fn () => \Illuminate\Support\Facades\DB::table('notifications')->get()
+            ->map(fn ($n) => (int) (json_decode($n->data, true)['data']['count'] ?? 1))->max();
+        $this->assertSame(1, $countInBell());
 
         $this->postInbound('wamid.IN-replay')->assertOk();
 
         $this->assertSame(1, WhatsAppMessage::where('wa_message_id', 'wamid.IN-replay')->count());
         Notification::assertCount(2);
         // O sino é escrito diretamente na BD (writeBell), fora do Notification::fake.
+        // Um 2.º alerta na janela de 5 min não cria linha: o writeBell agrupa e
+        // sobe data.count — por isso a prova é o count ficar em 1.
         $this->assertSame($bellsAfterFirst, \Illuminate\Support\Facades\DB::table('notifications')->count(), 'a repetição não escreve um segundo sino');
+        $this->assertSame(1, $countInBell(), 'a repetição não agrupa um 2.º alerta no sino');
     }
 }
