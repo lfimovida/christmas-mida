@@ -7179,14 +7179,15 @@ class ProcessManagementController extends Controller
             ? "Reunião Zoom pedida por {$name}"
             : "Relatório Zoom pedido por {$name}";
 
-        $note = \App\Models\ProcessNote::create([
+        // Sob o bloqueio do processo: «Recusado RGPD» está fechado e expurgado.
+        $note = $this->writeUnlessRgpdWithdrawn($proposal, fn () => \App\Models\ProcessNote::create([
             'proposal_id' => $proposal->id,
             'user_id' => Auth::id(),
             'note' => $text,
             'assigned_to' => null,
             'delivery_channels' => null,
             'recipient_holder_id' => null,
-        ]);
+        ]));
 
         return response()->json(['success' => true, 'note' => ['id' => $note->id, 'note' => $note->note]]);
     }

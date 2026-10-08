@@ -110,4 +110,19 @@ class ProcessZoomRequestTest extends TestCase
         $this->assertContains($zoom->getStatusCode(), [403, 404]);
         $this->assertSame(0, ProcessNote::where('proposal_id', $p->id)->count());
     }
+
+    public function test_a_process_with_rgpd_consent_withdrawn_refuses_the_request_like_a_refused_note(): void
+    {
+        $gc = $this->user('CreditManager');
+        $p = $this->proposal($gc, $gc);
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $p->id)->update(['stage' => 'Recusado RGPD']);
+
+        $refusedNote = $this->actingAs($gc)->postJson("/processos/{$p->id}/notes", ['note' => 'x', 'assigned_to' => 'cliente']);
+        $zoom = $this->actingAs($gc)->postJson("/processos/{$p->id}/zoom-pedido", ['kind' => 'call']);
+
+        $refusedNote->assertStatus(403);
+        $zoom->assertStatus(403);
+        $this->assertSame($refusedNote->headers->get('X-Refusal-Reason'), $zoom->headers->get('X-Refusal-Reason'));
+        $this->assertSame(0, ProcessNote::where('proposal_id', $p->id)->count());
+    }
 }
