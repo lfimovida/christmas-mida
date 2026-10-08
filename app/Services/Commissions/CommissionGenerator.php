@@ -54,7 +54,7 @@ class CommissionGenerator
 
         // Use historical role at the target date, falling back to current role
         $targetDate = Carbon::createFromDate($year, $month, 1)->endOfMonth();
-        $role = RoleHistory::roleAt($user, $targetDate) ?? $user->getRoleNames()->first();
+        $role = RoleHistory::commissionRoleAt($user, $targetDate);
         $commissionClasses = GenericCommissionMethods::getCommissionClasses();
 
         if (!isset($commissionClasses[$role])) {

@@ -146,30 +146,29 @@ class NationalCoordinatorCommission extends BaseCommissionCalculator
     }
 
     /**
-     * Quem foi Coordenador Nacional em ALGUM dia do mês (LF-1475), pelo
-     * role_history — a mesma fonte que escolhe o calculador no gerador. Um
-     * utilizador sem nenhuma linha de role_history no mês conta pelo papel
-     * atual (o mesmo recurso do gerador: roleAt() ?? papel atual).
+     * Os Coordenadores Nacionais do mês (LF-1475): exatamente quem recebe um
+     * extrato de CN nesse mês — o papel no último dia do mês pela regra do
+     * gerador (RoleHistory::commissionRoleAt: role_history, ou o papel atual
+     * quando o histórico não cobre a data).
      */
     public function coordinatorIdsInMonth(\Carbon\Carbon $month): array
     {
-        $from = $month->copy()->startOfMonth()->toDateString();
-        $to = $month->copy()->endOfMonth()->toDateString();
-        $key = substr($from, 0, 7);
+        $end = $month->copy()->endOfMonth();
 
-        return $this->coordinatorIdsByMonth[$key] ??= (function () use ($from, $to) {
-            $inMonth = RoleHistory::query()
-                ->where('start_date', '<=', $to)
-                ->where(fn ($q) => $q->whereNull('end_date')->orWhere('end_date', '>=', $from))
-                ->get(['user_id', 'role_name']);
+        return $this->coordinatorIdsByMonth[$end->format('Y-m')]
+            ??= self::coordinatorsAt($end)->pluck('id')->map(fn ($id) => (int) $id)->all();
+    }
 
-            $byHistory = $inMonth->where('role_name', 'NationalCoordinator')->pluck('user_id');
-            $withoutHistory = User::whereHas('roles', fn ($q) => $q->where('name', 'NationalCoordinator'))
-                ->whereNotIn('id', $inMonth->pluck('user_id')->unique()->all())
-                ->pluck('id');
+    /** Quem tem o papel NationalCoordinator para a comissão na data (fim do mês). */
+    public static function coordinatorsAt(\Carbon\Carbon $date): Collection
+    {
+        $candidateIds = User::whereHas('roles', fn ($q) => $q->where('name', 'NationalCoordinator'))->pluck('id')
+            ->merge(RoleHistory::where('role_name', 'NationalCoordinator')->pluck('user_id'))
+            ->unique();
 
-            return $byHistory->merge($withoutHistory)->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
-        })();
+        return User::whereIn('id', $candidateIds)->orderBy('id')->get()
+            ->filter(fn (User $u) => RoleHistory::commissionRoleAt($u, $date) === 'NationalCoordinator')
+            ->values();
     }
 
     /**
@@ -238,6 +237,11 @@ class NationalCoordinatorCommission extends BaseCommissionCalculator
      * recebeu) seria descontada. A taxa do estorno é a que ficou gravada na
      * linha paga, não a das Definições à data de início: uma taxa tornada
      * efetiva mais tarde (commissions:set-rate) devolve o que realmente pagou.
+     * LF-1475: as apólices de outro CN seguem a mesma base por esta mesma
+     * regra — nunca entraram na base, logo não há linha paga a devolver. Não
+     * há filtro pelo papel do dono: o role_history pode não cobrir o mês de
+     * início (promoção aberta numa linha datada do dia) e saltaria o estorno
+     * do que foi pago.
      */
     protected function calculateNetworkCancellations(): void
     {
@@ -254,9 +258,6 @@ class NationalCoordinatorCommission extends BaseCommissionCalculator
             ->get();
 
         foreach ($policies as $policy) {
-            if ($policy->user_id && $policy->start_date && in_array((int) $policy->user_id, $this->coordinatorIdsInMonth(\Carbon\Carbon::parse($policy->start_date)), true)) {
-                continue;
-            }
             $paid = $policy->insuranceType ? $this->paidNetworkRow($policy) : null;
             if (! $paid) {
                 continue;

@@ -4,7 +4,6 @@ namespace App\Console\Commands;
 
 use App\Models\CommissionSetting;
 use App\Models\CommissionSettingAudit;
-use App\Models\RoleHistory;
 use App\Models\User;
 use App\Services\Commissions\ConsultantCommission;
 use App\Services\Commissions\NationalCoordinatorCommission;
@@ -53,13 +52,7 @@ class CommissionsCoordinationPreview extends Command
     /** Quem é Coordenador Nacional no fim do mês, com a mesma regra do gerador. */
     private function coordinatorsAt(Carbon $date)
     {
-        $candidateIds = User::whereHas('roles', fn ($q) => $q->where('name', 'NationalCoordinator'))->pluck('id')
-            ->merge(RoleHistory::where('role_name', 'NationalCoordinator')->pluck('user_id'))
-            ->unique();
-
-        return User::whereIn('id', $candidateIds)->orderBy('id')->get()
-            ->filter(fn (User $u) => (RoleHistory::roleAt($u, $date) ?? $u->getRoleNames()->first()) === 'NationalCoordinator')
-            ->values();
+        return NationalCoordinatorCommission::coordinatorsAt($date);
     }
 
     private function previewFor(User $user, int $month, int $year): void

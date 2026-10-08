@@ -292,7 +292,7 @@ class CommissionToDBConverter
             $user = User::where('id', $userId)->first();
             // Use historical role (same as generator) to determine which sections to save
             $targetDate = \Carbon\Carbon::createFromDate($commissionSummary->year, $commissionSummary->month, 1)->endOfMonth();
-            $role = RoleHistory::roleAt($user, $targetDate) ?? $user->getRoleNames()->first();
+            $role = RoleHistory::commissionRoleAt($user, $targetDate);
 
             // Notification moved to toggleCommissionMonthPublish() — only sent when CEO/FD clicks "Publicar"
             // try {
