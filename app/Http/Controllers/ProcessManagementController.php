@@ -5883,13 +5883,19 @@ class ProcessManagementController extends Controller
             $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
             $clientName = $firstHolder?->name;
 
-            \App\Services\EmailNotificationService::send('funding_stage_changed', [
+            // LF-100506: os avisos INTERNOS da mudança de etapa (até 8
+            // destinatários) saem depois da resposta — ninguém lê o seu
+            // resultado aqui. Os emails ao CLIENTE ficam no pedido: o aviso
+            // «NÃO foi enviado» (LF-1133) faz parte desta resposta.
+            $stageChangedData = [
                 'old_stage' => $oldStage,
                 'new_stage' => $newStage,
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number,
                 'client_name' => $clientName,
-            ], $proposal, null, auth()->id());
+            ];
+            $actorId = auth()->id();
+            $this->sendInternalAfterResponse('funding_stage_changed', $proposal, fn () => \App\Services\EmailNotificationService::send('funding_stage_changed', $stageChangedData, $proposal, null, $actorId));
 
             // Cancelamento/Descontinuação: notifica o staff (consultor + gestão de
             // crédito + responsáveis) e o cliente (email próprio). O texto dos
@@ -5905,7 +5911,7 @@ class ProcessManagementController extends Controller
                     'client_name'     => $clientName,
                     'cancel_reason'   => $cancelReason,
                 ];
-                \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal);
+                $this->sendInternalAfterResponse('funding_cancelled', $proposal, fn () => \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal));
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
@@ -5946,7 +5952,7 @@ class ProcessManagementController extends Controller
                     'new_stage'       => $newStage,
                     'client_name'     => $clientName,
                 ];
-                \App\Services\EmailNotificationService::send('funding_deeded', $deededData, $proposal);
+                $this->sendInternalAfterResponse('funding_deeded', $proposal, fn () => \App\Services\EmailNotificationService::send('funding_deeded', $deededData, $proposal));
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
@@ -6102,13 +6108,19 @@ class ProcessManagementController extends Controller
             $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
             $clientName = $firstHolder?->name;
 
-            \App\Services\EmailNotificationService::send('funding_stage_changed', [
+            // LF-100506: os avisos INTERNOS da mudança de etapa (até 8
+            // destinatários) saem depois da resposta — ninguém lê o seu
+            // resultado aqui. Os emails ao CLIENTE ficam no pedido: o aviso
+            // «NÃO foi enviado» (LF-1133) faz parte desta resposta.
+            $stageChangedData = [
                 'old_stage' => $oldStage,
                 'new_stage' => $newStage,
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number,
                 'client_name' => $clientName,
-            ], $proposal, null, auth()->id());
+            ];
+            $actorId = auth()->id();
+            $this->sendInternalAfterResponse('funding_stage_changed', $proposal, fn () => \App\Services\EmailNotificationService::send('funding_stage_changed', $stageChangedData, $proposal, null, $actorId));
 
             // Cancelamento/Descontinuação: notifica o staff (consultor + gestão de
             // crédito + responsáveis) e o cliente (email próprio). O texto dos
@@ -6124,7 +6136,7 @@ class ProcessManagementController extends Controller
                     'client_name'     => $clientName,
                     'cancel_reason'   => $cancelReason,
                 ];
-                \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal);
+                $this->sendInternalAfterResponse('funding_cancelled', $proposal, fn () => \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal));
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
@@ -6165,7 +6177,7 @@ class ProcessManagementController extends Controller
                     'new_stage'       => $newStage,
                     'client_name'     => $clientName,
                 ];
-                \App\Services\EmailNotificationService::send('funding_deeded', $deededData, $proposal);
+                $this->sendInternalAfterResponse('funding_deeded', $proposal, fn () => \App\Services\EmailNotificationService::send('funding_deeded', $deededData, $proposal));
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
@@ -6246,6 +6258,28 @@ class ProcessManagementController extends Controller
      * `resend_client_email` no pedido força o envio (e deixa linha no histórico).
      * (Os emails à equipa seguem as Definições e continuam a sair.)
      */
+    /**
+     * LF-100506 — um aviso interno (à equipa) que não precisa de estar na
+     * resposta: corre depois de o browser a receber (ReleaseClientEarly, mod_php
+     * — o defer() sozinho não liberta o cliente). Best effort como sempre: uma
+     * falha fica no log (só ids) e nunca chega ao utilizador.
+     */
+    private function sendInternalAfterResponse(string $typeKey, Proposal $proposal, \Closure $send): void
+    {
+        $proposalId = $proposal->id;
+        \App\Support\ReleaseClientEarly::afterResponse(function () use ($send, $typeKey, $proposalId) {
+            try {
+                $send();
+            } catch (\Throwable $e) {
+                Log::warning('Aviso interno de etapa falhou depois da resposta', [
+                    'type' => $typeKey,
+                    'proposal_id' => $proposalId,
+                    'error' => get_class($e),
+                ]);
+            }
+        });
+    }
+
     private function sendClientStageEmail(Proposal $proposal, string $typeKey, array $data, $holder, array &$clientEmailTypes, array &$skippedClientTypes, bool $resend = false): void
     {
         $stage = (string) ($data['new_stage'] ?? '');

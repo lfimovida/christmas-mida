@@ -125,6 +125,7 @@ class EmailNotificationService
             $failed = 0;
             $dynamicFailed = $dynamicInvalid;
             $dynamicAddressed = false;
+            $skippedDown = 0;
 
             foreach ($recipients as $recipient) {
                 $address = $recipient instanceof User
@@ -169,9 +170,26 @@ class EmailNotificationService
                             );
                         }
                     }
+                    // LF-100506: com o disjuntor armado não houve tentativa — uma
+                    // linha no fim (só ids), não uma por destinatário.
+                    if ($e instanceof \App\Mail\Transport\MailServerUnavailable) {
+                        $skippedDown++;
+                        continue;
+                    }
                     Log::error("Failed to send notification '{$typeKey}' to recipient: " . ($recipient instanceof User ? $recipient->email : $recipient), [
                         'error' => $e->getMessage(),
                     ]);
+                }
+            }
+
+            if ($skippedDown > 0) {
+                Log::warning("Email notification '{$typeKey}' not attempted: " . \App\Support\MailCircuitBreaker::REASON, [
+                    'related_type' => $relatedModel ? class_basename($relatedModel) : null,
+                    'related_id' => $relatedModel?->getKey(),
+                    'recipients' => $skippedDown,
+                ]);
+                if ($delivered === 0) {
+                    return false;
                 }
             }
 

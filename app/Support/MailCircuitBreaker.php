@@ -1,0 +1,101 @@
+<?php
+
+namespace App\Support;
+
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
+use Symfony\Component\Mailer\Exception\HttpTransportException;
+use Symfony\Component\Mailer\Exception\TransportException;
+use Symfony\Component\Mailer\Exception\UnexpectedResponseException;
+
+/**
+ * LF-100506 — disjuntor do servidor de email da plataforma (o do OneSignal,
+ * #556, aplicado ao SMTP).
+ *
+ * A 08/10 o mail.lfimovida.pt deixou de responder ao nosso servidor e cada
+ * envio ficou à espera do timeout TCP: páginas lentas e o scheduler a arrastar
+ * o mesmo lembrete minuto a minuto. Depois de uma falha de LIGAÇÃO (não
+ * consegue ligar, timeout, ligação fechada, 421 «serviço indisponível»), o
+ * servidor fica marcado como em baixo durante DOWN_SECONDS: nesse tempo os
+ * envios nem tentam ligar — falham logo com REASON, e quem chama trata essa
+ * falha como qualquer outra (LF-1133: fica no histórico do processo e o
+ * utilizador vê «NÃO foi enviado»).
+ *
+ * Não dispara: um 5xx a recusar um destinatário ou o remetente, uma
+ * autenticação recusada (535) — é o nosso pedido ou a nossa configuração, o
+ * servidor respondeu. O disjuntor só envolve os mailers configurados
+ * (config/mail.php, ver BreakerMailManager); o SMTP próprio de cada gestora
+ * (Mail::build, LF-100372) é outro servidor e fica de fora.
+ */
+final class MailCircuitBreaker
+{
+    /** Chave de cache: o valor é a hora (ISO 8601) até quando o servidor está em baixo. */
+    public const DOWN_KEY = 'mail:down';
+
+    /** Quanto tempo o servidor fica marcado como indisponível depois de uma falha de ligação. */
+    public const DOWN_SECONDS = 60;
+
+    /** O motivo registado em cada envio que o disjuntor travou. */
+    public const REASON = 'servidor de email indisponível';
+
+    /** O disjuntor está armado (houve uma falha de ligação há menos de DOWN_SECONDS). */
+    public static function isDown(): bool
+    {
+        return self::downUntil() !== null;
+    }
+
+    /** Até quando (ISO 8601), ou null se o servidor não está marcado como em baixo. */
+    public static function downUntil(): ?string
+    {
+        try {
+            $until = Cache::get(self::DOWN_KEY);
+        } catch (\Throwable) {
+            return null; // uma cache em baixo não pode parar o email
+        }
+
+        return is_string($until) && $until !== '' ? $until : null;
+    }
+
+    /** Arma o disjuntor. $context: só ids/nomes técnicos, nunca endereços. */
+    public static function trip(\Throwable $cause, array $context = []): void
+    {
+        $until = now()->addSeconds(self::DOWN_SECONDS);
+
+        try {
+            Cache::put(self::DOWN_KEY, $until->toIso8601String(), $until);
+        } catch (\Throwable) {
+            // sem cache não há disjuntor; o envio continua a falhar como antes
+        }
+
+        Log::warning('Email: falha de ligação ao servidor de email; envios suspensos por ' . self::DOWN_SECONDS . ' s.', $context + [
+            'error' => get_class($cause),
+            'code' => $cause->getCode(),
+        ]);
+    }
+
+    /**
+     * Esta falha diz que o servidor não está lá (ligar, ler, escrever), e não
+     * que recusou o que lhe pedimos.
+     */
+    public static function isConnectionFailure(\Throwable $e): bool
+    {
+        if ($e instanceof \App\Mail\Transport\MailServerUnavailable) {
+            return false; // é o próprio disjuntor: não se rearma a si mesmo
+        }
+
+        if ($e instanceof UnexpectedResponseException) {
+            // 0 = o servidor não disse nada (ligação morta a meio da conversa);
+            // 421 = «service not available, closing transmission channel».
+            return in_array((int) $e->getCode(), [0, 421], true);
+        }
+
+        if ($e instanceof HttpTransportException) {
+            return false; // transportes por API: fora do âmbito (não usados aqui)
+        }
+
+        // As falhas de socket do Symfony (ligar, timeout, ler/escrever, ligação
+        // fechada) são TransportException com código 0; as de autenticação e de
+        // negociação trazem o código SMTP (535, 504…).
+        return $e instanceof TransportException && (int) $e->getCode() === 0;
+    }
+}
