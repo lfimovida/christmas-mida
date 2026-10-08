@@ -7567,7 +7567,7 @@ class ProcessManagementController extends Controller
                             ->where('direction', 'outbound')
                             ->where('type_key', \App\Services\WhatsAppService::MANUAL_REPLY_TYPE)
                             ->where('body', $processNote->note)
-                            ->whereNotIn('status', ['failed', \App\Services\WhatsAppService::STATUS_NOT_SENT_TEST])
+                            ->where('status', '!=', \App\Services\WhatsAppService::STATUS_NOT_SENT_TEST)
                             ->where('created_at', '>=', now()->subSeconds(self::WHATSAPP_REPLY_DEDUPE_SECONDS))
                             ->exists();
 
