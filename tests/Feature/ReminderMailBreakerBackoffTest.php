@@ -55,6 +55,9 @@ class ReminderMailBreakerBackoffTest extends TestCase
         Artisan::call('reminders:real-estate-owner');
 
         $this->assertSame(1, $this->transport->calls, 'só o primeiro lembrete tentou ligar');
+        // O segundo nem chegou ao envio: adiado pelo comando (uma linha), sem
+        // registo criado e apagado nem uma falha por processo.
+        $this->assertStringContainsString('1 lembrete(s) adiado(s): ' . MailCircuitBreaker::REASON, Artisan::output());
         $this->assertTrue(MailCircuitBreaker::isDown());
         $this->assertSame(0, RealEstateReminderLog::count());
         $this->assertNull($a->fresh()->last_reminder_sent_on);
@@ -64,6 +67,7 @@ class ReminderMailBreakerBackoffTest extends TestCase
         Carbon::setTestNow(now()->addSeconds(50));
         Artisan::call('reminders:real-estate-owner');
         $this->assertSame(1, $this->transport->calls);
+        $this->assertStringContainsString('2 lembrete(s) adiado(s)', Artisan::output());
 
         // O servidor voltou e o disjuntor expirou: os dois saem.
         $this->transport->mode = 'ok';
