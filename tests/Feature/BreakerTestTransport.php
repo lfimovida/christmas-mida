@@ -20,11 +20,20 @@ class BreakerTestTransport implements TransportInterface
     public float $hangSeconds = 0.0;
     /** @var array<int, float> */
     public array $startedAt = [];
+    /** Corre dentro da primeira tentativa (uma vez). */
+    public ?\Closure $during = null;
 
     public function send(RawMessage $message, ?Envelope $envelope = null): ?SentMessage
     {
         $this->calls++;
         $this->startedAt[] = microtime(true);
+
+        // Um segundo envio «ao mesmo tempo»: corre enquanto este está a ligar.
+        if ($this->during) {
+            $during = $this->during;
+            $this->during = null;
+            $during();
+        }
 
         return match ($this->mode) {
             'connect_fail' => throw new TransportException('Connection could not be established with host "mail.example.invalid:465": stream_socket_client(): Connection refused'),

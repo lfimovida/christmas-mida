@@ -309,4 +309,87 @@ class MailCircuitBreakerTest extends TestCase
 
         \Illuminate\Support\Facades\Notification::assertSentToTimes($ceo, \App\Notifications\FundingStageChangedNotification::class, 2);
     }
+
+    public function test_half_open_only_one_send_probes_the_server(): void
+    {
+        MailCircuitBreaker::trip(new TransportException('Connection to "x" timed out.'));
+        $this->travel(61)->seconds();
+        $this->assertFalse(MailCircuitBreaker::isDown());
+        $this->assertTrue(MailCircuitBreaker::recovering());
+
+        $second = null;
+        $this->transport->during = function () use (&$second) {
+            try {
+                Mail::raw('b', fn ($m) => $m->to('b@example.invalid'));
+                $second = 'sent';
+            } catch (MailServerUnavailable $e) {
+                $second = $e->getMessage();
+            }
+        };
+
+        Mail::raw('a', fn ($m) => $m->to('a@example.invalid'));
+
+        $this->assertSame(1, $this->transport->calls, 'só a prova tentou ligar');
+        $this->assertSame(MailCircuitBreaker::REASON, $second);
+        $this->assertFalse(MailCircuitBreaker::recovering(), 'a prova passou: sai do meio-aberto');
+        $this->assertNull(Cache::get(MailCircuitBreaker::PROBE_KEY));
+
+        Mail::raw('c', fn ($m) => $m->to('c@example.invalid'));
+        $this->assertSame(2, $this->transport->calls);
+    }
+
+    public function test_a_failed_probe_rearms_and_releases_the_lock(): void
+    {
+        MailCircuitBreaker::trip(new TransportException('Connection to "x" timed out.'));
+        $this->travel(61)->seconds();
+
+        $this->transport->mode = 'timeout';
+        try {
+            Mail::raw('a', fn ($m) => $m->to('a@example.invalid'));
+        } catch (TransportException) {
+        }
+
+        $this->assertSame(1, $this->transport->calls);
+        $this->assertTrue(MailCircuitBreaker::isDown());
+        $this->assertTrue(MailCircuitBreaker::recovering());
+        $this->assertNull(Cache::get(MailCircuitBreaker::PROBE_KEY));
+    }
+
+    /** Sem falha recente não há cadeado: dois envios ao mesmo tempo tentam os dois. */
+    public function test_in_normal_operation_sends_are_never_serialized(): void
+    {
+        $second = null;
+        $this->transport->during = function () use (&$second) {
+            Mail::raw('b', fn ($m) => $m->to('b@example.invalid'));
+            $second = 'sent';
+        };
+
+        Mail::raw('a', fn ($m) => $m->to('a@example.invalid'));
+
+        $this->assertSame(2, $this->transport->calls);
+        $this->assertSame('sent', $second);
+    }
+
+    /** O sininho não se perde quando o email falha, e o envio conta como falhado. */
+    public function test_breaker_armed_the_bell_is_still_created(): void
+    {
+        $this->seedType('funding_stage_changed', ['recipient_type' => 'roles', 'recipient_roles' => ['CEO'], 'user_related_field' => null]);
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+        $proposal = $this->makeProposal('Documentos Aprovados');
+
+        MailCircuitBreaker::trip(new TransportException('Connection to "x" timed out.'));
+
+        $ok = EmailNotificationService::send('funding_stage_changed', [
+            'old_stage' => 'Documentos Aprovados',
+            'new_stage' => 'Simulação banco',
+            'proposal_id' => $proposal->id,
+            'proposal_number' => $proposal->number,
+            'client_name' => 'Cliente Teste',
+        ], $proposal);
+
+        $this->assertFalse($ok, 'o email não saiu: o envio conta como falhado');
+        $this->assertSame(0, $this->transport->calls);
+        $this->assertSame(1, $ceo->notifications()->count(), 'o sininho foi criado');
+    }
 }

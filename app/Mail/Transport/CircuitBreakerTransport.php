@@ -27,14 +27,38 @@ final class CircuitBreakerTransport implements TransportInterface
             throw new MailServerUnavailable($until);
         }
 
+        // Meio-aberto (falha recente, disjuntor já expirado): só um envio de
+        // cada vez prova o servidor; os outros falham logo em vez de prenderem
+        // um worker do Apache ao mesmo timeout. Sem falha recente não há
+        // cadeado nenhum.
+        $probing = false;
+        if (MailCircuitBreaker::recovering()) {
+            if (! MailCircuitBreaker::claimProbe($this->mailer)) {
+                throw new MailServerUnavailable();
+            }
+            $probing = true;
+        }
+
         try {
-            return $this->inner->send($message, $envelope);
+            $sent = $this->inner->send($message, $envelope);
+            if ($probing) {
+                MailCircuitBreaker::recovered();
+            }
+
+            return $sent;
         } catch (\Throwable $e) {
             if (MailCircuitBreaker::isConnectionFailure($e)) {
                 MailCircuitBreaker::trip($e, ['mailer' => $this->mailer]);
+            } elseif ($probing) {
+                // Respondeu (p.ex. recusou o destinatário): o servidor está lá.
+                MailCircuitBreaker::recovered();
             }
 
             throw $e;
+        } finally {
+            if ($probing) {
+                MailCircuitBreaker::releaseProbe();
+            }
         }
     }
 

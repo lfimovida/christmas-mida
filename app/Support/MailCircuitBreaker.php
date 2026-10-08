@@ -35,6 +35,17 @@ final class MailCircuitBreaker
     /** Quanto tempo o servidor fica marcado como indisponível depois de uma falha de ligação. */
     public const DOWN_SECONDS = 60;
 
+    /**
+     * Meio-aberto: houve uma falha de ligação e ainda nenhum envio passou
+     * depois dela. Enquanto existe, só um envio de cada vez (o que ganha
+     * PROBE_KEY) tenta ligar; os outros falham logo. Sem falhas recentes não
+     * existe e os envios nunca ficam em fila uns dos outros.
+     */
+    public const RECOVERING_KEY = 'mail:recovering';
+
+    /** O cadeado da tentativa de prova (Cache::add: só um ganha). */
+    public const PROBE_KEY = 'mail:probing';
+
     /** O motivo registado em cada envio que o disjuntor travou. */
     public const REASON = 'servidor de email indisponível';
 
@@ -63,6 +74,8 @@ final class MailCircuitBreaker
 
         try {
             Cache::put(self::DOWN_KEY, $until->toIso8601String(), $until);
+            // Fica até um envio passar (recovered()); o dia é só um tecto.
+            Cache::put(self::RECOVERING_KEY, true, now()->addDay());
         } catch (\Throwable) {
             // sem cache não há disjuntor; o envio continua a falhar como antes
         }
@@ -71,6 +84,60 @@ final class MailCircuitBreaker
             'error' => get_class($cause),
             'code' => $cause->getCode(),
         ]);
+    }
+
+    /** Meio-aberto: o disjuntor já expirou mas nenhum envio passou desde a falha. */
+    public static function recovering(): bool
+    {
+        try {
+            return (bool) Cache::get(self::RECOVERING_KEY, false);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Reserva a tentativa de prova. Devolve false se outro envio já está a
+     * tentar: esse chamador falha logo em vez de prender um worker à espera do
+     * mesmo timeout. O cadeado expira sozinho (processo morto a meio).
+     */
+    public static function claimProbe(string $mailer = 'smtp'): bool
+    {
+        try {
+            return Cache::add(self::PROBE_KEY, true, self::probeSeconds($mailer));
+        } catch (\Throwable) {
+            return true; // sem cache não há cadeado: tenta, como antes
+        }
+    }
+
+    /** A prova terminou (com ou sem sucesso): larga o cadeado. */
+    public static function releaseProbe(): void
+    {
+        try {
+            Cache::forget(self::PROBE_KEY);
+        } catch (\Throwable) {
+        }
+    }
+
+    /** O servidor respondeu: sai do meio-aberto. */
+    public static function recovered(): void
+    {
+        try {
+            Cache::forget(self::RECOVERING_KEY);
+            Cache::forget(self::DOWN_KEY);
+        } catch (\Throwable) {
+        }
+    }
+
+    /**
+     * Quanto pode durar uma tentativa: ligar + ler, cada uma até ao timeout do
+     * mailer (sem timeout configurado, o default_socket_timeout do PHP).
+     */
+    private static function probeSeconds(string $mailer): int
+    {
+        $timeout = (float) (config("mail.mailers.{$mailer}.timeout") ?: ini_get('default_socket_timeout') ?: 60);
+
+        return (int) min(300, max(15, ceil($timeout * 2) + 5));
     }
 
     /**
