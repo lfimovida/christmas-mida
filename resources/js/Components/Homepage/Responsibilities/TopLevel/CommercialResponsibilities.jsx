@@ -9,6 +9,7 @@ import PerformanceEvaluationCard from "../../ResponsibilityCards/PerformanceEval
 import StaffRegistrationsCard from "../../ResponsibilityCards/StaffRegistrations";
 import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
 import DashboardCard from "../../ResponsibilityCards/Dashboard";
+import CreditCard from "../../ResponsibilityCards/Credit";
 
 export default function CommercialResponsibilities({ isOpen, user, userRole }) {
     const getCommercialDashboardTitle = () => (
@@ -46,6 +47,10 @@ export default function CommercialResponsibilities({ isOpen, user, userRole }) {
             <PerformanceEvaluationCard specificRoute={getPerformanceRoute()} />
             <StaffRegistrationsCard />
             <NationalRankingCard />
+            {/* LF-1472 — o extrato pessoal (/comissoes) também para o Coordenador
+                (Nacional inclusive) e o Diretor de Operações; só se desenha a quem
+                homepageNavigation.personalCommissions deixa. */}
+            <CreditCard />
         </ResponsibilityContainer>
     );
 }

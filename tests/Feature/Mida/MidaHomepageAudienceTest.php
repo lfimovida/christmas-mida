@@ -19,9 +19,9 @@ class MidaHomepageAudienceTest extends TestCase
             ['Consultant', true, true, true, true],
             ['Consultant', false, false, true, true],
             ['MarketingDirector', true, false, false, false],
-            ['CEO', true, true, false, true],
+            ['CEO', true, true, true, true],
             ['FinancialDirector', true, true, false, false],
-            ['SuperAdmin', true, true, false, true],
+            ['SuperAdmin', true, true, true, true],
             ['CreditTeamManager', false, false, true, false],
         ] as [$role, $insurance, $atRisk, $personalCommissions, $leadCentre]) {
             Role::findOrCreate($role, 'web');
