@@ -27,7 +27,7 @@ import WhatsAppMedia from "@/Components/ProcessManagement/WhatsAppMedia";
 import { AttachmentChip, Composer, EmailBody, SaveDocumentModal } from "@/Components/ProcessManagement/ProcessEmailCard";
 import { ClientEmailLinks, ComposeModal, ReplyDocument, useClientEmailState } from "@/Components/ProcessManagement/ClientEmailPanel";
 import { dayLabel } from "@/lib/processEmail";
-import { groupRuns, groupBlocksByDay, loadCollapsed, saveCollapsed, unseenRunInbound } from "@/lib/whatsappPanel";
+import { groupRuns, groupBlocksByDay, loadCollapsed, markSeen, saveCollapsed, seenMessageKeys, unseenRunInbound } from "@/lib/whatsappPanel";
 import {
     DEFAULT_FILTERS, activeFilterCount, appendPage, anchorFilters, buildParams, channelsLabel, hashAnchor, loadFilters, mergeFresh, noteAudience, noteClientLabel, replySubject, saveFilters, visibleChips,
 } from "@/lib/processTimeline";
@@ -100,12 +100,18 @@ function Body({ item, expanded }) {
 function WhatsAppRun({ items, userId, highlight, renderEntry }) {
     const storage = typeof window !== "undefined" ? window.localStorage : null;
     const [collapsed, setCollapsed] = useState(() => loadCollapsed(storage, userId, items.length));
-    const seen = useRef(new Set(items.map((i) => i.key)));
-    useEffect(() => { if (!collapsed) seen.current = new Set(items.map((i) => i.key)); }, [collapsed, items]);
-    const pinned = !!highlight && items.some((i) => i.key === highlight);
-    const shut = collapsed && !pinned;
-    const unseen = shut ? unseenRunInbound(items, seen.current) : 0;
-    const toggle = () => { const next = !shut; setCollapsed(next); saveCollapsed(storage, userId, next); };
+    // «Aberto nesta visita»: o sino / #tl-… destaca uma mensagem do bloco e o bloco
+    // abre-se UMA vez, sem gravar a preferência e sem depender do destaque (que
+    // desaparece ao fim de 4 s). Um clique na seta volta a mandar na preferência.
+    const [visitOpen, setVisitOpen] = useState(false);
+    useEffect(() => { if (highlight && items.some((i) => i.key === highlight)) setVisitOpen(true); }, [highlight]);
+    const shut = collapsed && !visitOpen;
+    // As «vistas» são por mensagem e valem para a página toda (whatsappPanel.js):
+    // juntar dois blocos (filtro «WhatsApp») ou remontar não volta a contar lidas.
+    useState(() => markSeen(items)); // o que existe ao montar já foi visto
+    useEffect(() => { if (!shut) markSeen(items); }, [shut, items]);
+    const unseen = shut ? unseenRunInbound(items, seenMessageKeys) : 0;
+    const toggle = () => { const next = !shut; setVisitOpen(false); setCollapsed(next); saveCollapsed(storage, userId, next); };
     const last = items[0];
     return (
         <li className="relative pb-4 last:pb-0" data-testid="timeline-whatsapp-run">

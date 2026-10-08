@@ -6,7 +6,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import {
     WHATSAPP_COLLAPSE_THRESHOLD, defaultCollapsed, loadCollapsed, saveCollapsed, unseenInbound, whatsappPanelKey,
-    groupRuns, groupBlocksByDay, unseenRunInbound,
+    groupRuns, groupBlocksByDay, unseenRunInbound, markSeen,
 } from '../../resources/js/lib/whatsappPanel.js';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), m }; };
@@ -96,6 +96,32 @@ test('timeline: selo só para recebidas novas por cima do que já se viu', () =>
     assert.strictEqual(unseenRunInbound([wa(3), wa(2)], seen), 0);
     assert.strictEqual(unseenRunInbound([wa(5), wa(4, 'out'), wa(3), wa(2)], seen), 1);
     assert.strictEqual(unseenRunInbound([wa(3), wa(2), wa(1)], seen), 0); // «Mais antigos» não acende
+});
+
+test('timeline: a chave do bloco não muda com «Mais antigos» nem com mensagem nova', () => {
+    const base = [other('note', 9), wa(5), wa(4), other('email', 1), wa(3), wa(2)];
+    const keys = (items) => groupRuns(items).filter((b) => b.kind === 'run').map((b) => b.key);
+    const before = keys(base);
+    assert.strictEqual(new Set(before).size, 2);
+    assert.deepStrictEqual(keys([...base, wa(1)]), before, 'mais antigos');
+    assert.deepStrictEqual(keys([wa(6), ...base]), before, 'mensagem nova no topo');
+});
+
+test('timeline: «vistas» são globais por mensagem; juntar dois blocos não volta a contar lidas', () => {
+    const seen = new Set();
+    markSeen([wa(5), wa(4)], seen); // bloco A visto ao montar
+    markSeen([wa(3), wa(2)], seen); // bloco B visto ao montar
+    // filtro «WhatsApp»: A e B juntam-se num só bloco
+    assert.strictEqual(unseenRunInbound([wa(5), wa(4), wa(3), wa(2)], seen), 0);
+    assert.strictEqual(unseenRunInbound([wa(6), wa(5), wa(4), wa(3), wa(2)], seen), 1);
+});
+
+test('timeline: «aberto nesta visita» não depende do destaque nem grava', () => {
+    const src = readFileSync(new URL('../../resources/js/Components/ProcessManagement/ProcessTimeline.jsx', import.meta.url), 'utf8');
+    const run = src.slice(src.indexOf('function WhatsAppRun'), src.indexOf('function Entry('));
+    assert.match(run, /const shut = collapsed && !visitOpen;/);
+    assert.doesNotMatch(run, /pinned/);
+    assert.strictEqual((run.match(/saveCollapsed\(/g) || []).length, 1); // só no toggle
 });
 
 test('timeline: o bloco nunca se abre sozinho e a caixa da LF-1469 não mudou', () => {

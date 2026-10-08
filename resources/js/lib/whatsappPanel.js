@@ -44,8 +44,13 @@ export function unseenInbound(logs, seenIds) {
 export function groupRuns(items) {
     const blocks = [];
     let run = [];
+    let runs = 0;
     const flush = () => {
-        if (run.length > 1) blocks.push({ kind: 'run', key: `wa-${run[run.length - 1].key}`, items: run });
+        // Chave pela ordem do bloco na lista: nem «Mais antigos» (acrescenta no
+        // fim) nem uma mensagem nova (entra no topo) a mudam, por isso o bloco não
+        // remonta, não se volta a recolher e não perde o selo. (Pela mensagem mais
+        // recente, a chegada de uma mensagem remontava-o e marcava-a como vista.)
+        if (run.length > 1) blocks.push({ kind: 'run', key: `wa-run-${runs++}`, items: run });
         else run.forEach((item) => blocks.push({ kind: 'entry', key: item.key, item }));
         run = [];
     };
@@ -73,6 +78,12 @@ export function groupBlocksByDay(blocks) {
 
 // Recebidas mais recentes do que a mais recente que o utilizador já tinha visto
 // (a lista é do mais recente para o mais antigo). «Mais antigos» não acende o selo.
+// Mensagens já vistas, por chave de mensagem, durante a vida da página (não por bloco).
+export const seenMessageKeys = new Set();
+export function markSeen(items, set = seenMessageKeys) {
+    for (const i of items || []) set.add(i.key);
+}
+
 export function unseenRunInbound(items, seenKeys) {
     let n = 0;
     for (const item of items || []) {
