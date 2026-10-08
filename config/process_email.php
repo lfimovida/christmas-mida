@@ -41,6 +41,9 @@ return [
         'host' => EnvDefault::get('PROCESS_EMAIL_SMTP_HOST', 'mail.lfimovida.pt'),
         // 465 = TLS implícito; 587 = STARTTLS obrigatório (require_tls).
         'port' => (int) EnvDefault::get('PROCESS_EMAIL_SMTP_PORT', 465),
+        // LF-100506: o envio (SMTP) falha depressa se o servidor não responde;
+        // o 'timeout' acima continua a valer para o IMAP.
+        'timeout' => (int) EnvDefault::get('PROCESS_EMAIL_SMTP_TIMEOUT', 5),
     ],
 
     // Verificação do certificado TLS do servidor de email. SEMPRE ligada em

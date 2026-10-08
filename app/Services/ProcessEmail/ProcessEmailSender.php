@@ -263,7 +263,7 @@ class ProcessEmailSender
             'port'        => $port,
             'username'    => $email,
             'password'    => $password,
-            'timeout'     => max(5, (int) config('process_email.timeout')),
+            'timeout'     => max(1, (int) config('process_email.smtp.timeout')),
             // Nunca AUTH em claro: no 587 sem STARTTLS o envio falha.
             'require_tls' => true,
             'verify_peer' => (bool) config('process_email.tls_verify'),

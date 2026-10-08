@@ -82,7 +82,8 @@ class MidaRoleNavigationTest extends TestCase
             $this->assertSame('/comissoes/financeira?start_date=2026-09-01&end_date=2026-09-30',
                 $this->url('monthly_receipts', $this->user($role), ['month' => 9, 'year' => 2026]), $role);
         }
-        foreach (['Consultant', 'CreditTeamManager', 'JuniorDistrictDirector', 'TeamDirector', 'Trainee'] as $role) {
+        // LF-1472: Coordenador, Coordenador Nacional e Diretor de Operações ganharam o cartão.
+        foreach (['Consultant', 'Coordinator', 'CreditTeamManager', 'JuniorDistrictDirector', 'NationalCoordinator', 'OperationsDirector', 'TeamDirector', 'Trainee'] as $role) {
             $this->assertSame('/comissoes', $this->url('commissions', $this->user($role)), $role);
         }
         $this->assertSame('/comissoes?month=9&year=2026',
