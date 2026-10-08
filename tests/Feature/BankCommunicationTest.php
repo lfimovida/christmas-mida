@@ -3299,4 +3299,86 @@ class BankCommunicationTest extends TestCase
         $this->assertNull($due->fresh()->sent_at);
         $this->assertNull($due->fresh()->error);
     }
+
+    /** Prova em curso noutro processo (meio-aberto, mail:probing presa). */
+    private function holdMailProbeElsewhere(): void
+    {
+        \Illuminate\Support\Facades\Cache::put(\App\Support\MailCircuitBreaker::RECOVERING_KEY, true, now()->addDay());
+        \Illuminate\Support\Facades\Cache::put(\App\Support\MailCircuitBreaker::PROBE_KEY, true, 60);
+    }
+
+    public function test_probe_held_elsewhere_postpones_the_daily_bank_reminder(): void
+    {
+        $tuesday = \Illuminate\Support\Carbon::parse('next tuesday');
+        $proposal = $this->makeProcess();
+        $proposal->forceFill([
+            'stage'                             => 'Simulação banco',
+            'banks_daily_reminder_time'         => '09:00',
+            'banks_auto_reminders_enabled'      => true,
+            'banks_first_sent_at'               => $tuesday->copy()->subDays(4)->setTime(10, 0),
+            'banks_daily_reminder_last_sent_on' => $tuesday->copy()->subDay()->toDateString(),
+        ])->save();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt', $tuesday->copy()->subDays(4)->setTime(10, 0));
+
+        \Illuminate\Support\Carbon::setTestNow($tuesday->copy()->setTime(9, 30));
+        Mail::fake();
+        $this->holdMailProbeElsewhere();
+
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        Mail::assertNothingOutgoing();
+        $this->assertSame($tuesday->copy()->subDay()->toDateString(), $proposal->fresh()->banks_daily_reminder_last_sent_on->toDateString());
+        $this->assertSame(0, DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)->where('email_type_key', 'bank_email_failed')->count());
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    public function test_probe_held_elsewhere_keeps_a_due_scheduled_send_pending(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->makeDocument($proposal);
+        $due = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Vencido',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [],
+            'scheduled_at' => now()->subMinute(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        Mail::fake();
+        $this->holdMailProbeElsewhere();
+
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+
+        Mail::assertNothingOutgoing();
+        $this->assertSame('pending', $due->fresh()->status);
+        $this->assertNull($due->fresh()->error);
+    }
+
+    /** Meio-aberto SEM prova em curso: o comando segue (passa a ser a prova). */
+    public function test_recovering_without_a_probe_lets_the_scheduled_send_go(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->makeDocument($proposal);
+        $due = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Vencido',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [],
+            'scheduled_at' => now()->subMinute(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        Mail::fake();
+        \Illuminate\Support\Facades\Cache::put(\App\Support\MailCircuitBreaker::RECOVERING_KEY, true, now()->addDay());
+
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, 1);
+        $this->assertSame('sent', $due->fresh()->status);
+    }
 }

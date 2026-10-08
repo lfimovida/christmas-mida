@@ -86,6 +86,25 @@ final class MailCircuitBreaker
         ]);
     }
 
+    /**
+     * Para os comandos do scheduler: adiar em vez de tentar. Sim quando o
+     * disjuntor está armado, ou em meio-aberto com a prova nas mãos de outro
+     * processo (um envio agora falhava sem tentar e ficava «failed»). Em
+     * meio-aberto sem prova em curso, o comando segue e passa a ser a prova.
+     */
+    public static function shouldPostpone(): bool
+    {
+        if (self::isDown()) {
+            return true;
+        }
+
+        try {
+            return self::recovering() && Cache::has(self::PROBE_KEY);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
     /** Meio-aberto: o disjuntor já expirou mas nenhum envio passou desde a falha. */
     public static function recovering(): bool
     {

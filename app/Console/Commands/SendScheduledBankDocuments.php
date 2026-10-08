@@ -33,7 +33,7 @@ class SendScheduledBankDocuments extends Command
             // LF-100506: servidor de email em baixo (disjuntor armado, também
             // por um envio desta corrida) — o agendamento fica «pending» e sai
             // na próxima corrida, em vez de ficar «failed» sem ter sido tentado.
-            if (\App\Support\MailCircuitBreaker::isDown()) {
+            if (\App\Support\MailCircuitBreaker::shouldPostpone()) {
                 $postponed[] = $send->id;
                 continue;
             }

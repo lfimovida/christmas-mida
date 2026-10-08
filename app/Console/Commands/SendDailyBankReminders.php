@@ -173,7 +173,7 @@ class SendDailyBankReminders extends Command
             // LF-100506: servidor de email em baixo — o dia NÃO é carimbado
             // (remind() carimba antes de enviar), por isso a próxima corrida
             // volta a tentar este processo.
-            if (\App\Support\MailCircuitBreaker::isDown()) {
+            if (\App\Support\MailCircuitBreaker::shouldPostpone()) {
                 $postponed[] = $proposal->id;
                 continue;
             }

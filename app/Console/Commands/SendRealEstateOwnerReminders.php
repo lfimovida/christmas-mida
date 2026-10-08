@@ -71,7 +71,7 @@ class SendRealEstateOwnerReminders extends Command
                 // também por um envio desta corrida) — não se tenta: fica para
                 // a próxima corrida, que volta a apanhar o processo porque
                 // nada foi registado. Uma linha no fim, não uma por processo.
-                if (MailCircuitBreaker::isDown()) {
+                if (MailCircuitBreaker::shouldPostpone()) {
                     $postponed[] = $process->id;
                     continue;
                 }

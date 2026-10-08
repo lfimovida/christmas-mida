@@ -77,4 +77,21 @@ class ReminderMailBreakerBackoffTest extends TestCase
         $this->assertNotNull($a->fresh()->last_reminder_sent_on);
         $this->assertNotNull($b->fresh()->last_reminder_sent_on);
     }
+
+    public function test_probe_held_elsewhere_postpones_the_owner_reminder(): void
+    {
+        $consultant = $this->userWithRole('Consultant', $this->userWithRole('TeamDirector'));
+        $a = $this->makeProcess($consultant, ['stage' => 'Angariação do Imóvel']);
+        $this->sendPendingRgpd($a);
+        Carbon::setTestNow(Carbon::parse('2026-09-09 15:00', 'Europe/Lisbon')->utc());
+
+        Cache::put(MailCircuitBreaker::RECOVERING_KEY, true, now()->addDay());
+        Cache::put(MailCircuitBreaker::PROBE_KEY, true, 60);
+
+        $this->assertSame(0, Artisan::call('reminders:real-estate-owner'));
+        $this->assertSame(0, $this->transport->calls);
+        $this->assertStringContainsString('1 lembrete(s) adiado(s)', Artisan::output());
+        $this->assertSame(0, RealEstateReminderLog::count());
+        $this->assertNull($a->fresh()->last_reminder_sent_on);
+    }
 }
