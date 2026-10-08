@@ -4,6 +4,8 @@ namespace App\Services\Commissions;
 
 use App\Models\CommissionPolicy;
 use App\Models\Policy;
+use App\Models\RoleHistory;
+use App\Models\User;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -16,7 +18,9 @@ use Illuminate\Support\Facades\Log;
  * estava vazia e a taxa das Definições nunca se aplicava a nada). A base é a
  * produção da EMPRESA INTEIRA no mês — todas as apólices iniciadas no mês, de
  * todos os utilizadores — SEM as apólices do próprio coordenador, que lhe são
- * pagas como agente (P). As taxas são as da categoria `global` do papel
+ * pagas como agente (P), e SEM as de qualquer outro utilizador que tenha sido
+ * Coordenador Nacional nesse mês (LF-1475: os coordenadores não ganham uns
+ * sobre os outros). As taxas são as da categoria `global` do papel
  * NationalCoordinator (Admin → Definições de Comissões → «Coordenador
  * Nacional»), por tipo de seguro, base e complementar em separado.
  *
@@ -65,9 +69,13 @@ class NationalCoordinatorCommission extends BaseCommissionCalculator
         $this->commissionsSummary->setPersonal($consultant->personalProductionSummary());
     }
 
+    /** 'AAAA-MM' => [ids dos Coordenadores Nacionais desse mês] (cache da instância). */
+    private array $coordinatorIdsByMonth = [];
+
     /**
      * Apólices da empresa iniciadas no mês e ativas no fim do mês, sem as do
-     * próprio coordenador. Mesmo filtro da produção do consultor (reativadas
+     * próprio coordenador nem as dos outros Coordenadores Nacionais do mês
+     * (LF-1475). Mesmo filtro da produção do consultor (reativadas
      * não são produção nova; anuladas até ao fim do mês não pagam).
      */
     public function networkActivePolicies(): Collection
@@ -80,6 +88,7 @@ class NationalCoordinatorCommission extends BaseCommissionCalculator
                 $q->whereNull('cancel_date')->orWhere('cancel_date', '>', $this->date);
             })
             ->tap(fn ($q) => $this->excludeOwnPolicies($q))
+            ->tap(fn ($q) => $this->excludeCoordinatorPolicies($q, $this->date))
             ->with(['insuranceType', 'paymentSplitting'])
             ->orderBy('start_date')->orderBy('id')
             ->get();
@@ -102,11 +111,65 @@ class NationalCoordinatorCommission extends BaseCommissionCalculator
             ->get();
     }
 
+    /**
+     * As apólices iniciadas no mês dos OUTROS Coordenadores Nacionais do mês
+     * (ficam fora da base, LF-1475).
+     */
+    public function otherCoordinatorPoliciesInMonth(): Collection
+    {
+        $others = array_values(array_diff($this->coordinatorIdsInMonth($this->date), [$this->user->id]));
+
+        return Policy::query()
+            ->whereIn('user_id', $others)
+            ->whereYear('start_date', $this->date->year)
+            ->whereMonth('start_date', $this->date->month)
+            ->with('insuranceType')
+            ->orderBy('start_date')->orderBy('id')
+            ->get();
+    }
+
     private function excludeOwnPolicies($query): void
     {
         $query->where(function ($q) {
             $q->whereNull('user_id')->orWhere('user_id', '!=', $this->user->id);
         });
+    }
+
+    private function excludeCoordinatorPolicies($query, \Carbon\Carbon $month): void
+    {
+        $ids = $this->coordinatorIdsInMonth($month);
+        if ($ids) {
+            $query->where(function ($q) use ($ids) {
+                $q->whereNull('user_id')->orWhereNotIn('user_id', $ids);
+            });
+        }
+    }
+
+    /**
+     * Quem foi Coordenador Nacional em ALGUM dia do mês (LF-1475), pelo
+     * role_history — a mesma fonte que escolhe o calculador no gerador. Um
+     * utilizador sem nenhuma linha de role_history no mês conta pelo papel
+     * atual (o mesmo recurso do gerador: roleAt() ?? papel atual).
+     */
+    public function coordinatorIdsInMonth(\Carbon\Carbon $month): array
+    {
+        $from = $month->copy()->startOfMonth()->toDateString();
+        $to = $month->copy()->endOfMonth()->toDateString();
+        $key = substr($from, 0, 7);
+
+        return $this->coordinatorIdsByMonth[$key] ??= (function () use ($from, $to) {
+            $inMonth = RoleHistory::query()
+                ->where('start_date', '<=', $to)
+                ->where(fn ($q) => $q->whereNull('end_date')->orWhere('end_date', '>=', $from))
+                ->get(['user_id', 'role_name']);
+
+            $byHistory = $inMonth->where('role_name', 'NationalCoordinator')->pluck('user_id');
+            $withoutHistory = User::whereHas('roles', fn ($q) => $q->where('name', 'NationalCoordinator'))
+                ->whereNotIn('id', $inMonth->pluck('user_id')->unique()->all())
+                ->pluck('id');
+
+            return $byHistory->merge($withoutHistory)->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
+        })();
     }
 
     /**
@@ -191,6 +254,9 @@ class NationalCoordinatorCommission extends BaseCommissionCalculator
             ->get();
 
         foreach ($policies as $policy) {
+            if ($policy->user_id && $policy->start_date && in_array((int) $policy->user_id, $this->coordinatorIdsInMonth(\Carbon\Carbon::parse($policy->start_date)), true)) {
+                continue;
+            }
             $paid = $policy->insuranceType ? $this->paidNetworkRow($policy) : null;
             if (! $paid) {
                 continue;
