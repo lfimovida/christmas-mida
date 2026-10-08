@@ -33,3 +33,51 @@ export function saveCollapsed(storage, userId, collapsed) {
 export function unseenInbound(logs, seenIds) {
     return (logs || []).filter((l) => l.direction === 'inbound' && !seenIds.has(l.id)).length;
 }
+
+// ---- LF-1477 (ronda 2): a conversa dentro da caixa «Comunicação do processo» ----
+//
+// Na timeline única as mensagens de WhatsApp vêm misturadas com notas e emails,
+// do mais recente para o mais antigo. Mensagens de WhatsApp CONSECUTIVAS formam
+// um bloco recolhível; uma nota ou um email pelo meio parte o bloco em dois (a
+// ordem cronológica nunca muda: o que está entre duas conversas fica no sítio).
+// Uma mensagem sozinha não é «conversa»: fica como entrada normal.
+export function groupRuns(items) {
+    const blocks = [];
+    let run = [];
+    const flush = () => {
+        if (run.length > 1) blocks.push({ kind: 'run', key: `wa-${run[run.length - 1].key}`, items: run });
+        else run.forEach((item) => blocks.push({ kind: 'entry', key: item.key, item }));
+        run = [];
+    };
+    for (const item of items || []) {
+        if (item.source === 'whatsapp') { run.push(item); continue; }
+        flush();
+        blocks.push({ kind: 'entry', key: item.key, item });
+    }
+    flush();
+    return blocks;
+}
+
+// Os blocos por dia (o dia do bloco é o da sua mensagem mais recente).
+export function groupBlocksByDay(blocks) {
+    const groups = [];
+    let current = null;
+    for (const b of blocks) {
+        const first = b.kind === 'run' ? b.items[0] : b.item;
+        const day = first.day || '';
+        if (!current || current.day !== day) { current = { day, blocks: [] }; groups.push(current); }
+        current.blocks.push(b);
+    }
+    return groups;
+}
+
+// Recebidas mais recentes do que a mais recente que o utilizador já tinha visto
+// (a lista é do mais recente para o mais antigo). «Mais antigos» não acende o selo.
+export function unseenRunInbound(items, seenKeys) {
+    let n = 0;
+    for (const item of items || []) {
+        if (seenKeys.has(item.key)) break;
+        if (item.direction === 'in') n++;
+    }
+    return n;
+}

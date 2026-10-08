@@ -6,6 +6,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import {
     WHATSAPP_COLLAPSE_THRESHOLD, defaultCollapsed, loadCollapsed, saveCollapsed, unseenInbound, whatsappPanelKey,
+    groupRuns, groupBlocksByDay, unseenRunInbound,
 } from '../../resources/js/lib/whatsappPanel.js';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), m }; };
@@ -61,4 +62,46 @@ test('o cartão usa a lib, mostra «N mensagens» e nunca se expande sozinho', (
     assert.match(card, /aria-expanded=\{!panelCollapsed\}/);
     // setPanelCollapsed só é chamado no clique (togglePanel): nenhum efeito o abre.
     assert.strictEqual((card.match(/setPanelCollapsed\(/g) || []).length, 1);
+});
+
+// ---- ronda 2: o bloco dentro da timeline única ----
+const wa = (n, direction = 'in', day = '2026-10-08') => ({ key: `whatsapp:${n}`, source: 'whatsapp', direction, day });
+const other = (source, n, day = '2026-10-08') => ({ key: `${source}:${n}`, source, direction: 'out', day });
+
+test('timeline: WhatsApp consecutivo forma um bloco; nota ou email pelo meio parte-o', () => {
+    const items = [wa(5), wa(4), other('note', 1), wa(3), wa(2), other('email', 1), wa(1)];
+    const blocks = groupRuns(items);
+    assert.deepStrictEqual(blocks.map((b) => b.kind), ['run', 'entry', 'run', 'entry', 'entry']);
+    assert.deepStrictEqual(blocks[0].items.map((i) => i.key), ['whatsapp:5', 'whatsapp:4']);
+    assert.deepStrictEqual(blocks[2].items.map((i) => i.key), ['whatsapp:3', 'whatsapp:2']);
+    // a mensagem sozinha continua entrada normal, e a ordem nunca muda
+    assert.strictEqual(blocks[4].item.key, 'whatsapp:1');
+    assert.deepStrictEqual(blocks.flatMap((b) => (b.kind === 'run' ? b.items : [b.item])).map((i) => i.key), items.map((i) => i.key));
+});
+
+test('timeline: separador de dias pelo dia da mensagem mais recente do bloco', () => {
+    const groups = groupBlocksByDay(groupRuns([wa(3, 'in', '2026-10-08'), wa(2, 'in', '2026-10-07'), other('note', 1, '2026-10-07')]));
+    assert.deepStrictEqual(groups.map((g) => g.day), ['2026-10-08', '2026-10-07']);
+    assert.strictEqual(groups[0].blocks[0].kind, 'run');
+});
+
+test('timeline: o limite dos 10 aplica-se ao tamanho do bloco', () => {
+    const eleven = Array.from({ length: 11 }, (_, i) => wa(11 - i));
+    assert.strictEqual(loadCollapsed(memory(), 1, groupRuns(eleven)[0].items.length), true);
+    assert.strictEqual(loadCollapsed(memory(), 1, groupRuns(eleven.slice(1))[0].items.length), false);
+});
+
+test('timeline: selo só para recebidas novas por cima do que já se viu', () => {
+    const seen = new Set(['whatsapp:3', 'whatsapp:2']);
+    assert.strictEqual(unseenRunInbound([wa(3), wa(2)], seen), 0);
+    assert.strictEqual(unseenRunInbound([wa(5), wa(4, 'out'), wa(3), wa(2)], seen), 1);
+    assert.strictEqual(unseenRunInbound([wa(3), wa(2), wa(1)], seen), 0); // «Mais antigos» não acende
+});
+
+test('timeline: o bloco nunca se abre sozinho e a caixa da LF-1469 não mudou', () => {
+    const src = readFileSync(new URL('../../resources/js/Components/ProcessManagement/ProcessTimeline.jsx', import.meta.url), 'utf8');
+    const run = src.slice(src.indexOf('function WhatsAppRun'), src.indexOf('function Entry('));
+    assert.strictEqual((run.match(/setCollapsed\(/g) || []).length, 1);
+    assert.match(run, /aria-expanded=\{!shut\}/);
+    assert.match(src, /useCollapseMemory\("timeline"\)/);
 });
