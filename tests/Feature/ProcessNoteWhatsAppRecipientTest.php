@@ -188,6 +188,23 @@ class ProcessNoteWhatsAppRecipientTest extends TestCase
         Http::assertNothingSent();
     }
 
+    /** LF-1473: a linha «não enviado (testes)» não conta como envio para o dedupe da nota. */
+    public function test_a_note_resubmitted_after_a_test_environment_block_is_still_not_labelled_whatsapp(): void
+    {
+        config(['services.whatsapp.dev_guard' => true, 'services.whatsapp.dev_allowed_recipients' => null]);
+        [$p, $one, $two] = $this->couple();
+        $this->inbound($p, $one, now()->subMinutes(5));
+
+        $this->note($p, ['note' => 'Igual'])->assertSessionHas('warning');
+        $this->note($p, ['note' => 'Igual'])->assertSessionHas('warning');
+
+        $this->assertSame(2, WhatsAppMessage::where('direction', 'outbound')->where('status', 'not_sent_test')->count());
+        foreach (\App\Models\ProcessNote::where('note', 'Igual')->get() as $note) {
+            $this->assertNotContains('whatsapp', $note->delivery_channels ?? []);
+        }
+        Http::assertNothingSent();
+    }
+
     public function test_a_refused_whatsapp_copy_is_not_labelled_as_sent_by_whatsapp(): void
     {
         [$p, $one, $two] = $this->couple('913 456 789');

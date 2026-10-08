@@ -87,6 +87,7 @@ final class WhatsAppSource extends TimelineSource
         $statusLabels = [
             'queued' => ['Em fila', 'neutral'], 'sent' => ['Enviado', 'info'], 'delivered' => ['Entregue', 'ok'],
             'read' => ['Lido', 'ok'], 'failed' => ['Falhou', 'danger'],
+            'not_sent_test' => ['Não enviado (ambiente de testes)', 'neutral'],
         ];
 
         return $rows->map(function (WhatsAppMessage $m) use ($c, $typeNames, $holders, $users, $liveSaved, $holderLabels, $statusLabels) {

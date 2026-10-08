@@ -5859,6 +5859,7 @@ const WHATSAPP_STATUS_STYLES = {
     delivered: { label: 'Entregue',  className: 'bg-emerald-100 text-emerald-700' },
     read:      { label: 'Lido',      className: 'bg-green-100 text-green-700' },
     failed:    { label: 'Falhou',    className: 'bg-red-100 text-red-700' },
+    not_sent_test: { label: 'Não enviado (ambiente de testes)', className: 'bg-amber-100 text-amber-700' },
 };
 
 // Hints for every reply_state except 'ok' (server-computed; the server is the

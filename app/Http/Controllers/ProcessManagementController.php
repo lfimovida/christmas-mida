@@ -7567,6 +7567,7 @@ class ProcessManagementController extends Controller
                             ->where('direction', 'outbound')
                             ->where('type_key', \App\Services\WhatsAppService::MANUAL_REPLY_TYPE)
                             ->where('body', $processNote->note)
+                            ->where('status', '!=', \App\Services\WhatsAppService::STATUS_NOT_SENT_TEST)
                             ->where('created_at', '>=', now()->subSeconds(self::WHATSAPP_REPLY_DEDUPE_SECONDS))
                             ->exists();
 
@@ -7586,6 +7587,8 @@ class ProcessManagementController extends Controller
                                 $whatsappProblem = 'o canal recusou o envio — verifica o consentimento e a configuração';
                             } elseif ($sent->status === 'failed') {
                                 $whatsappProblem = 'a Meta recusou a mensagem (ver o registo na conversa do processo)';
+                            } elseif ($sent->status === \App\Services\WhatsAppService::STATUS_NOT_SENT_TEST) {
+                                $whatsappProblem = 'não enviado (ambiente de testes)';
                             } else {
                                 $whatsappWentOut = true;
                             }
@@ -7623,6 +7626,8 @@ class ProcessManagementController extends Controller
                                     $whatsappAttachmentProblem = 'o canal recusou o envio do ficheiro';
                                 } elseif ($sentFile->status === 'failed') {
                                     $whatsappAttachmentProblem = 'a Meta recusou o ficheiro (ver o registo na conversa do processo)';
+                                } elseif ($sentFile->status === \App\Services\WhatsAppService::STATUS_NOT_SENT_TEST) {
+                                    $whatsappAttachmentProblem = 'não enviado (ambiente de testes)';
                                 }
                             }
                         }

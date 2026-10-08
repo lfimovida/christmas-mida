@@ -26,6 +26,10 @@ abstract class TestCase extends BaseTestCase
             ]);
         }
 
+        // LF-1473: a suite corre como APP_ENV=testing, onde a guarda do WhatsApp
+        // não deixaria sair nada. Desliga-se aqui; WhatsAppSandboxGuardTest liga-a.
+        $app['config']->set('services.whatsapp.dev_guard', false);
+
         return $app;
     }
 
