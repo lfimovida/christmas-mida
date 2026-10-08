@@ -1,0 +1,64 @@
+// LF-1477 — o painel «Conversa WhatsApp» minimiza-se: por omissão recolhido
+// acima de 10 mensagens, expandido até 10; a preferência dá a volta ao
+// localStorage; mensagem nova com o painel fechado só acende o selo.
+import test from 'node:test';
+import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
+import {
+    WHATSAPP_COLLAPSE_THRESHOLD, defaultCollapsed, loadCollapsed, saveCollapsed, unseenInbound, whatsappPanelKey,
+} from '../../resources/js/lib/whatsappPanel.js';
+
+const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), m }; };
+
+test('limite: recolhido com mais de 10 mensagens, expandido com 10 ou menos', () => {
+    assert.strictEqual(WHATSAPP_COLLAPSE_THRESHOLD, 10);
+    assert.strictEqual(defaultCollapsed(11), true);
+    assert.strictEqual(defaultCollapsed(10), false);
+    assert.strictEqual(defaultCollapsed(0), false);
+    assert.strictEqual(loadCollapsed(memory(), 7, 25), true);
+    assert.strictEqual(loadCollapsed(memory(), 7, 10), false);
+});
+
+test('a preferência dá a volta: gravar e reler, para todos os processos do mesmo utilizador', () => {
+    const s = memory();
+    saveCollapsed(s, 7, false); // utilizador expande uma conversa longa
+    assert.strictEqual(loadCollapsed(s, 7, 40), false);
+    saveCollapsed(s, 7, true); // e recolhe uma curta
+    assert.strictEqual(loadCollapsed(s, 7, 3), true);
+    assert.strictEqual(loadCollapsed(s, 8, 3), false, 'outro utilizador não herda');
+    assert.notStrictEqual(whatsappPanelKey(7), whatsappPanelKey(8));
+});
+
+test('sem localStorage (ou a falhar) vale o valor por omissão e nada rebenta', () => {
+    const broken = { getItem() { throw new Error('x'); }, setItem() { throw new Error('x'); } };
+    assert.strictEqual(loadCollapsed(broken, 1, 30), true);
+    assert.strictEqual(loadCollapsed(null, 1, 2), false);
+    saveCollapsed(broken, 1, true);
+    saveCollapsed(null, 1, true);
+});
+
+test('valor por omissão nunca é gravado; lixo no storage é ignorado', () => {
+    const s = memory();
+    loadCollapsed(s, 1, 30);
+    assert.strictEqual(s.m.size, 0);
+    s.setItem(whatsappPanelKey(1), '{lixo');
+    assert.strictEqual(loadCollapsed(s, 1, 30), true);
+});
+
+test('selo: só conta recebidas que o utilizador ainda não viu', () => {
+    const logs = [{ id: 1, direction: 'inbound' }, { id: 2, direction: 'outbound' }, { id: 3, direction: 'inbound' }];
+    assert.strictEqual(unseenInbound(logs, new Set([1, 2, 3])), 0);
+    assert.strictEqual(unseenInbound(logs, new Set([1, 2])), 1);
+    assert.strictEqual(unseenInbound([...logs, { id: 4, direction: 'outbound' }], new Set([1, 2, 3])), 0);
+});
+
+test('o cartão usa a lib, mostra «N mensagens» e nunca se expande sozinho', () => {
+    const src = readFileSync(new URL('../../resources/js/Pages/ProcessManagement/Detail.jsx', import.meta.url), 'utf8');
+    const card = src.slice(src.indexOf('function WhatsAppLogCard'), src.indexOf('// DEV-ONLY card'));
+    assert.match(card, /loadCollapsed\(/);
+    assert.match(card, /saveCollapsed\(/);
+    assert.match(card, /mensagens/);
+    assert.match(card, /aria-expanded=\{!panelCollapsed\}/);
+    // setPanelCollapsed só é chamado no clique (togglePanel): nenhum efeito o abre.
+    assert.strictEqual((card.match(/setPanelCollapsed\(/g) || []).length, 1);
+});

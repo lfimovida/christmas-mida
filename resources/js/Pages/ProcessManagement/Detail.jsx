@@ -12,6 +12,7 @@ import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { maybeCompressImage } from "@/lib/compressImage";
 import { csrfHeaders } from "@/lib/csrfToken";
 import { CollapseMemoryProvider, useCollapseMemory } from "@/lib/collapseMemory";
+import { loadCollapsed, saveCollapsed, unseenInbound } from "@/lib/whatsappPanel";
 import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal";
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
 import ResendDocsRequestModal from "@/Components/ProcessManagement/ResendDocsRequestModal";
@@ -5931,8 +5932,19 @@ function WhatsAppSamePhoneNotice({ meta = null }) {
 // next to Email and Site, instead of in a second composer hidden inside this
 // panel. What stays here is the explanation of WHY the channel is unavailable,
 // which is the question this panel can answer and the notes card cannot.
-function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCategoryOptions = [], holderOptions = [] }) {
+function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, userId = null, saveCategoryOptions = [], holderOptions = [] }) {
     const [expanded, setExpanded] = useState(false);
+    // LF-1477: painel minimizável; preferência por utilizador (todos os processos).
+    const [panelCollapsed, setPanelCollapsed] = useState(() => loadCollapsed(typeof window !== 'undefined' ? window.localStorage : null, userId, logs.length));
+    const seenIds = useRef(new Set(logs.map((l) => l.id)));
+    useEffect(() => { if (!panelCollapsed) seenIds.current = new Set(logs.map((l) => l.id)); }, [panelCollapsed, logs]);
+    const unseen = panelCollapsed ? unseenInbound(logs, seenIds.current) : 0;
+    const togglePanel = () => {
+        const next = !panelCollapsed;
+        setPanelCollapsed(next);
+        saveCollapsed(typeof window !== 'undefined' ? window.localStorage : null, userId, next);
+    };
+    const countLabel = `${logs.length} ${logs.length === 1 ? 'mensagem' : 'mensagens'}`;
     // Thread is oldest→newest; when collapsed show the most recent 10.
     const visibleLogs = expanded ? logs : logs.slice(-10);
     const hint = whatsappReplyHint(meta);
@@ -5947,9 +5959,25 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCatego
 
     return (
         <div id="conversa-whatsapp" className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
-            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-4">
-                Conversa WhatsApp
-            </h3>
+            <div className={`flex items-center justify-between gap-2 ${panelCollapsed ? '' : 'mb-4'}`}>
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">
+                    Conversa WhatsApp
+                    {logs.length > 0 && (
+                        <span className="ml-2 text-xs font-normal text-gray-500">
+                            {panelCollapsed && logs[logs.length - 1]?.sent_at_formatted ? `${logs[logs.length - 1].sent_at_formatted} · ` : ''}{countLabel}
+                        </span>
+                    )}
+                    {unseen > 0 && (
+                        <span className="ml-2 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white" data-testid="whatsapp-unseen">
+                            {unseen} {unseen === 1 ? 'nova' : 'novas'}
+                        </span>
+                    )}
+                </h3>
+                <button type="button" onClick={togglePanel} className="text-accent p-1" title={panelCollapsed ? 'Expandir' : 'Recolher'} aria-expanded={!panelCollapsed} aria-controls="conversa-whatsapp-corpo">
+                    <FaChevronDown className={`transition-transform ${panelCollapsed ? '-rotate-90' : ''}`} />
+                </button>
+            </div>
+            <div id="conversa-whatsapp-corpo" hidden={panelCollapsed}>
 
             {/* O mesmo número em mais do que um processo aberto — o cliente que
                 volta para um segundo crédito, ou um casal com um telemóvel. A
@@ -6051,6 +6079,7 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCatego
             ) : hint ? (
                 <p className="mt-4 border-t border-gray-100 pt-4 text-xs text-gray-500">{hint}</p>
             ) : null}
+            </div>
         </div>
     );
 }
@@ -9320,6 +9349,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     logs={proposal?.whatsappLogs || []}
                                     meta={proposal?.whatsappMeta || null}
                                     proposalId={proposal?.id}
+                                    userId={auth?.user?.id}
                                     saveCategoryOptions={whatsappSaveCategoryOptions(docCategoryOptions, identityCategoryId)}
                                     holderOptions={docHolderOptions}
                                 />
