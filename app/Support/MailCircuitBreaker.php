@@ -93,9 +93,18 @@ final class MailCircuitBreaker
             return false; // transportes por API: fora do âmbito (não usados aqui)
         }
 
-        // As falhas de socket do Symfony (ligar, timeout, ler/escrever, ligação
-        // fechada) são TransportException com código 0; as de autenticação e de
-        // negociação trazem o código SMTP (535, 504…).
-        return $e instanceof TransportException && (int) $e->getCode() === 0;
+        // As falhas de socket do Symfony (SocketStream/AbstractStream: ligar,
+        // timeout, ler/escrever, ligação fechada) são TransportException com
+        // código 0 e um destes textos. Lista positiva de propósito: as de
+        // autenticação trazem o código SMTP (535…), e uma recusa embrulhada
+        // por outro código (o GcSenderFallback, um transporte de teste) pode
+        // vir com código 0 — não é o servidor em baixo e não pode travar o
+        // reenvio que se segue.
+        return $e instanceof TransportException
+            && (int) $e->getCode() === 0
+            && preg_match(self::CONNECTION_FAILURE_PATTERN, $e->getMessage()) === 1;
     }
+
+    /** Os textos das falhas de ligação do symfony/mailer (Transport/Smtp/Stream). */
+    private const CONNECTION_FAILURE_PATTERN = '/could not be established|timed out|closed unexpectedly|Unable to (write bytes|read from connection)|Connection refused|Network is unreachable|getaddrinfo|php_network_getaddresses/i';
 }

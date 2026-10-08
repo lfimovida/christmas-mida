@@ -6267,7 +6267,14 @@ class ProcessManagementController extends Controller
     private function sendInternalAfterResponse(string $typeKey, Proposal $proposal, \Closure $send): void
     {
         $proposalId = $proposal->id;
-        \App\Support\ReleaseClientEarly::afterResponse(function () use ($send, $typeKey, $proposalId) {
+        $done = false;
+        \App\Support\ReleaseClientEarly::afterResponse(function () use (&$done, $send, $typeKey, $proposalId) {
+            // Uma vez: num processo que serve vários pedidos (os testes), os
+            // terminating() acumulam-se e correriam outra vez (MailboxEmailSender).
+            if ($done) {
+                return;
+            }
+            $done = true;
             try {
                 $send();
             } catch (\Throwable $e) {

@@ -224,6 +224,10 @@ class MailCircuitBreakerTest extends TestCase
         $this->assertFalse(MailCircuitBreaker::isConnectionFailure(new UnexpectedResponseException('550 user unknown', 550)));
         $this->assertFalse(MailCircuitBreaker::isConnectionFailure(new UnexpectedResponseException('450 busy', 450)));
         $this->assertFalse(MailCircuitBreaker::isConnectionFailure(new TransportException('Failed to authenticate', 535)));
+        // Uma recusa do remetente sem código (como a do SenderRejectingTransport) não é o servidor em baixo.
+        $this->assertFalse(MailCircuitBreaker::isConnectionFailure(new TransportException('Expected response code "250" but got code "550", with message "550 Sender verify failed".')));
+        $this->assertTrue(MailCircuitBreaker::isConnectionFailure(new TransportException('Connection to "mail.x:465" has been closed unexpectedly.')));
+        $this->assertTrue(MailCircuitBreaker::isConnectionFailure(new TransportException('Unable to write bytes on the wire.')));
         $this->assertFalse(MailCircuitBreaker::isConnectionFailure(new MailServerUnavailable()));
         $this->assertFalse(MailCircuitBreaker::isConnectionFailure(new \RuntimeException('view not found')));
     }
@@ -284,5 +288,25 @@ class MailCircuitBreakerTest extends TestCase
 
         $this->assertSame((string) strlen($handledResponse->getContent()), $handledResponse->headers->get('Content-Length'));
         $this->assertSame('close', $handledResponse->headers->get('Connection'));
+    }
+
+    /**
+     * Os terminating() acumulam-se num processo que serve vários pedidos: o
+     * aviso de um pedido não pode voltar a sair no terminate do seguinte.
+     */
+    public function test_each_stage_change_sends_its_internal_notice_once(): void
+    {
+        \Illuminate\Support\Facades\Notification::fake();
+        $this->seedType('funding_stage_changed', ['recipient_type' => 'roles', 'recipient_roles' => ['CEO'], 'user_related_field' => null]);
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+        $proposal = $this->makeProposal('Documentos Aprovados');
+        $gc = User::factory()->create();
+        $gc->assignRole('CreditManager');
+
+        $this->actingAs($gc)->patchJson(route('process.update-stage', ['id' => $proposal->id]), ['stage' => 'Simulação banco'])->assertOk();
+        $this->actingAs($gc)->patchJson(route('process.update-stage', ['id' => $proposal->id]), ['stage' => 'Simulação de Bancos Enviada'])->assertOk();
+
+        \Illuminate\Support\Facades\Notification::assertSentToTimes($ceo, \App\Notifications\FundingStageChangedNotification::class, 2);
     }
 }
