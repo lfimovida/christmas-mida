@@ -7717,9 +7717,10 @@ class ProcessManagementController extends Controller
                     && (int) $internal->id !== (int) Auth::id()
                     // LF-100453: um sino por nota e por utilizador — quem já
                     // recebeu o da cópia gerida não recebe este. Decide-se pelo
-                    // sino que FOI gravado (o email vai primeiro e, se falhar, o
-                    // canal database nem corre; num processo «Recusado RGPD» a
-                    // cópia gerida é travada): nesses casos o LF-332 mantém-se.
+                    // sino que FOI gravado (desde o LF-100506 o sino vai antes
+                    // do email, por isso fica mesmo com o email a falhar; num
+                    // processo «Recusado RGPD» a cópia gerida é travada e o
+                    // LF-332 mantém-se).
                     && !\Illuminate\Notifications\DatabaseNotification::query()
                         ->where('notifiable_type', \App\Models\User::class)
                         ->where('notifiable_id', $internal->id)
