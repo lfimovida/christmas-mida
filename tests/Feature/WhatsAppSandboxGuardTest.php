@@ -158,6 +158,27 @@ class WhatsAppSandboxGuardTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_the_guard_is_on_by_default_when_dev_guard_is_not_configured(): void
+    {
+        config(['services.whatsapp.dev_guard' => null]);
+        $this->assertSame('testing', $this->app->environment());
+
+        $m = $this->template(self::REAL);
+
+        $this->assertSame('not_sent_test', $m->status);
+        Http::assertNothingSent();
+    }
+
+    public function test_the_lfimovida_host_alone_does_not_open_the_guard(): void
+    {
+        $this->app['env'] = 'local';
+        config(['app.url' => 'https://lfimovida.pt']);
+
+        $this->assertFalse(WhatsAppService::isRealClientEnvironment());
+        $this->assertSame('not_sent_test', $this->template(self::REAL)->status);
+        Http::assertNothingSent();
+    }
+
     public function test_a_lookalike_host_is_not_production(): void
     {
         $this->productionOnLf();

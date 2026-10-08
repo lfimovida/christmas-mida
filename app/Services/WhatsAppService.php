@@ -165,7 +165,7 @@ class WhatsAppService
     {
         // `dev_guard` is not env-backed: only the test suite's TestCase switches
         // it off (the suite runs as APP_ENV=testing and fakes Meta everywhere).
-        if (self::isRealClientEnvironment() || ! config('services.whatsapp.dev_guard', true)) {
+        if (self::isRealClientEnvironment() || config('services.whatsapp.dev_guard') === false) {
             return ['send' => true, 'to' => $phone, 'redirected' => false];
         }
 
