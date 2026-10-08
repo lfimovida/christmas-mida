@@ -105,6 +105,15 @@ class ComissoesUnpublishedNoticeTest extends TestCase
         }
     }
 
+    public function test_the_ceo_and_financial_homepages_do_not_gain_a_personal_commissions_card(): void
+    {
+        foreach (['CEO', 'FinancialDirector'] as $role) {
+            $props = $this->props($this->actingAs($this->user($role))->get(route('homepage'))->assertOk());
+
+            $this->assertFalse($props['homepageNavigation']['personalCommissions'], $role);
+        }
+    }
+
     public function test_the_financial_roles_never_get_the_notice(): void
     {
         foreach (['CEO', 'FinancialDirector'] as $role) {

@@ -22,7 +22,7 @@ final class HomepageNavigationAccess
     ];
 
     public const PERSONAL_COMMISSIONS_ROLES = [
-        'Consultant', 'Coordinator', 'CreditTeamManager', 'CEO', 'JuniorDistrictDirector', 'NationalCoordinator', 'OperationsDirector', 'TeamDirector', 'Trainee',
+        'Consultant', 'Coordinator', 'CreditTeamManager', 'JuniorDistrictDirector', 'NationalCoordinator', 'OperationsDirector', 'TeamDirector', 'Trainee',
     ];
 
     public static function atRiskPolicies(?User $user): bool

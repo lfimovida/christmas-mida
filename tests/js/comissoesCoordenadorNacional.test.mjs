@@ -20,19 +20,34 @@ export const router = { visit() {} };
 export const Link = ({ href, children }) => createElement('a', { href }, children);
 `;
 
-const Commercial = await loadComponent('Components/Homepage/Responsibilities/TopLevel/CommercialResponsibilities.jsx', { inertiaStub });
+const read = (rel) => readFileSync(resolve(root, 'resources/js', rel), 'utf8');
 
-test('a área Comercial (Coordenador Nacional) desenha o cartão «Comissões» para /comissoes', () => {
-    globalThis.__lfPageProps = { homepageNavigation: { personalCommissions: true }, routeAccess: {} };
-    const html = renderPage(Commercial, { isOpen: true, user: { roles: ['NationalCoordinator'] }, userRole: 'NationalCoordinator' });
-    assert.ok(html.includes('href="/__route__/comissoes"'), html);
-    assert.ok(html.includes('Comissões'));
+test('as páginas do Coordenador (e Nacional, que a reutiliza) e do Diretor de Operações desenham o cartão «Comissões»', () => {
+    for (const page of ['Pages/Homepage/Coordinator.jsx', 'Pages/Homepage/OperationsDirector.jsx']) {
+        const src = read(page);
+        assert.match(src, /import CreditCard from "@\/Components\/Homepage\/ResponsibilityCards\/Credit"/, page);
+        assert.match(src, /<CreditCard invertColors \/>/, page);
+    }
+    assert.match(read('Pages/Homepage/NationalCoordinator.jsx'), /CoordinatorHomepage/);
 });
 
-test('sem a audiência (homepageNavigation.personalCommissions=false) o cartão não se desenha', () => {
-    globalThis.__lfPageProps = { homepageNavigation: { personalCommissions: false }, routeAccess: {} };
-    const html = renderPage(Commercial, { isOpen: true, user: { roles: ['X'] }, userRole: 'X' });
-    assert.ok(!html.includes('href="/__route__/comissoes"'));
+test('o CEO, o SuperAdmin e a Direção Financeira ficam como em produção: nenhum novo cartão pessoal', () => {
+    for (const file of [
+        'Pages/Homepage/CEO.jsx',
+        'Pages/Homepage/FinancialDirector.jsx',
+        'Components/Homepage/Responsibilities/TopLevel/CommercialResponsibilities.jsx',
+        'Components/Homepage/Responsibilities/TopLevel/FinancialResponsibilities.jsx',
+    ]) {
+        assert.ok(!/ResponsibilityCards\/Credit"/.test(read(file)), file);
+    }
+});
+
+test('o cartão segue a audiência partilhada (homepageNavigation.personalCommissions)', async () => {
+    const Card = await loadComponent('Components/Homepage/ResponsibilityCards/Credit.jsx', { inertiaStub });
+    globalThis.__lfPageProps = { homepageNavigation: { personalCommissions: true } };
+    assert.ok(renderPage(Card).includes('href="/__route__/comissoes"'));
+    globalThis.__lfPageProps = { homepageNavigation: { personalCommissions: false } };
+    assert.ok(!renderPage(Card).includes('href="/__route__/comissoes"'));
 });
 
 test('a página Consultor mostra a frase do mês por publicar', () => {
