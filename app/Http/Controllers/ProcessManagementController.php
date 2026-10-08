@@ -4488,13 +4488,12 @@ class ProcessManagementController extends Controller
                     ->get()
                     ->groupBy('account_holder_id');
 
-                // Consultor responsável name for the proof header (XD section 1).
-                // Resolved in a single query to respect preventLazyLoading.
-                $consultantIds = $allConsents->flatten()
-                    ->pluck('consultant_id')->filter()->unique()->all();
-                $consultantNames = !empty($consultantIds)
-                    ? \App\Models\User::whereIn('id', $consultantIds)->pluck('name', 'id')
-                    : collect();
+                // LF-1476: a prova vai para os bancos e identifica o
+                // intermediário de crédito registado e a gestora de crédito
+                // atribuída — nunca o consultor (não é intermediário de crédito).
+                $creditManagerName = $proposal->credit_manager_id
+                    ? \App\Models\User::whereKey($proposal->credit_manager_id)->value('name')
+                    : null;
 
                 // GC process number the XD stamps in the title ("Processo N° GC …").
                 // The NUMBER, not the primary key: `number` is what the page
@@ -4524,7 +4523,7 @@ class ProcessManagementController extends Controller
                 // proposalDetails relation.
                 $financingType = $details->financing_type;
 
-                return $holders->map(function ($holder) use ($allConsents, $isCoordinator, $proposal, $requiredChecklist, $sharedChecklist, $canViewDocuments, $consultantNames, $processGc, $financingType, $marketingRegistry) {
+                return $holders->map(function ($holder) use ($allConsents, $isCoordinator, $proposal, $requiredChecklist, $sharedChecklist, $canViewDocuments, $creditManagerName, $processGc, $financingType, $marketingRegistry) {
                     $holderConsents = $allConsents->get($holder->id) ?? collect();
                     $consent = $holderConsents->firstWhere('superseded_at', null)
                         ?? $holderConsents->first();
@@ -4573,7 +4572,7 @@ class ProcessManagementController extends Controller
                         'client_phone' => $isCoordinator ? 'N/A' : $consent->client_phone,
                         // Header fields for the branded proof document (LF-225 XD).
                         'process_gc'      => $processGc,
-                        'consultant_name' => $consultantNames->get($consent->consultant_id),
+                        'credit_manager_name' => $creditManagerName,
                         'financing_type'  => $financingType,
                         'signed_at_formatted' => $consent->signed_at?->format('d-m-Y H:i:s'),
                         // Granular marketing consent — the REAL recorded value:

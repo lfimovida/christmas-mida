@@ -13,6 +13,7 @@ use App\Models\InsuranceType;
 use App\Models\Policy;
 use App\Models\PolicyPayment;
 use App\Models\PolicyStatus;
+use App\Models\RoleHistory;
 use App\Models\Supervision;
 use App\Models\User;
 use App\Services\Commissions\BaseCommissionCalculator;
@@ -39,7 +40,8 @@ use Tests\TestCase;
  *   c1 VH 1000 + 200 · c2 VH 500 · c3 SH 300 + 100 · c4 VH 800 · c5 SH 200
  *   → API base 2800, complementar 300;
  *     VH (1000+500+800)×5 % + 200×3 % = 121; SH (300+200)×2 % + 100×1 % = 11 → 132 €
- *   coordA (também produz) VH 400 → fora da sua base, dentro da do coordB (+20 → 152 €).
+ *   coordA (também produz) VH 400 → fora da sua base E da do coordB (LF-1475:
+ *   nenhum coordenador nacional ganha sobre as apólices de outro) → 132 € para os dois.
  */
 class NationalCoordinatorNetworkCommissionTest extends TestCase
 {
@@ -207,8 +209,8 @@ class NationalCoordinatorNetworkCommissionTest extends TestCase
 
         $summary = (new NationalCoordinatorCommission($this->coordB, self::MONTH, self::YEAR))->calculate();
 
-        $this->assertSame($this->ids([...$this->companyPolicies, $this->ownPolicy]), $this->networkIds($summary));
-        $this->assertEqualsWithDelta(152.0, $summary->getTeam()->commission_receivable, 0.001);
+        $this->assertSame($this->ids($this->companyPolicies), $this->networkIds($summary));
+        $this->assertEqualsWithDelta(132.0, $summary->getTeam()->commission_receivable, 0.001);
     }
 
     public function test_both_coordinators_read_the_same_company_production_minus_their_own(): void
@@ -216,12 +218,9 @@ class NationalCoordinatorNetworkCommissionTest extends TestCase
         $a = (new NationalCoordinatorCommission($this->coordA, self::MONTH, self::YEAR))->calculate();
         $b = (new NationalCoordinatorCommission($this->coordB, self::MONTH, self::YEAR))->calculate();
 
-        // Sem as próprias, a base é a mesma para os dois.
-        $this->assertSame(
-            $this->networkIds($a),
-            array_values(array_diff($this->networkIds($b), [$this->ownPolicy->id])),
-        );
-        // E sem produção própria de nenhum deles, é exatamente a mesma.
+        // LF-1475: sem as apólices de nenhum coordenador, a base é a mesma para os dois.
+        $this->assertSame($this->networkIds($a), $this->networkIds($b));
+        // E sem produção própria de nenhum deles, continua a mesma.
         $this->ownPolicy->update(['user_id' => $this->consultants[1]->id]);
         $a2 = (new NationalCoordinatorCommission($this->coordA, self::MONTH, self::YEAR))->calculate();
         $b2 = (new NationalCoordinatorCommission($this->coordB, self::MONTH, self::YEAR))->calculate();
@@ -354,6 +353,141 @@ class NationalCoordinatorNetworkCommissionTest extends TestCase
         $this->assertEqualsWithDelta(51.33, (float) $october->commission_refund_total, 0.01);
     }
 
+    // ------------------------------------- LF-1475: os CN não ganham uns sobre os outros
+
+    private function roleHistory(User $user, string $role, string $start, ?string $end = null): void
+    {
+        RoleHistory::create(['user_id' => $user->id, 'role_name' => $role, 'start_date' => $start, 'end_date' => $end]);
+    }
+
+    public function test_each_coordinators_base_excludes_the_other_coordinators_policies(): void
+    {
+        $bPolicy = $this->makePolicy($this->coordB, 'home-life', '2026-09-22', 600, 0);
+
+        $a = (new NationalCoordinatorCommission($this->coordA, self::MONTH, self::YEAR))->calculate();
+        $b = (new NationalCoordinatorCommission($this->coordB, self::MONTH, self::YEAR))->calculate();
+
+        // As dos consultores ficam nas duas bases; as de A e de B em nenhuma.
+        $this->assertSame($this->ids($this->companyPolicies), $this->networkIds($a));
+        $this->assertSame($this->ids($this->companyPolicies), $this->networkIds($b));
+        $this->assertEqualsWithDelta(132.0, $a->getTeam()->commission_receivable, 0.001);
+        $this->assertEqualsWithDelta(132.0, $b->getTeam()->commission_receivable, 0.001);
+
+        // A linha P de cada um (produção própria, 12 %) não muda.
+        $personalIds = fn ($s) => $s->getPersonal()->getActivePolicies()->map(fn ($r) => $r['policy']->id)->values()->all();
+        $this->assertSame([$this->ownPolicy->id], $personalIds($a));
+        $this->assertSame([$bPolicy->id], $personalIds($b));
+        $this->assertEqualsWithDelta(72.0, $b->getPersonal()->commission_receivable, 0.001);
+
+        // A pré-visualização lista as do outro coordenador como excluídas.
+        $this->assertSame([$bPolicy->id], (new NationalCoordinatorCommission($this->coordA, self::MONTH, self::YEAR))->otherCoordinatorPoliciesInMonth()->pluck('id')->all());
+    }
+
+    public function test_the_coordinators_of_the_month_are_who_gets_a_coordinator_statement(): void
+    {
+        // Revisão B (#583): conta como CN para a exclusão exatamente quem recebe
+        // extrato de CN no mês — o papel no último dia do mês pela regra do
+        // gerador (role_history, ou o papel atual sem histórico nessa data).
+
+        // CN até 10/09, depois consultor: em setembro não tem extrato de CN → dentro.
+        $leftMidMonth = $this->makeUser('Consultant');
+        $this->roleHistory($leftMidMonth, 'NationalCoordinator', '2026-06-01', '2026-09-10');
+        $this->roleHistory($leftMidMonth, 'Consultant', '2026-09-11');
+        // CN desde 15/09: extrato de CN em setembro → fora.
+        $promotedMidMonth = $this->makeUser('NationalCoordinator');
+        $this->roleHistory($promotedMidMonth, 'Consultant', '2026-01-01', '2026-09-14');
+        $this->roleHistory($promotedMidMonth, 'NationalCoordinator', '2026-09-15');
+        // Hoje é CN, promovido a 01/10 como o StaffController o faz (fecha a
+        // linha anterior e abre a nova no mesmo dia): em setembro era consultor → dentro.
+        $promotedLater = $this->makeUser('NationalCoordinator');
+        $this->roleHistory($promotedLater, 'Consultant', '2026-01-01', '2026-10-01');
+        $this->roleHistory($promotedLater, 'NationalCoordinator', '2026-10-01');
+        // Sem histórico, papel atual CN → fora.
+        $noHistory = $this->makeUser('NationalCoordinator');
+
+        $in1 = $this->makePolicy($leftMidMonth, 'home-life', '2026-09-05', 100, 0);
+        $in2 = $this->makePolicy($promotedLater, 'home-life', '2026-09-15', 100, 0);
+        $out1 = $this->makePolicy($promotedMidMonth, 'home-life', '2026-09-20', 100, 0);
+        $out2 = $this->makePolicy($noHistory, 'home-life', '2026-09-21', 100, 0);
+
+        $calc = new NationalCoordinatorCommission($this->coordA, self::MONTH, self::YEAR);
+        $summary = $calc->calculate();
+
+        $this->assertSame($this->ids([...$this->companyPolicies, $in1, $in2]), $this->networkIds($summary));
+        $this->assertNotContains($out1->id, $this->networkIds($summary));
+        $this->assertNotContains($out2->id, $this->networkIds($summary));
+
+        // A mesma lista que a pré-visualização (e o gerador) tratam como CN.
+        $statements = NationalCoordinatorCommission::coordinatorsAt(\Carbon\Carbon::create(2026, 9, 1)->endOfMonth())->pluck('id')->all();
+        $this->assertEqualsCanonicalizing($statements, $calc->coordinatorIdsInMonth(\Carbon\Carbon::create(2026, 9, 30)));
+        $this->assertEqualsCanonicalizing(
+            [$this->coordA->id, $this->coordB->id, $promotedMidMonth->id, $noHistory->id],
+            $statements,
+        );
+    }
+
+    public function test_a_clawback_of_another_coordinators_policy_never_hits_a_coordinator(): void
+    {
+        $bPolicy = $this->makePolicy($this->coordB, 'home-life', '2026-09-22', 600, 0);
+        $c1 = $this->companyPolicies[0];
+
+        $this->generate($this->coordA, 9);
+        $this->generate($this->coordB, 9);
+        // Setembro: a de B nunca entrou na base de A (nem na do próprio B).
+        $this->assertSame(0, CommissionPolicy::where('policy_number', $bPolicy->number)->where('type', 'T')->count());
+
+        foreach ([$bPolicy, $c1] as $p) {
+            $this->cancelInOctoberWithOneMonthPaid($p);
+        }
+
+        $this->generate($this->coordA, 10);
+        $this->generate($this->coordB, 10);
+
+        $this->assertSame(0, $this->networkClawbackCount($this->coordA, $bPolicy));
+        $this->assertSame(0, $this->networkClawbackCount($this->coordB, $bPolicy));
+        // A de um consultor continua a estornar aos dois.
+        $this->assertSame(1, $this->networkClawbackCount($this->coordA, $c1));
+        $this->assertSame(1, $this->networkClawbackCount($this->coordB, $c1));
+    }
+
+    public function test_a_paid_policy_still_claws_back_after_its_owner_is_promoted_to_coordinator(): void
+    {
+        // Revisão A (#583): o dono da c1 era consultor em setembro, sem linha de
+        // role_history (como 45 utilizadores na réplica), e é promovido a CN a
+        // 05/10 pelo StaffController, que abre UMA linha datada do dia.
+        $c1 = $this->companyPolicies[0];
+        $this->generate($this->coordA, 9); // A recebe a linha T da c1
+
+        $owner = $this->consultants[1];
+        $owner->syncRoles(['NationalCoordinator']);
+        $this->roleHistory($owner, 'NationalCoordinator', '2026-10-05');
+        $this->cancelInOctoberWithOneMonthPaid($c1);
+
+        $this->generate($this->coordA, 10);
+
+        // O que foi pago devolve-se: 11/12 de (1000×5 % + 200×3 %).
+        $this->assertSame(1, $this->networkClawbackCount($this->coordA, $c1));
+        $row = CommissionPolicy::where('user_id', $this->coordA->id)->where('policy_number', $c1->number)
+            ->where('type', 'T')->where('status', 'C')->firstOrFail();
+        $this->assertEqualsWithDelta(51.33, (float) $row->total_commission, 0.01);
+    }
+
+    private function cancelInOctoberWithOneMonthPaid(Policy $p): void
+    {
+        PolicyPayment::create([
+            'policy_id' => $p->id, 'receipt_number' => 'R-P-' . $p->id, 'payment_status' => 'paid',
+            'premium_total' => 100.0, 'premium_commercial' => 100.0,
+            'period_from' => $p->start_date, 'period_to' => '2026-10-02', 'payment_date' => $p->start_date,
+        ]);
+        $p->update(['cancel_date' => '2026-10-15', 'cancellation_cycle_month' => 10, 'cancellation_cycle_year' => 2026]);
+    }
+
+    private function networkClawbackCount(User $u, Policy $p): int
+    {
+        return CommissionPolicy::where('user_id', $u->id)
+            ->where('policy_number', $p->number)->where('type', 'T')->where('status', 'C')->count();
+    }
+
     // ------------------------------------------------------------- comando
 
     public function test_preview_command_prints_base_rates_amount_and_excluded_policies_without_writing(): void
@@ -368,9 +502,20 @@ class NationalCoordinatorNetworkCommissionTest extends TestCase
             ->expectsOutputToContain('Apólices próprias excluídas da base: 1')
             ->expectsOutputToContain($this->ownPolicy->number)
             ->expectsOutputToContain("#{$this->coordB->id} {$this->coordB->name}")
-            ->expectsOutputToContain('6 apólice(s) · API base 3 200,00 €')
-            ->expectsOutputToContain('Comissão de coordenação: 152,00 €')
+            ->expectsOutputToContain('Apólices próprias excluídas da base: 0')
+            ->expectsOutputToContain('Apólices de outros coordenadores nacionais excluídas da base: 1')
             ->assertExitCode(0);
+
+        // LF-1475: a base de B é a mesma de A (sem a apólice de A): 5 apólices,
+        // 132 € para CADA um. A saída inteira, porque uma linha igual nas duas
+        // secções satisfaria uma expectativa repetida acima.
+        $this->withoutMockingConsoleOutput();
+        \Illuminate\Support\Facades\Artisan::call('commissions:coordination-preview', ['year' => 2026, 'month' => 9]);
+        $out = \Illuminate\Support\Facades\Artisan::output();
+        [, $sectionB] = explode("#{$this->coordB->id} {$this->coordB->name}", $out, 2);
+        $this->assertStringContainsString('5 apólice(s) · API base 2 800,00 € · API complementar 300,00 €', $sectionB);
+        $this->assertStringContainsString('Comissão de coordenação: 132,00 €', $sectionB);
+        $this->assertSame(2, substr_count($out, 'Comissão de coordenação: 132,00 €'));
 
         $this->assertSame($before, [Commission::count(), CommissionPolicy::count()]);
     }

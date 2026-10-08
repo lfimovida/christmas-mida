@@ -4,7 +4,6 @@ namespace App\Console\Commands;
 
 use App\Models\CommissionSetting;
 use App\Models\CommissionSettingAudit;
-use App\Models\RoleHistory;
 use App\Models\User;
 use App\Services\Commissions\ConsultantCommission;
 use App\Services\Commissions\NationalCoordinatorCommission;
@@ -53,13 +52,7 @@ class CommissionsCoordinationPreview extends Command
     /** Quem é Coordenador Nacional no fim do mês, com a mesma regra do gerador. */
     private function coordinatorsAt(Carbon $date)
     {
-        $candidateIds = User::whereHas('roles', fn ($q) => $q->where('name', 'NationalCoordinator'))->pluck('id')
-            ->merge(RoleHistory::where('role_name', 'NationalCoordinator')->pluck('user_id'))
-            ->unique();
-
-        return User::whereIn('id', $candidateIds)->orderBy('id')->get()
-            ->filter(fn (User $u) => (RoleHistory::roleAt($u, $date) ?? $u->getRoleNames()->first()) === 'NationalCoordinator')
-            ->values();
+        return NationalCoordinatorCommission::coordinatorsAt($date);
     }
 
     private function previewFor(User $user, int $month, int $year): void
@@ -73,7 +66,7 @@ class CommissionsCoordinationPreview extends Command
 
         $baseApi = round($active->sum('base_api'), 2);
         $compApi = round($active->sum('complementary_api'), 2);
-        $this->line(sprintf('Base (empresa sem as próprias): %d apólice(s) · API base %s € · API complementar %s €',
+        $this->line(sprintf('Base (empresa sem as dos coordenadores nacionais): %d apólice(s) · API base %s € · API complementar %s €',
             $active->count(), $this->eur($baseApi), $this->eur($compApi)));
 
         $rows = $active->groupBy(fn ($r) => $r['policy']->insuranceType->acronym ?? $r['policy']->insuranceType->slug)
@@ -105,6 +98,14 @@ class CommissionsCoordinationPreview extends Command
                 $p->number, $p->insuranceType->acronym ?? '?', $p->start_date ? Carbon::parse($p->start_date)->toDateString() : '—',
                 $this->eur((float) $p->base_api), $this->eur((float) $p->complementary_api),
                 $p->cancel_date ? ' · anulada ' . Carbon::parse($p->cancel_date)->toDateString() : ''));
+        }
+
+        // LF-1475: as dos outros Coordenadores Nacionais do mês também ficam fora.
+        $others = $calc->otherCoordinatorPoliciesInMonth();
+        $this->line(sprintf('Apólices de outros coordenadores nacionais excluídas da base: %d', $others->count()));
+        foreach ($others as $p) {
+            $this->line(sprintf('  %s · %s · início %s · utilizador #%d',
+                $p->number, $p->insuranceType->acronym ?? '?', $p->start_date ? Carbon::parse($p->start_date)->toDateString() : '—', $p->user_id));
         }
 
         $personal = (new ConsultantCommission($user, $month, $year))->personalProductionSummary();

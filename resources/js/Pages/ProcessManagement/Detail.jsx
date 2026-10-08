@@ -403,10 +403,15 @@ function RgpdConsentProofModal({ consent, onClose }) {
                         </p>
                     )}
 
-                    {/* 1. Consultor Responsável */}
+                    {/* 1. Intermediário de Crédito (LF-1476): a prova vai para os
+                        bancos; o consultor não é intermediário de crédito e não
+                        aparece aqui. */}
                     <p className="mt-6 text-base">
-                        <span className="font-bold">1. Consultor Responsável:</span>{' '}
-                        <span className="text-gray-600">{proof.consultant_name || 'Não atribuído'}</span>
+                        <span className="font-bold">1. Intermediário de Crédito:</span>{' '}
+                        <span className="text-gray-600">
+                            Liberdade Financeira, Lda
+                            {proof.credit_manager_name ? ` · Gestora responsável: ${proof.credit_manager_name}` : ''}
+                        </span>
                     </p>
 
                     {/* 2. Identificação do Titular */}
