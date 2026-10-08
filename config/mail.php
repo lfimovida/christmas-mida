@@ -49,7 +49,10 @@ return [
             'encryption' => EnvDefault::get('MAIL_ENCRYPTION', 'tls'),
             'username' => env('MAIL_USERNAME'),
             'password' => env('MAIL_PASSWORD'),
-            'timeout' => null,
+            // HOTFIX 10.2 / LF-100506: um servidor de email inalcançável falha depressa em vez
+            // de prender o pedido (ou o scheduler) até ao timeout TCP. É o tempo máximo
+            // de ligar e de cada leitura do socket (Symfony SocketStream), em segundos.
+            'timeout' => (int) EnvDefault::get('MAIL_TIMEOUT', 5),
             'local_domain' => env('MAIL_EHLO_DOMAIN', parse_url(env('APP_URL', 'http://localhost'), PHP_URL_HOST)),
         ],
 
