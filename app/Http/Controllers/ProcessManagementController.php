@@ -7156,6 +7156,42 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * LF-1478 (fase 1): «Chamada Zoom» / «Relatório Zoom» ainda não ligam ao
+     * Zoom; só deixam o pedido registado na timeline como nota INTERNA de texto
+     * fixo (sem destinatários, sem canais: nem email, nem WhatsApp, nem sino).
+     * A autorização é a de «Criar nota» (authz:canEditProposal na rota + o
+     * mesmo canEditProposal 'add_note' do addProcessNote): não há permissão nova.
+     */
+    public function requestZoom(Request $request, $id)
+    {
+        $this->checkAccess();
+
+        $validated = $request->validate(['kind' => 'required|in:call,report']);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        if (!$this->canEditProposal($proposal, 'add_note')) {
+            abort(403, 'You do not have permission to add notes to this process');
+        }
+
+        $name = Auth::user()->name;
+        $text = $validated['kind'] === 'call'
+            ? "Reunião Zoom pedida por {$name}"
+            : "Relatório Zoom pedido por {$name}";
+
+        $note = \App\Models\ProcessNote::create([
+            'proposal_id' => $proposal->id,
+            'user_id' => Auth::id(),
+            'note' => $text,
+            'assigned_to' => null,
+            'delivery_channels' => null,
+            'recipient_holder_id' => null,
+        ]);
+
+        return response()->json(['success' => true, 'note' => ['id' => $note->id, 'note' => $note->note]]);
+    }
+
+    /**
      * Rótulo do autor de uma nota + a preposição contraída correta para a frase
      * "Foi adicionada uma nova nota ao processo <preposição> <rótulo>".
      *

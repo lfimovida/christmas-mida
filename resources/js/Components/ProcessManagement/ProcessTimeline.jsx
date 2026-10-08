@@ -19,7 +19,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import {
-    FaChevronDown, FaEnvelope, FaFileSignature, FaPaperclip, FaPaperPlane, FaReply, FaSearch, FaStickyNote, FaSpinner, FaWhatsapp,
+    FaChevronDown, FaEnvelope, FaVideo, FaFileSignature, FaPaperclip, FaPaperPlane, FaReply, FaSearch, FaStickyNote, FaSpinner, FaWhatsapp,
 } from "react-icons/fa";
 import { handleToast } from "@/Components/toast";
 import { useCollapseMemory } from "@/lib/collapseMemory";
@@ -239,7 +239,7 @@ function Entry({ item, highlighted = false, expanded, onToggle, proposalId, canR
  * «Enviar WhatsApp» e «Enviar email». O email é o modal do email ao cliente
  * (titulares, cópia ao consultor, anexos, resposta sem login).
  */
-export function ComposerButtons({ canWrite, canEmailClient, active = null, whatsappOk = false, whatsappHint = null, emailBlocked = null, pendingSigned = 0, onNote, onWhatsApp, onEmail }) {
+export function ComposerButtons({ canWrite, canEmailClient, active = null, whatsappOk = false, whatsappHint = null, emailBlocked = null, pendingSigned = 0, onNote, onWhatsApp, onEmail, onZoomCall, onZoomReport, zoomAsk = null, zoomBusy = false, onZoomConfirm, onZoomCancel }) {
     if (!canWrite && !canEmailClient) return null;
     return (
         <div className="mb-4 flex flex-wrap items-center gap-2" role="group" aria-label="Escrever" data-testid="tl-composer-buttons">
@@ -274,10 +274,35 @@ export function ComposerButtons({ canWrite, canEmailClient, active = null, whats
                     {pendingSigned} {pendingSigned === 1 ? "documento assinado por validar" : "documentos assinados por validar"}
                 </span>
             )}
+            {canEmailClient && (
+                <>
+                    <ZoomButton label="Chamada Zoom" onClick={onZoomCall} />
+                    <ZoomButton label="Relatório Zoom" onClick={onZoomReport} />
+                </>
+            )}
+            {canEmailClient && zoomAsk && (
+                <div className="basis-full rounded-xl border border-gray-200 bg-gray-50 p-3 text-sm" role="alertdialog" aria-label="Zoom" data-testid="tl-zoom-confirm">
+                    <p className="mb-2 text-gray-700">Funcionalidade em preparação. Registar o pedido na timeline?</p>
+                    <div className="flex gap-2">
+                        <button type="button" onClick={onZoomConfirm} disabled={zoomBusy} className="min-h-[36px] rounded-full bg-primary px-4 py-1.5 text-sm font-bold text-white disabled:opacity-50">Registar</button>
+                        <button type="button" onClick={onZoomCancel} disabled={zoomBusy} className="min-h-[36px] rounded-full border border-gray-300 px-4 py-1.5 text-sm font-bold text-gray-600 hover:bg-gray-100">Cancelar</button>
+                    </div>
+                </div>
+            )}
             {/* LF-1469 — a explicação de porque o WhatsApp está indisponível deixa
                 de ocupar uma linha ao lado dos botões: passa para o tooltip do
                 próprio botão «Enviar WhatsApp» (title={whatsappHint}, acima). */}
         </div>
+    );
+}
+
+/** LF-1478 (fase 1): botão Zoom com a etiqueta «em breve». */
+function ZoomButton({ label, onClick }) {
+    return (
+        <button type="button" onClick={onClick} className="inline-flex items-center gap-2 min-h-[36px] rounded-full px-4 py-1.5 text-sm font-bold bg-indigo-50 text-indigo-700 hover:bg-indigo-100">
+            <FaVideo aria-hidden="true" /> {label}
+            <span className="rounded-full bg-indigo-200 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-indigo-900">em breve</span>
+        </button>
     );
 }
 
@@ -502,6 +527,23 @@ export default function ProcessTimeline({
 
     const closeComposer = () => setComposer(null);
 
+    // LF-1478 (fase 1): «Chamada Zoom» / «Relatório Zoom» só registam o pedido na timeline.
+    const [zoomAsk, setZoomAsk] = useState(null);
+    const [zoomBusy, setZoomBusy] = useState(false);
+    const confirmZoom = async () => {
+        setZoomBusy(true);
+        try {
+            await axios.post(route("process.zoom-request", { id: proposalId }), { kind: zoomAsk });
+            handleToast({ message: "Pedido registado na timeline.", type: "success" });
+            setZoomAsk(null);
+            reload();
+        } catch (e) {
+            handleToast({ message: errorText(e, "Não foi possível registar o pedido."), type: "error" });
+        } finally {
+            setZoomBusy(false);
+        }
+    };
+
     return (
         <div id="timeline-do-processo" className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             <div className="flex items-center justify-between gap-2 mb-1">
@@ -531,6 +573,12 @@ export default function ProcessTimeline({
                         onNote={() => setComposer("note")}
                         onWhatsApp={() => setComposer("whatsapp")}
                         onEmail={() => openClientModal(null)}
+                        onZoomCall={() => setZoomAsk("call")}
+                        onZoomReport={() => setZoomAsk("report")}
+                        zoomAsk={zoomAsk}
+                        zoomBusy={zoomBusy}
+                        onZoomConfirm={confirmZoom}
+                        onZoomCancel={() => setZoomAsk(null)}
                     />
                     {(composer === "note" || composer === "whatsapp") && canWrite && (
                         <div className="mb-5 rounded-xl border border-gray-200 bg-gray-50 p-3 sm:p-4">
