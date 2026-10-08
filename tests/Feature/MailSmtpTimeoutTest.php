@@ -33,7 +33,21 @@ class MailSmtpTimeoutTest extends TestCase
         $timeout = (int) config('mail.mailers.smtp.timeout');
 
         $this->assertGreaterThan(0, $timeout, 'sem timeout o Symfony espera o do sistema (dezenas de segundos)');
-        $this->assertLessThanOrEqual(5, $timeout, 'ligação ≤ 5 s');
+        $this->assertLessThanOrEqual(15, $timeout, 'ligação ≤ 15 s (anexos grandes: ver config/mail.php)');
+    }
+
+    public function test_a_zero_timeout_never_means_fail_at_once(): void
+    {
+        putenv('MAIL_TIMEOUT=0');
+        $_ENV['MAIL_TIMEOUT'] = $_SERVER['MAIL_TIMEOUT'] = '0';
+        try {
+            $mail = require base_path('config/mail.php');
+        } finally {
+            putenv('MAIL_TIMEOUT');
+            unset($_ENV['MAIL_TIMEOUT'], $_SERVER['MAIL_TIMEOUT']);
+        }
+
+        $this->assertSame(1, $mail['mailers']['smtp']['timeout']);
     }
 
     public function test_the_timeout_reaches_the_symfony_socket(): void
@@ -68,7 +82,7 @@ class MailSmtpTimeoutTest extends TestCase
         $elapsed = microtime(true) - $started;
 
         $this->assertTrue($failed, 'o envio para um servidor inalcançável tem de falhar, não passar em silêncio');
-        $this->assertLessThanOrEqual(10.0, $elapsed, "o envio demorou {$elapsed}s (orçamento: 10 s)");
+        $this->assertLessThanOrEqual(20.0, $elapsed, "o envio demorou {$elapsed}s (orçamento: timeout de 15 s + folga)");
     }
 
     public function test_the_process_email_smtp_connector_has_its_own_short_timeout(): void

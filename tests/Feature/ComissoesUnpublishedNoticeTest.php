@@ -65,7 +65,7 @@ class ComissoesUnpublishedNoticeTest extends TestCase
             $props = $this->props($this->actingAs($this->user($role))->get('/comissoes')->assertOk());
 
             $this->assertSame(
-                'O extrato de setembro fica disponível quando a Direção Financeira o publicar.',
+                'Se tiver comissões em setembro, o extrato fica disponível quando a gestão o publicar.',
                 $props['unpublishedNotice'],
                 $role
             );
@@ -82,6 +82,19 @@ class ComissoesUnpublishedNoticeTest extends TestCase
         $this->assertNotNull($props['unpublishedNotice']);
         $this->assertSame([], $props['monthlySummaries']);
         $this->assertSame([], $props['commissionPolicies']);
+    }
+
+    public function test_the_notice_shows_next_to_older_published_months(): void
+    {
+        $user = $this->user('NationalCoordinator');
+        $this->commission($user, 2026, 8);
+        GeneralSetting::publishCommissionMonth(2026, 8);
+        $this->commission($user, 2026, 9);
+
+        $props = $this->props($this->actingAs($user)->get('/comissoes')->assertOk());
+
+        $this->assertStringContainsString('setembro', (string) $props['unpublishedNotice']);
+        $this->assertSame([8], collect($props['monthlySummaries'])->pluck('month')->all());
     }
 
     public function test_no_notice_once_last_month_is_published(): void

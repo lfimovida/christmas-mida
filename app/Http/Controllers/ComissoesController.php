@@ -196,7 +196,7 @@ class ComissoesController extends Controller
         }
 
         return Inertia::render('Comissoes/Consultor', [
-            'unpublishedNotice' => $period === null ? $this->unpublishedNotice($isPrivilegedUser, $publishedMonths, $monthlySummaries) : null,
+            'unpublishedNotice' => $period === null ? $this->unpublishedNotice($isPrivilegedUser, $publishedMonths) : null,
             'period' => $period,
             'commissionPolicies' => $transformedData,
             'pendingReceipt' => $pendingReceipt,
@@ -219,9 +219,9 @@ class ComissoesController extends Controller
      * vazia, sem explicação. Devolve a frase a mostrar, ou null. Só diz o nome
      * do mês: não revela se existe extrato nem valores por publicar.
      */
-    private function unpublishedNotice(bool $isPrivilegedUser, ?array $publishedMonths, $monthlySummaries): ?string
+    private function unpublishedNotice(bool $isPrivilegedUser, ?array $publishedMonths): ?string
     {
-        if ($isPrivilegedUser || $monthlySummaries->isNotEmpty()) {
+        if ($isPrivilegedUser) {
             return null;
         }
 
@@ -232,7 +232,7 @@ class ComissoesController extends Controller
             }
         }
 
-        return 'O extrato de '.self::MONTHS_PT[$previous->month].' fica disponível quando a Direção Financeira o publicar.';
+        return 'Se tiver comissões em '.self::MONTHS_PT[$previous->month].', o extrato fica disponível quando a gestão o publicar.';
     }
 
     public function last()
