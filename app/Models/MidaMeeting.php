@@ -32,16 +32,20 @@ class MidaMeeting extends Model
 
     /**
      * Para onde cada estado pode ir. Um callback que mande a reunião para trás
-     * (um `live` atrasado depois do `ended`) é recusado: os estados finais não
-     * se reabrem.
+     * (um `live` atrasado depois do `ended`) é recusado: `ended` não se reabre.
+     * `failed` reabre para `joining`/`live`: o worker recria a reunião com o
+     * mesmo uuid depois de uma falha, numa sessão nova (a entrega do worker é
+     * por ordem, por isso um `joining` depois de `failed` é essa sessão nova).
      */
     public const TRANSITIONS = [
         self::STATUS_SCHEDULED => [self::STATUS_JOINING, self::STATUS_LIVE, self::STATUS_ENDED, self::STATUS_FAILED],
         self::STATUS_JOINING => [self::STATUS_LIVE, self::STATUS_ENDED, self::STATUS_FAILED],
         self::STATUS_LIVE => [self::STATUS_ENDED, self::STATUS_FAILED],
         self::STATUS_ENDED => [],
-        self::STATUS_FAILED => [],
+        self::STATUS_FAILED => [self::STATUS_JOINING, self::STATUS_LIVE],
     ];
+
+    public const USAGE_COUNTERS = ['recall_seconds', 'stt_seconds', 'tts_chars', 'llm_tokens'];
 
     public const PLATFORMS = [
         'zoom' => 'Zoom',
@@ -128,6 +132,53 @@ class MidaMeeting extends Model
     {
         return $status === $this->status
             || in_array($status, self::TRANSITIONS[$this->status] ?? [], true);
+    }
+
+    /**
+     * Junta o `usage` recebido ao que já está guardado, por sessão do worker.
+     *
+     * O worker manda sempre o acumulado DA SESSÃO; uma recriação (mesmo uuid
+     * depois de `failed`) começa uma sessão nova a zero. Guarda-se o último
+     * valor de cada sessão (`sessions`) e os totais são a soma. A sessão vem em
+     * `usage.session` quando o worker a manda; sem ela, um contador que desce
+     * quer dizer sessão nova.
+     *
+     * @param  array<string, mixed>  $incoming  já filtrado (números, variant, estimated, session?)
+     * @return array<string, mixed>
+     */
+    public static function mergeUsage(?array $stored, array $incoming): array
+    {
+        $sessions = array_values(array_filter((array) ($stored['sessions'] ?? []), 'is_array'));
+        $current = $sessions === [] ? null : $sessions[count($sessions) - 1];
+        $entry = array_intersect_key($incoming, array_flip([...self::USAGE_COUNTERS, 'session', 'variant']));
+
+        if ($current === null) {
+            $sessions[] = $entry;
+        } else {
+            $newSession = array_key_exists('session', $incoming) || array_key_exists('session', $current)
+                ? ($incoming['session'] ?? null) !== ($current['session'] ?? null)
+                : collect(self::USAGE_COUNTERS)->contains(fn ($k) => isset($incoming[$k], $current[$k]) && $incoming[$k] < $current[$k]);
+            if ($newSession) {
+                $sessions[] = $entry;
+            } else {
+                $sessions[count($sessions) - 1] = $entry + $current;
+            }
+        }
+
+        $out = [];
+        foreach (self::USAGE_COUNTERS as $key) {
+            $values = array_filter(array_column($sessions, $key), 'is_numeric');
+            if ($values !== []) {
+                $out[$key] = array_sum($values);
+            }
+        }
+        if (isset($incoming['variant'])) {
+            $out['variant'] = $incoming['variant'];
+        }
+        $out['estimated'] = $incoming['estimated'] ?? ($stored['estimated'] ?? ['recall_seconds']);
+        $out['sessions'] = $sessions;
+
+        return $out;
     }
 
     public function isFinished(): bool

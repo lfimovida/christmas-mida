@@ -134,7 +134,14 @@ class MidaMeetCallbackController extends Controller
                 $fill['bot_id'] = mb_substr($data['bot_id'], 0, 120);
             }
             if (is_array($data['usage'] ?? null)) {
-                $fill['usage'] = self::usage($data['usage']);
+                // Somado por sessão: uma recriação recomeça o usage a zero.
+                $fill['usage'] = MidaMeeting::mergeUsage($locked->usage, self::usage($data['usage']));
+            }
+            if ($locked->status === MidaMeeting::STATUS_FAILED && ! in_array($status, [MidaMeeting::STATUS_FAILED], true)) {
+                // Recriada pelo worker depois de falhar: sessão nova, a reunião
+                // volta a estar em curso; a ata desta sessão também vai por email.
+                $fill['ended_at'] = null;
+                $fill['minutes_received_at'] = null;
             }
             foreach (['muted' => 'muted', 'suggestions' => 'suggestions_enabled'] as $in => $column) {
                 if (is_bool($data[$in] ?? null)) {
@@ -286,6 +293,9 @@ class MidaMeetCallbackController extends Controller
         }
         if (is_string($usage['variant'] ?? null)) {
             $out['variant'] = mb_substr($usage['variant'], 0, 40);
+        }
+        if (is_scalar($usage['session'] ?? null) && (string) $usage['session'] !== '') {
+            $out['session'] = mb_substr((string) $usage['session'], 0, 80);
         }
         $out['estimated'] = array_values(array_intersect(
             is_array($usage['estimated'] ?? null) ? $usage['estimated'] : [],

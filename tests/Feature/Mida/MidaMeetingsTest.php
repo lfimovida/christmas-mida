@@ -492,6 +492,45 @@ class MidaMeetingsTest extends TestCase
         $this->assertCount(1, $this->deletes());
     }
 
+    public function test_a_recreated_session_adds_its_usage_and_replaces_the_minutes(): void
+    {
+        Notification::fake();
+        $this->fakeWorker();
+        [$meeting, $token] = $this->sendMida($this->ceo);
+        $usage = fn (array $u) => $u + ['variant' => 'web_gpu', 'estimated' => ['recall_seconds']];
+
+        // Sessão 1: cresce e falha.
+        $this->workerCalls($meeting, 'state', ['status' => 'live', 'usage' => $usage(['recall_seconds' => 60, 'stt_seconds' => 50, 'tts_chars' => 100, 'llm_tokens' => 1000])], $token)->assertOk();
+        $this->workerCalls($meeting, 'state', ['status' => 'failed', 'error' => 'Recall fatal', 'usage' => $usage(['recall_seconds' => 120, 'stt_seconds' => 110, 'tts_chars' => 300, 'llm_tokens' => 2500])], $token)->assertOk();
+        $this->assertSame('failed', $meeting->fresh()->status);
+        $this->assertSame('Recall fatal', $meeting->events()->where('kind', 'error')->value('text'));
+
+        // Sessão 2 (mesmo uuid): o worker recomeça a contar do zero, sem `session`.
+        $this->workerCalls($meeting, 'state', ['status' => 'joining', 'usage' => $usage(['recall_seconds' => 0, 'stt_seconds' => 0, 'tts_chars' => 0, 'llm_tokens' => 0])], $token)->assertOk();
+        $meeting->refresh();
+        $this->assertSame('joining', $meeting->status);
+        $this->assertNull($meeting->ended_at);
+        $this->workerCalls($meeting, 'state', ['status' => 'live', 'usage' => $usage(['recall_seconds' => 30, 'stt_seconds' => 20, 'tts_chars' => 40, 'llm_tokens' => 500])], $token)->assertOk();
+        $this->workerCalls($meeting, 'state', ['status' => 'ended', 'usage' => $usage(['recall_seconds' => 90, 'stt_seconds' => 80, 'tts_chars' => 60, 'llm_tokens' => 700])], $token)->assertOk();
+
+        $u = $meeting->fresh()->usage;
+        $this->assertSame([210, 190, 360, 3200], [$u['recall_seconds'], $u['stt_seconds'], $u['tts_chars'], $u['llm_tokens']]);
+        $this->assertCount(2, $u['sessions']);
+
+        // Com `session` explícita, a mudança de sessão conta mesmo sem descer.
+        $merged = MidaMeeting::mergeUsage(
+            ['sessions' => [['session' => 'a', 'llm_tokens' => 10]]],
+            ['session' => 'b', 'llm_tokens' => 50, 'estimated' => []]
+        );
+        $this->assertSame(60, $merged['llm_tokens']);
+        $merged = MidaMeeting::mergeUsage($merged, ['session' => 'b', 'llm_tokens' => 70, 'estimated' => []]);
+        $this->assertSame(80, $merged['llm_tokens']);
+
+        // A ata é a da última sessão.
+        $this->workerCalls($meeting, 'minutes', ['minutes_text' => 'Ata da sessão 2'], $token)->assertOk()->assertJson(['emailed' => true]);
+        $this->assertSame('Ata da sessão 2', $meeting->fresh()->minutes);
+    }
+
     // ── ata ─────────────────────────────────────────────────────────────
 
     public function test_minutes_send_exactly_one_email_through_email_settings(): void
