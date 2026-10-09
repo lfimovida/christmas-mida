@@ -1,4 +1,4 @@
-import { Chart as ChartJS } from "chart.js";
+import { Chart as ChartJS, LinearScale, Tooltip } from "chart.js";
 import { formatNumberPt } from "@/lib/formatPt";
 
 // LF-1485 — os gráficos seguiam o idioma do browser («25,000» num Chrome en-US
@@ -15,6 +15,8 @@ export const ptTooltipLabel = (context) => {
 };
 
 export function applyPtChartDefaults() {
+    // Os defaults destes dois só existem depois de registados.
+    ChartJS.register(LinearScale, Tooltip);
     ChartJS.defaults.scales.linear.ticks.callback = ptTickLabel;
     ChartJS.defaults.plugins.tooltip.callbacks.label = ptTooltipLabel;
 }
