@@ -213,4 +213,25 @@ class MidaFragmentStoreTest extends TestCase
         $store->purge($a->id);
         $this->assertSame('NEW_B', $message->fresh()->content);
     }
+
+    public function test_nested_lifecycle_mutation_excludes_a_second_mysql_connection(): void
+    {
+        [$user] = $this->fixtures();
+        config(['database.connections.mida_lock_probe' => config('database.connections.'.config('database.default'))]);
+        $probe = DB::connection('mida_lock_probe');
+        $name = 'mida-rgpd:'.config('database.connections.'.config('database.default').'.database');
+        $store = new MidaFragmentStore;
+        try {
+            $store->memoryTool([], $user, function () use ($store, $probe, $name): void {
+                $gate = DB::connection('mida_lifecycle_gate');
+                $this->assertNotSame((int) $gate->selectOne('SELECT CONNECTION_ID() AS id')->id, (int) $probe->selectOne('SELECT CONNECTION_ID() AS id')->id);
+                $store->mutateMemories([], fn () => null);
+                $this->assertSame(0, (int) $probe->selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$name])->acquired);
+            });
+            $this->assertSame(1, (int) $probe->selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$name])->acquired);
+        } finally {
+            $probe->select('SELECT RELEASE_LOCK(?)', [$name]);
+            DB::purge('mida_lock_probe');
+        }
+    }
 }
