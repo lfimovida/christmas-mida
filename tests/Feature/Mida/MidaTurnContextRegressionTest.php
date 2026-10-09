@@ -25,6 +25,7 @@ class MidaTurnContextRegressionTest extends TestCase
     use MakesProcessEmailFixtures, RefreshDatabase;
 
     private const V1 = 'Prefiro respostas curtas.';
+
     private const V2 = 'Prefiro respostas detalhadas.';
 
     protected function setUp(): void
@@ -74,6 +75,43 @@ class MidaTurnContextRegressionTest extends TestCase
         $this->app->instance(MidaProvider::class, $provider);
 
         return $provider;
+    }
+
+    public function test_mismatched_conversation_owner_is_rejected_before_provider_or_writes(): void
+    {
+        $owner = $this->staff('CEO', 'owner@synthetic.test');
+        $other = $this->staff('CEO', 'other@synthetic.test');
+        $chat = MidaConversation::create(['user_id' => $owner->id, 'title' => 'Nova conversa']);
+        $chat->messages()->create(['role' => 'user', 'content' => 'PRIVATE_OWNER_HISTORY']);
+        $provider = $this->provider(fn () => self::answer('UNEXPECTED'));
+        foreach ([false, true] as $stream) {
+            try {
+                $service = $this->app->make(MidaChatService::class);
+                $stream ? $service->stream($chat, $other, 'Olá', fn () => $this->fail('Unexpected emission'))
+                    : $service->send($chat, $other, 'Olá');
+                $this->fail('Expected owner check.');
+            } catch (\RuntimeException $e) {
+                $this->assertSame('A conversa já não está disponível.', $e->getMessage());
+            }
+        }
+        $this->assertSame([], $provider->requests);
+        $this->assertSame(1, $chat->messages()->count());
+    }
+
+    public function test_private_conversation_title_is_not_recorded_in_query_logs(): void
+    {
+        $owner = $this->staff('CEO', 'title-owner@synthetic.test');
+        $chat = MidaConversation::create(['user_id' => $owner->id, 'title' => 'Nova conversa']);
+        DB::enableQueryLog();
+        try {
+            $this->actingAs($owner)->putJson('/web-api/mida/conversations/'.$chat->id.'/title', ['title' => 'PRIVATE_TITLE_F01'])
+                ->assertOk()->assertJsonPath('conversation.title', 'PRIVATE_TITLE_F01');
+            $this->assertStringNotContainsString('PRIVATE_TITLE_F01', json_encode(DB::getQueryLog()));
+            $this->assertTrue(DB::logging());
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
     }
 
     private static function answer(string $content): array

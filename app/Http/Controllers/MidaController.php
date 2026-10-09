@@ -11,7 +11,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -354,7 +353,7 @@ class MidaController extends Controller
             'title' => 'required|string|max:120',
         ]);
 
-        $conversation->update(['title' => $validated['title']]);
+        \App\Services\Mida\MidaPrivateQueries::run(fn () => $conversation->update(['title' => $validated['title']]));
 
         return response()->json(['conversation' => $conversation->only(['id', 'title'])]);
     }
@@ -365,7 +364,7 @@ class MidaController extends Controller
         // As mensagens saem com a conversa (MidaConversation::booted). A
         // transacção só vale onde a tabela for InnoDB; em MyISAM a ordem
         // (mensagens primeiro) é o que evita texto órfão.
-        DB::transaction(fn () => $conversation->delete());
+        app(\App\Services\Mida\MidaFragmentStore::class)->deleteConversation($conversation);
 
         return response()->json(['deleted' => true]);
     }

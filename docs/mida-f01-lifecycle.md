@@ -1,0 +1,110 @@
+# LF-100444 — MIDA F01 V1
+
+## Âmbito e proveniência
+
+As respostas novas separam as fontes antes da geração: cada fragmento pertence a
+um processo, ou a uma fonte geral sem dados de processos. O modelo não escolhe a
+proveniência do seu texto. A geração de um processo não recebe fontes de outro
+processo. Fontes gerais não recebem o histórico privado nem o recall de memórias
+quando se geram fragmentos de processos.
+
+As preferências persistentes continuam em `mida_memories`, privadas por
+`user_id`; não existe uma nova memória global partilhada. A informação geral de
+uma resposta é um fragmento da conversa do seu dono, não uma memória global.
+Turnos com contexto de processos não podem criar memórias persistentes. Os
+metadados de memória registam ids/versões, nunca duplicam os valores privados.
+
+Texto legado misto não tem proveniência separável: expurga-se a mensagem inteira.
+Fragmentos independentes de outros processos e de informação geral sobrevivem.
+A conversa mantém-se; títulos potencialmente derivados dos dados expurgados são
+substituídos por `Removido`.
+
+## Retenção e inventário
+
+| Artefacto | Política e mecanismo |
+| --- | --- |
+| `mida_message_fragments` | Acompanha a mensagem/conversa existente. `content` do processo é colocado a NULL e `state=purged` no withdrawal e nos dois caminhos de hard-delete. A eliminação da conversa elimina explicitamente os fragmentos. Não é atribuído um novo prazo em dias. |
+| `mida_messages.content_format` | Indicador técnico `legacy/fragments`; acompanha a retenção da mensagem. Não contém texto pessoal. |
+| `mida_process_lifecycles` | Fence durável por id de processo: versão, revogação e timestamps, sem conteúdo de clientes. Mantém-se após hard-delete para recusar escritores antigos; não é reconstruído a partir de históricos. |
+| `mida_memory_lifecycles` | Fence durável por id de memória: versão, revogação e timestamps, sem cópia da chave/valor. Mantém-se após eliminação/expurgo/eviction para invalidar prompts e históricos antigos. |
+| Memórias privadas (`mida_memories`, tabela existente) | Reutiliza o isolamento e limites existentes. Forget, substituição e eviction invalidam derivados. O expurgo reutiliza a pesquisa legada por número e, para os donos de conversas do processo, nome completo dos titulares. Não se cria prazo novo. |
+
+Todas as tabelas novas e as colunas textuais novas estão classificadas no
+`RgpdRetentionInventoryTest`. Os lifecycles são estados atuais, não um histórico
+ilimitado de revisões/eventos. Ids técnicos continuam potencialmente relacionáveis
+com outros registos; ausência de texto pessoal não equivale a anonimização legal.
+
+**Decisão de produto/RGPD pendente:** definir eventual janela máxima de
+conversas/memórias e condições de compactação dos tombstones. A V1 herda a
+retenção por lifecycle existente e conserva os fences necessários à proteção
+anti-resurrection. Não há prazo fundamentado no repositório que permita eliminar
+os fences automaticamente. Uma política futura não pode remover fences enquanto
+existirem escritores, históricos ou reconstruções que dependam deles.
+
+## MyISAM, falhas e recuperação
+
+A migration cria as três tabelas novas em InnoDB, sem qualquer foreign key para
+ou de tabelas `mida_*`. Os registos legados podem continuar em MyISAM; limpeza,
+links e índices são tratados explicitamente pela aplicação.
+
+Escrita/expurgo/mutação de memória e a eliminação de conversas pelo controller
+usam o mesmo named lock MySQL por base. As
+versões e revogações usam uma ligação independente em autocommit: sobrevivem ao
+rollback de uma transação externa que envolva conteúdo legado. A escrita e a
+leitura revalidam fonte, versão, existência e autorização. O serviço valida o
+dono da conversa antes de montar o prompt. Deltas privados são retidos até à
+validação final; revogação durante geração invalida o resultado.
+
+Uma escrita publica o formato e as ligações de expurgo antes dos bytes privados;
+a repetição substitui o conjunto anterior, incluindo posições e links excedentes.
+Uma falha não deixa conteúdo
+privado sem representação nem ligação de descoberta. O expurgo grava primeiro o
+fence e mantém as ligações até terminar também a limpeza de memórias/títulos
+legados. A rejeição do consentimento só é gravada depois do expurgo MIDA, para
+permitir repetir uma falha MIDA mesmo com consentimentos MyISAM.
+
+Se a limpeza falhar, os fences ocultam imediatamente os derivados associados;
+a operação falha e deve ser repetida após resolver a causa técnica. Ocultar não
+substitui apagar os bytes: confirmar a limpeza física na repetição. Não existe
+um worker automático de recuperação nesta V1. Não se promete atomicidade global
+dos restantes artefactos RGPD MyISAM.
+
+Os novos fragmentos não criam índices vetoriais de processos. Os índices de
+documentação geral existentes não são fontes de reconstrução de fragmentos
+expurgados. Reconstruções futuras têm de respeitar os mesmos fences.
+
+## Observabilidade e sanitização
+
+Os caminhos alterados não registam prompts, mensagens, conteúdos de memórias,
+argumentos/valores de tools, NIF, contactos, nomes de clientes, corpos do provider,
+SQL/bindings ou mensagens/chains de exceções arbitrárias. As queries privadas
+desativam query logging/events e convertem QueryException em erro genérico.
+
+Pode permanecer nos logs locais: mensagem fixa da operação, classe da exceção,
+ids internos de utilizador/conversa/processo/consentimento/documento, nomes de
+tool/provider/etapa/chaves estritamente permitidos ou `[redacted]`, contagens,
+estado HTTP, indicador streaming, tentativas e tempos de espera; no handler
+global, ficheiro de código e linha. Esses ids destinam-se a diagnóstico interno,
+não são dados anónimos e seguem os controlos/retenção dos logs existentes.
+
+GlitchTip recebe um evento novo e limitado: mensagem genérica, nível,
+environment/release, status HTTP e streaming válidos. Não herda request, user,
+SQL breadcrumbs, contextos livres ou exceções. Os avisos de withdrawal à equipa
+reutilizam payloads sanitizados do processo; F01 não introduz novos sinos/push.
+
+## Operação, validação e rollback
+
+Aplicar a migration antes de servir o código novo. Avaliar em DEV o tempo/locking
+do ALTER em `mida_messages` e disponibilidade de GET_LOCK/ligação independente.
+Não habilitar MIDA em staging se estiver desativada. Validação automatizada usa
+MySQL isolado com fontes sintéticas e provider/transporte fakes; validação DEV
+com provider real e motores da instalação continua separada.
+
+Rollback preferido: desativar MIDA e manter migration/fences, depois corrigir em
+frente. Para rollback de schema, parar e drenar todos os pedidos/workers MIDA;
+`down()` recompõe apenas conteúdo ainda válido antes de remover as tabelas. Não
+restaurar dumps com dados expurgados nem remover fences com pedidos em curso.
+Voltar ao código anterior perde as garantias F01; requer avaliação explícita.
+
+LF-100455 (#561) e Email Context V1 pertencem a PRs independentes, após as duas
+revisões adversariais do SHA exato da F01 e resolução dos bloqueios relevantes.

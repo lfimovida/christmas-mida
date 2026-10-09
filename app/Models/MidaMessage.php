@@ -21,7 +21,7 @@ class MidaMessage extends Model
     {
         if (($this->attributes['content_format'] ?? 'legacy') !== 'fragments') {
             $versions = $this->tool_calls['memory_versions'] ?? [];
-            if ($versions !== [] && ! app(\App\Services\Mida\MidaFragmentStore::class)->legacyVisible((int) $this->getKey(), $versions)) {
+            if ($this->getKey() && ! app(\App\Services\Mida\MidaFragmentStore::class)->legacyVisible((int) $this->getKey(), $versions)) {
                 return 'Removido';
             }
 

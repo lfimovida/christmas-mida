@@ -363,6 +363,7 @@ class RgpdPurgeGapsTest extends TestCase
         [$proposal, $consent] = $this->makeConsentedProcess();
         [$neighbour] = $this->makeConsentedProcess('LFS.09.902');
         $staff = User::factory()->create();
+        $staff->assignRole('CEO'); // The unaffected history must be read by an authorized owner.
 
         $question = 'Porque é que o processo da cliente está parado?';
         $conversation = MidaConversation::create([

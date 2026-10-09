@@ -74,6 +74,20 @@ class MidaFragmentStoreTest extends TestCase
         $this->assertDatabaseMissing('mida_message_fragments', ['content' => 'STALE']);
     }
 
+    public function test_conversation_deletion_cleans_fragments_and_links_under_writer_lock(): void
+    {
+        [$user, $a, $b, $chat, $message] = $this->fixtures();
+        $store = new MidaFragmentStore;
+        $snapshot = $store->snapshot([$a->id], $user);
+        $store->write($message, [['proposal_id' => $a->id, 'content' => 'PRIVATE_A']], $user, $snapshot);
+        $store->deleteConversation($chat);
+        $this->assertDatabaseMissing('mida_conversations', ['id' => $chat->id]);
+        $this->assertDatabaseMissing('mida_messages', ['id' => $message->id]);
+        $this->assertDatabaseMissing('mida_message_fragments', ['message_id' => $message->id]);
+        $this->assertDatabaseMissing('mida_message_proposals', ['mida_message_id' => $message->id]);
+        $this->assertSame(0, $store->write($message, [['proposal_id' => $a->id, 'content' => 'STALE']], $user, $snapshot));
+    }
+
     public function test_writer_and_history_revalidate_process_access_after_role_change(): void
     {
         [$user, $a, $b, $chat, $message] = $this->fixtures();
@@ -111,5 +125,92 @@ class MidaFragmentStoreTest extends TestCase
         } finally {
             DB::statement('DROP TEMPORARY TABLE mida_message_fragments');
         }
+    }
+
+    public function test_legacy_history_is_hidden_after_revocation_before_cleanup_and_purge_can_retry(): void
+    {
+        [$user, $a, $b, $chat, $message] = $this->fixtures();
+        $store = new MidaFragmentStore;
+        $store->snapshot([$a->id], $user);
+        $message->update(['content' => 'PRIVATE_LEGACY']);
+        DB::table('mida_message_proposals')->insert(['mida_message_id' => $message->id, 'proposal_id' => $a->id]);
+        // Crash after the independent fence commits, before legacy/MyISAM cleanup.
+        DB::connection('mida_lifecycle_gate')->table('mida_process_lifecycles')->where('proposal_id', $a->id)
+            ->update(['revoked' => true, 'version' => 2]);
+        $this->assertSame('PRIVATE_LEGACY', DB::table('mida_messages')->where('id', $message->id)->value('content'));
+        $this->assertSame('Removido', $message->fresh()->content);
+        $store->purge($a->id);
+        $store->purge($a->id);
+        $this->assertDatabaseHas('mida_messages', ['id' => $message->id, 'content' => 'Removido']);
+        $this->assertDatabaseMissing('mida_message_proposals', ['proposal_id' => $a->id]);
+    }
+
+    public function test_legacy_history_revalidates_access_without_purging_unrelated_bytes(): void
+    {
+        [$user, $a, $b, $chat, $message] = $this->fixtures();
+        $message->update(['content' => 'LEGACY_PRIVATE']);
+        DB::table('mida_message_proposals')->insert(['mida_message_id' => $message->id, 'proposal_id' => $a->id]);
+        $this->assertSame('LEGACY_PRIVATE', $message->fresh()->content);
+        Role::findOrCreate('Consultant', 'web');
+        $user->syncRoles(['Consultant']);
+        $this->assertSame('Removido', $message->fresh()->content);
+        $this->assertSame('LEGACY_PRIVATE', DB::table('mida_messages')->where('id', $message->id)->value('content'));
+    }
+
+    public function test_retried_fragment_write_is_idempotent_and_always_has_a_purge_link(): void
+    {
+        [$user, $a, $b, $chat, $message] = $this->fixtures();
+        $store = new MidaFragmentStore;
+        $snapshot = $store->snapshot([$a->id], $user);
+        $parts = [['proposal_id' => $a->id, 'content' => 'PRIVATE_A'], ['content' => 'GENERAL']];
+        $store->write($message, $parts, $user, $snapshot);
+        $store->write($message, $parts, $user, $snapshot);
+        $this->assertSame(2, DB::table('mida_message_fragments')->where('message_id', $message->id)->count());
+        $this->assertSame("PRIVATE_A\n\nGENERAL", $message->fresh()->content);
+        $this->assertDatabaseHas('mida_message_proposals', ['mida_message_id' => $message->id, 'proposal_id' => $a->id]);
+        $store->purge($a->id);
+        $store->write($message, $parts, $user, $snapshot);
+        $this->assertSame('GENERAL', $message->fresh()->content);
+        $this->assertDatabaseMissing('mida_message_fragments', ['content' => 'PRIVATE_A']);
+    }
+
+    public function test_partial_myisam_fragment_write_keeps_representation_and_purge_links(): void
+    {
+        [$user, $a, $b, $chat, $message] = $this->fixtures();
+        $store = new MidaFragmentStore;
+        $snapshot = $store->snapshot([$a->id], $user);
+        DB::statement('CREATE TEMPORARY TABLE mida_message_fragments (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, message_id BIGINT UNSIGNED NOT NULL, position INT UNSIGNED NOT NULL, proposal_id BIGINT UNSIGNED NULL, content VARCHAR(12) NULL, state VARCHAR(16) NOT NULL, lifecycle_version BIGINT UNSIGNED NULL, created_at TIMESTAMP NULL, updated_at TIMESTAMP NULL, UNIQUE KEY message_position (message_id, position)) ENGINE=MyISAM');
+        try {
+            try {
+                $store->write($message, [['proposal_id' => $a->id, 'content' => 'PRIVATE_A'], ['content' => str_repeat('x', 20)]], $user, $snapshot);
+                $this->fail('Expected partial write failure.');
+            } catch (\RuntimeException $e) {
+                $this->assertStringNotContainsString('PRIVATE_A', $e->getMessage());
+            }
+            $this->assertDatabaseHas('mida_messages', ['id' => $message->id, 'content_format' => 'fragments', 'content' => null]);
+            $this->assertDatabaseHas('mida_message_proposals', ['mida_message_id' => $message->id, 'proposal_id' => $a->id]);
+            $this->assertSame('PRIVATE_A', $message->fresh()->content);
+            $store->write($message, [['proposal_id' => $a->id, 'content' => 'PRIVATE_A'], ['content' => 'GENERAL']], $user, $snapshot);
+            $this->assertSame(2, DB::table('mida_message_fragments')->count());
+            $store->purge($a->id);
+            $this->assertSame('GENERAL', $message->fresh()->content);
+            $this->assertDatabaseMissing('mida_message_fragments', ['content' => 'PRIVATE_A']);
+        } finally {
+            DB::statement('DROP TEMPORARY TABLE mida_message_fragments');
+        }
+    }
+
+    public function test_replacement_retry_removes_obsolete_fragments_and_process_links(): void
+    {
+        [$user, $a, $b, $chat, $message] = $this->fixtures();
+        $store = new MidaFragmentStore;
+        $snapshot = $store->snapshot([$a->id, $b->id], $user);
+        $store->write($message, [['proposal_id' => $a->id, 'content' => 'OLD_A'], ['proposal_id' => $b->id, 'content' => 'OLD_B'], ['content' => 'OLD_GENERAL']], $user, $snapshot);
+        $store->write($message, [['proposal_id' => $b->id, 'content' => 'NEW_B']], $user, $snapshot);
+        $this->assertSame('NEW_B', $message->fresh()->content);
+        $this->assertSame(1, DB::table('mida_message_fragments')->where('message_id', $message->id)->count());
+        $this->assertDatabaseMissing('mida_message_proposals', ['mida_message_id' => $message->id, 'proposal_id' => $a->id]);
+        $store->purge($a->id);
+        $this->assertSame('NEW_B', $message->fresh()->content);
     }
 }

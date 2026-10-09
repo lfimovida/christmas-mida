@@ -135,7 +135,7 @@ class ProcessErasureService
             Log::error('Eliminar processo: erro a apagar a pasta do processo', [
                 'proposal_id' => $proposalId,
                 'disk' => $diskName,
-                'error' => $e->getMessage(),
+                'error_class' => $e::class,
             ]);
         }
     }

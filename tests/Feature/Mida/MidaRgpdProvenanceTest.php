@@ -41,6 +41,48 @@ class MidaRgpdProvenanceTest extends TestCase
         return [['withdraw'], ['process.delete'], ['proposal.delete-funding'], ['second-holder']];
     }
 
+    public function test_failed_mida_cleanup_can_retry_with_myisam_consent_rows(): void
+    {
+        DB::statement('CREATE TEMPORARY TABLE f01_consent_shape LIKE proposal_rgpd_consents');
+        try {
+            $shape = array_values((array) DB::selectOne('SHOW CREATE TABLE f01_consent_shape'))[1];
+            // CREATE TEMPORARY does not commit; ALTER ENGINE would destroy the
+            // RefreshDatabase transaction/savepoints even for a temporary table.
+            $shape = preg_replace('/^CREATE(?: TEMPORARY)? TABLE `f01_consent_shape`/', 'CREATE TEMPORARY TABLE `proposal_rgpd_consents`', $shape);
+            DB::statement(str_replace('ENGINE=InnoDB', 'ENGINE=MyISAM', $shape));
+        } finally {
+            DB::statement('DROP TEMPORARY TABLE f01_consent_shape');
+        }
+        try {
+            [$user, $a, $b, $consent, $chat] = $this->scenario();
+            $old = $chat->messages()->create(['role' => 'assistant', 'content' => 'PRIVATE_BEFORE_FAILURE']);
+            DB::table('mida_message_proposals')->insert(['mida_message_id' => $old->id, 'proposal_id' => $a->id]);
+            app(\App\Services\Mida\MidaFragmentStore::class)->snapshot([$a->id], $user);
+            // Force cleanup to fail after the independent revocation has committed.
+            DB::statement('CREATE TEMPORARY TABLE mida_message_fragments (id BIGINT PRIMARY KEY) ENGINE=MyISAM');
+            try {
+                try {
+                    \App\Services\RgpdConsentWithdrawalService::withdraw($consent, $consent->client_nif, \Illuminate\Http\Request::create('/synthetic'));
+                    $this->fail('Expected partial purge failure.');
+                } catch (\RuntimeException $e) {
+                    $this->assertStringNotContainsString('PRIVATE_BEFORE_FAILURE', $e->getMessage());
+                }
+                $this->assertNull($consent->fresh()->rejected_at);
+                $this->assertSame('Removido', $old->fresh()->content);
+                $this->assertTrue((bool) DB::connection('mida_lifecycle_gate')->table('mida_process_lifecycles')->where('proposal_id', $a->id)->value('revoked'));
+            } finally {
+                DB::statement('DROP TEMPORARY TABLE mida_message_fragments');
+            }
+            $this->assertSame(\App\Services\RgpdConsentWithdrawalService::RESULT_OK,
+                \App\Services\RgpdConsentWithdrawalService::withdraw($consent->fresh(), $consent->client_nif, \Illuminate\Http\Request::create('/synthetic')));
+            $this->assertNotNull($consent->fresh()->rejected_at);
+            $this->assertDatabaseMissing('mida_message_proposals', ['proposal_id' => $a->id]);
+            $this->assertDatabaseHas('mida_messages', ['id' => $old->id, 'content' => 'Removido']);
+        } finally {
+            DB::statement('DROP TEMPORARY TABLE proposal_rgpd_consents');
+        }
+    }
+
     private function scenario(): array
     {
         $user = $this->staff('CEO', 'provenance@synthetic.test');

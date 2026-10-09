@@ -40,8 +40,15 @@ final class MidaFragmentStore
     public function write(#[SensitiveParameter] MidaMessage $message, #[SensitiveParameter] array $fragments, #[SensitiveParameter] User $user, array $snapshots): int
     {
         return $this->locked(function () use ($message, $fragments, $user, $snapshots): int {
+            if (! $this->messageIsWritable($message, $user)) {
+                return 0;
+            }
+            // A retry replaces the whole partition set, including obsolete positions.
+            // Delete content before discovery links; publish new links before bytes.
+            $message->forceFill(['content' => null, 'content_format' => 'fragments'])->saveQuietly();
+            DB::table('mida_message_fragments')->where('message_id', $message->getKey())->delete();
+            DB::table('mida_message_proposals')->where('mida_message_id', $message->getKey())->delete();
             $accepted = 0;
-            $acceptedProcessIds = [];
             $position = 0;
             foreach ($fragments as $fragment) {
                 $proposalId = isset($fragment['proposal_id']) ? (int) $fragment['proposal_id'] : null;
@@ -58,30 +65,24 @@ final class MidaFragmentStore
                 if (! $this->messageIsWritable($message, $user)) {
                     return $accepted;
                 }
+                if ($proposalId) {
+                    DB::table('mida_message_proposals')->insertOrIgnore(['mida_message_id' => $message->getKey(), 'proposal_id' => $proposalId]);
+                }
                 DB::table('mida_message_fragments')->insert([
                     'message_id' => $message->getKey(), 'position' => $position++, 'proposal_id' => $proposalId,
                     'content' => $content, 'state' => 'active', 'lifecycle_version' => $version,
                     'created_at' => now(), 'updated_at' => now(),
                 ]);
                 $accepted++;
-                if ($proposalId) {
-                    $acceptedProcessIds[$proposalId] = true;
-                }
-            }
-            if ($accepted > 0) {
-                $message->forceFill(['content' => null, 'content_format' => 'fragments'])->saveQuietly();
-                foreach (array_keys($acceptedProcessIds) as $proposalId) {
-                    DB::table('mida_message_proposals')->insertOrIgnore(['mida_message_id' => $message->getKey(), 'proposal_id' => $proposalId]);
-                }
             }
 
             return $accepted;
         });
     }
 
-    public function purge(int $processId): void
+    public function purge(int $processId, bool $deleteLinks = true): void
     {
-        $this->locked(function () use ($processId): void {
+        $this->locked(function () use ($processId, $deleteLinks): void {
             $row = $this->lifecycle($processId);
             $version = $row ? ((int) $row->version + 1) : 2;
             $this->gate()->table('mida_process_lifecycles')->updateOrInsert(['proposal_id' => $processId], ['version' => $version, 'revoked' => true, 'updated_at' => now(), 'created_at' => $row?->created_at ?? now()]);
@@ -111,13 +112,21 @@ final class MidaFragmentStore
                 ->whereNotIn('conversations.title', ['Nova conversa', 'New Conversation', 'Consulta de processos', 'Removido'])
                 ->update(['conversations.title' => 'Removido']);
             DB::table('mida_message_fragments')->where('proposal_id', $processId)->update(['content' => null, 'state' => 'purged', 'updated_at' => now()]);
-            DB::table('mida_message_proposals')->where('proposal_id', $processId)->delete();
+            if ($deleteLinks) {
+                DB::table('mida_message_proposals')->where('proposal_id', $processId)->delete();
+            }
         });
     }
 
     public function current(int $processId, int $version, #[SensitiveParameter] User $user): bool
     {
         return $this->locked(fn () => $this->valid($processId, $version) && $this->accessible($processId, $user));
+    }
+
+    public function deleteConversation(#[SensitiveParameter] \App\Models\MidaConversation $conversation): void
+    {
+        // Hold the same writer lock through explicit cleanup and transaction commit.
+        $this->locked(fn () => DB::transaction(fn () => $conversation->delete()));
     }
 
     /** Snapshot the actual recalled rows, never store their private values as metadata. */
@@ -273,7 +282,17 @@ final class MidaFragmentStore
                 ->where('mida_messages.id', $messageId)->value('mida_conversations.user_id');
             $user = $owner ? User::find($owner) : null;
 
-            return $user && ! $user->hasRole('Inactive') && $this->memoriesValid($versions, $user);
+            if (! $user || $user->hasRole('Inactive') || ! $this->memoriesValid($versions, $user)) {
+                return false;
+            }
+            foreach (DB::table('mida_message_proposals')->where('mida_message_id', $messageId)->pluck('proposal_id') as $id) {
+                $row = $this->lifecycle((int) $id);
+                if (($row && $row->revoked) || ! $this->accessible((int) $id, $user)) {
+                    return false;
+                }
+            }
+
+            return true;
         });
     }
 

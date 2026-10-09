@@ -57,6 +57,10 @@ class MidaChatService
 
     private function converse(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, ?callable $emit): MidaMessage
     {
+        if (! MidaConversation::whereKey($conversation->id)->where('user_id', $user->id)->exists()) {
+            throw new RuntimeException('A conversa já não está disponível.');
+        }
+
         $carried = MidaProvenance::carried($conversation);
         $store = app(MidaFragmentStore::class);
         $snapshots = $carried === [] ? [] : $store->snapshot($carried, $user);

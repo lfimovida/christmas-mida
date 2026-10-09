@@ -161,10 +161,10 @@ class RgpdRetentionInventoryTest extends TestCase
 
     /** Tabela => porquê não há nada a expurgar (uma linha). */
     private const ALLOWLIST = [
-        'mida_process_lifecycles' => 'durable revocation/version metadata, no personal content; retained to reject stale writers',
-        'mida_memory_lifecycles' => 'durable memory source revocation/version metadata, no personal content; retained to reject stale writers',
+        'mida_process_lifecycles' => 'durable revocation/version metadata without customer text; retained to reject stale writers (policy: docs/mida-f01-lifecycle.md)',
+        'mida_memory_lifecycles' => 'durable memory source revocation/version metadata without private key/value; retained to reject stale writers (policy: docs/mida-f01-lifecycle.md)',
         // --- ligadas ao processo, sem dados do titular ---
-        'mida_message_proposals' => 'metadados: mensagem→processo, sem PII; é o que diz ao expurgo que mensagens apagar (o serviço lê-a, não a apaga)',
+        'mida_message_proposals' => 'metadados de proveniência mensagem→processo, sem texto do cliente; links mantidos até o expurgo completo terminar, depois apagados explicitamente',
         'proposal_bank_managers' => 'contacto profissional do gestor DO BANCO, não do titular',
         'proposal_bank_responses' => 'só banco + datas de resposta; nenhum dado da pessoa',
         // --- retenção legal que se sobrepõe ao Art. 17 ---

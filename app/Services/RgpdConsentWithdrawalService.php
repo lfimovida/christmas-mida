@@ -154,14 +154,14 @@ class RgpdConsentWithdrawalService
                 return;
             }
 
+            // A failed MIDA cleanup must remain retryable even when consent rows
+            // use MyISAM and rejected_at would survive a transaction rollback.
+            self::purgeMidaMessages($proposal, $consent);
             self::markConsentRejected($consent, $request);
             // First, while the emails are still readable: the two steps below
             // replace them with placeholders, and marketing_consents is keyed
             // by email.
             self::deleteMarketingConsents($proposal, $consent);
-            // Also before the anonymisation: older Mida conversations are found
-            // by the holders' names, which the next two steps overwrite.
-            self::purgeMidaMessages($proposal, $consent);
             self::anonymiseAllConsents($proposal);
             // Before anonymiseAccountHolders(), which is what it reads to tell
             // a row addressed to the client from one addressed to a bank.
@@ -413,8 +413,7 @@ class RgpdConsentWithdrawalService
                     } catch (Throwable $e) {
                         Log::warning('RGPD withdraw: failed to delete document file', [
                             'document_id' => $doc->id,
-                            'path' => $doc->path,
-                            'error' => $e->getMessage(),
+                            'error_class' => $e::class,
                         ]);
                     }
                 }
@@ -902,7 +901,9 @@ class RgpdConsentWithdrawalService
             ->where('proposal_id', $proposal->id)
             ->pluck('mida_message_id');
 
-        app(\App\Services\Mida\MidaFragmentStore::class)->purge($proposal->id);
+        // Retain discovery links until legacy memory/title cleanup also succeeds.
+        // A MyISAM partial failure must not lose the owners needed by a retry.
+        app(\App\Services\Mida\MidaFragmentStore::class)->purge($proposal->id, false);
 
         // 2. O NÚMERO do processo é preciso e vale em qualquer conversa.
         $byNumber = self::midaMessagesMatching($numbers);
@@ -954,6 +955,8 @@ class RgpdConsentWithdrawalService
                 $conversation->update(['title' => self::PURGED_PLACEHOLDER]);
             }
         }
+
+        DB::table('mida_message_proposals')->where('proposal_id', $proposal->id)->delete();
 
         // O que a heurística de texto levou fica registado: é a parte do expurgo
         // que decide por semelhança e não por chave, e sem isto ninguém saberia
@@ -1604,7 +1607,7 @@ class RgpdConsentWithdrawalService
         } catch (Throwable $e) {
             Log::warning('Failed to send rgpd_consent_rejected after withdrawal', [
                 'consent_id' => $consent->id,
-                'error' => $e->getMessage(),
+                'error_class' => $e::class,
             ]);
         }
     }
@@ -1630,7 +1633,7 @@ class RgpdConsentWithdrawalService
         } catch (Throwable $e) {
             Log::warning('Failed to notify staff after RGPD withdrawal', [
                 'consent_id' => $consent->id,
-                'error' => $e->getMessage(),
+                'error_class' => $e::class,
             ]);
         }
     }
