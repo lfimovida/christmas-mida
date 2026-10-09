@@ -61,6 +61,19 @@ class ProcessErasureService
             }
         }
 
+        // Os sinos da equipa sobre o processo (LF-100516): `notifications` não tem
+        // proposal_id, aponta pelo JSON — o mesmo par que o
+        // deleteStaffNotifications() da retirada apaga. Sem isto ficavam na lista
+        // de notificações, depois do processo, com o número e o nome do cliente.
+        $rows['notifications'] = DB::table('notifications')
+            ->where(function ($q) use ($proposalId) {
+                $q->where('data->related_model_type', \App\Models\Proposal::class)
+                  ->where('data->related_model_id', $proposalId);
+            })
+            ->orWhere('data->data->proposal_id', $proposalId)
+            ->pluck('id')
+            ->all();
+
         return [
             'rows'        => $rows,
             'consent_ids' => ProposalRgpdConsent::where('proposal_id', $proposalId)
