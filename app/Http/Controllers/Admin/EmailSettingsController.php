@@ -101,6 +101,9 @@ class EmailSettingsController extends Controller
             // LF-100383: accessor on RealEstateProcess — the consultant the card
             // shows (assigned, else creator), else the CEO.
             'responsible_consultant_id' => 'Consultor Responsável (atribuído → criador → CEO)',
+            // LF-100512: a ata da reunião vai a quem enviou a Mida (MidaMeeting).
+            // Sem a entrada, editar o tipo no backoffice deixava cair o destinatário.
+            'requested_by' => 'Quem enviou a Mida à reunião',
             'form_email' => 'Email do Formulário (dinâmico)', // Only shown for recruitment_candidate_confirmation in frontend
         ];
 

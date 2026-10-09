@@ -1,0 +1,143 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+/**
+ * LF-100512 — uma reunião a que a Mida foi enviada. Uma linha por reunião:
+ * estado, silenciar, sugestões, custos e ata são desta reunião e de mais
+ * nenhuma (várias Midas em simultâneo).
+ *
+ * @property string $uuid
+ * @property string $status
+ */
+class MidaMeeting extends Model
+{
+    public const STATUS_SCHEDULED = 'scheduled';
+    public const STATUS_JOINING = 'joining';
+    public const STATUS_LIVE = 'live';
+    public const STATUS_ENDED = 'ended';
+    public const STATUS_FAILED = 'failed';
+
+    public const STATUSES = [
+        self::STATUS_SCHEDULED => 'Agendada',
+        self::STATUS_JOINING => 'A entrar',
+        self::STATUS_LIVE => 'A decorrer',
+        self::STATUS_ENDED => 'Terminada',
+        self::STATUS_FAILED => 'Falhou',
+    ];
+
+    /**
+     * Para onde cada estado pode ir. Um callback que mande a reunião para trás
+     * (um `live` atrasado depois do `ended`) é recusado: os estados finais não
+     * se reabrem.
+     */
+    public const TRANSITIONS = [
+        self::STATUS_SCHEDULED => [self::STATUS_JOINING, self::STATUS_LIVE, self::STATUS_ENDED, self::STATUS_FAILED],
+        self::STATUS_JOINING => [self::STATUS_LIVE, self::STATUS_ENDED, self::STATUS_FAILED],
+        self::STATUS_LIVE => [self::STATUS_ENDED, self::STATUS_FAILED],
+        self::STATUS_ENDED => [],
+        self::STATUS_FAILED => [],
+    ];
+
+    public const PLATFORMS = [
+        'zoom' => 'Zoom',
+        'meet' => 'Google Meet',
+        'teams' => 'Microsoft Teams',
+    ];
+
+    /** Anfitriões aceites por plataforma: a Mida só entra em links destas. */
+    public const PLATFORM_HOSTS = [
+        'zoom' => ['zoom.us', 'zoom.com'],
+        'meet' => ['meet.google.com'],
+        'teams' => ['teams.microsoft.com', 'teams.live.com'],
+    ];
+
+    /** Variante do bot da Recall (contrato do card). */
+    public const VARIANTS = [
+        'web_gpu' => 'Avatar 3D',
+        'web_4_core' => 'Retrato 2D',
+    ];
+
+    public const ARTIFACTS = ['recording', 'transcript', 'minutes'];
+
+    protected $fillable = [
+        'uuid', 'title', 'platform', 'join_url', 'status', 'variant', 'requested_by',
+        'bot_id', 'callback_token_hash', 'callback_token_pending', 'started_at', 'ended_at', 'muted',
+        'suggestions_enabled', 'participants', 'usage', 'minutes', 'minutes_received_at',
+        'transcript_path', 'recording_path', 'worker_released_at',
+    ];
+
+    protected $hidden = ['join_url', 'callback_token_hash', 'callback_token_pending'];
+
+    protected function casts(): array
+    {
+        return [
+            'join_url' => 'encrypted',
+            'callback_token_pending' => 'encrypted',
+            'started_at' => 'datetime',
+            'ended_at' => 'datetime',
+            'minutes_received_at' => 'datetime',
+            'worker_released_at' => 'datetime',
+            'muted' => 'boolean',
+            'suggestions_enabled' => 'boolean',
+            'participants' => 'array',
+            'usage' => 'array',
+        ];
+    }
+
+    public function getRouteKeyName(): string
+    {
+        return 'uuid';
+    }
+
+    public function requester(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'requested_by');
+    }
+
+    public function events(): HasMany
+    {
+        return $this->hasMany(MidaMeetingEvent::class, 'meeting_id');
+    }
+
+    /**
+     * Um token novo (32 bytes aleatórios): guarda o hash e, cifrado, o texto
+     * até o worker confirmar a criação (ver a migração).
+     */
+    public function issueCallbackToken(): string
+    {
+        $token = bin2hex(random_bytes(32));
+        $this->callback_token_hash = hash('sha256', $token);
+        $this->callback_token_pending = $token;
+
+        return $token;
+    }
+
+    public function callbackTokenMatches(?string $token): bool
+    {
+        return is_string($token) && $token !== ''
+            && is_string($this->callback_token_hash)
+            && hash_equals($this->callback_token_hash, hash('sha256', $token));
+    }
+
+    public function canMoveTo(string $status): bool
+    {
+        return $status === $this->status
+            || in_array($status, self::TRANSITIONS[$this->status] ?? [], true);
+    }
+
+    public function isFinished(): bool
+    {
+        return in_array($this->status, [self::STATUS_ENDED, self::STATUS_FAILED], true);
+    }
+
+    /** A pasta da reunião no disco `local`. */
+    public function storageDir(): string
+    {
+        return 'mida-meetings/' . $this->uuid;
+    }
+}

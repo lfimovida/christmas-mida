@@ -4,7 +4,7 @@
         "RealEstateManager": {
             "page": "Homepage/RealEstateManager",
             "cards": "Components/Homepage/Responsibilities/RealEstateManagerResponsibilities.jsx",
-            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": true, "processes": false, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false },
+            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": true, "processes": false, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false, "midaMeetings": false },
             "routes": [
                 "real-estate.processes",
                 "admin.houses.index",
@@ -21,7 +21,7 @@
         "NorthCoordinator": {
             "page": "Homepage/NorthCoordinator",
             "cards": "Components/Homepage/Responsibilities/RegionalCoordinatorResponsibilities.jsx",
-            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false },
+            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false, "midaMeetings": false },
             "routes": [
                 "dashboard",
                 "ranking.index",
@@ -39,7 +39,7 @@
         "SouthCoordinator": {
             "page": "Homepage/SouthCoordinator",
             "cards": "Components/Homepage/Responsibilities/RegionalCoordinatorResponsibilities.jsx",
-            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false },
+            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false, "midaMeetings": false },
             "routes": [
                 "dashboard",
                 "ranking.index",

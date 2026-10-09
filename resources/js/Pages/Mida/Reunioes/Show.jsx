@@ -1,0 +1,276 @@
+import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import PrimaryButton from "@/Components/PrimaryButton";
+import SecondaryButton from "@/Components/SecondaryButton";
+import DangerButton from "@/Components/DangerButton";
+import { handleToast } from "@/Components/toast";
+import { Head, Link, router, usePage } from "@inertiajs/react";
+import { useEffect, useRef, useState } from "react";
+import axios from "axios";
+import { KIND_LABELS, POLL_MS, eventTime, meetingDate, mergeEvents, shouldPoll, statusClass, usageRows } from "@/lib/midaMeetings";
+
+// LF-100512 — uma reunião da Mida: estado, comandos (Silenciar/Ativar som,
+// Sugestões, Tirar da reunião, Dizer, Simular), transcrição e decisões ao vivo
+// (polling de 3 s a /estado enquanto não termina), ata e artefactos.
+export default function MidaReunioesShow({ auth, meeting: initialMeeting, events: initialEvents = [], workerConfigured = false }) {
+    const { flash } = usePage().props;
+    const [meeting, setMeeting] = useState(initialMeeting);
+    const [events, setEvents] = useState(initialEvents);
+    const [sayText, setSayText] = useState("");
+    const [simulateText, setSimulateText] = useState("");
+    const [busy, setBusy] = useState(false);
+    const lastId = useRef(initialEvents.length ? initialEvents[initialEvents.length - 1].id : 0);
+
+    useEffect(() => setMeeting(initialMeeting), [initialMeeting]);
+
+    useEffect(() => {
+        if (flash?.success) handleToast({ message: flash.success, type: "success" });
+        if (flash?.error) handleToast({ message: flash.error, type: "error" });
+    }, [flash]);
+
+    useEffect(() => {
+        if (!shouldPoll(meeting)) return undefined;
+        let stopped = false;
+        const tick = async () => {
+            try {
+                const { data } = await axios.get(route("mida.meetings.state", meeting.uuid), { params: { after: lastId.current } });
+                if (stopped) return;
+                setMeeting(data.meeting);
+                if (data.events?.length) {
+                    lastId.current = data.events[data.events.length - 1].id;
+                    setEvents((current) => mergeEvents(current, data.events));
+                }
+            } catch {
+                // Uma falha de rede não pára o painel: tenta outra vez daqui a 3 s.
+            }
+        };
+        const timer = setInterval(tick, POLL_MS);
+        return () => {
+            stopped = true;
+            clearInterval(timer);
+        };
+    }, [meeting?.uuid, meeting?.is_finished]);
+
+    const act = (action, text = null, onDone = null) => {
+        setBusy(true);
+        router.post(route("mida.meetings.action", meeting.uuid), text === null ? { action } : { action, text }, {
+            preserveScroll: true,
+            onSuccess: () => onDone && onDone(),
+            onError: (errors) => handleToast({ message: errors.text || errors.action || "Não foi possível.", type: "error" }),
+            onFinish: () => setBusy(false),
+        });
+    };
+
+    const controlsDisabled = busy || meeting.is_finished || !workerConfigured;
+    const transcript = events.filter((e) => e.kind !== "decision");
+    const decisions = events.filter((e) => e.kind === "decision");
+
+    return (
+        <>
+            <Head title={`Reunião — ${meeting.title}`} />
+            <AuthenticatedLayout user={auth.user} news={false}>
+                <div className="py-10">
+                    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+                        <Link href={route("mida.meetings.index")} className="text-sm font-semibold text-accent hover:underline">
+                            ← Reuniões da Mida
+                        </Link>
+
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mt-3 mb-6">
+                            <div>
+                                <h1 className="text-3xl font-bold text-primary">{meeting.title}</h1>
+                                <p className="text-sm text-gray-600">
+                                    {meeting.platform_label} · {meeting.variant_label}
+                                    {meeting.requested_by ? ` · pedida por ${meeting.requested_by}` : ""}
+                                    {meeting.started_at ? ` · início ${meetingDate(meeting.started_at)}` : ""}
+                                    {meeting.ended_at ? ` · fim ${meetingDate(meeting.ended_at)}` : ""}
+                                </p>
+                            </div>
+                            <span className={`self-start text-sm font-semibold px-3 py-1 rounded-full ${statusClass(meeting.status)}`}>
+                                {meeting.status_label}
+                            </span>
+                        </div>
+
+                        {!workerConfigured && (
+                            <p className="mb-4 rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-800">
+                                Worker não configurado: os comandos estão desligados neste ambiente.
+                            </p>
+                        )}
+
+                        <section className="bg-white rounded-lg shadow-sm p-5 mb-6" aria-label="Comandos">
+                            <div className="flex flex-wrap gap-3 mb-4">
+                                {meeting.muted ? (
+                                    <SecondaryButton type="button" disabled={controlsDisabled} onClick={() => act("unmute")}>
+                                        Ativar som
+                                    </SecondaryButton>
+                                ) : (
+                                    <SecondaryButton type="button" disabled={controlsDisabled} onClick={() => act("mute")}>
+                                        Silenciar
+                                    </SecondaryButton>
+                                )}
+                                <SecondaryButton
+                                    type="button"
+                                    disabled={controlsDisabled}
+                                    onClick={() => act(meeting.suggestions_enabled ? "suggestions_off" : "suggestions_on")}
+                                >
+                                    {meeting.suggestions_enabled ? "Sugestões: ligadas" : "Sugestões: desligadas"}
+                                </SecondaryButton>
+                                <DangerButton
+                                    type="button"
+                                    disabled={controlsDisabled}
+                                    onClick={() => {
+                                        if (window.confirm("Tirar a Mida desta reunião?")) act("leave");
+                                    }}
+                                >
+                                    Tirar da reunião
+                                </DangerButton>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <form
+                                    onSubmit={(e) => {
+                                        e.preventDefault();
+                                        if (sayText.trim()) act("say", sayText.trim(), () => setSayText(""));
+                                    }}
+                                    className="flex gap-2"
+                                >
+                                    <input
+                                        type="text"
+                                        className="flex-1 rounded-md border-gray-300 text-sm"
+                                        placeholder="Texto que a Mida diz na reunião"
+                                        value={sayText}
+                                        maxLength={1000}
+                                        onChange={(e) => setSayText(e.target.value)}
+                                        disabled={controlsDisabled}
+                                    />
+                                    <PrimaryButton type="submit" disabled={controlsDisabled || !sayText.trim()}>
+                                        Dizer
+                                    </PrimaryButton>
+                                </form>
+                                <form
+                                    onSubmit={(e) => {
+                                        e.preventDefault();
+                                        if (simulateText.trim()) act("simulate", simulateText.trim(), () => setSimulateText(""));
+                                    }}
+                                    className="flex gap-2"
+                                >
+                                    <input
+                                        type="text"
+                                        className="flex-1 rounded-md border-gray-300 text-sm"
+                                        placeholder="Pergunta simulada (como se alguém falasse)"
+                                        value={simulateText}
+                                        maxLength={1000}
+                                        onChange={(e) => setSimulateText(e.target.value)}
+                                        disabled={controlsDisabled}
+                                    />
+                                    <PrimaryButton type="submit" disabled={controlsDisabled || !simulateText.trim()}>
+                                        Simular
+                                    </PrimaryButton>
+                                </form>
+                            </div>
+                        </section>
+
+                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+                            <section className="lg:col-span-2 bg-white rounded-lg shadow-sm p-5" aria-label="Transcrição ao vivo">
+                                <h2 className="text-lg font-bold text-primary mb-3">Transcrição</h2>
+                                {transcript.length === 0 ? (
+                                    <p className="text-sm text-gray-500">Ainda sem transcrição.</p>
+                                ) : (
+                                    <ol className="space-y-2 max-h-[520px] overflow-y-auto text-sm">
+                                        {transcript.map((e) => (
+                                            <li key={e.id} className={e.kind === "mida_said" ? "text-primary" : e.kind === "error" ? "text-red-700" : "text-gray-800"}>
+                                                <span className="text-xs text-gray-400 mr-2">{eventTime(e.at)}</span>
+                                                <span className="font-semibold mr-1">
+                                                    {e.kind === "transcript" ? (e.speaker || "Participante") : KIND_LABELS[e.kind]}:
+                                                </span>
+                                                {e.text}
+                                            </li>
+                                        ))}
+                                    </ol>
+                                )}
+                            </section>
+                            <div className="space-y-6">
+                                <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Participantes">
+                                    <h2 className="text-lg font-bold text-primary mb-3">Participantes</h2>
+                                    {meeting.participants?.length ? (
+                                        <ul className="text-sm text-gray-800 list-disc pl-5">
+                                            {meeting.participants.map((p, i) => <li key={`${p}-${i}`}>{p}</li>)}
+                                        </ul>
+                                    ) : (
+                                        <p className="text-sm text-gray-500">Sem participantes conhecidos.</p>
+                                    )}
+                                </section>
+                                <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Decisões da Mida">
+                                    <h2 className="text-lg font-bold text-primary mb-3">Decisões da Mida</h2>
+                                    {decisions.length === 0 ? (
+                                        <p className="text-sm text-gray-500">Nenhuma decisão registada.</p>
+                                    ) : (
+                                        <ul className="space-y-2 text-sm">
+                                            {decisions.map((e) => (
+                                                <li key={e.id}>
+                                                    <span className="text-xs text-gray-400 mr-2">{eventTime(e.at)}</span>
+                                                    {e.text}
+                                                    {e.confidence !== null && e.confidence !== undefined && (
+                                                        <span className="text-xs text-gray-500"> ({Math.round(e.confidence * 100)}%)</span>
+                                                    )}
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                </section>
+                                <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Consumo">
+                                    <h2 className="text-lg font-bold text-primary mb-3">Consumo</h2>
+                                    {usageRows(meeting.usage).length === 0 ? (
+                                        <p className="text-sm text-gray-500">Ainda sem dados de consumo.</p>
+                                    ) : (
+                                        <dl className="text-sm grid grid-cols-[1fr_auto] gap-x-3 gap-y-1">
+                                            {usageRows(meeting.usage).map((row) => (
+                                                <div key={row.key} className="contents">
+                                                    <dt className="text-gray-600">
+                                                        {row.label} <span className="text-xs text-gray-400">({row.estimated ? "estimado" : "exato"})</span>
+                                                    </dt>
+                                                    <dd className="text-right text-gray-900">{row.value}</dd>
+                                                </div>
+                                            ))}
+                                        </dl>
+                                    )}
+                                </section>
+                                <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Artefactos">
+                                    <h2 className="text-lg font-bold text-primary mb-3">Artefactos</h2>
+                                    <ul className="text-sm space-y-1">
+                                        <li>
+                                            <a className="text-accent hover:underline" href={route("mida.meetings.artifact", [meeting.uuid, "minutes"])}>
+                                                Descarregar ata
+                                            </a>
+                                        </li>
+                                        <li>
+                                            <a className="text-accent hover:underline" href={route("mida.meetings.artifact", [meeting.uuid, "transcript"])}>
+                                                Descarregar transcrição
+                                            </a>
+                                        </li>
+                                        <li>
+                                            <a className="text-accent hover:underline" href={route("mida.meetings.artifact", [meeting.uuid, "recording"])}>
+                                                Descarregar gravação
+                                            </a>
+                                        </li>
+                                    </ul>
+                                    <p className="text-xs text-gray-500 mt-3">
+                                        A gravação fica 30 dias e a transcrição 90 dias depois do fim da reunião; a ata fica com a reunião.
+                                    </p>
+                                </section>
+                            </div>
+                        </div>
+
+                        <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Ata">
+                            <h2 className="text-lg font-bold text-primary mb-3">Ata</h2>
+                            {meeting.minutes ? (
+                                <pre className="whitespace-pre-wrap font-sans text-sm text-gray-800">{meeting.minutes}</pre>
+                            ) : (
+                                <p className="text-sm text-gray-500">
+                                    A ata chega alguns minutos depois do fim da reunião e é enviada por email a quem pediu a reunião.
+                                </p>
+                            )}
+                        </section>
+                    </div>
+                </div>
+            </AuthenticatedLayout>
+        </>
+    );
+}

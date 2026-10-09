@@ -1,0 +1,201 @@
+<?php
+
+namespace App\Services\MidaMeet;
+
+use App\Models\MidaMeeting;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Http;
+
+/**
+ * LF-100512 — a plataforma a falar com o worker Node das reuniões da Mida.
+ *
+ * Contrato (card LF-100512, «## Decisions»), JSON com bearer partilhado
+ * MIDA_MEET_WORKER_TOKEN:
+ *   POST /api/meetings                       → {bot_id, avatar_url}
+ *   POST /api/meetings/{uuid}/actions        → {ok}
+ *   GET  /api/meetings/{uuid}                → estado atual
+ *   GET  /api/meetings/{uuid}/artifacts/{k}  → ficheiro (stream)
+ *
+ * Sem URL configurado nada sai daqui (configured() = false) e o painel diz
+ * «worker não configurado». Erros de rede ou HTTP ≥ 400 viram
+ * WorkerUnavailable, com uma mensagem que se pode mostrar (nunca o token).
+ */
+class WorkerClient
+{
+    public const ACTIONS = ['mute', 'unmute', 'suggestions_on', 'suggestions_off', 'leave', 'say', 'simulate'];
+
+    public function configured(): bool
+    {
+        return $this->baseUrl() !== '';
+    }
+
+    /**
+     * Pede ao worker que mande a Mida à reunião. Idempotente no uuid: repetir
+     * com o mesmo uuid (e o mesmo token) devolve o mesmo bot.
+     *
+     * `created` = false quando o worker respondeu 202 (a Recall ainda está a
+     * criar o bot, até ~5 min): repetir mais tarde, até 201/200 ou um callback
+     * de estado `failed`.
+     *
+     * @return array{created: bool, bot_id: ?string, avatar_url: ?string}
+     */
+    public function createMeeting(MidaMeeting $meeting, string $callbackToken): array
+    {
+        $timeout = max(30, (int) config('services.mida_meet.create_timeout', 120));
+        $response = $this->send(fn (PendingRequest $http) => $http->timeout($timeout)->post('/api/meetings', [
+            'uuid' => $meeting->uuid,
+            'title' => $meeting->title,
+            'platform' => $meeting->platform,
+            'join_url' => $meeting->join_url,
+            'variant' => $meeting->variant,
+            'language' => 'pt-PT',
+            'callback_url' => self::callbackUrl($meeting),
+            'callback_token' => $callbackToken,
+            'options' => [
+                'proactive_chat' => (bool) $meeting->suggestions_enabled,
+                'mute' => (bool) $meeting->muted,
+            ],
+        ]));
+
+        return [
+            'created' => $response->status() !== 202,
+            'bot_id' => is_string($response->json('bot_id')) ? $response->json('bot_id') : null,
+            'avatar_url' => is_string($response->json('avatar_url')) ? $response->json('avatar_url') : null,
+        ];
+    }
+
+    /**
+     * Diz ao worker que a plataforma já tem a sua cópia (gravação, transcrição,
+     * ata): o worker liberta os ficheiros da reunião. 404 = já não os tinha.
+     */
+    public function release(MidaMeeting $meeting): void
+    {
+        $this->assertConfigured();
+
+        try {
+            $response = $this->http()->delete('/api/meetings/' . rawurlencode($meeting->uuid));
+        } catch (\Throwable $e) {
+            throw new WorkerUnavailable('O worker das reuniões não respondeu.', 0, $e);
+        }
+
+        if ($response->failed() && $response->status() !== 404) {
+            throw new WorkerUnavailable("O worker das reuniões recusou libertar a reunião (HTTP {$response->status()}).", $response->status());
+        }
+    }
+
+    public function action(MidaMeeting $meeting, string $action, ?string $text = null): array
+    {
+        if (! in_array($action, self::ACTIONS, true)) {
+            throw new \InvalidArgumentException("Ação desconhecida: {$action}");
+        }
+
+        $payload = ['action' => $action];
+        if ($text !== null) {
+            $payload['text'] = $text;
+        }
+
+        $response = $this->send(fn (PendingRequest $http) => $http->post(
+            '/api/meetings/' . rawurlencode($meeting->uuid) . '/actions',
+            $payload
+        ));
+
+        return (array) $response->json();
+    }
+
+    public function state(MidaMeeting $meeting): array
+    {
+        return (array) $this->send(fn (PendingRequest $http) => $http->get(
+            '/api/meetings/' . rawurlencode($meeting->uuid)
+        ))->json();
+    }
+
+    /**
+     * O ficheiro de um artefacto, em stream. Devolve null quando o worker diz
+     * 404 (ainda não existe — a transcrição da Recall chega minutos depois).
+     */
+    public function artifact(MidaMeeting $meeting, string $kind): ?Response
+    {
+        if (! in_array($kind, MidaMeeting::ARTIFACTS, true)) {
+            throw new \InvalidArgumentException("Artefacto desconhecido: {$kind}");
+        }
+
+        $this->assertConfigured();
+
+        try {
+            $response = $this->http()
+                // Uma gravação de 1h30 leva minutos a passar: o timeout do
+                // pedido normal (15 s) cortava-a a meio.
+                ->timeout(max(900, $this->timeout()))
+                ->withOptions(['stream' => true])
+                ->get('/api/meetings/' . rawurlencode($meeting->uuid) . '/artifacts/' . $kind);
+        } catch (\Throwable $e) {
+            throw new WorkerUnavailable('O worker das reuniões não respondeu.', 0, $e);
+        }
+
+        if ($response->status() === 404) {
+            return null;
+        }
+        if ($response->failed()) {
+            throw new WorkerUnavailable("O worker das reuniões recusou o pedido (HTTP {$response->status()}).", $response->status());
+        }
+
+        return $response;
+    }
+
+    /** O URL BASE dos callbacks: o worker acrescenta /events, /state e /minutes. */
+    public static function callbackUrl(MidaMeeting $meeting): string
+    {
+        return rtrim(url('/api/mida-meet/' . $meeting->uuid), '/');
+    }
+
+    private function send(callable $call): Response
+    {
+        $this->assertConfigured();
+
+        try {
+            /** @var Response $response */
+            $response = $call($this->http());
+        } catch (\Throwable $e) {
+            throw new WorkerUnavailable('O worker das reuniões não respondeu.', 0, $e);
+        }
+
+        if ($response->failed()) {
+            $detail = $response->json('error');
+            throw new WorkerUnavailable(
+                'O worker das reuniões recusou o pedido (HTTP ' . $response->status() . ')'
+                . (is_string($detail) && $detail !== '' ? ': ' . mb_substr($detail, 0, 200) : '') . '.',
+                $response->status()
+            );
+        }
+
+        return $response;
+    }
+
+    private function http(): PendingRequest
+    {
+        return Http::baseUrl($this->baseUrl())
+            ->withToken((string) config('services.mida_meet.worker_token'))
+            ->acceptJson()
+            ->asJson()
+            ->connectTimeout(5)
+            ->timeout($this->timeout());
+    }
+
+    private function assertConfigured(): void
+    {
+        if (! $this->configured()) {
+            throw new WorkerUnavailable('Worker não configurado (MIDA_MEET_WORKER_URL).');
+        }
+    }
+
+    private function baseUrl(): string
+    {
+        return rtrim(trim((string) config('services.mida_meet.worker_url')), '/');
+    }
+
+    private function timeout(): int
+    {
+        return max(1, (int) config('services.mida_meet.timeout', 15));
+    }
+}

@@ -481,6 +481,16 @@ class RgpdRetentionInventoryTest extends TestCase
     private const IMOBILIARIO = 'setor Imobiliário (proprietário/imóvel, LF-1148); a retirada de consentimento é do processo de crédito — retenção do imobiliário = LF-100135';
     private const MIDA_VISUAL = 'versões dos modelos 3D da Mida (ficheiros, cena, notas internas), sem titulares (LF-1437)';
     private const REFERENCIA_LEGAL = 'documentos públicos de referência da Mida (DRE, entidades oficiais), sem pessoas';
+    /**
+     * LF-100512 — as reuniões da Mida não pertencem a um processo (a retirada de
+     * consentimento por processo não as alcança): têm retenção própria, por
+     * tempo, garantida pelo mida-meetings:purge diário — ver
+     * ::MIDA_MEETINGS_RETENTION. A transcrição pode ouvir um nome de cliente
+     * dito na reunião; por isso dura 90 dias. A ata não tem prazo (André,
+     * 09/10): é o registo de negócio da reunião e fica enquanto a reunião
+     * existir (só sai à mão, com a reunião).
+     */
+    private const MIDA_REUNIOES = 'reuniões da Mida (LF-100512): retenção própria pelo mida-meetings:purge diário — gravação 30 d, transcrição/eventos/link 90 d; a ata é o registo de negócio da reunião e fica enquanto a reunião existir (apagada só à mão)';
 
     /** Tabelas com texto livre que não guardam dados de um titular de crédito. */
     private const FREE_TEXT_ALLOWLIST = [
@@ -572,6 +582,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'wallet_threshold_history'              => 'dados de colaboradores da L&F, não de titulares',
         // --- reconciliação com o main (28/09) ---
         'lead_deletions'                        => 'ledger de apagamentos de leads (ex-credit_simulation_lead_deletions): email MASCARADO, quem apagou e o motivo — prova do Art. 17, não o dado apagado',
+        'mida_meetings'                         => self::MIDA_REUNIOES,
+        'mida_meeting_events'                   => self::MIDA_REUNIOES,
         'mida_dre_document_chunks'              => self::REFERENCIA_LEGAL,
         'mida_dre_documents'                    => self::REFERENCIA_LEGAL,
         'mida_external_document_chunks'         => self::REFERENCIA_LEGAL,
@@ -886,6 +898,37 @@ class RgpdRetentionInventoryTest extends TestCase
                 "A retenção do índice da caixa (LF-100454) perdeu um passo em {$file}: {$marker}",
             );
         }
+    }
+
+    /**
+     * LF-100512 — a retenção das reuniões da Mida, passo a passo. Marcador =>
+     * ficheiro onde tem de estar. Os comportamentos estão provados em
+     * MidaMeetingPurgeTest; isto garante que o comando continua agendado e que
+     * nenhum passo desaparece em silêncio.
+     */
+    private const MIDA_MEETINGS_RETENTION = [
+        "Schedule::command('mida-meetings:purge')->dailyAt(" => 'routes/console.php',
+        "\$endedBefore(\$finished(),\$recordingCutoff)->whereNotNull('recording_path')" => 'app/Console/Commands/PurgeMidaMeetings.php',
+        "\$endedBefore(\$finished(),\$transcriptCutoff)" => 'app/Console/Commands/PurgeMidaMeetings.php',
+        "\$counts['events']+=\$events->delete();" => 'app/Console/Commands/PurgeMidaMeetings.php',
+    ];
+
+    public function test_mida_meetings_have_their_own_retention_and_it_is_scheduled(): void
+    {
+        foreach (self::MIDA_MEETINGS_RETENTION as $marker => $file) {
+            $flat = preg_replace('/\s+/', '', file_get_contents(base_path($file)));
+            $this->assertStringContainsString(
+                preg_replace('/\s+/', '', $marker),
+                $flat,
+                "A retenção das reuniões da Mida (LF-100512) perdeu um passo em {$file}: {$marker}",
+            );
+        }
+
+        // E a ata nunca é tocada pelo expurgo (decisão do André, 09/10).
+        $purge = file_get_contents(base_path('app/Console/Commands/PurgeMidaMeetings.php'));
+        $code = preg_replace('#/\*.*?\*/|//[^\n]*#s', '', $purge);
+        $this->assertStringNotContainsString("'minutes'", $code, 'o mida-meetings:purge não pode mexer na ata');
+        $this->assertStringNotContainsString('->delete()', str_replace('$events->delete()', '', $code), 'o mida-meetings:purge só apaga eventos, nunca a reunião');
     }
 
     /**

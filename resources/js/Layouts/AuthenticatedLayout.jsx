@@ -15,6 +15,9 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
     const { unreadNotificationsCount = 0, restrictedToVisualAssets = false, routeAccess = {}, processEmailUnread = 0 } = usePage().props;
     // LF-100372 — o envelope só aparece a quem a rota da caixa deixa entrar.
     const showProcessEmail = !!routeAccess?.processEmail;
+    // LF-100512 — «Reuniões da Mida» só para os cargos de Definições Gerais
+    // (a mesma regra da MidaMeetingPolicy; por omissão só o CEO).
+    const showMidaMeetings = !!routeAccess?.midaMeetings;
     const [unreadCount, setUnreadCount] = useState(unreadNotificationsCount || 0);
     // LF-100391 — «Novo ticket» abre por cima da página atual.
     const [showTicketModal, setShowTicketModal] = useState(false);
@@ -142,6 +145,11 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                             <Dropdown.Link href={route("tickets.index")}>
                                                 Os meus tickets
                                             </Dropdown.Link>
+                                            {showMidaMeetings && (
+                                                <Dropdown.Link href={route("mida.meetings.index")}>
+                                                    Reuniões da Mida
+                                                </Dropdown.Link>
+                                            )}
                                         </>
                                     )}
                                     <Dropdown.Link href={route("profile.edit")}>
@@ -231,6 +239,11 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                         <Dropdown.Link href={route("tickets.index")}>
                                             Os meus tickets
                                         </Dropdown.Link>
+                                        {showMidaMeetings && (
+                                            <Dropdown.Link href={route("mida.meetings.index")}>
+                                                Reuniões da Mida
+                                            </Dropdown.Link>
+                                        )}
                                     </>
                                 )}
                                 <Dropdown.Link href={route("profile.edit")}>
