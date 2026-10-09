@@ -118,75 +118,81 @@ class RgpdConsentWithdrawalService
         ];
 
         $alreadyWithdrawn = false;
-        DB::transaction(function () use ($consent, $request, $proposal, &$alreadyWithdrawn) {
-            // A linha do processo fica bloqueada durante toda a retirada. Os
-            // endpoints que escrevem dados do cliente bloqueiam a mesma linha
-            // antes de escrever e relêem a etapa: assim, ou a escrita termina
-            // antes e a varredura abaixo apanha a linha nova, ou a retirada
-            // termina antes e a escrita é recusada. Sem este bloqueio à entrada,
-            // uma linha criada entre a varredura e a mudança de etapa (que só
-            // acontece no fim) escapava às duas.
+        \App\Models\EmailAiSummary::withProcessLocks($proposal ? [(int) $proposal->id] : [], function () use ($consent, $request, $proposal, &$alreadyWithdrawn) {
+            // An outer rollback must not restore cache after MyISAM erasure.
             if ($proposal) {
-                $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
-                // Relidos a cada tentativa: depois de um rollback, os modelos em
-                // memória ainda têm os valores da tentativa falhada como
-                // «originais», e um update igual (mesmo segundo) ou a etapa já
-                // «Recusado RGPD» no modelo não se escreviam — o consentimento
-                // ficava anonimizado sem rejected_at e o processo fora da etapa
-                // terminal (revisão do #309, 28/09). setRawAttributes e não
-                // refresh(): o proposalDetails é uma relação posta à mão.
-                if ($locked) {
-                    $proposal->setRawAttributes($locked->getAttributes(), true);
+                \App\Models\EmailAiSummary::purgeProposal((int) $proposal->id);
+            }
+            DB::transaction(function () use ($consent, $request, $proposal, &$alreadyWithdrawn) {
+                // A linha do processo fica bloqueada durante toda a retirada. Os
+                // endpoints que escrevem dados do cliente bloqueiam a mesma linha
+                // antes de escrever e relêem a etapa: assim, ou a escrita termina
+                // antes e a varredura abaixo apanha a linha nova, ou a retirada
+                // termina antes e a escrita é recusada. Sem este bloqueio à entrada,
+                // uma linha criada entre a varredura e a mudança de etapa (que só
+                // acontece no fim) escapava às duas.
+                if ($proposal) {
+                    $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+                    // Relidos a cada tentativa: depois de um rollback, os modelos em
+                    // memória ainda têm os valores da tentativa falhada como
+                    // «originais», e um update igual (mesmo segundo) ou a etapa já
+                    // «Recusado RGPD» no modelo não se escreviam — o consentimento
+                    // ficava anonimizado sem rejected_at e o processo fora da etapa
+                    // terminal (revisão do #309, 28/09). setRawAttributes e não
+                    // refresh(): o proposalDetails é uma relação posta à mão.
+                    if ($locked) {
+                        $proposal->setRawAttributes($locked->getAttributes(), true);
+                    }
                 }
-            }
-            $consent->refresh();
+                $consent->refresh();
 
-            // Duas retiradas do mesmo consentimento em simultâneo passavam as duas
-            // a verificação antes do bloqueio; a segunda repetia o expurgo (inócuo)
-            // mas reescrevia rejected_at/rejected_ip e reenviava os avisos.
-            if ($consent->isRejected() || self::isAnonymised($consent)) {
-                $alreadyWithdrawn = true;
+                // Duas retiradas do mesmo consentimento em simultâneo passavam as duas
+                // a verificação antes do bloqueio; a segunda repetia o expurgo (inócuo)
+                // mas reescrevia rejected_at/rejected_ip e reenviava os avisos.
+                if ($consent->isRejected() || self::isAnonymised($consent)) {
+                    $alreadyWithdrawn = true;
 
-                return;
-            }
+                    return;
+                }
 
-            self::markConsentRejected($consent, $request);
-            // First, while the emails are still readable: the two steps below
-            // replace them with placeholders, and marketing_consents is keyed
-            // by email.
-            self::deleteMarketingConsents($proposal, $consent);
-            // Also before the anonymisation: older Mida conversations are found
-            // by the holders' names, which the next two steps overwrite.
-            self::purgeMidaMessages($proposal, $consent);
-            self::anonymiseAllConsents($proposal);
-            // Before anonymiseAccountHolders(), which is what it reads to tell
-            // a row addressed to the client from one addressed to a bank.
-            self::anonymiseEmailLogs($proposal);
-            // Also before anonymiseAccountHolders(): the holders' real phone
-            // numbers are the only link from this proposal to the inbound
-            // WhatsApp messages that never matched a process.
-            self::anonymiseWhatsAppMessages($proposal);
-            self::purgeProcessEmails($proposal);
-            self::anonymiseAccountHolders($proposal);
-            self::purgeDocuments($proposal);
-            self::purgeFines($proposal);
-            self::deleteBankSendDrafts($proposal);
-            self::purgeClientReport($proposal);
-            self::anonymiseProcessFreeText($proposal);
-            self::anonymiseOriginatingLeads($proposal);
-            self::anonymiseProcessNotes($proposal);
-            self::anonymiseStatusHistories($proposal);
-            self::deleteSimulationMaps($proposal);
-            self::anonymiseSupportTickets($proposal);
-            self::deleteStaffNotifications($proposal);
-            self::moveProposalToRejected($proposal, $consent);
-        // Três tentativas: um deadlock do InnoDB (duas transações a tocarem nas
-        // mesmas linhas) não pode ser o fim de um pedido de apagamento. Os passos
-        // em base de dados são repetíveis — cada um ignora o que já está
-        // expurgado — e o processo e o consentimento são relidos no início de
-        // cada tentativa (acima), por isso repetir a transação inteira é seguro.
-        // Os apagamentos no disco não voltam com o rollback: ver o corpo do PR.
-        }, 3);
+                self::markConsentRejected($consent, $request);
+                // First, while the emails are still readable: the two steps below
+                // replace them with placeholders, and marketing_consents is keyed
+                // by email.
+                self::deleteMarketingConsents($proposal, $consent);
+                // Also before the anonymisation: older Mida conversations are found
+                // by the holders' names, which the next two steps overwrite.
+                self::purgeMidaMessages($proposal, $consent);
+                self::anonymiseAllConsents($proposal);
+                // Before anonymiseAccountHolders(), which is what it reads to tell
+                // a row addressed to the client from one addressed to a bank.
+                self::anonymiseEmailLogs($proposal);
+                // Also before anonymiseAccountHolders(): the holders' real phone
+                // numbers are the only link from this proposal to the inbound
+                // WhatsApp messages that never matched a process.
+                self::anonymiseWhatsAppMessages($proposal);
+                self::purgeProcessEmails($proposal);
+                self::anonymiseAccountHolders($proposal);
+                self::purgeDocuments($proposal);
+                self::purgeFines($proposal);
+                self::deleteBankSendDrafts($proposal);
+                self::purgeClientReport($proposal);
+                self::anonymiseProcessFreeText($proposal);
+                self::anonymiseOriginatingLeads($proposal);
+                self::anonymiseProcessNotes($proposal);
+                self::anonymiseStatusHistories($proposal);
+                self::deleteSimulationMaps($proposal);
+                self::anonymiseSupportTickets($proposal);
+                self::deleteStaffNotifications($proposal);
+                self::moveProposalToRejected($proposal, $consent);
+            // Três tentativas: um deadlock do InnoDB (duas transações a tocarem nas
+            // mesmas linhas) não pode ser o fim de um pedido de apagamento. Os passos
+            // em base de dados são repetíveis — cada um ignora o que já está
+            // expurgado — e o processo e o consentimento são relidos no início de
+            // cada tentativa (acima), por isso repetir a transação inteira é seguro.
+            // Os apagamentos no disco não voltam com o rollback: ver o corpo do PR.
+                }, 3);
+        });
 
         if ($alreadyWithdrawn) {
             return self::RESULT_ALREADY_WITHDRAWN;
@@ -1528,7 +1534,6 @@ DB::table('process_emails')
             ]);
 
         DB::table('process_email_summaries')->where('proposal_id', $proposal->id)->delete();
-        \App\Models\EmailAiSummary::purgeProposal((int) $proposal->id);
     }
 
     /**

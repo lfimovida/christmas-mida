@@ -7,22 +7,29 @@
 // sem acesso a uma fonte nem sabe que ela existe. Os anexos abrem pelas rotas
 // guardadas de sempre (process.email.attachment, process.whatsapp.media).
 //
+// LF-1469: tudo o que é comunicação do processo começa AQUI — os três botões
+// «Criar nota», «Enviar WhatsApp» e «Enviar email» (o modal do email ao
+// cliente, o mesmo do antigo botão solto junto ao titular) — e os filtros são
+// cinco: Tudo · Notas · WhatsApp · Emails · Automáticos (lib/processTimeline,
+// CHIPS). Cada entrada diz quem enviou e por onde (item.channel).
+//
 // Atualização automática: não há sondagem própria. O detalhe já pergunta de 30
 // em 30 s à sentinela (LF-1087) e traz a `stateRevision` nova quando algo muda;
 // quando essa prop muda, o fio volta a pedir a primeira página.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import {
-    FaChevronDown, FaEnvelope, FaPaperclip, FaPaperPlane, FaReply, FaSearch, FaStickyNote, FaSpinner, FaWhatsapp,
+    FaChevronDown, FaEnvelope, FaFileSignature, FaPaperclip, FaPaperPlane, FaReply, FaSearch, FaStickyNote, FaSpinner, FaWhatsapp,
 } from "react-icons/fa";
 import { handleToast } from "@/Components/toast";
 import { useCollapseMemory } from "@/lib/collapseMemory";
 import WhatsAppMedia from "@/Components/ProcessManagement/WhatsAppMedia";
 import { AttachmentChip, Composer, EmailBody, SaveDocumentModal } from "@/Components/ProcessManagement/ProcessEmailCard";
 import AiSummary from "@/Components/ProcessEmail/AiSummary";
+import { ClientEmailLinks, ComposeModal, ReplyDocument, useClientEmailState } from "@/Components/ProcessManagement/ClientEmailPanel";
 import { groupByDay, dayLabel } from "@/lib/processEmail";
 import {
-    DEFAULT_FILTERS, activeFilterCount, appendPage, anchorFilters, buildParams, channelsLabel, hashAnchor, loadFilters, mergeFresh, noteAudience, noteClientLabel, saveFilters,
+    DEFAULT_FILTERS, activeFilterCount, appendPage, anchorFilters, buildParams, channelsLabel, hashAnchor, loadFilters, mergeFresh, noteAudience, noteClientLabel, replySubject, saveFilters, visibleChips,
 } from "@/lib/processTimeline";
 
 // Uma cor e um ícone por origem. Classes escritas por extenso: o Tailwind não
@@ -31,8 +38,13 @@ const SOURCES = {
     note: { label: "Notas", one: "Nota", Icon: FaStickyNote, dot: "bg-amber-100 text-amber-700 ring-amber-200", bar: "border-amber-200" },
     whatsapp: { label: "WhatsApp", one: "WhatsApp", Icon: FaWhatsapp, dot: "bg-emerald-100 text-emerald-700 ring-emerald-200", bar: "border-emerald-200" },
     email: { label: "Emails", one: "Email", Icon: FaEnvelope, dot: "bg-blue-100 text-blue-700 ring-blue-200", bar: "border-blue-200" },
-    platform: { label: "Enviados pela plataforma", one: "Plataforma", Icon: FaPaperPlane, dot: "bg-slate-100 text-slate-600 ring-slate-200", bar: "border-slate-200" },
+    client_email: { label: "Emails", one: "Email ao cliente", Icon: FaEnvelope, dot: "bg-sky-100 text-sky-700 ring-sky-200", bar: "border-sky-200" },
+    client_reply: { label: "Emails", one: "Resposta do cliente", Icon: FaFileSignature, dot: "bg-violet-100 text-violet-700 ring-violet-200", bar: "border-violet-200" },
+    platform: { label: "Automáticos", one: "Automático", Icon: FaPaperPlane, dot: "bg-slate-100 text-slate-600 ring-slate-200", bar: "border-slate-200" },
 };
+
+// Os ícones dos filtros (as chaves de CHIPS).
+const CHIP_ICONS = { note: FaStickyNote, whatsapp: FaWhatsapp, email: FaEnvelope, platform: FaPaperPlane };
 
 const DIRECTIONS = { in: "Recebido", out: "Enviado", internal: "Interna" };
 const TONES = {
@@ -73,12 +85,14 @@ function Body({ item, expanded }) {
             <p className="line-clamp-2 break-words text-sm text-gray-700">{item.preview || "Sem texto."}</p>
         );
     }
+    if (source === "client_email" && meta.purged) return <p className="text-sm italic text-gray-500">Conteúdo removido (o titular retirou o consentimento).</p>;
+    if (source === "client_reply") return null;
     const text = expanded ? item.body : item.preview;
     if (!text) return source === "whatsapp" && meta.media ? null : <p className="text-sm italic text-gray-500">Sem texto.</p>;
     return <p className={`whitespace-pre-wrap break-words text-sm text-gray-800 ${expanded ? "" : "line-clamp-2"}`}>{text}</p>;
 }
 
-export function Entry({ item, highlighted = false, expanded, onToggle, proposalId, canReply, onReply, onSaveAttachment, saveCategoryOptions, holderOptions, footer = null, aiEnabled = false }) {
+export function Entry({ item, highlighted = false, expanded, onToggle, proposalId, canReply, onReply, canReplyClient = false, onReplyClient = null, clientActions = null, onSaveAttachment, saveCategoryOptions, holderOptions, footer = null, aiEnabled = false }) {
     const { source, meta } = item;
     const longer = (item.body || "").length > (item.preview || "").length + 1 || source === "email";
     const showToggle = longer && !(source === "email" && (meta.purged || meta.truncated));
@@ -127,6 +141,14 @@ export function Entry({ item, highlighted = false, expanded, onToggle, proposalI
                     )}
                 </div>
 
+                {aiEnabled && ((source === "email" && !meta.purged && !meta.truncated && !!item.body) || (source === "platform" && item.status?.key !== "failed" && !meta.purged && !!(meta.subject || item.body))) && (
+                    <AiSummary
+                        payload={{ type: "single_email", source_type: source === "platform" ? "proposal_email_log" : "process_email", source_id: item.id }}
+                        label="Resumir este email com a MIDA"
+                        className="mt-2"
+                    />
+                )}
+
                 {item.recipients?.length > 0 && (
                     <p className="mt-1 text-[11px] text-gray-500 break-words">
                         Para: {meta.recipient_name ? `${meta.recipient_name} — ` : ""}{item.recipients.join(", ")}
@@ -134,7 +156,39 @@ export function Entry({ item, highlighted = false, expanded, onToggle, proposalI
                     </p>
                 )}
                 {source === "whatsapp" && meta.phone && <p className="text-[11px] text-gray-400">{meta.to_holder ? `(para ${meta.to_holder}) · ` : ""}{meta.phone}</p>}
-                {source === "email" && meta.mailbox_of && <p className="text-[11px] text-gray-400">Na caixa de {meta.mailbox_of}</p>}
+                {/* LF-1469 (decisão 5): por onde saiu ou entrou. */}
+                {item.channel?.label && <p className="text-[11px] text-gray-400" data-testid="tl-channel">{item.channel.label}</p>}
+                {source === "client_email" && meta.attachments_count > 0 && (
+                    <p className="mt-1 text-[11px] text-gray-500 break-words">
+                        <FaPaperclip className="inline mr-1" aria-hidden="true" />
+                        {meta.attachment_names?.length ? meta.attachment_names.join(", ") : `${meta.attachments_count} ${meta.attachments_count === 1 ? "anexo" : "anexos"}`}
+                    </p>
+                )}
+                {source === "client_email" && (
+                    <ClientEmailLinks
+                        links={meta.links}
+                        canValidate={meta.can_validate}
+                        validating={clientActions?.validating}
+                        closing={clientActions?.closing}
+                        onValidate={clientActions?.validate}
+                        onClose={clientActions?.closeLink}
+                    />
+                )}
+                {source === "client_reply" && (
+                    meta.documents?.length > 0 ? (
+                        <ul className="mt-1 space-y-1 text-xs text-gray-600">
+                            {meta.documents.map((d) => (
+                                <ReplyDocument key={d.id} doc={d} canValidate={meta.can_validate} validating={clientActions?.validating} onValidate={clientActions?.validate} />
+                            ))}
+                        </ul>
+                    ) : (
+                        <p className="mt-1 text-xs text-gray-500">
+                            {meta.purged
+                                ? "Documento removido (RGPD)."
+                                : `${meta.files_count} ${meta.files_count === 1 ? "documento assinado devolvido" : "documentos assinados devolvidos"}${meta.can_view_documents ? " — abre-o em Documentos do processo." : "."}`}
+                        </p>
+                    )
+                )}
                 {(audience || via) && (
                     <p className="mt-1 text-[11px] text-gray-400">
                         {audience && <>Para: {audience}</>}
@@ -176,16 +230,90 @@ export function Entry({ item, highlighted = false, expanded, onToggle, proposalI
                             <FaReply aria-hidden="true" /> Responder
                         </button>
                     )}
+                    {/* LF-1469 (decisão 6): responder a um email ao cliente abre o mesmo modal, com o assunto preenchido. */}
+                    {source === "client_email" && canReplyClient && meta.can_reply && onReplyClient && (
+                        <button type="button" onClick={() => onReplyClient(item)} className="inline-flex items-center gap-1 min-h-[32px] sm:min-h-0 text-xs font-bold text-primary hover:underline">
+                            <FaReply aria-hidden="true" /> Responder
+                        </button>
+                    )}
                 </div>
-                {aiEnabled && ((source === "email" && !meta.purged && !meta.truncated && !!item.body) || (source === "platform" && item.status?.key !== "failed" && !meta.purged && !!(meta.subject || item.body))) && (
-                    <AiSummary
-                        payload={{ type: "single_email", source_type: source === "platform" ? "proposal_email_log" : "process_email", source_id: item.id }}
-                        label="Resumir com a MIDA"
-                    />
-                )}
                 {footer}
             </div>
         </li>
+    );
+}
+
+/**
+ * LF-1469 (decisão 1): os três botões de criar, dentro da caixa — «Criar nota»,
+ * «Enviar WhatsApp» e «Enviar email». O email é o modal do email ao cliente
+ * (titulares, cópia ao consultor, anexos, resposta sem login).
+ */
+export function ComposerButtons({ canWrite, canEmailClient, active = null, whatsappOk = false, whatsappHint = null, emailBlocked = null, pendingSigned = 0, onNote, onWhatsApp, onEmail }) {
+    if (!canWrite && !canEmailClient) return null;
+    return (
+        <div className="mb-4 flex flex-wrap items-center gap-2" role="group" aria-label="Escrever" data-testid="tl-composer-buttons">
+            {canWrite && (
+                <button type="button" onClick={onNote} className={`inline-flex items-center gap-2 min-h-[36px] rounded-full px-4 py-1.5 text-sm font-bold ${active === "note" ? "bg-accent text-white" : "bg-accent/10 text-accent hover:bg-accent/20"}`}>
+                    <FaStickyNote aria-hidden="true" /> Criar nota
+                </button>
+            )}
+            {canWrite && (
+                <button
+                    type="button"
+                    onClick={onWhatsApp}
+                    disabled={!whatsappOk}
+                    title={whatsappOk ? undefined : (whatsappHint || "O WhatsApp não está disponível neste momento.")}
+                    className={`inline-flex items-center gap-2 min-h-[36px] rounded-full px-4 py-1.5 text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed ${active === "whatsapp" ? "bg-emerald-600 text-white" : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"}`}
+                >
+                    <FaWhatsapp aria-hidden="true" /> Enviar WhatsApp
+                </button>
+            )}
+            {canEmailClient && (
+                <button
+                    type="button"
+                    onClick={onEmail}
+                    title={emailBlocked || undefined}
+                    className="inline-flex items-center gap-2 min-h-[36px] rounded-full px-4 py-1.5 text-sm font-bold bg-blue-50 text-blue-700 hover:bg-blue-100"
+                >
+                    <FaEnvelope aria-hidden="true" /> Enviar email
+                </button>
+            )}
+            {pendingSigned > 0 && (
+                <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-800">
+                    {pendingSigned} {pendingSigned === 1 ? "documento assinado por validar" : "documentos assinados por validar"}
+                </span>
+            )}
+            {/* LF-1469 — a explicação de porque o WhatsApp está indisponível deixa
+                de ocupar uma linha ao lado dos botões: passa para o tooltip do
+                próprio botão «Enviar WhatsApp» (title={whatsappHint}, acima). */}
+        </div>
+    );
+}
+
+/** Os filtros por origem: «Tudo» e os que o cargo vê (visibleChips), com as contagens. */
+export function FilterChips({ chips, total, active, onPick }) {
+    return (
+        // flex-wrap (revisão B): a 390 px os cinco filtros passam à linha seguinte em vez de fugirem do ecrã.
+        <div className="mb-3 flex flex-wrap gap-2 pb-1" role="tablist" aria-label="Filtrar por origem" data-testid="tl-chips">
+            {[{ key: "all", label: "Tudo", count: total }, ...chips].map((c) => {
+                const on = active === c.key;
+                const Icon = CHIP_ICONS[c.key];
+                return (
+                    <button
+                        key={c.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={on}
+                        onClick={() => onPick(c.key)}
+                        className={`inline-flex shrink-0 min-h-[36px] items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${on ? "bg-primary text-white" : "border border-gray-300 text-gray-600 hover:bg-gray-50"}`}
+                    >
+                        {Icon && <Icon aria-hidden="true" />}
+                        {c.label}
+                        <span className={on ? "text-white/80" : "text-gray-400"}>{c.count}</span>
+                    </button>
+                );
+            })}
+        </div>
     );
 }
 
@@ -194,6 +322,7 @@ export default function ProcessTimeline({
     revision = null,
     userId = null,
     canAddNote = false,
+    canEmailClient = false,
     whatsappMeta = null,
     whatsappHint = null,
     renderNoteComposer = null,
@@ -209,14 +338,20 @@ export default function ProcessTimeline({
         return anchor ? anchorFilters(anchor) : loadFilters(userId);
     });
     const [search, setSearch] = useState("");
-    const [data, setData] = useState({ items: [], next: null, counts: {}, sources: [], people: [], email: null, candidates: [], withdrawn: false });
+    const [data, setData] = useState({ items: [], next: null, counts: {}, sources: [], chips: [], people: [], email: null, candidates: [], withdrawn: false });
     const [loading, setLoading] = useState(true);
     const [loadingMore, setLoadingMore] = useState(false);
     const [error, setError] = useState(null);
     const [open, setOpen] = useState(() => new Set());
-    const [composer, setComposer] = useState(null); // null | "note" | "whatsapp" | "email" | { reply }
+    const [composer, setComposer] = useState(null); // null | "note" | "whatsapp" | { reply } (resposta num fio da caixa)
+    // O modal do email ao cliente: null fechado; { subject } aberto (subject null = o padrão).
+    const [clientModal, setClientModal] = useState(null);
     const [saving, setSaving] = useState(null);
     const [collapsed, setCollapsed] = useCollapseMemory("timeline");
+    // O email ao cliente (LF-1469): o estado do compositor e as ações sobre os
+    // links; validar ou fechar um link volta a pedir o fio.
+    const reloadRef = useRef(null);
+    const clientEmail = useClientEmailState(proposalId, canEmailClient && !collapsed, () => reloadRef.current?.());
     const requestRef = useRef(0);
     // Chegar de «Email dos processos» com #email-<id>, ou do sino do WhatsApp
     // com #conversa-whatsapp (e #email-do-processo): ver hashAnchor.
@@ -356,14 +491,21 @@ export default function ProcessTimeline({
         const id = requestRef.current;
         fetchPage().then((d) => id === requestRef.current && setData((p) => ({ ...p, items: mergeFresh(p.items, d.items, !!d.next_cursor), counts: d.counts }))).catch(() => {});
     };
+    reloadRef.current = reload;
 
-    const visibleSources = data.sources.length ? data.sources : [];
+    const chips = visibleChips(data.chips, data.sources, data.counts);
     const total = Object.values(data.counts).reduce((a, b) => a + b, 0);
     const groups = groupByDay(data.items);
     const filtered = activeFilterCount(filters) > 0 || filters.source !== "all";
     const emailCtx = data.email;
     const canEmail = !!emailCtx && !data.withdrawn;
     const canWrite = canAddNote && typeof renderNoteComposer === "function";
+    const clientState = clientEmail.state;
+    const clientReady = canEmailClient && !!clientState && !data.withdrawn;
+    const openClientModal = async (subject = null) => {
+        await clientEmail.load();
+        setClientModal({ subject });
+    };
     const whatsappOk = whatsappMeta?.reply_state === "ok";
     const allOpen = data.items.length > 0 && data.items.every((i) => open.has(i.key));
 
@@ -379,52 +521,32 @@ export default function ProcessTimeline({
             </div>
             {!collapsed && (
                 <>
-                    <p className="mb-4 text-xs text-gray-500">Notas, emails, WhatsApp e envios da plataforma, do mais recente para o mais antigo. Atualiza sozinha.</p>
+                    <p className="mb-4 text-xs text-gray-500">Notas, WhatsApp, emails e envios automáticos, do mais recente para o mais antigo. Atualiza sozinha.</p>
                     {whatsappOk && whatsappMeta?.window_expires_at_formatted && (
                         <p className="mb-3 text-xs text-gray-500">A janela de 24 horas do WhatsApp está aberta até {whatsappMeta.window_expires_at_formatted}.</p>
                     )}
 
                     {notice}
 
-                    {/* Escrever */}
-                    {(canWrite || canEmail) && (
-                        <div className="mb-4 flex flex-wrap items-center gap-2" role="group" aria-label="Escrever">
-                            {canWrite && (
-                                <button type="button" onClick={() => setComposer("note")} className={`inline-flex items-center gap-2 min-h-[36px] rounded-full px-4 py-1.5 text-sm font-bold ${composer === "note" ? "bg-accent text-white" : "bg-accent/10 text-accent hover:bg-accent/20"}`}>
-                                    <FaStickyNote aria-hidden="true" /> Nota
-                                </button>
-                            )}
-                            {canWrite && (
-                                <button
-                                    type="button"
-                                    onClick={() => setComposer("whatsapp")}
-                                    disabled={!whatsappOk}
-                                    title={whatsappOk ? undefined : (whatsappHint || "O WhatsApp não está disponível neste momento.")}
-                                    className={`inline-flex items-center gap-2 min-h-[36px] rounded-full px-4 py-1.5 text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed ${composer === "whatsapp" ? "bg-emerald-600 text-white" : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"}`}
-                                >
-                                    <FaWhatsapp aria-hidden="true" /> WhatsApp ao cliente
-                                </button>
-                            )}
-                            {canEmail && (
-                                <button
-                                    type="button"
-                                    onClick={() => setComposer({ reply: null })}
-                                    disabled={!emailCtx.send?.allowed}
-                                    title={emailCtx.send?.allowed ? undefined : emailCtx.send?.reason}
-                                    className={`inline-flex items-center gap-2 min-h-[36px] rounded-full px-4 py-1.5 text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed ${typeof composer === "object" && composer ? "bg-blue-600 text-white" : "bg-blue-50 text-blue-700 hover:bg-blue-100"}`}
-                                >
-                                    <FaEnvelope aria-hidden="true" /> Email
-                                </button>
-                            )}
-                            {!whatsappOk && canWrite && whatsappHint && <span className="text-[11px] text-gray-500 max-w-md">{whatsappHint}</span>}
-                        </div>
-                    )}
+                    {/* Escrever (LF-1469): os três botões, com nomes que dizem o que fazem. */}
+                    <ComposerButtons
+                        canWrite={canWrite}
+                        canEmailClient={canEmailClient}
+                        active={composer}
+                        whatsappOk={whatsappOk}
+                        whatsappHint={whatsappHint}
+                        emailBlocked={clientState?.refusal || (data.withdrawn ? "O titular retirou o consentimento RGPD." : null)}
+                        pendingSigned={clientEmail.pending}
+                        onNote={() => setComposer("note")}
+                        onWhatsApp={() => setComposer("whatsapp")}
+                        onEmail={() => openClientModal(null)}
+                    />
                     {(composer === "note" || composer === "whatsapp") && canWrite && (
                         <div className="mb-5 rounded-xl border border-gray-200 bg-gray-50 p-3 sm:p-4">
                             {renderNoteComposer({ preset: composer, onDone: closeComposer, onCancel: closeComposer })}
                         </div>
                     )}
-                    {typeof composer === "object" && composer && canEmail && (
+                    {typeof composer === "object" && composer?.reply && canEmail && (
                         <div className="mb-5">
                             <Composer
                                 key={composer.reply?.id || "new"}
@@ -437,27 +559,8 @@ export default function ProcessTimeline({
                         </div>
                     )}
 
-                    {/* Filtros */}
-                    <div className="mb-3 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Filtrar por origem">
-                        {[{ key: "all", label: "Tudo", count: total }, ...visibleSources.map((s) => ({ key: s.key, label: SOURCES[s.key]?.label || s.label, count: data.counts[s.key] ?? 0 }))].map((s) => {
-                            const active = filters.source === s.key;
-                            const Icon = SOURCES[s.key]?.Icon;
-                            return (
-                                <button
-                                    key={s.key}
-                                    type="button"
-                                    role="tab"
-                                    aria-selected={active}
-                                    onClick={() => set({ source: s.key })}
-                                    className={`inline-flex shrink-0 min-h-[36px] items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${active ? "bg-primary text-white" : "border border-gray-300 text-gray-600 hover:bg-gray-50"}`}
-                                >
-                                    {Icon && <Icon aria-hidden="true" />}
-                                    {s.label}
-                                    <span className={active ? "text-white/80" : "text-gray-400"}>{s.count}</span>
-                                </button>
-                            );
-                        })}
-                    </div>
+                    {/* Filtros (LF-1469, decisão 3): Tudo · Notas · WhatsApp · Emails · Automáticos. */}
+                    <FilterChips chips={chips} total={total} active={filters.source} onPick={(key) => set({ source: key })} />
                     <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
                         <label className="relative block">
                             <span className="sr-only">Pesquisar</span>
@@ -529,6 +632,9 @@ export default function ProcessTimeline({
                                                 proposalId={proposalId}
                                                 canReply={canEmail && !!emailCtx.send?.allowed}
                                                 onReply={(it) => setComposer({ reply: { id: it.id, direction: it.direction, from_email: it.meta.from_email, to: it.recipients, cc: it.meta.cc, subject: it.title } })}
+                                                canReplyClient={clientReady && !clientState?.refusal}
+                                                onReplyClient={(it) => openClientModal(replySubject(it.meta.subject || it.title))}
+                                                clientActions={clientEmail}
                                                 onSaveAttachment={(a) => setSaving(a)}
                                                 saveCategoryOptions={saveCategoryOptions}
                                                 holderOptions={holderOptions}
@@ -573,7 +679,6 @@ export default function ProcessTimeline({
                                         onSaveAttachment={() => {}}
                                         saveCategoryOptions={saveCategoryOptions}
                                         holderOptions={holderOptions}
-                                        aiEnabled={!!emailCtx?.ai_enabled && !data.withdrawn}
                                         footer={(onConfirmCandidate || onRejectCandidate) && (
                                             <div className="mt-2 flex gap-2">
                                                 {onConfirmCandidate && <button type="button" onClick={() => onConfirmCandidate(item)} className="rounded-full bg-primary px-3 py-1 text-xs font-bold text-white">É deste processo</button>}
@@ -587,6 +692,22 @@ export default function ProcessTimeline({
                     </details>
                     )}
                 </>
+            )}
+
+            {canEmailClient && clientState && (
+                <ComposeModal
+                    open={!!clientModal}
+                    state={clientState}
+                    proposalId={proposalId}
+                    initialSubject={clientModal?.subject || null}
+                    onClose={() => setClientModal(null)}
+                    onSent={() => {
+                        setClientModal(null);
+                        clientEmail.load();
+                        reload();
+                        onDocumentsChanged?.();
+                    }}
+                />
             )}
 
             {saving && emailCtx && (
@@ -606,6 +727,7 @@ export default function ProcessTimeline({
 function pickFirst(d) {
     return {
         ...(d.sources ? { sources: d.sources } : {}),
+        ...(d.chips ? { chips: d.chips } : {}),
         ...(d.people ? { people: d.people } : {}),
         ...("email" in d ? { email: d.email } : {}),
         ...(d.candidates ? { candidates: d.candidates } : {}),

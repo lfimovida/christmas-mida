@@ -403,10 +403,15 @@ function RgpdConsentProofModal({ consent, onClose }) {
                         </p>
                     )}
 
-                    {/* 1. Consultor Responsável */}
+                    {/* 1. Intermediário de Crédito (LF-1476): a prova vai para os
+                        bancos; o consultor não é intermediário de crédito e não
+                        aparece aqui. */}
                     <p className="mt-6 text-base">
-                        <span className="font-bold">1. Consultor Responsável:</span>{' '}
-                        <span className="text-gray-600">{proof.consultant_name || 'Não atribuído'}</span>
+                        <span className="font-bold">1. Intermediário de Crédito:</span>{' '}
+                        <span className="text-gray-600">
+                            Liberdade Financeira, Lda
+                            {proof.credit_manager_name ? ` · Gestora responsável: ${proof.credit_manager_name}` : ''}
+                        </span>
                     </p>
 
                     {/* 2. Identificação do Titular */}
@@ -5859,6 +5864,7 @@ const WHATSAPP_STATUS_STYLES = {
     delivered: { label: 'Entregue',  className: 'bg-emerald-100 text-emerald-700' },
     read:      { label: 'Lido',      className: 'bg-green-100 text-green-700' },
     failed:    { label: 'Falhou',    className: 'bg-red-100 text-red-700' },
+    not_sent_test: { label: 'Não enviado (ambiente de testes)', className: 'bg-amber-100 text-amber-700' },
 };
 
 // Hints for every reply_state except 'ok' (server-computed; the server is the
@@ -9150,20 +9156,16 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             PROCESS_TIMELINE_ENABLED=false voltam os quatro cartões. */}
                         {timelineEnabled && !proposal?.is_mock ? (
                             <section className="mb-6 sm:mb-8">
-                                {/* LF-1459 — «Enviar email ao cliente» (e as respostas dos
-                                    links) vive fora da timeline: é um compositor com o seu
-                                    estado, como o das notas. O envio aparece na timeline
-                                    como «Enviado pela plataforma». */}
-                                {!!effectivePermissions.canSendClientEmail && (
-                                    <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below mb-4">
-                                        <ClientEmailPanel proposalId={proposal?.id} />
-                                    </div>
-                                )}
+                                {/* LF-1469 — «Enviar email» (ao cliente) é um dos três botões
+                                    da caixa: o botão solto que aqui estava saiu. O mesmo
+                                    modal, os envios e as respostas pelo link vivem no fio,
+                                    em «Emails». */}
                                 <ProcessTimeline
                                     proposalId={proposal?.id}
                                     revision={stateRevision}
                                     userId={auth?.user?.id}
                                     canAddNote={effectivePermissions.canAddProcessNote}
+                                    canEmailClient={!!effectivePermissions.canSendClientEmail}
                                     whatsappMeta={proposal?.whatsappMeta || null}
                                     whatsappHint={whatsappReplyHint(proposal?.whatsappMeta || null)}
                                     notice={<WhatsAppSamePhoneNotice meta={proposal?.whatsappMeta || null} />}

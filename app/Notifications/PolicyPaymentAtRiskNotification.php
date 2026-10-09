@@ -38,7 +38,7 @@ class PolicyPaymentAtRiskNotification extends BaseNotification
             if ($ownerId === null || (int) $notifiable->id === $ownerId) {
                 $toOwner = $mail && ($ownerId === null || self::emailsOwner($ownerId));
 
-                return $toOwner ? ['mail', 'database'] : ['database'];
+                return $toOwner ? ['database', 'mail'] : ['database']; // LF-100506: sininho antes do email
             }
 
             return $mail ? ['mail'] : [];

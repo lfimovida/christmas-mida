@@ -14,7 +14,7 @@ use Throwable;
 
 class EmailAiSummarizer
 {
-    public const VERSION = 'lf-100455-v1';
+    public const VERSION = 'lf-100455-v1.1';
 
     public const ERROR = 'Não foi possível resumir os emails. Tenta novamente.';
 
@@ -46,7 +46,7 @@ class EmailAiSummarizer
             $this->provider->name(), config('services.mida.azure.endpoint'), config('services.mida.azure.deployment'), config('services.mida.azure.api_version'),
             config('services.mida.max_tokens'), config('services.mida.temperature')], JSON_THROW_ON_ERROR));
 
-        return DB::transaction(function () use ($key, $criteria, $selection, $user, $regenerate) {
+        return EmailAiSummary::withProcessLocks(array_column($selection['links'], 'proposal_id'), fn () => DB::transaction(function () use ($key, $criteria, $selection, $user, $regenerate) {
             DB::table('email_ai_summaries')->insertOrIgnore([
                 'requested_by' => $user->id, 'type' => $criteria['type'], 'cache_key' => $key,
                 'fingerprint' => $selection['fingerprint'], 'criteria' => json_encode($criteria),
@@ -65,8 +65,13 @@ class EmailAiSummarizer
                 }
             }
 
+            $fresh = $this->sources->select(User::findOrFail($user->id), $criteria);
+            if (! hash_equals($selection['fingerprint'], $fresh['fingerprint'])) {
+                throw ValidationException::withMessages(['summary' => self::ERROR]);
+            }
+
             return $row;
-        });
+        }));
     }
 
     public function generate(int $id, string $generation): void
@@ -84,6 +89,8 @@ class EmailAiSummarizer
             $selection = $this->validatedSelection($row, $user);
             if ($selection['coverage']['total'] === 0) {
                 $text = 'Não há emails neste período.';
+            } elseif ($selection['coverage']['selected'] === 0) {
+                $text = 'Não há conteúdo local disponível para resumir neste período.';
             } else {
                 $result = $this->provider->chat([
                     ['role' => 'system', 'content' => self::SYSTEM_PROMPT],
@@ -98,7 +105,8 @@ class EmailAiSummarizer
                 $text = trim($text);
             }
 
-            DB::transaction(function () use ($id, $generation, $text) {
+            $proposalIds = DB::table('email_ai_summary_sources')->where('summary_id', $id)->pluck('proposal_id')->all();
+            EmailAiSummary::withProcessLocks($proposalIds, fn () => DB::transaction(function () use ($id, $generation, $text) {
                 $current = EmailAiSummary::whereKey($id)->lockForUpdate()->first();
                 if (! $current || $current->generation !== $generation || $current->status !== 'pending') {
                     return;
@@ -106,7 +114,7 @@ class EmailAiSummarizer
                 // Fresh roles, source content, ownership, deletion and consent after the slow call.
                 $this->validatedSelection($current, User::findOrFail($current->requested_by));
                 $current->update(['status' => 'completed', 'summary' => $text, 'generated_at' => now()]);
-            });
+            }));
         } catch (Throwable) {
             // No exception message/body/prompt reaches logs or the browser.
             EmailAiSummary::whereKey($id)->where('generation', $generation)->where('status', 'pending')
@@ -116,7 +124,7 @@ class EmailAiSummarizer
 
     private function validatedSelection(EmailAiSummary $row, User $user): array
     {
-        if (! ProcessEmailSummarizer::enabled() || ! ProcessEmailAccess::canUseMailbox($user)) {
+        if ($row->prompt_version !== self::VERSION || ! ProcessEmailSummarizer::enabled() || ! ProcessEmailAccess::canUseMailbox($user)) {
             throw new \RuntimeException(self::ERROR);
         }
         $selection = $this->sources->select($user, $row->criteria);

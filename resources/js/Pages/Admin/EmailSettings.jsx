@@ -870,7 +870,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
 
                                                                 {/* LF-1462 — o email da mensagem de WhatsApp do cliente pode
                                                                     ser desligado, ficando só o sino. Só este tipo lê o campo. */}
-                                                                {type.key === "whatsapp_client_replied" && (
+                                                                {(type.key === "whatsapp_client_replied" || type.key === "mailbox_new_email") && (
                                                                     <div className="border-t pt-4">
                                                                         <label className="flex items-start gap-3 cursor-pointer">
                                                                             <input
@@ -886,7 +886,9 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                                     Enviar também por email
                                                                                 </span>
                                                                                 <span className="block text-xs text-gray-500">
-                                                                                    Desligado, o aviso só aparece no sino (sem o texto do cliente). Com o tipo desligado não sai nada, nem sino nem email. Só utilizadores com acesso ao processo recebem este aviso: emails específicos sem utilizador com acesso são ignorados.
+                                                                                    {type.key === "mailbox_new_email"
+                                                                                        ? "Desligado (por omissão), o aviso de email novo só aparece no sino da própria gestora (remetente e assunto, nunca o texto). Ligado, recebe também um email com o resumo de cada leitura da caixa. Com o tipo desligado não sai nada."
+                                                                                        : "Desligado, o aviso só aparece no sino (sem o texto do cliente). Com o tipo desligado não sai nada, nem sino nem email. Só utilizadores com acesso ao processo recebem este aviso: emails específicos sem utilizador com acesso são ignorados."}
                                                                                 </span>
                                                                             </span>
                                                                         </label>
@@ -918,7 +920,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                 </div>
 
                                                                 {/* LF-100473 — Gestora de Crédito atribuída ao processo (só financiamentos) */}
-                                                                {type.category === "financing" && !/lead|^rgpd_consent_|^credit_simulation_sent$|^mailbox_connection_failed$/.test(type.key) && setting.user_related_field !== "form_email" && (
+                                                                {type.category === "financing" && !/lead|^rgpd_consent_|^credit_simulation_sent$|^mailbox_/.test(type.key) && setting.user_related_field !== "form_email" && (
                                                                     <div className="border-t pt-4">
                                                                         <label className="flex items-start gap-3 cursor-pointer">
                                                                             <input

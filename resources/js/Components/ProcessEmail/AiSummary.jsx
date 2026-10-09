@@ -99,7 +99,10 @@ function Summary({ payload, label = "Resumir com a MIDA", disabled = false, init
     const coverage = summary?.coverage;
     const completed = summary?.status === "completed";
     const empty = completed && coverage?.total === 0;
-    const omitted = coverage ? coverage.total - coverage.selected : 0;
+    const unavailable = coverage && Number.isFinite(Number(coverage.unavailable)) ? Math.max(0, Number(coverage.unavailable)) : 0;
+    const analyzedTotal = coverage ? Math.max(0, Number(coverage.total || 0) - unavailable) : 0;
+    const omitted = coverage ? Math.max(0, analyzedTotal - Number(coverage.selected || 0)) : 0;
+    const analyzedLabel = analyzedTotal === 1 ? "email analisado" : "emails analisados";
     const action = <SecondaryButton type="button" onClick={start} disabled={disabled || busy} disableHoverScale className="min-h-[32px] max-w-full text-xs whitespace-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
         {busy ? "A resumir…" : (summary?.status === "completed" ? "Resumir de novo" : (summary?.status === "failed" ? "Tentar novamente" : label))}
     </SecondaryButton>;
@@ -113,12 +116,15 @@ function Summary({ payload, label = "Resumir com a MIDA", disabled = false, init
                 <p className="mt-2 whitespace-pre-wrap break-words text-gray-800 [overflow-wrap:anywhere]">{summary.text}</p>
                 {summary.stale && <p className="mt-2 text-gray-600">Há informação nova desde este resumo.</p>}
                 {coverage && <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-gray-600">
-                    <span>{omitted > 0 ? `${coverage.selected} de ${coverage.total} emails analisados` : `${coverage.selected} ${coverage.selected === 1 ? "email analisado" : "emails analisados"}`}</span>
+                    <span>{omitted > 0 ? `${coverage.selected} de ${analyzedTotal} ${analyzedLabel}` : `${coverage.selected} ${coverage.selected === 1 ? "email analisado" : "emails analisados"}`}</span>
+                    {unavailable > 0 && <span className="rounded-full bg-gray-100 px-2 py-0.5 font-semibold text-gray-800">{unavailable === 1 ? "1 sem corpo disponível" : `${unavailable} sem corpo disponível`}</span>}
                     {coverage.partial && <span className="rounded-full bg-accent-light px-2 py-0.5 font-semibold text-gray-800">Cobertura parcial</span>}
                 </div>}
-                {coverage?.partial && <p className="mt-1 text-[11px] text-gray-600">{omitted > 0
-                    ? (omitted === 1 ? "O email restante não foi incluído devido ao limite do resumo." : `Os ${omitted} emails restantes não foram incluídos devido ao limite do resumo.`)
-                    : "Alguns conteúdos estavam disponíveis apenas parcialmente."}</p>}
+                {coverage?.partial && <p className="mt-1 text-[11px] text-gray-600">{[
+                    unavailable > 0 ? `${unavailable === 1 ? "1 email não tinha corpo disponível" : `${unavailable} emails não tinham corpo disponível`} e não foi analisado.` : null,
+                    omitted > 0 ? `${omitted === 1 ? "1 email não foi incluído" : `${omitted} emails não foram incluídos`} devido ao limite do resumo.` : null,
+                    unavailable === 0 && omitted === 0 ? "Alguns conteúdos estavam disponíveis apenas parcialmente." : null,
+                ].filter(Boolean).join(" ")}</p>}
             </>}
             {(summary.from || summary.to) && <p className="mt-2 break-words text-[11px] text-gray-600">Período: {ptDate(summary.from)} — {ptDate(summary.to)}</p>}
             <div className="mt-3 flex justify-end">{action}</div>

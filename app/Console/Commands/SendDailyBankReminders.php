@@ -162,10 +162,19 @@ class SendDailyBankReminders extends Command
             ->get()
             ->filter(fn ($p) => $p->banks_daily_reminder_time <= $nowHm);
 
+        $postponed = [];
         foreach ($due as $proposal) {
             // LF-100464: com o consentimento retirado/por assinar (a etapa pode
             // não ter mudado) nem os lembretes seguem para os bancos.
             if ($proposal->outgoingSendRefusal()) {
+                continue;
+            }
+
+            // LF-100506: servidor de email em baixo — o dia NÃO é carimbado
+            // (remind() carimba antes de enviar), por isso a próxima corrida
+            // volta a tentar este processo.
+            if (\App\Support\MailCircuitBreaker::shouldPostpone()) {
+                $postponed[] = $proposal->id;
                 continue;
             }
 
@@ -180,6 +189,12 @@ class SendDailyBankReminders extends Command
                     'error'       => $e->getMessage(),
                 ]);
             }
+        }
+
+        if ($postponed !== []) {
+            Log::warning('Lembretes diários aos bancos adiados para a próxima corrida: ' . \App\Support\MailCircuitBreaker::REASON . '.', [
+                'proposal_ids' => $postponed,
+            ]);
         }
 
         return self::SUCCESS;

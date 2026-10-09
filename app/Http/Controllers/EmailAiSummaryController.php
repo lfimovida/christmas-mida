@@ -14,6 +14,8 @@ use Illuminate\Validation\ValidationException;
 
 class EmailAiSummaryController extends Controller
 {
+    public const AI_NOTICE = 'A IA usa apenas conteúdo local de emails ligados a processos autorizados e prévias elegíveis de envios da plataforma. O resumo é privado e pode conter erros; confirma a informação nos emails originais.';
+
     private function assertCanUseMailbox(Request $request): void
     {
         abort_unless(ProcessEmailAccess::canUseMailbox($request->user()), 404);
@@ -74,7 +76,8 @@ class EmailAiSummaryController extends Controller
             } catch (\Throwable) {
                 abort(404);
             }
-            abort_unless(($saved['user_id'] ?? null) === $userId, 404);
+            abort_unless(($saved['user_id'] ?? null) === $userId
+                && DB::table('email_mailbox_visits')->where('user_id', $userId)->exists(), 404);
 
             return $saved['period'] + ['snapshot' => $snapshot];
         }

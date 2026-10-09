@@ -149,10 +149,12 @@ class ProcessNoteSingleBellTest extends TestCase
         $this->assertSame(0, $this->bells($author));
     }
 
-    public function test_failed_managed_email_leaves_no_managed_bell_so_lf332_bell_stays(): void
+    public function test_failed_managed_email_still_leaves_exactly_one_bell(): void
     {
-        // O canal mail da cópia gerida rebenta antes do canal database: não há
-        // sino gerido, logo o LF-332 tem de cobrir o buraco (exactamente 1 sino).
+        // LF-100506: o canal database corre antes do mail, por isso o sino
+        // gerido fica gravado mesmo com o email a rebentar — e o LF-332 não
+        // duplica (exactamente 1 sino). Antes era ao contrário: sem sino
+        // gerido, o LF-332 cobria o buraco.
         Mail::extend('boom', fn () => new class extends \Symfony\Component\Mailer\Transport\AbstractTransport {
             protected function doSend(\Symfony\Component\Mailer\SentMessage $message): void
             {
@@ -171,8 +173,8 @@ class ProcessNoteSingleBellTest extends TestCase
 
         $this->note($gc, $p, 'consultor');
 
-        $this->assertSame(0, $this->bellsOf($consultor, ProcessNoteAddedNotification::class));
-        $this->assertSame(1, $this->bellsOf($consultor, ProcessNoteSiteAlertNotification::class));
+        $this->assertSame(1, $this->bellsOf($consultor, ProcessNoteAddedNotification::class));
+        $this->assertSame(0, $this->bellsOf($consultor, ProcessNoteSiteAlertNotification::class));
         $this->assertSame(1, $this->bells($consultor));
     }
 
@@ -230,8 +232,11 @@ class ProcessNoteSingleBellTest extends TestCase
 
         $this->note($gc, $p, 'consultor'); // 2.ª nota, mesmo segundo, email falha
 
-        $this->assertSame(1, $this->bellsOf($consultor, ProcessNoteAddedNotification::class));
-        $this->assertSame(1, $this->bellsOf($consultor, ProcessNoteSiteAlertNotification::class));
+        // LF-100506: o sino gerido da 2.ª nota é gravado antes do email que
+        // falha; o da 1.ª nota não a cobre (note_id), por isso há dois sinos
+        // geridos e nenhum LF-332.
+        $this->assertSame(2, $this->bellsOf($consultor, ProcessNoteAddedNotification::class));
+        $this->assertSame(0, $this->bellsOf($consultor, ProcessNoteSiteAlertNotification::class));
         \Illuminate\Support\Carbon::setTestNow();
     }
 }

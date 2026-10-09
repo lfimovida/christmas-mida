@@ -660,7 +660,7 @@ class EmailNotificationTypesSeeder extends Seeder
             [
                 'key' => 'process_client_email',
                 'name' => 'Email ao cliente a partir do processo',
-                'description' => 'Quando a equipa escreve ao cliente a partir de «Notas sobre o processo» → «Enviar email ao cliente», com anexos (carregados na hora ou documentos do processo) e o botão «Responder com o documento assinado». Sai em nome da Gestora de Crédito atribuída (ou dos financiamentos, sem gestora). Desligado, o envio é recusado.',
+                'description' => 'Quando a equipa escreve ao cliente a partir de «Comunicação do processo» → «Enviar email», com anexos (carregados na hora ou documentos do processo) e o botão «Responder com o documento assinado». Sai pela caixa de email de quem envia, se a tiver ligada (e «Email da gestora enviado a partir do processo» estiver ligado); senão, pela plataforma em nome da Gestora de Crédito atribuída (ou dos financiamentos, sem gestora). Desligado, o envio é recusado nos dois caminhos.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -675,6 +675,36 @@ class EmailNotificationTypesSeeder extends Seeder
                 'key' => 'mailbox_connection_failed',
                 'name' => 'Caixa de email da gestora deixou de ligar',
                 'description' => 'Avisa a gestora de crédito de que a caixa de email que ligou à plataforma deixou de aceitar a palavra-passe (foi mudada ou expirou) e que os emails dos processos deixaram de ser lidos até ela a voltar a ligar.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            // LF-100454 — a caixa de email da gestora na página Email.
+            [
+                'key' => 'mailbox_new_email',
+                'name' => 'Email novo na caixa da gestora',
+                'description' => 'Quando chega um email novo à caixa de email que a gestora ligou à plataforma. Entra no sino dela (agrupado por remetente e assunto; nunca o texto do email). O email e o push estão desligados por omissão.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'mail_enabled' => false,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
+                'key' => 'mailbox_email_send',
+                'name' => 'Email da gestora enviado a partir da caixa de email',
+                'description' => 'Quando a gestora escreve, responde ou encaminha um email na página Email da plataforma, pela SUA caixa. As respostas a um email de um processo seguem o tipo «Email da gestora enviado a partir do processo». Desligado, a plataforma não envia (a caixa continua visível).',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -1486,6 +1516,8 @@ class EmailNotificationTypesSeeder extends Seeder
                     'include_credit_manager' => in_array($typeData['key'], $creditManagerKeys, true),
                     // LF-1468: o push liga-se tipo a tipo no ecrã; nenhum de origem.
                     'push_enabled' => false,
+                    // LF-100454: o aviso de email novo nasce só no sino.
+                    'mail_enabled' => $defaultSetting['mail_enabled'] ?? true,
                 ]
             );
         }

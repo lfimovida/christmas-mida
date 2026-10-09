@@ -31,6 +31,16 @@ class AppServiceProvider extends ServiceProvider
             \App\Notifications\Channels\GcFallbackMailChannel::class,
         );
 
+        // LF-100506 — disjuntor do servidor de email: o MailManager passa a
+        // envolver o transporte de cada mailer configurado (BreakerMailManager).
+        // `extend` e não `singleton`: o MailServiceProvider é diferido e, ao
+        // carregar, voltaria a registar o seu; o extender sobrevive a isso. Um
+        // Mail::fake() troca a instância e fica como está.
+        $this->app->extend('mail.manager', fn ($manager, $app) => $manager instanceof \Illuminate\Mail\MailManager
+            && ! $manager instanceof \App\Mail\BreakerMailManager
+                ? new \App\Mail\BreakerMailManager($app)
+                : $manager);
+
         // Mida AI agent: resolve the chat provider from config. Only Azure
         // OpenAI is wired today; the contract keeps room for more providers.
         $this->app->bind(

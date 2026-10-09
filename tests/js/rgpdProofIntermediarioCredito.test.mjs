@@ -1,0 +1,45 @@
+// LF-1476 — a prova de consentimento RGPD vai para os bancos: a linha 1
+// identifica o intermediário de crédito registado (e a gestora atribuída),
+// nunca o consultor, que não é intermediário de crédito.
+//
+// Run: `node tests/js/rgpdProofIntermediarioCredito.test.mjs`.
+import test from 'node:test';
+import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const detail = readFileSync(resolve(root, 'resources/js/Pages/ProcessManagement/Detail.jsx'), 'utf8');
+const controller = readFileSync(resolve(root, 'app/Http/Controllers/ProcessManagementController.php'), 'utf8');
+
+// O componente da prova, do início da função até à seguinte.
+const start = detail.indexOf('function RgpdConsentProofModal(');
+const end = detail.indexOf('\nfunction ', start + 1);
+const proofModal = detail.slice(start, end === -1 ? undefined : end);
+
+test('o bloco da prova existe e foi isolado', () => {
+    assert.ok(start >= 0, 'RgpdConsentProofModal não encontrado');
+    assert.match(proofModal, /Prova de consentimento/);
+});
+
+test('a prova não desenha o consultor', () => {
+    assert.doesNotMatch(proofModal, /consultant_name/);
+    // A etiqueta da linha 1. (O texto legal de «Exercício de Direitos» ainda
+    // diz «contactar o consultor responsável», sem nome: fora deste cartão.)
+    assert.doesNotMatch(proofModal, /Consultor Respons[áa]vel:/);
+});
+
+test('a linha 1 é o intermediário de crédito e a gestora atribuída', () => {
+    assert.match(proofModal, /1\. Intermediário de Crédito:/);
+    assert.match(proofModal, /Liberdade Financeira, Lda/);
+    assert.match(proofModal, /Gestora responsável: \$\{proof\.credit_manager_name\}/);
+});
+
+test('o controlador não envia o nome do consultor no payload da prova', () => {
+    const at = controller.indexOf('$proof = $consent->signed_at ? [');
+    assert.ok(at >= 0, 'construção da prova não encontrada');
+    const proofPayload = controller.slice(at, controller.indexOf('] : null;', at));
+    assert.doesNotMatch(proofPayload, /consultant_name/);
+    assert.match(proofPayload, /'credit_manager_name'\s*=>\s*\$creditManagerName/);
+});

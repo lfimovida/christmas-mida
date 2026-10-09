@@ -292,7 +292,7 @@ class CommissionToDBConverter
             $user = User::where('id', $userId)->first();
             // Use historical role (same as generator) to determine which sections to save
             $targetDate = \Carbon\Carbon::createFromDate($commissionSummary->year, $commissionSummary->month, 1)->endOfMonth();
-            $role = RoleHistory::roleAt($user, $targetDate) ?? $user->getRoleNames()->first();
+            $role = RoleHistory::commissionRoleAt($user, $targetDate);
 
             // Notification moved to toggleCommissionMonthPublish() — only sent when CEO/FD clicks "Publicar"
             // try {
@@ -560,7 +560,9 @@ class CommissionToDBConverter
                 'policy_number' => $policyDBData->number,
                 'start_date' => $policyDBData->start_date,
                 'cancel_date' => $policyDBData->cancel_date,
-                'nif' => $policyDBData->taxpayer_number,
+                // Uma linha pode trazer o NIF já decidido (em branco nas linhas
+                // de rede do Coordenador Nacional, LF-1470); senão, o da apólice.
+                'nif' => array_key_exists('nif', $policy) ? (string) $policy['nif'] : $policyDBData->taxpayer_number,
                 'insurance_type' => $policyDBData->insuranceType?->acronym ?? 'N/A',
                 // Reversal ('R') rows carry a short PT note here (there is no
                 // dedicated notes column) — the real payment splitting is not

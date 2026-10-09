@@ -7,6 +7,7 @@ use App\Models\ProcessEmail;
 use App\Models\Proposal;
 use App\Models\ProposalEmailLog;
 use App\Models\User;
+use App\Services\ProcessClientEmailService;
 use App\Support\ProcessEmailAccess;
 use App\Support\ProcessManagementAccess;
 use Illuminate\Support\Carbon;
@@ -41,17 +42,28 @@ final class EmailSummarySources
         $recent = [];
         $seen = [];
         $total = 0;
+        $unavailable = 0;
         $partialContent = false;
         // Scan versions in bounded DB pages. Retain content for at most 40 emails.
         foreach ($rows as $row) {
             $all[] = array_intersect_key($row, array_flip(['proposal_id', 'source_type', 'id', 'version']));
             $identity = $row['message_key'] ? $row['proposal_id'].':'.$row['message_key'] : $row['proposal_id'].':'.$row['source_type'].':'.$row['id'];
             if (isset($seen[$identity])) {
+                if ($seen[$identity] || ! $row['available']) {
+                    continue;
+                }
+                // Prefer an eligible preview to a duplicate with no local body.
+                $total--;
+                $unavailable--;
+            }
+            $seen[$identity] = $row['available'];
+            $total++;
+            if (! $row['available']) {
+                $unavailable++;
+
                 continue;
             }
-            $seen[$identity] = true;
             $partialContent = $partialContent || $row['truncated'];
-            $total++;
             $recent[] = $row;
             usort($recent, fn ($a, $b) => [$b['sort'], $b['source_type'], $b['id']] <=> [$a['sort'], $a['source_type'], $a['id']]);
             if (count($recent) > self::MAX_EMAILS) {
@@ -74,7 +86,7 @@ final class EmailSummarySources
 
         return [
             'fingerprint' => $fingerprint,
-            'coverage' => ['total' => $total, 'selected' => count($selected), 'truncated' => max(0, $total - count($selected)), 'partial' => max(0, $total - count($selected)) > 0 || $partialContent, 'characters' => $chars, 'max_emails' => self::MAX_EMAILS, 'max_characters' => self::MAX_CHARS],
+            'coverage' => ['total' => $total, 'selected' => count($selected), 'unavailable' => $unavailable, 'truncated' => max(0, $total - $unavailable - count($selected)), 'partial' => max(0, $total - count($selected)) > 0 || $partialContent, 'characters' => $chars, 'max_emails' => self::MAX_EMAILS, 'max_characters' => self::MAX_CHARS],
             'payload' => array_map(fn ($r) => $this->payloadFor($r), $selected),
             'links' => array_map(fn ($r) => ['source_type' => $r['source_type'], 'source_id' => $r['id'], 'proposal_id' => $r['proposal_id'], 'version' => $r['version']], $all),
         ];
@@ -95,7 +107,7 @@ final class EmailSummarySources
             throw ValidationException::withMessages(['summary' => 'Email não encontrado.']);
         }
         $row = $q->first();
-        if (! $row || ($proposalId !== null && (int) $row->proposal_id !== (int) $proposalId) || ! ProcessEmailAccess::allows($user, $row->proposal) || $row->proposal->stage === 'Recusado RGPD' || ($type === 'process_email' && trim((string) $row->body_text) === '') || ($type === 'proposal_email_log' && (! $this->platformVisible($user, $row) || $this->failed($row) || (trim((string) $row->subject) === '' && trim((string) (($row->context ?? [])['body_preview'] ?? '')) === '')))) {
+        if (! $row || ($proposalId !== null && (int) $row->proposal_id !== (int) $proposalId) || ! ProcessEmailAccess::allows($user, $row->proposal) || $row->proposal->stage === 'Recusado RGPD' || ($type === 'process_email' && trim((string) $row->body_text) === '') || ($type === 'proposal_email_log' && ($row->email_type_key === ProcessClientEmailService::TYPE_KEY || ! $this->platformVisible($user, $row) || $this->failed($row) || (trim((string) $row->subject) === '' && trim((string) (($row->context ?? [])['body_preview'] ?? '')) === '')))) {
             throw ValidationException::withMessages(['summary' => 'Email não encontrado.']);
         }
 
@@ -140,7 +152,7 @@ final class EmailSummarySources
             yield $this->normalise($row, 'process_email');
         }
         foreach ($logs as $row) {
-            if ($this->failed($row)) {
+            if ($row->email_type_key === ProcessClientEmailService::TYPE_KEY || $this->failed($row) || (trim((string) $row->subject) === '' && trim((string) (($row->context ?? [])['body_preview'] ?? '')) === '')) {
                 continue; // A failed attempt is not a sent email.
             }
             yield $this->normalise($row, 'proposal_email_log');
@@ -179,6 +191,6 @@ final class EmailSummarySources
         $body = mb_substr($body, 0, self::MAX_BODY);
         $message = $row->message_id ?? null;
 
-        return ['id' => (int) $row->id, 'source_type' => $type, 'proposal_id' => (int) $row->proposal_id, 'direction' => $type === 'process_email' ? $row->direction : ProcessEmail::DIRECTION_OUT, 'sent_at' => $row->sent_at?->toIso8601String(), 'sort' => $row->sent_at?->toIso8601String() ?? '', 'subject' => $subject, 'body' => $body, 'truncated' => $truncated, 'version' => hash('sha256', json_encode([$row->updated_at?->toIso8601String(), $row->sent_at?->toIso8601String(), $row->direction ?? null, $message, $rawSubject, $rawOriginalBody, $terms, (bool) ($row->truncated ?? false)], JSON_UNESCAPED_UNICODE)), 'message_key' => $message ? strtolower(trim($message, " <>\t")) : null];
+        return ['id' => (int) $row->id, 'source_type' => $type, 'proposal_id' => (int) $row->proposal_id, 'direction' => $type === 'process_email' ? $row->direction : ProcessEmail::DIRECTION_OUT, 'sent_at' => $row->sent_at?->toIso8601String(), 'sort' => $row->sent_at?->toIso8601String() ?? '', 'subject' => $subject, 'body' => $body, 'available' => $type !== 'process_email' || trim($rawOriginalBody) !== '', 'truncated' => $truncated, 'version' => hash('sha256', json_encode([$row->updated_at?->toIso8601String(), $row->sent_at?->toIso8601String(), $row->direction ?? null, $message, $rawSubject, $rawOriginalBody, $terms, (bool) ($row->truncated ?? false)], JSON_UNESCAPED_UNICODE)), 'message_key' => $message ? strtolower(trim($message, " <>\t")) : null];
     }
 }

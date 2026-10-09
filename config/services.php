@@ -384,6 +384,13 @@ return [
     'whatsapp' => [
         'phone_number_id' => env('WHATSAPP_PHONE_NUMBER_ID'),
         'token' => env('WHATSAPP_TOKEN'),
+        // LF-1473: outside production on lfimovida.pt (DEV, stagings) a message
+        // only leaves to these numbers (comma list, E.164); anything else is
+        // recorded as «não enviado (ambiente de testes)». Optional override:
+        // every other number is redirected to that single one instead (the
+        // WhatsApp twin of MAIL_OVERRIDE_RECIPIENT). Inert in production.
+        'dev_allowed_recipients' => EnvDefault::get('WHATSAPP_DEV_ALLOWED_RECIPIENTS'),
+        'dev_override_recipient' => EnvDefault::get('WHATSAPP_DEV_OVERRIDE_RECIPIENT'),
         'api_version' => env('WHATSAPP_API_VERSION', 'v21.0'),
         // Locale of the Meta-approved templates (templates are per-locale).
         'language' => env('WHATSAPP_TEMPLATE_LANGUAGE', 'pt_PT'),

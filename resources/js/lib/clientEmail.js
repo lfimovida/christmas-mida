@@ -60,6 +60,8 @@ export function sendPayload({ chosen, subject, body, documentIds }) {
     if (chosen?.holder2) to.push('holder2');
     return {
         to,
+        // LF-1469 (ronda 4): os bancos do processo escolhidos (ids de bank_contacts).
+        banks: [...(chosen?.banks || [])],
         cc_consultant: !!chosen?.consultant,
         subject: String(subject || '').trim(),
         body: String(body || ''),

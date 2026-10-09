@@ -13,20 +13,20 @@ import { route as ziggyRoute } from '../../vendor/tightenco/ziggy/dist/index.js'
 const { default: AiSummary } = await loadModule("Components/ProcessEmail/AiSummary.jsx");
 const walkText = (node) => (node.text !== undefined ? node.text : (node.children ?? []).map(walkText).join(""));
 const walk = (node, fn) => (node.children ?? []).forEach((child) => { fn(child); walk(child, fn); });
-const { MailboxSummary } = await loadPageModule('ProcessEmail/Inbox.jsx');
+const { MailboxSummary, withSummaryVisit } = await loadPageModule('ProcessEmail/Inbox.jsx');
 const nodes = (tree, type) => { const result = []; walk(tree, node => { if (node.type === type) result.push(node); }); return result; };
 
 test('first visit explains missing history while an explicit period remains available', () => {
     const tree = render(React.createElement(MailboxSummary, { period: { from: null, to: '2026-10-06T09:00:00Z', first_visit: true } }));
     assert.match(walkText(tree), /Ainda não existe uma visita anterior.*primeiro resumo/);
     assert.equal(nodes(tree, 'button')[0].props.disabled, true);
-    assert.equal(walkText(nodes(tree, 'button')[0]), 'Resumir novos emails com a MIDA');
-    assert.equal(walkText(nodes(tree, 'button')[1]), 'Resumir período com a MIDA');
+    assert.equal(walkText(nodes(tree, 'button')[0]), 'Resumir desde a última visita');
+    assert.equal(walkText(nodes(tree, 'button')[1]), 'Resumir período');
     const input = nodes(tree, 'input')[0];
     act(() => input.props.onChange({ target: { value: '2026-10-01T09:00' } }));
     assert.equal(nodes(tree, 'button')[1].props.disabled, false);
-    assert.match(walkText(tree), /fio partilhado/);
-    assert.match(walkText(tree), /Anexos não são incluídos/);
+    assert.match(walkText(tree), /corpos locais de emails de processos autorizados/);
+    assert.match(walkText(tree), /Emails sem processo e anexos ficam fora/);
 });
 
 test('last visit period is labelled and explicit reversed dates disable only the manual action', () => {
@@ -48,8 +48,32 @@ test("rendered completed summary exposes factual text, period and partial covera
     assert.match(text, /Resumo da MIDA/);
     assert.match(text, /5 de 8 emails/);
     assert.match(text, /Cobertura parcial/);
-    assert.match(text, /Os 3 emails restantes não foram incluídos devido ao limite do resumo/);
+    assert.match(text, /3 emails não foram incluídos devido ao limite do resumo/);
     assert.match(text, /Período:/);
+});
+
+test('coverage separates unavailable process bodies from truncation limits', () => {
+    const tree = render(React.createElement(AiSummary, {
+        payload: { type: "period" },
+        initial: { status: "completed", text: "Resumo sintético.", coverage: { total: 8, selected: 5, unavailable: 2, partial: true, truncated: true } },
+    }));
+    const text = walkText(tree);
+    assert.match(text, /5 de 6 emails analisados/);
+    assert.match(text, /2 sem corpo disponível/);
+    assert.match(text, /2 emails não tinham corpo disponível e não foi analisado/);
+    assert.match(text, /1 email não foi incluído devido ao limite do resumo/);
+    assert.doesNotMatch(text, /8 emails analisados/);
+});
+
+test('summary_visit survives filter, pagination, selection and F5 URL forms', () => {
+    const token = 'opaque-user-bound-token';
+    const cases = [
+        ['/processos/email?pasta=todos&q=abc', '/processos/email?pasta=todos&q=abc&summary_visit=opaque-user-bound-token'],
+        ['/processos/email?pasta=todos&page=2', '/processos/email?pasta=todos&page=2&summary_visit=opaque-user-bound-token'],
+        ['/processos/email?pasta=todos&email=42', '/processos/email?pasta=todos&email=42&summary_visit=opaque-user-bound-token'],
+        ['https://example.test/processos/email?page=3#email-42', '/processos/email?page=3&summary_visit=opaque-user-bound-token#email-42'],
+    ];
+    for (const [href, expected] of cases) assert.equal(withSummaryVisit(href, token), expected);
 });
 
 test("completed state offers regeneration and failed state offers retry", () => {
@@ -64,7 +88,7 @@ for (const [coverage, headline, note] of [
     [{ total: 1, selected: 1, partial: false }, '1 email analisado', null],
     [{ total: 4, selected: 4, partial: false }, '4 emails analisados', null],
     [{ total: 4, selected: 4, partial: true }, '4 emails analisados', 'Alguns conteúdos estavam disponíveis apenas parcialmente.'],
-    [{ total: 45, selected: 40, partial: true, truncated: 5 }, '40 de 45 emails analisados', 'Os 5 emails restantes não foram incluídos devido ao limite do resumo.'],
+    [{ total: 45, selected: 40, partial: true, truncated: 5 }, '40 de 45 emails analisados', '5 emails não foram incluídos devido ao limite do resumo.'],
 ]) {
     test(`coverage copy distinguishes ${headline} and partial content without inventing omissions`, () => {
         const tree = render(React.createElement(AiSummary, { payload: { type: 'single_email', source_id: 1 }, initial: { status: 'completed', text: 'Resumo sintético.', coverage } }));
@@ -118,11 +142,11 @@ test("timeline only offers eligible summaries for authorized visible sources", a
     const base = { key: "email:1", id: 1, source: "email", at: "2026-10-06T09:00:00Z", at_formatted: "06/10/2026 09:00", author: { name: "Gestor", role: "" }, title: "Assunto", body: "Texto sintético", preview: "Texto sintético", meta: {} };
     const labels = (tree) => { const result = []; walk(tree, n => { if (n.type === "button") result.push(walkText(n)); }); return result.join(" "); };
     const renderEntry = (item, aiEnabled = true) => render(React.createElement(Entry, { item, aiEnabled, expanded: true, onToggle() {}, canReply: false, onReply() {}, onSaveAttachment() {}, saveCategoryOptions: [], holderOptions: [] }));
-    assert.match(labels(renderEntry(base)), /Resumir com a MIDA/);
-    assert.doesNotMatch(labels(renderEntry(base, false)), /Resumir com a MIDA/);
-    assert.doesNotMatch(labels(renderEntry({ ...base, meta: { purged: true } })), /Resumir com a MIDA/);
-    assert.doesNotMatch(labels(renderEntry({ ...base, meta: { truncated: true } })), /Resumir com a MIDA/);
-    assert.doesNotMatch(labels(renderEntry({ ...base, source: "platform", body: "", preview: "", meta: { subject: "" }, status: { key: "failed" } })), /Resumir com a MIDA/);
+    assert.match(labels(renderEntry(base)), /Resumir este email com a MIDA/);
+    assert.doesNotMatch(labels(renderEntry(base, false)), /Resumir este email com a MIDA/);
+    assert.doesNotMatch(labels(renderEntry({ ...base, meta: { purged: true } })), /Resumir este email com a MIDA/);
+    assert.doesNotMatch(labels(renderEntry({ ...base, meta: { truncated: true } })), /Resumir este email com a MIDA/);
+    assert.doesNotMatch(labels(renderEntry({ ...base, source: "platform", body: "", preview: "", meta: { subject: "" }, status: { key: "failed" } })), /Resumir este email com a MIDA/);
     assert.doesNotMatch(labels(renderEntry({ ...base, source: "platform", body: "", preview: "", meta: {}, title: "Título gerado" })), /Resumir com a MIDA/);
 });
 

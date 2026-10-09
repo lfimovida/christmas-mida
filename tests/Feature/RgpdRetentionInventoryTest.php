@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\EmailAiSummary;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -100,6 +101,11 @@ class RgpdRetentionInventoryTest extends TestCase
         'process_client_emails' => "ProcessClientEmailService::purgeFor(\$proposal)",
         'process_client_email_links' => "ProcessClientEmailService::purgeFor(\$proposal)",
         'process_client_email_attachments' => "ProcessClientEmailService::purgeFor(\$proposal)",
+        // LF-100455 — derivados de resumos de emails: retirada de um processo
+        // apaga o summary inteiro e todos os seus links, incluindo summaries
+        // mistos; summaries independentes ficam intactos.
+        'email_ai_summaries' => 'EmailAiSummary::purgeProposal',
+        'email_ai_summary_sources' => 'EmailAiSummary::purgeProposal',
     ];
 
     /**
@@ -181,6 +187,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'academy_consultant_contracts' => 'contrato de consultor de um formando da Academia, não titular de um processo de crédito; a cópia do BI/CC apaga-se na decisão ou pelo `academy:purge-contract-id-documents` — LF-100185 (o resto do contrato: LF-1159)',
         'business_partners'       => 'parceiro de negócio (entidade), não titular',
         'users'                   => 'colaboradores da L&F, não clientes',
+        // LF-100455 — marcador de última visita da própria colaboradora;
+        // metadata operacional, sem corpo de cliente e sem TTL adicional.
+        'email_mailbox_visits'    => 'metadata operacional da colaboradora (user_id/visited_at), equivalente a estado da caixa; não é dado do titular nem cópia de emails',
         'consultant_contracts'    => 'contrato do próprio consultor (colaborador), não de um cliente',
         // --- nada de cliente, apanhadas pela heurística de ficheiro ---
         'academy_module_videos'   => 'vídeo de formação interno',
@@ -272,6 +281,22 @@ class RgpdRetentionInventoryTest extends TestCase
         'whatsapp_messages.body'                   => self::PURGED_TEXT . ' (anonymiseWhatsAppMessages)',
         'whatsapp_messages.error'                  => self::PURGED_TEXT . ' (anonymiseWhatsAppMessages: fica só o código do erro da Meta; o texto da resposta pode citar o número e os parâmetros do template)',
         'whatsapp_unmatched_messages.body'         => self::PURGED_TEXT . ' (anonymiseWhatsAppMessages, pelo telefone de um titular)',
+
+        // LF-100455 — derivados de resumos: classificação coluna a coluna.
+        // Não são allowlisted como dados do processo; o purge remove a linha
+        // do summary e todos os links quando uma fonte do processo sai.
+        'email_ai_summaries.type'         => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summaries.cache_key'    => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summaries.fingerprint'  => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summaries.prompt_version' => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summaries.model'        => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summaries.criteria'     => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summaries.coverage'     => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summaries.status'       => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summaries.generation'  => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summaries.summary'     => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summary_sources.source_type' => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summary_sources.version' => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
 
         // --- colunas varchar/char (a rede passou a olhar para elas em 11/09) ---
         'account_holders.name'                       => 'expurgada (anonymiseAccountHolders)',
@@ -422,7 +447,7 @@ class RgpdRetentionInventoryTest extends TestCase
 
         // --- LF-100372 / LF-100393: email dos processos ---
         'process_emails.subject'                     => self::PURGED_TEXT . ' (purgeProcessEmails)',
-        'process_emails.body_text'                   => self::PURGED_TEXT . ' (purgeProcessEmails)',
+        'process_emails.body_text'                   => self::PURGED_TEXT . ' (purgeProcessEmails); sem processo (LF-100454): nunca guardada (só índice) — ::MAILBOX_RETENTION',
         'process_emails.from_name'                   => self::PURGED_TEXT . ' (purgeProcessEmails)',
         'process_emails.from_email'                  => self::PURGED_TEXT . ' (purgeProcessEmails) num email recebido; fica quando é de um banco (contacto profissional) ou num enviado (a própria gestora)',
         'process_emails.to'                          => self::PURGED_TEXT . ' (purgeProcessEmails)',
@@ -436,7 +461,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'process_emails.matched_by'                  => 'mantida: como foi ligado ao processo (token/resposta/plataforma)',
         'process_emails.bank_name'                   => 'mantida: que banco escreveu',
         'process_email_attachments.original_name'    => self::PURGED_TEXT . ' (purgeProcessEmails)',
-        'process_email_attachments.path'             => self::PURGED_TEXT . ' (purgeProcessEmails: o ficheiro sai do disco com a pasta do processo)',
+        'process_email_attachments.path'             => self::PURGED_TEXT . ' (purgeProcessEmails: o ficheiro sai do disco com a pasta do processo); sem processo (LF-100454): nunca guardado — ::MAILBOX_RETENTION',
         'process_email_attachments.sha256'           => self::PURGED_TEXT . ' (purgeProcessEmails)',
         'process_email_attachments.mime'             => 'mantida: que tipo de ficheiro era',
         'process_email_attachments.status'           => 'mantida: fica «purged»',
@@ -449,6 +474,10 @@ class RgpdRetentionInventoryTest extends TestCase
         'process_client_emails.status'                               => 'mantida: sending/sent/failed, o facto do envio',
         'process_client_emails.error'                                => 'expurgada (purgeFor): passa a NULL (o erro do SMTP pode citar o endereço)',
         'process_client_emails.message_id'                           => 'mantida: identificador técnico (lf.{processo}.{aleatório}@domínio), sem dados da pessoa — só serve para uma resposta antiga voltar ao processo',
+        // LF-1469: por onde saiu e de que remetente — o endereço e o nome de quem trabalha na L&F, nunca do cliente.
+        'process_client_emails.sent_via'                             => 'mantida: mailbox/platform, o canal do envio',
+        'process_client_emails.sent_from'                            => 'mantida: o endereço @lfimovida.pt (ou dos financiamentos) que ficou no From — da equipa, não do titular',
+        'process_client_emails.sent_from_name'                       => 'mantida: o nome da pessoa da equipa em cujo nome saiu — não do titular',
         'process_client_email_links.recipient_email'                 => self::PURGED_TEXT . ' (purgeFor)',
         'process_client_email_links.recipient_name'                  => self::PURGED_TEXT . ' (purgeFor)',
         'process_client_email_links.status'                          => 'mantida: sending/sent/failed, o facto do envio',
@@ -737,6 +766,57 @@ class RgpdRetentionInventoryTest extends TestCase
         }
     }
 
+    public function test_email_summary_purge_deletes_affected_summaries_and_all_links_but_preserves_independent_ones(): void
+    {
+        $now = now();
+        $affected = DB::table('email_ai_summaries')->insertGetId([
+            'requested_by' => 101,
+            'type' => 'period',
+            'cache_key' => hash('sha256', 'affected'),
+            'fingerprint' => hash('sha256', 'affected-fingerprint'),
+            'prompt_version' => 'test',
+            'model' => null,
+            'criteria' => json_encode(['from' => '2026-01-01']),
+            'coverage' => json_encode(['total' => 1]),
+            'status' => 'completed',
+            'generation' => (string) \Illuminate\Support\Str::uuid(),
+            'started_at' => null,
+            'summary' => 'synthetic test summary',
+            'generated_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        $independent = DB::table('email_ai_summaries')->insertGetId([
+            'requested_by' => 101,
+            'type' => 'single_email',
+            'cache_key' => hash('sha256', 'independent'),
+            'fingerprint' => hash('sha256', 'independent-fingerprint'),
+            'prompt_version' => 'test',
+            'model' => null,
+            'criteria' => json_encode(['source_id' => 2]),
+            'coverage' => json_encode(['total' => 1]),
+            'status' => 'completed',
+            'generation' => (string) \Illuminate\Support\Str::uuid(),
+            'started_at' => null,
+            'summary' => 'independent synthetic test summary',
+            'generated_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        DB::table('email_ai_summary_sources')->insert([
+            ['summary_id' => $affected, 'proposal_id' => 9001, 'source_type' => 'process_email', 'source_id' => 1, 'version' => hash('sha256', 'one')],
+            ['summary_id' => $affected, 'proposal_id' => 9001, 'source_type' => 'proposal_email_log', 'source_id' => 2, 'version' => hash('sha256', 'two')],
+            ['summary_id' => $independent, 'proposal_id' => 9002, 'source_type' => 'process_email', 'source_id' => 3, 'version' => hash('sha256', 'three')],
+        ]);
+
+        EmailAiSummary::purgeProposal(9001);
+
+        $this->assertDatabaseMissing('email_ai_summaries', ['id' => $affected]);
+        $this->assertDatabaseMissing('email_ai_summary_sources', ['summary_id' => $affected]);
+        $this->assertDatabaseHas('email_ai_summaries', ['id' => $independent]);
+        $this->assertDatabaseHas('email_ai_summary_sources', ['summary_id' => $independent, 'proposal_id' => 9002]);
+    }
+
     /**
      * E tocada de DENTRO da transação da retirada. O teste acima é um `strpos`
      * no ficheiro todo: um método de expurgo que ninguém chama continua a
@@ -842,6 +922,45 @@ class RgpdRetentionInventoryTest extends TestCase
             foreach ($bucket as $table => $reason) {
                 $this->assertNotSame('', trim((string) $reason), "`{$table}` está classificada sem motivo.");
             }
+        }
+    }
+
+    /**
+     * LF-100454 — a OUTRA retenção de process_emails: as linhas de ÍNDICE da
+     * caixa da gestora (proposal_id NULL). Regra do André (07/10): a
+     * plataforma não é uma cópia da caixa — um email sem processo guarda só
+     * pasta, UID, hash do Message-ID, remetente, destinatários, data, assunto,
+     * lido, tem anexos e tamanho; nunca texto nem anexos (esses vêm do
+     * servidor de email quando ela o abre). Um email que aponta para um
+     * processo retirado ou apagado nem índice deixa (refusedForRgpd). O índice:
+     *  - 90 dias (mailbox_retention_days), ou até ela desligar a caixa, ou até
+     *    perder o acesso; as entradas do sino desses emails vão com ele;
+     *  - só linhas de índice (sem texto, sem expurgo): nada que outro fluxo ou
+     *    o expurgo RGPD tenha deixado;
+     *  - garantido pela limpeza DIÁRIA, para todas as caixas, em qualquer estado.
+     * Marcador => ficheiro onde tem de estar.
+     */
+    private const MAILBOX_RETENTION = [
+        "return \$query->whereNull('proposal_id')->whereNull('body_text')->whereNull('purged_at');" => 'app/Models/ProcessEmail.php',
+        "->indexOnly()->where('sent_at','<',now()->subDays(\$days))" => 'app/Services/ProcessEmail/MailboxRetention.php',
+        "->whereIn('data->data->email_id',\$gone)->delete();" => 'app/Services/ProcessEmail/MailboxRetention.php',
+        'if(!ProcessEmailAccess::eligible($user)){' => 'app/Services/ProcessEmail/MailboxRetention.php',
+        "Schedule::command('process-email:sweep-mailboxes')->dailyAt(" => 'routes/console.php',
+        'MailboxRetention::forgetMailbox((int)$user->id);' => 'app/Http/Controllers/ProcessEmailController.php',
+        '$this->matcher->refusedForRgpd($headerMap)' => 'app/Services/ProcessEmail/MailboxPoller.php',
+        // O índice nunca leva texto nem anexos.
+        "returnProcessEmail::create(\$index+['proposal_id'=>null,'matched_by'=>null]);" => 'app/Services/ProcessEmail/ProcessEmailRecorder.php',
+    ];
+
+    public function test_the_mailbox_copy_has_its_own_retention_and_it_is_scheduled(): void
+    {
+        foreach (self::MAILBOX_RETENTION as $marker => $file) {
+            $flat = preg_replace('/\s+/', '', file_get_contents(base_path($file)));
+            $this->assertStringContainsString(
+                preg_replace('/\s+/', '', $marker),
+                $flat,
+                "A retenção do índice da caixa (LF-100454) perdeu um passo em {$file}: {$marker}",
+            );
         }
     }
 

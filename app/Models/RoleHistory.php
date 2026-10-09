@@ -48,6 +48,17 @@ class RoleHistory extends Model
     }
 
     /**
+     * O papel com que se calcula a comissão de um utilizador numa data: o do
+     * role_history nessa data, ou o papel atual quando o histórico não a
+     * cobre. Regra única do gerador, do conversor e da exclusão dos
+     * Coordenadores Nacionais (LF-1475) — para nunca divergirem.
+     */
+    public static function commissionRoleAt(User $user, Carbon $date): ?string
+    {
+        return self::roleAt($user, $date) ?? $user->getRoleNames()->first();
+    }
+
+    /**
      * Get the first date a user had a non-Trainee role.
      * This represents their "entry date" for wallet calculations.
      */

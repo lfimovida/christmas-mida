@@ -196,6 +196,7 @@ class ComissoesController extends Controller
         }
 
         return Inertia::render('Comissoes/Consultor', [
+            'unpublishedNotice' => $period === null ? $this->unpublishedNotice($isPrivilegedUser, $publishedMonths) : null,
             'period' => $period,
             'commissionPolicies' => $transformedData,
             'pendingReceipt' => $pendingReceipt,
@@ -205,6 +206,33 @@ class ComissoesController extends Controller
             'debtBalance' => round((float) $debtBalance, 2),
             'retentionFundTotal' => round((float) $retentionFundTotal, 2),
         ]);
+    }
+
+    private const MONTHS_PT = [
+        1 => 'janeiro', 2 => 'fevereiro', 3 => 'março', 4 => 'abril', 5 => 'maio', 6 => 'junho',
+        7 => 'julho', 8 => 'agosto', 9 => 'setembro', 10 => 'outubro', 11 => 'novembro', 12 => 'dezembro',
+    ];
+
+    /**
+     * LF-1472 — quem não é CEO/Direção Financeira só vê meses publicados; com o
+     * mês anterior ainda por publicar (e nenhum extrato visível) a página ficava
+     * vazia, sem explicação. Devolve a frase a mostrar, ou null. Só diz o nome
+     * do mês: não revela se existe extrato nem valores por publicar.
+     */
+    private function unpublishedNotice(bool $isPrivilegedUser, ?array $publishedMonths): ?string
+    {
+        if ($isPrivilegedUser) {
+            return null;
+        }
+
+        $previous = now()->subMonthNoOverflow();
+        foreach ($publishedMonths ?? [] as $pm) {
+            if ((int) ($pm['year'] ?? 0) === $previous->year && (int) ($pm['month'] ?? 0) === $previous->month) {
+                return null;
+            }
+        }
+
+        return 'Se tiver comissões em '.self::MONTHS_PT[$previous->month].', o extrato fica disponível quando a gestão o publicar.';
     }
 
     public function last()

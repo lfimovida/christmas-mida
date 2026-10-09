@@ -239,6 +239,63 @@ class ProcessManagementController extends Controller
             && $this->canEditProposal($proposal, 'add_note');
     }
 
+    /**
+     * LF-1469 (ronda 4) — quem pode escrever aos BANCOS deste processo a partir
+     * do «Enviar email»: exatamente quem pode «enviar aos bancos» hoje
+     * (sendDocumentsToBanks): Gestora de Crédito / Super Gestora / CEO pelo
+     * mesmo cargo, a Gestora só nos processos dela (assertBankManagerProcessScope).
+     */
+    public function canEmailBanks(Proposal $proposal): bool
+    {
+        if (MockModeService::isMockModeEnabled()) {
+            return false;
+        }
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (! in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            return false;
+        }
+        try {
+            $this->assertBankManagerProcessScope($proposal);
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * LF-1469 (ronda 4) — os bancos DESTE processo a quem o «Enviar email» pode
+     * escrever: os que já receberam o processo (documents_sent_to_bank), os que
+     * têm contacto próprio no processo (proposal_bank_managers, #526) e os que
+     * já responderam — com o email resolvido como na grelha de envio aos bancos
+     * (bankContactsResolvedFor: o do processo por cima do cadastro, e só os
+     * bancos que o produto permite). Sem email válido, não entra.
+     *
+     * @return array<int, array{id: int, bank_name: string, email: string, gestor_nome: ?string}>
+     */
+    public function processBankRecipients(Proposal $proposal): array
+    {
+        $names = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'documents_sent_to_bank')->pluck('recipient_name')
+            ->merge(\App\Models\ProposalBankManager::where('proposal_id', $proposal->id)->pluck('bank_name'))
+            ->merge(\App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)->pluck('bank_name'))
+            ->filter()->map(fn ($n) => mb_strtolower(trim((string) $n)))->unique()->flip();
+
+        if ($names->isEmpty()) {
+            return [];
+        }
+
+        return $this->bankContactsResolvedFor($proposal)
+            ->filter(fn ($bc) => $names->has(mb_strtolower(trim((string) $bc->bank_name)))
+                && filter_var((string) $bc->email, FILTER_VALIDATE_EMAIL) !== false)
+            ->map(fn ($bc) => [
+                'id'          => (int) $bc->id,
+                'bank_name'   => (string) $bc->bank_name,
+                'email'       => mb_strtolower(trim((string) $bc->email)),
+                'gestor_nome' => $bc->gestor_nome ?: null,
+            ])->values()->all();
+    }
+
     private function canEditProposal($proposal, $action = null): bool
     {
         $user = Auth::user();
@@ -3490,6 +3547,8 @@ class ProcessManagementController extends Controller
     /**
      * A timeline única do processo (LF-100452): notas, WhatsApp, emails do
      * processo e emails enviados pela plataforma, num só fio com filtros.
+     * LF-1469: mais os emails que uma pessoa enviou ao cliente e as respostas
+     * do cliente pelo link, juntos aos emails da caixa no filtro «Emails».
      *
      * O acesso ao PROCESSO é o do detalhe (checkAccess + a query filtrada por
      * visibilidade, como a sentinela); o acesso a cada FONTE é o de cada uma —
@@ -3517,8 +3576,8 @@ class ProcessManagementController extends Controller
             ->firstOrFail();
 
         $data = $request->validate([
-            'sources'   => 'nullable|array|max:4',
-            'sources.*' => 'string|in:note,whatsapp,email,platform',
+            'sources'   => 'nullable|array|max:6',
+            'sources.*' => 'string|in:note,whatsapp,email,client_email,client_reply,platform',
             'direction' => 'nullable|string|in:' . implode(',', \App\Services\ProcessTimeline\TimelineQuery::DIRECTIONS),
             'person'    => 'nullable|integer|min:1',
             'from'      => 'nullable|date_format:Y-m-d',
@@ -3541,6 +3600,7 @@ class ProcessManagementController extends Controller
             $this->canViewProposalDocuments($proposal)
                 && $this->canEditProposal($proposal, 'upload_document')
                 && $proposal->stage !== 'Recusado RGPD',
+            $this->canWriteToClient($proposal),
         );
 
         $query = new \App\Services\ProcessTimeline\TimelineQuery(
@@ -3569,6 +3629,8 @@ class ProcessManagementController extends Controller
             $response['counts'] = $result['counts'];
             $allowed = \App\Services\ProcessTimeline\ProcessTimeline::allowedSources($context);
             $response['sources'] = array_map(fn ($s) => ['key' => $s->key(), 'label' => $s->label()], $allowed);
+            // LF-1469: os filtros do ecrã (Notas · WhatsApp · Emails · Automáticos), cada um com as suas fontes.
+            $response['chips'] = \App\Services\ProcessTimeline\ProcessTimeline::chips($context);
             $response['people'] = \App\Services\ProcessTimeline\ProcessTimeline::people($context);
             $response['email'] = \App\Support\ProcessEmailAccess::allows($user, $proposal)
                 ? ProcessEmailController::composerContext($user, $proposal)
@@ -4426,13 +4488,12 @@ class ProcessManagementController extends Controller
                     ->get()
                     ->groupBy('account_holder_id');
 
-                // Consultor responsável name for the proof header (XD section 1).
-                // Resolved in a single query to respect preventLazyLoading.
-                $consultantIds = $allConsents->flatten()
-                    ->pluck('consultant_id')->filter()->unique()->all();
-                $consultantNames = !empty($consultantIds)
-                    ? \App\Models\User::whereIn('id', $consultantIds)->pluck('name', 'id')
-                    : collect();
+                // LF-1476: a prova vai para os bancos e identifica o
+                // intermediário de crédito registado e a gestora de crédito
+                // atribuída — nunca o consultor (não é intermediário de crédito).
+                $creditManagerName = $proposal->credit_manager_id
+                    ? \App\Models\User::whereKey($proposal->credit_manager_id)->value('name')
+                    : null;
 
                 // GC process number the XD stamps in the title ("Processo N° GC …").
                 // The NUMBER, not the primary key: `number` is what the page
@@ -4462,7 +4523,7 @@ class ProcessManagementController extends Controller
                 // proposalDetails relation.
                 $financingType = $details->financing_type;
 
-                return $holders->map(function ($holder) use ($allConsents, $isCoordinator, $proposal, $requiredChecklist, $sharedChecklist, $canViewDocuments, $consultantNames, $processGc, $financingType, $marketingRegistry) {
+                return $holders->map(function ($holder) use ($allConsents, $isCoordinator, $proposal, $requiredChecklist, $sharedChecklist, $canViewDocuments, $creditManagerName, $processGc, $financingType, $marketingRegistry) {
                     $holderConsents = $allConsents->get($holder->id) ?? collect();
                     $consent = $holderConsents->firstWhere('superseded_at', null)
                         ?? $holderConsents->first();
@@ -4511,7 +4572,7 @@ class ProcessManagementController extends Controller
                         'client_phone' => $isCoordinator ? 'N/A' : $consent->client_phone,
                         // Header fields for the branded proof document (LF-225 XD).
                         'process_gc'      => $processGc,
-                        'consultant_name' => $consultantNames->get($consent->consultant_id),
+                        'credit_manager_name' => $creditManagerName,
                         'financing_type'  => $financingType,
                         'signed_at_formatted' => $consent->signed_at?->format('d-m-Y H:i:s'),
                         // Granular marketing consent — the REAL recorded value:
@@ -5821,13 +5882,19 @@ class ProcessManagementController extends Controller
             $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
             $clientName = $firstHolder?->name;
 
-            \App\Services\EmailNotificationService::send('funding_stage_changed', [
+            // LF-100506: os avisos INTERNOS da mudança de etapa (até 8
+            // destinatários) saem depois da resposta — ninguém lê o seu
+            // resultado aqui. Os emails ao CLIENTE ficam no pedido: o aviso
+            // «NÃO foi enviado» (LF-1133) faz parte desta resposta.
+            $stageChangedData = [
                 'old_stage' => $oldStage,
                 'new_stage' => $newStage,
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number,
                 'client_name' => $clientName,
-            ], $proposal, null, auth()->id());
+            ];
+            $actorId = auth()->id();
+            $this->sendInternalAfterResponse('funding_stage_changed', $proposal, fn () => \App\Services\EmailNotificationService::send('funding_stage_changed', $stageChangedData, $proposal, null, $actorId));
 
             // Cancelamento/Descontinuação: notifica o staff (consultor + gestão de
             // crédito + responsáveis) e o cliente (email próprio). O texto dos
@@ -5843,7 +5910,7 @@ class ProcessManagementController extends Controller
                     'client_name'     => $clientName,
                     'cancel_reason'   => $cancelReason,
                 ];
-                \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal);
+                $this->sendInternalAfterResponse('funding_cancelled', $proposal, fn () => \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal));
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
@@ -5884,7 +5951,7 @@ class ProcessManagementController extends Controller
                     'new_stage'       => $newStage,
                     'client_name'     => $clientName,
                 ];
-                \App\Services\EmailNotificationService::send('funding_deeded', $deededData, $proposal);
+                $this->sendInternalAfterResponse('funding_deeded', $proposal, fn () => \App\Services\EmailNotificationService::send('funding_deeded', $deededData, $proposal));
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
@@ -6040,13 +6107,19 @@ class ProcessManagementController extends Controller
             $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
             $clientName = $firstHolder?->name;
 
-            \App\Services\EmailNotificationService::send('funding_stage_changed', [
+            // LF-100506: os avisos INTERNOS da mudança de etapa (até 8
+            // destinatários) saem depois da resposta — ninguém lê o seu
+            // resultado aqui. Os emails ao CLIENTE ficam no pedido: o aviso
+            // «NÃO foi enviado» (LF-1133) faz parte desta resposta.
+            $stageChangedData = [
                 'old_stage' => $oldStage,
                 'new_stage' => $newStage,
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number,
                 'client_name' => $clientName,
-            ], $proposal, null, auth()->id());
+            ];
+            $actorId = auth()->id();
+            $this->sendInternalAfterResponse('funding_stage_changed', $proposal, fn () => \App\Services\EmailNotificationService::send('funding_stage_changed', $stageChangedData, $proposal, null, $actorId));
 
             // Cancelamento/Descontinuação: notifica o staff (consultor + gestão de
             // crédito + responsáveis) e o cliente (email próprio). O texto dos
@@ -6062,7 +6135,7 @@ class ProcessManagementController extends Controller
                     'client_name'     => $clientName,
                     'cancel_reason'   => $cancelReason,
                 ];
-                \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal);
+                $this->sendInternalAfterResponse('funding_cancelled', $proposal, fn () => \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal));
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
@@ -6103,7 +6176,7 @@ class ProcessManagementController extends Controller
                     'new_stage'       => $newStage,
                     'client_name'     => $clientName,
                 ];
-                \App\Services\EmailNotificationService::send('funding_deeded', $deededData, $proposal);
+                $this->sendInternalAfterResponse('funding_deeded', $proposal, fn () => \App\Services\EmailNotificationService::send('funding_deeded', $deededData, $proposal));
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
                 if ($firstHolder) {
@@ -6184,6 +6257,35 @@ class ProcessManagementController extends Controller
      * `resend_client_email` no pedido força o envio (e deixa linha no histórico).
      * (Os emails à equipa seguem as Definições e continuam a sair.)
      */
+    /**
+     * LF-100506 — um aviso interno (à equipa) que não precisa de estar na
+     * resposta: corre depois de o browser a receber (ReleaseClientEarly, mod_php
+     * — o defer() sozinho não liberta o cliente). Best effort como sempre: uma
+     * falha fica no log (só ids) e nunca chega ao utilizador.
+     */
+    private function sendInternalAfterResponse(string $typeKey, Proposal $proposal, \Closure $send): void
+    {
+        $proposalId = $proposal->id;
+        $done = false;
+        \App\Support\ReleaseClientEarly::afterResponse(function () use (&$done, $send, $typeKey, $proposalId) {
+            // Uma vez: num processo que serve vários pedidos (os testes), os
+            // terminating() acumulam-se e correriam outra vez (MailboxEmailSender).
+            if ($done) {
+                return;
+            }
+            $done = true;
+            try {
+                $send();
+            } catch (\Throwable $e) {
+                Log::warning('Aviso interno de etapa falhou depois da resposta', [
+                    'type' => $typeKey,
+                    'proposal_id' => $proposalId,
+                    'error' => get_class($e),
+                ]);
+            }
+        });
+    }
+
     private function sendClientStageEmail(Proposal $proposal, string $typeKey, array $data, $holder, array &$clientEmailTypes, array &$skippedClientTypes, bool $resend = false): void
     {
         $stage = (string) ($data['new_stage'] ?? '');
@@ -7505,6 +7607,7 @@ class ProcessManagementController extends Controller
                             ->where('direction', 'outbound')
                             ->where('type_key', \App\Services\WhatsAppService::MANUAL_REPLY_TYPE)
                             ->where('body', $processNote->note)
+                            ->where('status', '!=', \App\Services\WhatsAppService::STATUS_NOT_SENT_TEST)
                             ->where('created_at', '>=', now()->subSeconds(self::WHATSAPP_REPLY_DEDUPE_SECONDS))
                             ->exists();
 
@@ -7524,6 +7627,8 @@ class ProcessManagementController extends Controller
                                 $whatsappProblem = 'o canal recusou o envio — verifica o consentimento e a configuração';
                             } elseif ($sent->status === 'failed') {
                                 $whatsappProblem = 'a Meta recusou a mensagem (ver o registo na conversa do processo)';
+                            } elseif ($sent->status === \App\Services\WhatsAppService::STATUS_NOT_SENT_TEST) {
+                                $whatsappProblem = 'não enviado (ambiente de testes)';
                             } else {
                                 $whatsappWentOut = true;
                             }
@@ -7561,6 +7666,8 @@ class ProcessManagementController extends Controller
                                     $whatsappAttachmentProblem = 'o canal recusou o envio do ficheiro';
                                 } elseif ($sentFile->status === 'failed') {
                                     $whatsappAttachmentProblem = 'a Meta recusou o ficheiro (ver o registo na conversa do processo)';
+                                } elseif ($sentFile->status === \App\Services\WhatsAppService::STATUS_NOT_SENT_TEST) {
+                                    $whatsappAttachmentProblem = 'não enviado (ambiente de testes)';
                                 }
                             }
                         }
@@ -7614,9 +7721,10 @@ class ProcessManagementController extends Controller
                     && (int) $internal->id !== (int) Auth::id()
                     // LF-100453: um sino por nota e por utilizador — quem já
                     // recebeu o da cópia gerida não recebe este. Decide-se pelo
-                    // sino que FOI gravado (o email vai primeiro e, se falhar, o
-                    // canal database nem corre; num processo «Recusado RGPD» a
-                    // cópia gerida é travada): nesses casos o LF-332 mantém-se.
+                    // sino que FOI gravado (desde o LF-100506 o sino vai antes
+                    // do email, por isso fica mesmo com o email a falhar; num
+                    // processo «Recusado RGPD» a cópia gerida é travada e o
+                    // LF-332 mantém-se).
                     && !\Illuminate\Notifications\DatabaseNotification::query()
                         ->where('notifiable_type', \App\Models\User::class)
                         ->where('notifiable_id', $internal->id)
@@ -13519,118 +13627,126 @@ class ProcessManagementController extends Controller
             abort(403, 'Não tem permissão para eliminar processos de crédito.');
         }
 
-        try {
-            DB::beginTransaction();
+        return \App\Models\EmailAiSummary::withProcessLocks([(int) $id], function () use ($id, $user) {
+            $started = false;
+            try {
+                $proposal = Proposal::findOrFail($id);
 
-            $proposal = Proposal::findOrFail($id);
-
-            // Validate that the proposal is actually a funding proposal (credit process)
-            if ($proposal->business_sector_id != 2) {
-                abort(404, 'This is not a credit process');
-            }
-
-            // Load proposal details (don't use with() as proposalDetails() can return null)
-            $proposal->loadProposalDetails();
-            $fundingProposal = $proposal->proposalDetails;
-
-            // Delete associated funding if exists (cascade)
-            $funding = Funding::where('proposal_id', $proposal->id)->first();
-            if ($funding) {
-                $funding->delete();
-            }
-
-            // Delete all documents related to the proposal
-            $documents = Document::where('proposal_id', $proposal->id)->get();
-            foreach ($documents as $document) {
-                DocumentStorageService::deleteDocument($document);
-            }
-
-            // Delete funding proposal details and related data
-            if ($fundingProposal) {
-                // Delete account holders
-                $accountHolders = $fundingProposal->accountHolders()->get();
-                foreach ($accountHolders as $accountHolder) {
-                    $accountHolder->delete();
+                // Validate that the proposal is actually a funding proposal (credit process)
+                if ($proposal->business_sector_id != 2) {
+                    abort(404, 'This is not a credit process');
                 }
 
-                // Delete funding proposal
-                $fundingProposal->delete();
+                \App\Models\EmailAiSummary::purgeProposal((int) $proposal->id);
+                DB::beginTransaction();
+                $started = true;
+
+                // Load proposal details (don't use with() as proposalDetails() can return null)
+                $proposal->loadProposalDetails();
+                $fundingProposal = $proposal->proposalDetails;
+
+                // Delete associated funding if exists (cascade)
+                $funding = Funding::where('proposal_id', $proposal->id)->first();
+                if ($funding) {
+                    $funding->delete();
+                }
+
+                // Delete all documents related to the proposal
+                $documents = Document::where('proposal_id', $proposal->id)->get();
+                foreach ($documents as $document) {
+                    DocumentStorageService::deleteDocument($document);
+                }
+
+                // Delete funding proposal details and related data
+                if ($fundingProposal) {
+                    // Delete account holders
+                    $accountHolders = $fundingProposal->accountHolders()->get();
+                    foreach ($accountHolders as $accountHolder) {
+                        $accountHolder->delete();
+                    }
+
+                    // Delete funding proposal
+                    $fundingProposal->delete();
+                }
+
+                // Delete process notes
+                \App\Models\ProcessNote::where('proposal_id', $proposal->id)->delete();
+
+                // Delete simulation maps
+                FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
+
+                // Delete proposal status history
+                ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
+
+                // Delete the WhatsApp ledger (LF-152). The foreign key is
+                // nullOnDelete, so without this the rows SURVIVE the process with
+                // proposal_id nulled — orphaned, unreachable through any screen
+                // (every reader keys on proposal_id) and never pruned, while still
+                // holding the client's phone number and a body snapshot carrying
+                // their name and a live tokenised signing/upload URL. This method
+                // exists to erase the process's data; the table was simply missed.
+                \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
+
+                // The process emails (LF-100372): same reason, no foreign key.
+                \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
+                // Os emails ao cliente (LF-1459): também sem chave estrangeira.
+                \App\Services\ProcessClientEmailService::deleteRowsFor((int) $proposal->id);
+
+                // Log de emails, consentimentos RGPD, FINEs, relatórios, bancos (LF-100163,
+                // LF-100405): sem FK que apague em MyISAM. Ids e caminhos das FINEs lidos
+                // ANTES do delete do processo (com FKs ligadas ele anula/apaga as ligações);
+                // as linhas saem DEPOIS dele, para que um erro nele não deixe o processo
+                // reposto mas sem os seus dados.
+                $erasure = \App\Services\ProcessErasureService::collectFor((int) $proposal->id);
+
+                // Delete the proposal
+                $proposal->delete();
+
+                \App\Services\ProcessErasureService::deleteRowsFor($erasure);
+
+                DB::commit();
+
+                // E os ficheiros da conversa (LF-100371), depois do commit: sem as
+                // linhas e sem o processo, nenhuma retirada os voltaria a alcançar.
+                \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
+                \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
+                \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
+                \App\Services\ProcessErasureService::deleteFolderFor((int) $proposal->id, $erasure);
+
+                Log::info('Credit process deleted by CEO', [
+                    'proposal_id' => $id,
+                    'deleted_by' => $user->id,
+                ]);
+
+                if (request()->header('X-Inertia')) {
+                    return redirect()->route('processes')->with('success', 'Processo eliminado com sucesso.');
+                }
+
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Credit process deleted successfully',
+                ]);
+
+            } catch (\Exception $e) {
+                if ($started) {
+                    DB::rollBack();
+                }
+                Log::error('Error deleting credit process', [
+                    'exception' => $e::class,
+                    'proposal_id' => $id,
+                    'user_id' => $user->id,
+                ]);
+
+                if (request()->header('X-Inertia')) {
+                    return redirect()->back()->withErrors(['error' => 'Ocorreu um erro ao eliminar o processo. Por favor, tente novamente.']);
+                }
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Failed to delete credit process. Please retry.',
+                ], 500);
             }
-
-            // Delete process notes
-            \App\Models\ProcessNote::where('proposal_id', $proposal->id)->delete();
-
-            // Delete simulation maps
-            FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
-
-            // Delete proposal status history
-            ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
-
-            // Delete the WhatsApp ledger (LF-152). The foreign key is
-            // nullOnDelete, so without this the rows SURVIVE the process with
-            // proposal_id nulled — orphaned, unreachable through any screen
-            // (every reader keys on proposal_id) and never pruned, while still
-            // holding the client's phone number and a body snapshot carrying
-            // their name and a live tokenised signing/upload URL. This method
-            // exists to erase the process's data; the table was simply missed.
-            \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
-
-            // The process emails (LF-100372): same reason, no foreign key.
-            \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
-            // Os emails ao cliente (LF-1459): também sem chave estrangeira.
-            \App\Services\ProcessClientEmailService::deleteRowsFor((int) $proposal->id);
-
-            // Log de emails, consentimentos RGPD, FINEs, relatórios, bancos (LF-100163,
-            // LF-100405): sem FK que apague em MyISAM. Ids e caminhos das FINEs lidos
-            // ANTES do delete do processo (com FKs ligadas ele anula/apaga as ligações);
-            // as linhas saem DEPOIS dele, para que um erro nele não deixe o processo
-            // reposto mas sem os seus dados.
-            $erasure = \App\Services\ProcessErasureService::collectFor((int) $proposal->id);
-
-            // Delete the proposal
-            $proposal->delete();
-
-            \App\Services\ProcessErasureService::deleteRowsFor($erasure);
-
-            DB::commit();
-
-            // E os ficheiros da conversa (LF-100371), depois do commit: sem as
-            // linhas e sem o processo, nenhuma retirada os voltaria a alcançar.
-            \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
-            \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
-            \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
-            \App\Services\ProcessErasureService::deleteFolderFor((int) $proposal->id, $erasure);
-
-            Log::info('Credit process deleted by CEO', [
-                'proposal_id' => $id,
-                'deleted_by' => $user->id,
-            ]);
-
-            if (request()->header('X-Inertia')) {
-                return redirect()->route('processes')->with('success', 'Processo eliminado com sucesso.');
-            }
-
-            return response()->json([
-                'success' => true,
-                'message' => 'Credit process deleted successfully',
-            ]);
-
-        } catch (\Exception $e) {
-            DB::rollBack();
-            Log::error('Error deleting credit process: ' . $e->getMessage(), [
-                'proposal_id' => $id,
-                'user_id' => $user->id,
-            ]);
-
-            if (request()->header('X-Inertia')) {
-                return redirect()->back()->withErrors(['error' => 'Ocorreu um erro ao eliminar o processo. Por favor, tente novamente.']);
-            }
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Failed to delete credit process: ' . $e->getMessage(),
-            ], 500);
-        }
+        });
     }
 
     /**
