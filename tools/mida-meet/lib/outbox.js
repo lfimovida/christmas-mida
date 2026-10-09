@@ -4,9 +4,11 @@
 // a 2xx. A restart resumes from the file. What the platform answers decides the rest:
 //   2xx, 409 (duplicate)         delivered
 //   410 Gone                     dropped (the platform no longer knows the meeting)
-//   other 4xx (not 408/429)      the platform rejects this payload: retried, dropped after
+//   other 4xx (400, 422, ...)    the platform rejects this payload: retried, dropped after
 //                                `clientErrorAttempts` attempts so one poison item never blocks the queue
-//   5xx, 408, 429, timeout, net  exponential backoff (capped), dropped after `giveUpMs` (default 6 h)
+//   5xx, 401, 403, 404, 408,     exponential backoff (capped), dropped after `giveUpMs` (default 6 h):
+//   429, timeout, network        a redeploy or a token rotation must not lose callbacks
+// `minutes` and the final `state` (ended/failed) are never dropped before `giveUpMs`, whatever the answer.
 // Every drop is logged and reported to the meeting (onDrop → an `error` event, itself queued).
 //   POST <callback_url>/events   {uuid, events: [{seq, at, kind, text, speaker?, confidence?, ...}]}
 //   POST <callback_url>/state    {uuid, status, recall_status, bot_id, started_at, ended_at, muted, suggestions, usage}
@@ -141,9 +143,10 @@ export class Outbox {
                 } else {
                     head.attempts++;
                     head.lastError = r.why;
-                    if (r.kind === 'rejected' && head.attempts >= this.cfg.clientErrorAttempts) {
+                    const precious = head.type === 'minutes' || (head.type === 'state' && ['ended', 'failed'].includes(head.body.status));
+                    if (r.kind === 'rejected' && !precious && head.attempts >= this.cfg.clientErrorAttempts) {
                         this.drop(head, `platform rejected it ${head.attempts} times (${r.why})`);
-                    } else if (r.kind === 'retry' && Date.now() - head.createdAt >= this.cfg.giveUpMs) {
+                    } else if (Date.now() - head.createdAt >= this.cfg.giveUpMs) {
                         this.drop(head, `undeliverable for ${Math.round((Date.now() - head.createdAt) / 60000)} min (${r.why})`);
                     } else {
                         const wait = Math.min(this.cfg.retryMaxMs, this.cfg.retryBaseMs * 2 ** (head.attempts - 1));
@@ -181,7 +184,7 @@ export class Outbox {
             if (res.ok || res.status === 409) return { kind: 'delivered' };
             if (res.status === 410) return { kind: 'gone' };
             const why = `HTTP ${res.status}`;
-            if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) return { kind: 'rejected', why };
+            if (res.status >= 400 && res.status < 500 && ![401, 403, 404, 408, 429].includes(res.status)) return { kind: 'rejected', why };
             return { kind: 'retry', why };
         } catch (e) {
             return { kind: 'retry', why: e.name === 'AbortError' ? 'timeout' : (e.cause?.code || e.message || 'network error') };

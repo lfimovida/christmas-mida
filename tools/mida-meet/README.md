@@ -43,7 +43,7 @@ Creating, retries and failures:
   same uuid creates a new bot in a clean session. The old session's files move to
   `DATA_DIR/meetings/<sid>/sessions/<n>/`. Artifacts and minutes only ever come from the current session.
 
-Retention: `DELETE` removes everything at once. A daily sweep deletes meetings that have been `ended` or
+Retention: `DELETE` removes everything at once, including callbacks still queued, so the platform should call it only after it has received the `minutes` (and copied the artifacts). A daily sweep deletes meetings that have been `ended` or
 `failed` for longer than `MIDA_MEET_RETENTION_DAYS`. Meeting folders are `0700` and their files `0600`
 (they hold the callback token).
 

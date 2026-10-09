@@ -160,7 +160,7 @@ export function fakeDeps(overrides = {}) {
 }
 
 // ---------- fake platform (callback receiver) ----------
-export async function fakePlatform({ failFirst = 0, status = 500 } = {}) {
+export async function fakePlatform({ failFirst = 0, status = 500, failWhen = null } = {}) {
     const received = [];
     const attempts = [];
     let failures = failFirst;
@@ -170,6 +170,11 @@ export async function fakePlatform({ failFirst = 0, status = 500 } = {}) {
         req.on('end', () => {
             const rec = { path: req.url, auth: req.headers.authorization, delivery: req.headers['x-mida-meet-delivery'], body: JSON.parse(body || '{}') };
             attempts.push(rec);
+            const forced = failWhen ? failWhen(rec) : 0;
+            if (forced) {
+                res.writeHead(forced).end('nope');
+                return;
+            }
             if (failures > 0) {
                 failures--;
                 res.writeHead(status).end('nope');

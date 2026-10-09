@@ -108,6 +108,39 @@ test('408/429/5xx keep retrying with backoff; after the give-up window the item 
     await platform.close();
 });
 
+test('401/403/404 are not poison: retried past 3 attempts under the give-up window', async () => {
+    for (const status of [401, 403, 404]) {
+        const platform = await h.fakePlatform({ failFirst: 5, status });
+        const drops = [];
+        const ob = new Outbox({ sid: nextSid(), uuid: 'u-11', url: platform.base, token: 't', cfg: cfg(), onDrop: (_i, r) => drops.push(r) });
+        ob.event({ kind: 'transcript', text: 'não se perde' });
+        await ob.drained();
+        assert.equal(platform.attempts.length, 6, `${status}`);
+        assert.equal(platform.received.length, 1);
+        assert.equal(drops.length, 0);
+        ob.stop();
+        await platform.close();
+    }
+});
+
+test('minutes survive a 422 storm on the events ahead of them: poison events dropped, minutes delivered', async () => {
+    let minutesFails = 4;
+    const platform = await h.fakePlatform({
+        failWhen: (rec) => (rec.path === '/events' ? 422 : rec.path === '/minutes' && minutesFails-- > 0 ? 422 : 0),
+    });
+    const drops = [];
+    const ob = new Outbox({ sid: nextSid(), uuid: 'u-12', url: platform.base, token: 't', cfg: { ...cfg(), maxBatch: 1 }, onDrop: (i) => drops.push(i.type) });
+    for (let i = 0; i < 3; i++) ob.event({ kind: 'transcript', text: `veneno ${i}` });
+    ob.send('minutes', { minutes_text: '# Ata' });
+    ob.send('state', { status: 'ended' });
+    await ob.drained();
+    assert.deepEqual(platform.received.map((r) => r.path), ['/minutes', '/state']);
+    assert.equal(platform.attempts.filter((a) => a.path === '/minutes').length, 5, 'minutes retried past 3 attempts');
+    assert.deepEqual(drops, ['events', 'events', 'events']);
+    ob.stop();
+    await platform.close();
+});
+
 test('a drop notice that itself cannot be delivered is only logged (no notice loop)', async () => {
     const platform = await h.fakePlatform({ failFirst: 1000, status: 422 });
     let ob;

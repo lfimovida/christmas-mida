@@ -277,3 +277,47 @@ test('knowledge base: /healthz shows kb_chunks; POST /api/kb/reload (bearer) re-
     assert.equal((await w.api('POST', '/api/kb/reload', {})).status, 500);
     assert.equal((await (await fetch(w.base + '/healthz')).json()).kb_chunks, 2, 'a broken file keeps the previous base');
 });
+
+const fakeWs = () => ({ readyState: 1, sent: [], send(x) { this.sent.push(x); }, close() { this.readyState = 3; } });
+const bareMeeting = (n) => new h.lib.meeting.Meeting({ sid: `lifecyclebare${n}`, status: 'in_call_recording', gpu: true, proactive: true }, h.fakeDeps());
+
+test('avatar {type:"log"} text is logged on one line (newlines stripped: no forged log lines)', () => {
+    const m = bareMeeting(1);
+    const lines = [];
+    const orig = console.log;
+    console.log = (...a) => lines.push(a.join(' '));
+    try {
+        m.onAvatarMessage({ type: 'log', text: 'ok\n[2026-10-09T00:00:00Z] [other] forged\r\nmore\u2028x' });
+    } finally {
+        console.log = orig;
+    }
+    const line = lines.find((l) => l.includes('avatar:'));
+    assert.ok(line);
+    assert.doesNotMatch(line, /[\r\n\u2028\u2029]/);
+    assert.match(line, /ok \[2026-10-09T00:00:00Z\] \[other\] forged more x/);
+    m.close();
+});
+
+test('close() cancels a pending greeting (no speech after the meeting is closed)', async () => {
+    const m = bareMeeting(2);
+    let spoke = 0;
+    m.enqueueSpeak = () => { spoke++; };
+    m.addAvatar(fakeWs());
+    m.recordingLive = true;
+    m.maybeGreet();
+    assert.ok(m.greetTimer, 'greeting scheduled');
+    m.close();
+    assert.equal(m.greetTimer, null);
+    await h.sleep(2800);
+    assert.equal(spoke, 0);
+    // Control: without close() the same timer does speak.
+    const c = bareMeeting(3);
+    c.enqueueSpeak = () => { spoke++; };
+    c.addAvatar(fakeWs());
+    c.recordingLive = true;
+    c.maybeGreet();
+    await h.sleep(2800);
+    assert.equal(spoke, 1);
+    c.close();
+});
+
