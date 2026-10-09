@@ -53,7 +53,10 @@ export class Meeting {
         this.outbox = new Outbox({
             sid: meta.sid, uuid: meta.uuid || meta.sid, url: meta.callbackUrl || null, token: meta.callbackToken || null,
             cfg: config.callbacks, fetchImpl: deps.fetchCallback || fetch,
+            onDrop: (item, reason) => this.emit({ kind: 'error', text: `callback ${item.type} #${item.id} dropped: ${reason}`, outbox_drop: true }),
         });
+        this.greetTimer = null;
+        this.deleted = false;
         this.avatars = new Set();
         this.recognizer = null;
         this.samples = 0;
@@ -71,8 +74,23 @@ export class Meeting {
     }
 
     save() {
+        if (this.deleted) return;
         this.meta.participants = Object.fromEntries(this.participants);
         store.saveMeta(this.meta);
+    }
+
+    /** The platform rotated its callback token (or URL): pending and future callbacks use the new one. */
+    updateCallback(url, token) {
+        this.meta.callbackUrl = url;
+        this.meta.callbackToken = token;
+        this.outbox.setTarget(url, token);
+        this.save();
+    }
+
+    /** False once the meeting ended or failed: the avatar token stops opening the page or its socket. */
+    avatarAllowed() {
+        const st = platformStatus(this.meta.status);
+        return st === 'joining' || st === 'live';
     }
 
     decision(kind, detail) {
@@ -141,6 +159,7 @@ export class Meeting {
         this.save();
         if (prev !== now) this.emit({ kind: 'state', text: now, recall_status: code });
         this.sendState();
+        if (!this.avatarAllowed()) this.closeAvatars();
     }
 
     sendState() {
@@ -179,7 +198,7 @@ export class Meeting {
                 return;
             case 'participant_events.chat_message':
                 store.append(this.sid, 'chat.jsonl', { rel, speaker: p?.name, text: d.data?.text });
-                if (d.data?.text) this.emit({ kind: 'chat', speaker: p?.name, text: String(d.data.text), rel });
+                if (d.data?.text) this.emit({ kind: 'chat', speaker: p?.name, text: String(d.data.text).slice(0, 2000), rel });
                 return;
             case 'transcript.data': {
                 if (this.isBot(p?.name)) return;
@@ -397,7 +416,7 @@ export class Meeting {
     onAvatarMessage(msg) {
         if (msg.type === 'ended' && this.speakDone?.id === msg.id) this.speakDone.resolve();
         if (msg.type === 'ready') this.maybeGreet();
-        if (msg.type === 'log') log(this.sid, `avatar: ${String(msg.text).slice(0, 200)}`);
+        if (msg.type === 'log') log(this.sid, `avatar: ${String(msg.text).replace(/[\r\n\u2028\u2029]+/g, ' ').slice(0, 200)}`);
     }
 
     setState(state) {
@@ -424,7 +443,7 @@ export class Meeting {
         if (this.meta.greeted || !this.avatars.size || !(this.recordingLive || IN_CALL.has(this.meta.status))) return;
         this.meta.greeted = true;
         this.save();
-        setTimeout(() => this.enqueueSpeak(config.greeting), 2500);
+        this.greetTimer = setTimeout(() => { this.greetTimer = null; this.enqueueSpeak(config.greeting); }, 2500);
         this.decision('greet', { reason: 'avatar page connected and recording live' });
     }
 
@@ -464,10 +483,21 @@ export class Meeting {
     async poll(now = Date.now()) {
         if (!this.meta.botId) return;
         // "done" keeps being polled until the minutes went out (Recall's pt transcript arrives minutes later).
-        if (this.meta.status === 'done' ? this.meta.finalReport : TERMINAL.has(this.meta.status)) return;
+        // After the minutes, one more poll retries a recording Recall had not published yet.
+        if (this.meta.status === 'done' ? this.meta.finalReport && (this.meta.recording || this.meta.recordingRetried) : TERMINAL.has(this.meta.status)) return;
         // Scheduled bot: nothing to watch until shortly before it joins.
         if (this.meta.joinAt && Date.parse(this.meta.joinAt) - now > 60000) return;
-        const bot = await this.deps.recall.getBot(this.meta.botId);
+        let bot;
+        try {
+            bot = await this.deps.recall.getBot(this.meta.botId);
+        } catch (e) {
+            if (e.status !== 404) throw e;
+            // The bot no longer exists at Recall (deleted, or past Recall's retention): stop polling it.
+            this.meta.error = 'bot deleted at Recall';
+            this.error(`Recall no longer has bot ${this.meta.botId}: marking the meeting failed`);
+            this.stopStt();
+            return this.onStatus('error');
+        }
         const st = recall.lastStatus(bot);
         if (st && st.code !== this.meta.status) {
             log(this.sid, `status ${this.meta.status} -> ${st.code}${st.sub_code ? ' (' + st.sub_code + ')' : ''}`);
@@ -481,6 +511,7 @@ export class Meeting {
         if (this.meta.status === 'fatal' && !this.meta.reportAt && store.readJsonl(this.sid, 'live.jsonl').length) {
             await this.makeReport('auto (fatal)');
             if (this.meta.reportStatus === 'pronta') this.sendMinutes();
+            this.sendState();
         }
     }
 
@@ -509,7 +540,7 @@ export class Meeting {
                 const res = await this.deps.fetchMedia(m.video);
                 if (res.ok) {
                     const tmp = store.file(this.sid, 'recording.mp4.part');
-                    await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(tmp));
+                    await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(tmp, { mode: 0o600 }));
                     fs.renameSync(tmp, store.file(this.sid, 'recording.mp4'));
                     this.meta.recording = 'recording.mp4';
                     this.save();
@@ -517,7 +548,13 @@ export class Meeting {
                 }
             } catch (e) { this.error('recording download failed: ' + e.message); }
         }
-        if (this.meta.finalReport) return;
+        if (this.meta.finalReport) {
+            if (!this.meta.recording) {
+                this.meta.recordingRetried = true;
+                this.save();
+            }
+            return;
+        }
         // The minutes wait for Recall's diarised pt transcript; after transcriptWaitMs (or if Recall says it
         // failed) they are written from the live Azure transcript and sent with transcript_ready=false.
         const endedMs = Date.parse(this.meta.endedAt || this.meta.statusAt || '') || now;
@@ -528,7 +565,9 @@ export class Meeting {
             this.meta.finalReport = true;
             this.save();
             if (this.meta.reportStatus === 'pronta') this.sendMinutes();
-            else this.error(`minutes gave up after ${this.meta.reportAttempts} attempts: ${this.meta.reportStatus}`);
+            // The minutes cost LLM tokens after the last status change: one more state with the full usage.
+            this.sendState();
+            if (this.meta.reportStatus !== 'pronta') this.error(`minutes gave up after ${this.meta.reportAttempts} attempts: ${this.meta.reportStatus}`);
         }
     }
 
@@ -566,6 +605,7 @@ export class Meeting {
             open_questions: r.questoes_em_aberto,
             blocks: r.blocks,
             generated_at: r.generatedAt,
+            usage: this.usage(),
         });
     }
 
@@ -576,10 +616,25 @@ export class Meeting {
     }
 
     /** Process shutdown / tests: stop timers and the recognizer, keep everything on disk. */
+    closeAvatars() {
+        for (const ws of this.avatars) { try { ws.close(1000, 'meeting ended'); } catch { /* ignore */ } }
+        this.avatars.clear();
+    }
+
     close() {
+        if (this.greetTimer) clearTimeout(this.greetTimer);
+        this.greetTimer = null;
         this.stopStt();
         this.outbox.stop();
-        for (const ws of this.avatars) { try { ws.close(); } catch { /* ignore */ } }
+        this.closeAvatars();
+    }
+
+    /** Retention: close and forget; the caller removes the files. */
+    dispose() {
+        this.close();
+        this.deleted = true;
+        this.generation++;
+        this.outbox.dispose();
     }
 }
 

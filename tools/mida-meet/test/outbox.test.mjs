@@ -58,24 +58,75 @@ test('the outbox survives a restart: undelivered items are sent by the next proc
     await platform.close();
 });
 
-test('409 counts as delivered (duplicate) and 410 drops the item; other 4xx keep retrying', async () => {
-    for (const [status, attempts] of [[409, 1], [410, 1]]) {
+test('409 counts as delivered (duplicate) and 410 drops the item', async () => {
+    for (const status of [409, 410]) {
         const platform = await h.fakePlatform({ failFirst: 1, status });
         const ob = new Outbox({ sid: nextSid(), uuid: 'u-3', url: platform.base, token: 't', cfg: cfg() });
         ob.send('state', { status: 'live' });
         await ob.drained();
-        assert.equal(platform.attempts.length, attempts, `status ${status}`);
+        assert.equal(platform.attempts.length, 1, `status ${status}`);
         ob.stop();
         await platform.close();
     }
-    const platform = await h.fakePlatform({ failFirst: 2, status: 422 });
-    const ob = new Outbox({ sid: nextSid(), uuid: 'u-4', url: platform.base, token: 't', cfg: cfg() });
-    ob.send('state', { status: 'live' });
+});
+
+test('a payload the platform keeps rejecting (4xx) is dropped after 3 attempts, reported, and the queue moves on', async () => {
+    const platform = await h.fakePlatform({ failFirst: 3, status: 422 });
+    const drops = [];
+    const ob = new Outbox({ sid: nextSid(), uuid: 'u-4', url: platform.base, token: 't', cfg: cfg(), onDrop: (item, reason) => drops.push([item.type, reason]) });
+    ob.send('state', { status: 'poison' });
+    ob.send('minutes', { minutes_text: '# Ata' });
     await ob.drained();
-    assert.equal(platform.attempts.length, 3);
-    assert.equal(platform.received.length, 1);
+    assert.equal(platform.attempts.filter((a) => a.path === '/state').length, 3);
+    assert.deepEqual(platform.received.map((r) => r.path), ['/minutes'], 'the next item is delivered');
+    assert.equal(drops.length, 1);
+    assert.match(drops[0][1], /rejected it 3 times \(HTTP 422\)/);
     ob.stop();
     await platform.close();
+});
+
+test('408/429/5xx keep retrying with backoff; after the give-up window the item is dropped and reported', async () => {
+    for (const status of [408, 429, 503]) {
+        const platform = await h.fakePlatform({ failFirst: 4, status });
+        const ob = new Outbox({ sid: nextSid(), uuid: 'u-7', url: platform.base, token: 't', cfg: cfg() });
+        ob.send('state', { status: 'live' });
+        await ob.drained();
+        assert.equal(platform.attempts.length, 5, `${status} is retried past 3 attempts`);
+        assert.equal(platform.received.length, 1);
+        ob.stop();
+        await platform.close();
+    }
+    const platform = await h.fakePlatform({ failFirst: 1000, status: 503 });
+    const drops = [];
+    const ob = new Outbox({ sid: nextSid(), uuid: 'u-8', url: platform.base, token: 't', cfg: { ...cfg(), giveUpMs: 150 }, onDrop: (item, reason) => drops.push(reason) });
+    ob.send('state', { status: 'live' });
+    await ob.drained();
+    assert.equal(ob.pending(), 0);
+    assert.match(drops[0], /undeliverable .*HTTP 503/);
+    assert.equal(cfg().giveUpMs, 6 * 60 * 60 * 1000, 'default give-up window is 6 h');
+    ob.stop();
+    await platform.close();
+});
+
+test('a drop notice that itself cannot be delivered is only logged (no notice loop)', async () => {
+    const platform = await h.fakePlatform({ failFirst: 1000, status: 422 });
+    let ob;
+    let notices = 0;
+    ob = new Outbox({ sid: nextSid(), uuid: 'u-9', url: platform.base, token: 't', cfg: cfg(), onDrop: () => { notices++; ob.event({ kind: 'error', text: 'dropped', outbox_drop: true }); } });
+    ob.send('state', { status: 'x' });
+    await ob.drained();
+    assert.equal(notices, 1);
+    assert.equal(ob.pending(), 0);
+    ob.stop();
+    await platform.close();
+});
+
+test('event text is capped at 2000 characters before it is queued', () => {
+    const ob = new Outbox({ sid: nextSid(), uuid: 'u-10', url: 'http://127.0.0.1:9', token: 't', cfg: cfg() });
+    const e = ob.event({ kind: 'chat', text: 'x'.repeat(10000), speaker: 'y'.repeat(500) });
+    assert.equal(e.text.length, 2000);
+    assert.equal(e.speaker.length, 200);
+    ob.stop();
 });
 
 test('events are batched (up to the batch size) instead of one request per line', async () => {

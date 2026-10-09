@@ -1,8 +1,13 @@
 // Per-meeting callback outbox: worker → platform (callback_url + bearer callback_token).
 // Every event / state / minutes payload is written to DATA_DIR/meetings/<sid>/outbox.json BEFORE any
-// delivery attempt, delivered strictly in order (one request in flight per meeting), and removed only
-// after a 2xx. Failures retry with exponential backoff, forever: nothing is dropped except on 410 Gone
-// (the platform says the meeting no longer exists). A restart resumes from the file.
+// delivery attempt, delivered strictly in order (one request in flight per meeting), and removed after
+// a 2xx. A restart resumes from the file. What the platform answers decides the rest:
+//   2xx, 409 (duplicate)         delivered
+//   410 Gone                     dropped (the platform no longer knows the meeting)
+//   other 4xx (not 408/429)      the platform rejects this payload: retried, dropped after
+//                                `clientErrorAttempts` attempts so one poison item never blocks the queue
+//   5xx, 408, 429, timeout, net  exponential backoff (capped), dropped after `giveUpMs` (default 6 h)
+// Every drop is logged and reported to the meeting (onDrop → an `error` event, itself queued).
 //   POST <callback_url>/events   {uuid, events: [{seq, at, kind, text, speaker?, confidence?, ...}]}
 //   POST <callback_url>/state    {uuid, status, recall_status, bot_id, started_at, ended_at, muted, suggestions, usage}
 //   POST <callback_url>/minutes  {uuid, transcript_ready, minutes_text, decisions, tasks, ...}
@@ -11,33 +16,43 @@
 import fs from 'node:fs';
 import * as store from './store.js';
 
+export const MAX_EVENT_TEXT = 2000;
 const log = (sid, msg) => console.log(`[${new Date().toISOString()}] [${sid}] outbox: ${msg}`);
 
 export class Outbox {
     /**
      * @param {{ sid: string, uuid: string, url: string|null, token: string|null,
-     *           cfg: { batchMs: number, maxBatch: number, retryBaseMs: number, retryMaxMs: number, timeoutMs: number },
-     *           fetchImpl?: typeof fetch }} o
+     *           cfg: { batchMs: number, maxBatch: number, retryBaseMs: number, retryMaxMs: number, timeoutMs: number,
+     *                  giveUpMs: number, clientErrorAttempts: number },
+     *           fetchImpl?: typeof fetch, onDrop?: (item: object, reason: string) => void }} o
      */
-    constructor({ sid, uuid, url, token, cfg, fetchImpl = fetch }) {
+    constructor({ sid, uuid, url, token, cfg, fetchImpl = fetch, onDrop = null }) {
         this.sid = sid;
         this.uuid = uuid;
-        this.url = url ? url.replace(/\/$/, '') : null;
-        this.token = token;
         this.cfg = cfg;
         this.fetch = fetchImpl;
+        this.onDrop = onDrop;
+        this.setTarget(url, token);
         this.path = store.file(sid, 'outbox.json');
         this.state = this.load();
         this.timer = null;
         this.sending = false;
         this.stopped = false;
+        this.disposed = false;
         this.waiters = [];
         this.delivered = 0;
+        this.dropped = 0;
         if (this.state.items.length) this.kick(0);
     }
 
+    /** The platform may rotate the callback token (or URL): pending items go to the new target. */
+    setTarget(url, token) {
+        this.url = url ? url.replace(/\/$/, '') : null;
+        this.token = token;
+    }
+
     enabled() {
-        return !!this.url;
+        return !!this.url && !this.disposed;
     }
 
     load() {
@@ -50,14 +65,16 @@ export class Outbox {
     }
 
     persist() {
-        fs.writeFileSync(this.path + '.tmp', JSON.stringify(this.state));
-        fs.renameSync(this.path + '.tmp', this.path);
+        if (this.disposed) return;
+        store.writeFileAtomic(this.path, JSON.stringify(this.state));
     }
 
     /** Queue one event; consecutive events share a batch (up to maxBatch, flushed after batchMs). */
     event(ev) {
         if (!this.enabled()) return null;
         const e = { seq: ++this.state.seq, at: new Date().toISOString(), ...ev };
+        if (typeof e.text === 'string' && e.text.length > MAX_EVENT_TEXT) e.text = e.text.slice(0, MAX_EVENT_TEXT - 1) + '…';
+        if (typeof e.speaker === 'string') e.speaker = e.speaker.slice(0, 200);
         const last = this.state.items.at(-1);
         if (last && last.type === 'events' && !last.sealed && last.body.events.length < this.cfg.maxBatch) {
             last.body.events.push(e);
@@ -88,6 +105,15 @@ export class Outbox {
         this.timer.unref?.();
     }
 
+    drop(head, reason) {
+        this.state.items.shift();
+        this.dropped++;
+        log(this.sid, `${head.type} #${head.id} dropped: ${reason}`);
+        // A notice about a dropped notice would loop: those are only logged.
+        const onlyNotices = head.type === 'events' && head.body.events.every((e) => e.outbox_drop);
+        if (!onlyNotices) this.onDrop?.(head, reason);
+    }
+
     async pump() {
         if (this.sending || this.stopped) return;
         this.sending = true;
@@ -105,27 +131,36 @@ export class Outbox {
                     return this.kick(head.nextAt - now);
                 }
                 head.sealed = true;
-                const outcome = await this.post(head);
-                if (outcome === 'delivered' || outcome === 'gone') {
+                const r = await this.post(head);
+                if (this.disposed) return;
+                if (r.kind === 'delivered') {
                     this.state.items.shift();
                     this.delivered++;
-                    if (outcome === 'gone') log(this.sid, `${head.type} #${head.id} dropped: platform answered 410 Gone`);
+                } else if (r.kind === 'gone') {
+                    this.drop(head, 'platform answered 410 Gone');
                 } else {
                     head.attempts++;
-                    const wait = Math.min(this.cfg.retryMaxMs, this.cfg.retryBaseMs * 2 ** (head.attempts - 1));
-                    head.nextAt = Date.now() + wait;
-                    head.lastError = outcome;
-                    log(this.sid, `${head.type} #${head.id} attempt ${head.attempts} failed (${outcome}); retry in ${wait} ms`);
+                    head.lastError = r.why;
+                    if (r.kind === 'rejected' && head.attempts >= this.cfg.clientErrorAttempts) {
+                        this.drop(head, `platform rejected it ${head.attempts} times (${r.why})`);
+                    } else if (r.kind === 'retry' && Date.now() - head.createdAt >= this.cfg.giveUpMs) {
+                        this.drop(head, `undeliverable for ${Math.round((Date.now() - head.createdAt) / 60000)} min (${r.why})`);
+                    } else {
+                        const wait = Math.min(this.cfg.retryMaxMs, this.cfg.retryBaseMs * 2 ** (head.attempts - 1));
+                        head.nextAt = Date.now() + wait;
+                        log(this.sid, `${head.type} #${head.id} attempt ${head.attempts} failed (${r.why}); retry in ${wait} ms`);
+                    }
                 }
                 this.persist();
             }
         } finally {
             this.sending = false;
         }
-        if (!this.state.items.length) this.waiters.splice(0).forEach((r) => r());
+        if (!this.state.items.length) this.waiters.splice(0).forEach((res) => res());
         else if (!this.stopped && !this.timer) this.kick(Math.max(0, this.state.items[0].nextAt - Date.now()));
     }
 
+    /** @returns {Promise<{kind: 'delivered'|'gone'|'rejected'|'retry', why?: string}>} */
     async post(item) {
         const ctrl = new AbortController();
         const t = setTimeout(() => ctrl.abort(), this.cfg.timeoutMs);
@@ -140,19 +175,22 @@ export class Outbox {
                 },
                 body: JSON.stringify(item.body),
                 signal: ctrl.signal,
+                redirect: 'manual',
             });
             await res.arrayBuffer().catch(() => null);
-            if (res.ok || res.status === 409) return 'delivered';
-            if (res.status === 410) return 'gone';
-            return `HTTP ${res.status}`;
+            if (res.ok || res.status === 409) return { kind: 'delivered' };
+            if (res.status === 410) return { kind: 'gone' };
+            const why = `HTTP ${res.status}`;
+            if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) return { kind: 'rejected', why };
+            return { kind: 'retry', why };
         } catch (e) {
-            return e.name === 'AbortError' ? 'timeout' : (e.cause?.code || e.message || 'network error');
+            return { kind: 'retry', why: e.name === 'AbortError' ? 'timeout' : (e.cause?.code || e.message || 'network error') };
         } finally {
             clearTimeout(t);
         }
     }
 
-    /** Resolves when everything queued so far has been delivered (tests, graceful shutdown). */
+    /** Resolves when everything queued so far has been delivered or dropped (tests, graceful shutdown). */
     drained() {
         if (!this.state.items.length) return Promise.resolve();
         this.kick(0);
@@ -163,5 +201,12 @@ export class Outbox {
         this.stopped = true;
         if (this.timer) clearTimeout(this.timer);
         this.timer = null;
+    }
+
+    /** The meeting was deleted: forget everything, write nothing more. */
+    dispose() {
+        this.stop();
+        this.disposed = true;
+        this.waiters.splice(0).forEach((r) => r());
     }
 }

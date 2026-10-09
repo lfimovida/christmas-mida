@@ -16,6 +16,7 @@ import * as store from './store.js';
 import { VARIANTS, buildCreateBotPayload, lastStatus } from './recall.js';
 import { Meeting, newSid, newToken, defaultDeps, platformStatus } from './meeting.js';
 import { bestTranscript, transcriptText, reportMarkdown } from './report.js';
+import { kbSize, reloadKb } from './kb.js';
 import { legacyAdminRouter } from './legacy-admin.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -26,10 +27,28 @@ const ARTIFACTS = ['recording', 'transcript', 'minutes'];
 /** The platform's meeting uuid is the key; on disk it becomes the sid (hex, no dashes). */
 export const sidForUuid = (uuid) => String(uuid).toLowerCase().replace(/-/g, '');
 
+/** Constant-time compare (hashing first so neither the content nor the length leaks through timing). */
 export const safeEq = (a, b) => {
-    const x = Buffer.from(String(a ?? '')), y = Buffer.from(String(b ?? ''));
-    return x.length === y.length && crypto.timingSafeEqual(x, y);
+    const h = (v) => crypto.createHash('sha256').update(String(v ?? '')).digest();
+    const same = crypto.timingSafeEqual(h(a), h(b));
+    return same && a != null && String(a) !== ''; // an unset secret never matches
 };
+
+// Hosts a callback or join URL must never point at (cloud metadata, link-local).
+const BLOCKED_HOST = /^(169\.254\.\d+\.\d+|\[?fe80:.*|\[?fd00:ec2::254\]?|100\.100\.100\.200|metadata(\.google\.internal)?|metadata\.azure\.com)$/i;
+const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])$/i;
+
+/** https only; http only for 127.0.0.1/localhost with MIDA_MEET_ALLOW_HTTP=1; never link-local/metadata. */
+export function urlProblem(value) {
+    if (typeof value !== 'string' || value.length > 2000 || /\s/.test(value)) return 'url required';
+    let u;
+    try { u = new URL(value); } catch { return 'not a url'; }
+    if (u.username || u.password) return 'no credentials in the url';
+    if (BLOCKED_HOST.test(u.hostname)) return 'host not allowed';
+    if (u.protocol === 'https:') return null;
+    if (u.protocol === 'http:' && config.allowHttp && LOCAL_HOST.test(u.hostname)) return null;
+    return 'https required';
+}
 
 export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
     const meetings = new Map(store.loadAllMetas().map((m) => [m.sid, new Meeting(m, deps)]));
@@ -50,15 +69,26 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
                 callbackUrl: platform.callbackUrl, callbackToken: platform.callbackToken, muted: !!platform.muted,
             });
         }
-        meetings.get(sid)?.close();
+        const previous = meetings.get(sid);
+        if (previous) {
+            // A new bot for a uuid whose meeting failed: the old session's files move to sessions/<n>/ so the
+            // artifacts and minutes of the new session never mix with the old ones (the outbox stays).
+            previous.close();
+            const n = store.archiveSession(sid);
+            console.log(`[${sid}] previous session archived as sessions/${n}`);
+        }
+        store.undelete(sid);
         const m = new Meeting(meta, deps);
         meetings.set(sid, m);
+        meta.creating = true;
         try {
             const bot = await deps.recall.createBot(buildCreateBotPayload({ meetingUrl, sid, avatarUrl: avatarUrlFor(meta), gpu, joinAt }));
+            delete meta.creating;
             meta.botId = bot.id;
             console.log(`[${sid}] bot created ${bot.id}${joinAt ? ' join_at ' + joinAt : ''}`);
             m.onStatus(lastStatus(bot)?.code || (joinAt ? 'scheduled' : 'ready'));
         } catch (e) {
+            delete meta.creating;
             meta.error = e.message.slice(0, 500);
             console.error(`[${sid}] create bot failed: ${e.message}`);
             m.error('create bot failed: ' + e.message);
@@ -86,10 +116,39 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
     app.set('trust proxy', true);
     app.use((req, res, next) => { res.set('X-Robots-Tag', 'noindex, nofollow'); next(); });
 
+    /** Meetings holding a bot now (scheduled ones more than 10 min ahead do not count). */
+    const activeCount = (except = null) => [...meetings.values()].filter((m) => m !== except
+        && ['joining', 'live'].includes(platformStatus(m.meta.status))
+        && !(m.meta.joinAt && Date.parse(m.meta.joinAt) - Date.now() > 10 * 60 * 1000)).length;
+
+    function deleteMeeting(m, why) {
+        m.dispose();
+        meetings.delete(m.sid);
+        store.remove(m.sid);
+        console.log(`[${m.sid}] deleted (${why})`);
+    }
+
+    /** Retention: meetings ended|failed for longer than MIDA_MEET_RETENTION_DAYS lose their files. */
+    function sweep(now = Date.now()) {
+        const limit = config.retentionDays * 86400000;
+        let n = 0;
+        for (const m of [...meetings.values()]) {
+            if (!['ended', 'failed'].includes(platformStatus(m.meta.status))) continue;
+            const since = Date.parse(m.meta.endedAt || m.meta.statusAt || m.meta.createdAt || '');
+            if (Number.isNaN(since) || now - since < limit) continue;
+            deleteMeeting(m, `retention ${config.retentionDays} days`);
+            n++;
+        }
+        return n;
+    }
+
     app.get('/healthz', (req, res) => {
         const statuses = [...meetings.values()].map((m) => platformStatus(m.meta.status));
+        const kb = kbSize();
         res.json({
             ok: true,
+            kb_chunks: kb,
+            kb_empty: kb === 0,
             meetings: {
                 live: statuses.filter((s) => s === 'live').length,
                 joining: statuses.filter((s) => s === 'joining').length,
@@ -119,9 +178,11 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         const o = b.options || {};
         const errors = {};
         if (!UUID_RE.test(String(b.uuid || ''))) errors.uuid = 'uuid required';
-        if (typeof b.join_url !== 'string' || !/^https:\/\/\S+$/.test(b.join_url) || b.join_url.length > 2000) errors.join_url = 'https link required';
+        const joinProblem = typeof b.join_url === 'string' && !b.join_url.startsWith('https://') ? 'https required' : urlProblem(b.join_url);
+        if (joinProblem) errors.join_url = joinProblem; // meeting links are always https, even in local dev
         if (!VARIANTS.includes(b.variant)) errors.variant = `one of ${VARIANTS.join(', ')}`;
-        if (typeof b.callback_url !== 'string' || !/^https?:\/\/\S+$/.test(b.callback_url)) errors.callback_url = 'http(s) url required';
+        const cbProblem = urlProblem(b.callback_url);
+        if (cbProblem) errors.callback_url = cbProblem;
         if (typeof b.callback_token !== 'string' || !b.callback_token) errors.callback_token = 'required';
         if (b.language != null && !/^[a-z]{2}-[A-Z]{2}$/.test(String(b.language))) errors.language = 'like pt-PT';
         if (b.title != null && (typeof b.title !== 'string' || b.title.length > 200)) errors.title = 'string, max 200';
@@ -131,8 +192,15 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         const existing = meetings.get(sidForUuid(b.uuid));
         if (existing && platformStatus(existing.meta.status) !== 'failed') {
             if (existing.meta.meetingUrl !== b.join_url) return res.status(409).json({ error: 'uuid already used for another join_url' });
-            // Idempotent retry from the platform: same answer, no second bot.
-            return res.status(200).json({ bot_id: existing.meta.botId || null, avatar_url: avatarUrlFor(existing.meta), existing: true });
+            // Idempotent retry from the platform: no second bot. The platform may have rotated its callback
+            // token (or URL) since: the retry carries the current ones.
+            existing.updateCallback(b.callback_url, b.callback_token);
+            // Recall still creating the bot (e.g. waiting out a 507): not known yet, ask again later.
+            if (existing.meta.creating) return res.status(202).json({ status: 'joining', bot_id: null, existing: true });
+            return res.status(201).json({ bot_id: existing.meta.botId || null, avatar_url: avatarUrlFor(existing.meta), existing: true });
+        }
+        if (activeCount(existing) >= config.maxMeetings) {
+            return res.status(503).set('Retry-After', '60').json({ error: `worker busy: ${config.maxMeetings} meetings already joining or live` });
         }
         const m = await launchMeeting({
             meetingUrl: b.join_url, gpu: b.variant === 'web_gpu', proactive: o.proactive_chat !== false,
@@ -144,6 +212,25 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         });
         if (!m.meta.botId) return res.status(502).json({ error: 'recall: ' + (m.meta.error || 'create bot failed'), status: 'failed' });
         res.status(201).json({ bot_id: m.meta.botId, avatar_url: avatarUrlFor(m.meta) });
+    });
+
+    // Retention, platform side: once the platform copied the artifacts it deletes the worker's copy.
+    api.delete('/meetings/:uuid', (req, res) => {
+        const m = byUuid(req, res);
+        if (!m) return;
+        if (!['ended', 'failed'].includes(platformStatus(m.meta.status))) {
+            return res.status(409).json({ error: 'meeting still joining or live: leave first' });
+        }
+        deleteMeeting(m, 'platform DELETE');
+        res.status(204).end();
+    });
+
+    api.post('/kb/reload', (req, res) => {
+        try {
+            res.json({ ok: true, kb_chunks: reloadKb() });
+        } catch (e) {
+            res.status(500).json({ error: 'kb.json unreadable: ' + e.message.slice(0, 200), kb_chunks: kbSize() });
+        }
     });
 
     api.get('/meetings/:uuid', (req, res) => {
@@ -201,7 +288,8 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
 
     // ---------- public: Recall webhooks ----------
     app.post('/webhook/recall', express.json({ limit: '5mb' }), (req, res) => {
-        if (!safeEq(req.query.token, config.webhookSecret)) return res.status(403).send('forbidden');
+        // Recall does not sign these: the secret in the URL is the gate.
+        if (!safeEq(req.query.token, config.webhookSecret)) return res.status(401).send('unauthorized');
         res.sendStatus(200);
         const msg = req.body || {};
         const m = findByBot(msg.data?.bot?.id) || meetings.get(String(req.query.sid || ''));
@@ -213,7 +301,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
     // ---------- public, token-gated: avatar page + its static assets ----------
     const avatarOk = (q) => {
         const m = meetings.get(String(q.s || ''));
-        return m && safeEq(q.t, m.meta.avatarToken) ? m : null;
+        return m && m.avatarAllowed() && safeEq(q.t, m.meta.avatarToken) ? m : null;
     };
     app.get('/avatar', (req, res) => {
         if (!avatarOk(req.query)) return res.status(403).send('forbidden');
@@ -244,7 +332,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
             kind = 'avatar';
         }
         if (!kind) {
-            socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+            socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
             return socket.destroy();
         }
         wss.handleUpgrade(req, socket, head, (ws) => {
@@ -285,13 +373,20 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
     }
     let pollTimer = null;
     if (config.pollMs > 0) pollTimer = setInterval(pollAll, config.pollMs);
+    let sweepTimer = null;
+    if (config.pollMs > 0) {
+        sweep();
+        sweepTimer = setInterval(() => sweep(), 24 * 60 * 60 * 1000);
+        sweepTimer.unref?.();
+    }
 
     const worker = {
-        app, server, meetings, launchMeeting, cancelMeeting, pollAll, invites,
+        app, server, meetings, launchMeeting, cancelMeeting, pollAll, sweep, invites,
         byUuid: (uuid) => meetings.get(sidForUuid(uuid)),
         listen: (port = config.port) => new Promise((r) => server.listen(port, () => r(server.address().port))),
         async close() {
             if (pollTimer) clearInterval(pollTimer);
+            if (sweepTimer) clearInterval(sweepTimer);
             for (const m of meetings.values()) m.close();
             for (const c of wss.clients) c.terminate();
             await new Promise((r) => server.close(() => r()));

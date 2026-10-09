@@ -5,7 +5,7 @@
 import { config, assertConfig } from './lib/config.js';
 import * as store from './lib/store.js';
 import { createWorker } from './lib/app.js';
-import { kbSize } from './lib/kb.js';
+import { kbSize, reloadKb } from './lib/kb.js';
 
 assertConfig();
 const worker = createWorker();
@@ -24,6 +24,11 @@ if (config.invites) {
 
 const port = await worker.listen(config.port);
 console.log(`mida-meet worker listening on ${port}; ${worker.meetings.size} meetings; kb ${kbSize()} chunks; legacy admin ${config.legacyAdmin ? 'on' : 'off'}; invites ${config.invites ? 'on' : 'off'}`);
+
+// Knowledge base: copy a new DATA_DIR/kb.json in place, then `kill -HUP <pid>` (or POST /api/kb/reload).
+process.on('SIGHUP', () => {
+    try { console.log(`SIGHUP: knowledge base reloaded, ${reloadKb()} chunks`); } catch (e) { console.error('SIGHUP: kb reload failed: ' + e.message); }
+});
 
 for (const sig of ['SIGTERM', 'SIGINT']) {
     process.on(sig, () => {

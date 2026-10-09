@@ -18,18 +18,42 @@ A meeting is keyed by the platform's `uuid` (on disk it is the same hex without 
 
 | Method and path | Body | Answer |
 |---|---|---|
-| `POST /api/meetings` | `{uuid, title, platform, join_url (https), variant: web_gpu\|web_4_core, language: "pt-PT", callback_url, callback_token, options: {proactive_chat, mute}, join_at?}` | `201 {bot_id, avatar_url}`; same uuid again → `200` same bot (idempotent; `409` if the join_url differs); `422` invalid; `502` Recall refused (the meeting is `failed`, a later create with the same uuid retries) |
+| `POST /api/meetings` | `{uuid, title, platform, join_url (https), variant: web_gpu\|web_4_core, language: "pt-PT", callback_url (https), callback_token, options: {proactive_chat, mute}, join_at?}` | `201 {bot_id, avatar_url}` (see «Creating» below); `202 {status: "joining", bot_id: null}` while Recall is still creating that uuid's bot; `409` uuid already used for another join_url; `422` invalid; `502` Recall refused; `503` worker full (`MIDA_MEET_MAX_MEETINGS`, `Retry-After: 60`) |
 | `POST /api/meetings/{uuid}/actions` | `{action: mute\|unmute\|suggestions_on\|suggestions_off\|leave\|say\|simulate, text?, speaker?}` (`text` required for say/simulate) | `200 {ok, state}`; `404` unknown uuid; `422` bad action; `502` Recall error (leave) |
 | `GET /api/meetings/{uuid}` | | state: `{uuid, status, recall_status, bot_id, started_at, ended_at, muted, suggestions, participants, avatars, stt, last_event_at, minutes_status, error, usage}` |
-| `GET /api/meetings/{uuid}/artifacts/{recording\|transcript\|minutes}` | | streamed body (`video/mp4`, `text/plain`, `text/markdown`) or `404` until it exists |
-| `GET /healthz` (no auth) | | `{ok, meetings: {live, joining, total}}` |
+| `GET /api/meetings/{uuid}/artifacts/{recording\|transcript\|minutes}` | | streamed body (`video/mp4`, `text/plain`, `text/markdown`) of the current session, or `404` until it exists |
+| `DELETE /api/meetings/{uuid}` | | `204`: every file of the meeting is deleted (call it once the platform copied the artifacts); `409` while joining/live |
+| `POST /api/kb/reload` | | `{ok, kb_chunks}` after re-reading `DATA_DIR/kb.json`; `500` if the file is broken (the previous base stays) |
+| `GET /healthz` (no auth) | | `{ok, kb_chunks, kb_empty, meetings: {live, joining, total}}` |
 
 `status` is the platform's vocabulary: `joining` (created, scheduled, joining, waiting room), `live` (in the
 call), `ended` (call ended, done, cancelled), `failed` (Recall fatal, or the bot could not be created).
+The worker never sends `scheduled`: a bot with a future `join_at` is `joining` here, and the platform
+derives «agendadas» from its own `join_at`.
 `simulate` feeds a sentence through exactly the same path as live speech (testing without a call).
 
-Unchanged from the prototype: `POST /webhook/recall?token=$WEBHOOK_SECRET&sid=…`, `/ws/recall` (same token),
-`/avatar?s=…&t=…` and `/ws/avatar` (per-meeting avatar token; the page gets mp3 + visemes, never a key).
+Creating, retries and failures:
+- The create waits for Recall. If Recall has no capacity (507) that can take up to
+  `RECALL_CAPACITY_RETRIES × RECALL_CAPACITY_RETRY_MS` (5 min by default). A platform that gives up earlier can
+  POST the same body again: `202 {status: "joining", bot_id: null}` while the first create is still running,
+  then `201 {bot_id, avatar_url, existing: true}` once the bot exists. A repeat never creates a second bot.
+- Every repeat also replaces the stored `callback_url` and `callback_token`, so a rotated token takes effect at
+  once, even for callbacks already queued.
+- After `failed` (Recall refused the bot, Recall `fatal`, or the bot was deleted at Recall), a POST with the
+  same uuid creates a new bot in a clean session. The old session's files move to
+  `DATA_DIR/meetings/<sid>/sessions/<n>/`. Artifacts and minutes only ever come from the current session.
+
+Retention: `DELETE` removes everything at once. A daily sweep deletes meetings that have been `ended` or
+`failed` for longer than `MIDA_MEET_RETENTION_DAYS`. Meeting folders are `0700` and their files `0600`
+(they hold the callback token).
+
+Recall entry points:
+- `POST /webhook/recall?token=$WEBHOOK_SECRET&sid=…` and `/ws/recall` use the same token. Recall does not
+  sign these calls, so the secret in the URL is the gate: it is compared in constant time, and a missing or
+  wrong secret gets `401`.
+- `/avatar?s=…&t=…` and `/ws/avatar` use a per-meeting avatar token. The page gets mp3 and visemes, never a
+  key. The token stops working once the meeting is `ended` or `failed`: open sockets are closed and both the
+  page and a reconnect are refused.
 
 ## Callbacks (worker → platform)
 
@@ -61,15 +85,29 @@ creation), JSON, header `X-Mida-Meet-Delivery: <uuid>:<n>` (same value on every 
   arrive within `MIDA_MEET_TRANSCRIPT_WAIT_MS` (or Recall reports it failed), the minutes are written from the
   live Azure transcript and `transcript_ready` is `false`.
 
-Delivery: a per-meeting outbox in `DATA_DIR/meetings/<sid>/outbox.json`, written before any attempt, sent in
-order (one request in flight per meeting), removed only on `2xx`. `409` counts as delivered (duplicate),
-`410` drops the item (the platform no longer knows the meeting), anything else (5xx, other 4xx, timeout,
-network) retries with exponential backoff (`MIDA_MEET_CALLBACK_RETRY_MS` doubling up to
-`MIDA_MEET_CALLBACK_RETRY_MAX_MS`), forever. A restart resumes from the file.
+After the minutes, one last `state` goes out with the full `usage` (the minutes also cost LLM tokens), and
+`minutes` carries `usage` too. If the recording was not available yet when the minutes went out, it is tried
+once more on the next poll.
+
+Delivery uses a per-meeting outbox in `DATA_DIR/meetings/<sid>/outbox.json`. Each item is written to the file
+before any attempt, items are sent in order (one request in flight per meeting), and a restart resumes from
+the file. Event `text` is capped at 2000 characters.
+
+| Platform answer | What happens to the item |
+|---|---|
+| `2xx` | Delivered and removed. |
+| `409` | Counts as delivered (duplicate). |
+| `410` | Dropped: the platform no longer knows the meeting. |
+| Any other `4xx` (not `408`/`429`) | The platform rejects the payload. Dropped after `MIDA_MEET_CALLBACK_CLIENT_ERROR_ATTEMPTS` (3) attempts, so one bad item never blocks the meeting's later callbacks. |
+| `5xx`, `408`, `429`, timeout, network error | Exponential backoff (`MIDA_MEET_CALLBACK_RETRY_MS` doubling up to `MIDA_MEET_CALLBACK_RETRY_MAX_MS`). Dropped once the item is older than `MIDA_MEET_CALLBACK_GIVE_UP_MS` (6 h). |
+
+Every drop is logged and becomes an `error` event. If that event itself cannot be delivered, it is only
+logged, so drop notices never loop.
 
 ## Environment
 
 Secrets only ever come from the environment (in development-central, an env file outside the repo). None has a default.
+A blank numeric variable counts as unset and uses the default. So do non-numeric and negative values.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -100,11 +138,37 @@ Secrets only ever come from the environment (in development-central, an env file
 | `MIDA_MEET_CALLBACK_RETRY_MS` | `1000` | First retry delay |
 | `MIDA_MEET_CALLBACK_RETRY_MAX_MS` | `300000` | Retry delay cap |
 | `MIDA_MEET_CALLBACK_TIMEOUT_MS` | `15000` | Timeout per callback request |
+| `MIDA_MEET_CALLBACK_GIVE_UP_MS` | `21600000` (6 h) | A callback still failing (5xx/408/429/network) after this long is dropped |
+| `MIDA_MEET_CALLBACK_CLIENT_ERROR_ATTEMPTS` | `3` | Attempts before a callback the platform rejects (4xx) is dropped |
+| `MIDA_MEET_RETENTION_DAYS` | `30` | The daily sweep deletes `ended`/`failed` meetings older than this |
+| `MIDA_MEET_MAX_MEETINGS` | `5` | Meetings joining or live at once; one more create gets `503` |
+| `MIDA_MEET_ALLOW_HTTP` | off | `1` = accept `http://` callback URLs for 127.0.0.1/localhost only (local dev, tests) |
 | `MIDA_MEET_LEGACY_ADMIN` | off | `1` = serve the prototype's admin panel on `/` (basic auth) |
 | `ADMIN_USER` / `ADMIN_PASSWORD` | `andre` / (required with the flag) | Basic auth of that panel |
 | `MIDA_MEET_INVITES` | off | `1` = IMAP auto-join by invitation (prototype feature) |
 | `MIDA_IMAP_HOST` / `MIDA_IMAP_PORT` / `MIDA_IMAP_USER` / `MIDA_IMAP_PASSWORD` | – / `993` / – / – | Mailbox polled by the invites feature |
 | `MIDA_INVITE_ALLOWLIST` | `*@lfimovida.pt,global@outsmartis.com` | Who may invite Mida |
+
+## Knowledge base
+
+`DATA_DIR/kb.json` is a JSON array of `{src, h, c, e}` items: source title, heading, text, and an embedding
+(float[1536], `text-embedding-3-small`, the same as the platform's Mida). Nothing in this worker builds it
+and nothing provisions it, so a fresh volume runs with **0 chunks**. `/healthz` then shows `kb_chunks: 0`,
+`kb_empty: true`, and the log warns at the first search.
+
+Where the current base comes from: the prototype's `/opt/mida-meet/data/kb.json` on development-central has
+643 chunks from 11 sources:
+- 641 chunks from the platform's `mida_document_chunks` (`mida_documents` = Real Vida Condições Gerais and
+  Informações Pré-Contratuais: Saúde, Saúde Único, Acidentes Pessoais Global, Vida Pleno, Vida Habitação).
+  `src` = `«title» — «Condições Gerais|Informações Pré-Contratuais» («version»)`, `h` = `heading`.
+- 2 chunks from `manual_article_chunks` of the general manual article «Introdução ao portal»
+  (`src` = `Manual: «title»`).
+
+It holds public documents only: no client, proposal or person data.
+
+To install it: copy that file into the worker's `DATA_DIR` (owner uid 1000), then run `POST /api/kb/reload`
+or `kill -HUP <pid>`. Check that `/healthz` reports `kb_chunks: 643`. Regenerating it from the platform
+(an artisan export of those two tables) is for P3, next to the deploy.
 
 ## Run
 
@@ -127,6 +191,8 @@ cd tools/mida-meet && npm test      # any Node >= 20 (Node >= 21 no longer accep
 ```
 
 No network: Recall and Azure are fakes (`test-support/harness.mjs`), the platform is a local HTTP server.
-`test/api.test.mjs` (auth, create → state callbacks, actions routing, artifacts), `test/outbox.test.mjs`
-(retry, order, restart), `test/replay.mjs` (two meetings at once from the recorded streams in
+`test/api.test.mjs` (auth, create → state callbacks, actions routing, artifacts), `test/lifecycle.test.mjs`
+(Recall secrets, 202/token rotation, clean session after failure, usage after minutes, recording retry,
+deleted bot, DELETE + TTL sweep, URL rules, capacity, file modes, avatar token after the end, KB reload),
+`test/config.test.mjs` (blank env), `test/outbox.test.mjs` (retry, order, restart, drop rules), `test/replay.mjs` (two meetings at once from the recorded streams in
 `test/fixtures/`, regenerated with `node scripts/make-replay-fixtures.mjs`), `test/invites.test.mjs`.

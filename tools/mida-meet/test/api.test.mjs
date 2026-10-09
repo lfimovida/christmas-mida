@@ -66,7 +66,8 @@ test('create → Recall bot (EU base, variant, avatar page) → state callbacks 
     // Retrying the same create is idempotent: same bot, no second Recall call.
     const n = recall.calls.create.length;
     const again = await w.api('POST', '/api/meetings', h.createBody(u, platform, { variant: 'web_4_core' }));
-    assert.equal(again.status, 200);
+    assert.equal(again.status, 201);
+    assert.equal(again.json.existing, true);
     assert.equal(again.json.bot_id, r.json.bot_id);
     assert.equal(recall.calls.create.length, n);
     assert.equal((await w.api('POST', '/api/meetings', h.createBody(u, platform, { join_url: 'https://zoom.us/j/other' }))).status, 409);

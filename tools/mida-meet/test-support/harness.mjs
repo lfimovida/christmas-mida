@@ -24,6 +24,8 @@ Object.assign(process.env, {
     MIDA_MEET_CALLBACK_TIMEOUT_MS: '2000',
     MIDA_MEET_TRANSCRIPT_WAIT_MS: '600000',
     RECALL_CAPACITY_RETRIES: '1',
+    MIDA_MEET_ALLOW_HTTP: '1', // the fake platform listens on http://127.0.0.1
+    MIDA_MEET_MAX_MEETINGS: '50',
 });
 for (const k of ['RECALL_API_KEY', 'MIDA_AZURE_API_KEY', 'MIDA_SPEECH_KEY', 'MIDA_MEET_LEGACY_ADMIN', 'MIDA_MEET_INVITES', 'RECALL_BASE']) delete process.env[k];
 
@@ -49,7 +51,7 @@ export async function waitFor(fn, { timeout = 10000, every = 20, what = 'conditi
 }
 
 // ---------- fake Recall ----------
-export function fakeRecall({ failCreate = false } = {}) {
+export function fakeRecall({ failCreate = false, gate = null } = {}) {
     let n = 0;
     const bots = new Map();
     const calls = { create: [], leave: [], delete: [], chat: [] };
@@ -58,6 +60,7 @@ export function fakeRecall({ failCreate = false } = {}) {
         bots, calls,
         async createBot(payload) {
             calls.create.push(payload);
+            if (gate) await gate; // hold the create (like Recall's 507 capacity wait)
             if (failCreate) throw new Error('Recall POST /bot/ -> 400: fake failure');
             const id = `bot-${++n}-${payload.metadata.sid.slice(0, 6)}`;
             bots.set(id, { id, status_changes: [statusChange('ready')], recordings: [] });
@@ -65,12 +68,13 @@ export function fakeRecall({ failCreate = false } = {}) {
         },
         async getBot(id) {
             const b = bots.get(id);
-            if (!b) throw new Error('no such bot');
+            if (!b) throw Object.assign(new Error(`Recall GET /bot/${id}/ -> 404`), { status: 404 });
             return structuredClone(b);
         },
         async deleteBot(id) { calls.delete.push(id); },
         async leaveCall(id) { calls.leave.push(id); },
         async sendChat(id, message) { calls.chat.push({ id, message }); },
+        forget(id) { bots.delete(id); },
         setStatus(id, code) { bots.get(id).status_changes.push(statusChange(code)); },
         setMedia(id, { transcriptUrl = null, videoUrl = null }) {
             bots.get(id).recordings = [{ media_shortcuts: {
