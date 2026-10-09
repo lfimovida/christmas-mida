@@ -222,6 +222,7 @@ class MidaController extends Controller
             ->whereIn('role', ['user', 'assistant'])
             ->orderBy('created_at')->orderBy('id')
             ->get(['id', 'role', 'content', 'content_format', 'tool_calls', 'created_at']);
+        app(\App\Services\Mida\MidaFragmentStore::class)->prepareMessages($messages);
 
         return response()->json([
             'conversation' => $conversation->only(['id', 'title']),
@@ -240,8 +241,11 @@ class MidaController extends Controller
         try {
             $assistant = $chat->send($conversation, Auth::user(), $validated['message']);
         } catch (RuntimeException $e) {
-            // Expected, user-facing failures (timeout, provider down, etc.).
-            return response()->json(['message' => \App\Services\Mida\MidaProviderException::publicMessage($e instanceof \App\Services\Mida\MidaProviderException ? $e->status : null)], 503);
+            if (! $e instanceof \App\Services\Mida\MidaProviderException) {
+                app(MidaErrorReporter::class)->captureTurnFailure($e, Auth::user(), $conversation->id, 'send');
+            }
+
+            return response()->json(['message' => \App\Services\Mida\MidaProviderException::publicFailure($e)], 503);
         } catch (\Throwable $e) {
             app(MidaErrorReporter::class)->captureTurnFailure($e, Auth::user(), $conversation->id, 'send');
 
@@ -312,9 +316,10 @@ class MidaController extends Controller
                     'navigation' => $assistant->navigation,
                 ]);
             } catch (RuntimeException $e) {
-                // Expected, user-facing failures (timeout, provider down). Already
-                // reported to GlitchTip by MidaChatService with the Azure status.
-                $emit('error', ['message' => \App\Services\Mida\MidaProviderException::publicMessage($e instanceof \App\Services\Mida\MidaProviderException ? $e->status : null)]);
+                if (! $e instanceof \App\Services\Mida\MidaProviderException) {
+                    app(MidaErrorReporter::class)->captureTurnFailure($e, $user, $conversation->id, 'stream');
+                }
+                $emit('error', ['message' => \App\Services\Mida\MidaProviderException::publicFailure($e)]);
             } catch (\Throwable $e) {
                 app(MidaErrorReporter::class)->captureTurnFailure($e, $user, $conversation->id, 'stream');
 

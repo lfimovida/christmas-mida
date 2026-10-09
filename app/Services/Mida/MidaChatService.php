@@ -61,7 +61,7 @@ class MidaChatService
             throw new RuntimeException('A conversa já não está disponível.');
         }
 
-        $carried = MidaProvenance::carried($conversation);
+        $carried = MidaProvenance::carried($conversation, $userText);
         $store = app(MidaFragmentStore::class);
         $snapshots = $carried === [] ? [] : $store->snapshot($carried, $user);
         // Clear navigation commands must execute, not rely on the model
@@ -89,7 +89,7 @@ class MidaChatService
         }
 
         $memoryVersions = [];
-        $messages = $this->promptMessages($conversation, $user, $userText, $memoryVersions);
+        $messages = $this->promptMessages($conversation, $user, $userText, $memoryVersions, $carried);
         $sources = [];
         $memoryNotices = [];
 
@@ -105,8 +105,22 @@ class MidaChatService
         $navigation = null;
         $navigationWasEmitted = false;
         $bufferedDeltas = [];
-        $buffer = $emit === null ? null : function (string $event, array $data) use (&$bufferedDeltas): void {
+        $liveDeltas = false;
+        // Unlinked historical text can still contain private data. Until legacy
+        // provenance is known, only a fresh conversation is eligible for live deltas.
+        $liveHistorySafe = ! $conversation->messages()->exists();
+        $buffer = $emit === null ? null : function (string $event, array $data) use (&$bufferedDeltas, &$processIds, &$memoryVersions, $carried, $emit, $conversation, $user, &$liveDeltas, $liveHistorySafe): void {
             if ($event === 'delta') {
+                if ($liveHistorySafe && $processIds === [] && $carried === [] && $memoryVersions === []) {
+                    if (! MidaConversation::whereKey($conversation->id)->where('user_id', $user->id)->exists()
+                        || ($user->exists && (! ($fresh = $user->fresh()) || $fresh->hasRole('Inactive')))) {
+                        throw new RuntimeException('A conversa já não está disponível.');
+                    }
+                    $emit($event, $data);
+                    $liveDeltas = true;
+
+                    return;
+                }
                 $bufferedDeltas[] = $data;
             }
         };
@@ -116,7 +130,7 @@ class MidaChatService
                 throw new RuntimeException('O pedido demorou demasiado tempo. Tente uma pergunta mais simples.');
             }
 
-            // Buffer generation until lifecycle has been revalidated; a delta cannot be recalled.
+            // Private/history-derived deltas wait for lifecycle validation.
             $response = $this->ask($messages, $toolDefs, $buffer, $user, $conversation);
             $totalTokens += $response['total_tokens'];
 
@@ -151,11 +165,11 @@ class MidaChatService
 
                 $args = json_decode($tc['arguments'], true);
                 $memoryContextChanged = false;
-                $runTool = function () use ($tc, $args, $user, $conversation, $userText, &$messages, &$memoryVersions, &$memoryContextChanged) {
+                $runTool = function () use ($tc, $args, $user, $conversation, $userText, $carried, &$messages, &$memoryVersions, &$memoryContextChanged) {
                     $result = $this->tools->execute($tc['name'], is_array($args) ? $args : [], $user);
                     if ($result['ok'] && in_array($tc['name'], ['remember', 'forget'], true)) {
                         // The old prompt is no longer a valid source after our own mutation.
-                        $messages = $this->promptMessages($conversation, $user, $userText, $memoryVersions);
+                        $messages = $this->promptMessages($conversation, $user, $userText, $memoryVersions, $carried);
                         $memoryContextChanged = true;
                     }
 
@@ -184,7 +198,9 @@ class MidaChatService
                     $processIds[$processId] = true;
                 }
                 foreach (MidaProvenance::toolSources($tc['name'], is_array($args) ? $args : [], $result) as $source) {
-                    $sources[] = $source;
+                    if (! in_array($source, $sources, true)) {
+                        $sources[] = $source;
+                    }
                 }
                 // Capture lifecycle before the next provider call. A previously revoked process cannot
                 // acquire a fresh token just because its old tool result arrived late.
@@ -223,6 +239,12 @@ class MidaChatService
                     // Sibling calls were generated from the superseded prompt too.
                     continue 2;
                 }
+            }
+            // Counts and list rows already have server-owned presentation.
+            // They require no per-process model generation or discarded final.
+            if ($sources !== [] && $carried === [] && collect($sources)->every(fn ($source) => $source['deterministic'] ?? false)) {
+                $final = ['content' => ''];
+                break;
             }
         }
 
@@ -359,7 +381,7 @@ class MidaChatService
 
         $assistant->navigation = $navigation;
 
-        if ($emit && ! $navigationWasEmitted) {
+        if ($emit && ! $navigationWasEmitted && ! ($liveDeltas && $dependencies === [] && $memoryVersions === [])) {
             if ($dependencies === [] && $memoryVersions === [] && $bufferedDeltas !== []) {
                 foreach ($bufferedDeltas as $delta) {
                     $emit('delta', $delta);
@@ -372,12 +394,18 @@ class MidaChatService
         return $assistant;
     }
 
-    private function promptMessages(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, array &$memoryVersions): array
+    private function promptMessages(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, array &$memoryVersions, array $processContext = []): array
     {
         $store = app(MidaFragmentStore::class);
         $historyRows = $conversation->messages()
             ->orderBy('created_at')->orderBy('id')
             ->get();
+        $store->prepareMessages($historyRows);
+        $links = \Illuminate\Support\Facades\DB::table('mida_message_proposals')->whereIn('mida_message_id', $historyRows->modelKeys())
+            ->get()->groupBy('mida_message_id');
+        // Preserve general history on new topics without importing unrelated
+        // process data into their generation context.
+        $historyRows = $historyRows->filter(fn ($row) => ($links[$row->id] ?? collect())->every(fn ($link) => in_array((int) $link->proposal_id, $processContext, true)));
         $memoryVersions = [];
         foreach ($historyRows as $row) {
             foreach (($row->tool_calls['memory_versions'] ?? []) as $id => $version) {
@@ -417,7 +445,13 @@ class MidaChatService
     {
         $store = app(MidaFragmentStore::class);
         $groups = [];
+        $fragments = [];
         foreach ($sources as $source) {
+            if ($source['deterministic'] ?? false) {
+                $fragments[] = ['proposal_id' => $source['proposal_id'], 'content' => $source['content']];
+
+                continue;
+            }
             $groups[$source['proposal_id'] ?? 0][] = $source['content'];
         }
         foreach ($snapshots as $id => $version) {
@@ -425,6 +459,9 @@ class MidaChatService
                 throw new RuntimeException('O pedido demorou demasiado tempo. Tente uma pergunta mais simples.');
             }
             if (! $store->current($id, $version, $user)) {
+                continue;
+            }
+            if (! isset($groups[$id]) && collect($sources)->contains(fn ($source) => ($source['deterministic'] ?? false) && ($source['proposal_id'] ?? null) === $id)) {
                 continue;
             }
             $history = MidaProvenance::history($conversation, $id);
@@ -465,8 +502,7 @@ class MidaChatService
     /**
      * One provider round-trip, streamed or not, with the failure reported to
      * GlitchTip before it is re-thrown for the caller to turn into a PT-PT
-     * message. The exception itself is untouched: the user-facing text and the
-     * 503 behaviour stay exactly as they were.
+     * message. Public errors expose only fixed operational messages.
      */
     private function ask(#[\SensitiveParameter] array $messages, #[\SensitiveParameter] array $tools, ?callable $emit, #[\SensitiveParameter] User $user, #[\SensitiveParameter] MidaConversation $conversation): array
     {
@@ -502,7 +538,7 @@ class MidaChatService
             if ($e instanceof MidaProviderException) {
                 throw new MidaProviderException(MidaProviderException::publicMessage($e->status), $e->status);
             }
-            throw new RuntimeException('Não foi possível concluir o pedido da Mida. Tente novamente.');
+            throw new MidaProviderException(MidaProviderException::publicFailure($e));
         }
     }
 

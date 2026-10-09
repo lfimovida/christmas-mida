@@ -35,6 +35,10 @@ final class MidaProvenance
             return [['proposal_id' => $ids[0] ?? null, 'content' => $result['content']]];
         }
         $sources = [];
+        if ($tool === 'list_processes') {
+            $sources[] = ['proposal_id' => null, 'deterministic' => true,
+                'content' => 'Foram encontrados '.(int) ($decoded['total_matching'] ?? 0).' processos; apresentados '.count($decoded['processes'] ?? []).'.'];
+        }
         foreach ($decoded[$collection] ?? [] as $row) {
             $id = match ($tool) {
                 'list_processes' => (int) ($row['id'] ?? 0),
@@ -46,17 +50,27 @@ final class MidaProvenance
             if (! $id) {
                 continue;
             }
-            $sources[] = ['proposal_id' => $id ?: null, 'content' => json_encode([$collection => [$row]], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];
+            $sources[] = ['proposal_id' => $id ?: null, 'deterministic' => $tool === 'list_processes',
+                'content' => $tool === 'list_processes'
+                    ? '- '.implode(' — ', array_filter(array_map(static fn ($value) => str_replace(["\r", "\n"], ' ', (string) $value),
+                        [$row['number'] ?? $id, $row['stage'] ?? null, $row['priority'] ?? null, $row['assigned_to'] ?? null])))
+                    : json_encode([$collection => [$row]], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];
         }
 
         return $sources;
     }
 
-    public static function carried(MidaConversation $conversation): array
+    public static function carried(MidaConversation $conversation, ?string $question = null): array
     {
+        // A new topic does not inherit every process ever visited in this chat.
+        if ($question !== null && preg_match('/^(?:olá[.!\s]*|obrigad[oa][.!\s]*|como\b.*\b(?:crio|criar|posso|funciona|abro|abrir)\b.*\b(?:lead|processo|calendário|comissões|Mida)\b.*)$/iu', $question)
+            && ! preg_match('/\b(?:este|esse|esta|essa|anterior|mesmo)\b/iu', $question)) {
+            return [];
+        }
+        $last = $conversation->messages()->where('role', 'assistant')->orderByDesc('id')->value('id');
+
         return DB::table('mida_message_proposals')
-            ->join('mida_messages', 'mida_messages.id', '=', 'mida_message_proposals.mida_message_id')
-            ->where('mida_messages.conversation_id', $conversation->id)
+            ->where('mida_message_id', $last)
             ->distinct()->pluck('proposal_id')->map(fn ($id) => (int) $id)->all();
     }
 

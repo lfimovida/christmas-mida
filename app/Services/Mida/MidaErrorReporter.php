@@ -4,6 +4,9 @@ namespace App\Services\Mida;
 
 use App\Models\User;
 use Illuminate\Support\Facades\Log;
+use Sentry\ExceptionDataBag;
+use Sentry\Frame;
+use Sentry\Stacktrace;
 use Throwable;
 
 /**
@@ -30,24 +33,65 @@ class MidaErrorReporter
     public static function boundedEvent(#[\SensitiveParameter] \Sentry\Event $event): \Sentry\Event
     {
         $message = $event->getMessage() ?? '';
-        if (! str_starts_with($message, 'Mida') && ! str_starts_with($message, 'Azure OpenAI')
-            && ! in_array($message, ['Unhandled application exception', 'Application Error'], true)) {
+        $isMida = str_starts_with($message, 'Mida') || str_starts_with($message, 'Azure OpenAI')
+            || isset($event->getTags()['mida.kind']);
+        if (! $isMida) {
             return $event;
         }
 
         // Build a fresh event after all SDK processors: no inherited request,
         // exception, SQL breadcrumbs, credentials or arbitrary scope context.
         $safe = \Sentry\Event::createEvent($event->getId());
-        $safe->setMessage(in_array($message, ['Unhandled application exception', 'Application Error'], true)
-            ? 'Unhandled application exception' : 'Mida operation failed.');
+        $safe->setMessage('Mida operation failed.');
         $safe->setLevel($event->getLevel());
         $safe->setEnvironment($event->getEnvironment());
         $safe->setRelease($event->getRelease());
-        foreach (['mida.azure_status', 'mida.streaming'] as $key) {
+        $exceptions = [];
+        foreach ($event->getExceptions() as $exception) {
+            $frames = [];
+            if ($exception->getStacktrace()) {
+                foreach ($exception->getStacktrace()->getFrames() as $frame) {
+                    $frames[] = new Frame($frame->getFunctionName(), $frame->getFile(), $frame->getLine(), null, $frame->getAbsoluteFilePath(), [], $frame->isInApp());
+                }
+            }
+            $exceptions[] = new ExceptionDataBag(
+                new \RuntimeException('Mida operation failed.'),
+                $frames === [] ? null : new Stacktrace($frames),
+            );
+            $exceptions[array_key_last($exceptions)]->setType($exception->getType());
+        }
+        if ($exceptions !== []) {
+            $safe->setExceptions($exceptions);
+        }
+        foreach (['mida.kind', 'mida.tool', 'mida.provider', 'mida.stage', 'mida.exception', 'mida.azure_status', 'mida.streaming'] as $key) {
             $value = $event->getTags()[$key] ?? null;
-            if (is_string($value) && preg_match('/^(?:[1-5][0-9]{2}|true|false)$/', $value)) {
+            if (! is_string($value)) {
+                continue;
+            }
+            $valid = match ($key) {
+                'mida.kind' => in_array($value, ['tool', 'provider', 'turn'], true),
+                'mida.tool' => MidaToolRegistry::isKnownTool($value),
+                'mida.provider' => in_array($value, ['azure'], true),
+                'mida.stage' => in_array($value, ['turn', 'send', 'persist', 'stream', 'memory_recall', 'runtime', 'validation', 'unhandled'], true),
+                'mida.exception' => class_exists($value, false) && is_a($value, Throwable::class, true),
+                'mida.azure_status' => preg_match('/^[1-5][0-9]{2}$/', $value) === 1,
+                'mida.streaming' => in_array($value, ['true', 'false'], true),
+                default => false,
+            };
+            if ($valid) {
                 $safe->setTag($key, $value);
             }
+        }
+
+        $context = $event->getContexts()['mida'] ?? [];
+        $technical = [];
+        foreach (['user_id', 'conversation_id'] as $key) {
+            if (isset($context[$key]) && is_int($context[$key]) && $context[$key] > 0) {
+                $technical[$key] = $context[$key];
+            }
+        }
+        if ($technical !== []) {
+            $safe->setContext('mida', $technical);
         }
 
         return $safe;
@@ -121,16 +165,22 @@ class MidaErrorReporter
         // fallback when GlitchTip is unreachable and the only trail in tests.
         Log::error($logMessage, array_merge($tags, [
             'error_class' => $e::class,
+            'error_file' => $e->getFile(),
+            'error_line' => $e->getLine(),
+            'error_code' => is_numeric($e->getCode()) ? (int) $e->getCode() : null,
+            'trace' => array_map(static fn ($frame) => array_intersect_key($frame, array_flip(['file', 'line', 'class', 'function'])), $e->getTrace()),
             'user_id' => $user?->id,
             'conversation_id' => $conversationId,
         ]));
 
-        $this->safely(function () use ($tags, $user, $conversationId) {
+        $tags['mida.exception'] = $e::class;
+
+        $this->safely(function () use ($e, $tags, $user, $conversationId) {
             if (! function_exists('\Sentry\captureException') || ! function_exists('\Sentry\configureScope')) {
                 return;
             }
 
-            \Sentry\configureScope(function (\Sentry\State\Scope $scope) use ($tags, $user, $conversationId) {
+            \Sentry\withScope(function (\Sentry\State\Scope $scope) use ($e, $tags, $user, $conversationId) {
                 foreach ($tags as $key => $value) {
                     $scope->setTag($key, (string) $value);
                 }
@@ -140,11 +190,8 @@ class MidaErrorReporter
                     'role' => $this->role($user),
                     'conversation_id' => $conversationId,
                 ], fn ($v) => $v !== null));
+                \Sentry\captureException($e);
             });
-
-            if (function_exists('\\Sentry\\captureMessage')) {
-                \Sentry\captureMessage('Mida operation failed.');
-            }
         });
     }
 
@@ -181,9 +228,16 @@ class MidaErrorReporter
 
     private function safeIdentifier(#[\SensitiveParameter] string $value): string
     {
-        $allowed = ['azure', 'tool', 'turn', 'stream', 'get_process', 'list_processes', 'list_leads', 'list_notifications'];
+        $allowed = [
+            'azure', 'tool', 'turn', 'send', 'stream', 'persist', 'memory_recall', 'runtime', 'validation', 'unhandled',
+            'get_process', 'list_processes', 'list_leads', 'list_notifications',
+        ];
 
-        return in_array($value, $allowed, true) ? $value : '[redacted]';
+        if (in_array($value, $allowed, true) || MidaToolRegistry::isKnownTool($value)) {
+            return $value;
+        }
+
+        return '[redacted]';
     }
 
     private function safeArgKey(#[\SensitiveParameter] string $value): string

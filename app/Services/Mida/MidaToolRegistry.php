@@ -2642,6 +2642,13 @@ class MidaToolRegistry
             ->where('stage', '!=', 'Recusado RGPD')->exists();
     }
 
+    /** The same role/team scope as canReadProcess, resolved once for a history. */
+    public function readableProcessIds(User $user, array $processIds): array
+    {
+        return $this->processLookupQuery($user)->whereKey($processIds)
+            ->where('stage', '!=', 'Recusado RGPD')->pluck('id')->map(fn ($id) => (int) $id)->all();
+    }
+
     private function processLookupQuery(User $user)
     {
         return $user->getRoleNames()->first() === 'CreditTeamManager'
@@ -2913,6 +2920,21 @@ class MidaToolRegistry
         } catch (ValidationException $e) {
             return $this->fail('Validação falhou. Verifique os dados do pedido.');
         } catch (HttpExceptionInterface $e) {
+            if ($e->getStatusCode() === 403 && ($e->getHeaders()['X-Refusal-Reason'] ?? null) === '1') {
+                $reason = $e->getMessage();
+                if (in_array($reason, [
+                    ProcessManagementController::RGPD_WITHDRAWN_REFUSAL,
+                    ProcessManagementController::TYPE_CHANGE_STAGE_LOCKED_REFUSAL,
+                    ProcessManagementController::TYPE_CHANGE_BANK_STAGE_REFUSAL,
+                    ProcessManagementController::RESEND_RETURN_BANK_STAGE_REFUSAL,
+                ], true)) {
+                    return $this->fail($reason);
+                }
+                if (str_starts_with($reason, 'Apenas o CEO, a Super Gestor(a) de Crédito e a Gestor(a) de Crédito podem pôr um processo em «')) {
+                    return $this->fail('Apenas o CEO, a Super Gestor(a) de Crédito e a Gestor(a) de Crédito podem alterar esta etapa.');
+                }
+            }
+
             return $this->fail('Pedido rejeitado (HTTP '.$e->getStatusCode().').');
         }
     }

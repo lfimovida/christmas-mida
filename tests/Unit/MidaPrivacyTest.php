@@ -48,6 +48,37 @@ class MidaPrivacyTest extends TestCase
         $this->assertSame('Mida operation failed.', $safe->getMessage());
     }
 
+    public function test_non_mida_event_is_returned_unchanged_for_laravel_sentry(): void
+    {
+        $event = \Sentry\Event::createEvent();
+        $event->setMessage('Application exception with technical context');
+        $event->setRequest(['url' => 'https://internal.example/api']);
+        $event->setExtra(['safe_code' => 'E_RUNTIME']);
+
+        $this->assertSame($event, MidaErrorReporter::boundedEvent($event));
+        $this->assertSame(['safe_code' => 'E_RUNTIME'], $event->getExtra());
+        $this->assertSame(['url' => 'https://internal.example/api'], $event->getRequest());
+    }
+
+    public function test_mida_event_keeps_safe_exception_metadata_without_private_payload(): void
+    {
+        $event = \Sentry\Event::createEvent();
+        $event->setMessage('Mida operation failed');
+        $event->setTags([
+            'mida.exception' => \RuntimeException::class,
+            'mida.stage' => 'persist',
+            'mida.user_id' => '847291',
+        ]);
+        $event->setExtra(['prompt' => 'CUSTOMER_SECRET_MARKER_F01_847291']);
+
+        $safe = MidaErrorReporter::boundedEvent($event);
+
+        $this->assertSame(\RuntimeException::class, $safe->getTags()['mida.exception']);
+        $this->assertSame('persist', $safe->getTags()['mida.stage']);
+        $this->assertArrayNotHasKey('mida.user_id', $safe->getTags());
+        $this->assertSame([], $safe->getExtra());
+    }
+
     public function test_reporter_does_not_log_exception_or_untrusted_identifiers(): void
     {
         Log::spy();
@@ -63,8 +94,80 @@ class MidaPrivacyTest extends TestCase
 
         Log::shouldHaveReceived('error')->once()->withArgs(function (string $message, array $context) use ($marker): bool {
             return ! str_contains($message, $marker)
-                && ! str_contains(implode('|', array_map('strval', $context)), $marker)
+                && ! str_contains(json_encode($context), $marker)
                 && ($context['error_class'] ?? null) === RuntimeException::class;
         });
+    }
+
+    public function test_safe_event_keeps_exception_stack_and_technical_context(): void
+    {
+        $marker = 'PRIVATE_PROMPT_MARKER';
+        $frame = new \Sentry\Frame('chat', 'MidaChatService.php', 42, null, null, ['prompt' => $marker]);
+        $frame->setContextLine($marker);
+        $event = \Sentry\Event::createEvent();
+        $event->setTag('mida.kind', 'tool');
+        $event->setTag('mida.tool', 'navigate_platform');
+        $event->setContext('mida', ['user_id' => 123, 'conversation_id' => 456, 'prompt' => $marker]);
+        $event->setExceptions([new \Sentry\ExceptionDataBag(new RuntimeException($marker), new \Sentry\Stacktrace([$frame]))]);
+        $safe = MidaErrorReporter::boundedEvent($event);
+        $this->assertSame(RuntimeException::class, $safe->getExceptions()[0]->getType());
+        $this->assertSame('Mida operation failed.', $safe->getExceptions()[0]->getValue());
+        $this->assertSame([], $safe->getExceptions()[0]->getStacktrace()->getFrames()[0]->getVars());
+        $this->assertNull($safe->getExceptions()[0]->getStacktrace()->getFrames()[0]->getContextLine());
+        $this->assertSame(42, $safe->getExceptions()[0]->getStacktrace()->getFrames()[0]->getLine());
+        $this->assertSame('navigate_platform', $safe->getTags()['mida.tool']);
+        $this->assertSame(['user_id' => 123, 'conversation_id' => 456], $safe->getContexts()['mida']);
+    }
+
+    public function test_mida_capture_occurs_inside_its_scope_without_leaking_tags(): void
+    {
+        Log::spy();
+        $previous = \Sentry\SentrySdk::getCurrentHub();
+        $client = \Mockery::mock(\Sentry\ClientInterface::class);
+        $client->shouldReceive('getOptions')->andReturn(new \Sentry\Options([]));
+        $client->shouldReceive('getIntegration')->andReturn(null);
+        $captured = null;
+        $captureError = null;
+        $client->shouldReceive('captureException')->once()->andReturnUsing(function ($exception, $scope) use (&$captured, &$captureError) {
+            try {
+                $event = \Sentry\Event::createEvent();
+                $event->setExceptions([new \Sentry\ExceptionDataBag($exception)]);
+                $captured = $scope->applyToEvent($event);
+            } catch (\Throwable $error) {
+                $captureError = $error;
+            }
+
+            return null;
+        });
+        \Sentry\SentrySdk::setCurrentHub(new \Sentry\State\Hub($client));
+        try {
+            $this->assertTrue(function_exists('\\Sentry\\captureException'));
+            $this->assertTrue(function_exists('\\Sentry\\configureScope'));
+            $this->assertSame($client, \Sentry\SentrySdk::getCurrentHub()->getClient());
+            \Sentry\configureScope(fn ($scope) => $scope->setTag('module', 'other'));
+            (new MidaErrorReporter)->captureToolFailure(new RuntimeException('PRIVATE_VALUE'), 'navigate_platform', [], null, 456);
+            $this->assertNull($captureError, $captureError?->getMessage() ?? '');
+            $this->assertNotNull($captured);
+            $this->assertSame('tool', $captured->getTags()['mida.kind']);
+            $this->assertSame('navigate_platform', $captured->getTags()['mida.tool']);
+            $after = null;
+            \Sentry\configureScope(function ($scope) use (&$after): void {
+                $after = $scope->applyToEvent(\Sentry\Event::createEvent());
+            });
+            $this->assertSame(['module' => 'other'], $after->getTags());
+        } finally {
+            \Sentry\SentrySdk::setCurrentHub($previous);
+        }
+    }
+
+    public function test_operational_error_messages_distinguish_safe_failure_types(): void
+    {
+        $type = \App\Services\Mida\MidaProviderException::class;
+        $deadline = 'O pedido demorou demasiado tempo. Tente uma pergunta mais simples.';
+        $this->assertSame($deadline, $type::publicFailure(new RuntimeException($deadline)));
+        $this->assertStringContainsString('indisponível', $type::publicFailure(new $type('PRIVATE', 503)));
+        $this->assertStringContainsString('sobrecarregado', $type::publicFailure(new $type('PRIVATE', 429)));
+        $this->assertStringNotContainsString('PRIVATE', $type::publicFailure(new RuntimeException('PRIVATE')));
+        $this->assertStringContainsString('atualizar', $type::publicFailure(new RuntimeException('Mida lifecycle lock unavailable.')));
     }
 }

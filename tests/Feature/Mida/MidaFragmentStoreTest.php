@@ -234,4 +234,37 @@ class MidaFragmentStoreTest extends TestCase
             DB::purge('mida_lock_probe');
         }
     }
+
+    public function test_lock_timeout_is_bounded_and_callback_failure_releases_lock(): void
+    {
+        [$user] = $this->fixtures();
+        config(['database.connections.mida_timeout_probe' => config('database.connections.'.config('database.default'))]);
+        $probe = DB::connection('mida_timeout_probe');
+        $name = 'mida-rgpd:'.config('database.connections.'.config('database.default').'.database');
+        $store = new MidaFragmentStore;
+        try {
+            $this->assertSame(1, (int) $probe->selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$name])->acquired);
+            $started = microtime(true);
+            try {
+                $store->memoryTool([], $user, fn () => null);
+                $this->fail('A competing connection must prevent acquisition.');
+            } catch (\RuntimeException $exception) {
+                $this->assertSame('Mida lifecycle lock unavailable.', $exception->getMessage());
+                $this->assertLessThan(4, microtime(true) - $started);
+                $this->assertGreaterThan(1.5, microtime(true) - $started);
+            } finally {
+                $probe->select('SELECT RELEASE_LOCK(?)', [$name]);
+            }
+            try {
+                $store->memoryTool([], $user, fn () => throw new \RuntimeException('Synthetic failure'));
+                $this->fail('Expected callback failure.');
+            } catch (\RuntimeException $exception) {
+                $this->assertSame('Synthetic failure', $exception->getMessage());
+            }
+            $this->assertSame(1, (int) $probe->selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$name])->acquired);
+        } finally {
+            $probe->select('SELECT RELEASE_LOCK(?)', [$name]);
+            DB::purge('mida_timeout_probe');
+        }
+    }
 }

@@ -154,29 +154,21 @@ return Application::configure(basePath: dirname(__DIR__))
         // forgetIncome), porque lá não existe sequer campo de rendimento.
         $exceptions->dontFlash(['income_1', 'income_2']);
 
+        // MIDA alone handles private failures through its existing reporter.
+        // Every other module continues through Laravel/Sentry unchanged.
+        $exceptions->report(function (\Throwable $e) {
+            if (! request()->is('web-api/mida/*')) {
+                return null;
+            }
+            app(\App\Services\Mida\MidaErrorReporter::class)->captureTurnFailure($e, \Illuminate\Support\Facades\Auth::user(), null, 'unhandled');
+
+            return false;
+        });
+
         // Only forward unhandled exceptions to Glitchtip outside of local —
         // we don't want dev-laptop errors filling the shared Discord channel.
         if (env('APP_ENV', 'production') !== 'local') {
-            $exceptions->report(function (\Throwable $e): bool {
-                try {
-                    \Illuminate\Support\Facades\Log::error('Unhandled application exception', [
-                        'exception_class' => $e::class,
-                        'file' => $e->getFile(),
-                        'line' => $e->getLine(),
-                    ]);
-                } catch (\Throwable) {
-                    // The handler can run during bootstrap before facades bind.
-                }
-
-                if (function_exists('\\Sentry\\captureMessage')) {
-                    \Sentry\captureMessage('Unhandled application exception');
-                }
-
-                // Returning false stops Laravel's default reporter from
-                // forwarding the original exception object after our bounded
-                // diagnostic has been emitted.
-                return false;
-            });
+            \Sentry\Laravel\Integration::handles($exceptions);
         }
 
         $exceptions->render(function (\Symfony\Component\HttpKernel\Exception\NotFoundHttpException $e, \Illuminate\Http\Request $request) {
@@ -374,10 +366,11 @@ return Application::configure(basePath: dirname(__DIR__))
             if (! config('app.debug')) {
                 // Log the error for debugging purposes
                 \Illuminate\Support\Facades\Log::error('Application Error', [
-                    'exception_class' => $e::class,
                     'file' => $e->getFile(),
                     'line' => $e->getLine(),
-                ]);
+                ] + ($request->is('web-api/mida/*')
+                    ? ['exception_class' => $e::class]
+                    : ['message' => $e->getMessage(), 'trace' => $e->getTraceAsString()]));
 
                 // Return generic error message
                 if ($request->expectsJson() || $request->is('api/*')) {

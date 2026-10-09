@@ -132,17 +132,19 @@ final class MidaF01ErrorPathsTest extends TestCase
         $this->assertStringNotContainsString(self::MARKER, $serialised);
     }
 
-    public function test_privacy_global_handler_report_does_not_log_private_exception(): void
+    public function test_non_mida_failure_retains_the_default_laravel_reporter(): void
     {
         $handler = app(\Illuminate\Contracts\Debug\ExceptionHandler::class);
-        $handler->report(new RuntimeException('global private value '.self::MARKER));
-
-        $this->assertLogsExcludeMarker();
+        $exception = new RuntimeException('Synthetic failure in another module');
+        $handler->report($exception);
+        $record = $this->logCapture['handler']->getRecords()[0];
+        $this->assertSame($exception->getMessage(), $record['message']);
+        $this->assertSame($exception, $record['context']['exception']);
     }
 
     public function test_privacy_global_handler_render_does_not_expose_private_exception(): void
     {
-        $request = HttpRequest::create('/api/synthetic', 'GET', [], [], [], [
+        $request = HttpRequest::create('/web-api/mida/synthetic', 'GET', [], [], [], [
             'HTTP_ACCEPT' => 'application/json',
         ]);
         $exception = new RuntimeException('render private value '.self::MARKER);
@@ -150,6 +152,17 @@ final class MidaF01ErrorPathsTest extends TestCase
 
         $this->assertStringNotContainsString(self::MARKER, (string) $response->getContent());
         $this->assertLogsExcludeMarker();
+    }
+
+    public function test_unhandled_mida_failure_uses_the_private_reporter_only(): void
+    {
+        app()->instance('request', HttpRequest::create('/web-api/mida/conversations/1/messages', 'POST'));
+        app(\Illuminate\Contracts\Debug\ExceptionHandler::class)->report(new RuntimeException('private prompt '.self::MARKER));
+        $this->assertLogsExcludeMarker();
+        $records = $this->logCapture['handler']->getRecords();
+        $this->assertSame('Mida turn failed', $records[0]['message']);
+        $this->assertSame(RuntimeException::class, $records[0]['context']['error_class']);
+        $this->assertSame('unhandled', $records[0]['context']['mida.stage']);
     }
 
     public function test_privacy_runtime_and_validation_failures_do_not_log_private_content(): void

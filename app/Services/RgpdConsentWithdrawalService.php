@@ -926,7 +926,16 @@ class RgpdConsentWithdrawalService
 
         $ids = $linked->merge($byNumber)->merge($byName)->unique()->values();
 
-        $messages = MidaMessage::whereIn('id', $ids)
+        // Read the persisted bytes directly.  MidaMessage::content is a
+        // deliberate presentation accessor: an archived (Inactive) owner, a
+        // revoked process, or an invalid memory fence is rendered as
+        // "Removido".  Using that accessor here would make withdrawal think
+        // the row was already clean while the original client text remained
+        // in the database.  Purge is the source-of-truth operation and must
+        // therefore inspect the raw column, independently of current
+        // visibility.
+        $messages = DB::table('mida_messages')
+            ->whereIn('id', $ids)
             ->where('content', '!=', self::PURGED_PLACEHOLDER)
             ->get(['id', 'conversation_id', 'role', 'content']);
 
@@ -935,7 +944,7 @@ class RgpdConsentWithdrawalService
             ->values();
 
         if ($messages->isNotEmpty()) {
-            MidaMessage::whereIn('id', $messages->pluck('id'))->update([
+            DB::table('mida_messages')->whereIn('id', $messages->pluck('id'))->update([
                 'content' => self::PURGED_PLACEHOLDER,
                 'tool_calls' => null,
             ]);
@@ -1055,7 +1064,11 @@ class RgpdConsentWithdrawalService
             return collect();
         }
 
-        return MidaMessage::query()
+        // Query the persisted content directly.  MidaMessage::content is a
+        // visibility accessor and returns the placeholder for Inactive or
+        // deleted owners, which would make this RGPD search miss their raw
+        // client data.
+        return DB::table('mida_messages')
             ->when($conversationIds !== null, fn ($q) => $q->whereIn('conversation_id', $conversationIds))
             ->where(function ($q) use ($terms) {
                 foreach ($terms as $term) {

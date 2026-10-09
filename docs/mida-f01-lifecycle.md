@@ -19,6 +19,20 @@ Fragmentos independentes de outros processos e de informação geral sobrevivem.
 A conversa mantém-se; títulos potencialmente derivados dos dados expurgados são
 substituídos por `Removido`.
 
+Uma operação normal de remember/forget/eviction invalida apenas mensagens com
+`memory_ids` explícitos. A data de criação de uma memória não prova que mensagens
+posteriores dependem dela. O matching RGPD de mensagens usa os bytes persistidos,
+incluindo conversas de colaboradores Inactive ou eliminados; não usa o accessor
+de visibilidade. Histórico antigo opaco, sem links, identificadores nem metadados
+de memória, permanece um bloqueio descrito no relatório da ronda 2.
+
+As listas de processos têm apresentação determinística por linha, sem geração
+LLM por processo; preservam links e fragmentos individuais. O carry considera
+apenas a última resposta, não todos os processos visitados. Pedidos claramente
+gerais não herdam esse contexto. A geração isolada dos restantes tipos de fontes
+ainda pode realizar uma chamada por processo: não se promete um orçamento global
+de chamadas já resolvido.
+
 ## Retenção e inventário
 
 | Artefacto | Política e mecanismo |
@@ -49,11 +63,17 @@ links e índices são tratados explicitamente pela aplicação.
 
 Escrita/expurgo/mutação de memória e a eliminação de conversas pelo controller
 usam o mesmo named lock MySQL por base. As
+esperas são limitadas a dois segundos. A granularidade global ainda é uma
+limitação da ronda 2, não uma solução para a contenção entre utilizadores. As
 versões e revogações usam uma ligação independente em autocommit: sobrevivem ao
 rollback de uma transação externa que envolva conteúdo legado. A escrita e a
 leitura revalidam fonte, versão, existência e autorização. O serviço valida o
 dono da conversa antes de montar o prompt. Deltas privados são retidos até à
 validação final; revogação durante geração invalida o resultado.
+Conversas novas sem dependências de processos ou memórias podem emitir deltas
+incrementais, com verificação do dono e do estado do utilizador antes de cada
+emissão. Histórico existente permanece em buffer, por poder conter texto legado
+privado sem proveniência. Streaming privado incremental continua pendente.
 
 Uma escrita publica o formato e as ligações de expurgo antes dos bytes privados;
 a repetição substitui o conjunto anterior, incluindo posições e links excedentes.
@@ -69,6 +89,12 @@ substitui apagar os bytes: confirmar a limpeza física na repetição. Não exis
 um worker automático de recuperação nesta V1. Não se promete atomicidade global
 dos restantes artefactos RGPD MyISAM.
 
+**Bloqueio conhecido:** `ProcessErasureService::collectFor()` ainda expurga e
+revoga antes do delete. Um rollback do processo pode conservar o fence revogado.
+Isto não deve ser corrigido movendo simplesmente o fence para depois do commit;
+é necessária coordenação que impeça exposição e escrita tardia durante o delete.
+`SecondHolderService::remove()` também ainda não invalida os derivados MIDA.
+
 Os novos fragmentos não criam índices vetoriais de processos. Os índices de
 documentação geral existentes não são fontes de reconstrução de fragmentos
 expurgados. Reconstruções futuras têm de respeitar os mesmos fences.
@@ -78,7 +104,9 @@ expurgados. Reconstruções futuras têm de respeitar os mesmos fences.
 Os caminhos alterados não registam prompts, mensagens, conteúdos de memórias,
 argumentos/valores de tools, NIF, contactos, nomes de clientes, corpos do provider,
 SQL/bindings ou mensagens/chains de exceções arbitrárias. As queries privadas
-desativam query logging/events e convertem QueryException em erro genérico.
+desativam query logging/events. Falhas de concorrência MySQL 1205/1213 conservam
+um QueryException sanitizado, sem SQL/bindings originais, para permitir o retry
+do Laravel. As restantes falhas são normalizadas sem a cadeia privada original.
 
 Pode permanecer nos logs locais: mensagem fixa da operação, classe da exceção,
 ids internos de utilizador/conversa/processo/consentimento/documento, nomes de
@@ -87,9 +115,12 @@ estado HTTP, indicador streaming, tentativas e tempos de espera; no handler
 global, ficheiro de código e linha. Esses ids destinam-se a diagnóstico interno,
 não são dados anónimos e seguem os controlos/retenção dos logs existentes.
 
-GlitchTip recebe um evento novo e limitado: mensagem genérica, nível,
-environment/release, status HTTP e streaming válidos. Não herda request, user,
-SQL breadcrumbs, contextos livres ou exceções. Os avisos de withdrawal à equipa
+O tratamento Laravel/Sentry dos restantes módulos segue o comportamento original.
+A sanitização específica aplica-se aos eventos MIDA: mensagem genérica, classe
+da exceção, stack de ficheiros/linhas/funções sem argumentos nem código fonte,
+nível, environment/release, ferramenta/etapa permitidas, status HTTP e streaming.
+Ids técnicos positivos de utilizador/conversa podem permanecer no contexto MIDA.
+Não herda request, user, SQL breadcrumbs ou contextos livres. Os avisos de withdrawal à equipa
 reutilizam payloads sanitizados do processo; F01 não introduz novos sinos/push.
 
 ## Operação, validação e rollback
@@ -108,3 +139,6 @@ Voltar ao código anterior perde as garantias F01; requer avaliação explícita
 
 LF-100455 (#561) e Email Context V1 pertencem a PRs independentes, após as duas
 revisões adversariais do SHA exato da F01 e resolução dos bloqueios relevantes.
+
+Estado e comandos da segunda ronda: [mida-f01-opus-round-2.md](mida-f01-opus-round-2.md).
+Esta branch não está declarada READY enquanto existirem os bloqueios registados.

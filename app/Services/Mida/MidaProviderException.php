@@ -22,8 +22,23 @@ class MidaProviderException extends RuntimeException
 
     public static function publicMessage(?int $status): string
     {
-        return $status === 429
-            ? 'O serviço de IA está sobrecarregado. Tente novamente dentro de alguns minutos.'
-            : 'Não foi possível concluir o pedido da Mida. Tente novamente.';
+        return match (true) {
+            $status === 429 => 'O serviço de IA está sobrecarregado. Tente novamente dentro de alguns minutos.',
+            $status !== null && $status >= 500 => 'O serviço de IA está temporariamente indisponível. Tente novamente dentro de instantes.',
+            default => 'Não foi possível concluir o pedido da Mida. Tente novamente.',
+        };
+    }
+
+    /** Only fixed, application-owned operational messages can reach the user. */
+    public static function publicFailure(\Throwable $exception): string
+    {
+        return match ($exception->getMessage()) {
+            'O pedido demorou demasiado tempo. Tente uma pergunta mais simples.' => 'O pedido demorou demasiado tempo. Tente uma pergunta mais simples.',
+            AzureOpenAIProvider::UNREACHABLE_MESSAGE => AzureOpenAIProvider::UNREACHABLE_MESSAGE,
+            'Mida lifecycle lock unavailable.' => 'A Mida está a atualizar o contexto. Tente novamente dentro de instantes.',
+            'A conversa já não está disponível.' => 'A conversa já não está disponível.',
+            'O contexto da Mida deixou de estar disponível.' => 'O contexto da Mida deixou de estar disponível.',
+            default => self::publicMessage($exception instanceof self ? $exception->status : null),
+        };
     }
 }

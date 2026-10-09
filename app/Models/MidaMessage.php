@@ -17,8 +17,30 @@ class MidaMessage extends Model
 
     protected $hidden = ['content_format', 'tool_calls'];
 
+    private bool $visibilityResolved = false;
+
+    private ?string $visibleContent = null;
+
+    /** Request-local view, never written back as persisted content. */
+    public function resolveVisibleContent(?string $content): void
+    {
+        $this->visibleContent = $content;
+        $this->visibilityResolved = true;
+    }
+
+    public function setRawAttributes(array $attributes, $sync = false)
+    {
+        $this->visibilityResolved = false;
+        $this->visibleContent = null;
+
+        return parent::setRawAttributes($attributes, $sync);
+    }
+
     public function getContentAttribute(#[\SensitiveParameter] ?string $value): ?string
     {
+        if ($this->visibilityResolved) {
+            return $this->visibleContent;
+        }
         if (($this->attributes['content_format'] ?? 'legacy') !== 'fragments') {
             $versions = $this->tool_calls['memory_versions'] ?? [];
             if ($this->getKey() && ! app(\App\Services\Mida\MidaFragmentStore::class)->legacyVisible((int) $this->getKey(), $versions)) {

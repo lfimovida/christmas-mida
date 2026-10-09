@@ -3,6 +3,7 @@
 namespace Tests\Unit;
 
 use App\Services\Mida\MidaPrivateQueries;
+use App\Services\Mida\MidaPrivateQueryException;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -52,10 +53,45 @@ class MidaPrivateQueriesTest extends TestCase
             });
             $this->fail('Expected a normalized failure.');
         } catch (RuntimeException $exception) {
-            $this->assertNotInstanceOf(QueryException::class, $exception);
+            $this->assertInstanceOf(RuntimeException::class, $exception);
             $this->assertNull($exception->getPrevious());
             $this->assertStringNotContainsString(self::SECRET, (string) $exception);
             $this->assertSame($dispatcher, $connection->getEventDispatcher());
         }
+    }
+
+    public function test_deadlock_code_and_safe_message_preserve_laravel_concurrency_detection(): void
+    {
+        try {
+            MidaPrivateQueries::run(function () {
+                throw new QueryException('mysql', 'UPDATE customers SET note = ?', [self::SECRET], new PDOException('Deadlock found when trying to get lock', 1213));
+            });
+            $this->fail('Expected a normalized failure.');
+        } catch (MidaPrivateQueryException $exception) {
+            $this->assertInstanceOf(QueryException::class, $exception);
+            $this->assertSame(1213, $exception->getCode());
+            $this->assertStringContainsString('Deadlock found when trying to get lock', $exception->getMessage());
+            $this->assertStringNotContainsString(self::SECRET, (string) $exception);
+            $this->assertStringNotContainsString(self::SECRET, (string) $exception->getPrevious()?->getMessage());
+        }
+    }
+
+    public function test_laravel_transaction_retries_a_sanitized_deadlock(): void
+    {
+        $this->assertSame('mysql', DB::connection()->getDriverName());
+        $this->assertSame('test_lf_seguros', DB::selectOne('SELECT DATABASE() AS db')->db);
+        $attempts = 0;
+        $result = DB::transaction(function () use (&$attempts) {
+            return MidaPrivateQueries::run(function () use (&$attempts) {
+                if (++$attempts === 1) {
+                    throw new QueryException('mysql', 'UPDATE synthetic SET note = ?', [self::SECRET], new PDOException('Deadlock found when trying to get lock', 1213));
+                }
+
+                return 'retried';
+            });
+        }, 3);
+        $this->assertSame(2, $attempts);
+        $this->assertSame('retried', $result);
+        $this->assertSame(0, DB::transactionLevel());
     }
 }
