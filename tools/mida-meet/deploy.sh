@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Build and (re)start the mida-meet container on development-central.
+# Build and (re)start the mida-meet PROTOTYPE container on development-central (LF-100505).
+# Since LF-100512 P2 this code is the platform-driven worker: to keep the prototype's behaviour the .env
+# must also set MIDA_MEET_WORKER_TOKEN, MIDA_MEET_LEGACY_ADMIN=1 and MIDA_MEET_INVITES=1.
+# P3 replaces this script with a Coolify app next to DEV; do not use it for the worker.
 # Secrets live in /opt/mida-meet/.env (0600); data (meetings, recordings, kb.json) in /opt/mida-meet/data.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"

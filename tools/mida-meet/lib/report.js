@@ -1,6 +1,6 @@
 // Meeting minutes (ata) in pt-PT from the best transcript available.
 import * as store from './store.js';
-import { chat } from './azure.js';
+import { chat as azureChat } from './azure.js';
 
 const fmt = (sec) => {
     if (sec == null || Number.isNaN(sec)) return '--:--';
@@ -58,7 +58,7 @@ function blocksOf(lines) {
     return blocks.filter(Boolean);
 }
 
-async function blockNotes(block, n, total, dateText) {
+async function blockNotes(chat, block, n, total, dateText) {
     const from = fmt(block[0].rel), to = fmt(block.at(-1).rel);
     const out = await chat([
         { role: 'system', content: 'É a Mida, assistente da LF Seguros. Recebe UM bloco de uma reunião mais longa (transcrição automática em Português Europeu, pode ter erros de reconhecimento: corrija pelo contexto, sem inventar). Linhas de "Mida" são intervenções da assistente. Anote TUDO o que for relevante neste bloco, sem resumir em excesso. Responda APENAS em JSON: {"temas": ["tema: o que foi dito, por quem"], "decisoes": ["..."], "tarefas": [{"tarefa": "...", "responsavel": "nome ou null", "prazo": "DD/MM/AAAA ou o prazo tal como dito, senão null"}], "questoes_em_aberto": ["..."]}. Listas vazias quando não houver.' },
@@ -67,14 +67,15 @@ async function blockNotes(block, n, total, dateText) {
     return { from, to, ...out };
 }
 
-export async function generateReport(sid, meta) {
+/** `chat` is injectable (per-meeting token counting, fakes in tests). */
+export async function generateReport(sid, meta, { chat = azureChat } = {}) {
     const { lines, source, counts } = bestTranscript(sid, meta);
     if (!lines.length) throw new Error('sem transcrição ainda');
     const participantsSeen = [...new Set(lines.map((l) => l.speaker))];
     const dateText = meetingDate(meta);
     const blocks = blocksOf(lines);
     const notes = [];
-    for (let i = 0; i < blocks.length; i++) notes.push(await blockNotes(blocks[i], i + 1, blocks.length, dateText));
+    for (let i = 0; i < blocks.length; i++) notes.push(await blockNotes(chat, blocks[i], i + 1, blocks.length, dateText));
     const out = await chat([
         { role: 'system', content: 'É a Mida, assistente da LF Seguros. Escreva a ata de uma reunião em Português Europeu (PT-PT) a partir das notas de cada bloco da reunião, por ordem. A ata cobre a reunião INTEIRA: todos os blocos pesam por igual, o início tanto quanto o fim. Junte duplicados, não invente nada que não esteja nas notas. Responda APENAS em JSON com esta forma: {"titulo": "título curto", "participantes": ["nome"], "resumo": "um parágrafo curto por grande tema, pela ordem da reunião", "decisoes": ["..."], "tarefas": [{"tarefa": "...", "responsavel": "nome ou null", "prazo": "DD/MM/AAAA ou o prazo tal como dito, senão null"}], "questoes_em_aberto": ["..."]}. Listas vazias quando não houver.' },
         { role: 'user', content: `Data da reunião: ${dateText}.\nParticipantes detetados: ${participantsSeen.join(', ')} (a Mida, se aparecer, é a assistente virtual: liste-a como "Mida (assistente virtual)").\n\nNotas por bloco (JSON):\n${JSON.stringify(notes, null, 1)}` },
@@ -99,5 +100,5 @@ export function reportMarkdown(r, meta) {
     const tasks = r.tarefas.length
         ? r.tarefas.map((t) => `- ${t.tarefa} — ${t.responsavel || 'responsável por definir'}${t.prazo ? ` (prazo: ${t.prazo})` : ''}`).join('\n')
         : '- (nenhuma)';
-    return `# Ata — ${r.titulo}\n\nReunião: ${meta.meetingUrl}\nGerada: ${r.generatedAt} (fonte: ${r.source})\n\n## Participantes\n${li(r.participantes)}\n\n## Resumo\n${r.resumo}\n\n## Decisões\n${li(r.decisoes)}\n\n## Tarefas\n${tasks}\n\n## Questões em aberto\n${li(r.questoes_em_aberto)}\n`;
+    return `# Ata — ${r.titulo}\n\nReunião: ${meta.title || meta.meetingUrl}\nGerada: ${r.generatedAt} (fonte: ${r.source})\n\n## Participantes\n${li(r.participantes)}\n\n## Resumo\n${r.resumo}\n\n## Decisões\n${li(r.decisoes)}\n\n## Tarefas\n${tasks}\n\n## Questões em aberto\n${li(r.questoes_em_aberto)}\n`;
 }

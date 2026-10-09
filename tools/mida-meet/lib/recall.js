@@ -2,15 +2,16 @@
 import { config } from './config.js';
 
 async function call(method, p, body) {
-    for (let attempt = 0; attempt < 10; attempt++) {
+    const tries = Math.max(1, config.recall.capacityRetries);
+    for (let attempt = 0; attempt < tries; attempt++) {
         const res = await fetch(config.recall.base + p, {
             method,
             headers: { Authorization: `Token ${config.recall.key}`, 'content-type': 'application/json', accept: 'application/json' },
             body: body ? JSON.stringify(body) : undefined,
         });
         // 507 = no bot capacity right now; the docs ask for a retry every 30 s, up to 10 times.
-        if (res.status === 507 && method === 'POST' && p === '/bot/') {
-            await new Promise((r) => setTimeout(r, 30000));
+        if (res.status === 507 && method === 'POST' && p === '/bot/' && attempt < tries - 1) {
+            await new Promise((r) => setTimeout(r, config.recall.capacityRetryMs));
             continue;
         }
         const text = await res.text();
@@ -24,11 +25,13 @@ async function call(method, p, body) {
         }
         return json;
     }
-    throw new Error('Recall: no bot capacity (507) after 10 attempts');
+    throw new Error(`Recall: no bot capacity (507) after ${tries} attempts`);
 }
 
 const isMeet = (u) => /meet\.google\.com/i.test(u);
 const isTeams = (u) => /teams\.(microsoft|live)\.com/i.test(u);
+
+export const VARIANTS = ['web_gpu', 'web_4_core'];
 
 export function buildCreateBotPayload({ meetingUrl, sid, avatarUrl, gpu, joinAt }) {
     const variant = gpu ? 'web_gpu' : 'web_4_core';

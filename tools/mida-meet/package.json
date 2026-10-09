@@ -1,13 +1,13 @@
 {
   "name": "mida-meet",
   "private": true,
-  "version": "0.1.0",
-  "description": "LF-100505 prototype: Mida joins online meetings through Recall.ai, answers when addressed and writes the minutes.",
+  "version": "0.2.0",
+  "description": "LF-100512 worker: Mida joins online meetings through Recall.ai, answers when addressed and writes the minutes; driven by the lf-seguros platform API.",
   "type": "module",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.mjs"
   },
   "engines": {
     "node": ">=20"

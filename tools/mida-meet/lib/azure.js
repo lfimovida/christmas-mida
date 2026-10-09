@@ -3,7 +3,8 @@
 import sdk from 'microsoft-cognitiveservices-speech-sdk';
 import { config } from './config.js';
 
-export async function chat(messages, { json = false, maxTokens = 400, temperature = 0.4 } = {}) {
+// onUsage(tokens) receives Azure's own usage.total_tokens for each call (counted per meeting for costs).
+export async function chat(messages, { json = false, maxTokens = 400, temperature = 0.4, onUsage = null } = {}) {
     const a = config.azure;
     const url = `${a.endpoint}/openai/deployments/${a.deployment}/chat/completions?api-version=${a.apiVersion}`;
     const body = { messages, max_tokens: maxTokens, temperature };
@@ -11,17 +12,20 @@ export async function chat(messages, { json = false, maxTokens = 400, temperatur
     const res = await fetch(url, { method: 'POST', headers: { 'api-key': a.key, 'content-type': 'application/json' }, body: JSON.stringify(body) });
     if (!res.ok) throw new Error(`Azure chat ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const out = await res.json();
+    if (onUsage && out.usage?.total_tokens) onUsage(out.usage.total_tokens);
     const text = out.choices?.[0]?.message?.content ?? '';
     return json ? JSON.parse(text || '{}') : text.trim();
 }
 
-export async function embed(text) {
+export async function embed(text, { onUsage = null } = {}) {
     const a = config.azure;
     if (!a.embeddingDeployment) return [];
     const url = `${a.endpoint}/openai/deployments/${a.embeddingDeployment}/embeddings?api-version=${a.apiVersion}`;
     const res = await fetch(url, { method: 'POST', headers: { 'api-key': a.key, 'content-type': 'application/json' }, body: JSON.stringify({ input: [text] }) });
     if (!res.ok) throw new Error(`Azure embeddings ${res.status}`);
-    return (await res.json()).data?.[0]?.embedding ?? [];
+    const out = await res.json();
+    if (onUsage && out.usage?.total_tokens) onUsage(out.usage.total_tokens);
+    return out.data?.[0]?.embedding ?? [];
 }
 
 const escapeXml = (s) => s.replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
@@ -50,11 +54,11 @@ export function tts(text) {
  * Continuous pt-PT recognition over a push stream of 16 kHz mono S16LE (Recall's audio_mixed_raw).
  * onFinal({ text, offsetSec, durationSec }) fires per finalized phrase.
  */
-export function createRecognizer({ onFinal, onError }) {
+export function createRecognizer({ onFinal, onError, language = config.speech.sttLanguage }) {
     const format = sdk.AudioStreamFormat.getWaveFormatPCM(16000, 16, 1);
     const stream = sdk.AudioInputStream.createPushStream(format);
     const cfg = sdk.SpeechConfig.fromSubscription(config.speech.key, config.speech.region);
-    cfg.speechRecognitionLanguage = config.speech.sttLanguage;
+    cfg.speechRecognitionLanguage = language;
     // Shorter end-of-phrase silence → snappier finals (default ~500-800 ms is fine, keep explicit).
     cfg.setProperty(sdk.PropertyId.Speech_SegmentationSilenceTimeoutMs, '700');
     cfg.setProfanity(sdk.ProfanityOption.Raw);

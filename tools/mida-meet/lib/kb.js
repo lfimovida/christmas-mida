@@ -6,6 +6,7 @@ import path from 'node:path';
 import { config } from './config.js';
 import { embed } from './azure.js';
 
+// Read-only cache shared by every meeting on purpose: the same public documents for all of them.
 let chunks = null;
 
 function load() {
@@ -18,11 +19,11 @@ function load() {
 
 export function kbSize() { return load().length; }
 
-export async function searchKb(query, topK = 4, minScore = 0.3) {
+export async function searchKb(query, topK = 4, minScore = 0.3, { onUsage = null } = {}) {
     const all = load();
     if (!all.length || !query.trim()) return [];
     let q;
-    try { q = await embed(query); } catch { return []; }
+    try { q = await embed(query, { onUsage }); } catch { return []; }
     if (!q.length) return [];
     const qn = Math.hypot(...q);
     return all.map((c) => {
