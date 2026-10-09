@@ -453,8 +453,10 @@ class SecondHolderService
 
         $norm = fn ($v) => mb_strtolower(trim((string) $v));
         $digits = fn ($v) => substr(preg_replace('/\D/', '', (string) $v), -9);
+        // O marcador de expurgo não é de ninguém: um titular já anonimizado não apaga nada por ele.
+        $purged = $norm(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER);
         $set = fn (iterable $values, callable $f, int $min) => collect($values)
-            ->map($f)->filter(fn ($v) => mb_strlen($v) >= $min)->unique()->values();
+            ->map($f)->filter(fn ($v) => mb_strlen($v) >= $min && $v !== $purged)->unique()->values();
 
         $otherNames  = $set($others->pluck('name')->merge($theirs->pluck('client_name')), $norm, 2);
         $otherEmails = $set($others->pluck('email')->merge($theirs->pluck('client_email')), $norm, 3);
