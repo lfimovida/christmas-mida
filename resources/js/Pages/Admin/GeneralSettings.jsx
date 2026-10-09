@@ -7,7 +7,7 @@ import TextInput from "@/Components/TextInput";
 import { handleToast } from "@/Components/toast";
 import { useEffect } from "react";
 
-export default function GeneralSettings({ auth, settings, midaVoices = {}, roles = [], visibilityScope = null }) {
+export default function GeneralSettings({ auth, settings, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null }) {
     const { flash } = usePage().props;
 
     const { data, setData, post, processing, errors } = useForm({
@@ -37,6 +37,11 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
         // LF-100309 — âmbito de visibilidade por cargo (papel => valor). O
         // servidor manda o que está em vigor, já com os valores por omissão.
         visibility_scope: { ...(visibilityScope?.current ?? {}) },
+        // LF-100454 — quem vê a caixa de email. O servidor manda a lista em
+        // vigor (por omissão só o CEO).
+        process_email_access_roles: Array.isArray(processEmailAccess?.current)
+            ? processEmailAccess.current
+            : ['CEO'],
     });
 
     // Emotions are per-voice: most voices accept none, so the picker only appears when the
@@ -49,6 +54,15 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
             mida_visible_roles: prev.mida_visible_roles.includes(name)
                 ? prev.mida_visible_roles.filter((r) => r !== name)
                 : [...prev.mida_visible_roles, name],
+        }));
+    };
+
+    const toggleProcessEmailRole = (name) => {
+        setData((prev) => ({
+            ...prev,
+            process_email_access_roles: prev.process_email_access_roles.includes(name)
+                ? prev.process_email_access_roles.filter((r) => r !== name)
+                : [...prev.process_email_access_roles, name],
         }));
     };
 
@@ -417,6 +431,47 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                         <p className="text-xs text-red-600 mt-1">{errors.mida_visible_roles}</p>
                                     )}
                                 </div>
+
+                                {/* Quem vê a caixa de email (LF-100454) */}
+                                {processEmailAccess && (
+                                    <div className="border border-gray-200 rounded-lg p-4">
+                                        <h3 className="text-lg font-semibold text-primary mb-1">Quem vê a caixa de email</h3>
+                                        <p className="text-xs text-gray-500 mb-4">
+                                            A página Email, o item no menu, os emails da caixa na comunicação do
+                                            processo e o envio pela própria caixa no «Enviar email». Só os cargos
+                                            da gestão de crédito podem ter caixa; dentro deles, só os escolhidos
+                                            aqui a veem (a Gestora de Crédito continua a ver só os processos dela).
+                                            <br />
+                                            Quem não está na lista continua a enviar emails ao cliente pela
+                                            plataforma, como antes. Tirar um cargo da lista esconde a caixa, não
+                                            apaga as caixas já ligadas.
+                                            <br />
+                                            <strong>Sem nenhum cargo escolhido, ninguém vê a caixa de email.</strong>
+                                        </p>
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                                            {processEmailAccess.roles.map((role) => (
+                                                <label key={role.name} className="flex items-center gap-2 text-sm text-primary cursor-pointer">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={data.process_email_access_roles.includes(role.name)}
+                                                        onChange={() => toggleProcessEmailRole(role.name)}
+                                                    />
+                                                    {role.label}
+                                                </label>
+                                            ))}
+                                        </div>
+
+                                        {data.process_email_access_roles.length === 0 && (
+                                            <p className="text-xs text-amber-600 mt-3">
+                                                Nenhum cargo escolhido: a caixa de email está escondida de todos.
+                                            </p>
+                                        )}
+                                        {errors?.process_email_access_roles && (
+                                            <p className="text-xs text-red-600 mt-1">{errors.process_email_access_roles}</p>
+                                        )}
+                                    </div>
+                                )}
 
                                 {/* Voz da Mida */}
                                 <div className="border border-gray-200 rounded-lg p-4">
