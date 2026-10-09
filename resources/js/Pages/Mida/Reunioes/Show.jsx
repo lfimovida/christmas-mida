@@ -32,7 +32,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, events
         let stopped = false;
         const tick = async () => {
             try {
-                const { data } = await axios.get(route("mida.meetings.state", meeting.uuid), { params: { after: lastId.current } });
+                const { data } = await axios.get(route("mida-meetings.state", meeting.uuid), { params: { after: lastId.current } });
                 if (stopped) return;
                 setMeeting(data.meeting);
                 if (data.events?.length) {
@@ -52,7 +52,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, events
 
     const act = (action, text = null, onDone = null) => {
         setBusy(true);
-        router.post(route("mida.meetings.action", meeting.uuid), text === null ? { action } : { action, text }, {
+        router.post(route("mida-meetings.action", meeting.uuid), text === null ? { action } : { action, text }, {
             preserveScroll: true,
             onSuccess: () => onDone && onDone(),
             onError: (errors) => handleToast({ message: errors.text || errors.action || "Não foi possível.", type: "error" }),
@@ -70,7 +70,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, events
             <AuthenticatedLayout user={auth.user} news={false}>
                 <div className="py-10">
                     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-                        <Link href={route("mida.meetings.index")} className="text-sm font-semibold text-accent hover:underline">
+                        <Link href={route("mida-meetings.index")} className="text-sm font-semibold text-accent hover:underline">
                             ← Reuniões da Mida
                         </Link>
 
@@ -236,17 +236,17 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, events
                                     <h2 className="text-lg font-bold text-primary mb-3">Artefactos</h2>
                                     <ul className="text-sm space-y-1">
                                         <li>
-                                            <a className="text-accent hover:underline" href={route("mida.meetings.artifact", [meeting.uuid, "minutes"])}>
+                                            <a className="text-accent hover:underline" href={route("mida-meetings.artifact", [meeting.uuid, "minutes"])}>
                                                 Descarregar ata
                                             </a>
                                         </li>
                                         <li>
-                                            <a className="text-accent hover:underline" href={route("mida.meetings.artifact", [meeting.uuid, "transcript"])}>
+                                            <a className="text-accent hover:underline" href={route("mida-meetings.artifact", [meeting.uuid, "transcript"])}>
                                                 Descarregar transcrição
                                             </a>
                                         </li>
                                         <li>
-                                            <a className="text-accent hover:underline" href={route("mida.meetings.artifact", [meeting.uuid, "recording"])}>
+                                            <a className="text-accent hover:underline" href={route("mida-meetings.artifact", [meeting.uuid, "recording"])}>
                                                 Descarregar gravação
                                             </a>
                                         </li>

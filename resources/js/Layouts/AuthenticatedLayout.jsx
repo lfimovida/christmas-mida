@@ -146,7 +146,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                                 Os meus tickets
                                             </Dropdown.Link>
                                             {showMidaMeetings && (
-                                                <Dropdown.Link href={route("mida.meetings.index")}>
+                                                <Dropdown.Link href={route("mida-meetings.index")}>
                                                     Reuniões da Mida
                                                 </Dropdown.Link>
                                             )}
@@ -240,7 +240,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                             Os meus tickets
                                         </Dropdown.Link>
                                         {showMidaMeetings && (
-                                            <Dropdown.Link href={route("mida.meetings.index")}>
+                                            <Dropdown.Link href={route("mida-meetings.index")}>
                                                 Reuniões da Mida
                                             </Dropdown.Link>
                                         )}

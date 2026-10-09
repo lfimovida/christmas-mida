@@ -1406,27 +1406,27 @@ Route::middleware('auth')->group(function () {
     Route::middleware('verified')->prefix('mida/reunioes')->group(function () {
         Route::get('/', [\App\Http\Controllers\MidaMeetingController::class, 'index'])
             ->middleware('authz:authorizeMeeting')
-            ->name('mida.meetings.index');
+            ->name('mida-meetings.index');
         Route::post('/', [\App\Http\Controllers\MidaMeetingController::class, 'store'])
             ->middleware(['authz:authorizeMeeting', 'throttle:mida-meetings-store'])
-            ->name('mida.meetings.store');
+            ->name('mida-meetings.store');
         Route::get('/{uuid}', [\App\Http\Controllers\MidaMeetingController::class, 'show'])
             ->whereUuid('uuid')
             ->middleware('authz:authorizeMeeting')
-            ->name('mida.meetings.show');
+            ->name('mida-meetings.show');
         Route::get('/{uuid}/estado', [\App\Http\Controllers\MidaMeetingController::class, 'state'])
             ->whereUuid('uuid')
             ->middleware('authz:authorizeMeeting')
-            ->name('mida.meetings.state');
+            ->name('mida-meetings.state');
         Route::post('/{uuid}/acoes', [\App\Http\Controllers\MidaMeetingController::class, 'action'])
             ->whereUuid('uuid')
             ->middleware(['authz:authorizeMeeting', 'throttle:mida-meetings-action'])
-            ->name('mida.meetings.action');
+            ->name('mida-meetings.action');
         Route::get('/{uuid}/artefactos/{kind}', [\App\Http\Controllers\MidaMeetingController::class, 'artifact'])
             ->whereUuid('uuid')
             ->whereIn('kind', \App\Models\MidaMeeting::ARTIFACTS)
             ->middleware('authz:authorizeMeeting')
-            ->name('mida.meetings.artifact');
+            ->name('mida-meetings.artifact');
     });
 
     // LF-264 — simulador de crédito interno: todos os perfis autenticados

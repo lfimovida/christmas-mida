@@ -119,7 +119,7 @@ class MidaMeetingController extends Controller
             }
         });
 
-        return redirect()->route('mida.meetings.show', $meeting->uuid)
+        return redirect()->route('mida-meetings.show', $meeting->uuid)
             ->with('success', 'A Mida está a entrar na reunião.');
     }
 

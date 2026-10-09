@@ -19,7 +19,7 @@ function MeetingList({ title, items, empty }) {
                     {items.map((m) => (
                         <li key={m.uuid}>
                             <Link
-                                href={route("mida.meetings.show", m.uuid)}
+                                href={route("mida-meetings.show", m.uuid)}
                                 className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 px-4 py-4 hover:bg-gray-50"
                             >
                                 <span className="flex-1 min-w-0">
@@ -61,7 +61,7 @@ export default function MidaReunioesIndex({ auth, live = [], scheduled = [], fin
 
     const submit = (e) => {
         e.preventDefault();
-        form.post(route("mida.meetings.store"), {
+        form.post(route("mida-meetings.store"), {
             preserveScroll: true,
             onError: () => handleToast({ message: "Não foi possível enviar a Mida. Veja os campos.", type: "error" }),
         });

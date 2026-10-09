@@ -34,7 +34,7 @@ class MidaNavigation
         'notifications' => ['notifications.index', 'as notificações'],
         'calendar' => ['calendar', 'o calendário'],
         // LF-100512 — o painel das reuniões da Mida (MidaMeetingAccess).
-        'mida_meetings' => ['mida.meetings.index', 'as reuniões da Mida'],
+        'mida_meetings' => ['mida-meetings.index', 'as reuniões da Mida'],
     ];
 
     /**

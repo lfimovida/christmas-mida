@@ -231,7 +231,7 @@ class MidaMeetCallbackController extends Controller
                     'title' => $meeting->title,
                     'date' => ($meeting->started_at ?? $meeting->created_at)?->timezone(config('app.timezone'))->format('d/m/Y H:i'),
                     'minutes' => $text,
-                    'url' => route('mida.meetings.show', $meeting->uuid),
+                    'url' => route('mida-meetings.show', $meeting->uuid),
                 ], $meeting);
             } catch (\Throwable $e) {
                 Log::warning("Reunião da Mida {$meeting->uuid}: email da ata não enviado — {$e->getMessage()}");

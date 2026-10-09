@@ -105,7 +105,7 @@ class MidaMeetingsTest extends TestCase
     /** Cria a reunião pelo formulário e devolve [reunião, token que o worker recebeu]. */
     private function sendMida(User $user, string $title = 'Reunião de direção'): array
     {
-        $this->actingAs($user)->post(route('mida.meetings.store'), [
+        $this->actingAs($user)->post(route('mida-meetings.store'), [
             'title' => $title,
             'platform' => 'zoom',
             'join_url' => 'https://us02web.zoom.us/j/123456?pwd=segredo',
@@ -140,7 +140,7 @@ class MidaMeetingsTest extends TestCase
     {
         $this->assertSame(['CEO'], MidaMeetingAccess::roles());
 
-        $this->actingAs($this->ceo)->get(route('mida.meetings.index'))
+        $this->actingAs($this->ceo)->get(route('mida-meetings.index'))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Mida/Reunioes/Index')
@@ -151,7 +151,7 @@ class MidaMeetingsTest extends TestCase
     public function test_consultant_and_superadmin_are_refused_and_get_no_menu_item(): void
     {
         foreach ([$this->consultant, $this->superAdmin] as $user) {
-            $this->actingAs($user)->get(route('mida.meetings.index'))->assertForbidden();
+            $this->actingAs($user)->get(route('mida-meetings.index'))->assertForbidden();
             $this->actingAs($user)->get(route('homepage'))
                 ->assertInertia(fn (Assert $page) => $page->where('routeAccess.midaMeetings', false));
         }
@@ -175,16 +175,16 @@ class MidaMeetingsTest extends TestCase
         ])->assertSessionHasNoErrors();
 
         $this->assertSame(['CEO', 'CreditManager'], MidaMeetingAccess::roles());
-        $this->actingAs($this->creditManager)->get(route('mida.meetings.index'))->assertOk();
+        $this->actingAs($this->creditManager)->get(route('mida-meetings.index'))->assertOk();
         $this->assertTrue($navigation->resolve(['destination' => 'mida_meetings'], $this->creditManager)['ok']);
-        $this->actingAs($this->consultant)->get(route('mida.meetings.index'))->assertForbidden();
+        $this->actingAs($this->consultant)->get(route('mida-meetings.index'))->assertForbidden();
     }
 
     public function test_an_empty_list_closes_the_panel_to_everyone(): void
     {
         GeneralSetting::updateOrCreate(['key' => MidaMeetingAccess::SETTING_KEY], ['value' => '[]', 'type' => 'json']);
 
-        $this->actingAs($this->ceo)->get(route('mida.meetings.index'))->assertForbidden();
+        $this->actingAs($this->ceo)->get(route('mida-meetings.index'))->assertForbidden();
     }
 
     public function test_an_allowed_role_sees_only_its_own_meetings_and_the_ceo_sees_all(): void
@@ -194,16 +194,16 @@ class MidaMeetingsTest extends TestCase
         [$ceoMeeting] = $this->sendMida($this->ceo, 'Reunião da administração');
         [$own] = $this->sendMida($this->creditManager, 'Reunião da gestora');
 
-        $this->actingAs($this->creditManager)->get(route('mida.meetings.show', $ceoMeeting->uuid))->assertForbidden();
-        $this->actingAs($this->creditManager)->get(route('mida.meetings.state', $ceoMeeting->uuid))->assertForbidden();
-        $this->actingAs($this->creditManager)->post(route('mida.meetings.action', $ceoMeeting->uuid), ['action' => 'leave'])->assertForbidden();
-        $this->actingAs($this->creditManager)->get(route('mida.meetings.artifact', [$ceoMeeting->uuid, 'minutes']))->assertForbidden();
-        $this->actingAs($this->creditManager)->get(route('mida.meetings.show', $own->uuid))->assertOk();
-        $this->actingAs($this->creditManager)->get(route('mida.meetings.index'))
+        $this->actingAs($this->creditManager)->get(route('mida-meetings.show', $ceoMeeting->uuid))->assertForbidden();
+        $this->actingAs($this->creditManager)->get(route('mida-meetings.state', $ceoMeeting->uuid))->assertForbidden();
+        $this->actingAs($this->creditManager)->post(route('mida-meetings.action', $ceoMeeting->uuid), ['action' => 'leave'])->assertForbidden();
+        $this->actingAs($this->creditManager)->get(route('mida-meetings.artifact', [$ceoMeeting->uuid, 'minutes']))->assertForbidden();
+        $this->actingAs($this->creditManager)->get(route('mida-meetings.show', $own->uuid))->assertOk();
+        $this->actingAs($this->creditManager)->get(route('mida-meetings.index'))
             ->assertInertia(fn (Assert $page) => $page->has('live', 1)->where('live.0.title', 'Reunião da gestora'));
 
-        $this->actingAs($this->ceo)->get(route('mida.meetings.show', $own->uuid))->assertOk();
-        $this->actingAs($this->ceo)->get(route('mida.meetings.index'))
+        $this->actingAs($this->ceo)->get(route('mida-meetings.show', $own->uuid))->assertOk();
+        $this->actingAs($this->ceo)->get(route('mida-meetings.index'))
             ->assertInertia(fn (Assert $page) => $page->has('live', 2));
     }
 
@@ -241,9 +241,9 @@ class MidaMeetingsTest extends TestCase
         config(['services.mida_meet.worker_url' => '']);
         Http::fake();
 
-        $this->actingAs($this->ceo)->get(route('mida.meetings.index'))
+        $this->actingAs($this->ceo)->get(route('mida-meetings.index'))
             ->assertInertia(fn (Assert $page) => $page->where('workerConfigured', false));
-        $this->actingAs($this->ceo)->post(route('mida.meetings.store'), [
+        $this->actingAs($this->ceo)->post(route('mida-meetings.store'), [
             'title' => 'X', 'platform' => 'zoom', 'join_url' => 'https://zoom.us/j/1', 'variant' => 'web_gpu',
         ])->assertSessionHasErrors('join_url');
 
@@ -254,10 +254,10 @@ class MidaMeetingsTest extends TestCase
     public function test_a_link_from_another_host_is_refused(): void
     {
         $this->fakeWorker();
-        $this->actingAs($this->ceo)->post(route('mida.meetings.store'), [
+        $this->actingAs($this->ceo)->post(route('mida-meetings.store'), [
             'title' => 'X', 'platform' => 'zoom', 'join_url' => 'https://zoom.us.evil.example/j/1', 'variant' => 'web_gpu',
         ])->assertSessionHasErrors('join_url');
-        $this->actingAs($this->ceo)->post(route('mida.meetings.store'), [
+        $this->actingAs($this->ceo)->post(route('mida-meetings.store'), [
             'title' => 'X', 'platform' => 'teams', 'join_url' => 'https://meet.google.com/abc-defg-hij', 'variant' => 'web_4_core',
         ])->assertSessionHasErrors('join_url');
 
@@ -268,7 +268,7 @@ class MidaMeetingsTest extends TestCase
     {
         $this->fakeWorker([], fn () => Http::response(['error' => 'recall down'], 502));
 
-        $this->actingAs($this->ceo)->post(route('mida.meetings.store'), [
+        $this->actingAs($this->ceo)->post(route('mida-meetings.store'), [
             'title' => 'Falha', 'platform' => 'meet', 'join_url' => 'https://meet.google.com/abc-defg-hij', 'variant' => 'web_4_core',
         ])->assertRedirect()->assertSessionHas('success');
 
@@ -399,7 +399,7 @@ class MidaMeetingsTest extends TestCase
 
         // O ecrã recebe só o que ainda não tem.
         $first = $meeting->events()->orderBy('id')->first();
-        $this->actingAs($this->ceo)->getJson(route('mida.meetings.state', $meeting->uuid) . '?after=' . $first->id)
+        $this->actingAs($this->ceo)->getJson(route('mida-meetings.state', $meeting->uuid) . '?after=' . $first->id)
             ->assertOk()
             ->assertJsonCount(3, 'events')
             ->assertJsonPath('events.1.kind', 'decision');
@@ -433,7 +433,7 @@ class MidaMeetingsTest extends TestCase
         $this->workerCalls($meeting, 'state', ['status' => 'live'], $token)->assertStatus(409);
         $this->assertSame('ended', $meeting->fresh()->status);
         // E o painel deixa de aceitar comandos.
-        $this->actingAs($this->ceo)->post(route('mida.meetings.action', $meeting->uuid), ['action' => 'mute'])
+        $this->actingAs($this->ceo)->post(route('mida-meetings.action', $meeting->uuid), ['action' => 'mute'])
             ->assertSessionHas('error');
     }
 
@@ -457,7 +457,7 @@ class MidaMeetingsTest extends TestCase
         $this->assertSame('MP4DATA', Storage::disk('local')->get($meeting->recording_path));
 
         // O download vem da cópia da plataforma.
-        $response = $this->actingAs($this->ceo)->get(route('mida.meetings.artifact', [$meeting->uuid, 'transcript']));
+        $response = $this->actingAs($this->ceo)->get(route('mida-meetings.artifact', [$meeting->uuid, 'transcript']));
         $response->assertOk();
         $this->assertSame('{"words":[]}', $response->streamedContent());
 
@@ -597,7 +597,7 @@ class MidaMeetingsTest extends TestCase
         $this->workerCalls($b, 'state', ['status' => 'live'], $tokenB)->assertOk();
 
         // Silenciar A não silencia B.
-        $this->actingAs($this->ceo)->post(route('mida.meetings.action', $a->uuid), ['action' => 'mute'])->assertSessionHas('success');
+        $this->actingAs($this->ceo)->post(route('mida-meetings.action', $a->uuid), ['action' => 'mute'])->assertSessionHas('success');
         Http::assertSent(fn (HttpRequest $r) => $r->url() === self::WORKER . "/api/meetings/{$a->uuid}/actions" && $r['action'] === 'mute');
         Http::assertNotSent(fn (HttpRequest $r) => $r->url() === self::WORKER . "/api/meetings/{$b->uuid}/actions");
 
@@ -610,7 +610,7 @@ class MidaMeetingsTest extends TestCase
         $this->assertSame('Ata de A', $a->fresh()->minutes);
         $this->assertNull($b->fresh()->minutes);
 
-        $this->actingAs($this->ceo)->getJson(route('mida.meetings.state', $b->uuid))
+        $this->actingAs($this->ceo)->getJson(route('mida-meetings.state', $b->uuid))
             ->assertJsonCount(5, 'events')
             ->assertJsonPath('meeting.muted', false);
     }
@@ -622,11 +622,11 @@ class MidaMeetingsTest extends TestCase
         $this->fakeWorker();
         [$meeting] = $this->sendMida($this->ceo);
 
-        $this->actingAs($this->ceo)->post(route('mida.meetings.action', $meeting->uuid), ['action' => 'say'])
+        $this->actingAs($this->ceo)->post(route('mida-meetings.action', $meeting->uuid), ['action' => 'say'])
             ->assertSessionHasErrors('text');
-        $this->actingAs($this->ceo)->post(route('mida.meetings.action', $meeting->uuid), ['action' => 'simulate', 'text' => 'Mida, qual é a taxa?'])
+        $this->actingAs($this->ceo)->post(route('mida-meetings.action', $meeting->uuid), ['action' => 'simulate', 'text' => 'Mida, qual é a taxa?'])
             ->assertSessionHas('success');
-        $this->actingAs($this->ceo)->post(route('mida.meetings.action', $meeting->uuid), ['action' => 'suggestions_off'])
+        $this->actingAs($this->ceo)->post(route('mida-meetings.action', $meeting->uuid), ['action' => 'suggestions_off'])
             ->assertSessionHas('success');
 
         Http::assertSent(fn (HttpRequest $r) => str_ends_with($r->url(), "/api/meetings/{$meeting->uuid}/actions")

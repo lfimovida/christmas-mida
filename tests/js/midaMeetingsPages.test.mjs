@@ -27,15 +27,15 @@ test('Show: os comandos do painel estão todos lá e vão à rota das ações', 
     for (const action of ['"mute"', '"unmute"', '"suggestions_off"', '"suggestions_on"', '"leave"', '"say"', '"simulate"']) {
         assert.ok(show.includes(action), `falta a ação ${action}`);
     }
-    assert.ok(show.includes('route("mida.meetings.action"'));
+    assert.ok(show.includes('route("mida-meetings.action"'));
 });
 
 test('Show: polling ao /estado enquanto a reunião não terminou, e os artefactos', () => {
-    assert.ok(show.includes('route("mida.meetings.state"'));
+    assert.ok(show.includes('route("mida-meetings.state"'));
     assert.ok(show.includes('setInterval(tick, POLL_MS)'));
     assert.ok(show.includes('shouldPoll(meeting)'));
     for (const kind of ['minutes', 'transcript', 'recording']) {
-        assert.ok(show.includes(`route("mida.meetings.artifact", [meeting.uuid, "${kind}"])`), `falta o download de ${kind}`);
+        assert.ok(show.includes(`route("mida-meetings.artifact", [meeting.uuid, "${kind}"])`), `falta o download de ${kind}`);
     }
     assert.ok(show.includes('Decisões da Mida'));
     assert.ok(show.includes('estimado') && show.includes('exato'), 'o consumo diz o que é estimado e o que é exato');
@@ -45,7 +45,7 @@ test('Index: formulário de envio e as três listas', () => {
     for (const field of ['title', 'platform', 'join_url', 'variant', 'suggestions_enabled']) {
         assert.ok(index.includes(`"${field}"`), `falta o campo ${field}`);
     }
-    assert.ok(index.includes('route("mida.meetings.store")'));
+    assert.ok(index.includes('route("mida-meetings.store")'));
     assert.ok(index.includes('Enviar a Mida'));
     assert.ok(index.includes('Worker não configurado'));
     for (const list of ['A decorrer', 'Agendadas', 'Terminadas']) {
