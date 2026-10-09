@@ -9,6 +9,7 @@ import {
 } from "chart.js";
 import RankingTeam from "@/Components/Dashboard/RankingTeam";
 import { router } from "@inertiajs/react";
+import { formatMoneyPt } from "@/lib/formatPt";
 
 // Register Chart.js components
 ChartJS.register(
@@ -101,7 +102,7 @@ export default function CreditPanel({ resultados }) {
                 >
                     <div className="text-xs sm:text-sm text-gray-600 mb-2">Valor Total</div>
                     <div className="text-2xl sm:text-3xl font-bold text-primary">
-                        {fundings.total_amount?.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) || '0,00'}€
+                        {formatMoneyPt(fundings.total_amount ?? 0)}
                     </div>
                 </div>
                 <div
@@ -112,6 +113,10 @@ export default function CreditPanel({ resultados }) {
                     <div className="text-2xl sm:text-3xl font-bold text-primary">{proposals.deeded || 0}</div>
                 </div>
             </div>
+            {/* LF-1485 — os dois números contam coisas diferentes: financiamentos são as escrituras já registadas pela Direção Financeira; propostas escrituradas são os processos na fase «Escriturado». */}
+            <p className="text-xs text-gray-500 -mt-4 mb-6 sm:mb-8">
+                «Total Financiamentos» conta as escrituras já registadas pela Direção Financeira; «Propostas Escrituradas» conta os processos na fase «Escriturado», incluindo os que ainda aguardam esse registo.
+            </p>
 
             {/* Proposal Status Cards */}
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4 mb-6 sm:mb-8">
@@ -191,7 +196,7 @@ export default function CreditPanel({ resultados }) {
                                     tooltip: {
                                         callbacks: {
                                             label: function (tooltipItem) {
-                                                return `${tooltipItem.raw?.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€`;
+                                                return formatMoneyPt(tooltipItem.raw ?? 0);
                                             }
                                         }
                                     }
@@ -219,7 +224,7 @@ export default function CreditPanel({ resultados }) {
                                                 weight: "bold",
                                             },
                                             callback: function(value) {
-                                                return value.toLocaleString("de-DE") + '€';
+                                                return formatMoneyPt(value, { decimals: "auto" });
                                             }
                                         },
                                         beginAtZero: true,

@@ -5,6 +5,7 @@ import CardBigNumbers from "@/Components/Dashboard/Card";
 import { IoCaretUpOutline } from "react-icons/io5";
 import { Bar } from "react-chartjs-2";
 import InfoTip from "@/Components/InfoTip";
+import { formatMoneyPt } from "@/lib/formatPt";
 
 /**
  * LF-1376 — o separador «Total» tem três blocos com títulos diferentes
@@ -137,7 +138,7 @@ export default function TotalDashboard({ resultados }) {
                     </div>
                     <div className="w-full xl:w-1/4 xl:pt-14 text-center flex flex-col gap-4 sm:gap-6">
                         <NumberCard title="Entradas Neste Mês" hint={HINTS.entradas}>
-                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">{entradasMes.toLocaleString("de-DE")}€</p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">{formatMoneyPt(entradasMes, { decimals: "auto" })}</p>
                             {variacaoEntradas !== 0 && (
                                 <p className={`${variacaoEntradas > 0 ? 'text-green-600' : 'text-red-600'} pb-2 text-xs flex justify-center items-center gap-1`}>
                                     <IoCaretUpOutline className="inline" /> {Math.abs(variacaoEntradas)}% vs mês passado
@@ -145,7 +146,7 @@ export default function TotalDashboard({ resultados }) {
                             )}
                         </NumberCard>
                         <NumberCard title="Gastos Neste Mês" hint={HINTS.gastos}>
-                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">{gastosMes.toLocaleString("de-DE")}€</p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">{formatMoneyPt(gastosMes, { decimals: "auto" })}</p>
                             {variacaoGastos !== 0 && (
                                 <p className={`${variacaoGastos > 0 ? 'text-green-600' : 'text-red-600'} pb-2 text-xs flex justify-center items-center gap-1`}>
                                     <IoCaretUpOutline className="inline" /> {Math.abs(variacaoGastos)}% vs mês passado
@@ -214,7 +215,7 @@ export default function TotalDashboard({ resultados }) {
                     </div>
                     <div className="w-full xl:w-1/4 xl:pt-14 text-center flex flex-col gap-4 sm:gap-6">
                         <NumberCard title="Entradas Neste Mês" hint={HINTS.entradas}>
-                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">{entradasMes.toLocaleString("de-DE")}€</p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">{formatMoneyPt(entradasMes, { decimals: "auto" })}</p>
                             {variacaoEntradas !== 0 && (
                                 <p className={`${variacaoEntradas > 0 ? 'text-green-600' : 'text-red-600'} pb-2 text-xs flex justify-center items-center gap-1`}>
                                     <IoCaretUpOutline className="inline" /> {Math.abs(variacaoEntradas)}% vs mês passado
@@ -222,7 +223,7 @@ export default function TotalDashboard({ resultados }) {
                             )}
                         </NumberCard>
                         <NumberCard title="Gastos Neste Mês" hint={HINTS.gastos}>
-                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">{gastosMes.toLocaleString("de-DE")}€</p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">{formatMoneyPt(gastosMes, { decimals: "auto" })}</p>
                             {variacaoGastos !== 0 && (
                                 <p className={`${variacaoGastos > 0 ? 'text-green-600' : 'text-red-600'} pb-2 text-xs flex justify-center items-center gap-1`}>
                                     <IoCaretUpOutline className="inline" /> {Math.abs(variacaoGastos)}% vs mês passado
@@ -291,7 +292,7 @@ export default function TotalDashboard({ resultados }) {
                     </div>
                     <div className="w-full xl:w-1/4 xl:pt-14 text-center flex flex-col gap-4 sm:gap-6">
                         <NumberCard title="Entradas Neste Mês" hint={HINTS.entradas}>
-                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">{entradasMes.toLocaleString("de-DE")}€</p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">{formatMoneyPt(entradasMes, { decimals: "auto" })}</p>
                             {variacaoEntradas !== 0 && (
                                 <p className={`${variacaoEntradas > 0 ? 'text-green-600' : 'text-red-600'} pb-2 text-xs flex justify-center items-center gap-1`}>
                                     <IoCaretUpOutline className="inline" /> {Math.abs(variacaoEntradas)}% vs mês passado
@@ -299,7 +300,7 @@ export default function TotalDashboard({ resultados }) {
                             )}
                         </NumberCard>
                         <NumberCard title="Gastos Neste Mês" hint={HINTS.gastos}>
-                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">{gastosMes.toLocaleString("de-DE")}€</p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">{formatMoneyPt(gastosMes, { decimals: "auto" })}</p>
                             {variacaoGastos !== 0 && (
                                 <p className={`${variacaoGastos > 0 ? 'text-green-600' : 'text-red-600'} pb-2 text-xs flex justify-center items-center gap-1`}>
                                     <IoCaretUpOutline className="inline" /> {Math.abs(variacaoGastos)}% vs mês passado

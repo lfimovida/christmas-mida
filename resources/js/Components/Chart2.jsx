@@ -3,6 +3,7 @@ import { Bar } from "react-chartjs-2";
 import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, Tooltip, Legend } from "chart.js";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import InfoTip from "@/Components/InfoTip";
+import { formatNumberPt } from "@/lib/formatPt";
 
 // Configuração Chart.js
 ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip, Legend);
@@ -86,6 +87,7 @@ const Chart2 = ({ title, labels, data, labelColors = { barColor: '#00A4DF', }, t
                                     ticks: {
                                         display: true, // Show only the labels (values)
                                         precision: 0,
+                                        callback: (value) => formatNumberPt(value),
                                     },
                                     border: {
                                         display: false, // Completely remove the X-axis line

@@ -9,6 +9,7 @@ import { TbClockHour9Filled } from "react-icons/tb";
 import WeeklyDoughnutChart from "../WeeklyDoughnutChart";
 import { Doughnut } from "react-chartjs-2";
 import InfoTip from "@/Components/InfoTip";
+import { formatMoneyPt } from "@/lib/formatPt";
 
 /**
  * LF-1376 — o que cada número deste separador conta, lido no código
@@ -109,7 +110,7 @@ export default function PaymentsDashboard({ resultados }) {
                 }
             >
                 <BigCard title="Total de Gastos" hint={HINTS.totalGastos}>
-                    <p className="text-black text-base sm:text-lg m-2 break-words">{totalGastos.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€</p>
+                    <p className="text-black text-base sm:text-lg m-2 break-words">{formatMoneyPt(totalGastos)}</p>
                     {variacaoGastos !== 0 && (
                         <p className={`${variacaoGastos > 0 ? 'text-green-600' : 'text-red-600'} text-xs`}>
                             {/* LF-1376 — a seta era sempre para cima, mesmo
@@ -121,7 +122,7 @@ export default function PaymentsDashboard({ resultados }) {
                     )}
                 </BigCard>
                 <BigCard title="Último mês" hint={HINTS.ultimoMes}>
-                    <p className="text-black text-base sm:text-lg m-2 break-words">{ultimoMes.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€</p>
+                    <p className="text-black text-base sm:text-lg m-2 break-words">{formatMoneyPt(ultimoMes)}</p>
                     {variacaoUltimoMes !== 0 && (
                         <p className={`${variacaoUltimoMes > 0 ? 'text-green-600' : 'text-red-600'} text-xs`}>
                             {variacaoUltimoMes > 0 ? <IoCaretUpOutline className="inline" /> : <IoCaretDownOutline className="inline" />} {Math.abs(variacaoUltimoMes)}% vs o mês
@@ -130,7 +131,7 @@ export default function PaymentsDashboard({ resultados }) {
                     )}
                 </BigCard>
                 <BigCard title="Objetivo Mensal" hint={HINTS.objetivoMensal}>
-                    <p className="text-black text-base sm:text-lg m-2 break-words">{objetivoMensal.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€</p>
+                    <p className="text-black text-base sm:text-lg m-2 break-words">{formatMoneyPt(objetivoMensal)}</p>
                     {variacaoObjetivo !== 0 && (
                         <p className={`${variacaoObjetivo > 0 ? 'text-green-600' : 'text-red-600'} text-xs`}>
                             {variacaoObjetivo > 0 ? <IoCaretUpOutline className="inline" /> : <IoCaretDownOutline className="inline" />} {Math.abs(variacaoObjetivo)}% vs o
@@ -335,7 +336,7 @@ export default function PaymentsDashboard({ resultados }) {
                                                     separador de milhares nem
                                                     €, e um negativo saía com
                                                     dois sinais ("--123"). */}
-                                                {`${value < 0 ? "−" : "+"}${Math.abs(value).toLocaleString("pt-PT", { maximumFractionDigits: 0 })} €`}
+                                                {`${value < 0 ? "−" : "+"}${formatMoneyPt(Math.abs(value), { decimals: 0 })}`}
                                             </span>
                                         </div>
                                     </div>
