@@ -6,15 +6,18 @@ import { handleToast } from "@/Components/toast";
 import { Head, Link, router, usePage } from "@inertiajs/react";
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
-import { KIND_LABELS, POLL_MS, eventTime, meetingDate, mergeEvents, shouldPoll, statusClass, usageRows } from "@/lib/midaMeetings";
+import { KIND_LABELS, eventTime, meetingDate, mergeEvents, pollInterval, statusClass, usageRows } from "@/lib/midaMeetings";
 
 // LF-100512 — uma reunião da Mida: estado, comandos (Silenciar/Ativar som,
 // Sugestões, Tirar da reunião, Dizer, Simular), transcrição e decisões ao vivo
 // (polling de 3 s a /estado enquanto não termina), ata e artefactos.
-export default function MidaReunioesShow({ auth, meeting: initialMeeting, events: initialEvents = [], workerConfigured = false }) {
+export default function MidaReunioesShow({ auth, meeting: initialMeeting, events: initialEvents = [], has_more: initialHasMore = false, workerConfigured = false, sayMax = 600 }) {
     const { flash } = usePage().props;
     const [meeting, setMeeting] = useState(initialMeeting);
     const [events, setEvents] = useState(initialEvents);
+    // Uma reunião terminada com mais de uma página de eventos: «Mostrar mais».
+    const [hasMore, setHasMore] = useState(initialHasMore);
+    const [loadingMore, setLoadingMore] = useState(false);
     const [sayText, setSayText] = useState("");
     const [simulateText, setSimulateText] = useState("");
     const [busy, setBusy] = useState(false);
@@ -28,7 +31,8 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, events
     }, [flash]);
 
     useEffect(() => {
-        if (!shouldPoll(meeting)) return undefined;
+        const interval = pollInterval(meeting);
+        if (interval === null) return undefined;
         let stopped = false;
         const tick = async () => {
             try {
@@ -39,16 +43,33 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, events
                     lastId.current = data.events[data.events.length - 1].id;
                     setEvents((current) => mergeEvents(current, data.events));
                 }
+                setHasMore(!!data.has_more);
             } catch {
                 // Uma falha de rede não pára o painel: tenta outra vez daqui a 3 s.
             }
         };
-        const timer = setInterval(tick, POLL_MS);
+        const timer = setInterval(tick, interval);
         return () => {
             stopped = true;
             clearInterval(timer);
         };
-    }, [meeting?.uuid, meeting?.is_finished]);
+    }, [meeting?.uuid, meeting?.is_finished, meeting?.has_minutes]);
+
+    const showMore = async () => {
+        setLoadingMore(true);
+        try {
+            const { data } = await axios.get(route("mida-meetings.state", meeting.uuid), { params: { after: lastId.current } });
+            if (data.events?.length) {
+                lastId.current = data.events[data.events.length - 1].id;
+                setEvents((current) => mergeEvents(current, data.events));
+            }
+            setHasMore(!!data.has_more);
+        } catch {
+            handleToast({ message: "Não foi possível carregar mais.", type: "error" });
+        } finally {
+            setLoadingMore(false);
+        }
+    };
 
     const act = (action, text = null, onDone = null) => {
         setBusy(true);
@@ -136,7 +157,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, events
                                         className="flex-1 rounded-md border-gray-300 text-sm"
                                         placeholder="Texto que a Mida diz na reunião"
                                         value={sayText}
-                                        maxLength={1000}
+                                        maxLength={sayMax}
                                         onChange={(e) => setSayText(e.target.value)}
                                         disabled={controlsDisabled}
                                     />
@@ -156,7 +177,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, events
                                         className="flex-1 rounded-md border-gray-300 text-sm"
                                         placeholder="Pergunta simulada (como se alguém falasse)"
                                         value={simulateText}
-                                        maxLength={1000}
+                                        maxLength={sayMax}
                                         onChange={(e) => setSimulateText(e.target.value)}
                                         disabled={controlsDisabled}
                                     />
@@ -184,6 +205,11 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, events
                                             </li>
                                         ))}
                                     </ol>
+                                )}
+                                {hasMore && meeting.is_finished && (
+                                    <SecondaryButton type="button" className="mt-3" disabled={loadingMore} onClick={showMore}>
+                                        Mostrar mais
+                                    </SecondaryButton>
                                 )}
                             </section>
                             <div className="space-y-6">
@@ -234,22 +260,19 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, events
                                 </section>
                                 <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Artefactos">
                                     <h2 className="text-lg font-bold text-primary mb-3">Artefactos</h2>
+                                    {/* Só o que a plataforma já tem: um link para um ficheiro que falta dava 404. */}
                                     <ul className="text-sm space-y-1">
-                                        <li>
-                                            <a className="text-accent hover:underline" href={route("mida-meetings.artifact", [meeting.uuid, "minutes"])}>
-                                                Descarregar ata
-                                            </a>
-                                        </li>
-                                        <li>
-                                            <a className="text-accent hover:underline" href={route("mida-meetings.artifact", [meeting.uuid, "transcript"])}>
-                                                Descarregar transcrição
-                                            </a>
-                                        </li>
-                                        <li>
-                                            <a className="text-accent hover:underline" href={route("mida-meetings.artifact", [meeting.uuid, "recording"])}>
-                                                Descarregar gravação
-                                            </a>
-                                        </li>
+                                        {[["minutes", "Descarregar ata"], ["transcript", "Descarregar transcrição"], ["recording", "Descarregar gravação"]].map(([kind, label]) => (
+                                            <li key={kind}>
+                                                {meeting.artifacts?.[kind] ? (
+                                                    <a className="text-accent hover:underline" href={route("mida-meetings.artifact", [meeting.uuid, kind])}>
+                                                        {label}
+                                                    </a>
+                                                ) : (
+                                                    <span className="text-gray-400" title="Ainda não disponível">{label}</span>
+                                                )}
+                                            </li>
+                                        ))}
                                     </ul>
                                     <p className="text-xs text-gray-500 mt-3">
                                         A gravação fica 30 dias e a transcrição 90 dias depois do fim da reunião; a ata fica com a reunião.
@@ -266,6 +289,12 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, events
                                 <p className="text-sm text-gray-500">
                                     A ata chega alguns minutos depois do fim da reunião e é enviada por email a quem pediu a reunião.
                                 </p>
+                            )}
+                            {meeting.previous_minutes && (
+                                <details className="mt-4">
+                                    <summary className="text-sm font-semibold text-gray-700 cursor-pointer">Atas de sessões anteriores</summary>
+                                    <pre className="whitespace-pre-wrap font-sans text-sm text-gray-600 mt-2">{meeting.previous_minutes}</pre>
+                                </details>
                             )}
                         </section>
                     </div>

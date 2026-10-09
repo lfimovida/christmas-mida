@@ -6,10 +6,10 @@ use App\Jobs\CopyMidaMeetingArtifacts;
 use App\Models\MidaMeeting;
 use App\Models\MidaMeetingEvent;
 use App\Services\EmailNotificationService;
+use App\Services\MidaMeet\MeetingState;
 use App\Support\ReleaseClientEarly;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -65,7 +65,7 @@ class MidaMeetCallbackController extends Controller
             if (! is_array($e)) {
                 continue;
             }
-            $at = $this->date($e['at'] ?? null) ?? $now;
+            $at = MeetingState::date($e['at'] ?? null) ?? $now;
             $kind = is_string($e['kind'] ?? null) && in_array($e['kind'], MidaMeetingEvent::KINDS, true) ? $e['kind'] : 'state';
             $text = is_scalar($e['text'] ?? null) ? (string) $e['text'] : '';
             // `decision` traz o tipo à parte (addressed, answer, proactive-skip…).
@@ -94,6 +94,7 @@ class MidaMeetCallbackController extends Controller
             }
         });
 
+        $meeting->forceFill(['last_callback_at' => now()])->saveQuietly();
         $this->markDelivered($request, $meeting);
 
         return response()->json(['ok' => true, 'stored' => $stored]);
@@ -118,55 +119,7 @@ class MidaMeetCallbackController extends Controller
         }
         $data = $request->json()->all();
 
-        $result = DB::transaction(function () use ($meeting, $data) {
-            /** @var MidaMeeting $locked */
-            $locked = MidaMeeting::whereKey($meeting->id)->lockForUpdate()->first();
-            $status = $data['status'];
-
-            if (! $locked->canMoveTo($status)) {
-                return ['conflict' => true, 'status' => $locked->status];
-            }
-
-            $wasFinished = $locked->isFinished();
-            $fill = ['status' => $status];
-
-            if (is_string($data['bot_id'] ?? null) && $data['bot_id'] !== '') {
-                $fill['bot_id'] = mb_substr($data['bot_id'], 0, 120);
-            }
-            if (is_array($data['usage'] ?? null)) {
-                // Somado por sessão: uma recriação recomeça o usage a zero.
-                $fill['usage'] = MidaMeeting::mergeUsage($locked->usage, self::usage($data['usage']));
-            }
-            if ($locked->status === MidaMeeting::STATUS_FAILED && ! in_array($status, [MidaMeeting::STATUS_FAILED], true)) {
-                // Recriada pelo worker depois de falhar: sessão nova, a reunião
-                // volta a estar em curso; a ata desta sessão também vai por email.
-                $fill['ended_at'] = null;
-                $fill['minutes_received_at'] = null;
-            }
-            foreach (['muted' => 'muted', 'suggestions' => 'suggestions_enabled'] as $in => $column) {
-                if (is_bool($data[$in] ?? null)) {
-                    $fill[$column] = $data[$in];
-                }
-            }
-            if (is_array($data['participants'] ?? null)) {
-                $fill['participants'] = self::participants($data['participants']);
-            }
-            if ($status === MidaMeeting::STATUS_LIVE && ! $locked->started_at) {
-                $fill['started_at'] = $this->date($data['started_at'] ?? null) ?? now();
-            }
-            if (in_array($status, [MidaMeeting::STATUS_ENDED, MidaMeeting::STATUS_FAILED], true) && ! $locked->ended_at) {
-                $fill['ended_at'] = $this->date($data['ended_at'] ?? null) ?? now();
-            }
-            if (in_array($status, [MidaMeeting::STATUS_ENDED, MidaMeeting::STATUS_FAILED], true)) {
-                // Uma reunião acabada já não volta a ser criada: o token em
-                // claro deixa de ser preciso.
-                $fill['callback_token_pending'] = null;
-            }
-
-            $locked->forceFill($fill)->save();
-
-            return ['conflict' => false, 'just_finished' => ! $wasFinished && $locked->isFinished(), 'status' => $locked->status];
-        });
+        $result = MeetingState::apply($meeting, $data);
 
         // 409 conta como entregue para o worker: um estado atrasado não reabre
         // uma reunião terminada, e não fica a ser repetido.
@@ -174,16 +127,6 @@ class MidaMeetCallbackController extends Controller
             $this->markDelivered($request, $meeting);
 
             return response()->json(['error' => 'transition', 'status' => $result['status']], 409);
-        }
-
-        if ($result['just_finished'] && $result['status'] === MidaMeeting::STATUS_FAILED
-            && is_string($data['error'] ?? null) && $data['error'] !== '') {
-            MidaMeetingEvent::create([
-                'meeting_id' => $meeting->id,
-                'at' => now(),
-                'kind' => 'error',
-                'text' => mb_substr($data['error'], 0, 2000),
-            ]);
         }
 
         if ($result['just_finished'] && $result['status'] === MidaMeeting::STATUS_ENDED) {
@@ -215,10 +158,16 @@ class MidaMeetCallbackController extends Controller
         );
 
         // Um email por ata, mesmo que o pedido se repita com outra entrega.
-        $first = DB::transaction(function () use ($meeting, $text) {
+        $usage = is_array($data['usage'] ?? null) ? MeetingState::usage($data['usage']) : null;
+        $first = DB::transaction(function () use ($meeting, $text, $usage) {
             $locked = MidaMeeting::whereKey($meeting->id)->lockForUpdate()->first();
             $first = $locked->minutes_received_at === null;
-            $locked->forceFill(['minutes' => $text, 'minutes_received_at' => $locked->minutes_received_at ?? now()])->save();
+            $fill = ['minutes' => $text, 'minutes_received_at' => $locked->minutes_received_at ?? now(), 'last_callback_at' => now()];
+            if ($usage !== null) {
+                // A ata gasta tokens: o usage que vem com ela soma-se à sessão.
+                $fill['usage'] = MidaMeeting::mergeUsage($locked->usage, $usage);
+            }
+            $locked->forceFill($fill)->save();
 
             return $first;
         });
@@ -227,10 +176,12 @@ class MidaMeetCallbackController extends Controller
 
         if ($first) {
             try {
+                // Só o aviso e o link, nunca o texto: a ata fica atrás da
+                // MidaMeetingPolicy (as Definições de Email podem juntar
+                // destinatários que não têm acesso à reunião).
                 EmailNotificationService::send('mida_meeting_minutes', [
                     'title' => $meeting->title,
                     'date' => ($meeting->started_at ?? $meeting->created_at)?->timezone(config('app.timezone'))->format('d/m/Y H:i'),
-                    'minutes' => $text,
                     'url' => route('mida-meetings.show', $meeting->uuid),
                 ], $meeting);
             } catch (\Throwable $e) {
@@ -280,56 +231,6 @@ class MidaMeetCallbackController extends Controller
         }
 
         return $text;
-    }
-
-    /** Os campos de custo do contrato; `estimated` diz quais são estimativas. */
-    private static function usage(array $usage): array
-    {
-        $out = [];
-        foreach (['recall_seconds', 'stt_seconds', 'tts_chars', 'llm_tokens'] as $key) {
-            if (is_numeric($usage[$key] ?? null)) {
-                $out[$key] = $usage[$key] + 0;
-            }
-        }
-        if (is_string($usage['variant'] ?? null)) {
-            $out['variant'] = mb_substr($usage['variant'], 0, 40);
-        }
-        if (is_scalar($usage['session'] ?? null) && (string) $usage['session'] !== '') {
-            $out['session'] = mb_substr((string) $usage['session'], 0, 80);
-        }
-        $out['estimated'] = array_values(array_intersect(
-            is_array($usage['estimated'] ?? null) ? $usage['estimated'] : [],
-            ['recall_seconds', 'stt_seconds', 'tts_chars', 'llm_tokens']
-        ));
-
-        return $out;
-    }
-
-    private static function participants(array $participants): array
-    {
-        $names = [];
-        foreach (array_slice($participants, 0, 200) as $p) {
-            $name = is_array($p) ? ($p['name'] ?? null) : $p;
-            if (is_scalar($name) && trim((string) $name) !== '') {
-                $names[] = mb_substr(trim((string) $name), 0, 120);
-            }
-        }
-
-        return array_values(array_unique($names));
-    }
-
-    private function date(mixed $value): ?Carbon
-    {
-        if (! is_string($value) || $value === '') {
-            return null;
-        }
-        try {
-            // Na zona da aplicação: o Eloquent grava a hora tal como vem, sem
-            // converter, e um «Z» guardado como Lisboa ficava uma hora ao lado.
-            return Carbon::parse($value)->setTimezone(config('app.timezone'));
-        } catch (\Throwable) {
-            return null;
-        }
     }
 
     /** Já recebido (mesmo X-Mida-Meet-Delivery)? Responde 200 sem refazer nada. */

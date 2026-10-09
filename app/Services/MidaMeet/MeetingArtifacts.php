@@ -37,7 +37,10 @@ class MeetingArtifacts
      */
     public function copyFromWorker(MidaMeeting $meeting): bool
     {
-        $complete = $meeting->minutes !== null;
+        // A ata DESTA sessão chegou (numa reabertura a anterior foi arquivada e
+        // minutes_received_at limpo: sem isto o worker era apagado antes da
+        // ata da nova sessão).
+        $complete = $meeting->minutes_received_at !== null;
         $graceOver = $meeting->ended_at !== null
             && $meeting->ended_at->lt(now()->subHours(self::ARTIFACT_GRACE_HOURS));
 

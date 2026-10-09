@@ -13,12 +13,15 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Support\Facades\Log;
 
 /**
- * LF-100512 — depois do `ended` (e outra vez quando a ata chega, e pelo
- * mida-meetings:sync enquanto faltar), copia gravação e transcrição do worker
- * para o disco da plataforma. Quando a plataforma tem tudo (ver
- * MeetingArtifacts::copyFromWorker), manda o worker apagar os ficheiros dele
- * (DELETE /api/meetings/{uuid}). Se a cópia falhou, o worker fica com eles e
- * a cópia volta a ser tentada.
+ * LF-100512 — copia gravação e transcrição do worker para o disco da
+ * plataforma (depois do `ended`, quando a ata chega, e pelo
+ * mida-meetings:sync enquanto faltar).
+ *
+ * Só com `$release` (o mida-meetings:sync, nunca um callback) e só quando
+ * MidaMeeting::workerReleasable() — tudo copiado, ata recebida, e o estado
+ * final do worker depois da ata ou 10 min de folga — manda o worker apagar a
+ * reunião (DELETE /api/meetings/{uuid}). Libertar logo a seguir à ata deitava
+ * fora o último `state` do worker, o que traz os tokens gastos na ata.
  */
 class CopyMidaMeetingArtifacts implements ShouldQueue
 {
@@ -28,7 +31,7 @@ class CopyMidaMeetingArtifacts implements ShouldQueue
 
     public int $timeout = 1800;
 
-    public function __construct(public int $meetingId)
+    public function __construct(public int $meetingId, public bool $release = false)
     {
     }
 
@@ -44,7 +47,8 @@ class CopyMidaMeetingArtifacts implements ShouldQueue
         }
 
         try {
-            if (! $artifacts->copyFromWorker($meeting)) {
+            $complete = $artifacts->copyFromWorker($meeting);
+            if (! $complete || ! $this->release || ! $meeting->fresh()->workerReleasable()) {
                 return;
             }
             $worker->release($meeting);

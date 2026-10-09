@@ -49,11 +49,20 @@ return new class extends Migration
             $table->json('usage')->nullable();
             $table->longText('minutes')->nullable();
             $table->timestamp('minutes_received_at')->nullable();
+            // As atas de sessões anteriores (o worker recria a reunião com o
+            // mesmo uuid depois de `failed`). Sem prazo, como a ata.
+            $table->longText('previous_minutes')->nullable();
             $table->string('transcript_path', 255)->nullable();
             $table->string('recording_path', 255)->nullable();
             // Quando a plataforma, já com a sua cópia, mandou o worker apagar
             // os ficheiros dele (DELETE /api/meetings/{uuid}).
             $table->timestamp('worker_released_at')->nullable();
+            // O último estado final (ended/failed) recebido do worker: depois
+            // da ata, é o sinal de que o worker já mandou tudo.
+            $table->timestamp('final_state_at')->nullable();
+            // O último callback (eventos, estado, ata): sem notícias há 30 min,
+            // o mida-meetings:sync pergunta ao worker (reconciliação).
+            $table->timestamp('last_callback_at')->nullable();
             $table->timestamps();
 
             $table->index('status');

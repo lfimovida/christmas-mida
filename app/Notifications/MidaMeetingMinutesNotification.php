@@ -3,8 +3,8 @@
 namespace App\Notifications;
 
 /**
- * LF-100512 — a ata de uma reunião da Mida, por email, a quem a enviou à
- * reunião (Definições de Email → «Mida — Ata da Reunião»). Só o canal de
+ * LF-100512 — o aviso de que a ata de uma reunião da Mida está pronta (só o
+ * título e o link, nunca o texto), a quem a enviou à reunião (Definições de Email → «Mida — Ata da Reunião»). Só o canal de
  * email: o painel já mostra a ata e o sino não acrescenta nada.
  */
 class MidaMeetingMinutesNotification extends BaseNotification
@@ -16,7 +16,7 @@ class MidaMeetingMinutesNotification extends BaseNotification
 
     protected function getSubject(): string
     {
-        return 'Ata da reunião «' . ($this->data['title'] ?? 'Reunião') . '»';
+        return 'A ata da reunião «' . ($this->data['title'] ?? 'Reunião') . '» está disponível';
     }
 
     protected function getView(): string

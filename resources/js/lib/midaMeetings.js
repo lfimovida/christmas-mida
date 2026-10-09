@@ -43,11 +43,20 @@ export function mergeEvents(current, incoming) {
     return [...current, ...fresh].sort((a, b) => a.id - b.id);
 }
 
-// Polling de 3 s só enquanto a reunião não terminou.
+// Polling de 3 s enquanto a reunião não terminou; depois do `ended`, de 30 em
+// 30 s até a ata chegar (chega minutos depois do fim); depois disso, nada.
 export const POLL_MS = 3000;
+export const SLOW_POLL_MS = 30000;
+
+export function pollInterval(meeting) {
+    if (!meeting) return null;
+    if (!meeting.is_finished) return POLL_MS;
+    if (meeting.status === "ended" && !meeting.has_minutes) return SLOW_POLL_MS;
+    return null;
+}
 
 export function shouldPoll(meeting) {
-    return !!meeting && !meeting.is_finished;
+    return pollInterval(meeting) !== null;
 }
 
 export const KIND_LABELS = {

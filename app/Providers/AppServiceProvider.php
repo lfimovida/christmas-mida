@@ -297,12 +297,13 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(600)->by('cs-results-ip:'.$request->ip()),
         ]);
 
-        // LF-100512 — callbacks do worker das reuniões da Mida (sem sessão). Por
-        // reunião: o worker manda lotes de eventos de poucos em poucos segundos
-        // (120/min chega com folga); por IP, um teto para quem tente adivinhar
-        // tokens de várias reuniões.
+        // LF-100512 — callbacks do worker das reuniões da Mida (sem sessão). O
+        // balde é por TOKEN apresentado (o worker manda lotes de poucos em
+        // poucos segundos; 120/min chega com folga), não por uuid: quem conhece
+        // um uuid mas não o token não esgota o balde do worker verdadeiro. Por
+        // IP, um teto para quem tente adivinhar tokens.
         RateLimiter::for('mida-meet-callback', fn (Request $request) => [
-            Limit::perMinute(120)->by('mida-meet-uuid:'.($request->route('uuid') ?: $request->ip())),
+            Limit::perMinute(120)->by('mida-meet-token:'.hash('sha256', (string) $request->bearerToken())),
             Limit::perMinute(600)->by('mida-meet-ip:'.$request->ip()),
         ]);
 

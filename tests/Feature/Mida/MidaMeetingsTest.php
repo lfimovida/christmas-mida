@@ -70,6 +70,9 @@ class MidaMeetingsTest extends TestCase
      * O worker falso, por método e caminho. `$artifacts` = kind => [corpo, tipo]
      * (o que não estiver aqui responde 404).
      */
+    /** O que o GET /api/meetings/{uuid} do worker falso responde (reconciliação). */
+    private ?\Closure $workerState = null;
+
     private function fakeWorker(array $artifacts = [], ?\Closure $create = null): void
     {
         $n = 0;
@@ -85,6 +88,9 @@ class MidaMeetingsTest extends TestCase
             }
             if ($r->method() === 'DELETE') {
                 return Http::response(null, 204);
+            }
+            if ($r->method() === 'GET' && preg_match('#^/api/meetings/[^/]+$#', $path)) {
+                return $this->workerState ? ($this->workerState)() : Http::response(['error' => 'not found'], 404);
             }
             if (str_ends_with($path, '/actions')) {
                 return Http::response(['ok' => true]);
@@ -461,13 +467,45 @@ class MidaMeetingsTest extends TestCase
         $response->assertOk();
         $this->assertSame('{"words":[]}', $response->streamedContent());
 
-        // A ata chega: tudo copiado → DELETE /api/meetings/{uuid}, uma vez.
-        $this->workerCalls($meeting, 'minutes', ['minutes_text' => 'Ata.'], $token)->assertOk();
+        // A ata chega, com os tokens que gastou. Nenhum callback liberta o
+        // worker, nem o agendador antes do último `state`.
+        $this->workerCalls($meeting, 'minutes', ['minutes_text' => 'Ata.', 'usage' => ['llm_tokens' => 4000, 'estimated' => ['recall_seconds']]], $token)->assertOk();
+        $this->assertSame(4000, (int) $meeting->fresh()->usage['llm_tokens']);
+        $this->artisan('mida-meetings:sync --copies')->assertSuccessful();
+        $this->assertCount(0, $this->deletes());
+
+        // O último `state` do worker (tokens da ata incluídos) chega a seguir.
+        $this->travel(5)->seconds();
+        $this->workerCalls($meeting, 'state', ['status' => 'ended', 'usage' => ['llm_tokens' => 4600, 'estimated' => ['recall_seconds']]], $token)->assertOk();
+        $this->assertCount(0, $this->deletes(), 'um callback nunca liberta o worker');
+        $this->assertSame(4600, (int) $meeting->fresh()->usage['llm_tokens']);
+
+        // Agora sim: o agendador copia (já está) e liberta, uma vez.
+        $this->artisan('mida-meetings:sync --copies')->assertSuccessful();
         $this->assertCount(1, $this->deletes());
         $this->assertSame(self::WORKER . "/api/meetings/{$meeting->uuid}", $this->deletes()->first()->url());
         $this->assertNotNull($meeting->fresh()->worker_released_at);
 
         $this->travel(20)->minutes();
+        $this->artisan('mida-meetings:sync --copies')->assertSuccessful();
+        $this->assertCount(1, $this->deletes());
+    }
+
+    public function test_without_a_final_state_the_worker_is_released_ten_minutes_after_the_minutes(): void
+    {
+        Notification::fake();
+        $this->fakeWorker(['recording' => ['MP4', 'video/mp4'], 'transcript' => ['t', 'text/plain']]);
+        [$meeting, $token] = $this->sendMida($this->ceo);
+        $this->workerCalls($meeting, 'state', ['status' => 'ended'], $token)->assertOk();
+        $this->travel(1)->minutes();
+        $this->workerCalls($meeting, 'minutes', ['minutes_text' => 'Ata.'], $token)->assertOk();
+
+        // O `ended` veio ANTES da ata: não conta como o último estado.
+        $this->travel(9)->minutes();
+        $this->artisan('mida-meetings:sync --copies')->assertSuccessful();
+        $this->assertCount(0, $this->deletes());
+
+        $this->travel(2)->minutes();
         $this->artisan('mida-meetings:sync --copies')->assertSuccessful();
         $this->assertCount(1, $this->deletes());
     }
@@ -484,6 +522,8 @@ class MidaMeetingsTest extends TestCase
         // A gravação ainda não existe no worker (404): pode estar a caminho.
         $this->assertNull($meeting->fresh()->recording_path);
         $this->assertNotNull($meeting->fresh()->transcript_path);
+        $this->travel(15)->minutes();
+        $this->artisan('mida-meetings:sync --copies')->assertSuccessful();
         $this->assertCount(0, $this->deletes());
 
         // Passado o prazo de graça, um 404 quer dizer «não há»: liberta.
@@ -531,6 +571,174 @@ class MidaMeetingsTest extends TestCase
         $this->assertSame('Ata da sessão 2', $meeting->fresh()->minutes);
     }
 
+    public function test_a_reopened_session_waits_for_its_own_minutes_before_releasing_the_worker(): void
+    {
+        Notification::fake();
+        $this->fakeWorker(['recording' => ['MP4', 'video/mp4'], 'transcript' => ['t', 'text/plain']]);
+        [$meeting, $token] = $this->sendMida($this->ceo);
+
+        // Sessão 1: ata e falha.
+        $this->workerCalls($meeting, 'state', ['status' => 'live'], $token)->assertOk();
+        $this->workerCalls($meeting, 'minutes', ['minutes_text' => 'Ata da sessão 1'], $token)->assertOk();
+        $this->workerCalls($meeting, 'state', ['status' => 'failed'], $token)->assertOk();
+
+        // Sessão 2 (mesmo uuid): a ata anterior é arquivada, `minutes` limpa.
+        $this->workerCalls($meeting, 'state', ['status' => 'joining'], $token)->assertOk();
+        $meeting->refresh();
+        $this->assertNull($meeting->minutes);
+        $this->assertNull($meeting->minutes_received_at);
+        $this->assertSame('Ata da sessão 1', $meeting->previous_minutes);
+
+        // A sessão 2 termina e o agendador passa muito depois: sem a ata dela,
+        // o worker NÃO é apagado (perdia-se a ata que ainda está na outbox).
+        $this->workerCalls($meeting, 'state', ['status' => 'live'], $token)->assertOk();
+        $this->workerCalls($meeting, 'state', ['status' => 'ended'], $token)->assertOk();
+        $this->travel(2)->hours();
+        $this->artisan('mida-meetings:sync --copies')->assertSuccessful();
+        $this->assertNotNull($meeting->fresh()->recording_path);
+        $this->assertCount(0, $this->deletes());
+
+        // A ata da sessão 2 chega; 10 min depois o worker é libertado.
+        $this->workerCalls($meeting, 'minutes', ['minutes_text' => 'Ata da sessão 2'], $token)->assertOk()->assertJson(['emailed' => true]);
+        $this->travel(11)->minutes();
+        $this->artisan('mida-meetings:sync --copies')->assertSuccessful();
+        $this->assertCount(1, $this->deletes());
+        $this->assertSame('Ata da sessão 2', $meeting->fresh()->minutes);
+        $this->assertSame('Ata da sessão 1', $meeting->fresh()->previous_minutes);
+    }
+
+    public function test_a_finished_meeting_shows_every_event_through_show_more(): void
+    {
+        $this->fakeWorker();
+        [$meeting, $token] = $this->sendMida($this->ceo);
+        foreach (array_chunk(range(1, 400), 200) as $chunk) {
+            $this->workerCalls($meeting, 'events', ['events' => array_map(fn ($i) => [
+                'seq' => $i, 'at' => now()->toIso8601String(), 'kind' => 'transcript', 'text' => "linha {$i}",
+            ], $chunk)], $token)->assertOk();
+        }
+        $this->workerCalls($meeting, 'state', ['status' => 'ended'], $token)->assertOk();
+
+        $last = null;
+        $this->actingAs($this->ceo)->get(route('mida-meetings.show', $meeting->uuid))
+            ->assertInertia(function (Assert $page) use (&$last) {
+                $page->has('events', 300)->where('has_more', true)->where('events.0.text', 'linha 1')->where('events.299.text', 'linha 300');
+                $last = $page->toArray()['props']['events'][299]['id'];
+            });
+
+        // «Mostrar mais»: as 100 que faltam, e acabou.
+        $this->actingAs($this->ceo)->getJson(route('mida-meetings.state', $meeting->uuid) . '?after=' . $last)
+            ->assertOk()
+            ->assertJsonCount(100, 'events')
+            ->assertJsonPath('events.0.text', 'linha 301')
+            ->assertJsonPath('events.99.text', 'linha 400')
+            ->assertJsonPath('has_more', false);
+    }
+
+    public function test_say_is_capped_at_the_workers_limit(): void
+    {
+        $this->fakeWorker();
+        [$meeting] = $this->sendMida($this->ceo);
+
+        $this->actingAs($this->ceo)->post(route('mida-meetings.action', $meeting->uuid), ['action' => 'say', 'text' => str_repeat('a', 601)])
+            ->assertSessionHasErrors('text');
+        $this->actingAs($this->ceo)->post(route('mida-meetings.action', $meeting->uuid), ['action' => 'say', 'text' => str_repeat('a', 600)])
+            ->assertSessionHas('success');
+    }
+
+    // ── reconciliação ───────────────────────────────────────────────────
+
+    /** Uma reunião com bot, em `live`, e o GET do worker a responder $state. */
+    private function liveMeetingWith(\Closure $state): array
+    {
+        $this->fakeWorker(['recording' => ['MP4', 'video/mp4'], 'transcript' => ['t', 'text/plain']]);
+        [$meeting, $token] = $this->sendMida($this->ceo);
+        $this->workerCalls($meeting, 'state', ['status' => 'live'], $token)->assertOk();
+
+        $this->workerState = $state;
+
+        return [$meeting->fresh(), $token];
+    }
+
+    private function gets(): int
+    {
+        return collect(Http::recorded())->filter(fn ($pair) => $pair[0]->method() === 'GET' && preg_match('#/api/meetings/[^/]+$#', $pair[0]->url()))->count();
+    }
+
+    public function test_a_silent_meeting_adopts_the_workers_state_after_thirty_minutes(): void
+    {
+        [$meeting] = $this->liveMeetingWith(fn () => Http::response(['status' => 'ended', 'ended_at' => '2026-10-09T11:00:00Z', 'muted' => false, 'suggestions' => true]));
+
+        // Com notícias recentes não se pergunta.
+        $this->travel(20)->minutes();
+        $this->artisan('mida-meetings:sync --reconcile')->assertSuccessful();
+        $this->assertSame(0, $this->gets());
+        $this->assertSame('live', $meeting->fresh()->status);
+
+        $this->travel(11)->minutes();
+        $this->artisan('mida-meetings:sync --reconcile')->assertSuccessful();
+        $this->assertSame(1, $this->gets());
+        $meeting->refresh();
+        $this->assertSame('ended', $meeting->status);
+        $this->assertNotNull($meeting->ended_at);
+        // Terminada: os artefactos foram copiados (o worker só é libertado com a ata).
+        $this->assertNotNull($meeting->recording_path);
+        $this->assertNull($meeting->worker_released_at);
+    }
+
+    public function test_a_still_live_answer_postpones_the_next_question(): void
+    {
+        [$meeting] = $this->liveMeetingWith(fn () => Http::response(['status' => 'live', 'participants' => ['Ana', 'Rui']]));
+
+        $this->travel(31)->minutes();
+        $this->artisan('mida-meetings:sync --reconcile')->assertSuccessful();
+        $this->assertSame('live', $meeting->fresh()->status);
+        $this->assertSame(['Ana', 'Rui'], $meeting->fresh()->participants);
+
+        $this->travel(10)->minutes();
+        $this->artisan('mida-meetings:sync --reconcile')->assertSuccessful();
+        $this->assertSame(1, $this->gets(), 'a resposta conta como notícia: só volta a perguntar daqui a 30 min');
+    }
+
+    public function test_a_meeting_the_worker_does_not_know_is_marked_failed(): void
+    {
+        [$meeting] = $this->liveMeetingWith(fn () => Http::response(['error' => 'not found'], 404));
+
+        $this->travel(31)->minutes();
+        $this->artisan('mida-meetings:sync --reconcile')->assertSuccessful();
+
+        $meeting->refresh();
+        $this->assertSame('failed', $meeting->status);
+        $this->assertSame('O worker já não conhece esta reunião.', $meeting->events()->where('kind', 'error')->value('text'));
+    }
+
+    public function test_an_unreachable_worker_fails_the_meeting_only_after_a_day(): void
+    {
+        [$meeting] = $this->liveMeetingWith(fn () => Http::response('', 503));
+
+        $this->travel(31)->minutes();
+        $this->artisan('mida-meetings:sync --reconcile')->assertSuccessful();
+        $this->assertSame('live', $meeting->fresh()->status);
+
+        $this->travel(24)->hours();
+        $this->artisan('mida-meetings:sync --reconcile')->assertSuccessful();
+        $meeting->refresh();
+        $this->assertSame('failed', $meeting->status);
+        $this->assertStringContainsString('24 h', $meeting->events()->where('kind', 'error')->value('text'));
+    }
+
+    public function test_a_known_uuid_with_a_wrong_token_cannot_exhaust_the_workers_bucket(): void
+    {
+        $this->fakeWorker();
+        [$meeting, $token] = $this->sendMida($this->ceo);
+        $event = fn () => ['events' => [['at' => now()->toIso8601String(), 'kind' => 'chat', 'text' => 'x']]];
+
+        for ($i = 0; $i < 121; $i++) {
+            $last = $this->workerCalls($meeting, 'events', $event(), 'token-errado');
+        }
+        $last->assertStatus(429);
+        $this->workerCalls($meeting, 'events', $event(), $token)->assertOk();
+    }
+
     // ── ata ─────────────────────────────────────────────────────────────
 
     public function test_minutes_send_exactly_one_email_through_email_settings(): void
@@ -549,8 +757,15 @@ class MidaMeetingsTest extends TestCase
         $this->workerCalls($meeting, 'minutes', $body, $token, 'm-2')->assertOk()->assertJson(['emailed' => false]);
 
         Notification::assertSentToTimes($this->ceo, MidaMeetingMinutesNotification::class, 1);
+        // Só o aviso e o link: o texto fica atrás da MidaMeetingPolicy.
         Notification::assertSentTo($this->ceo, MidaMeetingMinutesNotification::class,
-            fn ($n, $channels) => $channels === ['mail'] && str_contains($n->logData()['minutes'], 'Aprovar X'));
+            fn ($n, $channels) => $channels === ['mail']
+                && $n->logData()['url'] === route('mida-meetings.show', $meeting->uuid)
+                && $n->logData()['title'] === $meeting->title
+                && ! str_contains(json_encode($n->logData(), JSON_UNESCAPED_UNICODE), 'Aprovar X')
+                && ! str_contains(json_encode($n->logData(), JSON_UNESCAPED_UNICODE), 'Ponto 1'));
+        $html = (string) (new MidaMeetingMinutesNotification(['title' => 'T', 'url' => 'https://lf.test/x'], $meeting))->toMail($this->ceo)->render();
+        $this->assertStringContainsString('está disponível', $html);
         Notification::assertNotSentTo($this->consultant, MidaMeetingMinutesNotification::class);
 
         $meeting->refresh();
@@ -652,6 +867,7 @@ class MidaMeetingsTest extends TestCase
             'status' => MidaMeeting::STATUS_ENDED,
             'ended_at' => now()->subDays($daysAgo),
             'minutes' => 'Ata',
+            'participants' => ['Ana'],
             'recording_path' => "mida-meetings/{$uuid}/recording.mp4",
             'transcript_path' => "mida-meetings/{$uuid}/transcript.txt",
         ], $extra));
@@ -669,6 +885,9 @@ class MidaMeetingsTest extends TestCase
         $quarter = $this->endedMeeting(91);
         $expired = $this->endedMeeting(800);
         $live = $this->endedMeeting(400, ['status' => MidaMeeting::STATUS_LIVE, 'ended_at' => null]);
+        // Presa em «a decorrer» há 91 dias (o estado final nunca chegou).
+        $stuck = $this->endedMeeting(400, ['status' => MidaMeeting::STATUS_LIVE, 'ended_at' => null]);
+        $stuck->forceFill(['created_at' => now()->subDays(91)])->saveQuietly();
 
         $this->artisan('mida-meetings:purge')->assertSuccessful();
 
@@ -690,6 +909,8 @@ class MidaMeetingsTest extends TestCase
         $quarter->refresh();
         $this->assertNull($quarter->transcript_path);
         $this->assertNull($quarter->join_url);
+        $this->assertNull($quarter->participants);
+        $this->assertSame(['Ana'], $month->participants);
         Storage::disk('local')->assertMissing("mida-meetings/{$quarter->uuid}/transcript.txt");
         $this->assertSame(0, $quarter->events()->count());
         $this->assertSame('Ata', $quarter->minutes);
@@ -701,6 +922,14 @@ class MidaMeetingsTest extends TestCase
         $this->assertNull($expired->recording_path);
         $this->assertNull($expired->transcript_path);
         $this->assertSame(0, $expired->events()->count());
+
+        // Presa há mais de 90 dias: perde como uma terminada.
+        $stuck->refresh();
+        $this->assertNull($stuck->recording_path);
+        $this->assertNull($stuck->transcript_path);
+        $this->assertNull($stuck->participants);
+        $this->assertSame(0, $stuck->events()->count());
+        $this->assertSame('Ata', $stuck->minutes);
 
         // Uma reunião que não terminou nunca perde nada.
         $live->refresh();
@@ -716,6 +945,7 @@ class MidaMeetingsTest extends TestCase
         $this->assertCount(1, $find('mida-meetings:purge'));
         $this->assertSame('40 6 * * *', $find('mida-meetings:purge')->first()->expression);
         $this->assertSame('* * * * *', $find('mida-meetings:sync --creates')->first()->expression);
+        $this->assertSame('*/5 * * * *', $find('mida-meetings:sync --reconcile')->first()->expression);
         $this->assertSame('*/15 * * * *', $find('mida-meetings:sync --copies')->first()->expression);
     }
 }

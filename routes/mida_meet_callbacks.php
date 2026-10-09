@@ -1,0 +1,24 @@
+<?php
+
+use App\Http\Controllers\MidaMeetCallbackController;
+use Illuminate\Support\Facades\Route;
+
+/*
+ * LF-100512 — o worker das reuniões da Mida chama a plataforma de volta
+ * (`/api/mida-meet/{uuid}/{events|state|minutes}`).
+ *
+ * FORA dos grupos `web` e `api` de propósito (carregado em bootstrap/app.php):
+ * o grupo `api` abre uma sessão (EnsureApiSession) e traz o `throttle:api` de
+ * 60/min por IP, e o worker é um só IP a mandar lotes de várias reuniões ao
+ * mesmo tempo — duas reuniões já passavam o limite e a outbox ficava a
+ * repetir. Aqui só há o limitador próprio (por token e por IP) e a
+ * autenticação é o callback_token da reunião, no controlador.
+ */
+Route::prefix('api/mida-meet/{uuid}')
+    ->whereUuid('uuid')
+    ->middleware(['throttle:mida-meet-callback', \Illuminate\Routing\Middleware\SubstituteBindings::class])
+    ->group(function () {
+        Route::post('/events', [MidaMeetCallbackController::class, 'events'])->name('mida-meet.callback.events');
+        Route::post('/state', [MidaMeetCallbackController::class, 'state'])->name('mida-meet.callback.state');
+        Route::post('/minutes', [MidaMeetCallbackController::class, 'minutes'])->name('mida-meet.callback.minutes');
+    });

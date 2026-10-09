@@ -35,7 +35,7 @@ return new class extends Migration
         $typeId = DB::table('email_notification_types')->insertGetId([
             'key' => 'mida_meeting_minutes',
             'name' => 'Mida — Ata da Reunião',
-            'description' => 'Email com a ata a quem enviou a Mida à reunião, quando a ata fica pronta.',
+            'description' => 'Aviso, com o link, a quem enviou a Mida à reunião quando a ata fica pronta (o texto da ata fica na plataforma).',
             'category' => 'system',
             'is_active' => true,
             'created_at' => now(),

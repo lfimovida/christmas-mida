@@ -8,15 +8,6 @@ use Illuminate\Support\Facades\Route;
 
 Route::middleware('api')->group(function () {
 
-    // LF-100512 — o worker das reuniões da Mida chama a plataforma de volta.
-    // Sem sessão: o MidaMeetCallbackController exige o callback_token DA
-    // reunião (Bearer), e o limite é por reunião e por IP.
-    Route::prefix('mida-meet/{uuid}')->whereUuid('uuid')->middleware('throttle:mida-meet-callback')->group(function () {
-        Route::post('/events', [\App\Http\Controllers\MidaMeetCallbackController::class, 'events'])->name('mida-meet.callback.events');
-        Route::post('/state', [\App\Http\Controllers\MidaMeetCallbackController::class, 'state'])->name('mida-meet.callback.state');
-        Route::post('/minutes', [\App\Http\Controllers\MidaMeetCallbackController::class, 'minutes'])->name('mida-meet.callback.minutes');
-    });
-
     Route::middleware('auth:web')->group(function () {
         Route::post('/generate/comission', [CommissionController::class, 'generateCommissionForUser'])->middleware('role:CEO|FinancialDirector')->name('generate-commission');
         Route::post('/wallet/unlock', [CommissionController::class, 'verifyWalletUnlock'])->middleware('role:CEO|FinancialDirector')->name('verify-wallet-unlock');

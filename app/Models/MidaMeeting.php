@@ -72,7 +72,7 @@ class MidaMeeting extends Model
         'uuid', 'title', 'platform', 'join_url', 'status', 'variant', 'requested_by',
         'bot_id', 'callback_token_hash', 'callback_token_pending', 'started_at', 'ended_at', 'muted',
         'suggestions_enabled', 'participants', 'usage', 'minutes', 'minutes_received_at',
-        'transcript_path', 'recording_path', 'worker_released_at',
+        'transcript_path', 'recording_path', 'worker_released_at', 'final_state_at', 'last_callback_at', 'previous_minutes',
     ];
 
     protected $hidden = ['join_url', 'callback_token_hash', 'callback_token_pending'];
@@ -86,6 +86,8 @@ class MidaMeeting extends Model
             'ended_at' => 'datetime',
             'minutes_received_at' => 'datetime',
             'worker_released_at' => 'datetime',
+            'final_state_at' => 'datetime',
+            'last_callback_at' => 'datetime',
             'muted' => 'boolean',
             'suggestions_enabled' => 'boolean',
             'participants' => 'array',
@@ -179,6 +181,25 @@ class MidaMeeting extends Model
         $out['sessions'] = $sessions;
 
         return $out;
+    }
+
+    /** Folga depois da ata para o último `state` do worker chegar. */
+    public const RELEASE_GRACE_MINUTES = 10;
+
+    /**
+     * Pode a plataforma mandar o worker apagar a reunião? Só com a ata recebida
+     * e depois do último `state` do worker (que traz os tokens da ata): um
+     * estado final posterior à ata, ou RELEASE_GRACE_MINUTES sem ele.
+     * (Os ficheiros copiados verifica-os MeetingArtifacts::copyFromWorker.)
+     */
+    public function workerReleasable(): bool
+    {
+        if ($this->status !== self::STATUS_ENDED || $this->minutes_received_at === null) {
+            return false;
+        }
+
+        return ($this->final_state_at !== null && $this->final_state_at->gt($this->minutes_received_at))
+            || $this->minutes_received_at->lte(now()->subMinutes(self::RELEASE_GRACE_MINUTES));
     }
 
     public function isFinished(): bool

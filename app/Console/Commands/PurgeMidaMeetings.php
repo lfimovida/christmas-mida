@@ -15,7 +15,9 @@ use Illuminate\Support\Facades\DB;
  * fim registado, a criação):
  *   - gravação: 30 dias            → o ficheiro sai, recording_path = null;
  *   - transcrição e eventos: 90 dias → o ficheiro sai, os eventos saem, e o
- *     link da reunião (com a senha) também.
+ *     link da reunião (com a senha) e os nomes dos participantes também.
+ * Uma reunião presa em agendada/a entrar/a decorrer há mais de STUCK_DAYS
+ * conta como terminada na criação.
  * A ata NUNCA sai daqui (André, 09/10): é o registo de negócio da reunião e
  * fica enquanto a reunião existir; a linha da reunião só se apaga à mão.
  * Os dias vêm de services.mida_meet.retention. Um ficheiro que o disco não
@@ -23,9 +25,12 @@ use Illuminate\Support\Facades\DB;
  */
 class PurgeMidaMeetings extends Command
 {
+    /** Uma reunião que nunca terminou conta como terminada ao fim disto. */
+    public const STUCK_DAYS = 90;
+
     protected $signature = 'mida-meetings:purge {--dry-run : Só conta, não apaga}';
 
-    protected $description = 'Apaga gravações (30 d), transcrições e eventos (90 d) das reuniões da Mida; a ata fica (LF-100512)';
+    protected $description = 'Apaga gravações (30 d), transcrições, eventos e participantes (90 d) das reuniões da Mida; a ata fica (LF-100512)';
 
     public function handle(MeetingArtifacts $artifacts): int
     {
@@ -36,9 +41,17 @@ class PurgeMidaMeetings extends Command
 
         $counts = ['recordings' => 0, 'transcripts' => 0, 'events' => 0, 'kept' => 0];
 
-        // Só reuniões terminadas: uma reunião a decorrer nunca perde nada.
-        $finished = fn () => MidaMeeting::query()
-            ->whereIn('status', [MidaMeeting::STATUS_ENDED, MidaMeeting::STATUS_FAILED]);
+        // Reuniões terminadas — e as que ficaram presas em agendada/a entrar/a
+        // decorrer há mais de STUCK_DAYS (o estado final nunca chegou e a
+        // reconciliação não as fechou, p.ex. sem worker configurado): também
+        // perdem os dados, a contar da criação. Uma reunião a decorrer de
+        // verdade nunca perde nada.
+        $stuckCutoff = now()->subDays(self::STUCK_DAYS);
+        $finished = fn () => MidaMeeting::query()->where(fn ($q) => $q
+            ->whereIn('status', [MidaMeeting::STATUS_ENDED, MidaMeeting::STATUS_FAILED])
+            ->orWhere(fn ($q) => $q
+                ->whereIn('status', [MidaMeeting::STATUS_SCHEDULED, MidaMeeting::STATUS_JOINING, MidaMeeting::STATUS_LIVE])
+                ->where('created_at', '<', $stuckCutoff)));
         $endedBefore = fn ($query, $cutoff) => $query->where(fn ($q) => $q
             ->where('ended_at', '<', $cutoff)
             ->orWhere(fn ($q) => $q->whereNull('ended_at')->where('created_at', '<', $cutoff)));
@@ -59,10 +72,11 @@ class PurgeMidaMeetings extends Command
                 }
             });
 
-        // 2. Transcrições, eventos e o link da reunião.
+        // 2. Transcrições, eventos, participantes e o link da reunião.
         $endedBefore($finished(), $transcriptCutoff)
             ->where(fn ($q) => $q->whereNotNull('transcript_path')
                 ->orWhereNotNull('join_url')
+                ->orWhereNotNull('participants')
                 ->orWhereExists(fn ($e) => $e->select(DB::raw(1))->from('mida_meeting_events')
                     ->whereColumn('mida_meeting_events.meeting_id', 'mida_meetings.id')))
             ->eachById(function (MidaMeeting $m) use ($artifacts, $dry, &$counts) {
@@ -74,7 +88,8 @@ class PurgeMidaMeetings extends Command
                     return;
                 }
                 $counts['events'] += $events->delete();
-                $fill = ['join_url' => null];
+                // Os nomes dos participantes são da reunião como a transcrição.
+                $fill = ['join_url' => null, 'participants' => null];
                 if ($m->transcript_path) {
                     if ($artifacts->deleteFile($m->transcript_path)) {
                         $fill['transcript_path'] = null;

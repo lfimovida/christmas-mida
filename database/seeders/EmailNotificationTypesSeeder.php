@@ -1014,7 +1014,7 @@ class EmailNotificationTypesSeeder extends Seeder
             [
                 'key' => 'mida_meeting_minutes',
                 'name' => 'Mida — Ata da Reunião',
-                'description' => 'Email com a ata a quem enviou a Mida à reunião, quando a ata fica pronta.',
+                'description' => 'Aviso, com o link, a quem enviou a Mida à reunião quando a ata fica pronta (o texto da ata fica na plataforma).',
                 'category' => 'system',
                 'is_active' => true,
                 'default_setting' => [

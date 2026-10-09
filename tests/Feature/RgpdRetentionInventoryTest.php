@@ -490,7 +490,7 @@ class RgpdRetentionInventoryTest extends TestCase
      * 09/10): é o registo de negócio da reunião e fica enquanto a reunião
      * existir (só sai à mão, com a reunião).
      */
-    private const MIDA_REUNIOES = 'reuniões da Mida (LF-100512): retenção própria pelo mida-meetings:purge diário — gravação 30 d, transcrição/eventos/link 90 d; a ata é o registo de negócio da reunião e fica enquanto a reunião existir (apagada só à mão)';
+    private const MIDA_REUNIOES = 'reuniões da Mida (LF-100512): retenção própria pelo mida-meetings:purge diário — gravação 30 d, transcrição/eventos/participantes/link 90 d; a ata é o registo de negócio da reunião e fica enquanto a reunião existir (apagada só à mão)';
 
     /** Tabelas com texto livre que não guardam dados de um titular de crédito. */
     private const FREE_TEXT_ALLOWLIST = [
@@ -903,7 +903,7 @@ class RgpdRetentionInventoryTest extends TestCase
     /**
      * LF-100512 — a retenção das reuniões da Mida, passo a passo. Marcador =>
      * ficheiro onde tem de estar. Os comportamentos estão provados em
-     * MidaMeetingPurgeTest; isto garante que o comando continua agendado e que
+     * MidaMeetingsTest (test_the_purge_command_respects_each_retention); isto garante que o comando continua agendado e que
      * nenhum passo desaparece em silêncio.
      */
     private const MIDA_MEETINGS_RETENTION = [

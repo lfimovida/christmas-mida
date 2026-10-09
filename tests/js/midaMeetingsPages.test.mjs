@@ -32,11 +32,15 @@ test('Show: os comandos do painel estão todos lá e vão à rota das ações', 
 
 test('Show: polling ao /estado enquanto a reunião não terminou, e os artefactos', () => {
     assert.ok(show.includes('route("mida-meetings.state"'));
-    assert.ok(show.includes('setInterval(tick, POLL_MS)'));
-    assert.ok(show.includes('shouldPoll(meeting)'));
+    assert.ok(show.includes('setInterval(tick, interval)'));
+    assert.ok(show.includes('pollInterval(meeting)'));
+    assert.ok(show.includes('route("mida-meetings.artifact", [meeting.uuid, kind])'));
     for (const kind of ['minutes', 'transcript', 'recording']) {
-        assert.ok(show.includes(`route("mida-meetings.artifact", [meeting.uuid, "${kind}"])`), `falta o download de ${kind}`);
+        assert.ok(show.includes(`["${kind}", "Descarregar`), `falta o download de ${kind}`);
     }
+    assert.ok(show.includes('meeting.artifacts?.[kind] ?'), 'o link só aparece quando o ficheiro existe');
+    assert.ok(show.includes('Mostrar mais') && show.includes('hasMore && meeting.is_finished'));
+    assert.ok(show.includes('maxLength={sayMax}'));
     assert.ok(show.includes('Decisões da Mida'));
     assert.ok(show.includes('estimado') && show.includes('exato'), 'o consumo diz o que é estimado e o que é exato');
 });
@@ -67,9 +71,11 @@ test('lib: eventos sem repetidos e por ordem; polling só antes do fim; consumo 
     const same = [{ id: 1 }];
     assert.strictEqual(lib.mergeEvents(same, [{ id: 1 }]), same);
 
-    assert.strictEqual(lib.shouldPoll({ is_finished: false }), true);
-    assert.strictEqual(lib.shouldPoll({ is_finished: true }), false);
-    assert.strictEqual(lib.POLL_MS, 3000);
+    assert.strictEqual(lib.pollInterval({ is_finished: false }), 3000);
+    assert.strictEqual(lib.pollInterval({ is_finished: true, status: 'ended', has_minutes: false }), 30000);
+    assert.strictEqual(lib.pollInterval({ is_finished: true, status: 'ended', has_minutes: true }), null);
+    assert.strictEqual(lib.pollInterval({ is_finished: true, status: 'failed', has_minutes: false }), null);
+    assert.strictEqual(lib.shouldPoll(null), false);
 
     const rows = lib.usageRows({ recall_seconds: 3725, stt_seconds: 61, tts_chars: 1234, llm_tokens: 98765, estimated: ['recall_seconds'] });
     assert.deepStrictEqual(rows.map((r) => [r.key, r.estimated]), [

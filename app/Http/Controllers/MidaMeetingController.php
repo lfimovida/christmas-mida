@@ -32,8 +32,15 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 class MidaMeetingController extends Controller
 {
-    /** Eventos devolvidos por cada pedido de estado (polling de 3 s). */
-    private const EVENTS_PER_POLL = 300;
+    /**
+     * Eventos por página: o primeiro render traz os 300 mais antigos; o
+     * polling (reunião em curso) e o «Mostrar mais» (reunião terminada) pedem
+     * os seguintes com ?after=<id>. `has_more` diz se ficou algo para trás.
+     */
+    public const EVENTS_PER_PAGE = 300;
+
+    /** O worker corta o Dizer/Simular aos 600 caracteres. */
+    public const SAY_MAX = 600;
 
     public function __construct(private WorkerClient $worker)
     {
@@ -130,8 +137,9 @@ class MidaMeetingController extends Controller
 
         return Inertia::render('Mida/Reunioes/Show', [
             'meeting' => $this->detail($meeting),
-            'events' => $this->eventsAfter($meeting, 0),
+            ...$this->eventsPage($meeting, 0),
             'workerConfigured' => $this->worker->configured(),
+            'sayMax' => self::SAY_MAX,
         ]);
     }
 
@@ -145,7 +153,7 @@ class MidaMeetingController extends Controller
 
         return response()->json([
             'meeting' => $this->detail($meeting),
-            'events' => $this->eventsAfter($meeting, $after),
+            ...$this->eventsPage($meeting, $after),
         ]);
     }
 
@@ -157,7 +165,7 @@ class MidaMeetingController extends Controller
 
         $validated = $request->validate([
             'action' => ['required', Rule::in(WorkerClient::ACTIONS)],
-            'text' => 'nullable|string|max:1000|required_if:action,say,simulate',
+            'text' => 'nullable|string|max:' . self::SAY_MAX . '|required_if:action,say,simulate',
         ], [
             'text.required_if' => 'Escreva o texto.',
         ]);
@@ -310,6 +318,7 @@ class MidaMeetingController extends Controller
             'usage' => $m->usage,
             'minutes' => $m->minutes,
             'is_finished' => $m->isFinished(),
+            'previous_minutes' => $m->previous_minutes,
             'artifacts' => [
                 'recording' => (bool) $m->recording_path,
                 'transcript' => (bool) $m->transcript_path,
@@ -318,12 +327,21 @@ class MidaMeetingController extends Controller
         ];
     }
 
-    private function eventsAfter(MidaMeeting $m, int $afterId): array
+    /** @return array{events: array, has_more: bool} */
+    private function eventsPage(MidaMeeting $m, int $afterId): array
+    {
+        $events = $this->eventsAfter($m, $afterId, self::EVENTS_PER_PAGE + 1);
+        $hasMore = count($events) > self::EVENTS_PER_PAGE;
+
+        return ['events' => array_slice($events, 0, self::EVENTS_PER_PAGE), 'has_more' => $hasMore];
+    }
+
+    private function eventsAfter(MidaMeeting $m, int $afterId, int $limit): array
     {
         return MidaMeetingEvent::where('meeting_id', $m->id)
             ->where('id', '>', $afterId)
             ->orderBy('id')
-            ->limit(self::EVENTS_PER_POLL)
+            ->limit($limit)
             ->get(['id', 'at', 'kind', 'speaker', 'text', 'confidence'])
             ->map(fn (MidaMeetingEvent $e) => [
                 'id' => $e->id,
