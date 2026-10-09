@@ -435,7 +435,8 @@ class SecondHolderService
      * que o nomeiam e os do 1.º titular ficam.
      *
      * Um sino sai quando algum valor do seu JSON (título incluído) traz o email,
-     * o NIF ou o telefone dele, ou o nome dele por palavra inteira. O que ele
+     * o NIF ou o telefone dele, ou é o nome dele, ou traz o nome completo dele
+     * por palavra inteira. O que ele
      * partilha com um titular que fica (o email do casal, um homónimo) não
      * decide nada, e os nomes de quem fica são tirados do texto antes de
      * procurar o dele — «Maria Santos» não apanha «Ana Maria Santos».
@@ -473,11 +474,18 @@ class SecondHolderService
         // Os nomes que ficam, do mais comprido para o mais curto.
         $otherNamePatterns = $otherNames->sortByDesc(fn ($n) => mb_strlen($n))->map($word)->all();
 
-        $namePatterns  = $names->map($word)->all();
+        // No meio de um texto, só o nome completo (duas palavras ou mais): um
+        // «Sá» ou um «Banco» sozinhos apanhariam sinos de outra coisa. Como
+        // valor inteiro (o client_name do sino), qualquer nome.
+        $namePatterns  = $names->filter(fn ($n) => str_contains($n, ' '))->map($word)->all();
+        $exactNames    = $names->flip()->all();
         $emailPatterns = $emails->map(fn ($e) => '/(?<![\p{L}\p{N}._%+-])' . preg_quote($e, '/') . '(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}])/iu')->all();
         $numbers       = $nums->flip()->all();
 
-        $namesHim = function (string $value) use ($namePatterns, $emailPatterns, $numbers, $otherNamePatterns, $digits): bool {
+        $namesHim = function (string $value) use ($namePatterns, $exactNames, $emailPatterns, $numbers, $otherNamePatterns, $digits, $norm): bool {
+            if (isset($exactNames[$norm($value)])) {
+                return true;
+            }
             foreach ($emailPatterns as $pattern) {
                 if (preg_match($pattern, $value)) {
                     return true;

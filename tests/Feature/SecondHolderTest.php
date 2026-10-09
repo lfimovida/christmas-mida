@@ -592,6 +592,113 @@ class SecondHolderTest extends TestCase
         $this->assertSame(0, ProposalRgpdConsent::where('account_holder_id', $holder->id)->count());
     }
 
+    /** Uma linha de `notifications` com a forma que o BaseNotification::toArray() grava. */
+    private function bell(string $type, string $title, array $payload, ?Proposal $related): string
+    {
+        $id = (string) \Illuminate\Support\Str::uuid();
+        \Illuminate\Support\Facades\DB::table('notifications')->insert([
+            'id'              => $id,
+            'type'            => 'App\\Notifications\\X',
+            'notifiable_type' => User::class,
+            'notifiable_id'   => $this->creditManager->id,
+            'data'            => json_encode([
+                'type'               => $type,
+                'title'              => $title,
+                'data'               => $payload,
+                'related_model_type' => $related ? Proposal::class : null,
+                'related_model_id'   => $related?->id,
+            ]),
+            'created_at'      => now(),
+            'updated_at'      => now(),
+        ]);
+
+        return $id;
+    }
+
+    /**
+     * LF-100517: os sinos que nomeiam o titular removido saem com ele (nome,
+     * email, NIF, telefone); os do 1.º titular e os do processo ficam, e os
+     * sinos de outro processo não são tocados.
+     */
+    public function test_removing_the_added_titular_deletes_the_bells_that_name_him(): void
+    {
+        $proposal = $this->makeProcess('Documentos em validação');
+        $this->addHolder($this->creditManager, $proposal);
+
+        // Ele assinou a página RGPD: o NIF e o telefone que preencheu ficam no consentimento.
+        ProposalRgpdConsent::where('proposal_id', $proposal->id)->where('client_email', 'maria@teste.pt')
+            ->update(['client_nif' => '234567890', 'client_phone' => '+351 913 333 333', 'signed_at' => now()]);
+
+        $other = $this->makeProcess('Documentos em validação');
+
+        $his = [
+            // RgpdConsentController: nome, email, NIF e telefone.
+            'confirmed' => $this->bell('rgpd_consent_confirmed', 'RGPD assinado', [
+                'client_name' => 'Maria Santos', 'client_email' => 'maria@teste.pt',
+                'client_nif' => '234567890', 'client_phone' => '+351 913 333 333', 'proposal_id' => $proposal->id,
+            ], $proposal),
+            // ProcessClientEmailReplyController: só o nome e o proposal_id, sem modelo relacionado.
+            'reply' => $this->bell('funding_documents_submitted', 'Documentos submetidos', [
+                'client_name' => 'Maria Santos', 'proposal_id' => $proposal->id, 'signed_reply' => true,
+            ], null),
+            'request' => $this->bell('rgpd_consent_request', 'Pedido RGPD', [
+                'client_name' => 'Maria Santos', 'client_email' => 'MARIA@teste.pt',
+            ], $proposal),
+            // Só o NIF (número inteiro), noutra chave.
+            'nif_only' => $this->bell('some_type', 'Atualização', ['nif' => 234567890], $proposal),
+            // O nome dele no meio do título de um sino do processo inteiro.
+            'title' => $this->bell('process_note_added', 'Nota nova: falar com Maria Santos amanhã', [], $proposal),
+        ];
+        $kept = [
+            'first_confirmed' => $this->bell('rgpd_consent_confirmed', 'RGPD assinado', [
+                'client_name' => 'João Silva', 'client_email' => 'joao@teste.pt', 'client_phone' => '912345678', 'proposal_id' => $proposal->id,
+            ], $proposal),
+            'process' => $this->bell('funding_proposal_created', 'Novo processo — João Silva', ['client_name' => 'João Silva'], $proposal),
+            // Sem nome inteiro dele, só uma palavra.
+            'word' => $this->bell('process_note_added', 'Nota: o Santos ligou', [], $proposal),
+            'other_process' => $this->bell('rgpd_consent_confirmed', 'RGPD assinado', [
+                'client_name' => 'Maria Santos', 'client_nif' => '234567890',
+            ], $other),
+        ];
+
+        $this->removeAddedHolder($this->creditManager, $proposal)->assertRedirect();
+
+        $remaining = \Illuminate\Support\Facades\DB::table('notifications')->pluck('id')->all();
+        foreach ($his as $name => $id) {
+            $this->assertNotContains($id, $remaining, "o sino {$name} ainda nomeia o titular removido");
+        }
+        foreach ($kept as $name => $id) {
+            $this->assertContains($id, $remaining, "o sino {$name} não devia ter saído");
+        }
+
+        // Nenhum sino deste processo traz o nome, o NIF ou o telefone dele.
+        $linked = \App\Support\ProcessNotificationLinks::whereLinkedTo(\Illuminate\Support\Facades\DB::table('notifications'), [$proposal->id])
+            ->pluck('data')->map(fn ($d) => json_encode(json_decode($d, true), JSON_UNESCAPED_UNICODE))->implode("\n");
+        $this->assertStringNotContainsString('Maria Santos', $linked);
+        $this->assertStringNotContainsString('234567890', $linked);
+        $this->assertStringNotContainsString('913 333 333', $linked);
+        $this->assertStringContainsString('João Silva', $linked);
+    }
+
+    /** O que ele partilha com o 1.º titular (homónimo, email do casal) não apaga os sinos do 1.º. */
+    public function test_removing_a_homonym_titular_keeps_the_first_holders_bells(): void
+    {
+        $proposal = $this->makeProcess('Documentos em validação');
+        $this->addHolder($this->creditManager, $proposal, ['name' => 'João Silva', 'email' => 'joao.outro@teste.pt']);
+
+        $first = $this->bell('rgpd_consent_confirmed', 'RGPD assinado', [
+            'client_name' => 'João Silva', 'client_email' => 'joao@teste.pt', 'proposal_id' => $proposal->id,
+        ], $proposal);
+        $his = $this->bell('rgpd_consent_request', 'Pedido RGPD', [
+            'client_name' => 'João Silva', 'client_email' => 'joao.outro@teste.pt',
+        ], $proposal);
+
+        $this->removeAddedHolder($this->creditManager, $proposal)->assertRedirect();
+
+        $this->assertTrue(\Illuminate\Support\Facades\DB::table('notifications')->where('id', $first)->exists());
+        $this->assertFalse(\Illuminate\Support\Facades\DB::table('notifications')->where('id', $his)->exists());
+    }
+
     /**
      * LF-100488: o 2.º titular removido não fica na linha «2.º titular
      * adicionado» nem nas linhas de log de outros tipos (pedido RGPD, lembretes).
