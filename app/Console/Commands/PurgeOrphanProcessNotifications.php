@@ -92,11 +92,11 @@ class PurgeOrphanProcessNotifications extends Command
         $orphanIds = [];
 
         // Pré-filtro barato: só podem estar ligadas a um processo as linhas cujo
-        // JSON fala em Proposal ou em proposal_id (o LIKE não distingue
-        // maiúsculas). A decisão é feita em PHP, sobre o JSON descodificado.
+        // JSON fala em Proposal ou em proposal_id (LOWER: não depende da
+        // collation da coluna). A decisão é feita em PHP, sobre o JSON descodificado.
         DB::table('notifications')
             ->select(['id', 'type', 'data'])
-            ->where('data', 'like', '%proposal%')
+            ->whereRaw('LOWER(data) LIKE ?', ['%proposal%'])
             ->chunkById($chunk, function ($rows) use (&$counts, &$orphanIds) {
                 $linked = [];
                 foreach ($rows as $row) {

@@ -88,6 +88,8 @@ class PurgeOrphanProcessNotificationsTest extends TestCase
             // Ligado aos dois: basta um deles já não existir.
             'mixed'            => $this->bell('process_note_added', Proposal::class, $live->id, ['proposal_id' => $goneId]),
             'lead_same_id'     => $this->bell('new_lead', Lead::class, $goneId),
+            // Passa o pré-filtro (fala em «proposal»): é o tipo que o deixa ficar.
+            'lead_with_word'   => $this->bell('new_lead', Lead::class, $goneId, ['note' => 'Lead convertida (proposal)']),
             'simulation_same'  => $this->bell('simulation_created', Simulation::class, $goneId),
             'unlinked'         => $this->bell('birthday_reminder', null, null),
         ];
@@ -129,7 +131,7 @@ class PurgeOrphanProcessNotificationsTest extends TestCase
         foreach (['gone_related', 'gone_payload', 'gone_payload_str', 'mixed'] as $name) {
             $this->assertFalse($this->exists($ids[$name]), "{$name} devia ter saído");
         }
-        foreach (['live_related', 'live_payload', 'lead_same_id', 'simulation_same', 'unlinked'] as $name) {
+        foreach (['live_related', 'live_payload', 'lead_same_id', 'lead_with_word', 'simulation_same', 'unlinked'] as $name) {
             $this->assertTrue($this->exists($ids[$name]), "{$name} devia ter ficado");
         }
 
@@ -137,7 +139,7 @@ class PurgeOrphanProcessNotificationsTest extends TestCase
         $this->artisan('notifications:purge-orphans', ['--apply' => true])
             ->expectsOutputToContain('Nada a apagar')
             ->assertSuccessful();
-        $this->assertSame(5, DB::table('notifications')->count());
+        $this->assertSame(6, DB::table('notifications')->count());
     }
 
     public function test_an_empty_proposals_table_refuses_to_delete_anything(): void

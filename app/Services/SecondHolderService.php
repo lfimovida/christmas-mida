@@ -426,6 +426,14 @@ class SecondHolderService
     }
 
     /**
+     * As chaves do `data` de um sino que guardam o nome de um cliente/titular
+     * (client_name, holder_name, titular_name, second_holder_name,
+     * recipient_name, clientName, name). As outras chaves acabadas em «name»
+     * são da equipa ou de coisas (consultant_name, author_name, bank_name…).
+     */
+    private const CLIENT_NAME_KEY = '/^(name|.*(client|holder|titular|recipient).*name)$/i';
+
+    /**
      * LF-100517: os sinos da equipa que o nomeiam. «RGPD assinado» guarda o
      * nome, o email, o NIF e o telefone dele (RgpdConsentController), o pedido
      * RGPD e os lembretes o nome e o email, «documentos submetidos» por resposta
@@ -435,11 +443,18 @@ class SecondHolderService
      * que o nomeiam e os do 1.º titular ficam.
      *
      * Um sino sai quando algum valor do seu JSON (título incluído) traz o email,
-     * o NIF ou o telefone dele, ou é o nome dele, ou traz o nome completo dele
-     * por palavra inteira. O que ele
-     * partilha com um titular que fica (o email do casal, um homónimo) não
-     * decide nada, e os nomes de quem fica são tirados do texto antes de
-     * procurar o dele — «Maria Santos» não apanha «Ana Maria Santos».
+     * o NIF ou o telefone dele, quando um campo de cliente/titular
+     * (CLIENT_NAME_KEY) é o nome dele, ou quando um texto traz o nome completo
+     * dele por palavra inteira. Os campos de nome da equipa (consultant_name,
+     * author_name…) nunca contam: um 2.º titular com o nome do consultor não
+     * leva os sinos do processo. O que ele partilha com um titular que fica (o
+     * email do casal, o telefone, um homónimo) não decide nada, e uma ocorrência
+     * do nome dele só não conta quando está toda dentro do nome de quem fica —
+     * «Maria Santos» não apanha «Ana Maria Santos», mas «Pedro João Silva»
+     * apanha-se mesmo com um «João Silva» no processo.
+     *
+     * Aceite (LF-100517, revisão B LOW-1): sem acentos («Joao») ou só o primeiro
+     * nome não é reconhecido.
      */
     private static function deleteHolderNotifications(Proposal $proposal, AccountHolder $holder): void
     {
@@ -473,21 +488,50 @@ class SecondHolderService
         }
 
         $word = fn (string $needle) => '/(?<![\p{L}\p{N}])' . preg_quote($needle, '/') . '(?![\p{L}\p{N}])/iu';
-        // Os nomes que ficam, do mais comprido para o mais curto.
-        $otherNamePatterns = $otherNames->sortByDesc(fn ($n) => mb_strlen($n))->map($word)->all();
+        $otherNamePatterns = $otherNames->map($word)->all();
 
         // No meio de um texto, só o nome completo (duas palavras ou mais): um
         // «Sá» ou um «Banco» sozinhos apanhariam sinos de outra coisa. Como
-        // valor inteiro (o client_name do sino), qualquer nome.
+        // valor inteiro de um campo de cliente, qualquer nome.
         $namePatterns  = $names->filter(fn ($n) => str_contains($n, ' '))->map($word)->all();
         $exactNames    = $names->flip()->all();
         $emailPatterns = $emails->map(fn ($e) => '/(?<![\p{L}\p{N}._%+-])' . preg_quote($e, '/') . '(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}])/iu')->all();
         $numbers       = $nums->flip()->all();
 
-        $namesHim = function (string $value) use ($namePatterns, $exactNames, $emailPatterns, $numbers, $otherNamePatterns, $digits, $norm): bool {
-            if (isset($exactNames[$norm($value)])) {
-                return true;
+        // Uma ocorrência do nome dele que não esteja toda dentro do nome de um
+        // titular que fica.
+        $mentionsHim = function (string $text) use ($namePatterns, $otherNamePatterns): bool {
+            $theirs = [];
+            foreach ($otherNamePatterns as $pattern) {
+                if (preg_match_all($pattern, $text, $m, PREG_OFFSET_CAPTURE)) {
+                    foreach ($m[0] as [$hit, $at]) {
+                        $theirs[] = [$at, $at + strlen($hit)];
+                    }
+                }
             }
+            foreach ($namePatterns as $pattern) {
+                if (! preg_match_all($pattern, $text, $m, PREG_OFFSET_CAPTURE)) {
+                    continue;
+                }
+                foreach ($m[0] as [$hit, $at]) {
+                    $end = $at + strlen($hit);
+                    $inside = false;
+                    foreach ($theirs as [$from, $to]) {
+                        if ($from <= $at && $end <= $to) {
+                            $inside = true;
+                            break;
+                        }
+                    }
+                    if (! $inside) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+
+        $namesHim = function (string $key, string $value) use ($exactNames, $emailPatterns, $numbers, $mentionsHim, $digits, $norm): bool {
             foreach ($emailPatterns as $pattern) {
                 if (preg_match($pattern, $value)) {
                     return true;
@@ -497,14 +541,15 @@ class SecondHolderService
             if (preg_match('/^[\d\s+().\-]+$/', $value) && isset($numbers[$digits($value)])) {
                 return true;
             }
-            $text = preg_replace($otherNamePatterns, ' ', $value);
-            foreach ($namePatterns as $pattern) {
-                if (preg_match($pattern, $text)) {
-                    return true;
-                }
+            if (preg_match(self::CLIENT_NAME_KEY, $key)) {
+                return isset($exactNames[$norm($value)]) || $mentionsHim($value);
+            }
+            // O nome de alguém da equipa: nunca é o titular, mesmo homónimo.
+            if (preg_match('/name$/i', $key)) {
+                return false;
             }
 
-            return false;
+            return $mentionsHim($value);
         };
 
         $doomed = [];
@@ -517,9 +562,9 @@ class SecondHolderService
                     return;
                 }
                 $hit = false;
-                array_walk_recursive($data, function ($value) use ($namesHim, &$hit) {
+                array_walk_recursive($data, function ($value, $key) use ($namesHim, &$hit) {
                     if (! $hit && is_scalar($value) && ! is_bool($value)) {
-                        $hit = $namesHim((string) $value);
+                        $hit = $namesHim((string) $key, (string) $value);
                     }
                 });
                 if ($hit) {
