@@ -2935,6 +2935,11 @@ class DashboardController extends Controller
         'NationalCoordinator',
         'NorthCoordinator',
         'SouthCoordinator',
+        // Idem: nem o painel do Marketing nem o do Super Gestor de Crédito
+        // desenham o separador (Pages/Dashboard/Index.jsx), e o do Marketing
+        // ignora `reference`, por isso a rota dava 200 com o painel errado.
+        'MarketingDirector',
+        'CreditManager',
     ];
 
     /**

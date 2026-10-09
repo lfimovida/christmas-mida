@@ -10,6 +10,7 @@ import {
 import RankingTeam from "@/Components/Dashboard/RankingTeam";
 import { router } from "@inertiajs/react";
 import { formatMoneyPt } from "@/lib/formatPt";
+import "@/lib/chartPt";
 
 // Register Chart.js components
 ChartJS.register(
@@ -113,9 +114,9 @@ export default function CreditPanel({ resultados }) {
                     <div className="text-2xl sm:text-3xl font-bold text-primary">{proposals.deeded || 0}</div>
                 </div>
             </div>
-            {/* LF-1485 — os dois números contam coisas diferentes: financiamentos são as escrituras já registadas pela Direção Financeira; propostas escrituradas são os processos na fase «Escriturado». */}
+            {/* LF-1485 — os dois números contam coisas diferentes (registos de financiamento vs processos na fase «Escriturado»). */}
             <p className="text-xs text-gray-500 -mt-4 mb-6 sm:mb-8">
-                «Total Financiamentos» conta as escrituras já registadas pela Direção Financeira; «Propostas Escrituradas» conta os processos na fase «Escriturado», incluindo os que ainda aguardam esse registo.
+                «Total Financiamentos» conta os registos de financiamento; «Propostas Escrituradas» conta os processos na fase «Escriturado». Não são o mesmo conjunto, por isso os números podem não coincidir.
             </p>
 
             {/* Proposal Status Cards */}
@@ -224,7 +225,7 @@ export default function CreditPanel({ resultados }) {
                                                 weight: "bold",
                                             },
                                             callback: function(value) {
-                                                return formatMoneyPt(value, { decimals: "auto" });
+                                                return formatMoneyPt(value);
                                             }
                                         },
                                         beginAtZero: true,

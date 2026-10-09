@@ -3,6 +3,7 @@ import { Doughnut } from "react-chartjs-2";
 import { Chart as ChartJS, ArcElement, Tooltip, Legend } from "chart.js";
 import MonthSelect from "./Dashboard/MonthSelect";
 import InfoTip from "@/Components/InfoTip";
+import "@/lib/chartPt";
 
 // Configuração do Chart.js
 ChartJS.register(ArcElement, Tooltip, Legend);

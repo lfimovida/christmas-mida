@@ -5,7 +5,8 @@ import RankingTeam from "./RankingTeam";
 import { IoCaretUpOutline } from "react-icons/io5";
 import UserAvatar from "../UserAvatar";
 import InfoTip from "@/Components/InfoTip";
-import { formatMoneyPt, formatNumberPt, pluralise } from "@/lib/formatPt";
+import { formatMoneyPt, formatNumberPt, pluralise, formatPercentPt } from "@/lib/formatPt";
+import "@/lib/chartPt";
 
 /**
  * LF-1376 — definições dos números do separador «Carteiras»
@@ -202,7 +203,7 @@ export default function WalletsDashboard({ resultados }) {
                                                 {formatNumberPt(selectedUser.current_api, { min: 2, max: 2 })} API / {formatNumberPt(selectedUser.required_api)} API
                                             </p>
                                             <p className="text-xs text-gray-500 mt-1">
-                                                {selectedUser.api_percentage.toFixed(1)}% concluído
+                                                {formatPercentPt(selectedUser.api_percentage)} concluído
                                             </p>
                                         </div>
                                     )}

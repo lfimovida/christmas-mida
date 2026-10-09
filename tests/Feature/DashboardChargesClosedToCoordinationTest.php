@@ -25,26 +25,26 @@ class DashboardChargesClosedToCoordinationTest extends TestCase
         return $user;
     }
 
-    public function test_a_coordenacao_e_mandada_para_casa_em_cobrancas(): void
+    /** Os papéis cujo dashboard não desenha o separador «Cobranças» (Pages/Dashboard/Index.jsx). */
+    public function test_os_papeis_sem_separador_cobrancas_vao_para_casa(): void
     {
-        foreach (['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator'] as $role) {
+        foreach ([
+            'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator',
+            'AdministrativeCoordinator', 'MarketingDirector', 'CreditManager',
+        ] as $role) {
             $this->actingAs($this->person($role))
-                ->get(route('dashboard.charges'))
+                ->get('/painel/cobrancas')
                 ->assertRedirect(route('dashboard'));
         }
     }
 
-    public function test_o_coordenador_nao_recebe_200_em_cobrancas(): void
+    /** Os que têm o separador continuam a abri-lo. */
+    public function test_os_papeis_com_separador_cobrancas_continuam_a_abri_lo(): void
     {
-        $this->actingAs($this->person('Coordinator'))
-            ->get('/painel/cobrancas')
-            ->assertStatus(302);
-    }
-
-    public function test_o_ceo_continua_a_abrir_cobrancas(): void
-    {
-        $this->actingAs($this->person('CEO'))
-            ->get('/painel/cobrancas')
-            ->assertOk();
+        foreach (['CEO', 'FinancialDirector', 'OperationsDirector', 'TeamDirector', 'JuniorDistrictDirector', 'Consultant'] as $role) {
+            $this->actingAs($this->person($role))
+                ->get('/painel/cobrancas')
+                ->assertOk();
+        }
     }
 }

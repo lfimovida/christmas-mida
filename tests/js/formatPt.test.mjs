@@ -37,3 +37,17 @@ test("unpadCount", () => {
     assert.equal(unpadCount("3/10"), "3/10");
     assert.equal(unpadCount(7), 7);
 });
+
+import { formatPercentPt } from "../../resources/js/lib/formatPt.js";
+test("percentagens com vírgula", () => {
+    assert.equal(formatPercentPt(12.5), "12,5%");
+    assert.equal(formatPercentPt(73), "73%");
+    assert.equal(formatPercentPt(null), "—");
+});
+test("dinheiro tem sempre 2 casas; null conta como 0 nas contagens", () => {
+    assert.equal(formatMoneyPt(5229.4), "5.229,40 €");
+    assert.equal(formatCountPt(null), "0");
+    assert.equal(formatCountPt(undefined), "0");
+    assert.equal(pluralise(undefined, "apólice", "apólices"), "0 apólices");
+    assert.equal(unpadCount("1234"), "1.234");
+});

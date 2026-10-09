@@ -29,21 +29,27 @@ export function formatNumberPt(value, { min = 0, max = Math.max(min, 3), fallbac
     return text.replace(/[,.]/g, (c) => (c === "," ? "." : ","));
 }
 
-/** Inteiro sem padding nem zeros à esquerda: 14 → «14», 5229 → «5.229». */
-export const formatCountPt = (value, fallback = EM_DASH) => formatNumberPt(Math.round(Number(value)), { min: 0, max: 0, fallback });
+/** Inteiro sem padding nem zeros à esquerda: 14 → «14», 5229 → «5.229». null/undefined contam como 0, como o `|| 0` dos cartões. */
+export const formatCountPt = (value, fallback = EM_DASH) =>
+    formatNumberPt(value === null || value === undefined ? 0 : Math.round(Number(value)), { min: 0, max: 0, fallback });
 
-/** 2873189.34 → «2.873.189,34 €» (espaço inquebrável antes do €); `decimals: "auto"` = 0 a 2 casas. */
+/** 12.5 → «12,5%»; sem sufixo de espaço (cada ecrã mantém o seu), até 1 decimal e sem «,0» inútil. */
+export function formatPercentPt(value, { max = 1, fallback = EM_DASH } = {}) {
+    const text = formatNumberPt(value, { min: 0, max, fallback: null });
+    return text === null ? fallback : `${text}%`;
+}
+
+/** 2873189.34 → «2.873.189,34 €» (espaço inquebrável antes do €). Dinheiro leva sempre 2 casas. */
 export function formatMoneyPt(value, { decimals = 2, fallback = EM_DASH } = {}) {
     if (isBlank(value)) return fallback;
-    const range = decimals === "auto" ? { min: 0, max: 2 } : { min: decimals, max: decimals };
-    return `${formatNumberPt(value, range)}\u00a0€`;
+    return `${formatNumberPt(value, { min: decimals, max: decimals })}\u00a0€`;
 }
 
 /** pluralise(1, "apólice", "apólices") → «1 apólice»; 0 e 2+ → plural. */
 export function pluralise(count, singular, plural, { format = formatCountPt } = {}) {
-    const n = Number(count);
+    const n = count === null || count === undefined ? 0 : Number(count);
     return `${format(n)} ${n === 1 ? singular : plural}`;
 }
 
-/** «014» → «14»: tira o zero à esquerda a contagens que o servidor devolve com padding; o resto passa intacto. */
-export const unpadCount = (value) => (typeof value === "string" && /^\d+$/.test(value) ? String(parseInt(value, 10)) : value);
+/** «014» → «14», «1234» → «1.234»: tira o zero à esquerda e agrupa os milhares; o resto («3/10», números) passa intacto. */
+export const unpadCount = (value) => (typeof value === "string" && /^\d+$/.test(value) ? formatCountPt(parseInt(value, 10)) : value);

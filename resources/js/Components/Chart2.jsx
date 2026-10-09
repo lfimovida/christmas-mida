@@ -4,6 +4,7 @@ import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, Tooltip, Lege
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import InfoTip from "@/Components/InfoTip";
 import { formatNumberPt } from "@/lib/formatPt";
+import "@/lib/chartPt";
 
 // Configuração Chart.js
 ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip, Legend);

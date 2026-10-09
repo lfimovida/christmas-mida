@@ -9,6 +9,7 @@ import {
     Tooltip,
 } from "chart.js";
 import { formatNumberPt } from "@/lib/formatPt";
+import "@/lib/chartPt";
 
 // Register the required chart components
 ChartJS.register(

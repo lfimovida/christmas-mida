@@ -66,7 +66,7 @@ class News extends Model
         $diffInYears = round($givenDate->diffInYears($currentDate));
 
         if ($diffInYears > 0) {
-            return $diffInYears . ' anos' . ($diffInYears > 1 ? 's' : '') . ' atrás';
+            return $diffInYears . ' ano' . ($diffInYears > 1 ? 's' : '') . ' atrás';
         } elseif ($diffInDays > 0) {
             return $diffInDays . ' dia' . ($diffInDays > 1 ? 's' : '') . ' atrás';
         } elseif ($diffInHours > 0) {
