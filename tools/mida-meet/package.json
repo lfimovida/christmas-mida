@@ -1,0 +1,23 @@
+{
+  "name": "mida-meet",
+  "private": true,
+  "version": "0.1.0",
+  "description": "LF-100505 prototype: Mida joins online meetings through Recall.ai, answers when addressed and writes the minutes.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "imapflow": "2.2.10",
+    "mailparser": "3.9.36",
+    "microsoft-cognitiveservices-speech-sdk": "1.51.0",
+    "three": "0.185.1",
+    "ws": "^8.18.0"
+  }
+}

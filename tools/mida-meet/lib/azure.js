@@ -1,0 +1,78 @@
+// Azure OpenAI (chat + embeddings) and Azure Speech (TTS with visemes, continuous pt-PT STT).
+// Keys never leave the server: the avatar page receives finished audio + viseme timings.
+import sdk from 'microsoft-cognitiveservices-speech-sdk';
+import { config } from './config.js';
+
+export async function chat(messages, { json = false, maxTokens = 400, temperature = 0.4 } = {}) {
+    const a = config.azure;
+    const url = `${a.endpoint}/openai/deployments/${a.deployment}/chat/completions?api-version=${a.apiVersion}`;
+    const body = { messages, max_tokens: maxTokens, temperature };
+    if (json) body.response_format = { type: 'json_object' };
+    const res = await fetch(url, { method: 'POST', headers: { 'api-key': a.key, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (!res.ok) throw new Error(`Azure chat ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    const out = await res.json();
+    const text = out.choices?.[0]?.message?.content ?? '';
+    return json ? JSON.parse(text || '{}') : text.trim();
+}
+
+export async function embed(text) {
+    const a = config.azure;
+    if (!a.embeddingDeployment) return [];
+    const url = `${a.endpoint}/openai/deployments/${a.embeddingDeployment}/embeddings?api-version=${a.apiVersion}`;
+    const res = await fetch(url, { method: 'POST', headers: { 'api-key': a.key, 'content-type': 'application/json' }, body: JSON.stringify({ input: [text] }) });
+    if (!res.ok) throw new Error(`Azure embeddings ${res.status}`);
+    return (await res.json()).data?.[0]?.embedding ?? [];
+}
+
+const escapeXml = (s) => s.replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
+
+/** Synthesize `text` → { audio: Buffer (mp3), visemes: [[offsetMs, visemeId], ...] }. */
+export function tts(text) {
+    return new Promise((resolve, reject) => {
+        const cfg = sdk.SpeechConfig.fromSubscription(config.speech.key, config.speech.region);
+        cfg.speechSynthesisOutputFormat = sdk.SpeechSynthesisOutputFormat.Audio24Khz48KBitRateMonoMp3;
+        const synth = new sdk.SpeechSynthesizer(cfg, null);
+        const visemes = [];
+        synth.visemeReceived = (_s, e) => visemes.push([Math.round(e.audioOffset / 10000), e.visemeId]);
+        const ssml = `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="pt-PT"><voice name="${config.speech.voice}"><prosody rate="+4%">${escapeXml(text)}</prosody></voice></speak>`;
+        synth.speakSsmlAsync(ssml, (result) => {
+            synth.close();
+            if (result.reason === sdk.ResultReason.SynthesizingAudioCompleted) {
+                resolve({ audio: Buffer.from(result.audioData), visemes });
+            } else {
+                reject(new Error('TTS failed: ' + (result.errorDetails || result.reason)));
+            }
+        }, (err) => { synth.close(); reject(new Error('TTS error: ' + err)); });
+    });
+}
+
+/**
+ * Continuous pt-PT recognition over a push stream of 16 kHz mono S16LE (Recall's audio_mixed_raw).
+ * onFinal({ text, offsetSec, durationSec }) fires per finalized phrase.
+ */
+export function createRecognizer({ onFinal, onError }) {
+    const format = sdk.AudioStreamFormat.getWaveFormatPCM(16000, 16, 1);
+    const stream = sdk.AudioInputStream.createPushStream(format);
+    const cfg = sdk.SpeechConfig.fromSubscription(config.speech.key, config.speech.region);
+    cfg.speechRecognitionLanguage = config.speech.sttLanguage;
+    // Shorter end-of-phrase silence → snappier finals (default ~500-800 ms is fine, keep explicit).
+    cfg.setProperty(sdk.PropertyId.Speech_SegmentationSilenceTimeoutMs, '700');
+    cfg.setProfanity(sdk.ProfanityOption.Raw);
+    const rec = new sdk.SpeechRecognizer(cfg, sdk.AudioConfig.fromStreamInput(stream));
+    const phrases = sdk.PhraseListGrammar.fromRecognizer(rec);
+    ['Mida', 'Mida,', 'LF', 'L&F', 'Real Vida', 'apólice', 'Vida Habitação', 'Vida Pleno'].forEach((p) => phrases.addPhrase(p));
+    rec.recognized = (_s, e) => {
+        if (e.result.reason === sdk.ResultReason.RecognizedSpeech && e.result.text) {
+            onFinal({ text: e.result.text, offsetSec: e.result.offset / 1e7, durationSec: e.result.duration / 1e7 });
+        }
+    };
+    rec.canceled = (_s, e) => onError?.(new Error(`STT canceled: ${e.reason} ${e.errorDetails || ''}`));
+    rec.startContinuousRecognitionAsync(() => {}, (err) => onError?.(new Error('STT start: ' + err)));
+    return {
+        push: (buf) => stream.write(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)),
+        close: () => {
+            try { stream.close(); } catch { /* already closed */ }
+            rec.stopContinuousRecognitionAsync(() => rec.close(), () => rec.close());
+        },
+    };
+}
