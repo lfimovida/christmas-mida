@@ -377,28 +377,37 @@ export default function ReviewProposals({
         })),
     ];
 
-    // Filter items based on search query
+    // Filter items based on search query.
+    // LF-1415 — once the server has run this search (`search` prop equals the
+    // box), its rows ARE the answer: the database match is accent-insensitive
+    // («joao» finds «João») and a second, stricter pass here emptied the list
+    // the notice had just pointed to. The local pass still runs, with the same
+    // folding, on the Formando's mock rows (the server never searches those)
+    // and on the old rows while the debounced request is in flight.
+    const fold = (value) =>
+        (value ?? "").toString().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const searchAppliedByServer = (searchQuery || "").trim() === (search || "");
     const filteredProposals = proposals.filter((item) => {
-        if (!searchQuery) return true;
-        const query = searchQuery.toLowerCase();
+        if (!searchQuery || (searchAppliedByServer && !item.is_mock)) return true;
+        const query = fold(searchQuery.trim());
         return (
-            item.id?.toString().includes(query) ||
-            item.creator?.name?.toLowerCase().includes(query) ||
-            item.status?.name?.toLowerCase().includes(query) ||
-            item.client_name?.toLowerCase().includes(query)
+            fold(item.id).includes(query) ||
+            fold(item.creator?.name).includes(query) ||
+            fold(item.status?.name).includes(query) ||
+            fold(item.client_name).includes(query)
         );
     });
 
     const filteredPolicies = policies.filter((item) => {
-        if (!searchQuery) return true;
-        const query = searchQuery.toLowerCase();
+        if (!searchQuery || (searchAppliedByServer && !item.is_mock)) return true;
+        const query = fold(searchQuery.trim());
         return (
-            item.number?.toLowerCase().includes(query) ||
-            item.user?.name?.toLowerCase().includes(query) ||
+            fold(item.number).includes(query) ||
+            fold(item.user?.name).includes(query) ||
             // Serialised as `policy_status` (snake_case) — `policyStatus` was
             // always undefined here, so a status search emptied the tab.
-            (item.policyStatus || item.policy_status)?.name?.toLowerCase().includes(query) ||
-            item.client_name?.toLowerCase().includes(query)
+            fold((item.policyStatus || item.policy_status)?.name).includes(query) ||
+            fold(item.client_name).includes(query)
         );
     });
 
