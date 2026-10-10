@@ -490,13 +490,18 @@ class StaffController extends Controller
      */
     private function recordSupervisionChange(User $user, $supervisorId): void
     {
-        if (!$supervisorId) {
-            return;
-        }
-
         $existingSupervision = Supervision::where('user_id', $user->id)
             ->whereNull('end_date')
             ->first();
+
+        // LF-1397 — supervisor retirado: users.supervisor_id já ficou a NULL, por
+        // isso o período aberto fecha também. Deixá-lo aberto mostrava o
+        // histórico com «atual» ao lado de «Sem Supervisor(a)». NULL → NULL não
+        // mexe na tabela.
+        if (!$supervisorId) {
+            $existingSupervision?->update(['end_date' => Carbon::now()]);
+            return;
+        }
 
         // Same supervisor as the open period → nothing changed, leave it alone.
         if ($existingSupervision && (int) $existingSupervision->supervisor_id === (int) $supervisorId) {
@@ -980,7 +985,7 @@ class StaffController extends Controller
         // cargo mudado depois) deixava o <select> sem opção para o valor e a
         // ficha mostrava «Sem Supervisor(a)» ao lado de um histórico com essa
         // pessoa como atual.
-        if ($user->supervisor_id && ! $possibleSupervisors->contains(fn ($p) => (int) $p->id === (int) $user->supervisor_id)) {
+        if ($user->supervisor_id && (int) $user->supervisor_id !== $userId && ! $possibleSupervisors->contains(fn ($p) => (int) $p->id === (int) $user->supervisor_id)) {
             $assigned = User::with('roles')->find($user->supervisor_id);
             if ($assigned) {
                 $assigned->role = $assigned->roles->pluck('display_name')->first();
