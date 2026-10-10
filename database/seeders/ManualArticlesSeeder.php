@@ -178,6 +178,8 @@ class ManualArticlesSeeder extends Seeder
             ['feature_key' => 'ClassesCard', 'title' => 'Turmas', 'category' => 'Academia', 'slug' => 'turmas', 'roles' => ['CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Gestão das turmas de formação da Academia.'],
             ['feature_key' => 'AcademyFollowUpCard', 'title' => 'Acompanhamento da Academia', 'category' => 'Academia', 'slug' => 'acompanhamento-da-academia', 'roles' => ['CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Acompanhamento do progresso dos formandos na Academia.'],
             ['feature_key' => 'EvaluateTraineesCard', 'title' => 'Testes de Avaliação', 'category' => 'Academia', 'slug' => 'testes-de-avaliacao', 'roles' => ['CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Gestão dos testes de avaliação dos formandos.'],
+            // LF-100518 — a página Email (caixa de email da gestão de crédito, deploy 11).
+            ['feature_key' => null, 'title' => 'Caixa de email', 'category' => 'Crédito', 'slug' => 'caixa-de-email', 'roles' => ['CEO', 'CreditManager', 'CreditTeamManager'], 'summary' => 'A página Email: ligar a caixa, ler, responder, encaminhar e escrever, e ligar um email a um processo.'],
         ];
 
         // Assign an incrementing `order` per category (stable insertion order).
