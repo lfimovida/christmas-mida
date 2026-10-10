@@ -79,6 +79,7 @@ class ReviewProposalsSearchTest extends TestCase
             'base_api' => 100,
             'complementary_api' => 0,
             'holder_name' => self::CLIENT,
+            'taxpayer_number' => '249876543',
             'insurance_type_id' => $type->id,
             'policy_status_id' => $active->id,
             'user_id' => $this->author->id,
@@ -116,7 +117,27 @@ class ReviewProposalsSearchTest extends TestCase
             'iban' => 'PT50000000000000000000000',
             'payment_splitting_id' => $splitting->id,
         ]);
-        \App\Models\Policyholder::forceCreate(['name' => self::CLIENT, 'insurance_proposal_id' => $insurance->id]);
+        $gender = \App\Models\Gender::firstWhere('name', 'Feminino')
+            ?? \App\Models\Gender::forceCreate(['name' => 'Feminino']);
+
+        \App\Models\Policyholder::forceCreate([
+            'name' => self::CLIENT,
+            'taxpayer_number' => '249876543',
+            'citizen_card' => 'CC12345678ZZ9',
+            'citizen_card_expiration' => '2030-01-01',
+            'birth_date' => '1980-05-04',
+            'citizenship' => 'Portuguesa',
+            'gender_id' => $gender->id,
+            'email' => 'tomadora.procurada@invalid.example',
+            'phone_number' => '919876543',
+            'address' => 'Rua de Teste 1',
+            'zip_code' => '1000-001',
+            'marital_status' => 'Casado',
+            'profession' => 'Engenheira',
+            'weight' => '70',
+            'height' => '170',
+            'insurance_proposal_id' => $insurance->id,
+        ]);
 
         return $proposal;
     }
