@@ -52,6 +52,22 @@ class MidaFragmentStoreTest extends TestCase
         $this->assertDatabaseMissing('mida_message_fragments', ['content' => 'PRIVATE_B']);
     }
 
+    public function test_union_process_and_memory_dependencies_are_selectively_purged(): void
+    {
+        [$user, $a, $b, , $message] = $this->fixtures();
+        $memory = \App\Models\MidaMemory::create(['user_id' => $user->id, 'key' => 'union', 'value' => 'PRIVATE', 'source' => 'stated']);
+        $store = new MidaFragmentStore;
+        $snapshots = $store->snapshot([$a->id, $b->id], $user);
+        $memoryVersions = $store->memorySnapshot([['id' => $memory->id, 'key' => $memory->key, 'value' => $memory->value]], $user);
+        $this->assertSame(3, $store->write($message, [
+            ['proposal_id' => $a->id, 'proposal_ids' => [$a->id, $b->id], 'memory_versions' => $memoryVersions, 'content' => 'UNION'],
+            ['proposal_id' => $b->id, 'content' => 'B'], ['content' => 'GENERAL'],
+        ], $user, $snapshots));
+        $store->purge($a->id);
+        $this->assertSame("B\n\nGENERAL", $message->fresh()->content);
+        $this->assertDatabaseMissing('mida_message_fragments', ['content' => 'UNION']);
+    }
+
     public function test_stale_writer_cannot_restore_a_or_mapping_b_remains(): void
     {
         [$user,$a,$b,$chat,$message] = $this->fixtures();
@@ -219,7 +235,7 @@ class MidaFragmentStoreTest extends TestCase
         [$user] = $this->fixtures();
         config(['database.connections.mida_lock_probe' => config('database.connections.'.config('database.default'))]);
         $probe = DB::connection('mida_lock_probe');
-        $name = 'mida-rgpd:'.config('database.connections.'.config('database.default').'.database');
+        $name = 'mida-rgpd:'.substr(hash('sha256', config('database.connections.'.config('database.default').'.database')), 0, 16).':user:'.$user->id;
         $store = new MidaFragmentStore;
         try {
             $store->memoryTool([], $user, function () use ($store, $probe, $name): void {
@@ -240,7 +256,7 @@ class MidaFragmentStoreTest extends TestCase
         [$user] = $this->fixtures();
         config(['database.connections.mida_timeout_probe' => config('database.connections.'.config('database.default'))]);
         $probe = DB::connection('mida_timeout_probe');
-        $name = 'mida-rgpd:'.config('database.connections.'.config('database.default').'.database');
+        $name = 'mida-rgpd:'.substr(hash('sha256', config('database.connections.'.config('database.default').'.database')), 0, 16).':user:'.$user->id;
         $store = new MidaFragmentStore;
         try {
             $this->assertSame(1, (int) $probe->selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$name])->acquired);

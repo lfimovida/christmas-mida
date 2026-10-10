@@ -32,7 +32,13 @@ final class MidaProvenance
                 return [];
             }
 
-            return [['proposal_id' => $ids[0] ?? null, 'content' => $result['content']]];
+            $display = match ($tool) {
+                'get_process' => self::rowDisplay([$decoded['number'] ?? null, $decoded['stage'] ?? null, $decoded['priority'] ?? null]),
+                'get_current_user' => self::rowDisplay([$decoded['name'] ?? null]),
+                default => '',
+            };
+
+            return [['proposal_id' => $ids[0] ?? null, 'content' => $result['content'], 'display' => $display]];
         }
         $sources = [];
         if ($tool === 'list_processes') {
@@ -51,6 +57,9 @@ final class MidaProvenance
                 continue;
             }
             $sources[] = ['proposal_id' => $id ?: null, 'deterministic' => $tool === 'list_processes',
+                'display' => $tool === 'list_leads'
+                    ? self::rowDisplay([$row['name'] ?? null, $row['status'] ?? null, $row['interest'] ?? null])
+                    : ($tool === 'list_notifications' ? self::rowDisplay([$row['type'] ?? null, data_get($row, 'data.message')]) : ''),
                 'content' => $tool === 'list_processes'
                     ? '- '.implode(' — ', array_filter(array_map(static fn ($value) => str_replace(["\r", "\n"], ' ', (string) $value),
                         [$row['number'] ?? $id, $row['stage'] ?? null, $row['priority'] ?? null, $row['assigned_to'] ?? null])))
@@ -62,9 +71,9 @@ final class MidaProvenance
 
     public static function carried(MidaConversation $conversation, ?string $question = null): array
     {
-        // A new topic does not inherit every process ever visited in this chat.
-        if ($question !== null && preg_match('/^(?:olá[.!\s]*|obrigad[oa][.!\s]*|como\b.*\b(?:crio|criar|posso|funciona|abro|abrir)\b.*\b(?:lead|processo|calendário|comissões|Mida)\b.*)$/iu', $question)
-            && ! preg_match('/\b(?:este|esse|esta|essa|anterior|mesmo)\b/iu', $question)) {
+        // Only an explicit follow-up imports the latest answer's context.
+        // A fresh question lets tools resolve the requested source afresh.
+        if ($question !== null && ! preg_match('/\b(?:este|esse|esta|essa|estes|esses|estas|essas|neste|nesse|nesta|nessa|nestes|nesses|nestas|nessas|deste|desse|desta|dessa|anterior|anteriores|mesmo|mesma|responde|reescreve|traduz|resume|o\s+que\s+achas|e\s+agora|continua|explica\s+(?:apenas\s+)?(?:a|o|as|os)\s+(?:nota|notas|resposta|resultado))\b/iu', $question)) {
             return [];
         }
         $last = $conversation->messages()->where('role', 'assistant')->orderByDesc('id')->value('id');
@@ -72,6 +81,11 @@ final class MidaProvenance
         return DB::table('mida_message_proposals')
             ->where('mida_message_id', $last)
             ->distinct()->pluck('proposal_id')->map(fn ($id) => (int) $id)->all();
+    }
+
+    private static function rowDisplay(array $values): string
+    {
+        return implode(' — ', array_filter(array_map(static fn ($value) => str_replace(["\r", "\n"], ' ', (string) $value), $values), static fn ($value) => $value !== ''));
     }
 
     public static function history(MidaConversation $conversation, int $processId): array

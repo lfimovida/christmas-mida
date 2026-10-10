@@ -120,8 +120,6 @@ class MidaRgpdProvenanceTest extends TestCase
         {
             public int $calls = 0;
 
-            public array $isolated = [];
-
             public function __construct(private int $a, private int $b, private ?\Closure $during) {}
 
             public function name(): string
@@ -141,23 +139,15 @@ class MidaRgpdProvenanceTest extends TestCase
                     ], 'finish_reason' => 'tool_calls', 'total_tokens' => 1];
                 }
                 if ($this->calls === 2) {
-                    return $final('SHARED_FINAL_MUST_NOT_BE_STORED');
-                }
-                $context = $messages[1]['content'];
-                $this->isolated[] = $context;
-                if (str_contains($context, 'LF-PROVENANCE-A')) {
                     if ($this->during) {
                         ($this->during)();
                         $this->during = null;
                     }
 
-                    return $final('DERIVED_PRIVATE_A');
-                }
-                if (str_contains($context, 'LF-PROVENANCE-B')) {
-                    return $final('DERIVED_VALID_B');
+                    return $final('SHARED_PRIVATE_A_B');
                 }
 
-                return $final('GENUINE_GENERAL');
+                throw new \LogicException('Unexpected per-process provider call.');
             }
         };
         $this->app->instance(MidaProvider::class, $fake);
@@ -173,12 +163,10 @@ class MidaRgpdProvenanceTest extends TestCase
         $answer = app(MidaChatService::class)->send($chat, $user, 'ORIGINAL_MIXED_A_B');
         $this->assertSame('fragments', $answer->getRawOriginal('content_format'));
         $this->assertNull($answer->getRawOriginal('content'));
-        $this->assertStringContainsString('DERIVED_PRIVATE_A', $answer->content);
-        $this->assertStringContainsString('DERIVED_VALID_B', $answer->content);
-        foreach ($fake->isolated as $input) {
-            $this->assertFalse(str_contains($input, 'LF-PROVENANCE-A') && str_contains($input, 'LF-PROVENANCE-B'));
-            $this->assertStringNotContainsString('ORIGINAL_MIXED_A_B', $input);
-        }
+        $this->assertStringContainsString('SHARED_PRIVATE_A_B', $answer->content);
+        $this->assertStringContainsString('LF-PROVENANCE-B', $answer->content);
+        $this->assertSame(2, $fake->calls);
+        $this->assertSame([$a->id, $b->id], array_map('intval', array_keys($answer->tool_calls['fragment_sources'][0]['process_versions'])));
         $legacy = $chat->messages()->create(['role' => 'assistant', 'content' => 'LEGACY_A_B_INDIVISIBLE']);
         $single = $chat->messages()->create(['role' => 'assistant', 'content' => 'LEGACY_A_ONLY']);
         foreach ([$a->id, $b->id] as $id) {
@@ -186,17 +174,17 @@ class MidaRgpdProvenanceTest extends TestCase
         }
         DB::table('mida_message_proposals')->insert(['mida_message_id' => $single->id, 'proposal_id' => $a->id]);
         $this->purgeEndpoint($endpoint, $user, $a, $consent);
-        $this->assertSame("DERIVED_VALID_B\n\nGENUINE_GENERAL", $answer->fresh()->content);
+        $this->assertSame($this->survivingSources($user, $b), $answer->fresh()->content);
         $this->assertSame('Removido', $legacy->fresh()->content);
         $this->assertSame('Removido', $single->fresh()->content);
         $this->assertSame('Removido', $chat->messages()->where('role', 'user')->first()->content);
         $this->assertDatabaseMissing('mida_message_proposals', ['proposal_id' => $a->id]);
         $this->assertDatabaseHas('mida_message_proposals', ['mida_message_id' => $answer->id, 'proposal_id' => $b->id]);
         $history = $this->actingAs($user)->getJson('/web-api/mida/conversations/'.$chat->id)->assertOk()->getContent();
-        foreach (['DERIVED_PRIVATE_A', 'LEGACY_A_B_INDIVISIBLE', 'ORIGINAL_MIXED_A_B', 'SHARED_FINAL_MUST_NOT_BE_STORED'] as $secret) {
+        foreach (['LF-PROVENANCE-A', 'LEGACY_A_B_INDIVISIBLE', 'ORIGINAL_MIXED_A_B', 'SHARED_PRIVATE_A_B'] as $secret) {
             $this->assertStringNotContainsString($secret, $history);
         }
-        $this->assertStringContainsString('DERIVED_VALID_B', $history);
+        $this->assertStringContainsString('LF-PROVENANCE-B', $history);
     }
 
     #[DataProvider('endpoints')]
@@ -205,9 +193,9 @@ class MidaRgpdProvenanceTest extends TestCase
         [$user,$a,$b,$consent,$chat] = $this->scenario();
         $this->provider($a, $b, fn () => $this->purgeEndpoint($endpoint, $user, $a, $consent));
         $answer = app(MidaChatService::class)->send($chat, $user, 'LATE_ORIGINAL_MIXED_A_B');
-        $this->assertSame("DERIVED_VALID_B\n\nGENUINE_GENERAL", $answer->content);
+        $this->assertSame($this->survivingSources($user, $b), $answer->content);
         $this->assertSame('Removido', $chat->messages()->where('role', 'user')->first()->content);
-        $this->assertDatabaseMissing('mida_message_fragments', ['content' => 'DERIVED_PRIVATE_A']);
+        $this->assertDatabaseMissing('mida_message_fragments', ['content' => 'SHARED_PRIVATE_A_B']);
         $this->assertDatabaseMissing('mida_message_proposals', ['proposal_id' => $a->id]);
         $this->assertDatabaseHas('mida_message_proposals', ['mida_message_id' => $answer->id, 'proposal_id' => $b->id]);
     }
@@ -224,12 +212,12 @@ class MidaRgpdProvenanceTest extends TestCase
             [$user,$a,$b,$consent,$chat] = $this->scenario();
             $this->provider($a, $b, fn () => $this->purgeEndpoint('withdraw', $user, $a, $consent));
             $answer = app(MidaChatService::class)->send($chat, $user, 'MYISAM_MIXED_QUESTION');
-            $this->assertSame("DERIVED_VALID_B\n\nGENUINE_GENERAL", $answer->content);
+            $this->assertSame($this->survivingSources($user, $b), $answer->content);
             $this->assertDatabaseMissing('mida_message_proposals', ['proposal_id' => $a->id]);
-            $this->assertDatabaseMissing('mida_message_fragments', ['content' => 'DERIVED_PRIVATE_A']);
+            $this->assertDatabaseMissing('mida_message_fragments', ['content' => 'SHARED_PRIVATE_A_B']);
             $this->assertSame('Removido', $chat->messages()->where('role', 'user')->first()->content);
             $this->purgeEndpoint('withdraw', $user, $b, $b->proposalRgpdConsents()->first());
-            $this->assertSame('GENUINE_GENERAL', $answer->fresh()->content);
+            $this->assertSame($user->name, $answer->fresh()->content);
             $this->assertDatabaseMissing('mida_message_proposals', ['proposal_id' => $b->id]);
         } finally {
             foreach (['mida_message_fragments', 'mida_messages', 'mida_conversations'] as $table) {
@@ -304,9 +292,14 @@ class MidaRgpdProvenanceTest extends TestCase
         $this->assertSame('Removido', $answer->fresh()->content);
         $this->assertSame('Removido', $legacy->fresh()->content);
         $this->assertSame('Removido', $chat->messages()->where('role', 'user')->first()->content);
-        $this->assertSame("DERIVED_VALID_B\n\nGENUINE_GENERAL", $partitioned->fresh()->content);
+        $this->assertSame($this->survivingSources($user, $b), $partitioned->fresh()->content);
         $this->assertSame('General legitimate title', $unrelated->fresh()->title);
         $this->assertSame('GENERAL_UNRELATED', $unrelated->messages()->first()->content);
+    }
+
+    private function survivingSources($user, $process): string
+    {
+        return implode(' — ', [$process->number, $process->stage, $process->priority])."\n\n".$user->name;
     }
 
     public function test_memory_history_is_fail_closed_after_durable_revocation_before_cleanup(): void
@@ -452,7 +445,7 @@ class MidaRgpdProvenanceTest extends TestCase
         };
         $this->app->instance(MidaProvider::class, $fake);
         try {
-            app(MidaChatService::class)->send($chat, $user, 'LATE_TOOL_QUESTION');
+            app(MidaChatService::class)->send($chat, $user, 'Neste processo, guarda a preferência.');
             $this->fail('A tool from a revoked prompt must be rejected.');
         } catch (\RuntimeException $exception) {
             $this->assertSame('O contexto da Mida deixou de estar disponível.', $exception->getMessage());

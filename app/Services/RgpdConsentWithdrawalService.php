@@ -900,6 +900,12 @@ class RgpdConsentWithdrawalService
             $scoped = DB::table('mida_messages')->whereIn('id', $linked->merge($byNumber)->unique())->pluck('conversation_id')
                 ->merge(self::midaConversationsTitled($numbers))->unique()->values();
             $ids = $linked->merge($byNumber)->merge(self::midaMessagesMatching($names, $scoped))->unique()->values();
+            $memoryIds = self::midaMemoryIds($numbers, $names, $scoped);
+            // A holder edit invalidates proven derivatives; it does not erase
+            // the still-authorized process or establish provenance for old rows.
+            if ($holder === null) {
+                $ids = $ids->merge(self::midaOpaqueLegacyIdsForMemories($memoryIds))->unique()->values();
+            }
             $messages = DB::table('mida_messages')->whereIn('id', $ids)->get(['id', 'role', 'content', 'conversation_id']);
             $derived = $messages->where('role', 'user')->map(fn ($message) => [$message->conversation_id, Str::limit(trim((string) $message->content), 48)]);
             $titles = DB::table('mida_conversations')->whereIn('id', $scoped)->get(['id', 'title'])
@@ -907,7 +913,7 @@ class RgpdConsentWithdrawalService
                     || $derived->contains(fn ($title) => $title[0] === $chat->id && $title[1] === $chat->title))->pluck('id');
 
             return ['message_ids' => $ids->map(fn ($id) => (int) $id)->all(), 'title_ids' => $titles->map(fn ($id) => (int) $id)->all(),
-                'memory_ids' => self::midaMemoryIds($numbers, $names, $scoped)->map(fn ($id) => (int) $id)->all()];
+                'memory_ids' => $memoryIds->map(fn ($id) => (int) $id)->all()];
         });
     }
 
@@ -921,7 +927,8 @@ class RgpdConsentWithdrawalService
             if ($memoryIds !== []) {
                 $store->mutateMemories($memoryIds, fn () => DB::table('mida_memories')->whereIn('id', $memoryIds)->delete());
             }
-            DB::table('mida_messages')->whereIn('id', $plan['message_ids'])->update(['content' => self::PURGED_PLACEHOLDER, 'tool_calls' => null]);
+            // Fragment metadata is still needed by independent surviving sources.
+            DB::table('mida_messages')->whereIn('id', $plan['message_ids'])->where('content_format', 'legacy')->update(['content' => self::PURGED_PLACEHOLDER, 'tool_calls' => null]);
             DB::table('mida_conversations')->whereIn('id', $plan['title_ids'])->update(['title' => self::PURGED_PLACEHOLDER]);
             DB::table('mida_message_proposals')->where('proposal_id', $proposalId)->delete();
         });
@@ -944,7 +951,6 @@ class RgpdConsentWithdrawalService
 
         // Retain discovery links until legacy memory/title cleanup also succeeds.
         // A MyISAM partial failure must not lose the owners needed by a retry.
-        app(\App\Services\Mida\MidaFragmentStore::class)->purge($proposal->id, false);
 
         // 2. O NÚMERO do processo é preciso e vale em qualquer conversa.
         $byNumber = self::midaMessagesMatching($numbers);
@@ -963,9 +969,22 @@ class RgpdConsentWithdrawalService
 
         $byName = self::midaMessagesMatching($names, $scopedConversations);
 
+        // Legacy rows have no reliable process provenance.  Once a conversation
+        // is proven to contain a withdrawn memory, redact only its opaque rows:
+        // rows with an explicit memory_ids key (including []) remain governed by
+        // their recorded dependency, and linked rows are handled separately.
+        $memoryIds = self::midaMemoryIds($numbers, $names, $scopedConversations);
+        $opaqueLegacy = self::midaOpaqueLegacyIdsForMemories($memoryIds);
+
+        // Destroy ambiguous bytes before revoking/clearing their discovery
+        // anchors. A partial failure can therefore retry without losing the
+        // only evidence that made these rows unsafe to preserve.
+        app(\App\Services\Mida\MidaFragmentStore::class)->purge($proposal->id, false, false,
+            ['message_ids' => $opaqueLegacy->map(fn ($id) => (int) $id)->all(), 'memory_ids' => $memoryIds->map(fn ($id) => (int) $id)->all()]);
+
         self::deleteMidaMemories($numbers, $names, $scopedConversations);
 
-        $ids = $linked->merge($byNumber)->merge($byName)->unique()->values();
+        $ids = $linked->merge($byNumber)->merge($byName)->merge($opaqueLegacy)->unique()->values();
 
         // Read the persisted bytes directly.  MidaMessage::content is a
         // deliberate presentation accessor: an archived (Inactive) owner, a
@@ -1040,6 +1059,50 @@ class RgpdConsentWithdrawalService
         if ($ids->isNotEmpty()) {
             app(\App\Services\Mida\MidaFragmentStore::class)->mutateMemories($ids->all(), fn () => DB::table('mida_memories')->whereIn('id', $ids)->delete());
         }
+    }
+
+    /**
+     * Legacy messages predate provenance links.  They are only ambiguous when
+     * they sit in a conversation that explicitly used a memory being erased;
+     * redact those rows conservatively, while preserving rows with an explicit
+     * memory_ids key (even an empty list) and rows linked to another process.
+     */
+    private static function midaOpaqueLegacyIdsForMemories($memoryIds)
+    {
+        if ($memoryIds->isEmpty()) {
+            return collect();
+        }
+
+        $conversationIds = DB::table('mida_messages')
+            ->where(function ($q) use ($memoryIds) {
+                foreach ($memoryIds as $memoryId) {
+                    $q->orWhereJsonContains('tool_calls->memory_ids', (int) $memoryId);
+                }
+            })
+            ->pluck('conversation_id')
+            ->unique();
+
+        if ($conversationIds->isEmpty()) {
+            return collect();
+        }
+
+        return DB::table('mida_messages')
+            ->whereIn('conversation_id', $conversationIds)
+            // Any process link is provenance, even when it belongs to a
+            // different proposal. Never redact a row that can be attributed.
+            ->whereNotExists(function ($q) {
+                $q->select(DB::raw(1))
+                    ->from('mida_message_proposals as provenance')
+                    ->whereColumn('provenance.mida_message_id', 'mida_messages.id');
+            })
+            ->get(['id', 'tool_calls', 'content_format'])
+            ->filter(function ($message) {
+                $toolCalls = json_decode((string) $message->tool_calls, true);
+
+                return ($message->content_format ?? 'legacy') === 'legacy'
+                    && (! is_array($toolCalls) || ! array_key_exists('memory_ids', $toolCalls));
+            })
+            ->pluck('id');
     }
 
     private static function midaMemoryIds(array $numbers, array $names, $scopedConversations): \Illuminate\Support\Collection

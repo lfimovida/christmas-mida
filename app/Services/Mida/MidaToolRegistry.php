@@ -1295,6 +1295,9 @@ class MidaToolRegistry
             return $this->fail('A revisão documental não está disponível após retirada do consentimento RGPD.');
         }
 
+        // Removing an added holder can restore authorization at a newer
+        // version. Bind this token before reading holder names/documents.
+        $versions = app(MidaFragmentStore::class)->snapshot([$proposal->id], $user);
         $proposal->loadProposalDetails();
         // Detail.jsx only renders the checklist inside this documentary window.
         $documentsAvailable = $proposal->showsOtherDocuments() || $proposal->docs_submitted_at
@@ -1338,7 +1341,7 @@ class MidaToolRegistry
                 .'Listas vazias significam zero itens nessa categoria; nao_submetido significa requisito sem ficheiro publicado disponível. '
                 .'Uma FINE válida refere-se à associação atual ao banco/cenário, não à validação do seu conteúdo. '
                 .'Secções indisponíveis nesta etapa não foram consultadas.',
-        ]);
+        ]) + ['process_versions' => [$proposal->id => $versions[$proposal->id] ?? 0]];
     }
 
     /** O processo pedido por uma ferramenta: `process_number` (o que se diz) ou o campo do id. */

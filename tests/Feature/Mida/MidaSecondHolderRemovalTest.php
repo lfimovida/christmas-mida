@@ -113,4 +113,61 @@ class MidaSecondHolderRemovalTest extends TestCase
         $this->assertSame([], $store->snapshot([$proposal->id], $user));
         $this->assertSame("PRIVATE_INDEPENDENT\n\nGENERAL", $message->fresh()->content);
     }
+
+    public static function firstDocumentLookups(): array
+    {
+        return [[false, false], [true, false], [false, true], [true, true]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('firstDocumentLookups')]
+    public function test_first_document_lookup_cannot_adopt_a_version_restored_after_holder_removal(bool $byNumber, bool $stream): void
+    {
+        [$user, $proposal, $holder, , , $store] = $this->scenario();
+        \Illuminate\Support\Facades\Storage::fake('private');
+        $holder->forceFill(['identity_document_type' => 'CC'])->save();
+        \App\Models\FundingRequiredDocument::create([
+            'financing_type' => 'Crédito Pessoal', 'title' => 'Identificação',
+            'is_required' => true, 'is_per_holder' => true, 'order' => 1,
+        ]);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $tools = app(\App\Services\Mida\MidaToolRegistry::class);
+        $proxy = \Mockery::mock($tools)->makePartial();
+        $proxy->shouldReceive('execute')->once()->with('get_process_documents_status', \Mockery::any(), $user)
+            ->andReturnUsing(function ($name, $args, $actor) use ($tools, $proposal, $holder): array {
+                $result = $tools->execute($name, $args, $actor);
+                $this->assertTrue($result['ok']);
+                $this->assertStringContainsString('Synthetic Second', $result['content']);
+                SecondHolderService::remove($proposal, $holder, $actor);
+
+                return $result;
+            });
+        $this->app->instance(\App\Services\Mida\MidaToolRegistry::class, $proxy);
+        $provider = (new \Tests\Fixtures\MidaFakeProvider)
+            ->willCallTool('get_process_documents_status', $byNumber ? ['process_number' => $proposal->number] : ['process_id' => $proposal->id])
+            ->willAnswer('STALE_DOCUMENT_ANSWER');
+        $this->app->instance(\App\Services\Mida\Contracts\MidaProvider::class, $provider);
+
+        $rejected = false;
+        $deltas = [];
+        try {
+            $service = app(\App\Services\Mida\MidaChatService::class);
+            if ($stream) {
+                $service->stream($chat, $user, 'Consulta os documentos.', function ($event, $data) use (&$deltas): void {
+                    if ($event === 'delta') {
+                        $deltas[] = $data['text'];
+                    }
+                });
+            } else {
+                $service->send($chat, $user, 'Consulta os documentos.');
+            }
+        } catch (\RuntimeException $e) {
+            $rejected = true;
+            $this->assertStringNotContainsString('Synthetic Second', $e->getMessage());
+        }
+        $this->assertTrue($rejected, 'The old document payload must be rejected before another provider request.');
+        $this->assertSame(1, $provider->turns());
+        $this->assertSame([], $deltas);
+        $this->assertDatabaseMissing('mida_messages', ['content' => 'STALE_DOCUMENT_ANSWER']);
+        $this->assertNotEmpty($store->snapshot([$proposal->id], $user), 'New reads of the remaining holder stay authorized.');
+    }
 }

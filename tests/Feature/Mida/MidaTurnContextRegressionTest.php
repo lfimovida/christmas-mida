@@ -158,21 +158,14 @@ class MidaTurnContextRegressionTest extends TestCase
             if ($index === 0) {
                 return self::tool('get_process', ['id' => $process->id]);
             }
-            if ($tools !== []) {
-                return self::answer('SHARED_FINAL_NOT_A_SOURCE');
-            }
-            $context = json_decode($messages[1]['content'], true, flags: JSON_THROW_ON_ERROR);
-            $this->assertSame(['history', 'sources'], array_keys($context));
-            $this->assertStringContainsString('LF-TURN-CONTEXT-A', json_encode($context));
-            $this->assertStringNotContainsString('SHARED_FINAL_NOT_A_SOURCE', json_encode($context));
-            $this->assertStringNotContainsString('LF-TURN-CONTEXT-B', json_encode($context));
-            $this->assertSame('user', $messages[2]['role']);
-            if ($index === 2) {
+            $this->assertStringContainsString('LF-TURN-CONTEXT-A', json_encode($messages));
+            $this->assertStringNotContainsString('LF-TURN-CONTEXT-B', json_encode($messages));
+            if ($index === 1) {
                 return self::answer('LF-TURN-CONTEXT-A: Nota sintética de A.');
             }
-            $this->assertSame($instruction, $messages[2]['content']);
-            $this->assertNotEmpty($context['history']);
-            $this->assertSame([], $context['sources']);
+            $this->assertSame('user', $messages[array_key_last($messages)]['role']);
+            $this->assertSame($instruction, $messages[array_key_last($messages)]['content']);
+            $this->assertStringContainsString('Nota sintética de A.', json_encode($messages, JSON_UNESCAPED_UNICODE));
 
             return self::answer($expected);
         });
@@ -180,7 +173,7 @@ class MidaTurnContextRegressionTest extends TestCase
         $this->turn($conversation, $user, 'consulta o processo A', $stream, $deltas);
         $answer = $this->turn($conversation, $user, $instruction, $stream, $deltas);
         $this->assertSame($expected, $answer->content);
-        $this->assertCount(5, $provider->requests);
+        $this->assertCount(3, $provider->requests);
         $this->assertDatabaseHas('mida_message_proposals', ['mida_message_id' => $answer->id, 'proposal_id' => $process->id]);
         if ($stream) {
             $this->assertSame($expected, implode('', $deltas));

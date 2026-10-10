@@ -298,6 +298,9 @@ class MidaController extends Controller
 
         $response = new StreamedResponse(function () use ($chat, $conversation, $user, $validated) {
             $emit = function (string $event, array $data): void {
+                if (connection_aborted()) {
+                    throw new RuntimeException('A conversa já não está disponível.');
+                }
                 echo 'event: '.$event."\n";
                 // INVALID_UTF8_SUBSTITUTE: a delta can end mid-multibyte-character
                 // on the wire, and json_encode returning false would silently ship
@@ -309,12 +312,13 @@ class MidaController extends Controller
             try {
                 $assistant = $chat->stream($conversation, $user, $validated['message'], $emit);
 
-                $emit('done', [
-                    'message_id' => $assistant->id,
-                    'content' => (string) $assistant->content,
-                    'tokens' => (int) ($assistant->tokens_used ?? 0),
-                    'navigation' => $assistant->navigation,
-                ]);
+                app(\App\Services\Mida\MidaFragmentStore::class)->emitMessage($assistant, $user,
+                    fn ($fresh) => $emit('done', [
+                        'message_id' => $assistant->id,
+                        'content' => (string) $fresh->content,
+                        'tokens' => (int) ($assistant->tokens_used ?? 0),
+                        'navigation' => $assistant->navigation,
+                    ]));
             } catch (RuntimeException $e) {
                 if (! $e instanceof \App\Services\Mida\MidaProviderException) {
                     app(MidaErrorReporter::class)->captureTurnFailure($e, $user, $conversation->id, 'stream');
