@@ -10,7 +10,7 @@ Na Página Inicial, dentro da área **Gestão Financeira**, abra o cartão **Pag
 
 ## Passo a passo
 1. Use a caixa **Procure uma pessoa ou número interno** para localizar rapidamente uma pessoa pelo nome ou pelo número interno.
-2. Em **Selecionar Grupo**, escolha o filtro pretendido: **Internos**, **Consultores**, os vários grupos disponíveis (por exemplo DE, DDJ, CN, DF, CEO, MD, AD, CM, NC, SC) ou **Inativos**.
+2. Em **Selecionar**, escolha o grupo pretendido: **Internos**, **Consultores**, os vários grupos disponíveis (por exemplo DE, DDJ, CN, DF, CEO, MD, AD, CM, NC, SC) ou **Inativos**.
 3. A lista **Selecionar Pessoas De** atualiza consoante o grupo escolhido, mostrando cada pessoa com as iniciais, o nome e a respetiva função.
 4. Selecione a pessoa desejada para aceder aos pagamentos correspondentes.
 
