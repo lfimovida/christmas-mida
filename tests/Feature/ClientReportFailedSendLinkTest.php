@@ -41,6 +41,9 @@ class ClientReportFailedSendLinkTest extends TestCase
     /** Endereço => excepção que o transporte lança para ele. */
     private array $failures = [];
 
+    /** Endereços para os quais houve tentativa de envio. */
+    private array $attempted = [];
+
     /** Endereços que receberam o email (transporte `array`). */
     private array $delivered = [];
 
@@ -61,6 +64,7 @@ class ClientReportFailedSendLinkTest extends TestCase
 
         Event::listen(MessageSending::class, function (MessageSending $event) {
             foreach ($event->message->getTo() as $address) {
+                $this->attempted[] = mb_strtolower($address->getAddress());
                 $failure = $this->failures[mb_strtolower($address->getAddress())] ?? null;
                 if ($failure) {
                     throw $failure;
@@ -240,5 +244,40 @@ class ClientReportFailedSendLinkTest extends TestCase
         $this->assertSame($sent->bank_choice_token, $after->bank_choice_token);
         $this->assertSame(0, (int) $after->bank_choice_scenario_index);
         $this->assertSame($sent->bank_choice_scenario_fingerprint, $after->bank_choice_scenario_fingerprint);
+    }
+
+    public function test_successful_resend_with_another_scenario_updates_the_link(): void
+    {
+        $proposal = $this->makeProposal();
+        $this->send($proposal, 0)->assertSessionHasNoErrors();
+        $sent = $proposal->fresh();
+
+        $this->travel(2)->days();
+        $this->send($sent, 1)->assertSessionHasNoErrors();
+
+        // O carimbo corre em cada envio que chega, não só no primeiro: o mesmo
+        // link passa a abrir o cenário reenviado, com a data do reenvio.
+        $after = $sent->fresh();
+        $this->assertSame($sent->bank_choice_token, $after->bank_choice_token);
+        $this->assertSame(1, (int) $after->bank_choice_scenario_index);
+        $this->assertNotSame($sent->bank_choice_scenario_fingerprint, $after->bank_choice_scenario_fingerprint);
+        $this->assertTrue($after->bank_choice_sent_at->greaterThan($sent->bank_choice_sent_at));
+    }
+
+    public function test_failed_internal_copy_does_not_undo_the_client_send(): void
+    {
+        $proposal = $this->makeProposal();
+        $internal = mb_strtolower($this->creditManager->email);
+        $this->failures[$internal] = new \RuntimeException('550 internal mailbox unavailable');
+
+        $this->send($proposal, 1)->assertSessionHasNoErrors();
+
+        $this->assertContains('cliente@teste.pt', $this->delivered);
+        $this->assertContains($internal, $this->attempted, 'A cópia interna foi tentada.');
+        $this->assertNotContains($internal, $this->delivered, 'A cópia interna falhou.');
+        $fresh = $proposal->fresh();
+        $this->assertNotNull($fresh->bank_choice_sent_at);
+        $this->assertSame(1, (int) $fresh->bank_choice_scenario_index);
+        $this->assertSame('Simulação de Bancos Enviada', $fresh->stage);
     }
 }

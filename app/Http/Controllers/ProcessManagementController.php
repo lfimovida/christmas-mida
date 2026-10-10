@@ -10906,12 +10906,21 @@ class ProcessManagementController extends Controller
             // LF-1157: o cliente recebeu o link — só agora conta como enviado.
             // Gravado já (o cliente é o primeiro da lista), não no fim: as
             // cópias internas ainda podem demorar e o cliente pode abrir o
-            // link entretanto.
+            // link entretanto. Se a escrita falhar, o email já saiu: regista-se
+            // e segue (cópias internas, histórico, etapa) em vez de um 500 que
+            // levaria a GC a reenviar.
             if ($r['audience'] === 'client') {
                 $proposal->bank_choice_sent_at = now();
                 $proposal->bank_choice_scenario_index = $scenarioIndex;
                 $proposal->bank_choice_scenario_fingerprint = $scenarioFingerprint;
-                $proposal->save();
+                try {
+                    $proposal->save();
+                } catch (\Throwable $e) {
+                    Log::error('Relatório enviado ao cliente, mas a data de envio do link não foi gravada', [
+                        'proposal_id' => $proposal->id,
+                        'error'       => $e->getMessage(),
+                    ]);
+                }
             }
         }
 
