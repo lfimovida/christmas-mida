@@ -85,7 +85,7 @@ import {
     simDpaPartsToText,
 } from '@/lib/simulationMap';
 import FineSourceWarning from '@/Components/ProcessManagement/FineSourceWarning';
-import { fineAcquisitionConflict, fineBankOptions, fineGroupTargets, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption, fineDefaultScenarioName, fineTargetScenarioOptions } from '@/lib/fineReview';
+import { fineAcquisitionConflict, fineBankOptions, fineGroupTargets, fineClampActiveIdx, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption, fineDefaultScenarioName, fineTargetScenarioOptions } from '@/lib/fineReview';
 import { filterPartnerOptions, partnerOptionLabel } from '@/lib/businessPartnerSearch';
 import { flushSimMapSave } from '@/lib/simMapFlush';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
@@ -3540,7 +3540,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         // sem aviso. Os blocos sem campos saem ANTES, para os destinos serem
         // calculados sobre a mesma lista nos dois sítios.
         const groups = rawGroups.filter(group => Object.keys(group.mapped || {}).length > 0);
-        const targets = fineGroupTargets(scenariosRef.current, groups, scenarioOpts.activeIdx ?? activeIdx, scenarioOpts);
+        const targets = fineGroupTargets(scenariosRef.current, groups, fineClampActiveIdx(scenarioOpts.activeIdx ?? activeIdx, scenariosRef.current.length), scenarioOpts);
         return groups.map((group, gi) => {
             const target = targets[gi];
             const existing = target.idx >= 0
@@ -3904,7 +3904,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             if (newScenarioKey) {
                 mapVersionRef.current = simTokenAfterServerTab(mapVersionRef.current, data?.scenario);
             }
-            const targetIdx = Math.max(0, Math.min(fineReview.activeIdx ?? activeIdx, next.length - 1));
+            const targetIdx = fineClampActiveIdx(fineReview.activeIdx ?? activeIdx, next.length);
             const targets = fineGroupTargets(next, groups || [], targetIdx, {
                 scenarioType: scenarioType || null,
                 newScenario: !!newScenarioKey,
@@ -5154,15 +5154,20 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             </label>
                             <select
                                 value={fineReview.scenarioType || ''}
-                                onChange={(e) => setFineReview(prev => prev ? {
-                                    ...prev,
-                                    scenarioType: e.target.value,
-                                    // LF-1467: o cenário extra era de outro tipo.
-                                    scenarioKey: '',
-                                    // LF-100380: outro cenário, outras FINEs em conflito.
-                                    ...FINE_CHOICE_RESET,
-                                    groups: buildFineGroups(prev.rawGroups, prev.bankName, prev.threshold, undefined, fineReviewScenarioOpts(prev)),
-                                } : prev)}
+                                onChange={(e) => setFineReview(prev => {
+                                    if (!prev) return prev;
+                                    const next = {
+                                        ...prev,
+                                        scenarioType: e.target.value,
+                                        // LF-1467: o cenário extra era de outro tipo.
+                                        scenarioKey: '',
+                                        // LF-100380: outro cenário, outras FINEs em conflito.
+                                        ...FINE_CHOICE_RESET,
+                                    };
+                                    // LF-1405: a pré-visualização sai do estado NOVO (tipo, chave e
+                                    // escolha já repostos), tal como a aplicação o vai ler.
+                                    return { ...next, groups: buildFineGroups(next.rawGroups, next.bankName, next.threshold, undefined, fineReviewScenarioOpts(next)) };
+                                })}
                                 className="w-full rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-primary"
                             >
                                 {simFineScenarioOptions().map((o) => (

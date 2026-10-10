@@ -6,7 +6,7 @@
 // duas ofertas «Taxa mista» e um só separador mista mostra a 2.ª como
 // «novo cenário» (e é para lá que vai), nunca comparada com o separador existente.
 
-import { fineGroupTargets } from "../../resources/js/lib/fineReview.js";
+import { fineGroupTargets, fineClampActiveIdx } from "../../resources/js/lib/fineReview.js";
 
 let failures = 0;
 function assert(cond, msg) {
@@ -85,10 +85,11 @@ assert(eq(fineGroupTargets([], [{ type: "mista" }], 0), [{ kind: "new", idx: -1 
     const twoVar = fineGroupTargets([tab("fixa")], [{ type: "variavel" }, { type: "variavel" }], 0);
     assert(eq(twoVar, [{ kind: "adopt", idx: 0 }, { kind: "new", idx: -1 }]), "LF-1405: [variavel, variavel] with an empty fixa tab active: first adopts it, second gets a new tab");
 
-    // MED-2: o destino depende só do índice guardado na análise, não de um estado posterior.
+    // MED-2: o índice guardado é limitado igual na pré-visualização e na aplicação.
+    assert(fineClampActiveIdx(5, 2) === 1 && fineClampActiveIdx(-1, 2) === 0 && fineClampActiveIdx(undefined, 3) === 0 && fineClampActiveIdx(1, 3) === 1, "LF-1405: stored index is clamped to the existing tabs");
     const tabs = [tab("mista", "900,00€"), tab("mista", "950,00€")];
-    const stored = fineGroupTargets(tabs, [{ type: "mista" }], 1);
-    assert(eq(stored, fineGroupTargets(tabs, [{ type: "mista" }], 1)) && stored[0].idx === 1, "LF-1405: the stored analysis index decides the target (same call at preview and apply)");
+    const viaClamp = fineGroupTargets(tabs, [{ type: "mista" }], fineClampActiveIdx(9, tabs.length));
+    assert(eq(viaClamp, [{ kind: "existing", idx: 1 }]), "LF-1405: an out-of-range stored index lands on the last tab, as the apply step does");
 }
 
 if (failures > 0) {

@@ -26,6 +26,12 @@ import { simParseNum, simFmtMoney, simScenarioIsFilled, simColumnIsFilled, simBa
  *
  * @returns {Array<{kind: "existing"|"adopt"|"new", idx: number, extra?: boolean}>}
  */
+// LF-1405 — o índice guardado na análise, limitado aos separadores que existem
+// agora (pré-visualização e aplicação usam a mesma regra).
+export function fineClampActiveIdx(idx, length) {
+    return Math.max(0, Math.min(Number.isInteger(idx) ? idx : 0, Math.max(length - 1, 0)));
+}
+
 export function fineGroupTargets(scenarios = [], groups = [], activeIdx = 0, options = {}) {
     const types = scenarios.map(s => s?.type || null);
     const keyed = scenarios.map(s => !!s?.key);
