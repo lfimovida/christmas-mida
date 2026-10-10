@@ -277,6 +277,23 @@ export default function ReviewProposals({
         });
     };
 
+    // LF-1415 — the notice's shortcut. Carries policy_status_id too: the
+    // count was computed against the policies that filter selected, so the
+    // tab it opens must list those same policies, or notice and tab disagree.
+    const handleOpenPoliciesForSearch = () => {
+        const params = buildFilterParams({
+            user_id: selectedUserId,
+            policy_status_id: selectedPolicyStatusId,
+            ...currentDateParams,
+            search: searchQuery || null,
+            view: 'policies',
+        });
+        router.get(route("proposal.review"), params, {
+            preserveState: false,
+            preserveScroll: true,
+        });
+    };
+
     // Dropping the dates normally IS going back to the current month. On
     // "Pendentes" it is the opposite: no dates is what makes the list span
     // every month, so the current month has to be spelled out or the button
@@ -378,7 +395,9 @@ export default function ReviewProposals({
         return (
             item.number?.toLowerCase().includes(query) ||
             item.user?.name?.toLowerCase().includes(query) ||
-            item.policyStatus?.name?.toLowerCase().includes(query) ||
+            // Serialised as `policy_status` (snake_case) — `policyStatus` was
+            // always undefined here, so a status search emptied the tab.
+            (item.policyStatus || item.policy_status)?.name?.toLowerCase().includes(query) ||
             item.client_name?.toLowerCase().includes(query)
         );
     });
@@ -679,13 +698,15 @@ export default function ReviewProposals({
                     <div className="mt-6 bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-center justify-between">
                         <p className="text-sm text-blue-800">
                             <span className="font-semibold">{searchProposalsInPoliciesCount}</span>{" "}
-                            {searchProposalsInPoliciesCount === 1 ? "resultado está" : "resultados estão"} no separador Apólices.
+                            {searchProposalsInPoliciesCount === 1
+                                ? "proposta desta pesquisa já é apólice."
+                                : "propostas desta pesquisa já são apólices."}
                         </p>
                         <button
-                            onClick={() => handleTabChange("policies")}
+                            onClick={handleOpenPoliciesForSearch}
                             className="ml-4 px-4 py-2 bg-primary text-white text-sm font-semibold rounded-lg hover:bg-accent transition-colors whitespace-nowrap"
                         >
-                            Ver apólices
+                            Ver no separador Apólices
                         </button>
                     </div>
                 )}

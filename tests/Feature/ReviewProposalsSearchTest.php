@@ -34,6 +34,8 @@ class ReviewProposalsSearchTest extends TestCase
     private Proposal $converted;
     private Proposal $open;
     private Policy $policy;
+    private InsuranceType $type;
+    private PolicyStatus $active;
 
     protected function setUp(): void
     {
@@ -72,18 +74,25 @@ class ReviewProposalsSearchTest extends TestCase
         $this->converted = $this->proposal('insurance-approved', $type, now()->subYear());
         $this->open = $this->proposal('insurance-pending-validation', $type, now()->subYear());
 
-        $this->policy = Policy::create([
-            'number' => '07/141500',
-            'start_date' => now()->subYear()->toDateString(),
+        $this->type = $type;
+        $this->active = $active;
+        $this->policy = $this->policy('07/141500', now()->subYear(), $this->converted);
+    }
+
+    private function policy(string $number, $start, ?Proposal $proposal): Policy
+    {
+        return Policy::create([
+            'number' => $number,
+            'start_date' => $start->toDateString(),
             'is_reactivated' => false,
             'base_api' => 100,
             'complementary_api' => 0,
             'holder_name' => self::CLIENT,
             'taxpayer_number' => '249876543',
-            'insurance_type_id' => $type->id,
-            'policy_status_id' => $active->id,
+            'insurance_type_id' => $this->type->id,
+            'policy_status_id' => $this->active->id,
             'user_id' => $this->author->id,
-            'proposal_id' => $this->converted->id,
+            'proposal_id' => $proposal?->id,
         ]);
     }
 
@@ -190,10 +199,34 @@ class ReviewProposalsSearchTest extends TestCase
         $this->assertSame(1, $byAuthor['searchProposalsInPoliciesCount']);
     }
 
+    public function test_the_count_is_hidden_proposals_not_matched_policies(): void
+    {
+        // Uma segunda apólice do mesmo autor, importada sem proposta: a pesquisa
+        // encontra 2 apólices, mas só 1 proposta ficou escondida.
+        $this->policy('07/141501', now()->subYear(), null);
+
+        $props = $this->search($this->ceo, self::AUTHOR);
+
+        $this->assertCount(2, $props['policies']);
+        $this->assertSame([$this->open->id], $this->proposalIds($props));
+        $this->assertSame(1, $props['searchProposalsInPoliciesCount'],
+            'a contagem tem de ser de propostas escondidas, não de apólices encontradas');
+    }
+
     public function test_without_a_search_there_is_no_notice(): void
     {
+        // Proposta convertida e apólice no mês corrente: sem pesquisa, a lista
+        // por omissão também a esconde (a apólice está no período). Só a guarda
+        // «com pesquisa» impede a contagem de dizer 1 aqui.
+        $this->converted->forceFill(['created_at' => now()])->save();
+        $this->policy->forceFill(['start_date' => now()->toDateString()])->save();
+
         $props = $this->actingAs($this->ceo)->get(route('proposal.review'))->assertOk()->viewData('page')['props'];
 
+        $this->assertNotContains($this->converted->id, $this->proposalIds($props),
+            'pré-condição: sem pesquisa a proposta convertida também sai da lista');
+        $this->assertContains($this->policy->id, collect($props['policies'])->pluck('id')->all(),
+            'pré-condição: a apólice está no período');
         $this->assertSame(0, $props['searchProposalsInPoliciesCount']);
     }
 }
