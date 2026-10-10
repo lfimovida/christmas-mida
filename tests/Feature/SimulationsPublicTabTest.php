@@ -33,12 +33,13 @@ class SimulationsPublicTabTest extends TestCase
 
         $public = Simulation::create([
             'simulation_type' => 'health',
+            'form_data' => [],
             'is_public' => true,
             'email' => null,
             'phone' => null,
             'wants_contact' => false,
         ]);
-        Simulation::create(['simulation_type' => 'vp', 'user_id' => $ceo->id]);
+        Simulation::create(['simulation_type' => 'vp', 'user_id' => $ceo->id, 'form_data' => []]);
 
         $this->actingAs($ceo)->get(route('simulations.index', ['tab' => 'public']))
             ->assertOk()
