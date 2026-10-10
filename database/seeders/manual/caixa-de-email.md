@@ -1,6 +1,6 @@
 A página **Email** é a caixa de email de cada Gestor(a) de Crédito dentro da plataforma: os emails recebidos e enviados da sua caixa @lfimovida.pt, com os emails dos processos ligados a cada processo.
 
-![Página Email: a caixa ligada, as pastas e a pesquisa](/img/manual/caixa-de-email-pagina.png)
+![Página Email: a caixa ligada, as pastas e a pesquisa](/img/manual/caixa-de-email.png)
 
 ## O que é
 
@@ -8,7 +8,7 @@ Cada pessoa liga a **sua** caixa de email e só vê a sua. A partir daqui lê, r
 
 ## Quem a vê
 
-A caixa de email é só para a gestão de crédito (CEO, Super Gestor(a) de Crédito e Gestor(a) de Crédito). Dentro destes cargos, quem a vê é decidido em **Configurações Gerais**, no bloco **Quem vê a caixa de email**. Por omissão, só o **CEO**.
+A página só aparece aos cargos marcados em **Admin → Definições** (Configurações Gerais), no bloco **Quem vê a caixa de email** — hoje, só o **CEO**. Só os cargos da gestão de crédito (CEO, Super Gestor(a) de Crédito e Gestor(a) de Crédito) podem ser marcados. Cada pessoa liga a sua própria conta de email no primeiro acesso.
 
 - Quem não está na lista não vê a página nem o ícone, e os emails ao cliente feitos com **Enviar email** no processo saem pela plataforma, como antes.
 - Tirar um cargo da lista esconde a caixa mas não apaga as caixas já ligadas: voltar a pôr o cargo devolve tudo como estava.
