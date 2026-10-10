@@ -10,7 +10,11 @@ import { simParseNum, simFmtMoney, simScenarioIsFilled, simColumnIsFilled, simBa
  *
  * Por ordem, cada bloco vai para:
  *  - sem tipo: o separador ativo;
- *  - o n-ésimo bloco de um tipo: o n-ésimo separador desse tipo;
+ *  - LF-1405: o separador ATIVO é o destino por defeito: o 1.º bloco do seu
+ *    tipo cai nele; se for de outro tipo, está vazio, nenhum bloco da FINE é
+ *    desse tipo e não há separador do tipo do bloco, é adotado (o nome dado
+ *    pela GC perde-se);
+ *  - senão, o n-ésimo bloco de um tipo: o n-ésimo separador desse tipo;
  *  - senão, um separador sem tipo e ainda vazio (o ativo primeiro), adotado;
  *  - senão, um separador novo (idx -1).
  *
@@ -28,6 +32,7 @@ export function fineGroupTargets(scenarios = [], groups = [], activeIdx = 0, opt
     const used = new Set();
     const canAdopt = (i) => i >= 0 && i < scenarios.length && !used.has(i) && !types[i] && !keyed[i] && !simScenarioIsFilled(scenarios[i]);
     const wanted = options?.scenarioType || null;
+    const blockTypes = new Set(groups.map(g => g?.type || null));
     let primaryDone = false;
 
     return groups.map((group) => {
@@ -58,7 +63,7 @@ export function fineGroupTargets(scenarios = [], groups = [], activeIdx = 0, opt
                 used.add(activeIdx);
                 return { kind: "existing", idx: activeIdx };
             }
-            if (types[activeIdx] && !simScenarioIsFilled(scenarios[activeIdx]) && !types.some((t, i) => t === group.type && !keyed[i] && !used.has(i))) {
+            if (types[activeIdx] && !blockTypes.has(types[activeIdx]) && !simScenarioIsFilled(scenarios[activeIdx]) && !types.some((t, i) => t === group.type && !keyed[i] && !used.has(i))) {
                 types[activeIdx] = group.type;
                 used.add(activeIdx);
                 return { kind: "adopt", idx: activeIdx };

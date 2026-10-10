@@ -55,12 +55,6 @@ assert(eq(mixed, [{ kind: "existing", idx: 1 }, { kind: "existing", idx: 0 }, { 
 
 assert(eq(fineGroupTargets([], [{ type: "mista" }], 0), [{ kind: "new", idx: -1 }]), "no tabs at all: a new tab");
 
-if (failures > 0) {
-    console.error(`\n${failures} assertion(s) failed`);
-    process.exit(1);
-}
-console.log("\nall assertions passed");
-
 // LF-1405 — o cenário ativo é o destino por defeito.
 {
     const activeSecondMista = fineGroupTargets([mista, tab("fixa", "900,00€"), tab("mista", "990,00€")], [{ type: "mista" }], 2);
@@ -82,3 +76,23 @@ console.log("\nall assertions passed");
     const noActive = fineGroupTargets([mista, tab("fixa", "900,00€")], [{ type: "mista" }], 0);
     assert(eq(noActive, [{ kind: "existing", idx: 0 }]), "LF-1405: default (first tab active) behaves as before");
 }
+
+// LF-1405 r2 — MED-1: o separador ativo vazio de OUTRO tipo só é adotado se nenhum bloco da FINE for desse tipo.
+{
+    const mixed = fineGroupTargets([tab("fixa")], [{ type: "mista" }, { type: "fixa" }], 0);
+    assert(eq(mixed, [{ kind: "new", idx: -1 }, { kind: "existing", idx: 0 }]), "LF-1405: [mista, fixa] with an empty fixa tab active: mista -> new tab, fixa -> the Fixa tab");
+
+    const twoVar = fineGroupTargets([tab("fixa")], [{ type: "variavel" }, { type: "variavel" }], 0);
+    assert(eq(twoVar, [{ kind: "adopt", idx: 0 }, { kind: "new", idx: -1 }]), "LF-1405: [variavel, variavel] with an empty fixa tab active: first adopts it, second gets a new tab");
+
+    // MED-2: o destino depende só do índice guardado na análise, não de um estado posterior.
+    const tabs = [tab("mista", "900,00€"), tab("mista", "950,00€")];
+    const stored = fineGroupTargets(tabs, [{ type: "mista" }], 1);
+    assert(eq(stored, fineGroupTargets(tabs, [{ type: "mista" }], 1)) && stored[0].idx === 1, "LF-1405: the stored analysis index decides the target (same call at preview and apply)");
+}
+
+if (failures > 0) {
+    console.error(`\n${failures} assertion(s) failed`);
+    process.exit(1);
+}
+console.log("\nall assertions passed");

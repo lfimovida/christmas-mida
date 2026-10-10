@@ -3540,7 +3540,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         // sem aviso. Os blocos sem campos saem ANTES, para os destinos serem
         // calculados sobre a mesma lista nos dois sítios.
         const groups = rawGroups.filter(group => Object.keys(group.mapped || {}).length > 0);
-        const targets = fineGroupTargets(scenariosRef.current, groups, activeIdx, scenarioOpts);
+        const targets = fineGroupTargets(scenariosRef.current, groups, scenarioOpts.activeIdx ?? activeIdx, scenarioOpts);
         return groups.map((group, gi) => {
             const target = targets[gi];
             const existing = target.idx >= 0
@@ -3566,7 +3566,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             // LF-100380: a escolha substituir/nova oferta era sobre o banco
             // anterior — recomeça.
             ...FINE_CHOICE_RESET,
-            groups: buildFineGroups(prev.rawGroups, bankName, prev.threshold, undefined, { scenarioType: prev.scenarioType || null, targetKey: prev.scenarioKey || null }),
+            groups: buildFineGroups(prev.rawGroups, bankName, prev.threshold, undefined, { scenarioType: prev.scenarioType || null, targetKey: prev.scenarioKey || null, activeIdx: prev.activeIdx }),
         } : prev);
     };
 
@@ -3589,6 +3589,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     // LF-1467: o que a GC escolheu para esta FINE, em termos de cenário do mapa
     // (fineGroupTargets): um cenário NOVO, ou um cenário extra que já existe.
     const fineReviewScenarioOpts = (review) => ({
+        // LF-1405: o separador ativo QUANDO a FINE foi analisada — pré-visualização e aplicação usam o mesmo.
+        activeIdx: review.activeIdx,
         scenarioType: review.scenarioType || null,
         newScenario: review.fineChoice === 'new_scenario' && fineReviewConflicts(review).length > 0,
         targetKey: review.scenarioKey || null,
@@ -3662,6 +3664,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     const analyzeFineFile = async (file) => {
         if (!file || !proposalId || fineAnalyzing) return;
         lastFineFileRef.current = file;
+        const analysedIdx = activeIdx;
         setFineError(null);
 
         setFineAnalyzing(true);
@@ -3729,7 +3732,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 fineBankName,
                 rawGroups,
                 threshold,
-                groups: buildFineGroups(rawGroups, initialBank, threshold),
+                groups: buildFineGroups(rawGroups, initialBank, threshold, undefined, { activeIdx: analysedIdx }),
+                activeIdx: analysedIdx,
                 extractionId: data?.extraction_id ?? null,
                 bankContactId: initialBank ? fineContactIdFor(initialBank) : null,
                 // LF-100181 — cada FINE é de UM cenário. O que a extração
@@ -3900,7 +3904,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             if (newScenarioKey) {
                 mapVersionRef.current = simTokenAfterServerTab(mapVersionRef.current, data?.scenario);
             }
-            const targets = fineGroupTargets(next, groups || [], activeIdx, {
+            const targetIdx = Math.max(0, Math.min(fineReview.activeIdx ?? activeIdx, next.length - 1));
+            const targets = fineGroupTargets(next, groups || [], targetIdx, {
                 scenarioType: scenarioType || null,
                 newScenario: !!newScenarioKey,
                 targetKey: fineReview.scenarioKey || null,
@@ -3929,7 +3934,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     // Transferência a ATUAL existe sempre (fineNewScenario).
                     // LF-1467: o bloco do «Novo cenário» nasce com a chave e o nome dados.
                     const scenarioExtra = target.extra && newScenarioKey ? { key: newScenarioKey, name: newScenarioName } : {};
-                    next = [...next, fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next, ...scenarioExtra })];
+                    next = [...next, fineNewScenario(next[targetIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next, ...scenarioExtra })];
                     idx = next.length - 1;
                     created += 1;
                 }
@@ -5156,7 +5161,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     scenarioKey: '',
                                     // LF-100380: outro cenário, outras FINEs em conflito.
                                     ...FINE_CHOICE_RESET,
-                                    groups: buildFineGroups(prev.rawGroups, prev.bankName, prev.threshold),
+                                    groups: buildFineGroups(prev.rawGroups, prev.bankName, prev.threshold, undefined, fineReviewScenarioOpts(prev)),
                                 } : prev)}
                                 className="w-full rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-primary"
                             >
