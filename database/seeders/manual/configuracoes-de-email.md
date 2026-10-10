@@ -22,3 +22,16 @@ Na Página Inicial, na **Área Administrativa**, abra o cartão **Configuraçõe
 ## Dicas
 
 - Emails dirigidos ao cliente (ex.: confirmação RGPD, documentação validada) não permitem incluir o responsável hierárquico.
+- Um papel que já não existe na lista de **Funções** de uma notificação é ignorado: os restantes destinatários recebem o email na mesma.
+
+## Quando o servidor de email falha
+
+Se o servidor de email deixar de responder, a plataforma não fica lenta à espera dele:
+
+- durante **um minuto** os envios nem tentam ligar e falham logo com o motivo *servidor de email indisponível*; depois disso, um envio volta a experimentar e, se passar, tudo retoma;
+- quem estava a fazer uma ação que envia um email ao cliente (por exemplo, mudar a etapa, reenviar um pedido ou escrever uma nota) vê o aviso de que o email **NÃO foi enviado** e o motivo. A ação em si fica gravada; o email tem de ser reenviado;
+- a falha fica registada na **Comunicação do processo**;
+- os lembretes agendados que não saíram ficam para a corrida seguinte.
+
+Os emails enviados pela caixa de email de cada gestora usam o servidor dela e não entram nesta regra.
+

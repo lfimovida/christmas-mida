@@ -19,3 +19,4 @@ Na Página Inicial, na área **Gestão Financeira**, abra o cartão **Comissões
 ## Dicas
 - Selecione várias comissões com as caixas de seleção e utilize **Exportar Recibos** para tratamento em lote.
 - O botão **Importar Dívida de Cancelados** permite carregar dívidas de apólices canceladas.
+- Um mês com comissões pagas ou recibos carregados fica fechado em **Gerar comissões**: já não pode ser regenerado.
