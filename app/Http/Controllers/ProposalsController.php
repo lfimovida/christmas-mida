@@ -2243,6 +2243,9 @@ class ProposalsController extends Controller
                 abort(404, 'This is not a funding proposal');
             }
 
+            // Capture MIDA discovery and suspend access before deleting any source data.
+            $erasure = \App\Services\ProcessErasureService::collectFor((int) $proposal->id);
+
             // Load proposal details (don't use with() as proposalDetails() can return null)
             $proposal->loadProposalDetails();
             $fundingProposal = $proposal->proposalDetails;
@@ -2297,7 +2300,6 @@ class ProposalsController extends Controller
             // ANTES do delete do processo (com FKs ligadas ele anula/apaga as ligações);
             // as linhas saem DEPOIS dele, para que um erro nele não deixe o processo
             // reposto mas sem os seus dados.
-            $erasure = \App\Services\ProcessErasureService::collectFor((int) $proposal->id);
 
             // Delete the proposal
             $proposal->delete();

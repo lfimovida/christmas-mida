@@ -89,11 +89,36 @@ substitui apagar os bytes: confirmar a limpeza física na repetição. Não exis
 um worker automático de recuperação nesta V1. Não se promete atomicidade global
 dos restantes artefactos RGPD MyISAM.
 
-**Bloqueio conhecido:** `ProcessErasureService::collectFor()` ainda expurga e
-revoga antes do delete. Um rollback do processo pode conservar o fence revogado.
-Isto não deve ser corrigido movendo simplesmente o fence para depois do commit;
-é necessária coordenação que impeça exposição e escrita tardia durante o delete.
-`SecondHolderService::remove()` também ainda não invalida os derivados MIDA.
+`ProcessErasureService::collectFor()` suspende agora a fonte antes de apagar
+titulares/details. A versão revogada e `pending_erasure` são duráveis numa
+ligação independente. O plano guarda apenas IDs de mensagens/títulos/memórias,
+versão anterior e fingerprint da fonte; nunca nomes, conteúdo ou prompts.
+Os bytes e discovery links ficam preservados até ao resultado da transação.
+Durante a suspensão, mensagens e memórias dependentes não entram no prompt nem
+são emitidas. Não se mantém o lock global durante Azure; a lease de eliminação
+é específica do processo e cobre apenas a operação local de eliminação.
+
+Após commit, o plano elimina os bytes de forma idempotente antes de retirar o
+marcador. Num rollback de fonte inalterada, só fragmentos ainda `active` são
+revalidados com uma versão nova; tokens antigos e bytes `purged` nunca voltam.
+Uma fonte alterada parcialmente em MyISAM é expurgada antes de voltar a ser
+acessível; uma fonte eliminada ou retirada permanece revogada. Uma withdrawal
+mais recente troca a versão/ownership e impede a restauração pela operação antiga.
+
+`SecondHolderService::remove()` reutiliza esta coordenação. Uma transação externa
+continua a determinar commit/rollback; não se finaliza só porque o savepoint
+interno terminou. Em V1, um fragmento ligado ao processo A é indivisível entre
+titulares: invalida-se A, preservando B/gerais. Memórias e texto não ligados só
+são expurgados pelas dependências/identificadores reais do titular removido.
+
+Se o processo falhar após commit ou o pedido morrer, `pending_erasure` conserva
+o plano e o fence mantém-se fechado. Recuperação operacional explícita:
+`app(MidaFragmentStore::class)->reconcileErasure($proposalId)` no contexto da
+mesma base. A operação recusa adquirir a lease de outra conexão ativa; depois
+verifica fonte/versão e repete a limpeza ou recupera o rollback. Não existe worker
+automático nem expiração/compactação de fences nesta V1. Aplicar a migration
+`2026_10_10_120000` antes do código e resolver operações pendentes antes de qualquer
+downgrade. A validação desta coordenação consta do relatório da ronda 2.
 
 Os novos fragmentos não criam índices vetoriais de processos. Os índices de
 documentação geral existentes não são fontes de reconstrução de fragmentos

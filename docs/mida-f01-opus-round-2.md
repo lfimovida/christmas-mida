@@ -18,12 +18,12 @@ Base comparada: `3669d321062f225807da92556c61d856ab97ccef`.
 | Memórias apagam histórico | HIGH 2 | Retirada da associação por data; purge apenas com `memory_ids` explícitos. Remember/forget/eviction preservam 22 mensagens e título independentes; invalidam dependentes e tokens antigos. | Corrigido nas operações normais; lacuna RGPD legada abaixo |
 | Colaboradores Inactive | HIGH 3 | Matching e atualização sobre `DB::table`/conteúdo bruto; seis cenários Active/Inactive/eliminado × withdrawal/hard-delete com MyISAM, incluindo mensagens independentes e outro utilizador. | Corrigido |
 | Custo por processo | HIGH 4 | Listas com apresentação determinística, fragmentos/links por processo e deduplicação; 1 chamada para 1/10/20/51 processos (limite de apresentação 50). Carry só da última resposta, excluído no follow-up genérico testado. | Parcial: outros pedidos privados continuam com geração por processo |
-| Regressões anteriores | HIGH 5 | Utilizadores fictícios sem dependências não exigem `User::find(owner)`; razões 403 constantes reutilizadas, mensagens arbitrárias continuam ocultas. | 27 regressões identificadas; validação final e lacuna legada abaixo |
+| Regressões anteriores | HIGH 5 | Utilizadores fictícios sem dependências não exigem `User::find(owner)`; razões 403 constantes reutilizadas, mensagens arbitrárias continuam ocultas. | 27 regressões originais corrigidas; quatro failures legados persistem |
 | Streaming | MED 1 | Deltas incrementais em conversa nova sem dependências; verifica dono/estado antes de emitir; teste de cancelamento entre deltas. Histórico/fragmentos/memórias permanecem buffered. | Parcial: streaming privado incremental pendente |
 | N+1 | MED 2 | Históricos preparados em lote; owners/roles, lifecycles, memórias e permissões por processo carregados em lote com o mesmo scope existente. Sem cache entre pedidos. | Cobertura com 22 mensagens e 1/22 processos, comparação de queries |
 | Lock global | MED 3 | Timeout reduzido de 10 para 2 s; erro operacional seguro e reporting; testes de nesting, duas ligações físicas, timeout e release após erro. | Parcial: lock continua por base |
-| Fence e rollback | MED 4 | Finding confirmado; não se move o fence para depois do commit nem se reutiliza uma versão antiga. | Pendente; estratégia proposta abaixo |
-| Remoção de segundo titular | MED 5 | Remoção não invalida MIDA; proveniência V1 identifica processo, não titular. | Pendente; ligado à coordenação MED 4 |
+| Fence e rollback | MED 4 | Suspensão durável antes do delete, plano técnico conservado até cleanup; rollback revalida só bytes active com versão nova; CAS impede undo de withdrawal; lease por processo e reconciliação explícita. | Corrigido; provas MyISAM/concorrência/recuperação abaixo |
+| Remoção de segundo titular | MED 5 | Mesma coordenação para mudança da fonte; preserva B/gerais e histórico/memórias independentes; transação externa determina outcome. | Corrigido; indivisibilidade por processo em V1 documentada |
 | Metadata de observabilidade | MED 6 | Classe, stack sem args/código fonte, ferramenta/etapa permitidas, HTTP/streaming e ids técnicos positivos; sem prompts, request, breadcrumbs SQL ou valores privados. | Corrigido |
 | Retry de deadlock | LOW 1 | QueryException sanitizado para MySQL 1205/1213; teste executa retry real do mecanismo Laravel, sem SQL/bindings originais. | Corrigido |
 | Erros operacionais | LOW 2 | Mensagens fixas distintas para deadline, indisponibilidade, throttling, contexto/conversa indisponível e lock ocupado. Erros desconhecidos não refletem o texto privado. | Corrigido |
@@ -44,17 +44,17 @@ validar uma abordagem para legado cuja dependência real não está registada;
 não se assume que toda mensagem posterior depende de qualquer memória anterior.
 Esta limitação impede declarar o expurgo completo e a bateria verde.
 
-## Coordenação pendente: locks, delete e segundo titular
+## Coordenação de delete e segundo titular — implementação de 10/10
 
-A revisão automática de aprovação rejeitou as alterações propostas de locks e
-fences por risco de perda de dados, resurrection e coordenação incompleta dos
-callers. As alterações rejeitadas não foram aplicadas. Nenhuma API inexistente
-`beginErasure`, `restoreErasure`, `invalidateProcess` ou `withLocks` é invocada pelo
-código publicado. A proposta técnica para revisão é:
+A revisão automática de 09/10 rejeitou propostas incompletas; não foram aplicadas.
+A implementação de 10/10 coordena explicitamente os dois callers de delete e a
+remoção do titular. `beginErasure`, `finishErasure`, `rollbackErasure`,
+`reconcileErasure` e `invalidateProcess` estão implementados no store existente.
+Não se reinstalaram APIs rejeitadas sem contexto/ownership. A coordenação é:
 
-1. Adquirir recursos de processo/utilizador/conversa em ordem estável, com
-   nesting explícito e libertação em `finally`; nenhum lock abrange Azure.
-   Um snapshot não pode criar a ordem inversa de um purge ou memory mutation.
+1. Lease de operação por processo, numa conexão independente, e lock global
+   existente apenas durante as transições curtas de lifecycle/cleanup. Nenhum
+   abrange Azure. A granularidade completa de MED 3 continua pendente.
 2. Antes do delete, gravar uma versão de fence de operação numa ligação
    independente e bloquear leitura/escrita da fonte em eliminação. Conservar a
    descoberta e os bytes até conhecer o resultado do delete; não purgar
@@ -73,11 +73,14 @@ código publicado. A proposta técnica para revisão é:
    mistos do mesmo processo são indivisíveis em V1; não adivinhar a parte do
    primeiro titular nem criar proveniência por titular sem desenho aprovado.
 
-Esta proposta ainda **não é uma implementação validada**. São necessárias provas
-com duas ligações independentes e MyISAM: rollback, falha após commit, retry,
-withdrawal concorrente, escrita tardia, nesting e recuperação sem exposição.
-As reproduções locais dos findings permanecem separadas da suíte versionada,
-para não publicar testes que invocam APIs não implementadas.
+As reproduções locais de ontem passaram: 2 testes, 5 assertions. A prova focada
+de lifecycle de 10/10 passou com 10 testes e 52 assertions, incluindo InnoDB e
+MyISAM, rollback externo, CAS contra withdrawal mais recente, cleanup parcial,
+reconciliação após perda de conexão e lease/release em duas conexões físicas.
+As provas finais, incluindo memória do titular e processo já retirado,
+passaram com 124 testes / 1215 assertions. A bateria ampla está contabilizada abaixo.
+Não há implementação de proveniência por titular: fragmentos do mesmo processo
+continuam indivisíveis, como no âmbito V1; fragmentos B/gerais sobrevivem.
 
 ## Validação e reprodução
 
@@ -180,6 +183,43 @@ PowerShell Windows desta execução; os mesmos cinco errors foram reproduzidos e
 - Execução interrompida por pedido do utilizador em 09/10/2026, com checkpoint
   e commit WIP apenas local. MED 4 e MED 5 continuam reproduzidos e não
   corrigidos. F01 **NOT READY**; nenhuma publicação do checkpoint.
+
+### Retoma e provas de 10/10/2026
+
+- Preflight ampliado confirmou endpoint local porta 3306, MariaDB 11.4.12,
+  testing/mysql/test_lf_seguros e SELECT DATABASE(). Antes dos testes, zero
+  linhas em users/proposals/account_holders/mida_messages/process_emails/leads;
+  sem dados reais. As cinco DB_* foram exportadas, sem imprimir credenciais.
+- As duas reproduções preservadas de ontem passaram: 2 testes / 5 assertions.
+- Diagnóstico específico: 10 testes / 52 assertions, zero failures/errors;
+  inclui InnoDB/MyISAM, duas conexões, lease/release, rollback externo,
+  withdrawal mais recente, cleanup parcial e reconciliação após perda de conexão.
+- Focada final com stop-on-error: 124 testes / 1215 assertions, zero
+  failures/errors/skips, 81 deprecations. Acrescenta expurgo da memória do
+  segundo titular, preservação da memória do primeiro/geral e histórico
+  independente, proteção contra escrita tardia e processo já retirado.
+- Bateria completa: **847 testes / 8121 assertions; 835 sem failure/error/skip,
+  5 failures, 5 errors, 2 skipped, 2 warnings e 81 deprecations**.
+  Os 27 failures originais exclusivos da F01 continuam ausentes. Comparação
+  nominal com o checkpoint: zero novos failures/errors. Comparação com main:
+  continuam os quatro failures de legado opaco, além do failure visual e cinco
+  errors Compose/Windows que também existem em main. **Não está verde.**
+- Histórico de 22 mensagens: 355 queries individuais → 11 em lote / 20 no show,
+  com 1 e 22 processos. A query adicional verifica operações duráveis pendentes.
+- PHP lint: 9 PHP desta fase, zero erros. Pint --test: 6 ficheiros focados passam;
+  os três ficheiros legacy (dois controllers/SecondHolderService) falham também
+  em main. Sem reformatar o conteúdo alheio à F01. git diff --check passou.
+- Mutação isolada da comparação da fonte: 1 teste / 1 assertion / 1 failure,
+  zero errors. O teste deteta a reaparição de PRIVATE_A após rollback MyISAM
+  quando se ignora a alteração da fonte; código da aplicação não modificado.
+- Assets Vite confirmados; build/JS e baseline main de 09/10 reutilizados porque
+  fontes, refs e assets necessários não mudaram. Sem nova validação live Azure.
+
+Comandos locais exatos e artefactos de 10/10 estão no relatório não versionado
+`.codex/reports/LF-100444-retoma-10-10-2026.md`. O runner auditado é local;
+os comandos PHPUnit equivalentes acima continuam reproduzíveis num checkout
+com autoload próprio e a base isolada confirmada. MED 4/MED 5 estão corrigidos,
+mas HIGH 4, MED 1, MED 3 e a decisão RGPD legada mantêm F01 **NOT READY**.
 
 ## Dependências
 

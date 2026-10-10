@@ -886,6 +886,47 @@ class RgpdConsentWithdrawalService
         \App\Services\Mida\MidaPrivateQueries::run(fn () => self::purgeMidaContent($proposal, $consent));
     }
 
+    /** Capture discovery before holders/source disappear; persist IDs, never their text. */
+    public static function midaPurgePlan(Proposal $proposal, ?AccountHolder $holder = null): array
+    {
+        return \App\Services\Mida\MidaPrivateQueries::run(function () use ($proposal, $holder): array {
+            [$numbers, $names] = self::midaSearchTerms($proposal, null);
+            if ($holder) {
+                $name = trim(preg_replace('/\s+/u', ' ', (string) $holder->name));
+                $names = count(explode(' ', $name)) >= 2 ? [$name] : [];
+            }
+            $linked = DB::table('mida_message_proposals')->where('proposal_id', $proposal->id)->pluck('mida_message_id');
+            $byNumber = self::midaMessagesMatching($numbers);
+            $scoped = DB::table('mida_messages')->whereIn('id', $linked->merge($byNumber)->unique())->pluck('conversation_id')
+                ->merge(self::midaConversationsTitled($numbers))->unique()->values();
+            $ids = $linked->merge($byNumber)->merge(self::midaMessagesMatching($names, $scoped))->unique()->values();
+            $messages = DB::table('mida_messages')->whereIn('id', $ids)->get(['id', 'role', 'content', 'conversation_id']);
+            $derived = $messages->where('role', 'user')->map(fn ($message) => [$message->conversation_id, Str::limit(trim((string) $message->content), 48)]);
+            $titles = DB::table('mida_conversations')->whereIn('id', $scoped)->get(['id', 'title'])
+                ->filter(fn ($chat) => self::mentionsAny((string) $chat->title, array_merge($numbers, $names))
+                    || $derived->contains(fn ($title) => $title[0] === $chat->id && $title[1] === $chat->title))->pluck('id');
+
+            return ['message_ids' => $ids->map(fn ($id) => (int) $id)->all(), 'title_ids' => $titles->map(fn ($id) => (int) $id)->all(),
+                'memory_ids' => self::midaMemoryIds($numbers, $names, $scoped)->map(fn ($id) => (int) $id)->all()];
+        });
+    }
+
+    /** Idempotent cleanup survives deletion/rollback of the source and MyISAM failures. */
+    public static function applyMidaPurgePlan(int $proposalId, array $plan, bool $keepErasure = false): void
+    {
+        \App\Services\Mida\MidaPrivateQueries::run(function () use ($proposalId, $plan, $keepErasure): void {
+            $store = app(\App\Services\Mida\MidaFragmentStore::class);
+            $store->purge($proposalId, false, $keepErasure);
+            $memoryIds = $plan['memory_ids'];
+            if ($memoryIds !== []) {
+                $store->mutateMemories($memoryIds, fn () => DB::table('mida_memories')->whereIn('id', $memoryIds)->delete());
+            }
+            DB::table('mida_messages')->whereIn('id', $plan['message_ids'])->update(['content' => self::PURGED_PLACEHOLDER, 'tool_calls' => null]);
+            DB::table('mida_conversations')->whereIn('id', $plan['title_ids'])->update(['title' => self::PURGED_PLACEHOLDER]);
+            DB::table('mida_message_proposals')->where('proposal_id', $proposalId)->delete();
+        });
+    }
+
     private static function purgeMidaContent(?Proposal $proposal, ?ProposalRgpdConsent $consent): void
     {
         if (! $proposal) {
@@ -995,13 +1036,21 @@ class RgpdConsentWithdrawalService
      */
     private static function deleteMidaMemories(array $numbers, array $names, $scopedConversations): void
     {
+        $ids = self::midaMemoryIds($numbers, $names, $scopedConversations);
+        if ($ids->isNotEmpty()) {
+            app(\App\Services\Mida\MidaFragmentStore::class)->mutateMemories($ids->all(), fn () => DB::table('mida_memories')->whereIn('id', $ids)->delete());
+        }
+    }
+
+    private static function midaMemoryIds(array $numbers, array $names, $scopedConversations): \Illuminate\Support\Collection
+    {
         if (($numbers === [] && $names === []) || ! \Illuminate\Support\Facades\Schema::hasTable('mida_memories')) {
-            return;
+            return collect();
         }
 
         $owners = MidaConversation::whereIn('id', $scopedConversations)->pluck('user_id')->unique();
 
-        $ids = DB::table('mida_memories')
+        return DB::table('mida_memories')
             ->where(function ($q) use ($numbers, $names) {
                 foreach (array_merge($numbers, $names) as $term) {
                     $q->orWhere(function ($inner) use ($term) {
@@ -1016,9 +1065,6 @@ class RgpdConsentWithdrawalService
                 || ($owners->contains($m->user_id) && self::mentionsAny((string) $m->value, $names)))
             ->pluck('id');
 
-        if ($ids->isNotEmpty()) {
-            app(\App\Services\Mida\MidaFragmentStore::class)->mutateMemories($ids->all(), fn () => DB::table('mida_memories')->whereIn('id', $ids)->delete());
-        }
     }
 
     /**

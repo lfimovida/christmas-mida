@@ -54,7 +54,8 @@ class ProcessErasureService
      */
     public static function collectFor(int $proposalId): array
     {
-        RgpdConsentWithdrawalService::purgeMidaMessages(\App\Models\Proposal::find($proposalId));
+        $proposal = \App\Models\Proposal::findOrFail($proposalId);
+        $midaToken = app(\App\Services\Mida\MidaFragmentStore::class)->beginErasure($proposal);
         $rows = [];
         foreach (self::TABLES_BY_PROPOSAL_ID as $table) {
             if (Schema::hasTable($table)) {
@@ -63,6 +64,7 @@ class ProcessErasureService
         }
 
         return [
+            'mida' => ['proposal_id' => $proposalId, 'token' => $midaToken],
             'rows' => $rows,
             'consent_ids' => ProposalRgpdConsent::where('proposal_id', $proposalId)
                 ->whereNull('rejected_at')
@@ -84,6 +86,10 @@ class ProcessErasureService
     public static function deleteRowsFor(array $collected): void
     {
         foreach ($collected['rows'] as $table => $ids) {
+            if ($table === 'mida_message_proposals') {
+                // Discovery survives until the durable post-commit cleanup has completed.
+                continue;
+            }
             foreach (array_chunk($ids, 500) as $chunk) {
                 DB::table($table)->whereIn('id', $chunk)->delete();
             }
