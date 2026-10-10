@@ -4,6 +4,7 @@ import CardSingle from "@/Components/Dashboard/CardSingle";
 import InfoTip from "@/Components/InfoTip";
 import MonthYearSelector from "@/Components/Dashboard/MonthYearSelector";
 import { FaArrowRight } from "react-icons/fa";
+import { formatMoneyPt } from "@/lib/formatPt";
 
 /**
  * «Fecho do mês» — PROPOSTA (LF-1376), só visível com Features::experimental().
@@ -24,10 +25,7 @@ const MESES = [
 ];
 
 const euros = (value) =>
-    `${Number(value ?? 0).toLocaleString("pt-PT", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-    })} €`;
+    formatMoneyPt(Number(value ?? 0));
 
 /** Título de secção com o seu próprio ⓘ, como no painel de Cobranças. */
 const SectionTitle = ({ title, hint, children }) => (

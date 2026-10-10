@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import UserAvatar from "../UserAvatar";
+import { formatMoneyPt, formatNumberPt } from "@/lib/formatPt";
 
 export default function RankingTeam({ itens = [], onItemClick = null }) {
     const [expandedUser, setExpandedUser] = useState(null);
@@ -38,7 +39,7 @@ export default function RankingTeam({ itens = [], onItemClick = null }) {
                                 )}
                             </div>
                             <div className="flex-shrink-0 text-primary text-xs sm:text-sm font-bold whitespace-nowrap">
-                                {item.value?.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {onItemClick ? '€' : 'API'}
+                                {onItemClick ? formatMoneyPt(item.value ?? 0) : `${formatNumberPt(item.value ?? 0, { min: 2, max: 2 })} API`}
                             </div>
                             {!onItemClick && (
                                 <div className="flex-shrink-0 text-primary">
@@ -68,7 +69,7 @@ export default function RankingTeam({ itens = [], onItemClick = null }) {
                                 <div className="bg-neutral-50 rounded-lg p-2 sm:p-3 col-span-2">
                                     <div className="text-xs text-gray-600 mb-1">Total Financiamentos</div>
                                     <div className="text-lg sm:text-xl font-bold text-primary">
-                                        {item.fundings_total?.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? '0,00'}€
+                                        {formatMoneyPt(item.fundings_total ?? 0)}
                                     </div>
                                 </div>
                             </div>
