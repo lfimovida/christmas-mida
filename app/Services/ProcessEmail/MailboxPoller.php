@@ -151,12 +151,19 @@ class MailboxPoller
         // caixa é desligada (a linha, e a palavra-passe, apagadas); os emails
         // já ligados a processos ficam.
         $owner = $mailbox->user;
-        if (! $owner || ! ProcessEmailAccess::canUseMailbox($owner)) {
+        if (! $owner || ! ProcessEmailAccess::eligible($owner)) {
             Log::info('Caixa de email desligada: a dona já não usa o email dos processos', ['mailbox_id' => $mailbox->id]);
             $mailbox->delete();
             // A cópia da caixa dela (os emails sem processo) vai com a caixa.
             MailboxRetention::forgetMailbox((int) $mailbox->user_id);
 
+            return null;
+        }
+
+        // LF-100454: o cargo dela saiu de «Quem vê a caixa de email»
+        // (Definições). Esconder não é perder o acesso: a caixa e a credencial
+        // ficam, mas não se lê nada enquanto ela não a pode ver.
+        if (! ProcessEmailAccess::roleVisible($owner)) {
             return null;
         }
 

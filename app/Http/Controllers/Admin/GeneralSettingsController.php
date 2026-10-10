@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\GeneralSetting;
 use App\Models\Role;
+use App\Support\ProcessEmailAccess;
 use App\Support\VisibilityScope;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -51,6 +52,16 @@ class GeneralSettingsController extends Controller
             // LF-100309 — «Âmbito de visibilidade por cargo»: os cargos que a
             // definição governa, os valores possíveis e o que está em vigor
             // (já com os valores por omissão por baixo).
+            // LF-100454 — «Quem vê a caixa de email»: só os cargos que a regra
+            // do email dos processos admite (ProcessEmailAccess::ROLES) e que
+            // existem na BD, e a lista em vigor (já com o valor por omissão).
+            'processEmailAccess' => [
+                'roles' => Role::whereIn('name', ProcessEmailAccess::ROLES)
+                    ->orderBy('display_name')->get(['name', 'display_name'])
+                    ->map(fn ($r) => ['name' => $r->name, 'label' => $r->display_name ?: $r->name])
+                    ->values(),
+                'current' => ProcessEmailAccess::visibleRoles(),
+            ],
             'visibilityScope' => [
                 'roles' => collect(VisibilityScope::ROLES)
                     ->map(fn ($label, $name) => ['name' => $name, 'label' => $label])
@@ -89,6 +100,9 @@ class GeneralSettingsController extends Controller
             'mida_speech_rate' => 'nullable|string|max:8',
             'mida_visible_roles' => 'nullable|array',
             'mida_visible_roles.*' => 'string|max:120',
+            // LF-100454 — quem vê a caixa de email (lista de cargos).
+            'process_email_access_roles' => 'nullable|array',
+            'process_email_access_roles.*' => 'string|max:120',
             // LF-100309 — papel => propria_estrutura | rede_inteira.
             'visibility_scope' => 'nullable|array',
             'visibility_scope.*' => ['string', Rule::in(array_keys(VisibilityScope::VALUES))],
@@ -145,6 +159,25 @@ class GeneralSettingsController extends Controller
         $known = Role::pluck('name')->all();
         $midaRoles = array_values(array_intersect((array) ($validated['mida_visible_roles'] ?? []), $known));
         GeneralSetting::setValue('mida_visible_roles', $midaRoles);
+
+        // Quem vê a caixa de email (LF-100454): só cargos que existem E que a
+        // regra do email admite (ProcessEmailAccess::ROLES) — um nome
+        // inventado, ou um cargo fora da gestão de crédito, cai aqui sem erro.
+        // Lista vazia = ninguém, e é gravada (o formulário envia JSON, por isso
+        // `[]` chega como chave presente). Um pedido SEM a chave (um separador
+        // aberto antes do deploy 11) não toca na lista: ao contrário da Mida,
+        // aqui a ausência não pode esconder a caixa ao CEO sem ele saber.
+        if ($request->exists('process_email_access_roles')) {
+            $emailRoles = array_values(array_intersect(
+                ProcessEmailAccess::ROLES,
+                (array) ($validated['process_email_access_roles'] ?? []),
+                $known,
+            ));
+            GeneralSetting::updateOrCreate(
+                ['key' => ProcessEmailAccess::SETTING_KEY],
+                ['value' => json_encode($emailRoles), 'type' => 'json']
+            );
+        }
 
         GeneralSetting::setValue('cc_upload_mandatory', $validated['cc_upload_mandatory']);
         GeneralSetting::setValue('cc_upload_mandatory_funding', $validated['cc_upload_mandatory_funding']);
