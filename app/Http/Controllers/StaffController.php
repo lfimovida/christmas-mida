@@ -974,6 +974,21 @@ class StaffController extends Controller
             return (int) $supervisor->id !== $userId;
         })->values();
 
+        // LF-1397 — o supervisor já atribuído tem de existir como opção do
+        // seletor, qualquer que seja o cargo dele. A lista só leva os cargos que
+        // podem liderar equipa; quem tem outro (consultor, Diretor Financeiro,
+        // cargo mudado depois) deixava o <select> sem opção para o valor e a
+        // ficha mostrava «Sem Supervisor(a)» ao lado de um histórico com essa
+        // pessoa como atual.
+        if ($user->supervisor_id && ! $possibleSupervisors->contains(fn ($p) => (int) $p->id === (int) $user->supervisor_id)) {
+            $assigned = User::with('roles')->find($user->supervisor_id);
+            if ($assigned) {
+                $assigned->role = $assigned->roles->pluck('display_name')->first();
+                $assigned->setVisible(self::MEMBER_LIST_FIELDS);
+                $possibleSupervisors = $possibleSupervisors->push($assigned)->values();
+            }
+        }
+
         // getAllowedResponsiblePersons returns an array, so convert to collection first
         $possibleResponsiblePersons = collect($this->getAllowedResponsiblePersons())
             ->filter(function($person) use ($userId) {
