@@ -159,8 +159,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'process_note_added': {
                 const processRef = data.proposal_number || `#${data.proposal_id || 'N/A'}`;
                 const author = data.author_name ? ` por ${data.author_name}` : '';
-                const forClient = data.client_name ? ` — ${data.client_name}` : '';
-                return `Nova nota no processo ${processRef}${author}${forClient}`;
+                // LF-100516: nunca o nome do cliente (as linhas antigas ainda o têm no data).
+                return `Nova nota no processo ${processRef}${author}`;
             }
             case 'mailbox_new_email': {
                 // LF-100454 — remetente e assunto (dados da caixa dela), nunca

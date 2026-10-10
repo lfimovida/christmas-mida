@@ -7275,16 +7275,15 @@ class ProcessManagementController extends Controller
         // Send email + in-app notification to CreditManager(s), excluding the note author
         try {
             $proposal->loadProposalDetails();
-            $holders = $proposal->proposalDetails?->accountHolders;
-            $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
-            $clientName = $firstHolder?->name;
 
+            // LF-100516: sem o nome do cliente — o sino e o email à equipa levam
+            // o número do processo e o autor (o nome ficava na lista de
+            // notificações, até depois de o processo ser eliminado).
             \App\Services\EmailNotificationService::send(
                 'process_note_added',
                 [
                     'proposal_id' => $proposal->id,
                     'proposal_number' => $proposal->number,
-                    'client_name' => $clientName,
                     'author_name' => $processNote->user->name,
                     'note' => $processNote->note,
                     // LF-100453: identifica a nota no sino gerido (ver o LF-332 abaixo).
