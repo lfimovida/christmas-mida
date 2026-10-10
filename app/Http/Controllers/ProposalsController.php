@@ -585,6 +585,18 @@ class ProposalsController extends Controller
                 return in_array($proposal->id, $proposalIdsWithPolicies);
             })->values();
 
+            // LF-1415 — com pesquisa, as apólices também são procuradas em todos
+            // os meses e por consultor/cliente, por isso a regra acima retira
+            // TODAS as propostas da pesquisa que já são apólice. A regra fica (uma
+            // proposta convertida vive no separador Apólices), mas a página diz
+            // quantas foram para lá: sem isto, pesquisar um consultor cujas
+            // propostas já são todas apólices dava zero linhas sem explicação.
+            // Conta só propostas que a pesquisa encontrou, pelas cláusulas que
+            // este papel pode usar — não abre nenhum oráculo novo (LF-1374).
+            $searchProposalsInPoliciesCount = $hasSearch
+                ? $proposals->count() - $filteredProposals->count()
+                : 0;
+
             // Build old pending proposal groups for the alert banner — only on the
             // default date range and never while a search is active (search spans
             // all months, so the "previous months" grouping would be misleading).
@@ -782,6 +794,7 @@ class ProposalsController extends Controller
             'mockModeEnabled' => MockModeService::isMockModeEnabled(),
             'view' => $request->view,
             'hiddenPoliciesCount' => $hiddenPoliciesCount ?? 0,
+            'searchProposalsInPoliciesCount' => $searchProposalsInPoliciesCount ?? 0,
             'oldPendingProposalsGroups' => $oldPendingProposalsGroups ?? [],
             'isDefaultDateRange' => $isDefaultDateRange ?? true,
             'isCurrentMonthRange' => $isCurrentMonthRange ?? true,

@@ -76,6 +76,7 @@ export default function ReviewProposals({
     view,
     policyUsers = [],
     hiddenPoliciesCount = 0,
+    searchProposalsInPoliciesCount = 0,
     oldPendingProposalsGroups = [],
     isDefaultDateRange = true,
     isCurrentMonthRange = true,
@@ -667,6 +668,25 @@ export default function ReviewProposals({
                                 {" "}estão incluídas automaticamente por ainda se encontrarem abertas.
                             </p>
                         </div>
+                    </div>
+                )}
+
+                {/* LF-1415 — a search also finds the policies, and a proposal that
+                    already became a policy is listed only there. Without this the
+                    Propostas tab read zero for a consultant whose proposals were
+                    all converted, with nothing saying where they went. */}
+                {viewMode === "proposals" && search && searchProposalsInPoliciesCount > 0 && (
+                    <div className="mt-6 bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-center justify-between">
+                        <p className="text-sm text-blue-800">
+                            <span className="font-semibold">{searchProposalsInPoliciesCount}</span>{" "}
+                            {searchProposalsInPoliciesCount === 1 ? "resultado está" : "resultados estão"} no separador Apólices.
+                        </p>
+                        <button
+                            onClick={() => handleTabChange("policies")}
+                            className="ml-4 px-4 py-2 bg-primary text-white text-sm font-semibold rounded-lg hover:bg-accent transition-colors whitespace-nowrap"
+                        >
+                            Ver apólices
+                        </button>
                     </div>
                 )}
 

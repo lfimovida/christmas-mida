@@ -1,0 +1,178 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\BusinessSector;
+use App\Models\InsuranceType;
+use App\Models\Policy;
+use App\Models\PolicyStatus;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-1415 — «Rever Propostas», separador Propostas, pesquisa por autor/cliente.
+ *
+ * A pesquisa encontrava as propostas, mas as que já eram apólice saíam todas da
+ * lista (uma proposta convertida vive no separador Apólices) e a página ficava a
+ * zero sem dizer porquê. A regra fica; a página passa a dizer quantas foram para
+ * o separador Apólices.
+ */
+class ReviewProposalsSearchTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const AUTHOR = 'Consultora Pesquisada';
+    private const CLIENT = 'Tomadora Procurada';
+
+    private User $ceo;
+    private User $coordinator;
+    private User $author;
+    private Proposal $converted;
+    private Proposal $open;
+    private Policy $policy;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        foreach (['CEO', 'Coordinator', 'Consultant'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+
+        BusinessSector::firstOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'insurances']);
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'fundings']);
+
+        $type = InsuranceType::forceCreate([
+            'business_sector_id' => 1,
+            'name' => 'Vida Teste',
+            'slug' => 'vida-teste',
+            'rv_code' => 'VT',
+        ]);
+        $active = PolicyStatus::firstWhere('slug', 'active')
+            ?? PolicyStatus::forceCreate(['name' => 'Ativa', 'slug' => 'active']);
+
+        foreach ([
+            ['insurance-approved', 'Aprovada'],
+            ['insurance-pending-validation', 'Pendente de Validação'],
+        ] as [$slug, $name]) {
+            if (! ProposalStatus::where('slug', $slug)->exists()) {
+                (new ProposalStatus())->forceFill(['slug' => $slug, 'name' => $name, 'business_sector_id' => 1])->save();
+            }
+        }
+
+        $this->ceo = $this->user('Diretor Geral', 'CEO');
+        $this->coordinator = $this->user('Coordenador Regional', 'Coordinator');
+        $this->author = $this->user(self::AUTHOR, 'Consultant', $this->coordinator);
+
+        // Um ano atrás: a pesquisa ignora o período, por isso tem de os encontrar.
+        $this->converted = $this->proposal('insurance-approved', $type, now()->subYear());
+        $this->open = $this->proposal('insurance-pending-validation', $type, now()->subYear());
+
+        $this->policy = Policy::create([
+            'number' => '07/141500',
+            'start_date' => now()->subYear()->toDateString(),
+            'is_reactivated' => false,
+            'base_api' => 100,
+            'complementary_api' => 0,
+            'holder_name' => self::CLIENT,
+            'insurance_type_id' => $type->id,
+            'policy_status_id' => $active->id,
+            'user_id' => $this->author->id,
+            'proposal_id' => $this->converted->id,
+        ]);
+    }
+
+    private function user(string $name, string $role, ?User $supervisor = null): User
+    {
+        $user = User::factory()->create([
+            'name' => $name,
+            'can_access_insurance' => true,
+            'supervisor_id' => $supervisor?->id,
+        ]);
+        $user->assignRole($role);
+
+        return $user;
+    }
+
+    private function proposal(string $statusSlug, InsuranceType $type, $createdAt): Proposal
+    {
+        $proposal = Proposal::factory()->insurance()->create([
+            'creator_id' => $this->author->id,
+            'proposal_status_id' => ProposalStatus::where('slug', $statusSlug)->value('id'),
+        ]);
+        $proposal->forceFill(['created_at' => $createdAt])->save();
+
+        $splitting = \App\Models\PaymentSplitting::firstWhere('name', 'Anual')
+            ?? \App\Models\PaymentSplitting::forceCreate(['name' => 'Anual', 'order' => 1]);
+
+        $insurance = \App\Models\InsuranceProposal::forceCreate([
+            'proposal_id' => $proposal->id,
+            'insurance_type_id' => $type->id,
+            'policyholder_first_insured' => false,
+            'iban' => 'PT50000000000000000000000',
+            'payment_splitting_id' => $splitting->id,
+        ]);
+        \App\Models\Policyholder::forceCreate(['name' => self::CLIENT, 'insurance_proposal_id' => $insurance->id]);
+
+        return $proposal;
+    }
+
+    private function search(User $viewer, string $needle): array
+    {
+        return $this->actingAs($viewer)
+            ->get(route('proposal.review', ['search' => $needle]))
+            ->assertOk()
+            ->viewData('page')['props'];
+    }
+
+    private function proposalIds(array $props): array
+    {
+        return collect($props['proposals'])->pluck('id')->all();
+    }
+
+    public function test_the_ceo_finds_a_submitters_proposals_and_is_told_where_the_converted_ones_are(): void
+    {
+        $props = $this->search($this->ceo, self::AUTHOR);
+
+        $this->assertSame([$this->open->id], $this->proposalIds($props),
+            'a pesquisa pelo autor deixou de encontrar a proposta ainda não convertida');
+        $this->assertSame(1, $props['searchProposalsInPoliciesCount'],
+            'a página tem de dizer que 1 resultado está no separador Apólices');
+        $this->assertContains($this->policy->id, collect($props['policies'])->pluck('id')->all(),
+            'a proposta convertida tem de estar no separador Apólices com a mesma pesquisa');
+    }
+
+    public function test_who_may_see_the_client_finds_it_by_name(): void
+    {
+        $props = $this->search($this->ceo, self::CLIENT);
+
+        $this->assertSame([$this->open->id], $this->proposalIds($props));
+        $this->assertSame(1, $props['searchProposalsInPoliciesCount']);
+    }
+
+    public function test_an_anonymised_role_still_gets_nothing_by_client_name(): void
+    {
+        $props = $this->search($this->coordinator, self::CLIENT);
+
+        $this->assertSame([], $props['proposals'], 'o nome do cliente voltou a ser um oráculo (LF-1374)');
+        $this->assertSame([], $props['policies'], 'o nome do cliente voltou a ser um oráculo (LF-1374)');
+        // Nem a contagem pode responder à pergunta.
+        $this->assertSame(0, $props['searchProposalsInPoliciesCount']);
+
+        // Controlo: o mesmo papel continua a encontrar pelo autor.
+        $byAuthor = $this->search($this->coordinator, self::AUTHOR);
+        $this->assertSame([$this->open->id], $this->proposalIds($byAuthor));
+        $this->assertSame(1, $byAuthor['searchProposalsInPoliciesCount']);
+    }
+
+    public function test_without_a_search_there_is_no_notice(): void
+    {
+        $props = $this->actingAs($this->ceo)->get(route('proposal.review'))->assertOk()->viewData('page')['props'];
+
+        $this->assertSame(0, $props['searchProposalsInPoliciesCount']);
+    }
+}
