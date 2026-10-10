@@ -347,7 +347,7 @@ Grava com **Adicionar Nota** (ou **Anular** para desistir). Cada nota envia o em
 
 Por baixo dos botões estão os filtros **Tudo**, **Notas**, **WhatsApp**, **Emails** e **Automáticos**, cada um com o número de entradas:
 
-- **Emails** — os emails enviados ao cliente pelo botão **Enviar email** e as respostas do cliente pelo link.
+- **Emails** — os emails enviados ao cliente pelo botão **Enviar email**, as respostas do cliente pelo link e os emails da **caixa de email** que estão ligados ao processo.
 - **Automáticos** — os emails que a plataforma envia sozinha (pedidos de RGPD e de documentos, lembretes, mudanças de etapa, relatório, avisos à equipa). É aqui que confirmas se um pedido chegou ao cliente antes de voltares a insistir.
 
 Podes ainda pesquisar no texto e filtrar por sentido (**Recebidos**, **Enviados**, **Notas internas**), por pessoa e por período (**Hoje**, **Últimos 7 dias**, **Últimos 30 dias** ou **Escolher datas…**). Cada entrada diz quem a escreveu, por que via saiu e para quem. Um envio que falhou mostra **Não foi enviado:** e o motivo. Usa **Mais antigos** para carregar as entradas anteriores e **Expandir tudo** para abrir o texto completo.

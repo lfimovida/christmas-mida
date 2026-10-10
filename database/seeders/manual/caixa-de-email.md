@@ -8,7 +8,9 @@ Cada pessoa liga a **sua** caixa de email e só vê a sua. A partir daqui lê, r
 
 ## Quem a vê
 
-A página só aparece aos cargos marcados em **Admin → Definições** (Configurações Gerais), no bloco **Quem vê a caixa de email** — hoje, só o **CEO**. Só os cargos da gestão de crédito (CEO, Super Gestor(a) de Crédito e Gestor(a) de Crédito) podem ser marcados. Cada pessoa liga a sua própria conta de email no primeiro acesso.
+A página só aparece aos cargos marcados em **Área Administrativa → Configurações Gerais**, no bloco **Quem vê a caixa de email**. Só os cargos da gestão de crédito (CEO, Super Gestor(a) de Crédito e Gestor(a) de Crédito) podem ser marcados. Cada pessoa liga a sua própria conta de email no primeiro acesso.
+
+Este artigo do manual acompanha essa lista: quando o CEO marcar mais cargos, alarga também o artigo a esses cargos no botão **Gerir manual** da página do Manual (`/admin/manual`).
 
 - Quem não está na lista não vê a página nem o ícone, e os emails ao cliente feitos com **Enviar email** no processo saem pela plataforma, como antes.
 - Tirar um cargo da lista esconde a caixa mas não apaga as caixas já ligadas: voltar a pôr o cargo devolve tudo como estava.
@@ -33,7 +35,7 @@ No mesmo bloco tens:
 ### 2. Ler e procurar
 
 - As pastas **Todos**, **Recebidos**, **Enviados** e **Por ler** filtram a lista.
-- A pesquisa procura no assunto e no remetente, e os campos **Desde** e **Até** limitam as datas.
+- A pesquisa cobre o assunto, o remetente e a data: escreve na caixa **Pesquisar por assunto ou remetente** e usa os campos **Desde** e **Até** para limitar as datas.
 - **Marcar tudo como lido** limpa o contador de emails por ler.
 - Escolhe um email da lista para o leres à direita. O texto dos emails que não são de um processo não fica guardado na plataforma: é lido do servidor de email quando o abres.
 
