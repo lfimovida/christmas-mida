@@ -10,6 +10,7 @@ use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatusHistory;
 use App\Models\User;
 use App\Services\DocumentStorageService;
+use App\Support\ProcessNotificationLinks;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -425,6 +426,158 @@ class SecondHolderService
     }
 
     /**
+     * As chaves do `data` de um sino que guardam o nome de um cliente/titular
+     * (client_name, holder_name, titular_name, second_holder_name,
+     * recipient_name, clientName, name). As outras chaves acabadas em «name»
+     * são da equipa ou de coisas (consultant_name, author_name, bank_name…).
+     */
+    private const CLIENT_NAME_KEY = '/^(name|.*(client|holder|titular|recipient).*name)$/i';
+
+    /**
+     * LF-100517: os sinos da equipa que o nomeiam. «RGPD assinado» guarda o
+     * nome, o email, o NIF e o telefone dele (RgpdConsentController), o pedido
+     * RGPD e os lembretes o nome e o email, «documentos submetidos» por resposta
+     * assinada o nome (ProcessClientEmailReplyController), e qualquer outro tipo
+     * pode trazê-lo no título. A retirada apaga TODOS os sinos do processo
+     * (deleteStaffNotifications); aqui o processo continua, por isso saem só os
+     * que o nomeiam e os do 1.º titular ficam.
+     *
+     * Um sino sai quando algum valor do seu JSON (título incluído) traz o email,
+     * o NIF ou o telefone dele, quando um campo de cliente/titular
+     * (CLIENT_NAME_KEY) é o nome dele, ou quando um texto traz o nome completo
+     * dele por palavra inteira. Os campos de nome da equipa (consultant_name,
+     * author_name…) nunca contam: um 2.º titular com o nome do consultor não
+     * leva os sinos do processo. O que ele partilha com um titular que fica (o
+     * email do casal, o telefone, um homónimo) não decide nada, e uma ocorrência
+     * do nome dele só não conta quando está toda dentro do nome de quem fica —
+     * «Maria Santos» não apanha «Ana Maria Santos», mas «Pedro João Silva»
+     * apanha-se mesmo com um «João Silva» no processo.
+     *
+     * Aceite (LF-100517, revisão B LOW-1): sem acentos («Joao») ou só o primeiro
+     * nome não é reconhecido.
+     */
+    private static function deleteHolderNotifications(Proposal $proposal, AccountHolder $holder): void
+    {
+        $consents = ProposalRgpdConsent::where('proposal_id', $proposal->id)->get(['account_holder_id', 'client_name', 'client_email', 'client_nif', 'client_phone']);
+        $others = AccountHolder::where('funding_proposal_id', $holder->funding_proposal_id)
+            ->where('id', '!=', $holder->id)
+            ->get(['id', 'name', 'email', 'nif', 'phone_number']);
+
+        $mine = $consents->where('account_holder_id', $holder->id);
+        $theirs = $consents->where('account_holder_id', '!=', $holder->id);
+
+        $norm = fn ($v) => mb_strtolower(trim((string) $v));
+        $digits = fn ($v) => substr(preg_replace('/\D/', '', (string) $v), -9);
+        // O marcador de expurgo não é de ninguém: um titular já anonimizado não apaga nada por ele.
+        $purged = $norm(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER);
+        $set = fn (iterable $values, callable $f, int $min) => collect($values)
+            ->map($f)->filter(fn ($v) => mb_strlen($v) >= $min && $v !== $purged)->unique()->values();
+
+        $otherNames  = $set($others->pluck('name')->merge($theirs->pluck('client_name')), $norm, 2);
+        $otherEmails = $set($others->pluck('email')->merge($theirs->pluck('client_email')), $norm, 3);
+        $otherNums   = $set($others->pluck('nif')->merge($others->pluck('phone_number'))
+            ->merge($theirs->pluck('client_nif'))->merge($theirs->pluck('client_phone')), $digits, 9);
+
+        $names  = $set([$holder->name, ...$mine->pluck('client_name')], $norm, 2)->diff($otherNames)->values();
+        $emails = $set([$holder->email, ...$mine->pluck('client_email')], $norm, 3)->diff($otherEmails)->values();
+        $nums   = $set([$holder->nif, $holder->phone_number, ...$mine->pluck('client_nif'), ...$mine->pluck('client_phone')], $digits, 9)
+            ->diff($otherNums)->values();
+
+        if ($names->isEmpty() && $emails->isEmpty() && $nums->isEmpty()) {
+            return;
+        }
+
+        $word = fn (string $needle) => '/(?<![\p{L}\p{N}])' . preg_quote($needle, '/') . '(?![\p{L}\p{N}])/iu';
+        $otherNamePatterns = $otherNames->map($word)->all();
+
+        // No meio de um texto, só o nome completo (duas palavras ou mais): um
+        // «Sá» ou um «Banco» sozinhos apanhariam sinos de outra coisa. Como
+        // valor inteiro de um campo de cliente, qualquer nome.
+        $namePatterns  = $names->filter(fn ($n) => str_contains($n, ' '))->map($word)->all();
+        $exactNames    = $names->flip()->all();
+        $emailPatterns = $emails->map(fn ($e) => '/(?<![\p{L}\p{N}._%+-])' . preg_quote($e, '/') . '(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}])/iu')->all();
+        $numbers       = $nums->flip()->all();
+
+        // Uma ocorrência do nome dele que não esteja toda dentro do nome de um
+        // titular que fica.
+        $mentionsHim = function (string $text) use ($namePatterns, $otherNamePatterns): bool {
+            $theirs = [];
+            foreach ($otherNamePatterns as $pattern) {
+                if (preg_match_all($pattern, $text, $m, PREG_OFFSET_CAPTURE)) {
+                    foreach ($m[0] as [$hit, $at]) {
+                        $theirs[] = [$at, $at + strlen($hit)];
+                    }
+                }
+            }
+            foreach ($namePatterns as $pattern) {
+                if (! preg_match_all($pattern, $text, $m, PREG_OFFSET_CAPTURE)) {
+                    continue;
+                }
+                foreach ($m[0] as [$hit, $at]) {
+                    $end = $at + strlen($hit);
+                    $inside = false;
+                    foreach ($theirs as [$from, $to]) {
+                        if ($from <= $at && $end <= $to) {
+                            $inside = true;
+                            break;
+                        }
+                    }
+                    if (! $inside) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+
+        $namesHim = function (string $key, string $value) use ($exactNames, $emailPatterns, $numbers, $mentionsHim, $digits, $norm): bool {
+            foreach ($emailPatterns as $pattern) {
+                if (preg_match($pattern, $value)) {
+                    return true;
+                }
+            }
+            // Um NIF ou um telefone é um valor só de algarismos (com espaços, +, -).
+            if (preg_match('/^[\d\s+().\-]+$/', $value) && isset($numbers[$digits($value)])) {
+                return true;
+            }
+            if (preg_match(self::CLIENT_NAME_KEY, $key)) {
+                return isset($exactNames[$norm($value)]) || $mentionsHim($value);
+            }
+            // O nome de alguém da equipa: nunca é o titular, mesmo homónimo.
+            if (preg_match('/name$/i', $key)) {
+                return false;
+            }
+
+            return $mentionsHim($value);
+        };
+
+        $doomed = [];
+        ProcessNotificationLinks::whereLinkedTo(DB::table('notifications'), [$proposal->id])
+            ->select(['id', 'data'])
+            ->orderBy('id')
+            ->each(function ($row) use ($namesHim, &$doomed) {
+                $data = json_decode((string) $row->data, true);
+                if (! is_array($data)) {
+                    return;
+                }
+                $hit = false;
+                array_walk_recursive($data, function ($value, $key) use ($namesHim, &$hit) {
+                    if (! $hit && is_scalar($value) && ! is_bool($value)) {
+                        $hit = $namesHim((string) $key, (string) $value);
+                    }
+                });
+                if ($hit) {
+                    $doomed[] = $row->id;
+                }
+            });
+
+        foreach (array_chunk($doomed, 500) as $batch) {
+            DB::table('notifications')->whereIn('id', $batch)->delete();
+        }
+    }
+
+    /**
      * Remove a titular who was added to a running process, and put the process
      * back where it was.
      *
@@ -484,6 +637,10 @@ class SecondHolderService
             foreach (Document::where('account_holder_id', $holder->id)->get() as $document) {
                 DocumentStorageService::deleteDocument($document);
             }
+
+            // LF-100517: antes dos consentimentos — o NIF e o telefone que ele
+            // preencheu na página RGPD só existem lá.
+            self::deleteHolderNotifications($proposal, $holder);
 
             ProposalRgpdConsent::where('proposal_id', $proposal->id)
                 ->where('account_holder_id', $holder->id)
