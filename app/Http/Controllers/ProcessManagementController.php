@@ -10645,17 +10645,23 @@ class ProcessManagementController extends Controller
                 $token = \Illuminate\Support\Str::random(64);
             } while (Proposal::where('bank_choice_token', $token)->exists());
             $proposal->bank_choice_token = $token;
+            // Só o token, e já: o link do email tem de abrir assim que chega.
+            // Sozinho não mostra nada à GC — o «link enviado em» lê o sent_at.
+            $proposal->save();
         }
-        $proposal->bank_choice_sent_at = now();
-        $proposal->bank_choice_scenario_index = $scenarioIndex;
+        // LF-1157: a data de envio e o cenário só são gravados depois de o
+        // email do CLIENTE sair (ver o ciclo de envio). Antes eram gravados
+        // aqui, e um envio falhado deixava o processo a dizer «Aguarda a
+        // escolha do banco (link enviado em …)» com o botão de copiar o link
+        // — e, num reenvio falhado, mudava o cenário do link que o cliente já
+        // tinha.
         // M2: o índice é uma POSIÇÃO num array e o mapa é apagado-e-recriado a
         // cada gravação automática, por isso apagar um separador renumera todos
         // os de baixo. Guarda-se também QUE cenário foi enviado, para a página
         // do cliente poder recusar-se a mostrar outro no mesmo índice.
-        $proposal->bank_choice_scenario_fingerprint = isset($chosen)
+        $scenarioFingerprint = isset($chosen)
             ? \App\Services\SimulationMapService::scenarioFingerprint($chosen)
             : null;
-        $proposal->save();
         $choiceUrl = route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]);
 
         $proposal->loadProposalDetails();
@@ -10895,6 +10901,17 @@ class ProcessManagementController extends Controller
                         . $e->getMessage()
                         . ' — a falha ficou registada em «Emails enviados». Verifica o email do 1.º titular e tenta de novo.',
                 ]);
+            }
+
+            // LF-1157: o cliente recebeu o link — só agora conta como enviado.
+            // Gravado já (o cliente é o primeiro da lista), não no fim: as
+            // cópias internas ainda podem demorar e o cliente pode abrir o
+            // link entretanto.
+            if ($r['audience'] === 'client') {
+                $proposal->bank_choice_sent_at = now();
+                $proposal->bank_choice_scenario_index = $scenarioIndex;
+                $proposal->bank_choice_scenario_fingerprint = $scenarioFingerprint;
+                $proposal->save();
             }
         }
 
