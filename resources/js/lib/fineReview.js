@@ -49,6 +49,21 @@ export function fineGroupTargets(scenarios = [], groups = [], activeIdx = 0, opt
             used.add(activeIdx);
             return { kind: "existing", idx: activeIdx };
         }
+        // LF-1405 — o cenário ATIVO no mapa é o destino por defeito: o 1.º bloco
+        // do seu tipo cai nele (e não no 1.º separador desse tipo), e um separador
+        // ativo de outro tipo mas ainda vazio é adotado (se não houver já um do tipo). Nunca um cenário extra
+        // (com chave): esses só recebem quem os escolhe.
+        if (activeIdx >= 0 && activeIdx < scenarios.length && !keyed[activeIdx] && !used.has(activeIdx)) {
+            if (types[activeIdx] === group.type) {
+                used.add(activeIdx);
+                return { kind: "existing", idx: activeIdx };
+            }
+            if (types[activeIdx] && !simScenarioIsFilled(scenarios[activeIdx]) && !types.some((t, i) => t === group.type && !keyed[i] && !used.has(i))) {
+                types[activeIdx] = group.type;
+                used.add(activeIdx);
+                return { kind: "adopt", idx: activeIdx };
+            }
+        }
         let idx = types.findIndex((type, i) => type === group.type && !keyed[i] && !used.has(i));
         if (idx >= 0) {
             used.add(idx);

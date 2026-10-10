@@ -60,3 +60,25 @@ if (failures > 0) {
     process.exit(1);
 }
 console.log("\nall assertions passed");
+
+// LF-1405 — o cenário ativo é o destino por defeito.
+{
+    const activeSecondMista = fineGroupTargets([mista, tab("fixa", "900,00€"), tab("mista", "990,00€")], [{ type: "mista" }], 2);
+    assert(eq(activeSecondMista, [{ kind: "existing", idx: 2 }]), "LF-1405: with the 2nd mista tab active, the mista block fills THAT tab, not the first mista");
+
+    const emptyOther = fineGroupTargets([mista, tab("fixa")], [{ type: "variavel" }], 1);
+    assert(eq(emptyOther, [{ kind: "adopt", idx: 1 }]), "LF-1405: an empty active tab of another type is adopted");
+
+    const filledOther = fineGroupTargets([mista, tab("fixa", "900,00€")], [{ type: "variavel" }], 1);
+    assert(eq(filledOther, [{ kind: "new", idx: -1 }]), "LF-1405: a filled active tab of another type is never overwritten");
+
+    const twoOnActive = fineGroupTargets([tab("mista"), tab("mista")], [{ type: "mista" }, { type: "mista" }], 1);
+    assert(eq(twoOnActive, [{ kind: "existing", idx: 1 }, { kind: "existing", idx: 0 }]), "LF-1405: the active tab takes the first block, the next block goes to the other tab of the type");
+
+    const extra = { ...tab("mista"), key: "x1" };
+    const activeExtra = fineGroupTargets([mista, extra], [{ type: "mista" }], 1);
+    assert(eq(activeExtra, [{ kind: "existing", idx: 0 }]), "LF-1405: an active extra (keyed) scenario is not taken by default");
+
+    const noActive = fineGroupTargets([mista, tab("fixa", "900,00€")], [{ type: "mista" }], 0);
+    assert(eq(noActive, [{ kind: "existing", idx: 0 }]), "LF-1405: default (first tab active) behaves as before");
+}
