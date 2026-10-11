@@ -66,11 +66,22 @@ export function compactDefaultIndex(banks, selectedBankName, selectable) {
     return first >= 0 ? first : 0;
 }
 
-// Traz o separador ativo para a parte visível da lista (a seta para a direita
-// num separador meio escondido não fazia scroll). Ref de callback: corre quando
-// o separador passa a ser o ativo; sem scrollIntoView (testes) não faz nada.
+// Traz o separador ativo para a parte visível do tablist (a seta para a
+// direita num separador meio escondido não fazia scroll). Mexe SÓ no scroll
+// horizontal do tablist — scrollIntoView puxava também a página quando a lista
+// está abaixo da dobra. Ref de callback: corre quando o separador passa a ser o
+// ativo. O tablist é `relative`, logo offsetLeft é medido a partir dele.
+export const TAB_SCROLL_MARGIN = 4; // = px-1 do tablist: o anel de foco não é cortado
 export function scrollTabIntoView(el) {
-    if (el && typeof el.scrollIntoView === "function") el.scrollIntoView({ inline: "nearest", block: "nearest" });
+    const list = el && el.parentElement;
+    if (!list) return;
+    const left = el.offsetLeft;
+    const right = left + el.offsetWidth;
+    if (left - TAB_SCROLL_MARGIN < list.scrollLeft) {
+        list.scrollLeft = Math.max(0, left - TAB_SCROLL_MARGIN);
+    } else if (right + TAB_SCROLL_MARGIN > list.scrollLeft + list.clientWidth) {
+        list.scrollLeft = right + TAB_SCROLL_MARGIN - list.clientWidth;
+    }
 }
 
 // Navegação por setas entre separadores (WAI-ARIA tabs).
@@ -91,6 +102,47 @@ export function handleTabKey(e, current, count, select, focusTab) {
     select(n);
     focusTab(n);
     return true;
+}
+
+// A fila de separadores (um por banco). Sem hooks: recebe tudo por props.
+export function CompactTabs({ banks, active, selectedBankName, highlighted, onSelect, focusTab }) {
+    const tabId = (n) => `bc-tab-${n}`;
+    const focus = focusTab || ((n) => {
+        if (typeof document !== "undefined") document.getElementById(tabId(n))?.focus();
+    });
+    return (
+        <div
+            role="tablist"
+            aria-label="Bancos"
+            onKeyDown={(e) => handleTabKey(e, active, banks.length, onSelect, focus)}
+            className="relative flex gap-2 overflow-x-auto pt-1 px-1 pb-2"
+        >
+            {banks.map((b, bi) => (
+                <button
+                    key={bi}
+                    id={tabId(bi)}
+                    ref={bi === active ? scrollTabIntoView : undefined}
+                    type="button"
+                    role="tab"
+                    aria-selected={bi === active}
+                    aria-controls="bc-panel"
+                    tabIndex={bi === active ? 0 : -1}
+                    onClick={() => onSelect(bi)}
+                    className={`shrink-0 min-h-[44px] rounded-full px-4 text-sm font-black ${
+                        b === selectedBankName
+                            ? "bg-green-600 text-white"
+                            : bi === active
+                                ? "bg-black text-white"
+                                : highlighted === b
+                                    ? "bg-[#E2A90C] text-black"
+                                    : "bg-gray-100 text-gray-700"
+                    } ${bi === active ? "ring-2 ring-black ring-offset-2" : ""}`}
+                >
+                    {displayBank(b)}
+                </button>
+            ))}
+        </div>
+    );
 }
 
 // O cartão de UM banco (telemóvel). Sem hooks: recebe tudo por props.
@@ -475,37 +527,15 @@ export default function BankChoice({
                                     ...table.rateRows.map((r) => ({ ...r, kind: "r" })),
                                 ];
                                 const tabId = (n) => `bc-tab-${n}`;
-                                const onTabKey = (e) => handleTabKey(e, mi, banks.length, setMobileBankIdx, (n) => {
-                                    if (typeof document !== "undefined") document.getElementById(tabId(n))?.focus();
-                                });
                                 return (
                                     <div className="mt-3" data-testid="bank-choice-compact">
-                                        <div role="tablist" aria-label="Bancos" onKeyDown={onTabKey} className="flex gap-2 overflow-x-auto pt-1 px-1 pb-2">
-                                            {banks.map((b, bi) => (
-                                                <button
-                                                    key={bi}
-                                                    id={tabId(bi)}
-                                                    ref={bi === mi ? scrollTabIntoView : undefined}
-                                                    type="button"
-                                                    role="tab"
-                                                    aria-selected={bi === mi}
-                                                    aria-controls="bc-panel"
-                                                    tabIndex={bi === mi ? 0 : -1}
-                                                    onClick={() => setMobileBankIdx(bi)}
-                                                    className={`shrink-0 min-h-[44px] rounded-full px-4 text-sm font-black ${
-                                                        b === selectedBankName
-                                                            ? "bg-green-600 text-white"
-                                                            : bi === mi
-                                                                ? "bg-black text-white"
-                                                                : highlighted === b
-                                                                    ? "bg-[#E2A90C] text-black"
-                                                                    : "bg-gray-100 text-gray-700"
-                                                    } ${bi === mi ? "ring-2 ring-black ring-offset-2" : ""}`}
-                                                >
-                                                    {displayBank(b)}
-                                                </button>
-                                            ))}
-                                        </div>
+                                        <CompactTabs
+                                            banks={banks}
+                                            active={mi}
+                                            selectedBankName={selectedBankName}
+                                            highlighted={highlighted}
+                                            onSelect={setMobileBankIdx}
+                                        />
                                         <CompactBankCard
                                             bank={bank}
                                             index={mi}
@@ -519,7 +549,7 @@ export default function BankChoice({
                                             selectedBankName={selectedBankName}
                                             onPick={setPicked}
                                             panelId="bc-panel"
-                                            tabId={tabId(mi)}
+                                            tabId={`bc-tab-${mi}`}
                                         />
                                     </div>
                                 );

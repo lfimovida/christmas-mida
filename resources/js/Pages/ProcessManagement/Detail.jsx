@@ -4738,7 +4738,7 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
             >
                 <div
                     style={{ minWidth: gridMinWidth }}
-                    className="[&_.grid>*:first-child]:sticky [&_.grid>*:first-child]:left-0 [&_.grid>*:first-child]:z-10 [&_.grid>*:first-child]:bg-white [&_.grid>*:first-child]:pr-2 [&_.grid>*:first-child]:shadow-[-1rem_0_0_0_#fff] sm:[&_.grid>*:first-child]:shadow-[-1.5rem_0_0_0_#fff]"
+                    className="[&_.grid>*:first-child]:sticky [&_.grid>*:first-child]:left-0 [&_.grid>*:first-child]:z-10 [&_.grid>*:first-child]:bg-white [&_.grid>*:first-child]:pr-2 [&_.grid>*:first-child]:before:content-[''] [&_.grid>*:first-child]:before:absolute [&_.grid>*:first-child]:before:right-full [&_.grid>*:first-child]:before:top-0 [&_.grid>*:first-child]:before:h-full [&_.grid>*:first-child]:before:w-4 sm:[&_.grid>*:first-child]:before:w-6 [&_.grid>*:first-child]:before:bg-white"
                 >
                     {/* Table Header */}
                     <div className="grid gap-2 sm:gap-3 lg:gap-4 pb-3 pt-1 sticky top-0 z-20 bg-white" style={gridStyle}>

@@ -115,35 +115,75 @@ test('hook: valor inicial vem do matchMedia; muda com o evento; desliga ao sair'
     assert.ok(!/bank-choice-compact/.test(renderPage(BankChoice, props())));
 });
 
-test('separador ativo é trazido à vista (e não rebenta sem scrollIntoView)', () => {
-    const calls = [];
-    mod.scrollTabIntoView({ scrollIntoView: (o) => calls.push(o) });
-    assert.deepEqual(calls, [{ inline: 'nearest', block: 'nearest' }]);
-    mod.scrollTabIntoView({});
-    mod.scrollTabIntoView(null);
-    // O separador ativo (e só ele) leva a ref no JSX.
-    const tree = BankChoice.toString();
-    assert.match(tree, /ref: bi === mi \? scrollTabIntoView : void 0/);
+const TAB_BANKS = ['ATUAL', 'CGD', 'BPI', 'SANTANDER'];
+const tabsTree = (extra = {}) => mod.CompactTabs({
+    banks: TAB_BANKS, active: 1, selectedBankName: null, highlighted: null, onSelect() {}, focusTab() {}, ...extra,
+});
+const tablistOf = (tree) => find(tree, (n) => n.props.role === 'tablist')[0];
+
+test('só o separador ativo leva a ref que o traz à vista; o clique seleciona o seu banco', () => {
+    const picks = [];
+    const tabs = find(tabsTree({ onSelect: (n) => picks.push(n) }), (n) => n.props.role === 'tab');
+    assert.equal(tabs.length, 4);
+    assert.deepEqual(tabs.map((t) => t.ref === mod.scrollTabIntoView), [false, true, false, false]);
+    tabs[3].props.onClick();
+    assert.deepEqual(picks, [3]);
 });
 
-test('teclado no tablist: setas/Home/End mudam o separador ativo e o foco', () => {
-    const state = { idx: 1, focus: null, prevented: 0 };
-    const press = (key) => mod.handleTabKey({ key, preventDefault: () => state.prevented++ }, state.idx, 4,
-        (n) => { state.idx = n; }, (n) => { state.focus = n; });
-    assert.equal(press('ArrowRight'), true);
-    assert.deepEqual([state.idx, state.focus], [2, 2]);
-    press('End');
-    assert.deepEqual([state.idx, state.focus], [3, 3]);
-    press('ArrowRight');
-    assert.deepEqual([state.idx, state.focus], [0, 0]);
-    press('Home');
-    press('ArrowLeft');
-    assert.deepEqual([state.idx, state.focus], [3, 3]);
+test('scrollTabIntoView mexe só no scroll do tablist e deixa o separador (com margem) à vista', () => {
+    const mk = (offsetLeft, scrollLeft) => {
+        const list = { scrollLeft, clientWidth: 300 };
+        const el = { parentElement: list, offsetLeft, offsetWidth: 100, scrollIntoView() { throw new Error('não pode mexer na página'); } };
+        return { list, el };
+    };
+    const inView = ({ list, el }) => el.offsetLeft >= list.scrollLeft && el.offsetLeft + el.offsetWidth <= list.scrollLeft + list.clientWidth;
+    const right = mk(500, 0);
+    mod.scrollTabIntoView(right.el);
+    assert.ok(inView(right), 'separador à direita fica à vista');
+    assert.equal(right.list.scrollLeft, 500 + 100 + mod.TAB_SCROLL_MARGIN - 300, 'com margem para o anel');
+    const left = mk(20, 200);
+    mod.scrollTabIntoView(left.el);
+    assert.ok(inView(left), 'separador à esquerda fica à vista');
+    assert.equal(left.list.scrollLeft, 20 - mod.TAB_SCROLL_MARGIN);
+    const ok = mk(50, 0);
+    mod.scrollTabIntoView(ok.el);
+    assert.equal(ok.list.scrollLeft, 0, 'já visível: não mexe');
+    mod.scrollTabIntoView(null);
+    mod.scrollTabIntoView({});
+});
+
+test('teclado no tablist: Home/End/setas mudam o ativo, o foco e fazem preventDefault; depois o separador está à vista', () => {
+    const state = { active: 1, focus: null, prevented: 0 };
+    const list = { scrollLeft: 0, clientWidth: 260 };
+    const press = (key) => {
+        const tl = tablistOf(tabsTree({ active: state.active, onSelect: (n) => { state.active = n; }, focusTab: (n) => { state.focus = n; } }));
+        tl.props.onKeyDown({ key, preventDefault: () => { state.prevented++; } });
+        // O separador que passa a ativo é trazido à vista (ref do JSX).
+        const tab = find(tabsTree({ active: state.active }), (n) => n.props.role === 'tab')[state.active];
+        tab.ref({ parentElement: list, offsetLeft: state.active * 130, offsetWidth: 120 });
+        return state.active;
+    };
+    const expect = (key, idx) => {
+        const before = state.prevented;
+        assert.equal(press(key), idx, key);
+        assert.equal(state.focus, idx, `${key}: foco`);
+        assert.equal(state.prevented, before + 1, `${key}: preventDefault`);
+        assert.ok(idx * 130 >= list.scrollLeft && idx * 130 + 120 <= list.scrollLeft + list.clientWidth, `${key}: separador fora do tablist`);
+    };
+    expect('ArrowRight', 2);
+    expect('End', 3);
+    expect('ArrowRight', 0);
+    expect('ArrowLeft', 3);
+    expect('Home', 0);
     const before = state.prevented;
-    assert.equal(press('Tab'), false);
+    press('Tab');
     assert.equal(state.prevented, before, 'outras teclas não são engolidas');
-    // E o tablist está ligado ao handler.
-    assert.match(BankChoice.toString(), /onKeyDown: onTabKey/);
+    assert.equal(state.active, 0);
+});
+
+test('tablist: margem para o anel de foco (pt-1 px-1) e relative para o offsetLeft', () => {
+    const html = renderPage(mod.CompactTabs, { banks: TAB_BANKS, active: 0, onSelect() {} });
+    assert.match(html, /role="tablist"[^>]*class="[^"]*\brelative\b[^"]*\bpt-1 px-1\b/);
 });
 
 test('separador inicial e setas', () => {
@@ -193,7 +233,13 @@ test('mapa interno: contentor com scroll próprio, regra da 1.ª coluna e cabeç
     assert.match(mapHtml, /data-testid="sim-map-scroll" class="[^"]*overflow-auto[^"]*max-h-\[75vh\]/);
     assert.match(mapHtml, /\[&amp;_\.grid&gt;\*:first-child\]:sticky/);
     assert.match(mapHtml, /\[&amp;_\.grid&gt;\*:first-child\]:bg-white/);
-    assert.match(mapHtml, /shadow-\[-1rem_0_0_0_#fff\]/);
+    // A faixa do padding: ::before branco que também recebe o clique (mobile e sm).
+    assert.match(mapHtml, /\[&amp;_\.grid&gt;\*:first-child\]:before:absolute/);
+    assert.match(mapHtml, /\[&amp;_\.grid&gt;\*:first-child\]:before:right-full/);
+    assert.match(mapHtml, /\[&amp;_\.grid&gt;\*:first-child\]:before:w-4/);
+    assert.match(mapHtml, /sm:\[&amp;_\.grid&gt;\*:first-child\]:before:w-6/);
+    assert.match(mapHtml, /\[&amp;_\.grid&gt;\*:first-child\]:before:bg-white/);
+    assert.ok(!/shadow-\[-1rem/.test(mapHtml), 'a sombra só pinta; não recebe o clique');
     assert.match(mapHtml, /class="grid [^"]*sticky top-0 z-20 bg-white" style="grid-template-columns/);
     // A largura mínima inclui os 8 espaços entre colunas: 160 + 8*130 + 8*16.
     assert.match(mapHtml, /style="min-width:1328px"/);
