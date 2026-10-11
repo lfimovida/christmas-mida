@@ -14,3 +14,5 @@ Na Página Inicial, na **Área Comercial**, através do cartão **Produção**. 
 - Acompanhar a evolução do desempenho comercial dos consultores.
 
 > Esta funcionalidade está atualmente em desenvolvimento (Em Breve).
+
+Entretanto, a produção da equipa já pode ser acompanhada no separador **Equipa** do **Dashboard**: soma toda a estrutura abaixo do(a) Diretor(a) de Equipa, e o cartão **Tu** mostra a produção pessoal.
