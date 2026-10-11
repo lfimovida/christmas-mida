@@ -115,6 +115,37 @@ test('hook: valor inicial vem do matchMedia; muda com o evento; desliga ao sair'
     assert.ok(!/bank-choice-compact/.test(renderPage(BankChoice, props())));
 });
 
+test('separador ativo é trazido à vista (e não rebenta sem scrollIntoView)', () => {
+    const calls = [];
+    mod.scrollTabIntoView({ scrollIntoView: (o) => calls.push(o) });
+    assert.deepEqual(calls, [{ inline: 'nearest', block: 'nearest' }]);
+    mod.scrollTabIntoView({});
+    mod.scrollTabIntoView(null);
+    // O separador ativo (e só ele) leva a ref no JSX.
+    const tree = BankChoice.toString();
+    assert.match(tree, /ref: bi === mi \? scrollTabIntoView : void 0/);
+});
+
+test('teclado no tablist: setas/Home/End mudam o separador ativo e o foco', () => {
+    const state = { idx: 1, focus: null, prevented: 0 };
+    const press = (key) => mod.handleTabKey({ key, preventDefault: () => state.prevented++ }, state.idx, 4,
+        (n) => { state.idx = n; }, (n) => { state.focus = n; });
+    assert.equal(press('ArrowRight'), true);
+    assert.deepEqual([state.idx, state.focus], [2, 2]);
+    press('End');
+    assert.deepEqual([state.idx, state.focus], [3, 3]);
+    press('ArrowRight');
+    assert.deepEqual([state.idx, state.focus], [0, 0]);
+    press('Home');
+    press('ArrowLeft');
+    assert.deepEqual([state.idx, state.focus], [3, 3]);
+    const before = state.prevented;
+    assert.equal(press('Tab'), false);
+    assert.equal(state.prevented, before, 'outras teclas não são engolidas');
+    // E o tablist está ligado ao handler.
+    assert.match(BankChoice.toString(), /onKeyDown: onTabKey/);
+});
+
 test('separador inicial e setas', () => {
     const banks = ['ATUAL', 'CGD', 'BPI'];
     assert.equal(mod.compactDefaultIndex(banks, 'BPI', () => false), 2);
@@ -162,6 +193,7 @@ test('mapa interno: contentor com scroll próprio, regra da 1.ª coluna e cabeç
     assert.match(mapHtml, /data-testid="sim-map-scroll" class="[^"]*overflow-auto[^"]*max-h-\[75vh\]/);
     assert.match(mapHtml, /\[&amp;_\.grid&gt;\*:first-child\]:sticky/);
     assert.match(mapHtml, /\[&amp;_\.grid&gt;\*:first-child\]:bg-white/);
+    assert.match(mapHtml, /shadow-\[-1rem_0_0_0_#fff\]/);
     assert.match(mapHtml, /class="grid [^"]*sticky top-0 z-20 bg-white" style="grid-template-columns/);
     // A largura mínima inclui os 8 espaços entre colunas: 160 + 8*130 + 8*16.
     assert.match(mapHtml, /style="min-width:1328px"/);

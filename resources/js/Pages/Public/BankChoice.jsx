@@ -66,6 +66,13 @@ export function compactDefaultIndex(banks, selectedBankName, selectable) {
     return first >= 0 ? first : 0;
 }
 
+// Traz o separador ativo para a parte visível da lista (a seta para a direita
+// num separador meio escondido não fazia scroll). Ref de callback: corre quando
+// o separador passa a ser o ativo; sem scrollIntoView (testes) não faz nada.
+export function scrollTabIntoView(el) {
+    if (el && typeof el.scrollIntoView === "function") el.scrollIntoView({ inline: "nearest", block: "nearest" });
+}
+
 // Navegação por setas entre separadores (WAI-ARIA tabs).
 export function nextTabIndex(key, current, count) {
     if (key === "ArrowRight") return (current + 1) % count;
@@ -73,6 +80,17 @@ export function nextTabIndex(key, current, count) {
     if (key === "Home") return 0;
     if (key === "End") return count - 1;
     return null;
+}
+
+// Tecla num separador: muda o ativo e passa-lhe o foco (o foco já traz o
+// separador à vista; o ref faz o mesmo quando a mudança vem de um clique).
+export function handleTabKey(e, current, count, select, focusTab) {
+    const n = nextTabIndex(e.key, current, count);
+    if (n === null) return false;
+    e.preventDefault();
+    select(n);
+    focusTab(n);
+    return true;
 }
 
 // O cartão de UM banco (telemóvel). Sem hooks: recebe tudo por props.
@@ -457,20 +475,17 @@ export default function BankChoice({
                                     ...table.rateRows.map((r) => ({ ...r, kind: "r" })),
                                 ];
                                 const tabId = (n) => `bc-tab-${n}`;
-                                const onTabKey = (e) => {
-                                    const n = nextTabIndex(e.key, mi, banks.length);
-                                    if (n === null) return;
-                                    e.preventDefault();
-                                    setMobileBankIdx(n);
+                                const onTabKey = (e) => handleTabKey(e, mi, banks.length, setMobileBankIdx, (n) => {
                                     if (typeof document !== "undefined") document.getElementById(tabId(n))?.focus();
-                                };
+                                });
                                 return (
                                     <div className="mt-3" data-testid="bank-choice-compact">
-                                        <div role="tablist" aria-label="Bancos" onKeyDown={onTabKey} className="flex gap-2 overflow-x-auto pb-2">
+                                        <div role="tablist" aria-label="Bancos" onKeyDown={onTabKey} className="flex gap-2 overflow-x-auto pt-1 px-1 pb-2">
                                             {banks.map((b, bi) => (
                                                 <button
                                                     key={bi}
                                                     id={tabId(bi)}
+                                                    ref={bi === mi ? scrollTabIntoView : undefined}
                                                     type="button"
                                                     role="tab"
                                                     aria-selected={bi === mi}
