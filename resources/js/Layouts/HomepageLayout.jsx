@@ -27,11 +27,11 @@ export default function Homepage({ auth, children }) {
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                    Homepage
+                    Início
                 </h2>
             }
         >
-            <Head title="Homepage" />
+            <Head title="Início" />
             <BirthdayPopup />
             <AtRiskPopup />
             {/* Cartão DEV para testar os dois pop-ups acima (404 em produção). */}
@@ -71,7 +71,7 @@ export default function Homepage({ auth, children }) {
                                 <img
                                     src={getImageUrl(homepageWelcomeSection.image)}
                                     className="w-auto max-w-full sm:max-w-sm md:max-w-md lg:max-w-lg max-h-64 lg:max-h-[340px] xl:max-h-[420px] object-contain"
-                                    alt={homepageWelcomeSection.title || 'Homepage Banner'}
+                                    alt={homepageWelcomeSection.title || 'Banner da página inicial'}
                                 />
                             )}
                         </div>
