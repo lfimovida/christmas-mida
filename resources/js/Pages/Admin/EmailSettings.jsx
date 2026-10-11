@@ -6,6 +6,7 @@ import Modal from "@/Components/Modal";
 import SelectInput from "@/Components/SelectInput";
 import TextInput from "@/Components/TextInput";
 import { useState, useEffect } from "react";
+import { initialExpanded, toggleExpanded } from "@/lib/emailSettingsExpanded";
 import { handleToast } from "@/Components/toast";
 import { reachesFormEmail, keepClientRecipient, keepClientRecipients } from "@/lib/emailSettingsClientFacing";
 
@@ -27,7 +28,7 @@ const TEST_VARIANTS = {
 
 export default function EmailSettings({ auth, notificationTypes, roles, userRelatedFields, categories, whatsapp }) {
     const { flash } = usePage().props;
-    const [expandedCategories, setExpandedCategories] = useState({});
+    const [expandedCategories, setExpandedCategories] = useState(initialExpanded());
     const [searchTerm, setSearchTerm] = useState("");
     const [selectedCategory, setSelectedCategory] = useState("all");
     const [settings, setSettings] = useState({});
@@ -123,20 +124,9 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         }
     }, [flash]);
 
-    // Expand all categories by default
-    useEffect(() => {
-        const expanded = {};
-        categories.forEach((cat) => {
-            expanded[cat] = true;
-        });
-        setExpandedCategories(expanded);
-    }, [categories]);
-
+    // LF-1406: as caixas abrem colapsadas; cada uma abre/fecha por si.
     const toggleCategory = (category) => {
-        setExpandedCategories((prev) => ({
-            ...prev,
-            [category]: !prev[category],
-        }));
+        setExpandedCategories((prev) => toggleExpanded(prev, category));
     };
 
     const updateSetting = (typeId, field, value) => {
