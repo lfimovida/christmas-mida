@@ -3209,7 +3209,7 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
     );
 }
 
-function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null, onFineErrorChange = null, lifeQuoteCoverages = "", bankFines = [], dpaCompositions = {} }) {
+export function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null, onFineErrorChange = null, lifeQuoteCoverages = "", bankFines = [], dpaCompositions = {} }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
@@ -4534,7 +4534,11 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     // mantém-se: com poucos bancos o mapa não estica até às bordas do cartão.
     const LABEL_COL_MIN = 160;
     const BANK_COL_MIN = 130;
-    const gridMinWidth = LABEL_COL_MIN + Math.max(banks.length, 1) * BANK_COL_MIN;
+    // + os espaços entre colunas (até gap-4 = 16px, em `lg`): sem eles a grelha
+    // é mais larga do que o invólucro e o fundo branco do cabeçalho fixo pára
+    // antes da última coluna (LF-1143).
+    const GAP_MAX = 16;
+    const gridMinWidth = LABEL_COL_MIN + Math.max(banks.length, 1) * BANK_COL_MIN + banks.length * GAP_MAX;
     const gridStyle = {
         gridTemplateColumns: `minmax(${LABEL_COL_MIN}px, 1.2fr) repeat(${banks.length}, minmax(${BANK_COL_MIN}px, 1fr))`,
         maxWidth: `${(banks.length + 1) * 220}px`,
@@ -4734,10 +4738,10 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             >
                 <div
                     style={{ minWidth: gridMinWidth }}
-                    className="[&>.grid>*:first-child]:sticky [&>.grid>*:first-child]:left-0 [&>.grid>*:first-child]:z-10 [&>.grid>*:first-child]:bg-white [&>.grid>*:first-child]:pr-2"
+                    className="[&_.grid>*:first-child]:sticky [&_.grid>*:first-child]:left-0 [&_.grid>*:first-child]:z-10 [&_.grid>*:first-child]:bg-white [&_.grid>*:first-child]:pr-2"
                 >
                     {/* Table Header */}
-                    <div className="grid gap-2 sm:gap-3 lg:gap-4 mb-3 pt-1 sticky top-0 z-20 bg-white" style={gridStyle}>
+                    <div className="grid gap-2 sm:gap-3 lg:gap-4 pb-3 pt-1 sticky top-0 z-20 bg-white" style={gridStyle}>
                         <div className="text-xs sm:text-sm md:text-base font-bold text-gray-700 flex items-center">Bancos</div>
                         {banks.map((bank, index) => (
                             <div key={index} className="flex items-center justify-center">
@@ -4942,9 +4946,11 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     )}
                     {/* Rates — na MESMA região de scroll das despesas: Spread, TAN e
                         estrutura acompanham sempre as colunas dos bancos. */}
-                    <div className="mt-6">
-                        {SIM_RATE_ROWS.map((rate) => (
-                            <div key={rate.key} className="grid gap-2 sm:gap-3 lg:gap-4 mb-2" style={gridStyle}>
+                    {/* Sem invólucro: as linhas têm de ser irmãs das outras para a
+                        1.ª coluna fixa as apanhar (LF-1143). */}
+                    <>
+                        {SIM_RATE_ROWS.map((rate, rateIdx) => (
+                            <div key={rate.key} className={`grid gap-2 sm:gap-3 lg:gap-4 mb-2 ${rateIdx === 0 ? 'mt-6' : ''}`} style={gridStyle}>
                                 <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center flex-wrap">
                                     {rate.label}
                                     {rate.key === 'estruturaTaxa' && (
@@ -4992,7 +4998,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 ))}
                             </div>
                         ))}
-                    </div>
+                    </>
                 </div>
             </div>
 
