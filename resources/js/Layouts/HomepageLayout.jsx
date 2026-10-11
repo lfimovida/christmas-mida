@@ -27,11 +27,11 @@ export default function Homepage({ auth, children }) {
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                    Início
+                    Página inicial
                 </h2>
             }
         >
-            <Head title="Início" />
+            <Head title="Página inicial" />
             <BirthdayPopup />
             <AtRiskPopup />
             {/* Cartão DEV para testar os dois pop-ups acima (404 em produção). */}
