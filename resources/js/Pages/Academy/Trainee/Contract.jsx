@@ -12,6 +12,10 @@ import SecondaryButton from '@/Components/SecondaryButton';
  * Mostra o estado do contrato de consultor: minuta gerada → entrega do
  * contrato assinado + BI/CC → validação pela Academia. O upload substitui a
  * entrega anterior enquanto ninguém validou.
+ *
+ * LF-1161 — `readOnly`: quem já foi convertido continua a abrir esta página
+ * para ler o histórico do seu contrato e a eliminação da cópia do BI/CC. Nada
+ * aqui lhe oferece uma ação que já não se aplica (minuta, BI/CC, entrega).
  */
 
 const formatDate = (value) => {
@@ -25,6 +29,10 @@ const formatDay = (value) => {
     const d = new Date(value);
     return isNaN(d) ? '-' : d.toLocaleDateString('pt-PT', { dateStyle: 'short' });
 };
+
+// Convertido por outra via (sem passar pela validação do contrato): o processo
+// do contrato fechou-se com a conversão, não ficou à espera de uma entrega.
+const CLOSED_BY_CONVERSION = { label: 'Processo encerrado — acesso à plataforma atribuído', color: 'bg-gray-200 text-gray-700' };
 
 const STATUS = {
     generated: { label: 'Minuta disponível — falta a sua entrega', color: 'bg-blue-100 text-blue-800' },
@@ -49,7 +57,7 @@ function Step({ number, title, done, active }) {
     );
 }
 
-export default function Contract({ auth, trainee, contract, limits }) {
+export default function Contract({ auth, trainee, contract, limits, readOnly = false }) {
     const { flash, errors: pageErrors } = usePage().props;
     const [showReplace, setShowReplace] = useState(false);
 
@@ -62,14 +70,19 @@ export default function Contract({ auth, trainee, contract, limits }) {
     // Espelha AcademyConsultantContract::acceptsSubmission(): um contrato cujos
     // ficheiros já saíram do disco (LF-1159) não aceita entregas — não há minuta.
     const contractPurged = !! contract?.contract_purged_at;
-    const acceptsSubmission = contract && !contract.contract_purged_at && ['generated', 'submitted', 'rejected'].includes(status);
+    const acceptsSubmission = !readOnly && contract && !contract.contract_purged_at && ['generated', 'submitted', 'rejected'].includes(status);
     // LF-100185 — quando a cópia do BI/CC expirou sem decisão, a entrega deixou
     // de ser validável: o formulário abre já (não escondido atrás do "Enganei-me
     // — substituir a entrega"), porque a única saída é entregar de novo.
-    const mustDeliverAgain = needsNewDelivery(status, contract?.id_document_purge_reason, contractPurged);
+    const mustDeliverAgain = !readOnly && needsNewDelivery(status, contract?.id_document_purge_reason, contractPurged);
     const showForm = acceptsSubmission && (status !== 'submitted' || showReplace || mustDeliverAgain);
     // A delivery that lost its ID copy is no longer "aguarda validação".
-    const statusBadge = traineePurgedDeliveryBadge(status, contract?.id_document_purge_reason, contractPurged) || STATUS[status];
+    const statusBadge = readOnly && status !== 'validated'
+        ? CLOSED_BY_CONVERSION
+        : traineePurgedDeliveryBadge(status, contract?.id_document_purge_reason, contractPurged) || STATUS[status];
+    // Em leitura, o percurso e as instruções de entrega só fazem sentido para quem
+    // chegou ao fim pela validação; quem foi convertido à mão nunca os percorreu.
+    const showJourney = !readOnly || status === 'validated';
 
     const submit = (e) => {
         e.preventDefault();
@@ -113,6 +126,7 @@ export default function Contract({ auth, trainee, contract, limits }) {
                     )}
 
                     {/* Percurso */}
+                    {showJourney && (
                     <div className="bg-white shadow-sm sm:rounded-lg p-4 sm:p-6">
                         <h3 className="text-lg font-semibold mb-4">Do teste ao acesso à plataforma</h3>
                         <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
@@ -122,6 +136,7 @@ export default function Contract({ auth, trainee, contract, limits }) {
                             <Step number={4} title="Validação pela Academia" done={status === 'validated'} active={status === 'submitted' && !mustDeliverAgain} />
                         </div>
                     </div>
+                    )}
 
                     {!contract && (
                         <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 sm:p-6">
@@ -151,7 +166,7 @@ export default function Contract({ auth, trainee, contract, limits }) {
                                 </div>
 
                                 <div className="mt-4 flex flex-wrap gap-2">
-                                    {contract.has_contract && (
+                                    {!readOnly && contract.has_contract && (
                                         <a href={fileUrl('minuta')} target="_blank" rel="noopener noreferrer">
                                             <PrimaryButton type="button">Descarregar a minuta (PDF)</PrimaryButton>
                                         </a>
@@ -161,21 +176,21 @@ export default function Contract({ auth, trainee, contract, limits }) {
                                             <SecondaryButton type="button">Ver o contrato que enviei</SecondaryButton>
                                         </a>
                                     )}
-                                    {contract.has_id_document && (
+                                    {!readOnly && contract.has_id_document && (
                                         <a href={fileUrl('identificacao')} target="_blank" rel="noopener noreferrer">
                                             <SecondaryButton type="button">Ver o BI/CC que enviei</SecondaryButton>
                                         </a>
                                     )}
                                 </div>
 
-                                {status === 'generated' && (
+                                {showJourney && status === 'generated' && (
                                     <p className="text-sm text-gray-700 mt-4">
                                         Confira os seus dados na minuta, assine-a, digitalize-a em PDF e devolva-a abaixo juntamente com uma cópia do seu BI/CC.
                                         A Academia vai conferir a assinatura contra o documento antes de lhe dar acesso à plataforma.
                                     </p>
                                 )}
 
-                                {status === 'submitted' && (
+                                {showJourney && status === 'submitted' && (
                                     <div className="mt-4 text-sm text-gray-700">
                                         {contractPurged ? (
                                             // Não há ninguém à espera de validar: os ficheiros saíram do
@@ -195,7 +210,7 @@ export default function Contract({ auth, trainee, contract, limits }) {
                                     </div>
                                 )}
 
-                                {status === 'rejected' && (
+                                {showJourney && status === 'rejected' && (
                                     <div className="mt-4 bg-red-50 border border-red-200 rounded-lg p-4 text-sm">
                                         <p className="font-semibold text-red-800">A Academia rejeitou a entrega em {formatDate(contract.rejected_at)}{contract.rejecter?.name ? ` (${contract.rejecter.name})` : ''}.</p>
                                         <p className="text-red-800 mt-1"><span className="font-medium">Motivo:</span> {contract.rejection_reason || '-'}</p>
