@@ -21,7 +21,8 @@ use App\Models\User;
  *   devolução assinada. É o histórico do contrato dele e o sítio onde lê que a
  *   cópia do BI/CC foi eliminada. Sem contrato assinado não há nada dele para
  *   ler ali (nem houve BI/CC para eliminar).
- * - Mais ninguém.
+ * - Mais ninguém. Só os cargos de destino da conversão (AcademyTrainee::POST_TRAINEE_ROLES)
+ *   chegam à consulta: quem mudou depois para outro cargo deixa de ver o cartão.
  */
 final class ConsultantContractAccess
 {
@@ -34,7 +35,10 @@ final class ConsultantContractAccess
     /** O contrato que o convertido lê em leitura, ou null quando não há nenhum. */
     public static function convertedContract(User $user): ?AcademyConsultantContract
     {
-        if ($user->hasRole('Trainee')) {
+        // Só os cargos de destino da conversão podem ter um contrato convertido;
+        // todos os outros (o CEO, a gestão) param aqui sem tocar na base de
+        // dados — isto corre em cada pedido Inertia, via routeAccess.myContract.
+        if ($user->hasRole('Trainee') || ! $user->hasAnyRole(AcademyTrainee::POST_TRAINEE_ROLES)) {
             return null;
         }
 

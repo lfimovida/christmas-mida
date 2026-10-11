@@ -13,6 +13,8 @@ use App\Notifications\AcademyContractValidatedNotification;
 use Database\Seeders\EmailNotificationTypesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Notifications\AnonymousNotifiable;
+use App\Support\ConsultantContractAccess;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Role;
@@ -361,5 +363,36 @@ class AcademyConvertedContractReadOnlyTest extends TestCase
             $outsider->assignRole($role);
             $this->assertFalse($this->myContractOnHomepage($outsider), $role);
         }
+    }
+
+    /** Consultas feitas por routeAccess.myContract para este utilizador (papéis já carregados). */
+    private function queriesFor(User $user): int
+    {
+        $user->load('roles');
+        $count = 0;
+        DB::listen(function () use (&$count) {
+            $count++;
+        });
+        ConsultantContractAccess::allows($user);
+
+        return $count;
+    }
+
+    public function test_the_shared_flag_only_queries_for_the_conversion_target_roles(): void
+    {
+        // Corre em cada pedido Inertia: o CEO (e a gestão) não pagam consulta nenhuma.
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+        $this->assertSame(0, $this->queriesFor($ceo));
+
+        // Consultor sem registo de formando: uma consulta, e não tem acesso.
+        $consultant = User::factory()->create();
+        $consultant->assignRole('Consultant');
+        $this->assertSame(1, $this->queriesFor($consultant));
+        $this->assertFalse(ConsultantContractAccess::allows($consultant));
+
+        // O formando também não chega à consulta.
+        $trainee = $this->makeTrainee()->user;
+        $this->assertSame(0, $this->queriesFor($trainee));
     }
 }
