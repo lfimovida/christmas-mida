@@ -398,6 +398,13 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'rvsSync' => 'homepage',
     ];
 
+    /**
+     * Cartões pessoais: dependem do percurso da PESSOA, não do papel. LF-1161 —
+     * «O Meu Contrato» é do formando ou de quem foi convertido; um CEO nunca o
+     * tem (e a rota recusa-o, o que o percurso por papéis já confirma).
+     */
+    private const PERSONAL_CARDS = ['myContract'];
+
     public function test_ceo_keeps_every_card_and_every_route_opens(): void
     {
         $ceo = $this->userWithRole('CEO');
@@ -405,6 +412,10 @@ class HomepageCardRouteCoherenceTest extends TestCase
 
         $this->assertSame(array_keys(self::ROUTE_FOR), array_keys($access));
         foreach (self::ROUTE_FOR as $card => $routeName) {
+            if (in_array($card, self::PERSONAL_CARDS, true)) {
+                $this->assertFalse($access[$card], "CEO recebeu o cartão pessoal {$card}");
+                continue;
+            }
             $this->assertTrue($access[$card], "CEO perdeu o cartão {$card}");
             $status = $this->visit($ceo, $routeName)->status();
             $this->assertTrue($status >= 200 && $status < 300, "CEO: {$routeName} devolve {$status}");
