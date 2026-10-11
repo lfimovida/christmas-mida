@@ -6,7 +6,14 @@ import Modal from "@/Components/Modal";
 import SelectInput from "@/Components/SelectInput";
 import TextInput from "@/Components/TextInput";
 import { useState, useEffect } from "react";
-import { initialExpanded, toggleExpanded } from "@/lib/emailSettingsExpanded";
+import {
+    initialExpanded,
+    toggleCategory as toggleCategoryState,
+    toggleType as toggleTypeState,
+    isFiltering,
+    isCategoryOpen,
+    isTypeOpen,
+} from "@/lib/emailSettingsExpanded";
 import { handleToast } from "@/Components/toast";
 import { reachesFormEmail, keepClientRecipient, keepClientRecipients } from "@/lib/emailSettingsClientFacing";
 
@@ -28,7 +35,7 @@ const TEST_VARIANTS = {
 
 export default function EmailSettings({ auth, notificationTypes, roles, userRelatedFields, categories, whatsapp }) {
     const { flash } = usePage().props;
-    const [expandedCategories, setExpandedCategories] = useState(initialExpanded());
+    const [expanded, setExpanded] = useState(initialExpanded());
     const [searchTerm, setSearchTerm] = useState("");
     const [selectedCategory, setSelectedCategory] = useState("all");
     const [settings, setSettings] = useState({});
@@ -124,10 +131,10 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         }
     }, [flash]);
 
-    // LF-1406: as caixas abrem colapsadas; cada uma abre/fecha por si.
-    const toggleCategory = (category) => {
-        setExpandedCategories((prev) => toggleExpanded(prev, category));
-    };
+    // LF-1406: categorias e tipos abrem colapsados; cada caixa abre/fecha por si.
+    const toggleCategory = (category) => setExpanded((prev) => toggleCategoryState(prev, category));
+    const toggleTypeBox = (typeId) => setExpanded((prev) => toggleTypeState(prev, typeId));
+    const filtering = isFiltering(searchTerm, selectedCategory);
 
     const updateSetting = (typeId, field, value) => {
         setSettings((prev) => ({
@@ -526,10 +533,10 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                         className="w-full px-6 py-4 bg-primary text-white font-bold text-left flex items-center justify-between hover:bg-accent transition-colors"
                                     >
                                         <span>{getCategoryLabel(category)}</span>
-                                        <span>{expandedCategories[category] ? "−" : "+"}</span>
+                                        <span>{isCategoryOpen(expanded, category, filtering) ? "−" : "+"}</span>
                                     </button>
 
-                                    {expandedCategories[category] && (
+                                    {isCategoryOpen(expanded, category, filtering) && (
                                         <div className="p-6 space-y-6">
                                             {groupedTypes[category].map((type) => {
                                                 const setting = settings[type.id] || {};
@@ -574,6 +581,15 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                 <p className="text-gray-600 text-sm">{type.description}</p>
                                                             </div>
                                                             <div className="flex gap-2 ml-4">
+                                                                {setting.is_enabled && !filtering && (
+                                                                    <SecondaryButton
+                                                                        onClick={() => toggleTypeBox(type.id)}
+                                                                        aria-expanded={isTypeOpen(expanded, type.id, filtering)}
+                                                                        className="text-xs"
+                                                                    >
+                                                                        {isTypeOpen(expanded, type.id, filtering) ? "Esconder destinatários" : "Destinatários"}
+                                                                    </SecondaryButton>
+                                                                )}
                                                                 <SecondaryButton
                                                                     onClick={() => sendTestEmail(type.id)}
                                                                     disabled={sendingTest[type.id]}
@@ -590,7 +606,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                             </div>
                                                         </div>
 
-                                                        {setting.is_enabled && (
+                                                        {setting.is_enabled && isTypeOpen(expanded, type.id, filtering) && (
                                                             <div className="mt-4 space-y-4 border-t pt-4">
                                                                 {/* LF-100152: linha gravada sem o cliente (antes desta correcção) */}
                                                                 {type.is_client_facing &&
