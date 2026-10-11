@@ -34,9 +34,15 @@ const type = (id, category, name) => ({
     description: "d",
     setting: { is_enabled: true, recipient_type: "roles", recipient_roles: [], recipient_emails: [] },
 });
+const disabled = { ...type(4, "leads", "Delta"), setting: { is_enabled: false, recipient_type: "roles" } };
+const legacy = {
+    ...type(5, "proposals", "Legado"),
+    is_client_facing: true,
+    setting: { is_enabled: true, recipient_type: "roles", recipient_roles: ["CEO"], recipient_emails: [] },
+};
 const props = {
     auth: { user: {} },
-    notificationTypes: [type(1, "leads", "Alfa"), type(2, "leads", "Beta"), type(3, "proposals", "Gama")],
+    notificationTypes: [type(1, "leads", "Alfa"), type(2, "leads", "Beta"), type(3, "proposals", "Gama"), disabled],
     roles: [],
     userRelatedFields: {},
     categories: ["leads", "proposals"],
@@ -97,6 +103,45 @@ test("com filtro de categoria, a categoria vem expandida", () => {
     assert.equal(formsOpen(root), 1);
     act(() => sel.props.onChange({ target: { value: "all" } }));
     assert.equal(formsOpen(root), 0);
+});
+
+test("um tipo desativado não tem botão «Destinatários»", () => {
+    const root = render(React.createElement(Page, props));
+    click(button(root, "Leads e Simulações")[0]);
+    assert.equal(all(root, (n) => n.type === "h3" && text(n) === "Delta").length, 1, "Delta está à vista");
+    assert.equal(button(root, "Destinatários").length, 2, "só Alfa e Beta (Delta está desativado)");
+});
+
+test("ligar um tipo abre logo o seu formulário; desligar esconde-o", () => {
+    const root = render(React.createElement(Page, props));
+    click(button(root, "Leads e Simulações")[0]);
+    const toggles = all(root, (n) => n.type === "input" && n.props.type === "checkbox");
+    const off = toggles.find((c) => c.props.checked === false);
+    assert.equal(formsOpen(root), 0);
+    act(() => off.props.onChange({ target: { checked: true } }));
+    assert.equal(formsOpen(root), 1, "o formulário do Delta abriu sozinho");
+    act(() => off.props.onChange({ target: { checked: false } }));
+    assert.equal(formsOpen(root), 0, "desligar esconde o formulário");
+});
+
+test("tipo com o aviso LF-100152 vem aberto (e a sua categoria) ao entrar", () => {
+    const root = render(
+        React.createElement(Page, { ...props, notificationTypes: [...props.notificationTypes, legacy] })
+    );
+    assert.equal(all(root, (n) => n.type === "h3" && text(n) === "Legado").length, 1, "categoria aberta");
+    assert.equal(all(root, (n) => n.type === "h3" && text(n) === "Gama").length, 1);
+    assert.ok(text(root).includes("A configuração gravada não incluía o cliente"), "aviso visível");
+    assert.equal(formsOpen(root), 1, "só o tipo com aviso");
+    assert.equal(all(root, (n) => n.type === "h3" && text(n) === "Alfa").length, 0, "leads continua fechada");
+});
+
+test("durante a pesquisa o cabeçalho da categoria não oferece abrir/fechar", () => {
+    const root = render(React.createElement(Page, props));
+    const search = all(root, (n) => n.type === "input" && n.props.type === "text")[0];
+    act(() => search.props.onChange({ target: { value: "Gama" } }));
+    const head = button(root, "Propostas")[0];
+    assert.equal(head.props.disabled, true);
+    assert.ok(!text(head).includes("−") && !text(head).includes("+"));
 });
 
 test("helpers: estado independente por categoria e por tipo", () => {

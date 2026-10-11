@@ -7,7 +7,8 @@ import SelectInput from "@/Components/SelectInput";
 import TextInput from "@/Components/TextInput";
 import { useState, useEffect } from "react";
 import {
-    initialExpanded,
+    initialExpandedFor,
+    openType,
     toggleCategory as toggleCategoryState,
     toggleType as toggleTypeState,
     isFiltering,
@@ -35,7 +36,15 @@ const TEST_VARIANTS = {
 
 export default function EmailSettings({ auth, notificationTypes, roles, userRelatedFields, categories, whatsapp }) {
     const { flash } = usePage().props;
-    const [expanded, setExpanded] = useState(initialExpanded());
+    const [expanded, setExpanded] = useState(() =>
+        initialExpandedFor(
+            notificationTypes,
+            (t) =>
+                t.is_client_facing &&
+                (t.setting?.is_enabled ?? false) &&
+                !reachesFormEmail(t.setting?.recipient_type ?? "roles", t.setting?.user_related_field ?? null)
+        )
+    );
     const [searchTerm, setSearchTerm] = useState("");
     const [selectedCategory, setSelectedCategory] = useState("all");
     const [settings, setSettings] = useState({});
@@ -530,10 +539,11 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                 <div key={category} className="bg-white rounded-lg shadow-sm overflow-hidden">
                                     <button
                                         onClick={() => toggleCategory(category)}
-                                        className="w-full px-6 py-4 bg-primary text-white font-bold text-left flex items-center justify-between hover:bg-accent transition-colors"
+                                        disabled={filtering}
+                                        className="w-full px-6 py-4 bg-primary text-white font-bold text-left flex items-center justify-between hover:bg-accent transition-colors disabled:cursor-default"
                                     >
                                         <span>{getCategoryLabel(category)}</span>
-                                        <span>{isCategoryOpen(expanded, category, filtering) ? "−" : "+"}</span>
+                                        {!filtering && <span>{isCategoryOpen(expanded, category, filtering) ? "−" : "+"}</span>}
                                     </button>
 
                                     {isCategoryOpen(expanded, category, filtering) && (
@@ -569,6 +579,9 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                                     "is_enabled",
                                                                                     e.target.checked
                                                                                 );
+                                                                                if (e.target.checked) {
+                                                                                    setExpanded((prev) => openType(prev, type.id));
+                                                                                }
                                                                             }}
                                                                             className="sr-only peer"
                                                                         />

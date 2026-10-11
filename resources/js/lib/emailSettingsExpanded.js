@@ -30,3 +30,24 @@ export const isCategoryOpen = (state, category, filtering) =>
 
 export const isTypeOpen = (state, typeId, filtering) =>
     filtering || Boolean(state.types[typeId]);
+
+/**
+ * Estado inicial com abertura automática: os tipos que mostram o aviso
+ * LF-100152 («a configuração gravada não incluía o cliente») abrem, e as suas
+ * categorias também — senão a barra de alterações por gravar acenderia sem
+ * motivo visível. `needsAttention(type)` decide quais.
+ */
+export const initialExpandedFor = (types, needsAttention) =>
+    types.filter(needsAttention).reduce(
+        (state, t) => ({
+            categories: { ...state.categories, [t.category]: true },
+            types: { ...state.types, [t.id]: true },
+        }),
+        initialExpanded()
+    );
+
+/** Ligar um tipo abre o seu formulário (para não se gravar sem o ver). */
+export const openType = (state, typeId) => ({
+    ...state,
+    types: { ...state.types, [typeId]: true },
+});
