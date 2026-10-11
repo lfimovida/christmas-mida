@@ -378,21 +378,147 @@ class AcademyConvertedContractReadOnlyTest extends TestCase
         return $count;
     }
 
-    public function test_the_shared_flag_only_queries_for_the_conversion_target_roles(): void
+    public function test_the_shared_flag_costs_no_query_for_anyone(): void
     {
-        // Corre em cada pedido Inertia: o CEO (e a gestão) não pagam consulta nenhuma.
+        // Corre em cada pedido Inertia e lê só a linha do utilizador, que o
+        // pedido já carregou (users.academy_contract_id): 0 consultas para todos.
+        Role::findOrCreate('Coordinator', 'web');
+
         $ceo = User::factory()->create();
         $ceo->assignRole('CEO');
-        $this->assertSame(0, $this->queriesFor($ceo));
-
-        // Consultor sem registo de formando: uma consulta, e não tem acesso.
         $consultant = User::factory()->create();
         $consultant->assignRole('Consultant');
-        $this->assertSame(1, $this->queriesFor($consultant));
-        $this->assertFalse(ConsultantContractAccess::allows($consultant));
-
-        // O formando também não chega à consulta.
         $trainee = $this->makeTrainee()->user;
-        $this->assertSame(0, $this->queriesFor($trainee));
+        $converted = $this->convertedViaValidation('6108')->user;
+        $promoted = $this->convertedViaValidation('6109')->user;
+        $promoted->syncRoles(['Coordinator']);
+
+        foreach ([
+            'CEO' => [$ceo, false],
+            'consultor que nunca foi formando' => [$consultant, false],
+            'formando' => [$trainee, true],
+            'convertido' => [$converted, true],
+            'convertido e promovido' => [$promoted, true],
+        ] as $who => [$user, $expected]) {
+            $user = User::findOrFail($user->id);
+            $this->assertSame(0, $this->queriesFor($user), $who);
+            $this->assertSame($expected, ConsultantContractAccess::allows($user), $who);
+        }
+    }
+
+    private function column(AcademyTrainee $trainee): ?int
+    {
+        $id = DB::table('users')->where('id', $trainee->user_id)->value('academy_contract_id');
+
+        return $id === null ? null : (int) $id;
+    }
+
+    private function signedPdf(): \Illuminate\Http\UploadedFile
+    {
+        return \Illuminate\Http\UploadedFile::fake()->createWithContent('contrato-assinado.pdf', "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n");
+    }
+
+    public function test_the_flag_flips_at_conversion_by_validation_and_by_role_change(): void
+    {
+        // Validação da Academia (AcademyTraineeConversionService::convert).
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeSubmittedContract($trainee);
+        $this->assertNull($this->column($trainee), 'formando ainda não convertido');
+        $this->actingAs($this->director)
+            ->post(route('academy.trainees.contract.validate', $trainee->id), ['target_role' => 'Consultant', 'agent_code' => '6110'])
+            ->assertSessionDoesntHaveErrors();
+        $this->assertSame($contract->id, $this->column($trainee));
+
+        // Mudança de cargo em /equipa e o backfill (markCompletedDueToRoleChange).
+        $other = $this->makeTrainee();
+        $otherContract = $this->makeSubmittedContract($other);
+        $this->assertNull($this->column($other));
+        $other->markCompletedDueToRoleChange();
+        $this->assertSame($otherContract->id, $this->column($other));
+
+        // O registo deixa de estar concluído ou é apagado: o cartão sai.
+        $other->update(['status' => 'failed']);
+        $this->assertNull($this->column($other));
+        $this->assertSame($contract->id, $this->column($trainee));
+        $trainee->delete();
+        $this->assertNull($this->column($trainee));
+    }
+
+    public function test_the_flag_follows_the_signed_contract_submit_purge_and_reset(): void
+    {
+        $service = app(\App\Services\Academy\AcademyConsultantContractService::class);
+
+        // Convertido pela via manual com a minuta por devolver: nada para ler.
+        $trainee = $this->makeTrainee();
+        Storage::disk('private')->put("academy/contracts/{$trainee->id}/minuta.pdf", '%PDF-1.4 minuta');
+        $contract = AcademyConsultantContract::create([
+            'trainee_id' => $trainee->id,
+            'status' => 'generated',
+            'contract_path' => "academy/contracts/{$trainee->id}/minuta.pdf",
+            'generated_at' => now(),
+        ]);
+        $trainee->update(['status' => 'completed']);
+        $this->assertNull($this->column($trainee));
+
+        // Entrega (submit): a devolução assinada passa a existir.
+        $service->submit($contract->fresh(), $this->signedPdf(), \Illuminate\Http\UploadedFile::fake()->image('bi.png'));
+        $this->assertSame($contract->id, $this->column($trainee));
+
+        // Purga do contrato (a varredura dos 180 dias): o assinado sai.
+        $this->assertTrue($service->purgeContractFiles($contract->fresh(), AcademyConsultantContract::PURGE_UNCONVERTED));
+        $this->assertNull($this->column($trainee));
+
+        // Recomeço com minuta nova (reset) e nova entrega: volta.
+        $fresh = $service->generateContract($trainee->fresh());
+        $this->assertNull($this->column($trainee));
+        $service->submit($fresh->fresh(), $this->signedPdf(), \Illuminate\Http\UploadedFile::fake()->image('bi.png'));
+        $this->assertSame($contract->id, $this->column($trainee));
+
+        // A purga da cópia do BI/CC não mexe no assinado: o cartão fica.
+        $service->purgeIdDocument($contract->fresh(), AcademyConsultantContract::PURGE_CONVERTED);
+        $this->assertSame($contract->id, $this->column($trainee));
+
+        // Apagar o contrato tira-o.
+        $contract->fresh()->delete();
+        $this->assertNull($this->column($trainee));
+    }
+
+    public function test_the_migration_backfills_people_converted_before_it(): void
+    {
+        $converted = $this->convertedViaValidation('6111');
+        $contractId = AcademyConsultantContract::where('trainee_id', $converted->id)->value('id');
+        $pending = $this->makeTrainee();
+        $this->makeSubmittedContract($pending);
+
+        DB::table('users')->update(['academy_contract_id' => null]);
+        (require base_path('database/migrations/2026_10_11_120000_add_academy_contract_id_to_users.php'))->up();
+
+        $this->assertSame($contractId, $this->column($converted));
+        $this->assertNull($this->column($pending));
+        $this->assertSame(1, DB::table('users')->whereNotNull('academy_contract_id')->count());
+    }
+
+    public function test_a_converted_person_later_promoted_keeps_the_page_and_the_card(): void
+    {
+        // LF-1161 r4 — o acesso segue o percurso da pessoa, não a lista de
+        // cargos: convertido a Consultor e depois promovido a um cargo fora dos
+        // destinos da conversão (Coordenador; não há «DistrictDirector» no
+        // RolesSeeder) continua a ler o seu contrato e o registo da eliminação.
+        Role::findOrCreate('Coordinator', 'web');
+        $trainee = $this->convertedViaValidation('6107');
+        $user = $trainee->user->fresh();
+        $user->syncRoles(['Coordinator']);
+        $user = $user->fresh();
+
+        $props = $this->actingAs($user)
+            ->get(route('academy.trainee.contract'))
+            ->assertOk()
+            ->viewData('page')['props'];
+        $this->assertTrue($props['readOnly']);
+        $this->assertNotNull($props['contract']['id_document_purged_at']);
+        $this->actingAs($user)
+            ->get(route('academy.trainee.contract.file', 'assinado'))
+            ->assertOk();
+        $this->assertTrue($this->myContractOnHomepage($user));
     }
 }

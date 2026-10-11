@@ -13,7 +13,6 @@ import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import RealEstateProcessesCard from "../ResponsibilityCards/RealEstateProcesses";
 import CreditCard from "../ResponsibilityCards/Credit";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
-import MyContractCard from "../ResponsibilityCards/MyContract";
 import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowup";
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
@@ -47,8 +46,6 @@ export default function JuniorDistrictDirectorResponsibilities({ user }) {
             <PoliciesAtRiskCard invertColors />
             <StaffRegistrationsCard invertColors />
             {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
-            {/* LF-1161 — o próprio contrato, em leitura, depois da conversão. */}
-            <MyContractCard invertColors />
             <PostTrainingFollowupCard invertColors />
         </ResponsibilityContainer>
     );

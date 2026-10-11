@@ -5,15 +5,15 @@ namespace App\Support;
 use App\Models\AcademyConsultantContract;
 use App\Models\AcademyTrainee;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 
 /**
  * LF-1161 — quem abre «O Meu Contrato» (/academia/contrato).
  *
- * UMA fonte para as duas pontas: AcademyConsultantContractController decide o
- * acesso à página e aos ficheiros com isto, e o cartão «O Meu Contrato» das
- * homepages de Consultor / Diretor de Equipa / Diretor Distrital Júnior só se
- * desenha quando `routeAccess.myContract` (calculada aqui, em
- * HandleInertiaRequests) é true.
+ * UMA regra para as duas pontas: AcademyConsultantContractController decide o
+ * acesso à página e aos ficheiros com convertedContract(), e o cartão «O Meu
+ * Contrato» da homepage (HomepageLayout, qualquer cargo) só se desenha quando
+ * `routeAccess.myContract` (allows(), em HandleInertiaRequests) é true.
  *
  * - O formando abre-a sempre (é a área dele, com ou sem contrato).
  * - Quem JÁ FOI formando e foi convertido abre-a só em leitura: o registo de
@@ -21,24 +21,35 @@ use App\Models\User;
  *   devolução assinada. É o histórico do contrato dele e o sítio onde lê que a
  *   cópia do BI/CC foi eliminada. Sem contrato assinado não há nada dele para
  *   ler ali (nem houve BI/CC para eliminar).
- * - Mais ninguém. Só os cargos de destino da conversão (AcademyTrainee::POST_TRAINEE_ROLES)
- *   chegam à consulta: quem mudou depois para outro cargo deixa de ver o cartão.
+ * - Mais ninguém.
+ *
+ * Ronda 4 (André, 11/10): o cargo ATUAL não entra. Quem foi convertido e depois
+ * promovido (Coordenador, qualquer outro) continua a ler o seu contrato.
+ *
+ * Custo: allows() corre em cada pedido Inertia. Lê só `users.academy_contract_id`,
+ * que já vem na linha do utilizador autenticado — 0 consultas para toda a gente
+ * (CEO, gestão, convertidos). A coluna é uma cópia desnormalizada da regra,
+ * reescrita por refresh() nos eventos de modelo de AcademyTrainee e
+ * AcademyConsultantContract (todas as escritas que mudam a resposta passam por
+ * eles; ver os booted() dos dois modelos). A página e os ficheiros não confiam
+ * na coluna: convertedContract() consulta sempre as tabelas.
  */
 final class ConsultantContractAccess
 {
     public static function allows(?User $user): bool
     {
         return $user !== null
-            && ($user->hasRole('Trainee') || self::convertedContract($user) !== null);
+            && ($user->hasRole('Trainee') || $user->academy_contract_id !== null);
     }
 
-    /** O contrato que o convertido lê em leitura, ou null quando não há nenhum. */
+    /**
+     * O contrato que o convertido lê em leitura, ou null quando não há nenhum.
+     * Consulta as tabelas (não a coluna): é isto que autoriza a página.
+     */
     public static function convertedContract(User $user): ?AcademyConsultantContract
     {
-        // Só os cargos de destino da conversão podem ter um contrato convertido;
-        // todos os outros (o CEO, a gestão) param aqui sem tocar na base de
-        // dados — isto corre em cada pedido Inertia, via routeAccess.myContract.
-        if ($user->hasRole('Trainee') || ! $user->hasAnyRole(AcademyTrainee::POST_TRAINEE_ROLES)) {
+        // O formando lê o contrato pelo caminho do formando (ownContract()).
+        if ($user->hasRole('Trainee')) {
             return null;
         }
 
@@ -51,5 +62,35 @@ final class ConsultantContractAccess
             ->whereNotNull('signed_contract_path')
             ->first()
             ?->setRelation('trainee', $trainee);
+    }
+
+    /**
+     * Reescreve `users.academy_contract_id` a partir das tabelas. Chamado pelos
+     * eventos de modelo de AcademyTrainee e AcademyConsultantContract; escreve
+     * pelo query builder (sem eventos de User, sem mexer em updated_at).
+     */
+    public static function refresh(?int $userId): void
+    {
+        if (! $userId) {
+            return;
+        }
+
+        DB::table('users')->where('id', $userId)->update([
+            'academy_contract_id' => self::contractIdFor($userId),
+        ]);
+    }
+
+    /** O id do contrato que o utilizador lê depois da conversão, sem olhar ao cargo. */
+    public static function contractIdFor(int $userId): ?int
+    {
+        $id = AcademyConsultantContract::query()
+            ->join('academy_trainees', 'academy_trainees.id', '=', 'academy_consultant_contracts.trainee_id')
+            ->where('academy_trainees.user_id', $userId)
+            ->where('academy_trainees.status', 'completed')
+            ->whereNotNull('academy_consultant_contracts.signed_contract_path')
+            ->orderBy('academy_consultant_contracts.id')
+            ->value('academy_consultant_contracts.id');
+
+        return $id === null ? null : (int) $id;
     }
 }

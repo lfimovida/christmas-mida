@@ -13,7 +13,6 @@ import CreditCard from "../ResponsibilityCards/Credit";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import RealEstateProcessesCard from "../ResponsibilityCards/RealEstateProcesses";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
-import MyContractCard from "../ResponsibilityCards/MyContract";
 import ClientAnniversariesCard from "../ResponsibilityCards/ClientAnniversaries";
 import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
@@ -45,8 +44,6 @@ export default function ConsultantResponsibilities() {
                 viewer's own book by AtRiskPolicyService::scopeFor(). */}
             <PoliciesAtRiskCard invertColors />
             {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
-            {/* LF-1161 — o próprio contrato, em leitura, depois da conversão. */}
-            <MyContractCard invertColors />
         </ResponsibilityContainer>
     );
 }
