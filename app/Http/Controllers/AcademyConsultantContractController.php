@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AcademyConsultantContract;
 use App\Models\AcademyTrainee;
 use App\Services\Academy\AcademyConsultantContractService;
+use App\Support\ConsultantContractAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
@@ -45,27 +46,26 @@ class AcademyConsultantContractController extends Controller
 
     /**
      * LF-1161 — quem pode abrir a página: o formando (como sempre) ou quem foi
-     * formando, foi convertido (registo de formando 'completed', que só a
-     * conversão escreve) e tem um contrato. Este último só LÊ: nada de minuta,
-     * entrega, nem cópia do BI/CC. Qualquer outro utilizador recebe o mesmo que
-     * o middleware de papel lhe dava antes — volta à homepage.
+     * formando e foi convertido, com o contrato assinado entregue — a regra
+     * vive em ConsultantContractAccess, a mesma que desenha o cartão da
+     * homepage. Este último só LÊ: nada de minuta, entrega, nem cópia do BI/CC.
+     * Qualquer outro utilizador recebe o mesmo que o middleware de papel lhe
+     * dava antes — volta à homepage.
      *
      * @return array{0: ?AcademyTrainee, 1: ?AcademyConsultantContract, 2: bool}|null
      *         [formando, contrato, sóLeitura] ou null quando não tem acesso.
      */
     private function contractAccess(): ?array
     {
-        [$trainee, $contract] = $this->ownContract();
-
         if (Auth::user()->hasRole('Trainee')) {
+            [$trainee, $contract] = $this->ownContract();
+
             return [$trainee, $contract, false];
         }
 
-        if ($trainee && $contract && $trainee->status === 'completed') {
-            return [$trainee, $contract, true];
-        }
+        $contract = ConsultantContractAccess::convertedContract(Auth::user());
 
-        return null;
+        return $contract ? [$contract->trainee, $contract, true] : null;
     }
 
     private function denied()

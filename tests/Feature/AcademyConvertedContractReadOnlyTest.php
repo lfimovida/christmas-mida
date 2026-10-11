@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Notifications\AcademyContractValidatedNotification;
 use Database\Seeders\EmailNotificationTypesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Role;
@@ -263,25 +264,102 @@ class AcademyConvertedContractReadOnlyTest extends TestCase
     public function test_the_validation_email_confirms_the_deletion_and_links_the_contract(): void
     {
         $trainee = $this->convertedViaValidation('6104');
+        $traineeUser = $trainee->user->fresh();
         $purgedOn = AcademyConsultantContract::where('trainee_id', $trainee->id)->firstOrFail()
             ->id_document_purged_at->format('d/m/Y');
 
         $sent = null;
         Notification::assertSentOnDemand(AcademyContractValidatedNotification::class, function ($n) use (&$sent) {
-            $sent = $n->logData();
+            $sent = $n;
 
             return true;
         });
 
-        $this->assertSame($purgedOn, $sent['id_document_purged_on']);
-        $this->assertSame(route('academy.trainee.contract'), $sent['contract_url']);
+        $this->assertSame($purgedOn, $sent->logData()['id_document_purged_on']);
+        $this->assertSame(route('academy.trainee.contract'), $sent->logData()['contract_url']);
 
-        $html = view('emails.notifications.academy-contract-validated', ['data' => $sent])->render();
-        $this->assertStringContainsString("A cópia do seu BI/CC foi eliminada em {$purgedOn}", $html);
+        $render = fn ($notifiable) => (string) $sent->toMail($notifiable)->render();
+        $sentence = "A cópia do seu BI/CC foi eliminada em {$purgedOn}";
+
+        // Ao titular (a rota de email do envio real, e como utilizador): a frase e o link.
+        $html = $render((new AnonymousNotifiable())->route('mail', strtoupper($traineeUser->email)));
+        $this->assertStringContainsString($sentence, $html);
         $this->assertStringContainsString(route('academy.trainee.contract'), $html);
+        $this->assertStringContainsString($sentence, $render($traineeUser));
+
+        // A um destinatário que um administrador acrescentou nas Definições de
+        // Email (email fixo ou papel): a frase dirigida ao titular não vai.
+        $this->assertStringNotContainsString('foi eliminada', $render((new AnonymousNotifiable())->route('mail', 'academia@example.test')));
+        $this->assertStringNotContainsString('foi eliminada', $render($this->director));
 
         // Sem purga (falhou e fica para a corrida seguinte), o email não afirma nada.
-        $html = view('emails.notifications.academy-contract-validated', ['data' => array_merge($sent, ['id_document_purged_on' => null])])->render();
+        $html = view('emails.notifications.academy-contract-validated', [
+            'data' => array_merge($sent->logData(), ['id_document_purged_on' => null]),
+            'toTheDataSubject' => true,
+        ])->render();
         $this->assertStringNotContainsString('foi eliminada', $html);
+    }
+
+    public function test_a_completed_trainee_record_without_a_signed_contract_is_refused(): void
+    {
+        // Convertido (registo 'completed', já não é Trainee) mas sem contrato.
+        $withoutContract = $this->makeTrainee();
+        $withoutContract->update(['status' => 'completed']);
+        $withoutContract->user->syncRoles(['Consultant']);
+
+        // Convertido pela via manual com a minuta gerada e nunca devolvida.
+        $neverDelivered = $this->makeTrainee();
+        Storage::disk('private')->put("academy/contracts/{$neverDelivered->id}/minuta.pdf", '%PDF-1.4 minuta');
+        AcademyConsultantContract::create([
+            'trainee_id' => $neverDelivered->id,
+            'status' => 'generated',
+            'contract_path' => "academy/contracts/{$neverDelivered->id}/minuta.pdf",
+            'generated_at' => now(),
+        ]);
+        $neverDelivered->update(['status' => 'completed']);
+        $neverDelivered->user->syncRoles(['Consultant']);
+
+        foreach ([$withoutContract, $neverDelivered] as $trainee) {
+            $user = $trainee->user->fresh();
+            $this->actingAs($user)
+                ->get(route('academy.trainee.contract'))
+                ->assertRedirect(route('homepage'));
+            $this->actingAs($user)
+                ->get(route('academy.trainee.contract.file', 'minuta'))
+                ->assertRedirect(route('homepage'));
+            $this->assertFalse($this->myContractOnHomepage($user));
+        }
+    }
+
+    /** O `routeAccess.myContract` que a homepage entrega (o cartão «O Meu Contrato»). */
+    private function myContractOnHomepage(User $user): bool
+    {
+        $props = $this->actingAs($user)->get(route('homepage'))->assertOk()->viewData('page')['props'];
+
+        return $props['routeAccess']['myContract'];
+    }
+
+    public function test_the_homepage_offers_the_contract_card_only_to_the_converted_person(): void
+    {
+        Role::findOrCreate('TeamDirector', 'web');
+        Role::findOrCreate('JuniorDistrictDirector', 'web');
+
+        // Convertido a Consultor e a Diretor de Equipa: o cartão aparece.
+        $consultant = $this->convertedViaValidation('6105');
+        $this->assertTrue($this->myContractOnHomepage($consultant->user->fresh()));
+
+        $director = $this->makeTrainee();
+        $this->makeSubmittedContract($director);
+        $this->actingAs($this->director)
+            ->post(route('academy.trainees.contract.validate', $director->id), ['target_role' => 'TeamDirector', 'agent_code' => '6106'])
+            ->assertSessionDoesntHaveErrors();
+        $this->assertTrue($this->myContractOnHomepage($director->user->fresh()));
+
+        // Quem nunca foi formando, no mesmo papel: não.
+        foreach (['Consultant', 'TeamDirector', 'JuniorDistrictDirector'] as $role) {
+            $outsider = User::factory()->create();
+            $outsider->assignRole($role);
+            $this->assertFalse($this->myContractOnHomepage($outsider), $role);
+        }
     }
 }

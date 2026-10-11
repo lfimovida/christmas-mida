@@ -25,7 +25,7 @@
 
         <p style="color: #6b7280; font-size: 14px;">Use o mesmo email e palavra-passe com que acedia à Academia.</p>
 
-        @if (!empty($data['id_document_purged_on']))
+        @if (!empty($toTheDataSubject) && !empty($data['id_document_purged_on']))
             {{-- LF-1161 — confirmação ao titular de que a cópia do BI/CC foi eliminada. --}}
             <p style="color: #374151; font-size: 14px;">
                 A cópia do seu BI/CC foi eliminada em {{ $data['id_document_purged_on'] }}: só era guardada para conferir a assinatura do contrato.

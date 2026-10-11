@@ -76,6 +76,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'paymentsConsultant' => 'payments.consultant',
         // LF-100372 — o envelope do topo (caixa inteligente do email dos processos).
         'processEmail' => 'process-email.inbox',
+        // LF-1161 — «O Meu Contrato» (o formando; o convertido em leitura).
+        'myContract' => 'academy.trainee.contract',
     ];
 
     /**
@@ -103,6 +105,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'paymentsInternal' => 'homepage',
         'paymentsConsultant' => 'homepage',
         'processEmail' => 404,
+        // LF-1161 — o mesmo redirect que o `role:Trainee` dava.
+        'myContract' => 'homepage',
     ];
 
     protected function setUp(): void
