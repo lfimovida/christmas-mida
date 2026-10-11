@@ -4722,10 +4722,22 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             {/* Mapa de Simulações — despesas + taxas NUM SÓ scroll horizontal:
                 uma única região de scroll para as colunas dos bancos nunca se
                 desalinharem (antes cada tabela rolava por si). */}
-            <div className="mb-6 overflow-x-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
-                <div style={{ minWidth: gridMinWidth }}>
+            {/* LF-1143: o scroll é DESTE contentor (horizontal e vertical, com teto de
+                altura) e não da página: a 1.ª coluna (rótulos) fica fixa à esquerda e
+                a linha dos bancos fixa em cima — com 6-8 bancos nunca se perde o
+                banco a que uma célula pertence. Todas as linhas da grelha são filhas
+                diretas do invólucro, por isso o seletor cobre-as sem tocar em cada
+                uma. */}
+            <div
+                data-testid="sim-map-scroll"
+                className="mb-6 overflow-auto max-h-[75vh] -mx-4 sm:-mx-6 px-4 sm:px-6"
+            >
+                <div
+                    style={{ minWidth: gridMinWidth }}
+                    className="[&>.grid>*:first-child]:sticky [&>.grid>*:first-child]:left-0 [&>.grid>*:first-child]:z-10 [&>.grid>*:first-child]:bg-white [&>.grid>*:first-child]:pr-2"
+                >
                     {/* Table Header */}
-                    <div className="grid gap-2 sm:gap-3 lg:gap-4 mb-3 pt-1" style={gridStyle}>
+                    <div className="grid gap-2 sm:gap-3 lg:gap-4 mb-3 pt-1 sticky top-0 z-20 bg-white" style={gridStyle}>
                         <div className="text-xs sm:text-sm md:text-base font-bold text-gray-700 flex items-center">Bancos</div>
                         {banks.map((bank, index) => (
                             <div key={index} className="flex items-center justify-center">
