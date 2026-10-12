@@ -42,9 +42,7 @@ class MidaMeetingController extends Controller
     /** O worker corta o Dizer/Simular aos 600 caracteres. */
     public const SAY_MAX = 600;
 
-    public function __construct(private WorkerClient $worker)
-    {
-    }
+    public function __construct(private WorkerClient $worker) {}
 
     public function index(Request $request): Response
     {
@@ -94,12 +92,13 @@ class MidaMeetingController extends Controller
 
         if (! self::hostMatchesPlatform($validated['join_url'], $validated['platform'])) {
             throw ValidationException::withMessages([
-                'join_url' => 'O link não é de uma reunião ' . MidaMeeting::PLATFORMS[$validated['platform']] . '.',
+                'join_url' => 'O link não é de uma reunião '.MidaMeeting::PLATFORMS[$validated['platform']].'.',
             ]);
         }
 
         $meeting = new MidaMeeting([
             'uuid' => (string) Str::uuid(),
+            'generation' => (string) Str::uuid(),
             'title' => $validated['title'],
             'platform' => $validated['platform'],
             'join_url' => $validated['join_url'],
@@ -165,7 +164,7 @@ class MidaMeetingController extends Controller
 
         $validated = $request->validate([
             'action' => ['required', Rule::in(WorkerClient::ACTIONS)],
-            'text' => 'nullable|string|max:' . self::SAY_MAX . '|required_if:action,say,simulate',
+            'text' => 'nullable|string|max:'.self::SAY_MAX.'|required_if:action,say,simulate',
         ], [
             'text.required_if' => 'Escreva o texto.',
         ]);
@@ -214,10 +213,15 @@ class MidaMeetingController extends Controller
 
         abort_unless(in_array($kind, MidaMeeting::ARTIFACTS, true), 404);
 
+        if ($kind !== 'minutes') {
+            $days = (int) config('services.mida_meet.retention.'.($kind === 'recording' ? 'recording_days' : 'transcript_days'), $kind === 'recording' ? 30 : 90);
+            abort_if($meeting->data_purged_at || ($meeting->isFinished() && ($meeting->ended_at ?? $meeting->created_at)->lt(now()->subDays($days))), 404);
+        }
+
         $base = Str::slug($meeting->title) ?: 'reuniao';
 
         if ($kind === 'minutes' && $meeting->minutes !== null) {
-            return response()->streamDownload(fn () => print($meeting->minutes), "{$base}-ata.txt", [
+            return response()->streamDownload(fn () => print ($meeting->minutes), "{$base}-ata.txt", [
                 'Content-Type' => 'text/plain; charset=UTF-8',
             ]);
         }
@@ -283,7 +287,7 @@ class MidaMeetingController extends Controller
         }
 
         foreach (MidaMeeting::PLATFORM_HOSTS[$platform] ?? [] as $allowed) {
-            if ($host === $allowed || str_ends_with($host, '.' . $allowed)) {
+            if ($host === $allowed || str_ends_with($host, '.'.$allowed)) {
                 return true;
             }
         }

@@ -2,6 +2,7 @@
 // Keys never leave the server: the avatar page receives finished audio + viseme timings.
 import sdk from 'microsoft-cognitiveservices-speech-sdk';
 import { config } from './config.js';
+import { request } from './http.js';
 
 // onUsage(tokens) receives Azure's own usage.total_tokens for each call (counted per meeting for costs).
 export async function chat(messages, { json = false, maxTokens = 400, temperature = 0.4, onUsage = null } = {}) {
@@ -9,7 +10,7 @@ export async function chat(messages, { json = false, maxTokens = 400, temperatur
     const url = `${a.endpoint}/openai/deployments/${a.deployment}/chat/completions?api-version=${a.apiVersion}`;
     const body = { messages, max_tokens: maxTokens, temperature };
     if (json) body.response_format = { type: 'json_object' };
-    const res = await fetch(url, { method: 'POST', headers: { 'api-key': a.key, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await request(fetch, url, { method: 'POST', headers: { 'api-key': a.key, 'content-type': 'application/json' }, body: JSON.stringify(body) }, { timeoutMs: 30000, maxBytes: 4 * 1024 * 1024 });
     if (!res.ok) throw new Error(`Azure chat ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const out = await res.json();
     if (onUsage && out.usage?.total_tokens) onUsage(out.usage.total_tokens);
@@ -21,7 +22,7 @@ export async function embed(text, { onUsage = null } = {}) {
     const a = config.azure;
     if (!a.embeddingDeployment) return [];
     const url = `${a.endpoint}/openai/deployments/${a.embeddingDeployment}/embeddings?api-version=${a.apiVersion}`;
-    const res = await fetch(url, { method: 'POST', headers: { 'api-key': a.key, 'content-type': 'application/json' }, body: JSON.stringify({ input: [text] }) });
+    const res = await request(fetch, url, { method: 'POST', headers: { 'api-key': a.key, 'content-type': 'application/json' }, body: JSON.stringify({ input: [text] }) }, { timeoutMs: 30000, maxBytes: 4 * 1024 * 1024 });
     if (!res.ok) throw new Error(`Azure embeddings ${res.status}`);
     const out = await res.json();
     if (onUsage && out.usage?.total_tokens) onUsage(out.usage.total_tokens);

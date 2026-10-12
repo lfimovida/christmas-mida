@@ -3,6 +3,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import * as h from '../test-support/harness.mjs';
 
 const platform = await h.fakePlatform();
@@ -105,7 +106,7 @@ test('create → Recall bot (EU base, variant, avatar page) → state callbacks 
     assert.ok(!JSON.stringify(st.json).includes(`cb-${u.slice(0, 8)}`), 'state never exposes the callback token');
 });
 
-test('Recall refusing the bot → 502 and a failed state callback; a retry with the same uuid may create it', async () => {
+test('Recall refusing the bot requires artifact ACK and a fresh generation before another bot', async () => {
     const failing = h.fakeRecall({ failCreate: true });
     const original = deps.recall;
     deps.recall = failing;
@@ -121,7 +122,12 @@ test('Recall refusing the bot → 502 and a failed state callback; a retry with 
     assert.equal(platform.of(u, 'state').at(-1).status, 'failed');
     assert.ok(platform.events(u, 'error').some((e) => /create bot failed/.test(e.text)));
     const retry = await w.api('POST', '/api/meetings', h.createBody(u, platform));
-    assert.equal(retry.status, 201);
+    assert.equal(retry.status, 409);
+    const generation = crypto.randomUUID();
+    assert.equal((await w.api('POST', '/api/meetings', h.createBody(u, platform, { generation }))).status, 409);
+    const manifest = (await w.api('GET', `/api/meetings/${u}/manifest`)).json;
+    assert.equal((await w.api('POST', `/api/meetings/${u}/ack`, { artifacts: manifest.artifacts })).status, 200);
+    assert.equal((await w.api('POST', '/api/meetings', h.createBody(u, platform, { generation }))).status, 201);
 });
 
 test('actions go to the meeting named in the URL and nowhere else', async () => {
@@ -181,7 +187,8 @@ test('artifacts: transcript, minutes and recording stream to the platform once t
     recall.setStatus(r.json.bot_id, 'done');
     w.worker.byUuid(u).meta.endedAt = new Date(Date.now() - 3600_000).toISOString(); // transcript wait over
     await w.worker.pollAll();
-    const rec = await fetch(`${w.base}/api/meetings/${u}/artifacts/recording`, { headers: { authorization: `Bearer ${h.WORKER_TOKEN}` } });
+    const generation = w.worker.byUuid(u).meta.generation;
+    const rec = await fetch(`${w.base}/api/meetings/${u}/artifacts/recording?generation=${encodeURIComponent(generation)}`, { headers: { authorization: `Bearer ${h.WORKER_TOKEN}` } });
     assert.equal(rec.status, 200);
     assert.equal(rec.headers.get('content-type'), 'video/mp4');
     assert.equal(await rec.text(), 'fake-mp4-bytes');

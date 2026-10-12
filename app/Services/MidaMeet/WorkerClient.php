@@ -27,7 +27,7 @@ class WorkerClient
 
     public function configured(): bool
     {
-        return $this->baseUrl() !== '';
+        return $this->baseUrl() !== '' && trim((string) config('services.mida_meet.worker_token')) !== '';
     }
 
     /**
@@ -45,6 +45,7 @@ class WorkerClient
         $timeout = max(30, (int) config('services.mida_meet.create_timeout', 120));
         $response = $this->send(fn (PendingRequest $http) => $http->timeout($timeout)->post('/api/meetings', [
             'uuid' => $meeting->uuid,
+            'generation' => $meeting->generation,
             'title' => $meeting->title,
             'platform' => $meeting->platform,
             'join_url' => $meeting->join_url,
@@ -56,7 +57,15 @@ class WorkerClient
                 'proactive_chat' => (bool) $meeting->suggestions_enabled,
                 'mute' => (bool) $meeting->muted,
             ],
-        ]));
+        ]), [409, 503]);
+
+        if (in_array($response->status(), [409, 503], true)) {
+            if ($response->json('error_code') !== 'creation_unknown') {
+                throw new WorkerUnavailable('A criação no worker não foi confirmada.', $response->status());
+            }
+
+            return ['created' => false, 'bot_id' => null, 'avatar_url' => null, 'reconciliation_required' => true];
+        }
 
         return [
             'created' => $response->status() !== 202,
@@ -74,12 +83,12 @@ class WorkerClient
         $this->assertConfigured();
 
         try {
-            $response = $this->http()->delete('/api/meetings/' . rawurlencode($meeting->uuid));
+            $response = $this->http()->delete('/api/meetings/'.rawurlencode($meeting->uuid), ['generation' => $meeting->generation]);
         } catch (\Throwable $e) {
             throw new WorkerUnavailable('O worker das reuniões não respondeu.', 0, $e);
         }
 
-        if ($response->failed() && $response->status() !== 404) {
+        if (! $response->successful()) {
             throw new WorkerUnavailable("O worker das reuniões recusou libertar a reunião (HTTP {$response->status()}).", $response->status());
         }
     }
@@ -90,13 +99,13 @@ class WorkerClient
             throw new \InvalidArgumentException("Ação desconhecida: {$action}");
         }
 
-        $payload = ['action' => $action];
+        $payload = ['action' => $action, 'generation' => $meeting->generation];
         if ($text !== null) {
             $payload['text'] = $text;
         }
 
         $response = $this->send(fn (PendingRequest $http) => $http->post(
-            '/api/meetings/' . rawurlencode($meeting->uuid) . '/actions',
+            '/api/meetings/'.rawurlencode($meeting->uuid).'/actions',
             $payload
         ));
 
@@ -105,9 +114,14 @@ class WorkerClient
 
     public function state(MidaMeeting $meeting): array
     {
-        return (array) $this->send(fn (PendingRequest $http) => $http->get(
-            '/api/meetings/' . rawurlencode($meeting->uuid)
+        $state = (array) $this->send(fn (PendingRequest $http) => $http->get(
+            '/api/meetings/'.rawurlencode($meeting->uuid), ['generation' => $meeting->generation]
         ))->json();
+        if (($state['generation'] ?? null) !== $meeting->generation) {
+            throw new WorkerUnavailable('O worker respondeu com uma geração diferente.', 409);
+        }
+
+        return $state;
     }
 
     /**
@@ -127,8 +141,8 @@ class WorkerClient
                 // Uma gravação de 1h30 leva minutos a passar: o timeout do
                 // pedido normal (15 s) cortava-a a meio.
                 ->timeout(max(900, $this->timeout()))
-                ->withOptions(['stream' => true])
-                ->get('/api/meetings/' . rawurlencode($meeting->uuid) . '/artifacts/' . $kind);
+                ->withOptions(['stream' => true, 'allow_redirects' => false])
+                ->get('/api/meetings/'.rawurlencode($meeting->uuid).'/artifacts/'.$kind, ['generation' => $meeting->generation]);
         } catch (\Throwable $e) {
             throw new WorkerUnavailable('O worker das reuniões não respondeu.', 0, $e);
         }
@@ -136,7 +150,7 @@ class WorkerClient
         if ($response->status() === 404) {
             return null;
         }
-        if ($response->failed()) {
+        if (! $response->successful()) {
             throw new WorkerUnavailable("O worker das reuniões recusou o pedido (HTTP {$response->status()}).", $response->status());
         }
 
@@ -146,10 +160,27 @@ class WorkerClient
     /** O URL BASE dos callbacks: o worker acrescenta /events, /state e /minutes. */
     public static function callbackUrl(MidaMeeting $meeting): string
     {
-        return rtrim(url('/api/mida-meet/' . $meeting->uuid), '/');
+        return rtrim(url('/api/mida-meet/'.$meeting->uuid), '/');
     }
 
-    private function send(callable $call): Response
+    public function manifest(MidaMeeting $meeting): array
+    {
+        return (array) $this->send(fn (PendingRequest $http) => $http->get(
+            '/api/meetings/'.rawurlencode($meeting->uuid).'/manifest', ['generation' => $meeting->generation]
+        ))->json();
+    }
+
+    public function acknowledge(MidaMeeting $meeting, array $receipts): void
+    {
+        $this->send(fn (PendingRequest $http) => $http->post(
+            '/api/meetings/'.rawurlencode($meeting->uuid).'/ack', [
+                'generation' => $meeting->generation,
+                'artifacts' => array_intersect_key($receipts, array_flip(MidaMeeting::ARTIFACTS)),
+            ]
+        ));
+    }
+
+    private function send(callable $call, array $allowedStatuses = []): Response
     {
         $this->assertConfigured();
 
@@ -160,11 +191,11 @@ class WorkerClient
             throw new WorkerUnavailable('O worker das reuniões não respondeu.', 0, $e);
         }
 
-        if ($response->failed()) {
+        if (! $response->successful() && ! in_array($response->status(), $allowedStatuses, true)) {
             $detail = $response->json('error');
             throw new WorkerUnavailable(
-                'O worker das reuniões recusou o pedido (HTTP ' . $response->status() . ')'
-                . (is_string($detail) && $detail !== '' ? ': ' . mb_substr($detail, 0, 200) : '') . '.',
+                'O worker das reuniões recusou o pedido (HTTP '.$response->status().')'
+                .(is_string($detail) && $detail !== '' ? ': '.mb_substr($detail, 0, 200) : '').'.',
                 $response->status()
             );
         }
@@ -178,6 +209,7 @@ class WorkerClient
             ->withToken((string) config('services.mida_meet.worker_token'))
             ->acceptJson()
             ->asJson()
+            ->withOptions(['allow_redirects' => false])
             ->connectTimeout(5)
             ->timeout($this->timeout());
     }

@@ -7,7 +7,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/*.mjs"
+    "test": "node scripts/test-runner.mjs"
   },
   "engines": {
     "node": ">=20"

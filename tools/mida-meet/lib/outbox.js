@@ -17,6 +17,7 @@
 // (a 2xx that got lost on the way back is delivered again); events also carry a per-meeting `seq`.
 import fs from 'node:fs';
 import * as store from './store.js';
+import { request } from './http.js';
 
 export const MAX_EVENT_TEXT = 2000;
 const log = (sid, msg) => console.log(`[${new Date().toISOString()}] [${sid}] outbox: ${msg}`);
@@ -28,9 +29,10 @@ export class Outbox {
      *                  giveUpMs: number, clientErrorAttempts: number },
      *           fetchImpl?: typeof fetch, onDrop?: (item: object, reason: string) => void }} o
      */
-    constructor({ sid, uuid, url, token, cfg, fetchImpl = fetch, onDrop = null }) {
+    constructor({ sid, uuid, generation = null, url, token, cfg, fetchImpl = fetch, onDrop = null }) {
         this.sid = sid;
         this.uuid = uuid;
+        this.generation = generation;
         this.cfg = cfg;
         this.fetch = fetchImpl;
         this.onDrop = onDrop;
@@ -58,11 +60,14 @@ export class Outbox {
     }
 
     load() {
+        if (!fs.existsSync(this.path)) return { seq: 0, nextId: 1, items: [] };
         try {
             const s = JSON.parse(fs.readFileSync(this.path, 'utf8'));
-            return { seq: s.seq || 0, nextId: s.nextId || 1, items: Array.isArray(s.items) ? s.items : [] };
-        } catch {
-            return { seq: 0, nextId: 1, items: [] };
+            if (!Number.isSafeInteger(s.seq) || !Number.isSafeInteger(s.nextId) || !Array.isArray(s.items)) throw new Error('invalid outbox shape');
+            return { seq: s.seq, nextId: s.nextId, items: s.items };
+        } catch (e) {
+            console.error(`[${this.sid}] outbox is corrupt and was not reset`);
+            return { seq: 0, nextId: 1, items: [], corrupt: true };
         }
     }
 
@@ -73,7 +78,7 @@ export class Outbox {
 
     /** Queue one event; consecutive events share a batch (up to maxBatch, flushed after batchMs). */
     event(ev) {
-        if (!this.enabled()) return null;
+        if (!this.enabled() || this.state.corrupt) return null;
         const e = { seq: ++this.state.seq, at: new Date().toISOString(), ...ev };
         if (typeof e.text === 'string' && e.text.length > MAX_EVENT_TEXT) e.text = e.text.slice(0, MAX_EVENT_TEXT - 1) + '…';
         if (typeof e.speaker === 'string') e.speaker = e.speaker.slice(0, 200);
@@ -81,7 +86,7 @@ export class Outbox {
         if (last && last.type === 'events' && !last.sealed && last.body.events.length < this.cfg.maxBatch) {
             last.body.events.push(e);
         } else {
-            this.state.items.push({ id: this.state.nextId++, type: 'events', body: { uuid: this.uuid, events: [e] }, createdAt: Date.now(), attempts: 0, nextAt: 0 });
+            this.state.items.push({ id: this.state.nextId++, type: 'events', body: { uuid: this.uuid, generation: this.generation, events: [e] }, createdAt: Date.now(), attempts: 0, nextAt: 0 });
         }
         this.persist();
         this.kick(this.cfg.batchMs);
@@ -90,8 +95,8 @@ export class Outbox {
 
     /** Queue a state / minutes callback (each one its own request, in order after earlier events). */
     send(type, body) {
-        if (!this.enabled()) return;
-        this.state.items.push({ id: this.state.nextId++, type, body: { uuid: this.uuid, ...body }, createdAt: Date.now(), attempts: 0, nextAt: 0 });
+        if (!this.enabled() || this.state.corrupt) return;
+        this.state.items.push({ id: this.state.nextId++, type, body: { uuid: this.uuid, generation: this.generation, ...body }, createdAt: Date.now(), attempts: 0, nextAt: 0 });
         this.persist();
         this.kick(0);
     }
@@ -165,10 +170,10 @@ export class Outbox {
 
     /** @returns {Promise<{kind: 'delivered'|'gone'|'rejected'|'retry', why?: string}>} */
     async post(item) {
-        const ctrl = new AbortController();
-        const t = setTimeout(() => ctrl.abort(), this.cfg.timeoutMs);
         try {
-            const res = await this.fetch(`${this.url}/${item.type}`, {
+            const target = new URL(this.url);
+            target.pathname = `${target.pathname.replace(/\/$/, '')}/${item.type}`;
+            const res = await request(this.fetch, target.href, {
                 method: 'POST',
                 headers: {
                     authorization: `Bearer ${this.token}`,
@@ -177,19 +182,14 @@ export class Outbox {
                     'x-mida-meet-delivery': `${this.uuid}:${item.id}`,
                 },
                 body: JSON.stringify(item.body),
-                signal: ctrl.signal,
-                redirect: 'manual',
-            });
-            await res.arrayBuffer().catch(() => null);
+            }, { timeoutMs: this.cfg.timeoutMs, maxBytes: 1024 * 1024 });
             if (res.ok || res.status === 409) return { kind: 'delivered' };
             if (res.status === 410) return { kind: 'gone' };
             const why = `HTTP ${res.status}`;
             if (res.status >= 400 && res.status < 500 && ![401, 403, 404, 408, 429].includes(res.status)) return { kind: 'rejected', why };
             return { kind: 'retry', why };
-        } catch (e) {
-            return { kind: 'retry', why: e.name === 'AbortError' ? 'timeout' : (e.cause?.code || e.message || 'network error') };
-        } finally {
-            clearTimeout(t);
+        } catch {
+            return { kind: 'retry', why: 'callback request failed' };
         }
     }
 

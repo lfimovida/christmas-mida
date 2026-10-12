@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\MidaMeeting;
 use App\Models\MidaMeetingEvent;
+use App\Services\MidaMeet\MeetingLock;
 use App\Services\MidaMeet\WorkerClient;
 use App\Services\MidaMeet\WorkerUnavailable;
 use Illuminate\Bus\Queueable;
@@ -35,14 +36,12 @@ class CreateMidaMeetingBot implements ShouldQueue
 
     public int $timeout = 600;
 
-    public function __construct(public int $meetingId)
-    {
-    }
+    public function __construct(public int $meetingId) {}
 
     public function handle(WorkerClient $worker): void
     {
         $meeting = MidaMeeting::find($this->meetingId);
-        if (! $meeting || $meeting->isFinished() || $meeting->callback_token_pending === null) {
+        if (! $meeting || $meeting->isFinished() || $meeting->callback_token_pending === null || $meeting->creation_requires_reconciliation) {
             return;
         }
 
@@ -50,11 +49,12 @@ class CreateMidaMeetingBot implements ShouldQueue
             @set_time_limit($this->timeout);
         }
 
+        $generation = $meeting->generation;
         try {
             $created = $worker->createMeeting($meeting, (string) $meeting->callback_token_pending);
         } catch (WorkerUnavailable $e) {
             if ($e->retryable() && $worker->configured() && ! self::givenUp($meeting)) {
-                Log::warning("Reunião da Mida {$meeting->uuid}: criação no worker por confirmar — {$e->getMessage()}");
+                Log::warning('Mida meeting creation pending', ['meeting' => $meeting->uuid, 'http_status' => $e->httpStatus]);
 
                 return;
             }
@@ -64,7 +64,24 @@ class CreateMidaMeetingBot implements ShouldQueue
         }
 
         $meeting->refresh();
+        if ($meeting->generation !== $generation || $meeting->data_purged_at !== null || $meeting->isFinished()) {
+            return;
+        }
         if (! $created['created']) {
+            if (! empty($created['reconciliation_required'])) {
+                MeetingLock::run($meeting->id, function () use ($meeting, $generation): void {
+                    $locked = MidaMeeting::find($meeting->id);
+                    if (! $locked || $locked->generation !== $generation || $locked->data_purged_at || $locked->isFinished() || $locked->bot_id) {
+                        return;
+                    }
+                    $locked->forceFill(['creation_requires_reconciliation' => true])->save();
+                    if (! $locked->events()->where('kind', 'error')->where('text', 'Creation requires reconciliation')->exists()) {
+                        MidaMeetingEvent::create(['meeting_id' => $locked->id, 'at' => now(), 'kind' => 'error', 'text' => 'Creation requires reconciliation']);
+                    }
+                });
+
+                return;
+            }
             // 202: a Recall ainda está a criar o bot.
             if (self::givenUp($meeting)) {
                 self::fail($meeting, 'a Recall não criou o bot a tempo.');
@@ -73,11 +90,13 @@ class CreateMidaMeetingBot implements ShouldQueue
             return;
         }
 
-        $meeting->forceFill([
-            'bot_id' => $created['bot_id'] ?? $meeting->bot_id,
-            // O worker tem o token: a plataforma fica só com o hash.
-            'callback_token_pending' => null,
-        ])->save();
+        MeetingLock::run($meeting->id, function () use ($meeting, $generation, $created): void {
+            $meeting->refresh();
+            if ($meeting->generation !== $generation || $meeting->data_purged_at !== null || $meeting->isFinished()) {
+                return;
+            }
+            $meeting->forceFill(['bot_id' => $created['bot_id'] ?? $meeting->bot_id, 'creation_requires_reconciliation' => false, 'callback_token_pending' => null])->save();
+        });
     }
 
     public static function givenUp(MidaMeeting $meeting): bool
@@ -89,19 +108,25 @@ class CreateMidaMeetingBot implements ShouldQueue
 
     public static function fail(MidaMeeting $meeting, string $reason): void
     {
-        $meeting->refresh();
-        $fill = ['callback_token_pending' => null];
-        // Um callback `failed` do worker pode ter chegado entretanto.
-        if (! $meeting->isFinished()) {
-            $fill += ['status' => MidaMeeting::STATUS_FAILED, 'ended_at' => now()];
-        }
-        $meeting->forceFill($fill)->save();
+        $generation = $meeting->generation;
+        MeetingLock::run($meeting->id, function () use ($meeting, $generation, $reason): void {
+            $locked = MidaMeeting::find($meeting->id);
+            if (! $locked || $locked->data_purged_at || $locked->generation !== $generation || $locked->bot_id) {
+                return;
+            }
+            $fill = ['callback_token_pending' => null];
+            // Um callback `failed` do worker pode ter chegado entretanto.
+            if (! $locked->isFinished()) {
+                $fill += ['status' => MidaMeeting::STATUS_FAILED, 'ended_at' => now()];
+            }
+            $locked->forceFill($fill)->save();
 
-        MidaMeetingEvent::create([
-            'meeting_id' => $meeting->id,
-            'at' => now(),
-            'kind' => 'error',
-            'text' => 'A Mida não foi enviada: ' . $reason,
-        ]);
+            MidaMeetingEvent::create([
+                'meeting_id' => $locked->id,
+                'at' => now(),
+                'kind' => 'error',
+                'text' => 'A Mida não foi enviada: '.$reason,
+            ]);
+        });
     }
 }

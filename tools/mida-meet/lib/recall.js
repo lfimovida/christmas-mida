@@ -1,14 +1,15 @@
 // Thin Recall.ai REST client (EU region). Schema checked against docs.recall.ai on 2026-10-07.
 import { config } from './config.js';
+import { request } from './http.js';
 
 async function call(method, p, body) {
     const tries = Math.max(1, config.recall.capacityRetries);
     for (let attempt = 0; attempt < tries; attempt++) {
-        const res = await fetch(config.recall.base + p, {
+        const res = await request(fetch, config.recall.base + p, {
             method,
             headers: { Authorization: `Token ${config.recall.key}`, 'content-type': 'application/json', accept: 'application/json' },
             body: body ? JSON.stringify(body) : undefined,
-        });
+        }, { timeoutMs: 30000, maxBytes: 16 * 1024 * 1024 });
         // 507 = no bot capacity right now; the docs ask for a retry every 30 s, up to 10 times.
         if (res.status === 507 && method === 'POST' && p === '/bot/' && attempt < tries - 1) {
             await new Promise((r) => setTimeout(r, config.recall.capacityRetryMs));
@@ -33,10 +34,12 @@ const isTeams = (u) => /teams\.(microsoft|live)\.com/i.test(u);
 
 export const VARIANTS = ['web_gpu', 'web_4_core'];
 
-export function buildCreateBotPayload({ meetingUrl, sid, avatarUrl, gpu, joinAt }) {
+export function buildCreateBotPayload({ meetingUrl, sid, avatarUrl, gpu, joinAt, generation = null }) {
     const variant = gpu ? 'web_gpu' : 'web_4_core';
-    const hookUrl = `${config.publicUrl}/webhook/recall?token=${config.webhookSecret}&sid=${sid}`;
-    const wsUrl = `${config.publicUrl.replace(/^http/, 'ws')}/ws/recall?token=${config.webhookSecret}&sid=${sid}`;
+    const legacy = config.allowUnsignedRecall && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(config.publicUrl) && !String(config.webhookSecret || '').startsWith('whsec_');
+    const query = legacy ? `&token=${encodeURIComponent(config.webhookSecret)}` : '';
+    const hookUrl = `${config.publicUrl}/webhook/recall?sid=${sid}&generation=${generation}${query}`;
+    const wsUrl = `${config.publicUrl.replace(/^http/, 'ws')}/ws/recall?sid=${sid}&generation=${generation}${query}`;
     const payload = {
         meeting_url: meetingUrl,
         bot_name: config.botName,
@@ -55,7 +58,7 @@ export function buildCreateBotPayload({ meetingUrl, sid, avatarUrl, gpu, joinAt 
         variant: { zoom: variant, google_meet: variant, microsoft_teams: variant, webex: variant },
         chat: { on_bot_join: { send_to: 'everyone', message: config.greeting, pin: isMeet(meetingUrl) || isTeams(meetingUrl) } },
         automatic_leave: { waiting_room_timeout: 1200, noone_joined_timeout: 1200 },
-        metadata: { app: 'mida-meet', sid },
+        metadata: { app: 'mida-meet', sid, generation },
     };
     if (joinAt) payload.join_at = joinAt;
     return payload;

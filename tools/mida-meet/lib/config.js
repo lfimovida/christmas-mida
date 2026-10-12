@@ -22,6 +22,7 @@ export const config = {
     invites: flag('MIDA_MEET_INVITES'),
     admin: { user: env('ADMIN_USER', 'andre'), password: env('ADMIN_PASSWORD') },
     webhookSecret: env('WEBHOOK_SECRET'),
+    allowUnsignedRecall: flag('MIDA_MEET_ALLOW_UNSIGNED_RECALL'),
     botName: env('BOT_NAME', 'Mida (LF)'),
     recall: {
         base: env('RECALL_BASE', 'https://eu-central-1.recall.ai/api/v1').replace(/\/$/, ''),

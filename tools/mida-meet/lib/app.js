@@ -21,8 +21,26 @@ import { legacyAdminRouter } from './legacy-admin.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ACTIONS = ['mute', 'unmute', 'suggestions_on', 'suggestions_off', 'leave', 'say', 'simulate'];
+const ACTIONS = ['mute', 'unmute', 'suggestions_on', 'suggestions_off', 'leave', 'say', 'simulate', 'retry_minutes'];
 const ARTIFACTS = ['recording', 'transcript', 'minutes'];
+const GENERATION_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function recallSignatureOk(req, raw = Buffer.from(JSON.stringify(req.body || {}))) {
+    const id = req.headers['webhook-id'];
+    const ts = req.headers['webhook-timestamp'];
+    const sig = req.headers['webhook-signature'];
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(id)
+        || typeof ts !== 'string' || !/^\d+$/.test(ts) || typeof sig !== 'string' || !sig) return false;
+    const seconds = Number(ts);
+    if (!Number.isFinite(seconds) || Math.abs(Date.now() / 1000 - seconds) > 300) return false;
+    const secret = String(config.webhookSecret || '');
+    if (!secret.startsWith('whsec_')) return false;
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(secret.slice(6))) return false;
+    const key = Buffer.from(secret.slice(6), 'base64');
+    if (key.length < 16) return false;
+    const expected = crypto.createHmac('sha256', key).update(`${id}.${ts}.${raw.toString()}`).digest('base64');
+    return sig.split(/\s+/).some((v) => { if (!/^v1,[A-Za-z0-9+/]+={0,2}$/.test(v)) return false; const b = Buffer.from(v.slice(3), 'base64'); const e = Buffer.from(expected, 'base64'); return b.length === e.length && crypto.timingSafeEqual(b, e); });
+}
 
 /** The platform's meeting uuid is the key; on disk it becomes the sid (hex, no dashes). */
 export const sidForUuid = (uuid) => String(uuid).toLowerCase().replace(/-/g, '');
@@ -33,6 +51,20 @@ export const safeEq = (a, b) => {
     const same = crypto.timingSafeEqual(h(a), h(b));
     return same && a != null && String(a) !== ''; // an unset secret never matches
 };
+export const unsignedRecallAllowed = () => config.allowUnsignedRecall && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(config.publicUrl);
+function recallReplay(id, raw, commit = true) {
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(id)) return false;
+    const p = path.join(config.dataDir, 'recall-deliveries.json'); const now = Date.now(); let map;
+    try { map = JSON.parse(fs.readFileSync(p, 'utf8')); if (!map || typeof map !== 'object' || Array.isArray(map)) throw new Error('invalid replay cache'); }
+    catch { if (fs.existsSync(p)) { console.error('Recall replay cache unavailable'); return false; } map = {}; }
+    for (const [k, v] of Object.entries(map)) if (!v || v.expiresAt <= now) delete map[k];
+    const hash = crypto.createHash('sha256').update(raw).digest('hex');
+    if (map[id] && map[id].hash !== hash) return false;
+    if (map[id]) return { duplicate: true };
+    if (Object.keys(map).length >= 10000) return false;
+    if (!commit) return { duplicate: false };
+    map[id] = { hash, expiresAt: now + 300000 }; fs.mkdirSync(config.dataDir, { recursive: true }); store.writeFileAtomic(p, JSON.stringify(map)); return { duplicate: false };
+}
 
 // Hosts a callback or join URL must never point at (cloud metadata, link-local).
 const BLOCKED_HOST = /^(169\.254\.\d+\.\d+|\[?fe80:.*|\[?fd00:ec2::254\]?|100\.100\.100\.200|metadata(\.google\.internal)?|metadata\.azure\.com)$/i;
@@ -51,7 +83,10 @@ export function urlProblem(value) {
 }
 
 export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
-    const meetings = new Map(store.loadAllMetas().map((m) => [m.sid, new Meeting(m, deps)]));
+    const meetings = new Map(store.loadAllMetas().map((m) => {
+        if (!m.botId && m.creation?.status === 'pending') { m.creation = { ...m.creation, status: 'creation_unknown', recoveredAt: new Date().toISOString() }; m.status = 'created'; store.saveMeta(m); }
+        return [m.sid, new Meeting(m, deps)];
+    }));
     // Never match a missing bot id: an event without one must not land on a meeting whose bot failed.
     const findByBot = (botId) => (botId ? [...meetings.values()].find((m) => m.meta.botId === botId) : null);
     const avatarUrlFor = (meta) => `${config.publicUrl}/avatar?s=${meta.sid}&t=${meta.avatarToken}${meta.gpu ? '' : '&mode=2d'}`;
@@ -62,6 +97,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         const meta = {
             sid, meetingUrl, createdAt: new Date().toISOString(), avatarToken: newToken(),
             gpu, proactive, muted: false, status: 'created', joinAt, invite,
+            generation: platform?.generation || crypto.randomUUID(), creation: { status: 'pending', generation: platform?.generation || null, requestedAt: new Date().toISOString() },
         };
         if (platform) {
             Object.assign(meta, {
@@ -81,18 +117,26 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         const m = new Meeting(meta, deps);
         meetings.set(sid, m);
         meta.creating = true;
+        store.saveMeta(meta); // durable intent exists before the external side effect
         try {
-            const bot = await deps.recall.createBot(buildCreateBotPayload({ meetingUrl, sid, avatarUrl: avatarUrlFor(meta), gpu, joinAt }));
+            const bot = await deps.recall.createBot(buildCreateBotPayload({ meetingUrl, sid, avatarUrl: avatarUrlFor(meta), gpu, joinAt, generation: meta.generation }));
             delete meta.creating;
             meta.botId = bot.id;
+            meta.creation = { status: 'created', generation: meta.generation, botId: bot.id, createdAt: new Date().toISOString() };
             console.log(`[${sid}] bot created ${bot.id}${joinAt ? ' join_at ' + joinAt : ''}`);
             m.onStatus(lastStatus(bot)?.code || (joinAt ? 'scheduled' : 'ready'));
         } catch (e) {
             delete meta.creating;
             meta.error = e.message.slice(0, 500);
-            console.error(`[${sid}] create bot failed: ${e.message}`);
+            const unknown = !e.status || e.status >= 500 || e.status === 'timeout';
+            meta.creation = { status: unknown ? 'creation_unknown' : 'failed', generation: meta.generation, error: meta.error, at: new Date().toISOString() };
+            if (!unknown && !meta.botId) {
+                meta.artifacts = Object.fromEntries(ARTIFACTS.map((kind) => [kind, { status: 'not_produced', reason: 'bot_creation_rejected' }]));
+            }
+            console.error(`[${sid}] create bot failed (${meta.creation.status})`);
             m.error('create bot failed: ' + e.message);
-            m.onStatus('error');
+            if (unknown) { meta.status = 'created'; m.save(); m.sendState(); }
+            else m.onStatus('error');
         }
         return m;
     }
@@ -136,6 +180,11 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
             if (!['ended', 'failed'].includes(platformStatus(m.meta.status))) continue;
             const since = Date.parse(m.meta.endedAt || m.meta.statusAt || m.meta.createdAt || '');
             if (Number.isNaN(since) || now - since < limit) continue;
+            if (!m.canDelete()) {
+                if (!m.meta.retentionBlockedAt) { m.meta.retentionBlockedAt = new Date(now).toISOString(); m.save(); console.warn(`[${m.sid}] retention blocked: artifact ACK incomplete`); }
+                continue;
+            }
+            store.releaseReceipt(m.meta.uuid, m.meta.generation, m.meta.artifactAck);
             deleteMeeting(m, `retention ${config.retentionDays} days`);
             n++;
         }
@@ -172,6 +221,11 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         if (!m || !m.meta.uuid) res.status(404).json({ error: 'meeting not found' });
         return m && m.meta.uuid ? m : null;
     };
+    const generationGuard = (m, req, res) => {
+        const g = req.body?.generation || req.query?.generation;
+        if (!GENERATION_RE.test(String(g || '')) || g !== m.meta.generation) { res.status(409).json({ error: 'generation mismatch' }); return false; }
+        return true;
+    };
 
     api.post('/meetings', async (req, res) => {
         const b = req.body || {};
@@ -190,7 +244,22 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         if (Object.keys(errors).length) return res.status(422).json({ error: 'invalid', errors });
 
         const existing = meetings.get(sidForUuid(b.uuid));
+        const generation = String(b.generation || '');
+        if (!GENERATION_RE.test(generation)) return res.status(422).json({ error: 'generation UUID required' });
+        if (store.readRelease(b.uuid.toLowerCase())) return res.status(409).json({ error_code: 'uuid_already_released' });
+        if (!existing && store.hasMeta(sidForUuid(b.uuid))) return res.status(409).json({ error_code: 'stored_metadata_unavailable' });
+        try {
+            if (store.archivedGeneration(sidForUuid(b.uuid), generation)) return res.status(409).json({ error_code: 'generation_already_used' });
+        } catch { return res.status(409).json({ error_code: 'stored_metadata_unavailable' }); }
+        if (existing?.meta.generation === generation && platformStatus(existing.meta.status) === 'failed') {
+            return res.status(409).json({ error_code: 'generation_already_failed' });
+        }
+        if (existing && existing.meta.generation !== generation && !existing.canDelete()) {
+            return res.status(409).json({ error_code: 'previous_generation_not_acknowledged' });
+        }
         if (existing && platformStatus(existing.meta.status) !== 'failed') {
+            if (existing.meta.creation?.status === 'creation_unknown') return res.status(409).json({ error_code: 'creation_unknown' });
+            if (existing.meta.generation !== generation) return res.status(409).json({ error_code: 'generation_already_used' });
             if (existing.meta.meetingUrl !== b.join_url) return res.status(409).json({ error: 'uuid already used for another join_url' });
             // Idempotent retry from the platform: no second bot. The platform may have rotated its callback
             // token (or URL) since: the retry carries the current ones.
@@ -208,19 +277,26 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
             platform: {
                 uuid: b.uuid, title: b.title || null, platform: b.platform || null, language: b.language || config.speech.sttLanguage,
                 callbackUrl: b.callback_url, callbackToken: b.callback_token, muted: o.mute === true,
+                generation,
             },
         });
-        if (!m.meta.botId) return res.status(502).json({ error: 'recall: ' + (m.meta.error || 'create bot failed'), status: 'failed' });
+        if (!m.meta.botId) return res.status(m.meta.creation?.status === 'creation_unknown' ? 503 : 502).json({ error_code: m.meta.creation?.status === 'creation_unknown' ? 'creation_unknown' : 'creation_failed', error: 'recall unavailable', status: 'failed' });
         res.status(201).json({ bot_id: m.meta.botId, avatar_url: avatarUrlFor(m.meta) });
     });
 
     // Retention, platform side: once the platform copied the artifacts it deletes the worker's copy.
     api.delete('/meetings/:uuid', (req, res) => {
+        const receipt = store.readRelease(req.params.uuid);
+        const requestedGeneration = req.body?.generation || req.query.generation;
+        if (receipt && receipt.generation === requestedGeneration) return res.status(204).end();
         const m = byUuid(req, res);
         if (!m) return;
+        if (!generationGuard(m, req, res)) return;
         if (!['ended', 'failed'].includes(platformStatus(m.meta.status))) {
             return res.status(409).json({ error: 'meeting still joining or live: leave first' });
         }
+        if (!m.canDelete()) return res.status(409).json({ error: 'artifacts not acknowledged for current generation' });
+        store.releaseReceipt(m.meta.uuid, m.meta.generation, m.meta.artifactAck);
         deleteMeeting(m, 'platform DELETE');
         res.status(204).end();
     });
@@ -233,14 +309,43 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         }
     });
 
+    api.post('/meetings/:uuid/reconcile', async (req, res) => {
+        const m = byUuid(req, res); if (!m) return;
+        if (m.meta.creation?.status !== 'creation_unknown') return res.status(409).json({ error_code: 'not_creation_unknown' });
+        if (req.body?.generation !== m.meta.generation || !GENERATION_RE.test(String(req.body?.generation || ''))) return res.status(409).json({ error_code: 'generation_mismatch' });
+        if (typeof req.body?.bot_id !== 'string' || !req.body.bot_id) return res.status(422).json({ error: 'bot_id required' });
+        try {
+            const bot = await deps.recall.getBot(req.body.bot_id);
+            const md = bot?.metadata || {};
+            if (md.app !== 'mida-meet' || md.sid !== m.sid || md.generation !== m.meta.generation) return res.status(409).json({ error_code: 'bot_identity_mismatch' });
+            const bound = [...meetings.values()].find((x) => x !== m && x.meta.botId === req.body.bot_id);
+            if (bound) return res.status(409).json({ error_code: 'bot_already_bound' });
+            m.meta.botId = req.body.bot_id; m.meta.creation = { status: 'reconciled', generation: m.meta.generation, botId: req.body.bot_id, reconciledAt: new Date().toISOString() }; delete m.meta.creating; m.save();
+            return res.json({ ok: true, bot_id: req.body.bot_id, state: m.state() });
+        } catch (e) { return res.status(409).json({ error_code: 'bot_unavailable' }); }
+    });
+
     api.get('/meetings/:uuid', (req, res) => {
         const m = byUuid(req, res);
-        if (m) res.json(m.state());
+        if (m && generationGuard(m, req, res)) res.json(m.state());
+    });
+
+    api.get('/meetings/:uuid/manifest', (req, res) => {
+        const m = byUuid(req, res); if (!m) return;
+        if (!generationGuard(m, req, res)) return;
+        res.json(m.manifest());
+    });
+
+    api.post('/meetings/:uuid/ack', (req, res) => {
+        const m = byUuid(req, res); if (!m) return;
+        try { m.ackManifest(req.body || {}); res.json({ ok: true, manifest: m.manifest() }); }
+        catch (e) { res.status(422).json({ error: e.message }); }
     });
 
     api.post('/meetings/:uuid/actions', async (req, res) => {
         const m = byUuid(req, res);
         if (!m) return;
+        if (!generationGuard(m, req, res)) return;
         const action = String(req.body?.action || '');
         const text = String(req.body?.text || '').trim().slice(0, 600);
         if (!ACTIONS.includes(action)) return res.status(422).json({ error: `action must be one of ${ACTIONS.join(', ')}` });
@@ -255,6 +360,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
                 case 'say': m.enqueueSpeak(text); break;
                 // Feeds a "heard" utterance through exactly the same decision path as live STT.
                 case 'simulate': await m.handleUtterance(String(req.body?.speaker || 'Teste').trim().slice(0, 60), text); break;
+                case 'retry_minutes': await m.retryMinutes(); break;
                 default: break;
             }
         } catch (e) {
@@ -266,6 +372,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
     api.get('/meetings/:uuid/artifacts/:kind', (req, res) => {
         const m = byUuid(req, res);
         if (!m) return;
+        if (!generationGuard(m, req, res)) return;
         const kind = req.params.kind;
         if (!ARTIFACTS.includes(kind)) return res.status(404).json({ error: 'unknown artifact' });
         res.set('Cache-Control', 'no-store');
@@ -287,15 +394,20 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
     app.use('/api', api);
 
     // ---------- public: Recall webhooks ----------
-    app.post('/webhook/recall', express.json({ limit: '5mb' }), (req, res) => {
-        // Recall does not sign these: the secret in the URL is the gate.
-        if (!safeEq(req.query.token, config.webhookSecret)) return res.status(401).send('unauthorized');
-        res.sendStatus(200);
+    app.post('/webhook/recall', express.json({ limit: '5mb', verify: (req, _res, buf) => { req.rawBody = Buffer.from(buf); } }), (req, res) => {
+        // Verify the raw body before dispatch; local unsigned mode is explicitly opt-in.
+        const signed = recallSignatureOk(req, req.rawBody);
+        if (!signed && !(unsignedRecallAllowed() && safeEq(req.query.token, config.webhookSecret))) return res.status(401).send('unauthorized');
         const msg = req.body || {};
-        const m = findByBot(msg.data?.bot?.id) || meetings.get(String(req.query.sid || ''));
-        if (m) {
-            try { m.onRecallEvent(msg); } catch (e) { console.error('webhook handler', e.message); }
-        }
+        const m = findByBot(msg.data?.bot?.id);
+        if (!m || String(req.query.sid || '') !== m.sid || req.query.generation !== m.meta.generation) return res.status(400).send('binding mismatch');
+        if (signed) { const replay = recallReplay(req.headers['webhook-id'], req.rawBody || Buffer.alloc(0), false); if (!replay) return res.status(401).send('unauthorized'); if (replay.duplicate) return res.sendStatus(200); }
+        try {
+            m.onRecallEvent(msg);
+            // The handler is synchronous: failed dispatches remain retryable.
+            if (signed) recallReplay(req.headers['webhook-id'], req.rawBody || Buffer.alloc(0));
+        } catch { return res.sendStatus(500); }
+        res.sendStatus(200);
     });
 
     // ---------- public, token-gated: avatar page + its static assets ----------
@@ -325,9 +437,13 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         const url = new URL(req.url, 'http://x');
         const q = Object.fromEntries(url.searchParams);
         let kind = null, meeting = null;
-        if (url.pathname === '/ws/recall' && safeEq(q.token, config.webhookSecret)) {
-            kind = 'recall';
+        const signedWs = url.pathname === '/ws/recall' && recallSignatureOk({ headers: req.headers }, Buffer.alloc(0));
+        if (url.pathname === '/ws/recall' && (signedWs || (unsignedRecallAllowed() && safeEq(q.token, config.webhookSecret)))) {
             meeting = meetings.get(q.sid || '') || null;
+            if (meeting && q.generation === meeting.meta.generation) {
+                const replay = signedWs ? recallReplay(req.headers['webhook-id'], Buffer.alloc(0)) : { duplicate: false };
+                if (replay && !replay.duplicate) kind = 'recall';
+            }
         } else if (url.pathname === '/ws/avatar' && (meeting = avatarOk(q))) {
             kind = 'avatar';
         }
@@ -341,9 +457,11 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
                 ws.on('message', (raw) => {
                     let msg;
                     try { msg = JSON.parse(raw.toString()); } catch { return; }
-                    const m = findByBot(msg.data?.bot?.id) || meeting;
-                    if (m) {
-                        try { m.onRecallEvent(msg); } catch (e) { console.error('recall ws handler', e.message); }
+                    // A websocket URL identifies an expected sid, but payload bot binding is authoritative.
+                    // Never let a missing/foreign bot id fall back into this meeting.
+                    const m = findByBot(msg.data?.bot?.id);
+                    if (m && m === meeting && q.generation === m.meta.generation) {
+                        try { m.onRecallEvent(msg); } catch { console.error('recall websocket event failed'); }
                     }
                 });
                 ws.on('close', () => console.log(`[${q.sid}] recall websocket closed`));
@@ -365,7 +483,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         for (const m of meetings.values()) {
             if (m.polling) continue;
             m.polling = m.poll()
-                .catch((e) => console.error(`[${m.sid}] poll: ${e.message.slice(0, 200)}`))
+                .catch(() => console.error(`[${m.sid}] polling failed`))
                 .finally(() => { m.polling = null; });
             runs.push(m.polling);
         }

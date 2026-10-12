@@ -4,8 +4,9 @@ namespace App\Jobs;
 
 use App\Models\MidaMeeting;
 use App\Services\MidaMeet\MeetingArtifacts;
+use App\Services\MidaMeet\MeetingLock;
+use App\Services\MidaMeet\MeetingMinutes;
 use App\Services\MidaMeet\WorkerClient;
-use App\Services\MidaMeet\WorkerUnavailable;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -31,14 +32,12 @@ class CopyMidaMeetingArtifacts implements ShouldQueue
 
     public int $timeout = 1800;
 
-    public function __construct(public int $meetingId, public bool $release = false)
-    {
-    }
+    public function __construct(public int $meetingId, public bool $release = false) {}
 
     public function handle(MeetingArtifacts $artifacts, WorkerClient $worker): void
     {
         $meeting = MidaMeeting::find($this->meetingId);
-        if (! $meeting || $meeting->status !== MidaMeeting::STATUS_ENDED || $meeting->worker_released_at !== null) {
+        if (! $meeting || ! $meeting->isFinished() || $meeting->worker_released_at !== null) {
             return;
         }
 
@@ -47,14 +46,33 @@ class CopyMidaMeetingArtifacts implements ShouldQueue
         }
 
         try {
-            $complete = $artifacts->copyFromWorker($meeting);
-            if (! $complete || ! $this->release || ! $meeting->fresh()->workerReleasable()) {
-                return;
-            }
-            $worker->release($meeting);
-            $meeting->forceFill(['worker_released_at' => now()])->save();
-        } catch (WorkerUnavailable $e) {
-            Log::warning("Reunião da Mida {$meeting->uuid}: artefactos por copiar/libertar — {$e->getMessage()}");
+            MeetingLock::run($meeting->id, function () use ($meeting, $artifacts, $worker) {
+                $meeting->refresh();
+                if ($meeting->data_purged_at || $meeting->worker_released_at) {
+                    return;
+                }
+                $alreadyAcknowledged = ($meeting->artifact_receipts['_ack']['generation'] ?? null) === $meeting->generation;
+                $complete = $alreadyAcknowledged ? $artifacts->receiptsIntact($meeting) : $artifacts->copyFromWorker($meeting);
+                if (! $complete || ! $this->release) {
+                    return;
+                }
+                if (! $alreadyAcknowledged) {
+                    $worker->acknowledge($meeting, $meeting->artifact_receipts);
+                    $receipts = $meeting->artifact_receipts;
+                    $receipts['_ack'] = ['generation' => $meeting->generation, 'at' => now()->toIso8601String()];
+                    $meeting->forceFill(['artifact_receipts' => $receipts])->save();
+                    $meeting->refresh();
+                }
+                if (! $artifacts->receiptsIntact($meeting)) {
+                    return;
+                }
+                $worker->release($meeting);
+                $meeting->forceFill(['worker_released_at' => now()])->save();
+            });
+            MeetingMinutes::retryNotification($meeting);
+        } catch (\Throwable $e) {
+            // No provider payload, authenticated URL or customer text in logs.
+            Log::warning('Mida artifacts copy/release pending', ['meeting' => $meeting->uuid, 'error_class' => $e::class]);
         }
     }
 }

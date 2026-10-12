@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Jobs\CopyMidaMeetingArtifacts;
 use App\Jobs\CreateMidaMeetingBot;
 use App\Models\MidaMeeting;
+use App\Services\MidaMeet\MeetingMinutes;
 use App\Services\MidaMeet\MeetingState;
 use App\Services\MidaMeet\WorkerClient;
 use App\Services\MidaMeet\WorkerUnavailable;
@@ -55,6 +56,7 @@ class SyncMidaMeetings extends Command
             MidaMeeting::query()
                 ->whereIn('status', [MidaMeeting::STATUS_SCHEDULED, MidaMeeting::STATUS_JOINING, MidaMeeting::STATUS_LIVE])
                 ->whereNotNull('callback_token_pending')
+                ->where('creation_requires_reconciliation', false)
                 ->where('created_at', '<', now()->subSeconds(self::CREATE_SETTLE_SECONDS))
                 ->eachById(function (MidaMeeting $m) use (&$counts) {
                     CreateMidaMeetingBot::dispatch($m->id);
@@ -67,7 +69,7 @@ class SyncMidaMeetings extends Command
             MidaMeeting::query()
                 ->whereIn('status', [MidaMeeting::STATUS_JOINING, MidaMeeting::STATUS_LIVE])
                 // As que ainda esperam pelo bot são do --creates.
-                ->whereNull('callback_token_pending')
+                ->where(fn ($q) => $q->whereNull('callback_token_pending')->orWhere('creation_requires_reconciliation', true))
                 ->where(fn ($q) => $q->where('last_callback_at', '<', $cutoff)
                     ->orWhere(fn ($q) => $q->whereNull('last_callback_at')->where('created_at', '<', $cutoff)))
                 ->eachById(function (MidaMeeting $m) use ($worker, &$counts) {
@@ -77,14 +79,18 @@ class SyncMidaMeetings extends Command
 
         if ($all || $this->option('copies')) {
             MidaMeeting::query()
-                ->where('status', MidaMeeting::STATUS_ENDED)
+                ->whereIn('status', [MidaMeeting::STATUS_ENDED, MidaMeeting::STATUS_FAILED])
                 ->whereNull('worker_released_at')
-                ->where('ended_at', '>', now()->subDays(self::COPY_DAYS))
+                ->whereNotNull('generation')
+                ->whereNull('data_purged_at')
                 ->eachById(function (MidaMeeting $m) use (&$counts) {
                     CopyMidaMeetingArtifacts::dispatch($m->id, true);
                     $counts['copies']++;
                 });
         }
+
+        MidaMeeting::whereNotNull('minutes_received_at')->whereNull('notification_sent_at')
+            ->where('notification_attempts', '<', 5)->eachById(fn (MidaMeeting $meeting) => MeetingMinutes::retryNotification($meeting));
 
         $this->info("Criações repetidas: {$counts['creates']} · reconciliadas: {$counts['reconciled']} · dadas como falhadas: {$counts['failed']} · cópias tentadas: {$counts['copies']}");
 
@@ -103,7 +109,7 @@ class SyncMidaMeetings extends Command
             }
             $lastContact = $meeting->last_callback_at ?? $meeting->created_at;
             if ($lastContact !== null && $lastContact->lt(now()->subHours(self::UNREACHABLE_HOURS))) {
-                $this->markFailed($meeting, 'Sem notícias do worker há mais de ' . self::UNREACHABLE_HOURS . ' h.', $counts);
+                $this->markFailed($meeting, 'Sem notícias do worker há mais de '.self::UNREACHABLE_HOURS.' h.', $counts);
             }
 
             return;
@@ -123,7 +129,10 @@ class SyncMidaMeetings extends Command
 
     private function markFailed(MidaMeeting $meeting, string $reason, array &$counts): void
     {
-        MeetingState::apply($meeting, ['status' => MidaMeeting::STATUS_FAILED, 'error' => $reason]);
+        if ($meeting->creation_requires_reconciliation) {
+            return;
+        }
+        MeetingState::apply($meeting, ['status' => MidaMeeting::STATUS_FAILED, 'generation' => $meeting->generation, 'error' => $reason]);
         $counts['failed']++;
     }
 }

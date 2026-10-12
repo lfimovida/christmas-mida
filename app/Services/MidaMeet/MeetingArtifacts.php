@@ -3,92 +3,244 @@
 namespace App\Services\MidaMeet;
 
 use App\Models\MidaMeeting;
-use GuzzleHttp\Psr7\StreamWrapper;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use RuntimeException;
 
-/**
- * LF-100512 — os ficheiros de uma reunião no disco da plataforma
- * (`storage/app/mida-meetings/{uuid}/`): a cópia vinda do worker e o expurgo.
- *
- * O disco `local` não atira num delete falhado (throw=false): cada delete é
- * verificado, e um ficheiro que não saiu mantém o caminho na linha para o
- * expurgo do dia seguinte voltar a tentar.
- */
+/** Copies immutable artifacts; existence or elapsed time is never a receipt. */
 class MeetingArtifacts
 {
     public const DISK = 'local';
 
-    public function __construct(private WorkerClient $worker)
-    {
-    }
+    public function __construct(private WorkerClient $worker) {}
 
-    /** Depois do fim, quanto tempo um 404 do worker ainda pode ser «ainda não está pronto». */
-    public const ARTIFACT_GRACE_HOURS = 24;
-
-    /**
-     * Copia do worker a gravação e a transcrição que ainda faltam. Idempotente:
-     * o que já está no disco não volta a ser pedido. A ata vem pelo callback
-     * `minutes` (a entrega do worker repete até chegar), não daqui.
-     *
-     * Devolve true quando a plataforma já tem tudo o que vai ter: a ata, e cada
-     * ficheiro copiado ou (passadas ARTIFACT_GRACE_HOURS do fim) inexistente no
-     * worker. Só então se pode mandar o worker apagar os dele (release()).
-     */
     public function copyFromWorker(MidaMeeting $meeting): bool
     {
-        // A ata DESTA sessão chegou (numa reabertura a anterior foi arquivada e
-        // minutes_received_at limpo: sem isto o worker era apagado antes da
-        // ata da nova sessão).
-        $complete = $meeting->minutes_received_at !== null;
-        $graceOver = $meeting->ended_at !== null
-            && $meeting->ended_at->lt(now()->subHours(self::ARTIFACT_GRACE_HOURS));
-
-        foreach (['recording' => 'recording_path', 'transcript' => 'transcript_path'] as $kind => $column) {
-            if ($meeting->{$column} && Storage::disk(self::DISK)->exists($meeting->{$column})) {
-                continue;
+        return MeetingLock::run($meeting->id, function () use ($meeting): bool {
+            $meeting->refresh();
+            if (! $meeting->generation || $meeting->data_purged_at || ! $meeting->isFinished()) {
+                return false;
             }
-
-            $response = $this->worker->artifact($meeting, $kind);
-            if ($response === null) {
-                // 404: ainda não existe — ou nunca existirá (sem gravação).
-                $complete = $complete && $graceOver;
-                continue;
+            $manifest = $this->worker->manifest($meeting);
+            if (($manifest['uuid'] ?? null) !== $meeting->uuid
+                || ($manifest['generation'] ?? null) !== $meeting->generation
+                || ! in_array($manifest['status'] ?? null, ['ended', 'failed'], true)) {
+                throw new RuntimeException('Artifact manifest identity or terminal state mismatch');
             }
+            $complete = true;
+            foreach (MidaMeeting::ARTIFACTS as $kind) {
+                $entry = $manifest['artifacts'][$kind] ?? [];
+                if (($entry['status'] ?? null) === 'not_produced') {
+                    $this->receipt($meeting, $kind, ['status' => 'not_produced', 'generation' => $meeting->generation]);
 
-            $path = $meeting->storageDir() . '/' . $kind . $this->extension($kind, (string) $response->header('Content-Type'));
-            $stream = StreamWrapper::getResource($response->toPsrResponse()->getBody());
-            $ok = Storage::disk(self::DISK)->writeStream($path, $stream);
-            if (is_resource($stream)) {
-                fclose($stream);
+                    continue;
+                }
+                if (($entry['status'] ?? null) !== 'ready') {
+                    $complete = false;
+
+                    continue;
+                }
+                $this->validateEntry($kind, $entry);
+                if ($this->expired($meeting, $kind)) {
+                    $complete = false;
+
+                    continue;
+                }
+                $receipt = $meeting->artifact_receipts[$kind] ?? null;
+                if (! $this->verifiedReceipt($meeting, $entry, $receipt)) {
+                    $response = $this->worker->artifact($meeting, $kind);
+                    if ($response === null) {
+                        $complete = false;
+
+                        continue;
+                    }
+                    $path = $meeting->storageDir().'/'.$meeting->generation.'/'.$kind.'-'.$entry['sha256'].$this->extension($kind, $entry['content_type']);
+                    $this->transfer($response->toPsrResponse()->getBody(), $path, $kind, $entry);
+                    $receipt = ['status' => 'ready', 'generation' => $meeting->generation, 'size' => $entry['size'],
+                        'sha256' => $entry['sha256'], 'content_type' => $entry['content_type'], 'path' => $path,
+                        'verified_at' => now()->toIso8601String()];
+                    $this->receipt($meeting, $kind, $receipt);
+                }
+                if ($kind === 'minutes') {
+                    $text = file_get_contents(Storage::disk(self::DISK)->path($receipt['path']));
+                    MeetingMinutes::store($meeting, $text, $meeting->generation, $manifest['usage'] ?? null);
+                    $meeting->refresh();
+                    if (! $meeting->minutes_received_at) {
+                        $complete = false;
+                    }
+                } else {
+                    $meeting->forceFill([$kind.'_path' => $receipt['path']])->save();
+                }
             }
+            $meeting->refresh();
 
-            if (! $ok) {
-                Log::warning("Reunião da Mida {$meeting->uuid}: não foi possível gravar {$kind} no disco; o worker fica com o ficheiro.");
-                $complete = false;
-                continue;
-            }
-
-            $meeting->forceFill([$column => $path])->save();
-        }
-
-        return $complete;
+            return $complete && $this->receiptsIntact($meeting);
+        });
     }
 
-    /** Apaga um ficheiro; true quando já não está lá. */
+    public function receiptsIntact(MidaMeeting $meeting): bool
+    {
+        foreach (MidaMeeting::ARTIFACTS as $kind) {
+            $receipt = $meeting->artifact_receipts[$kind] ?? null;
+            if (! is_array($receipt) || ($receipt['generation'] ?? null) !== $meeting->generation) {
+                return false;
+            }
+            if (($receipt['status'] ?? null) === 'not_produced') {
+                continue;
+            }
+            if (! $this->verifiedReceipt($meeting, $receipt, $receipt)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function verifiedReceipt(MidaMeeting $meeting, array $entry, ?array $receipt): bool
+    {
+        if (! $receipt || ($receipt['status'] ?? null) !== 'ready' || ($receipt['generation'] ?? null) !== $meeting->generation
+            || ($receipt['size'] ?? null) !== ($entry['size'] ?? null) || ($receipt['sha256'] ?? null) !== ($entry['sha256'] ?? null)
+            || ! is_string($receipt['path'] ?? null)
+            || ! str_starts_with($receipt['path'], $meeting->storageDir().'/'.$meeting->generation.'/')) {
+            return false;
+        }
+        $path = Storage::disk(self::DISK)->path($receipt['path']);
+
+        return is_file($path) && filesize($path) === $entry['size'] && hash_equals($entry['sha256'], hash_file('sha256', $path));
+    }
+
+    private function validateEntry(string $kind, array $entry): void
+    {
+        $limit = $kind === 'recording' ? 2 * 1024 * 1024 * 1024 : 16 * 1024 * 1024;
+        if (! is_int($entry['size'] ?? null) || $entry['size'] <= 0 || $entry['size'] > $limit
+            || ! is_string($entry['sha256'] ?? null) || ! preg_match('/^[a-f0-9]{64}$/D', $entry['sha256'])
+            || ! is_string($entry['content_type'] ?? null)) {
+            throw new RuntimeException('Invalid artifact manifest');
+        }
+        $type = strtolower(trim(explode(';', $entry['content_type'])[0]));
+        $allowed = $kind === 'recording' ? ['video/mp4', 'video/webm']
+            : ($kind === 'minutes' ? ['text/markdown', 'text/plain'] : ['text/plain', 'application/json']);
+        if (! in_array($type, $allowed, true)) {
+            throw new RuntimeException('Invalid artifact content type');
+        }
+    }
+
+    /** Temporary and final files share a filesystem; failures never publish a receipt. */
+    protected function transfer(\Psr\Http\Message\StreamInterface $source, string $path, string $kind, array $entry): void
+    {
+        $disk = Storage::disk(self::DISK);
+        if (! $disk->makeDirectory(dirname($path))) {
+            throw new RuntimeException('Artifact directory unavailable');
+        }
+        $temp = $disk->path($path.'.'.Str::uuid().'.part');
+        $output = @fopen($temp, 'xb');
+        if ($output === false) {
+            throw new RuntimeException('Artifact temporary file unavailable');
+        }
+        @chmod($temp, 0600);
+        $hash = hash_init('sha256');
+        $size = 0;
+        try {
+            while (! $source->eof()) {
+                $chunk = $source->read(65536);
+                if ($chunk === '' && ! $source->eof()) {
+                    throw new RuntimeException('Artifact stream interrupted');
+                }
+                $size += strlen($chunk);
+                if ($size > $entry['size']) {
+                    throw new RuntimeException('Artifact stream exceeds manifest size');
+                }
+                hash_update($hash, $chunk);
+                $offset = 0;
+                while ($offset < strlen($chunk)) {
+                    $written = $this->writeChunk($output, substr($chunk, $offset));
+                    if ($written === false || $written === 0) {
+                        throw new RuntimeException('Artifact disk write failed');
+                    }
+                    $offset += $written;
+                }
+            }
+            if ($size !== $entry['size'] || ! hash_equals($entry['sha256'], hash_final($hash))) {
+                throw new RuntimeException('Artifact checksum or size mismatch');
+            }
+            if (! fflush($output) || ! fsync($output)) {
+                throw new RuntimeException('Artifact disk sync failed');
+            }
+            fclose($output);
+            $output = null;
+            $this->validateFormat($temp, $kind, $entry['content_type']);
+            if (! $this->publish($temp, $disk->path($path))) {
+                throw new RuntimeException('Artifact atomic publication failed');
+            }
+        } finally {
+            $source->close();
+            if (is_resource($output)) {
+                fclose($output);
+            }
+            if (is_file($temp)) {
+                @unlink($temp);
+            }
+        }
+    }
+
+    protected function writeChunk($output, string $chunk): int|false
+    {
+        return fwrite($output, $chunk);
+    }
+
+    protected function publish(string $temp, string $target): bool
+    {
+        return @rename($temp, $target);
+    }
+
+    private function validateFormat(string $path, string $kind, string $type): void
+    {
+        if ($kind === 'recording') {
+            $input = fopen($path, 'rb');
+            $head = fread($input, 16);
+            fclose($input);
+            $valid = str_contains($type, 'webm') ? str_starts_with($head, "\x1a\x45\xdf\xa3") : substr($head, 4, 4) === 'ftyp';
+            if (! $valid) {
+                throw new RuntimeException('Artifact video container invalid');
+            }
+
+            return;
+        }
+        $text = file_get_contents($path);
+        if (! mb_check_encoding($text, 'UTF-8') || trim($text) === '') {
+            throw new RuntimeException('Artifact text invalid');
+        }
+        if (str_contains($type, 'json')) {
+            json_decode($text, true, 512, JSON_THROW_ON_ERROR);
+        }
+    }
+
+    private function receipt(MidaMeeting $meeting, string $kind, array $receipt): void
+    {
+        $receipts = $meeting->artifact_receipts ?? [];
+        $receipts[$kind] = $receipt;
+        unset($receipts['_ack']);
+        $meeting->forceFill(['artifact_receipts' => $receipts])->save();
+    }
+
+    private function expired(MidaMeeting $meeting, string $kind): bool
+    {
+        if ($kind === 'minutes') {
+            return false;
+        }
+        $days = (int) config('services.mida_meet.retention.'.($kind === 'recording' ? 'recording_days' : 'transcript_days'), $kind === 'recording' ? 30 : 90);
+
+        return ($meeting->ended_at ?? $meeting->created_at)->lt(now()->subDays($days));
+    }
+
     public function deleteFile(?string $path): bool
     {
-        if (! $path) {
+        if (! $path || ! Storage::disk(self::DISK)->exists($path)) {
             return true;
         }
-
-        $disk = Storage::disk(self::DISK);
-        if (! $disk->exists($path)) {
-            return true;
-        }
-
-        if (! $disk->delete($path)) {
-            Log::warning("Reunião da Mida: o ficheiro {$path} não saiu do disco; fica para o próximo expurgo.");
+        if (! Storage::disk(self::DISK)->delete($path)) {
+            Log::warning('Mida meeting artifact purge failed');
 
             return false;
         }
@@ -96,12 +248,9 @@ class MeetingArtifacts
         return true;
     }
 
-    private function extension(string $kind, string $contentType): string
+    private function extension(string $kind, string $type): string
     {
-        if ($kind === 'recording') {
-            return str_contains($contentType, 'webm') ? '.webm' : '.mp4';
-        }
-
-        return str_contains($contentType, 'json') ? '.json' : '.txt';
+        return $kind === 'recording' ? (str_contains($type, 'webm') ? '.webm' : '.mp4')
+            : ($kind === 'minutes' ? '.md' : (str_contains($type, 'json') ? '.json' : '.txt'));
     }
 }

@@ -5,7 +5,7 @@
 // share mutable state. External services come in through `deps` so tests run with fakes.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { config } from './config.js';
 import * as store from './store.js';
@@ -13,8 +13,9 @@ import * as recall from './recall.js';
 import { chat, tts, createRecognizer } from './azure.js';
 import { searchKb } from './kb.js';
 import { detect, isCommandText } from './wake.js';
-import { generateReport, reportMarkdown } from './report.js';
+import { generateReport, reportMarkdown, bestTranscript, transcriptText } from './report.js';
 import { Outbox } from './outbox.js';
+import { request, consumeResponse, mediaUrlAllowed } from './http.js';
 
 const TERMINAL = new Set(['done', 'fatal', 'cancelled', 'error']);
 const IN_CALL = new Set(['in_call_recording', 'in_call_not_recording']);
@@ -52,6 +53,7 @@ export class Meeting {
         this.countTokens = (n) => { this.meta.usage.llm_tokens += n; };
         this.outbox = new Outbox({
             sid: meta.sid, uuid: meta.uuid || meta.sid, url: meta.callbackUrl || null, token: meta.callbackToken || null,
+            generation: meta.generation || null,
             cfg: config.callbacks, fetchImpl: deps.fetchCallback || fetch,
             onDrop: (item, reason) => this.emit({ kind: 'error', text: `callback ${item.type} #${item.id} dropped: ${reason}`, outbox_drop: true }),
         });
@@ -95,7 +97,7 @@ export class Meeting {
 
     decision(kind, detail) {
         store.append(this.sid, 'decisions.jsonl', { at: new Date().toISOString(), kind, ...detail });
-        log(this.sid, `decision ${kind}${detail.reason ? ': ' + detail.reason : ''}`);
+        log(this.sid, `decision ${kind}`);
         // "none" fires on every utterance without a wake word: it stays in decisions.jsonl, not in callbacks.
         if (kind !== 'none') this.emit({ kind: 'decision', decision: kind, speaker: detail.speaker, text: `${kind}${detail.reason ? ': ' + detail.reason : ''}` });
     }
@@ -104,11 +106,11 @@ export class Meeting {
     emit(ev) {
         this.lastEventAt = new Date().toISOString();
         const clean = Object.fromEntries(Object.entries(ev).filter(([, v]) => v !== undefined && v !== null));
-        this.outbox.event(clean);
+        this.outbox.event({ generation: this.meta.generation || null, ...clean });
     }
 
     error(msg) {
-        log(this.sid, msg);
+        log(this.sid, 'service error recorded');
         this.emit({ kind: 'error', text: String(msg).slice(0, 500) });
     }
 
@@ -132,6 +134,7 @@ export class Meeting {
     state() {
         return {
             uuid: this.meta.uuid || null,
+            generation: this.meta.generation || null,
             status: platformStatus(this.meta.status),
             recall_status: this.meta.status || null,
             bot_id: this.meta.botId || null,
@@ -149,6 +152,60 @@ export class Meeting {
         };
     }
 
+    artifactInfo(kind) {
+        if (this.meta.artifacts?.[kind]?.status === 'not_produced') return { status: 'not_produced', size: null, sha256: null, content_type: kind === 'minutes' ? 'text/markdown' : null };
+        let p, contentType;
+        if (kind === 'recording') { p = this.meta.recording && store.file(this.sid, this.meta.recording); contentType = 'video/mp4'; }
+        else if (kind === 'transcript') { p = store.file(this.sid, 'recall-final.json'); contentType = 'text/plain; charset=utf-8'; if (!fs.existsSync(p)) p = store.file(this.sid, 'live.jsonl'); }
+        else { p = store.file(this.sid, 'report.json'); contentType = 'text/markdown'; }
+        if (!p || !fs.existsSync(p) || fs.statSync(p).size === 0) return { status: kind === 'minutes' && this.meta.reportStatus && this.meta.reportStatus.startsWith('erro') ? 'failed' : 'pending', size: null, sha256: null, content_type: contentType };
+        let data;
+        if (kind === 'recording') {
+            const st = fs.statSync(p); const cache = this.meta.artifactHashes?.[kind];
+            if (cache && cache.size === st.size && cache.mtimeMs === st.mtimeMs) return { status: 'ready', size: st.size, sha256: cache.sha256, content_type: contentType };
+            const h = crypto.createHash('sha256'); const fd = fs.openSync(p, 'r'); const buf = Buffer.allocUnsafe(1024 * 1024); let n;
+            try { do { n = fs.readSync(fd, buf, 0, buf.length, null); if (n) h.update(buf.subarray(0, n)); } while (n); } finally { fs.closeSync(fd); }
+            const sha256 = h.digest('hex'); this.meta.artifactHashes = { ...(this.meta.artifactHashes || {}), [kind]: { size: st.size, mtimeMs: st.mtimeMs, sha256 } }; this.save();
+            return { status: 'ready', size: st.size, sha256, content_type: contentType };
+        }
+        data = fs.readFileSync(p);
+        if (kind === 'minutes') data = Buffer.from(reportMarkdown(JSON.parse(data.toString('utf8')), this.meta), 'utf8');
+        if (kind === 'transcript') { const t = bestTranscript(this.sid, this.meta); data = Buffer.from(transcriptText(t.lines), 'utf8'); }
+        return { status: 'ready', size: data.length, sha256: crypto.createHash('sha256').update(data).digest('hex'), content_type: contentType };
+    }
+
+    manifest() {
+        const saved = this.meta.artifactAck?.generation === this.meta.generation ? this.meta.artifactAck : null;
+        return { uuid: this.meta.uuid || null, generation: this.meta.generation || null, artifacts: Object.fromEntries(['recording', 'transcript', 'minutes'].map((k) => [k, this.artifactInfo(k)])), usage: this.usage(), status: platformStatus(this.meta.status), ack: saved };
+    }
+
+    ackManifest(body) {
+        if (body.generation !== this.meta.generation) throw new Error('generation mismatch');
+        const current = this.manifest();
+        const receipts = body.artifacts || {};
+        for (const kind of ['recording', 'transcript', 'minutes']) {
+            const r = receipts[kind];
+            if (!r || !['ready', 'not_produced'].includes(r.status)) throw new Error(`${kind} must be ready or explicitly not_produced`);
+            const actual = current.artifacts[kind];
+            if (r.status === 'ready' && (actual.status !== 'ready' || Number(r.size) !== actual.size || String(r.sha256).toLowerCase() !== actual.sha256)) throw new Error(`${kind} receipt does not match manifest`);
+            if (r.status === 'not_produced' && actual.status !== 'not_produced') throw new Error(`${kind} is not definitively not_produced`);
+        }
+        this.meta.artifactAck = { generation: this.meta.generation, artifacts: receipts, acknowledgedAt: new Date().toISOString() };
+        this.save();
+    }
+
+    canDelete() {
+        if (!this.meta.artifactAck || this.meta.artifactAck.generation !== this.meta.generation) return false;
+        if (!['ended', 'failed'].includes(platformStatus(this.meta.status))) return false;
+        const current = this.manifest();
+        return ['recording', 'transcript', 'minutes'].every((k) => {
+            const receipt = this.meta.artifactAck.artifacts?.[k];
+            const actual = current.artifacts[k];
+            if (receipt?.status === 'not_produced') return actual.status === 'not_produced';
+            return receipt?.status === 'ready' && actual.status === 'ready' && Number(receipt.size) === actual.size && String(receipt.sha256).toLowerCase() === actual.sha256;
+        });
+    }
+
     /** Recall status changed: record timestamps and tell the platform. */
     onStatus(code, at = new Date().toISOString()) {
         const prev = platformStatus(this.meta.status);
@@ -164,7 +221,7 @@ export class Meeting {
 
     sendState() {
         const { participants, avatars, stt, last_event_at, minutes_status, uuid, ...body } = this.state();
-        this.outbox.send('state', body);
+        this.outbox.send('state', { generation: this.meta.generation || null, ...body });
     }
 
     // ---------- Recall realtime input ----------
@@ -416,7 +473,7 @@ export class Meeting {
     onAvatarMessage(msg) {
         if (msg.type === 'ended' && this.speakDone?.id === msg.id) this.speakDone.resolve();
         if (msg.type === 'ready') this.maybeGreet();
-        if (msg.type === 'log') log(this.sid, `avatar: ${String(msg.text).replace(/[\r\n\u2028\u2029]+/g, ' ').slice(0, 200)}`);
+        if (msg.type === 'log') log(this.sid, 'avatar diagnostic received');
     }
 
     setState(state) {
@@ -527,26 +584,34 @@ export class Meeting {
         const m = recall.mediaUrls(bot);
         if (m.transcript && !this.meta.recallTranscript) {
             try {
-                const res = await this.deps.fetchMedia(m.transcript);
+                if (this.deps.fetchMedia === fetch && !mediaUrlAllowed(m.transcript)) throw new Error('media host not allowed');
+                const res = await request(this.deps.fetchMedia, m.transcript, {}, { timeoutMs: 30000, maxBytes: 16 * 1024 * 1024 });
                 if (res.ok) {
-                    store.writeJson(this.sid, 'recall-final.json', await res.json());
+                    const text = await res.text(); if (Buffer.byteLength(text, 'utf8') > 16 * 1024 * 1024) throw new Error('transcript exceeds 16 MiB');
+                    store.writeJson(this.sid, 'recall-final.json', JSON.parse(text));
                     this.meta.recallTranscript = true;
                     this.save();
                 }
-            } catch (e) { this.error('transcript download failed: ' + e.message); }
+            } catch { this.error('transcript download failed'); }
         }
         if (m.video && !this.meta.recording) {
             try {
-                const res = await this.deps.fetchMedia(m.video);
-                if (res.ok) {
+                if (this.deps.fetchMedia === fetch && !mediaUrlAllowed(m.video)) throw new Error('media host not allowed');
+                await consumeResponse(this.deps.fetchMedia, m.video, {}, { timeoutMs: 30 * 60 * 1000 }, async (res, signal) => {
+                if (res.ok && res.body) {
                     const tmp = store.file(this.sid, 'recording.mp4.part');
-                    await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(tmp, { mode: 0o600 }));
+                    let total = 0;
+                    const bounded = new Transform({ transform(chunk, _enc, cb) { total += chunk.length; if (total > 2 * 1024 * 1024 * 1024) cb(new Error('recording exceeds 2 GiB')); else cb(null, chunk); } });
+                    await pipeline(Readable.fromWeb(res.body), bounded, fs.createWriteStream(tmp, { mode: 0o600 }), { signal });
+                    const fd = fs.openSync(tmp, 'r+');
+                    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
                     fs.renameSync(tmp, store.file(this.sid, 'recording.mp4'));
                     this.meta.recording = 'recording.mp4';
                     this.save();
                     log(this.sid, 'recording downloaded');
                 }
-            } catch (e) { this.error('recording download failed: ' + e.message); }
+                });
+            } catch { this.error('recording download failed'); }
         }
         if (this.meta.finalReport) {
             if (!this.meta.recording) {
@@ -584,9 +649,20 @@ export class Meeting {
             log(this.sid, `report generated (${trigger}, source ${report.source}, ${report.lines} lines, ${report.blocks} blocks)`);
         } catch (e) {
             this.meta.reportStatus = 'erro: ' + e.message.slice(0, 200);
-            log(this.sid, 'report failed: ' + e.message);
+            log(this.sid, 'report generation failed');
         }
         this.save();
+    }
+
+    async retryMinutes() {
+        if (!['ended', 'failed'].includes(platformStatus(this.meta.status))) throw new Error('meeting is not terminal');
+        if (this.meta.reportStatus === 'pronta' || this.meta.artifactAck) throw new Error('minutes already finalized');
+        if ((this.meta.manualReportRetries || 0) >= 3) throw new Error('manual minutes retry limit reached');
+        this.meta.manualReportRetries = (this.meta.manualReportRetries || 0) + 1;
+        this.meta.finalReport = false; this.meta.reportStatus = null; this.meta.reportAt = null;
+        this.save(); await this.makeReport('manual retry');
+        if (this.meta.reportStatus === 'pronta') this.sendMinutes();
+        this.sendState();
     }
 
     /** Minutes callback: the merged 15-minute-block minutes, as markdown text plus structured lists. */
@@ -594,6 +670,7 @@ export class Meeting {
         const r = store.readJson(this.sid, 'report.json');
         if (!r) return;
         this.outbox.send('minutes', {
+            generation: this.meta.generation || null,
             transcript_ready: !!this.meta.recallTranscript,
             source: r.source,
             title: r.titulo,

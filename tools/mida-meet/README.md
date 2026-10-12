@@ -1,4 +1,10 @@
-# mida-meet worker (LF-100512 P2)
+# mida-meet worker (LF-100512 P3)
+
+Phase 1 protocol: every meeting has a durable generation UUID. State, events, minutes, manifests and
+ACKs carry it. Deletion requires a terminal meeting and current-generation checksummed artifact ACKs.
+Ambiguous bot creation is marked `creation_unknown` and requires `/reconcile` with Recall metadata
+verification. Release receipts are stored under `DATA_DIR/releases` so DELETE can be retried safely.
+Retention leaves unacknowledged artifacts in place and reports blocked cleanup.
 
 The real-time half of «Mida nas reuniões». The platform (lf-seguros-web) owns meetings, permissions, pages,
 events, minutes, email, costs and retention; this Node service owns only what needs a long-lived process:
@@ -39,18 +45,25 @@ Creating, retries and failures:
   then `201 {bot_id, avatar_url, existing: true}` once the bot exists. A repeat never creates a second bot.
 - Every repeat also replaces the stored `callback_url` and `callback_token`, so a rotated token takes effect at
   once, even for callbacks already queued.
-- After `failed` (Recall refused the bot, Recall `fatal`, or the bot was deleted at Recall), a POST with the
-  same uuid creates a new bot in a clean session. The old session's files move to
+- After `failed`, the same generation is refused (`409`). A fresh generation can use the same UUID only
+  after the old generation's complete artifact manifest has been acknowledged. Released UUIDs and
+  archived generations cannot be reused. The old session's files move to
   `DATA_DIR/meetings/<sid>/sessions/<n>/`. Artifacts and minutes only ever come from the current session.
 
-Retention: `DELETE` removes everything at once, including callbacks still queued, so the platform should call it only after it has received the `minutes` (and copied the artifacts). A daily sweep deletes meetings that have been `ended` or
-`failed` for longer than `MIDA_MEET_RETENTION_DAYS`. Meeting folders are `0700` and their files `0600`
+Retention: `DELETE` and the daily sweep require a terminal meeting and checksummed artifact ACKs for
+the current generation. Missing/pending/failed artifacts block deletion, including after the TTL;
+the platform must copy and verify them first. Meeting folders are `0700` and their files `0600`
 (they hold the callback token).
 
 Recall entry points:
-- `POST /webhook/recall?token=$WEBHOOK_SECRET&sid=…` and `/ws/recall` use the same token. Recall does not
-  sign these calls, so the secret in the URL is the gate: it is compared in constant time, and a missing or
-  wrong secret gets `401`.
+- `POST /webhook/recall?sid=…&generation=…` and `/ws/recall?sid=…&generation=…` verify Recall's
+  `webhook-id`, `webhook-timestamp` and `webhook-signature` against the workspace verification secret
+  (`WEBHOOK_SECRET`, `whsec_…`). HTTP signs the exact raw body; websocket upgrades sign an empty body.
+  Timestamps must be within five minutes. A durable replay cache suppresses duplicate HTTP deliveries
+  and refuses repeated websocket upgrades. Dispatch failures remain retryable; payloads must match
+  the bot, sid and generation. See [Recall authentication](https://docs.recall.ai/docs/authenticating-requests-from-recallai).
+  Unsigned query-token authentication requires `MIDA_MEET_ALLOW_UNSIGNED_RECALL=1` and a localhost
+  `PUBLIC_URL`; it is only for synthetic local tests. Do not enable it on a shared service.
 - `/avatar?s=…&t=…` and `/ws/avatar` use a per-meeting avatar token. The page gets mp3 and visemes, never a
   key. The token stops working once the meeting is `ended` or `failed`: open sockets are closed and both the
   page and a reconnect are refused.
@@ -186,13 +199,19 @@ docker build -t mida-meet-worker . # image (node:20-alpine, HEALTHCHECK on /heal
 ## Tests
 
 ```bash
-node --test tools/mida-meet/test/   # Node 20 (the Docker image's version), from the repo root
-cd tools/mida-meet && npm test      # any Node >= 20 (Node >= 21 no longer accepts a directory argument)
+node tools/mida-meet/scripts/test-runner.mjs  # from the repo root, supported Node runtime (Docker: 24)
+cd tools/mida-meet && npm test
 ```
 
 No network: Recall and Azure are fakes (`test-support/harness.mjs`), the platform is a local HTTP server.
 `test/api.test.mjs` (auth, create → state callbacks, actions routing, artifacts), `test/lifecycle.test.mjs`
 (Recall secrets, 202/token rotation, clean session after failure, usage after minutes, recording retry,
 deleted bot, DELETE + TTL sweep, URL rules, capacity, file modes, avatar token after the end, KB reload),
-`test/config.test.mjs` (blank env), `test/outbox.test.mjs` (retry, order, restart, drop rules), `test/replay.mjs` (two meetings at once from the recorded streams in
-`test/fixtures/`, regenerated with `node scripts/make-replay-fixtures.mjs`), `test/invites.test.mjs`.
+`test/config.test.mjs` (blank env), `test/outbox.test.mjs` (retry, order, restart, drop rules),
+`test/replay.mjs` (two concurrent, fully synthetic signed streams), `test/invites.test.mjs`,
+`test/phase1.test.mjs` (signature/replay/binding/ACK/reconciliation/corruption), `test/http.test.mjs`
+(bounded providers and callback privacy), and `test/restart.test.mjs` (separate Node processes,
+abrupt termination, replay/outbox recovery, ambiguous creation and automatic minutes finalization).
+
+Phase 1 is a local checkpoint. It does not authorize shared infrastructure, provider calls, real meetings
+or a deployment. The implementation report records remaining findings and the NOT READY decision.

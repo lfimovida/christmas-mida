@@ -5,15 +5,16 @@ namespace App\Http\Controllers;
 use App\Jobs\CopyMidaMeetingArtifacts;
 use App\Models\MidaMeeting;
 use App\Models\MidaMeetingEvent;
-use App\Services\EmailNotificationService;
+use App\Services\MidaMeet\MeetingLock;
+use App\Services\MidaMeet\MeetingMinutes;
 use App\Services\MidaMeet\MeetingState;
 use App\Support\ReleaseClientEarly;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 /**
@@ -48,15 +49,21 @@ class MidaMeetCallbackController extends Controller
     /** POST …/events — {uuid, events: [{seq, at, kind, text, speaker?, confidence?, …}]}. */
     public function events(Request $request, string $uuid): JsonResponse
     {
+        if ((int) $request->header('Content-Length', 0) > 4 * 1024 * 1024) {
+            return response()->json(['error' => 'payload_too_large'], 413);
+        }
         $meeting = $this->meeting($request, $uuid);
         if ($duplicate = $this->duplicate($request, $meeting)) {
             return $duplicate;
         }
 
         $payload = $request->json()->all();
+        if (! $this->generationMatches($meeting, $payload['generation'] ?? null)) {
+            return response()->json(['error' => 'generation'], 409);
+        }
         $events = array_is_list($payload) ? $payload : ($payload['events'] ?? null);
         if (! is_array($events) || count($events) > self::MAX_BATCH) {
-            return response()->json(['error' => 'invalid', 'details' => 'events tem de ser uma lista (máx. ' . self::MAX_BATCH . ')'], 422);
+            return response()->json(['error' => 'invalid', 'details' => 'events tem de ser uma lista (máx. '.self::MAX_BATCH.')'], 422);
         }
 
         $now = now();
@@ -70,7 +77,7 @@ class MidaMeetCallbackController extends Controller
             $text = is_scalar($e['text'] ?? null) ? (string) $e['text'] : '';
             // `decision` traz o tipo à parte (addressed, answer, proactive-skip…).
             if ($kind === 'decision' && is_string($e['decision'] ?? null) && $e['decision'] !== '') {
-                $text = '[' . mb_substr($e['decision'], 0, 40) . '] ' . $text;
+                $text = '['.mb_substr($e['decision'], 0, 40).'] '.$text;
             }
             $confidence = is_numeric($e['confidence'] ?? null) ? max(0, min(1, (float) $e['confidence'])) : null;
 
@@ -87,12 +94,22 @@ class MidaMeetCallbackController extends Controller
         }
 
         $stored = 0;
-        DB::transaction(function () use ($rows, &$stored) {
+        $purged = false;
+        MeetingLock::run($meeting->id, function () use ($rows, &$stored, &$purged, $meeting) {
+            $current = MidaMeeting::whereKey($meeting->id)->first();
+            if (! $current || $current->data_purged_at) {
+                $purged = true;
+
+                return;
+            }
             foreach (array_chunk($rows, 100) as $chunk) {
                 // (meeting_id, seq) é único: um lote repetido não duplica.
                 $stored += MidaMeetingEvent::insertOrIgnore($chunk);
             }
         });
+        if ($purged) {
+            return response()->json(['error' => 'gone'], 410);
+        }
 
         $meeting->forceFill(['last_callback_at' => now()])->saveQuietly();
         $this->markDelivered($request, $meeting);
@@ -103,6 +120,9 @@ class MidaMeetCallbackController extends Controller
     /** POST …/state — {status, recall_status?, bot_id?, started_at?, ended_at?, muted?, suggestions?, participants?, usage?, error?}. */
     public function state(Request $request, string $uuid): JsonResponse
     {
+        if ((int) $request->header('Content-Length', 0) > 4 * 1024 * 1024) {
+            return response()->json(['error' => 'payload_too_large'], 413);
+        }
         $meeting = $this->meeting($request, $uuid);
         if ($duplicate = $this->duplicate($request, $meeting)) {
             return $duplicate;
@@ -118,6 +138,9 @@ class MidaMeetCallbackController extends Controller
             return response()->json(['error' => 'invalid', 'details' => $validator->errors()], 422);
         }
         $data = $request->json()->all();
+        if (! $this->generationMatches($meeting, $data['generation'] ?? null)) {
+            return response()->json(['error' => 'generation'], 409);
+        }
 
         $result = MeetingState::apply($meeting, $data);
 
@@ -141,12 +164,18 @@ class MidaMeetCallbackController extends Controller
     /** POST …/minutes — {transcript_ready, minutes_text, decisions[], tasks[{text, owner, due}|string], …}. */
     public function minutes(Request $request, string $uuid): JsonResponse
     {
+        if ((int) $request->header('Content-Length', 0) > 4 * 1024 * 1024) {
+            return response()->json(['error' => 'payload_too_large'], 413);
+        }
         $meeting = $this->meeting($request, $uuid);
         if ($duplicate = $this->duplicate($request, $meeting)) {
             return $duplicate;
         }
 
         $data = $request->json()->all();
+        if (! $this->generationMatches($meeting, $data['generation'] ?? null)) {
+            return response()->json(['error' => 'generation'], 409);
+        }
         if (! is_string($data['minutes_text'] ?? null) || trim($data['minutes_text']) === '') {
             return response()->json(['error' => 'invalid', 'details' => 'minutes_text em falta'], 422);
         }
@@ -159,34 +188,25 @@ class MidaMeetCallbackController extends Controller
 
         // Um email por ata, mesmo que o pedido se repita com outra entrega.
         $usage = is_array($data['usage'] ?? null) ? MeetingState::usage($data['usage']) : null;
-        $first = DB::transaction(function () use ($meeting, $text, $usage) {
-            $locked = MidaMeeting::whereKey($meeting->id)->lockForUpdate()->first();
-            $first = $locked->minutes_received_at === null;
-            $fill = ['minutes' => $text, 'minutes_received_at' => $locked->minutes_received_at ?? now(), 'last_callback_at' => now()];
-            if ($usage !== null) {
-                // A ata gasta tokens: o usage que vem com ela soma-se à sessão.
-                $fill['usage'] = MidaMeeting::mergeUsage($locked->usage, $usage);
-            }
-            $locked->forceFill($fill)->save();
-
-            return $first;
-        });
+        if (is_array($usage) && isset($usage['session']) && $usage['session'] !== $meeting->generation) {
+            return response()->json(['error' => 'generation'], 409);
+        }
+        if ($usage !== null) {
+            $usage['session'] ??= $meeting->generation;
+        }
+        $stored = MeetingMinutes::store($meeting, $text, (string) $data['generation'], $usage);
+        if (($stored['reason'] ?? null) === 'generation') {
+            return response()->json(['error' => 'generation'], 409);
+        }
+        if (($stored['reason'] ?? null) === 'empty') {
+            return response()->json(['error' => 'invalid'], 422);
+        }
+        $first = (bool) ($stored['stored'] ?? false);
 
         $meeting->refresh();
 
         if ($first) {
-            try {
-                // Só o aviso e o link, nunca o texto: a ata fica atrás da
-                // MidaMeetingPolicy (as Definições de Email podem juntar
-                // destinatários que não têm acesso à reunião).
-                EmailNotificationService::send('mida_meeting_minutes', [
-                    'title' => $meeting->title,
-                    'date' => ($meeting->started_at ?? $meeting->created_at)?->timezone(config('app.timezone'))->format('d/m/Y H:i'),
-                    'url' => route('mida-meetings.show', $meeting->uuid),
-                ], $meeting);
-            } catch (\Throwable $e) {
-                Log::warning("Reunião da Mida {$meeting->uuid}: email da ata não enviado — {$e->getMessage()}");
-            }
+            MeetingMinutes::retryNotification($meeting);
         }
 
         if ($meeting->status === MidaMeeting::STATUS_ENDED) {
@@ -209,10 +229,10 @@ class MidaMeetCallbackController extends Controller
             if (is_array($item)) {
                 $parts = [trim((string) ($item['text'] ?? ''))];
                 if (! empty($item['owner'])) {
-                    $parts[] = 'responsável: ' . trim((string) $item['owner']);
+                    $parts[] = 'responsável: '.trim((string) $item['owner']);
                 }
                 if (! empty($item['due'])) {
-                    $parts[] = 'prazo: ' . trim((string) $item['due']);
+                    $parts[] = 'prazo: '.trim((string) $item['due']);
                 }
 
                 return $parts[0] === '' ? '' : implode(' — ', $parts);
@@ -226,7 +246,7 @@ class MidaMeetCallbackController extends Controller
                 return $i !== '' && ! str_contains($text, explode(' — ', $i)[0]);
             }));
             if ($items !== []) {
-                $text .= "\n\n{$heading}\n" . implode("\n", array_map(fn ($i) => "- {$i}", $items));
+                $text .= "\n\n{$heading}\n".implode("\n", array_map(fn ($i) => "- {$i}", $items));
             }
         }
 
@@ -258,7 +278,7 @@ class MidaMeetCallbackController extends Controller
         }
 
         // Por reunião e por endpoint: o id de uma reunião não silencia outra.
-        return 'mida-meet:delivery:' . $meeting->id . ':' . $request->route()->getActionMethod() . ':' . sha1($id);
+        return 'mida-meet:delivery:'.$meeting->id.':'.$request->route()->getActionMethod().':'.sha1($id);
     }
 
     /**
@@ -278,10 +298,17 @@ class MidaMeetCallbackController extends Controller
 
     private function meeting(Request $request, string $uuid): MidaMeeting
     {
+        $raw = $request->getContent();
+        if (strlen($raw) > 4 * 1024 * 1024) {
+            abort(response()->json(['error' => 'payload_too_large'], 413));
+        }
         $meeting = MidaMeeting::where('uuid', $uuid)->first();
 
         // 410 só quando a reunião já não existe: o worker descarta o envio.
         if (! $meeting) {
+            abort(response()->json(['error' => 'gone'], 410));
+        }
+        if ($meeting->data_purged_at !== null) {
             abort(response()->json(['error' => 'gone'], 410));
         }
         if (! $meeting->callbackTokenMatches($request->bearerToken())) {
@@ -289,5 +316,13 @@ class MidaMeetCallbackController extends Controller
         }
 
         return $meeting;
+    }
+
+    private function generationMatches(MidaMeeting $meeting, mixed $generation): bool
+    {
+        // Legacy rows have no generation and are fail-closed until explicitly
+        // migrated; modern callbacks must carry the UUID at the top level.
+        return is_string($meeting->generation) && Str::isUuid($meeting->generation)
+            && is_string($generation) && hash_equals($meeting->generation, $generation);
     }
 }

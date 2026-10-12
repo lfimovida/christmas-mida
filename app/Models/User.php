@@ -4,22 +4,20 @@ namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 
+use App\Casts\PasswordCast;
+use App\Notifications\CustomResetPasswordNotification;
+use App\Services\Academy\AcademyConsultantContractService;
+use App\Support\AccountDeletionGuard;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Facades\Log;
 use Spatie\Permission\Traits\HasRoles;
-use App\Notifications\CustomResetPasswordNotification;
-use App\Casts\PasswordCast;
-use App\Services\Academy\AcademyConsultantContractService;
-use App\Models\Supervision;
-use App\Support\AccountDeletionGuard;
-
 
 class User extends Authenticatable
 {
-    use HasFactory, Notifiable, HasRoles {
+    use HasFactory, HasRoles, Notifiable {
         HasRoles::assignRole as protected spatieAssignRole;
         HasRoles::syncRoles as protected spatieSyncRoles;
     }
@@ -65,7 +63,7 @@ class User extends Authenticatable
         $base = \Illuminate\Support\Str::slug($name);
 
         if ($base === '' || ctype_digit($base)) {
-            $base = $ignoreId !== null ? 'consultor-' . $ignoreId : 'consultor';
+            $base = $ignoreId !== null ? 'consultor-'.$ignoreId : 'consultor';
         }
 
         $slug = $base;
@@ -75,7 +73,7 @@ class User extends Authenticatable
             ->where('microsite_slug', $slug)
             ->when($ignoreId !== null, fn ($q) => $q->where('id', '!=', $ignoreId))
             ->exists()) {
-            $slug = $base . '-' . $suffix++;
+            $slug = $base.'-'.$suffix++;
         }
 
         return $slug;
@@ -230,7 +228,7 @@ class User extends Authenticatable
             $digits = substr($digits, 2);
         }
         if (strlen($digits) === 9) {
-            $digits = '351' . $digits;
+            $digits = '351'.$digits;
         }
 
         // E.164: no máximo 15 dígitos; menos de 10 não é um número completo.
@@ -339,6 +337,11 @@ class User extends Authenticatable
         // pagamentos e processos. Nenhum caminho apaga uma conta que os tenha.
         static::deleting(function ($user) {
             AccountDeletionGuard::assertDeletable($user, ['via' => 'User::deleting']);
+            // mida_* uses MyISAM, so the nullable relation is maintained by
+            // application lifecycle rather than a database FK cascade.
+            \Illuminate\Support\Facades\DB::table('mida_meetings')
+                ->where('requested_by', $user->getKey())
+                ->update(['requested_by' => null]);
         });
 
         // AGGRESSIVELY prevent password rehashing - this is critical
@@ -346,13 +349,13 @@ class User extends Authenticatable
             if ($user->isDirty('password')) {
                 $originalPassword = $user->getOriginal('password');
                 $newPassword = $user->getAttribute('password');
-                
+
                 // Get route name for checking legitimate password changes
                 $route = request()?->route()?->getName() ?? 'unknown';
-                
+
                 // Allow legitimate password changes from password reset and password update routes
                 $isLegitimatePasswordChange = in_array($route, ['password.store', 'password.update']);
-                
+
                 // If this is a legitimate password change, skip the blocking logic
                 if ($isLegitimatePasswordChange) {
                     // Log the legitimate password change and allow it to proceed
@@ -367,7 +370,7 @@ class User extends Authenticatable
                         // Check if both are bcrypt hashes
                         $originalIsHash = strlen($originalPassword) === 60 && str_starts_with($originalPassword, '$2');
                         $newIsHash = strlen($newPassword) === 60 && str_starts_with($newPassword, '$2');
-                        
+
                         // If both are hashes and they're the same, PREVENT the update
                         if ($originalIsHash && $newIsHash && $originalPassword === $newPassword) {
                             $user->attributes['password'] = $originalPassword;
@@ -375,9 +378,10 @@ class User extends Authenticatable
                             Log::warning('Password rehashing blocked - same hash detected', [
                                 'user_id' => $user->id,
                             ]);
+
                             return;
                         }
-                        
+
                         // If original is a hash but new is different hash (rehashing attempt), BLOCK IT
                         if ($originalIsHash && $newIsHash && $originalPassword !== $newPassword) {
                             // This means password is being rehashed without user action - BLOCK IT
@@ -390,17 +394,18 @@ class User extends Authenticatable
                                 'route' => $route,
                                 'controller' => debug_backtrace()[5]['class'] ?? 'unknown',
                             ]);
+
                             return;
                         }
                     }
                 }
-                
+
                 // If password is being set to an empty value, prevent it
-                if (empty($newPassword) && !$user->exists) {
+                if (empty($newPassword) && ! $user->exists) {
                     // Only allow empty passwords for new users (they'll set it later)
                     return;
                 }
-                
+
                 if (empty($newPassword) && $user->exists) {
                     // Don't allow clearing passwords for existing users
                     $user->attributes['password'] = $originalPassword;
@@ -408,16 +413,17 @@ class User extends Authenticatable
                     Log::warning('Attempt to clear password prevented', [
                         'user_id' => $user->id,
                     ]);
+
                     return;
                 }
-                
+
                 // Log legitimate password changes
-                $isCreating = !$user->exists;
+                $isCreating = ! $user->exists;
                 $stackTrace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 15);
-                
+
                 $controller = null;
                 $method = null;
-                
+
                 foreach ($stackTrace as $trace) {
                     if (isset($trace['class']) && str_contains($trace['class'], 'Controller')) {
                         $controller = class_basename($trace['class']);
@@ -425,7 +431,7 @@ class User extends Authenticatable
                         break;
                     }
                 }
-                
+
                 Log::info('PASSWORD CHANGE DETECTED', [
                     'user_id' => $user->id,
                     'is_creating' => $isCreating,
@@ -454,7 +460,7 @@ class User extends Authenticatable
                         ->purgeIdDocument($contract, AcademyConsultantContract::PURGE_USER_DELETED)
                 );
             } catch (\Throwable $e) {
-                Log::warning('Falha ao purgar o BI/CC do contrato de Academia ao apagar o utilizador: ' . $e->getMessage());
+                Log::warning('Falha ao purgar o BI/CC do contrato de Academia ao apagar o utilizador: '.$e->getMessage());
             }
         });
     }
@@ -473,7 +479,6 @@ class User extends Authenticatable
     {
         return $this->hasMany(User::class, 'entry_responsible_id');
     }
-
 
     public function supervisor()
     {
@@ -521,7 +526,7 @@ class User extends Authenticatable
         $activeRows = fn () => Supervision::where('start_date', '<=', $date)
             ->where(function ($q) use ($date) {
                 $q->whereNull('end_date')
-                  ->orWhere('end_date', '>=', $date);
+                    ->orWhere('end_date', '>=', $date);
             });
         // A row naming the person as their own supervisor is not evidence of
         // anyone's team: counting it would take them out of their real
@@ -636,12 +641,13 @@ class User extends Authenticatable
     public function canViewUserPerformance($targetUserId)
     {
         $teamMembers = $this->getTeamMembers();
+
         return $teamMembers->contains('id', $targetUserId);
     }
 
     public function visiblePolicies($endDate = null)
     {
-        $query = !$this->unlock_start_date
+        $query = ! $this->unlock_start_date
         ? $this->policies()->with(['paymentSplitting', 'insuranceType', 'user', 'priceHistory'])
         : $this->policies()->with(['paymentSplitting', 'insuranceType', 'user', 'priceHistory'])->where('start_date', '>=', $this->unlock_start_date);
 
@@ -654,16 +660,16 @@ class User extends Authenticatable
 
     public function visiblePoliciesUpToDate(Carbon $date)
     {
-        return !$this->unlock_start_date
+        return ! $this->unlock_start_date
             ? $this->policies
             : $this->policies()
-            ->where('start_data' ,'<=', $date)
-            ->where('start_date', '>=', $this->unlock_start_date);
+                ->where('start_data', '<=', $date)
+                ->where('start_date', '>=', $this->unlock_start_date);
     }
 
     public function lostPolicies()
     {
-        return !$this->unlock_start_date
+        return ! $this->unlock_start_date
             ? $this->policies()->whereRaw('1 = 0')
             : $this->policies()->where('start_date', '<', $this->unlock_start_date);
     }
@@ -678,7 +684,8 @@ class User extends Authenticatable
         return $this->hasMany(CommissionPolicy::class);
     }
 
-    public function fundings() {
+    public function fundings()
+    {
         return $this->hasMany(Funding::class);
     }
 
@@ -702,7 +709,7 @@ class User extends Authenticatable
     public function withinPostTrainingWindow(int $days = 30): bool
     {
         $trainee = $this->academyTrainee;
-        if (!$trainee || !$trainee->training_end_date) {
+        if (! $trainee || ! $trainee->training_end_date) {
             return false;
         }
         $end = $trainee->training_end_date;
@@ -710,6 +717,7 @@ class User extends Authenticatable
         if ($end->greaterThan($now)) {
             return false;
         }
+
         return $end->greaterThanOrEqualTo($now->copy()->subDays($days));
     }
 }

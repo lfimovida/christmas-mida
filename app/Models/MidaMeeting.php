@@ -2,9 +2,12 @@
 
 namespace App\Models;
 
+use App\Services\MidaMeet\MeetingLock;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 /**
  * LF-100512 — uma reunião a que a Mida foi enviada. Uma linha por reunião:
@@ -16,10 +19,47 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 class MidaMeeting extends Model
 {
+    protected static function booted(): void
+    {
+        static::creating(function (self $meeting): void {
+            $meeting->generation ??= (string) Str::uuid();
+        });
+        static::deleting(function (self $meeting): void {
+            $meeting->forceFill(['data_purged_at' => now()])->saveQuietly();
+            // MyISAM does not cascade; never leave event rows behind.
+            $meeting->events()->delete();
+            foreach (['recording_path', 'transcript_path'] as $field) {
+                $path = $meeting->{$field};
+                if ($path !== null && str_starts_with($path, $meeting->storageDir().'/') && ! str_contains($path, '..') && ! Storage::disk('local')->delete($path) && Storage::disk('local')->exists($path)) {
+                    throw new \RuntimeException('meeting artifact cleanup failed');
+                }
+            }
+            foreach ((array) $meeting->artifact_receipts as $receipt) {
+                $path = is_array($receipt) ? ($receipt['path'] ?? null) : null;
+                if (is_string($path) && str_starts_with($path, $meeting->storageDir().'/') && ! str_contains($path, '..') && ! Storage::disk('local')->delete($path) && Storage::disk('local')->exists($path)) {
+                    throw new \RuntimeException('meeting artifact cleanup failed');
+                }
+            }
+        });
+    }
+
+    public function delete(): ?bool
+    {
+        if (! $this->exists) {
+            return null;
+        }
+
+        return MeetingLock::run($this->id, fn () => parent::delete());
+    }
+
     public const STATUS_SCHEDULED = 'scheduled';
+
     public const STATUS_JOINING = 'joining';
+
     public const STATUS_LIVE = 'live';
+
     public const STATUS_ENDED = 'ended';
+
     public const STATUS_FAILED = 'failed';
 
     public const STATUSES = [
@@ -69,10 +109,10 @@ class MidaMeeting extends Model
     public const ARTIFACTS = ['recording', 'transcript', 'minutes'];
 
     protected $fillable = [
-        'uuid', 'title', 'platform', 'join_url', 'status', 'variant', 'requested_by',
+        'uuid', 'generation', 'title', 'platform', 'join_url', 'status', 'variant', 'requested_by',
         'bot_id', 'callback_token_hash', 'callback_token_pending', 'started_at', 'ended_at', 'muted',
-        'suggestions_enabled', 'participants', 'usage', 'minutes', 'minutes_received_at',
-        'transcript_path', 'recording_path', 'worker_released_at', 'final_state_at', 'last_callback_at', 'previous_minutes',
+        'suggestions_enabled', 'participants', 'usage', 'artifact_receipts', 'minutes', 'minutes_received_at',
+        'transcript_path', 'recording_path', 'worker_released_at', 'final_state_at', 'last_callback_at', 'previous_minutes', 'data_purged_at', 'notification_attempts', 'notification_last_attempt_at', 'notification_sent_at', 'notification_last_error', 'creation_requires_reconciliation',
     ];
 
     protected $hidden = ['join_url', 'callback_token_hash', 'callback_token_pending'];
@@ -81,6 +121,7 @@ class MidaMeeting extends Model
     {
         return [
             'join_url' => 'encrypted',
+            'generation' => 'string',
             'callback_token_pending' => 'encrypted',
             'started_at' => 'datetime',
             'ended_at' => 'datetime',
@@ -92,6 +133,12 @@ class MidaMeeting extends Model
             'suggestions_enabled' => 'boolean',
             'participants' => 'array',
             'usage' => 'array',
+            'artifact_receipts' => 'array',
+            'data_purged_at' => 'datetime',
+            'notification_attempts' => 'integer',
+            'notification_last_attempt_at' => 'datetime',
+            'notification_sent_at' => 'datetime',
+            'creation_requires_reconciliation' => 'boolean',
         ];
     }
 
@@ -151,19 +198,31 @@ class MidaMeeting extends Model
     public static function mergeUsage(?array $stored, array $incoming): array
     {
         $sessions = array_values(array_filter((array) ($stored['sessions'] ?? []), 'is_array'));
-        $current = $sessions === [] ? null : $sessions[count($sessions) - 1];
         $entry = array_intersect_key($incoming, array_flip([...self::USAGE_COUNTERS, 'session', 'variant']));
-
-        if ($current === null) {
+        $session = array_key_exists('session', $entry) ? (string) $entry['session'] : '__legacy';
+        $index = null;
+        foreach ($sessions as $i => $saved) {
+            if ((string) ($saved['session'] ?? '__legacy') === $session) {
+                $index = $i;
+                break;
+            }
+        }
+        if ($index === null) {
             $sessions[] = $entry;
+            $index = count($sessions) - 1;
         } else {
-            $newSession = array_key_exists('session', $incoming) || array_key_exists('session', $current)
-                ? ($incoming['session'] ?? null) !== ($current['session'] ?? null)
-                : collect(self::USAGE_COUNTERS)->contains(fn ($k) => isset($incoming[$k], $current[$k]) && $incoming[$k] < $current[$k]);
-            if ($newSession) {
-                $sessions[] = $entry;
-            } else {
-                $sessions[count($sessions) - 1] = $entry + $current;
+            foreach (self::USAGE_COUNTERS as $key) {
+                if (isset($sessions[$index][$key]) || isset($entry[$key])) {
+                    $old = $sessions[$index][$key] ?? 0;
+                    $new = $entry[$key] ?? 0;
+                    $value = max($old + 0, $new + 0);
+                    $sessions[$index][$key] = is_int($old) && is_int($new) ? (int) $value : $value;
+                }
+            }
+            foreach (['session', 'variant'] as $key) {
+                if (array_key_exists($key, $entry)) {
+                    $sessions[$index][$key] = $entry[$key];
+                }
             }
         }
 
@@ -210,6 +269,6 @@ class MidaMeeting extends Model
     /** A pasta da reunião no disco `local`. */
     public function storageDir(): string
     {
-        return 'mida-meetings/' . $this->uuid;
+        return 'mida-meetings/'.$this->uuid;
     }
 }

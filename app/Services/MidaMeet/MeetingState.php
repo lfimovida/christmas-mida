@@ -5,7 +5,6 @@ namespace App\Services\MidaMeet;
 use App\Models\MidaMeeting;
 use App\Models\MidaMeetingEvent;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 
 /**
  * LF-100512 — aplica um estado do worker a uma reunião. Um só caminho para o
@@ -21,10 +20,16 @@ class MeetingState
      */
     public static function apply(MidaMeeting $meeting, array $data): array
     {
-        $result = DB::transaction(function () use ($meeting, $data) {
-            /** @var MidaMeeting $locked */
-            $locked = MidaMeeting::whereKey($meeting->id)->lockForUpdate()->first();
+        $mutex = MeetingLock::acquire($meeting->id);
+        try {
+            $locked = MidaMeeting::whereKey($meeting->id)->first();
+            if (! $locked || $locked->data_purged_at || ! isset($data['generation']) || ! hash_equals((string) $locked->generation, (string) $data['generation'])) {
+                return ['conflict' => true, 'just_finished' => false, 'status' => $locked?->status ?? MidaMeeting::STATUS_FAILED];
+            }
             $status = $data['status'];
+            if ($locked->bot_id && ! empty($data['bot_id']) && ! hash_equals((string) $locked->bot_id, (string) $data['bot_id'])) {
+                return ['conflict' => true, 'just_finished' => false, 'status' => $locked->status];
+            }
 
             if (! $locked->canMoveTo($status)) {
                 return ['conflict' => true, 'just_finished' => false, 'status' => $locked->status];
@@ -35,12 +40,22 @@ class MeetingState
 
             if (is_string($data['bot_id'] ?? null) && $data['bot_id'] !== '') {
                 $fill['bot_id'] = mb_substr($data['bot_id'], 0, 120);
+                $fill['creation_requires_reconciliation'] = false;
+                $fill['callback_token_pending'] = null;
             }
             if (is_array($data['usage'] ?? null)) {
                 // Somado por sessão: uma recriação recomeça o usage a zero.
-                $fill['usage'] = MidaMeeting::mergeUsage($locked->usage, self::usage($data['usage']));
+                $usage = self::usage($data['usage']);
+                if (isset($usage['session']) && $usage['session'] !== $locked->generation) {
+                    return ['conflict' => true, 'just_finished' => false, 'status' => $locked->status];
+                }
+                $usage['session'] ??= $locked->generation;
+                $fill['usage'] = MidaMeeting::mergeUsage($locked->usage, $usage);
             }
             if ($locked->status === MidaMeeting::STATUS_FAILED && $status !== MidaMeeting::STATUS_FAILED) {
+                if (($data['generation'] ?? null) === $locked->generation) {
+                    return ['conflict' => true, 'just_finished' => false, 'status' => $locked->status];
+                }
                 // Recriada pelo worker depois de falhar: sessão nova, a reunião
                 // volta a estar em curso; a ata desta sessão também vai por email.
                 $fill['ended_at'] = null;
@@ -49,7 +64,7 @@ class MeetingState
                 // A ata da sessão que falhou fica arquivada (sem prazo, como a
                 // ata) e sai de `minutes`: a cópia/libertação esperam pela nova.
                 if ($locked->minutes !== null) {
-                    $fill['previous_minutes'] = trim(($locked->previous_minutes ? $locked->previous_minutes . "\n\n---\n\n" : '') . $locked->minutes);
+                    $fill['previous_minutes'] = trim(($locked->previous_minutes ? $locked->previous_minutes."\n\n---\n\n" : '').$locked->minutes);
                     $fill['minutes'] = null;
                 }
             }
@@ -77,17 +92,13 @@ class MeetingState
 
             $locked->forceFill($fill)->save();
 
-            return ['conflict' => false, 'just_finished' => ! $wasFinished && $locked->isFinished(), 'status' => $locked->status];
-        });
-
-        if ($result['just_finished'] && $result['status'] === MidaMeeting::STATUS_FAILED
-            && is_string($data['error'] ?? null) && $data['error'] !== '') {
-            MidaMeetingEvent::create([
-                'meeting_id' => $meeting->id,
-                'at' => now(),
-                'kind' => 'error',
-                'text' => mb_substr($data['error'], 0, 2000),
-            ]);
+            $result = ['conflict' => false, 'just_finished' => ! $wasFinished && $locked->isFinished(), 'status' => $locked->status];
+            if ($result['just_finished'] && $result['status'] === MidaMeeting::STATUS_FAILED
+                && is_string($data['error'] ?? null) && $data['error'] !== '' && ! $locked->data_purged_at) {
+                MidaMeetingEvent::create(['meeting_id' => $locked->id, 'at' => now(), 'kind' => 'error', 'text' => mb_substr($data['error'], 0, 2000)]);
+            }
+        } finally {
+            $mutex->release();
         }
 
         return $result;
@@ -98,7 +109,7 @@ class MeetingState
     {
         $out = [];
         foreach (self::COUNTERS as $key) {
-            if (is_numeric($usage[$key] ?? null)) {
+            if (is_numeric($usage[$key] ?? null) && is_finite((float) $usage[$key]) && (float) $usage[$key] >= 0) {
                 $out[$key] = $usage[$key] + 0;
             }
         }

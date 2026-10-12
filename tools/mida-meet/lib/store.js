@@ -6,6 +6,7 @@ import { config } from './config.js';
 
 // Files hold meeting content and the callback token: owner-only (dirs 0700, files 0600).
 const root = () => path.join(config.dataDir, 'meetings');
+const releaseRoot = () => path.join(config.dataDir, 'releases');
 const FILE_MODE = 0o600;
 // Meetings deleted in this process: a late write from an in-flight task must not recreate the folder.
 const deleted = new Set();
@@ -27,6 +28,24 @@ export function remove(sid) {
     checkSid(sid);
     deleted.add(sid);
     fs.rmSync(path.join(root(), sid), { recursive: true, force: true });
+}
+export function releaseReceipt(uuid, generation, ack) {
+    fs.mkdirSync(releaseRoot(), { recursive: true, mode: 0o700 });
+    const safe = String(uuid).replace(/[^a-zA-Z0-9_-]/g, '_');
+    writeFileAtomic(path.join(releaseRoot(), `${safe}.json`), JSON.stringify({ uuid, generation, ack, releasedAt: new Date().toISOString() }));
+}
+export function readRelease(uuid) { const p = path.join(releaseRoot(), `${String(uuid).replace(/[^a-zA-Z0-9_-]/g, '_')}.json`); try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } }
+
+export function archivedGeneration(sid, generation) {
+    checkSid(sid);
+    const sessions = path.join(root(), sid, 'sessions');
+    if (!fs.existsSync(sessions)) return false;
+    return fs.readdirSync(sessions).some((name) => JSON.parse(fs.readFileSync(path.join(sessions, name, 'meta.json'), 'utf8')).generation === generation);
+}
+
+export function hasMeta(sid) {
+    checkSid(sid);
+    return fs.existsSync(path.join(root(), sid, 'meta.json'));
 }
 
 /**
@@ -53,8 +72,10 @@ export function undelete(sid) {
 }
 
 export function writeFileAtomic(p, text) {
-    fs.writeFileSync(p + '.tmp', text, { mode: FILE_MODE });
-    fs.renameSync(p + '.tmp', p);
+    const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
+    const fd = fs.openSync(tmp, 'w', FILE_MODE);
+    try { fs.writeFileSync(fd, text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, p);
 }
 
 export function file(sid, name) {
@@ -70,7 +91,10 @@ export function loadAllMetas() {
     return fs.readdirSync(root())
         .map((sid) => path.join(root(), sid, 'meta.json'))
         .filter((p) => fs.existsSync(p))
-        .map((p) => JSON.parse(fs.readFileSync(p, 'utf8')));
+        .flatMap((p) => {
+            try { const m = JSON.parse(fs.readFileSync(p, 'utf8')); if (!m || typeof m !== 'object' || m.sid !== path.basename(path.dirname(p)) || (m.uuid != null && !/^[0-9a-f-]{36}$/i.test(m.uuid)) || (m.generation != null && !/^[0-9a-f-]{36}$/i.test(m.generation))) throw new Error('invalid metadata shape'); return [m]; }
+            catch { console.error(`invalid meeting metadata preserved: ${path.basename(path.dirname(p))}`); return []; }
+        });
 }
 
 export function append(sid, name, obj) {
@@ -91,7 +115,7 @@ export function readJson(sid, name) {
 }
 
 export function writeJson(sid, name, obj) {
-    fs.writeFileSync(file(sid, name), JSON.stringify(obj, null, 2), { mode: FILE_MODE });
+    writeFileAtomic(file(sid, name), JSON.stringify(obj, null, 2));
 }
 
 export function settingsPath() {

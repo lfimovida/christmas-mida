@@ -5,6 +5,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import WebSocket from 'ws';
 import * as h from '../test-support/harness.mjs';
 
@@ -39,9 +40,10 @@ test('Recall webhook and websocket refuse a missing or wrong secret (401) and wr
     assert.ok(!fs.existsSync(path.join(meetingDir(u), 'chat.jsonl')), 'nothing written');
     assert.equal(platform.events(u, 'chat').length, 0);
     // The right secret works (so the negative checks above are not vacuous).
-    const ok = await fetch(`${w.base}/webhook/recall?sid=${sid}&token=${h.WEBHOOK_SECRET}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(chat) });
+    const generation = w.worker.byUuid(u).meta.generation;
+    const ok = await fetch(`${w.base}/webhook/recall?sid=${sid}&generation=${generation}&token=${h.WEBHOOK_SECRET}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(chat) });
     assert.equal(ok.status, 200);
-    assert.equal(await wsStatus(`${w.wsBase}/ws/recall?sid=${sid}&token=${h.WEBHOOK_SECRET}`), 101);
+    assert.equal(await wsStatus(`${w.wsBase}/ws/recall?sid=${sid}&generation=${generation}&token=${h.WEBHOOK_SECRET}`), 101);
     await h.waitFor(() => fs.existsSync(path.join(meetingDir(u), 'chat.jsonl')), { what: 'chat written' });
 });
 
@@ -95,11 +97,19 @@ test('re-create after a mid-call fatal starts a clean session: old artifacts and
     assert.match(platform.of(u, 'minutes')[0].minutes_text, /antiga/);
     assert.equal((await w.api('GET', `/api/meetings/${u}/artifacts/transcript`)).status, 200);
 
-    const r2 = await create(u);
+    assert.equal((await create(u)).status, 409, 'the failed generation cannot launch a second bot');
+    const generation = crypto.randomUUID();
+    assert.equal((await create(u, { generation })).status, 409, 'old artifacts need an ACK before replacement');
+    const old = w.worker.byUuid(u);
+    // Synthetic provider proof: this fatal bot produced no recording.
+    old.meta.artifacts = { recording: { status: 'not_produced' } }; old.save();
+    assert.equal((await w.api('POST', `/api/meetings/${u}/ack`, { artifacts: old.manifest().artifacts })).status, 200);
+    const r2 = await create(u, { generation });
     assert.equal(r2.status, 201);
     assert.notEqual(r2.json.bot_id, r1.json.bot_id);
     for (const kind of ['transcript', 'minutes', 'recording']) assert.equal((await w.api('GET', `/api/meetings/${u}/artifacts/${kind}`)).status, 404, kind);
     assert.ok(fs.existsSync(path.join(meetingDir(u), 'sessions', '1', 'live.jsonl')), 'old session archived');
+    assert.equal((await create(u, { generation: old.meta.generation })).status, 409, 'archived generations cannot be reused');
 
     await w.api('POST', `/api/meetings/${u}/actions`, { action: 'simulate', text: 'Frase da sessão nova.', speaker: 'Rui' });
     recall.setStatus(r2.json.bot_id, 'done');
@@ -177,9 +187,27 @@ test('DELETE removes an ended meeting\'s files; live meetings refuse; TTL sweep 
     recall.setStatus(rl.json.bot_id, 'in_call_recording');
     for (const u of [ended, oldEnded, recent]) {
         const r = await create(u);
-        recall.setStatus(r.json.bot_id, 'call_ended');
+        recall.setStatus(r.json.bot_id, 'done');
+        await w.worker.byUuid(u).handleUtterance('Teste', 'Linha sintética da reunião.');
+        const recordingUrl = `https://recall.test/${r.json.bot_id}/recording.mp4`;
+        media.set(recordingUrl, Buffer.from('....ftypisomsynthetic-recording'));
+        recall.setMedia(r.json.bot_id, { videoUrl: recordingUrl });
     }
-    await w.worker.pollAll();
+    const oldTranscriptWait = cfg.transcriptWaitMs;
+    cfg.transcriptWaitMs = 0;
+    try { await w.worker.pollAll(); } finally { cfg.transcriptWaitMs = oldTranscriptWait; }
+
+    // Destructive cleanup requires a durable platform ACK for the complete
+    // manifest, including artifacts that were not produced.
+    const manifestResponse = await w.api('GET', `/api/meetings/${ended}/manifest`);
+    assert.equal(manifestResponse.status, 200, `manifest response: ${manifestResponse.status} ${manifestResponse.text}`);
+    const manifest = manifestResponse.json;
+    const acknowledged = Object.fromEntries(Object.entries(manifest.artifacts)
+        .map(([kind, artifact]) => [kind, { status: artifact.status, size: artifact.size, sha256: artifact.sha256 }]));
+    const ackResult = await w.api('POST', `/api/meetings/${ended}/ack`, {
+        generation: manifest.generation, artifacts: acknowledged,
+    });
+    assert.equal(ackResult.status, 200, ackResult.text);
 
     assert.equal((await w.api('DELETE', `/api/meetings/${live}`)).status, 409);
     assert.equal((await w.api('DELETE', `/api/meetings/${ended}`, undefined, null)).status, 401);
@@ -192,6 +220,12 @@ test('DELETE removes an ended meeting\'s files; live meetings refuse; TTL sweep 
 
     w.worker.byUuid(oldEnded).meta.endedAt = new Date(Date.now() - (cfg.retentionDays + 1) * 86400000).toISOString();
     w.worker.byUuid(live).meta.createdAt = new Date(Date.now() - 400 * 86400000).toISOString();
+    assert.equal(w.worker.sweep(), 0, 'TTL cannot bypass the artifact ACK');
+    assert.ok(fs.existsSync(meetingDir(oldEnded)), 'unacknowledged artifacts preserved');
+    const oldManifest = (await w.api('GET', `/api/meetings/${oldEnded}/manifest`)).json;
+    assert.equal((await w.api('POST', `/api/meetings/${oldEnded}/ack`, {
+        generation: oldManifest.generation, artifacts: oldManifest.artifacts,
+    })).status, 200);
     assert.equal(w.worker.sweep(), 1);
     assert.ok(!fs.existsSync(meetingDir(oldEnded)));
     assert.ok(fs.existsSync(meetingDir(recent)) && fs.existsSync(meetingDir(live)));
@@ -239,9 +273,11 @@ test('meeting files are owner-only (dirs 0700, meta.json/outbox.json 0600)', asy
     await create(u);
     await w.worker.byUuid(u).outbox.drained();
     const mode = (p) => fs.statSync(p).mode & 0o777;
-    assert.equal(mode(meetingDir(u)), 0o700);
-    assert.equal(mode(path.join(meetingDir(u), 'meta.json')), 0o600);
-    assert.equal(mode(path.join(meetingDir(u), 'outbox.json')), 0o600);
+    if (process.platform !== 'win32') {
+        assert.equal(mode(meetingDir(u)), 0o700);
+        assert.equal(mode(path.join(meetingDir(u), 'meta.json')), 0o600);
+        assert.equal(mode(path.join(meetingDir(u), 'outbox.json')), 0o600);
+    }
 });
 
 test('the avatar token stops working when the meeting ends: socket closed, page and reconnect refused', async () => {
@@ -281,7 +317,7 @@ test('knowledge base: /healthz shows kb_chunks; POST /api/kb/reload (bearer) re-
 const fakeWs = () => ({ readyState: 1, sent: [], send(x) { this.sent.push(x); }, close() { this.readyState = 3; } });
 const bareMeeting = (n) => new h.lib.meeting.Meeting({ sid: `lifecyclebare${n}`, status: 'in_call_recording', gpu: true, proactive: true }, h.fakeDeps());
 
-test('avatar {type:"log"} text is logged on one line (newlines stripped: no forged log lines)', () => {
+test('avatar diagnostics do not expose supplied text or allow forged log lines', () => {
     const m = bareMeeting(1);
     const lines = [];
     const orig = console.log;
@@ -291,10 +327,10 @@ test('avatar {type:"log"} text is logged on one line (newlines stripped: no forg
     } finally {
         console.log = orig;
     }
-    const line = lines.find((l) => l.includes('avatar:'));
+    const line = lines.find((l) => l.includes('avatar diagnostic received'));
     assert.ok(line);
     assert.doesNotMatch(line, /[\r\n\u2028\u2029]/);
-    assert.match(line, /ok \[2026-10-09T00:00:00Z\] \[other\] forged more x/);
+    assert.doesNotMatch(lines.join('\n'), /forged|other|more/);
     m.close();
 });
 

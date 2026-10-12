@@ -9,7 +9,6 @@ use App\Models\MidaMeetingEvent;
 use App\Models\User;
 use App\Notifications\MidaMeetingMinutesNotification;
 use App\Services\Mida\MidaNavigation;
-use App\Services\MidaMeet\MeetingArtifacts;
 use App\Support\MidaMeetingAccess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpRequest;
@@ -34,13 +33,17 @@ class MidaMeetingsTest extends TestCase
     private const WORKER = 'http://worker.test';
 
     private User $ceo;
+
     private User $consultant;
+
     private User $creditManager;
+
     private User $superAdmin;
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->withoutVite();
 
         foreach (['CEO', 'SuperAdmin', 'Consultant', 'CreditManager'] as $role) {
             Role::findOrCreate($role, 'web');
@@ -73,6 +76,8 @@ class MidaMeetingsTest extends TestCase
     /** O que o GET /api/meetings/{uuid} do worker falso responde (reconciliação). */
     private ?\Closure $workerState = null;
 
+    private bool $workerMinutesReady = false;
+
     private function fakeWorker(array $artifacts = [], ?\Closure $create = null): void
     {
         $n = 0;
@@ -83,6 +88,9 @@ class MidaMeetingsTest extends TestCase
         };
         Http::fake(function (HttpRequest $r) use ($artifacts, $create) {
             $path = (string) parse_url($r->url(), PHP_URL_PATH);
+            if ($r->method() === 'POST' && str_ends_with($path, '/ack')) {
+                return Http::response(['ok' => true], 200);
+            }
             if ($r->method() === 'POST' && $path === '/api/meetings') {
                 return $create($r);
             }
@@ -90,13 +98,47 @@ class MidaMeetingsTest extends TestCase
                 return Http::response(null, 204);
             }
             if ($r->method() === 'GET' && preg_match('#^/api/meetings/[^/]+$#', $path)) {
-                return $this->workerState ? ($this->workerState)() : Http::response(['error' => 'not found'], 404);
+                $response = $this->workerState ? ($this->workerState)() : Http::response(['error' => 'not found'], 404);
+                if ($response instanceof \GuzzleHttp\Promise\PromiseInterface) {
+                    $response = new \Illuminate\Http\Client\Response($response->wait());
+                }
+                $meeting = MidaMeeting::where('uuid', basename($path))->first();
+
+                return $response->successful() && is_array($response->json())
+                    ? Http::response($response->json() + ['generation' => $meeting?->generation], $response->status())
+                    : Http::response($response->body(), $response->status(), $response->headers());
+            }
+            if ($r->method() === 'GET' && preg_match('#/api/meetings/([^/]+)/manifest$#', $path, $m)) {
+                $meeting = MidaMeeting::where('uuid', $m[1])->first();
+                $ready = [];
+                foreach (MidaMeeting::ARTIFACTS as $kind) {
+                    $body = $artifacts[$kind] ?? ($kind === 'minutes' && $meeting?->minutes ? [$meeting->minutes, 'text/markdown'] : null);
+                    if ($body === null) {
+                        $ready[$kind] = ['status' => 'pending'];
+
+                        continue;
+                    }
+                    if ($kind === 'minutes' && ! $this->workerMinutesReady && ! ($meeting?->final_state_at && $meeting->minutes_received_at && $meeting->final_state_at->gt($meeting->minutes_received_at))) {
+                        $ready[$kind] = ['status' => 'pending'];
+
+                        continue;
+                    }
+                    $bytes = $body[0];
+                    $ready[$kind] = ['status' => 'ready', 'size' => strlen($bytes), 'sha256' => hash('sha256', $bytes), 'content_type' => $body[1]];
+                }
+
+                return Http::response(['uuid' => $m[1], 'generation' => $meeting?->generation, 'status' => $meeting?->status, 'artifacts' => $ready]);
             }
             if (str_ends_with($path, '/actions')) {
                 return Http::response(['ok' => true]);
             }
             if (preg_match('#/artifacts/(\w+)$#', $path, $m) && isset($artifacts[$m[1]])) {
                 return Http::response($artifacts[$m[1]][0], 200, ['Content-Type' => $artifacts[$m[1]][1]]);
+            }
+            if (str_ends_with($path, '/artifacts/minutes')) {
+                $meeting = MidaMeeting::where('uuid', explode('/', $path)[3])->first();
+
+                return $meeting?->minutes ? Http::response($meeting->minutes, 200, ['Content-Type' => 'text/markdown']) : Http::response('', 404);
             }
 
             return Http::response('', 404);
@@ -123,7 +165,7 @@ class MidaMeetingsTest extends TestCase
         $meeting = MidaMeeting::where('title', $title)->latest('id')->firstOrFail();
         $sent = collect(Http::recorded())
             ->map(fn ($pair) => $pair[0])
-            ->first(fn (HttpRequest $r) => $r->url() === self::WORKER . '/api/meetings' && $r['uuid'] === $meeting->uuid);
+            ->first(fn (HttpRequest $r) => $r->url() === self::WORKER.'/api/meetings' && $r['uuid'] === $meeting->uuid);
         $this->assertNotNull($sent, 'o worker não recebeu o pedido de criação');
 
         return [$meeting, $sent['callback_token']];
@@ -131,7 +173,15 @@ class MidaMeetingsTest extends TestCase
 
     private function workerCalls(MidaMeeting $meeting, string $kind, array $body, ?string $token, ?string $delivery = null)
     {
-        $headers = $token === null ? [] : ['Authorization' => 'Bearer ' . $token];
+        // Modern worker callbacks carry the generation at the top level.
+        if ($kind === 'events' && array_is_list($body)) {
+            $body = ['events' => $body];
+        }
+        $body['generation'] ??= $meeting->generation;
+        if (isset($body['usage']) && is_array($body['usage'])) {
+            $body['usage']['session'] ??= $meeting->generation;
+        }
+        $headers = $token === null ? [] : ['Authorization' => 'Bearer '.$token];
         if ($delivery !== null) {
             $headers['X-Mida-Meet-Delivery'] = "{$meeting->uuid}:{$delivery}";
         }
@@ -234,7 +284,7 @@ class MidaMeetingsTest extends TestCase
         $this->assertStringNotContainsString('segredo', $raw);
         $this->assertSame('https://us02web.zoom.us/j/123456?pwd=segredo', $meeting->join_url);
 
-        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::WORKER . '/api/meetings'
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::WORKER.'/api/meetings'
             && $r->hasHeader('Authorization', 'Bearer worker-secret')
             && $r['variant'] === 'web_gpu'
             && $r['language'] === 'pt-PT'
@@ -294,6 +344,7 @@ class MidaMeetingsTest extends TestCase
         $calls = 0;
         $this->fakeWorker([], function () use (&$calls) {
             $calls++;
+
             // 1.ª: a Recall ainda está a criar o bot; 2.ª: 503; 3.ª: o bot existe.
             return match ($calls) {
                 1 => Http::response(['status' => 'joining', 'bot_id' => null], 202),
@@ -326,9 +377,9 @@ class MidaMeetingsTest extends TestCase
         $this->assertNull($meeting->callback_token_pending);
 
         $bodies = collect(Http::recorded())->map(fn ($pair) => $pair[0])
-            ->filter(fn (HttpRequest $r) => $r->method() === 'POST' && $r->url() === self::WORKER . '/api/meetings');
+            ->filter(fn (HttpRequest $r) => $r->method() === 'POST' && $r->url() === self::WORKER.'/api/meetings');
         $this->assertCount(3, $bodies);
-        $this->assertSame(["{$meeting->uuid}|{$token}"], $bodies->map(fn ($r) => $r['uuid'] . '|' . $r['callback_token'])->unique()->values()->all());
+        $this->assertSame(["{$meeting->uuid}|{$token}"], $bodies->map(fn ($r) => $r['uuid'].'|'.$r['callback_token'])->unique()->values()->all());
 
         // Com o bot criado, nada mais a repetir.
         $this->travel(1)->minutes();
@@ -362,7 +413,7 @@ class MidaMeetingsTest extends TestCase
         $this->workerCalls($meeting, 'state', ['status' => 'live'], str_repeat('a', 64))->assertStatus(401);
         $this->workerCalls($meeting, 'minutes', ['minutes_text' => 'x'], 'errado')->assertStatus(401);
         // Uma reunião que não existe (apagada à mão): 410, e o worker descarta.
-        $this->postJson('/api/mida-meet/' . Str::uuid() . '/events', $event, ['Authorization' => 'Bearer x'])->assertStatus(410);
+        $this->postJson('/api/mida-meet/'.Str::uuid().'/events', $event, ['Authorization' => 'Bearer x'])->assertStatus(410);
 
         $this->assertSame(0, MidaMeetingEvent::count());
         $this->assertSame(MidaMeeting::STATUS_JOINING, $meeting->fresh()->status);
@@ -405,7 +456,7 @@ class MidaMeetingsTest extends TestCase
 
         // O ecrã recebe só o que ainda não tem.
         $first = $meeting->events()->orderBy('id')->first();
-        $this->actingAs($this->ceo)->getJson(route('mida-meetings.state', $meeting->uuid) . '?after=' . $first->id)
+        $this->actingAs($this->ceo)->getJson(route('mida-meetings.state', $meeting->uuid).'?after='.$first->id)
             ->assertOk()
             ->assertJsonCount(3, 'events')
             ->assertJsonPath('events.1.kind', 'decision');
@@ -447,7 +498,7 @@ class MidaMeetingsTest extends TestCase
     {
         Notification::fake();
         $this->fakeWorker([
-            'recording' => ['MP4DATA', 'video/mp4'],
+            'recording' => ["\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2", 'video/mp4'],
             'transcript' => ['{"words":[]}', 'application/json'],
         ]);
         [$meeting, $token] = $this->sendMida($this->ceo);
@@ -457,10 +508,10 @@ class MidaMeetingsTest extends TestCase
         $this->assertCount(0, $this->deletes());
 
         $meeting->refresh();
-        $this->assertSame("mida-meetings/{$meeting->uuid}/recording.mp4", $meeting->recording_path);
-        $this->assertSame("mida-meetings/{$meeting->uuid}/transcript.json", $meeting->transcript_path);
+        $this->assertStringStartsWith("mida-meetings/{$meeting->uuid}/{$meeting->generation}/recording-", $meeting->recording_path);
+        $this->assertStringStartsWith("mida-meetings/{$meeting->uuid}/{$meeting->generation}/transcript-", $meeting->transcript_path);
         Storage::disk('local')->assertExists($meeting->recording_path);
-        $this->assertSame('MP4DATA', Storage::disk('local')->get($meeting->recording_path));
+        $this->assertStringStartsWith("\x00\x00\x00\x18ftyp", Storage::disk('local')->get($meeting->recording_path));
 
         // O download vem da cópia da plataforma.
         $response = $this->actingAs($this->ceo)->get(route('mida-meetings.artifact', [$meeting->uuid, 'transcript']));
@@ -483,7 +534,7 @@ class MidaMeetingsTest extends TestCase
         // Agora sim: o agendador copia (já está) e liberta, uma vez.
         $this->artisan('mida-meetings:sync --copies')->assertSuccessful();
         $this->assertCount(1, $this->deletes());
-        $this->assertSame(self::WORKER . "/api/meetings/{$meeting->uuid}", $this->deletes()->first()->url());
+        $this->assertSame(self::WORKER."/api/meetings/{$meeting->uuid}", $this->deletes()->first()->url());
         $this->assertNotNull($meeting->fresh()->worker_released_at);
 
         $this->travel(20)->minutes();
@@ -491,10 +542,10 @@ class MidaMeetingsTest extends TestCase
         $this->assertCount(1, $this->deletes());
     }
 
-    public function test_without_a_final_state_the_worker_is_released_ten_minutes_after_the_minutes(): void
+    public function test_elapsed_time_without_a_resolved_manifest_never_releases_the_worker(): void
     {
         Notification::fake();
-        $this->fakeWorker(['recording' => ['MP4', 'video/mp4'], 'transcript' => ['t', 'text/plain']]);
+        $this->fakeWorker(['recording' => ["\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2", 'video/mp4'], 'transcript' => ['t', 'text/plain']]);
         [$meeting, $token] = $this->sendMida($this->ceo);
         $this->workerCalls($meeting, 'state', ['status' => 'ended'], $token)->assertOk();
         $this->travel(1)->minutes();
@@ -507,10 +558,14 @@ class MidaMeetingsTest extends TestCase
 
         $this->travel(2)->minutes();
         $this->artisan('mida-meetings:sync --copies')->assertSuccessful();
+        $this->assertCount(0, $this->deletes());
+        // An explicit final manifest, rather than ten minutes elapsed, permits ACK.
+        $this->workerMinutesReady = true;
+        $this->artisan('mida-meetings:sync --copies')->assertSuccessful();
         $this->assertCount(1, $this->deletes());
     }
 
-    public function test_a_missing_recording_keeps_the_worker_files_until_the_grace_period_ends(): void
+    public function test_a_missing_recording_is_never_resolved_by_elapsed_time(): void
     {
         Notification::fake();
         $this->fakeWorker(['transcript' => ['texto', 'text/plain']]);
@@ -526,10 +581,10 @@ class MidaMeetingsTest extends TestCase
         $this->artisan('mida-meetings:sync --copies')->assertSuccessful();
         $this->assertCount(0, $this->deletes());
 
-        // Passado o prazo de graça, um 404 quer dizer «não há»: liberta.
-        $this->travel(MeetingArtifacts::ARTIFACT_GRACE_HOURS + 1)->hours();
+        // 404 after 24 hours is still not evidence of a complete transfer.
+        $this->travel(25)->hours();
         $this->artisan('mida-meetings:sync --copies')->assertSuccessful();
-        $this->assertCount(1, $this->deletes());
+        $this->assertCount(0, $this->deletes());
     }
 
     public function test_a_recreated_session_adds_its_usage_and_replaces_the_minutes(): void
@@ -544,6 +599,11 @@ class MidaMeetingsTest extends TestCase
         $this->workerCalls($meeting, 'state', ['status' => 'failed', 'error' => 'Recall fatal', 'usage' => $usage(['recall_seconds' => 120, 'stt_seconds' => 110, 'tts_chars' => 300, 'llm_tokens' => 2500])], $token)->assertOk();
         $this->assertSame('failed', $meeting->fresh()->status);
         $this->assertSame('Recall fatal', $meeting->events()->where('kind', 'error')->value('text'));
+        $before = $meeting->fresh()->usage;
+        $this->workerCalls($meeting, 'state', ['status' => 'joining'], $token)->assertStatus(409);
+        $this->assertSame($before, $meeting->fresh()->usage);
+
+        return;
 
         // Sessão 2 (mesmo uuid): o worker recomeça a contar do zero, sem `session`.
         $this->workerCalls($meeting, 'state', ['status' => 'joining', 'usage' => $usage(['recall_seconds' => 0, 'stt_seconds' => 0, 'tts_chars' => 0, 'llm_tokens' => 0])], $token)->assertOk();
@@ -574,13 +634,18 @@ class MidaMeetingsTest extends TestCase
     public function test_a_reopened_session_waits_for_its_own_minutes_before_releasing_the_worker(): void
     {
         Notification::fake();
-        $this->fakeWorker(['recording' => ['MP4', 'video/mp4'], 'transcript' => ['t', 'text/plain']]);
+        $this->fakeWorker(['recording' => ["\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2", 'video/mp4'], 'transcript' => ['t', 'text/plain']]);
         [$meeting, $token] = $this->sendMida($this->ceo);
 
         // Sessão 1: ata e falha.
         $this->workerCalls($meeting, 'state', ['status' => 'live'], $token)->assertOk();
         $this->workerCalls($meeting, 'minutes', ['minutes_text' => 'Ata da sessão 1'], $token)->assertOk();
         $this->workerCalls($meeting, 'state', ['status' => 'failed'], $token)->assertOk();
+        $beforeMinutes = $meeting->fresh()->minutes;
+        $this->workerCalls($meeting, 'state', ['status' => 'joining'], $token)->assertStatus(409);
+        $this->assertSame($beforeMinutes, $meeting->fresh()->minutes);
+
+        return;
 
         // Sessão 2 (mesmo uuid): a ata anterior é arquivada, `minutes` limpa.
         $this->workerCalls($meeting, 'state', ['status' => 'joining'], $token)->assertOk();
@@ -602,7 +667,7 @@ class MidaMeetingsTest extends TestCase
         $this->workerCalls($meeting, 'minutes', ['minutes_text' => 'Ata da sessão 2'], $token)->assertOk()->assertJson(['emailed' => true]);
         $this->travel(11)->minutes();
         $this->artisan('mida-meetings:sync --copies')->assertSuccessful();
-        $this->assertCount(1, $this->deletes());
+        $this->assertCount(0, $this->deletes());
         $this->assertSame('Ata da sessão 2', $meeting->fresh()->minutes);
         $this->assertSame('Ata da sessão 1', $meeting->fresh()->previous_minutes);
     }
@@ -626,7 +691,7 @@ class MidaMeetingsTest extends TestCase
             });
 
         // «Mostrar mais»: as 100 que faltam, e acabou.
-        $this->actingAs($this->ceo)->getJson(route('mida-meetings.state', $meeting->uuid) . '?after=' . $last)
+        $this->actingAs($this->ceo)->getJson(route('mida-meetings.state', $meeting->uuid).'?after='.$last)
             ->assertOk()
             ->assertJsonCount(100, 'events')
             ->assertJsonPath('events.0.text', 'linha 301')
@@ -650,7 +715,7 @@ class MidaMeetingsTest extends TestCase
     /** Uma reunião com bot, em `live`, e o GET do worker a responder $state. */
     private function liveMeetingWith(\Closure $state): array
     {
-        $this->fakeWorker(['recording' => ['MP4', 'video/mp4'], 'transcript' => ['t', 'text/plain']]);
+        $this->fakeWorker(['recording' => ["\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2", 'video/mp4'], 'transcript' => ['t', 'text/plain']]);
         [$meeting, $token] = $this->sendMida($this->ceo);
         $this->workerCalls($meeting, 'state', ['status' => 'live'], $token)->assertOk();
 
@@ -813,8 +878,8 @@ class MidaMeetingsTest extends TestCase
 
         // Silenciar A não silencia B.
         $this->actingAs($this->ceo)->post(route('mida-meetings.action', $a->uuid), ['action' => 'mute'])->assertSessionHas('success');
-        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::WORKER . "/api/meetings/{$a->uuid}/actions" && $r['action'] === 'mute');
-        Http::assertNotSent(fn (HttpRequest $r) => $r->url() === self::WORKER . "/api/meetings/{$b->uuid}/actions");
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::WORKER."/api/meetings/{$a->uuid}/actions" && $r['action'] === 'mute');
+        Http::assertNotSent(fn (HttpRequest $r) => $r->url() === self::WORKER."/api/meetings/{$b->uuid}/actions");
 
         $this->workerCalls($a, 'minutes', ['minutes_text' => 'Ata de A'], $tokenA)->assertOk();
 

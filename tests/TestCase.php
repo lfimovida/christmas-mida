@@ -15,6 +15,12 @@ abstract class TestCase extends BaseTestCase
 
         $this->guardTestingDatabase($app);
 
+        if (getenv('LF_LOCAL_SYNTHETIC_ONLY') === '1') {
+            // The isolated LF-100512 runner permits synthetic providers only.
+            $app['config']->set('mail.default', 'array');
+            \Illuminate\Support\Facades\Http::preventStrayRequests();
+        }
+
         // LF-100406: sem credenciais o simulador já não chama a Real Vida. Os
         // testes que fingem a seguradora (Http::fake) precisam de credenciais
         // quaisquer; estas nunca saem daqui, porque nenhum teste fala com a

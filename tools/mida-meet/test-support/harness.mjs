@@ -5,10 +5,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import crypto from 'node:crypto';
 import WebSocket from 'ws';
 
 export const WORKER_TOKEN = 'test-worker-token-not-a-secret';
-export const WEBHOOK_SECRET = 'test-webhook-secret-not-a-secret';
+export const WEBHOOK_SECRET = `whsec_${Buffer.from('test-webhook-secret-not-a-secret').toString('base64')}`;
+
+export function signedRecallHeaders(body = '', { id = `msg_${crypto.randomUUID()}`, timestamp = Math.floor(Date.now() / 1000) } = {}) {
+    const key = Buffer.from(WEBHOOK_SECRET.slice(6), 'base64');
+    const signature = crypto.createHmac('sha256', key).update(`${id}.${timestamp}.`).update(body).digest('base64');
+    return { 'webhook-id': id, 'webhook-timestamp': String(timestamp), 'webhook-signature': `v1,${signature}` };
+}
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mida-meet-test-'));
 Object.assign(process.env, {
@@ -16,7 +23,8 @@ Object.assign(process.env, {
     WEBHOOK_SECRET,
     DATA_DIR: dataDir,
     ASSETS_DIR: path.join(dataDir, 'assets'),
-    PUBLIC_URL: 'http://worker.test',
+    PUBLIC_URL: 'http://localhost:3000',
+    MIDA_MEET_ALLOW_UNSIGNED_RECALL: '1',
     MIDA_MEET_POLL_MS: '0',
     MIDA_MEET_CALLBACK_BATCH_MS: '20',
     MIDA_MEET_CALLBACK_RETRY_MS: '20',
@@ -61,9 +69,9 @@ export function fakeRecall({ failCreate = false, gate = null } = {}) {
         async createBot(payload) {
             calls.create.push(payload);
             if (gate) await gate; // hold the create (like Recall's 507 capacity wait)
-            if (failCreate) throw new Error('Recall POST /bot/ -> 400: fake failure');
+            if (failCreate) throw Object.assign(new Error('Recall POST /bot/ -> 400: fake failure'), { status: 400 });
             const id = `bot-${++n}-${payload.metadata.sid.slice(0, 6)}`;
-            bots.set(id, { id, status_changes: [statusChange('ready')], recordings: [] });
+            bots.set(id, { id, metadata: structuredClone(payload.metadata), status_changes: [statusChange('ready')], recordings: [] });
             return bots.get(id);
         },
         async getBot(id) {
@@ -154,7 +162,14 @@ export function fakeDeps(overrides = {}) {
         searchKb: async () => [],
         generateReport: lib.meeting.defaultDeps().generateReport,
         fetchMedia: async () => new Response('not found', { status: 404 }),
-        fetchCallback: fetch,
+        // Keep all delivery synthetic: localhost reaches fakePlatform, while
+        // validation-only external URLs receive a local success response.
+        fetchCallback: async (url, options) => {
+            const host = new URL(url).hostname;
+            return host === '127.0.0.1' || host === 'localhost'
+                ? fetch(url, options)
+                : new Response('{"ok":true}', { status: 200 });
+        },
         ...overrides,
     };
 }
@@ -168,7 +183,7 @@ export async function fakePlatform({ failFirst = 0, status = 500, failWhen = nul
         let body = '';
         req.on('data', (c) => { body += c; });
         req.on('end', () => {
-            const rec = { path: req.url, auth: req.headers.authorization, delivery: req.headers['x-mida-meet-delivery'], body: JSON.parse(body || '{}') };
+            const rec = { path: new URL(req.url, 'http://synthetic.local').pathname, auth: req.headers.authorization, delivery: req.headers['x-mida-meet-delivery'], body: JSON.parse(body || '{}') };
             attempts.push(rec);
             const forced = failWhen ? failWhen(rec) : 0;
             if (forced) {
@@ -204,7 +219,26 @@ export async function startWorker(deps = fakeDeps()) {
     const api = async (method, p, body, token = WORKER_TOKEN) => {
         const headers = { 'content-type': 'application/json' };
         if (token) headers.authorization = `Bearer ${token}`;
-        const res = await fetch(base + p, { method, headers, body: body ? JSON.stringify(body) : undefined });
+        const meeting = /\/api\/meetings\/([^/?]+)/.exec(p)?.[1];
+        const decodedMeeting = meeting ? decodeURIComponent(meeting) : null;
+        // Follow the worker's persisted generation after a custom-generation
+        // create; deterministic fallback is only for a meeting not yet loaded.
+        const generation = decodedMeeting
+            ? (worker.byUuid(decodedMeeting)?.meta?.generation ?? generationForUuid(decodedMeeting))
+            : null;
+        let requestBody = body;
+        if (generation && method === 'DELETE' && body === undefined) {
+            requestBody = { generation };
+        }
+        if (generation && body && typeof body === 'object' && !Array.isArray(body)
+            && !Object.prototype.hasOwnProperty.call(body, 'generation')) {
+            requestBody = { ...body, generation };
+        }
+        let requestPath = p;
+        if (generation && method === 'GET' && !/[?&]generation=/.test(p)) {
+            requestPath += (p.includes('?') ? '&' : '?') + `generation=${encodeURIComponent(generation)}`;
+        }
+        const res = await fetch(base + requestPath, { method, headers, body: requestBody ? JSON.stringify(requestBody) : undefined });
         const text = await res.text();
         let json = null;
         try { json = JSON.parse(text); } catch { /* text body */ }
@@ -213,10 +247,16 @@ export async function startWorker(deps = fakeDeps()) {
     return { worker, deps, base, port, api, wsBase: `ws://127.0.0.1:${port}` };
 }
 
+export function generationForUuid(uuid) {
+    return `00000000-0000-4000-8000-${uuid.replaceAll('-', '').slice(-12)}`;
+}
+
 export function createBody(uuid, platform, extra = {}) {
+    const generation = extra.generation ?? generationForUuid(uuid);
     return {
+        generation,
         uuid, title: `Reunião ${uuid.slice(0, 4)}`, platform: 'zoom', join_url: `https://zoom.us/j/${uuid.slice(0, 8)}`,
-        variant: 'web_gpu', language: 'pt-PT', callback_url: platform.callbackUrl(uuid), callback_token: `cb-${uuid.slice(0, 8)}`,
+        variant: 'web_gpu', language: 'pt-PT', callback_url: `${platform.callbackUrl(uuid)}?generation=${encodeURIComponent(generation)}`, callback_token: `cb-${uuid.slice(0, 8)}`,
         options: { proactive_chat: true, mute: false }, ...extra,
     };
 }

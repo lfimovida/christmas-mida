@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\MidaMeeting;
 use App\Models\MidaMeetingEvent;
 use App\Services\MidaMeet\MeetingArtifacts;
+use App\Services\MidaMeet\MeetingLock;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -64,12 +65,15 @@ class PurgeMidaMeetings extends Command
 
                     return;
                 }
-                if ($artifacts->deleteFile($m->recording_path)) {
-                    $m->forceFill(['recording_path' => null])->save();
-                    $counts['recordings']++;
-                } else {
-                    $counts['kept']++;
-                }
+                MeetingLock::run($m->id, function () use ($m, $artifacts, &$counts) {
+                    $m->refresh();
+                    if ($artifacts->deleteFile($m->recording_path)) {
+                        $m->forceFill(['recording_path' => null])->save();
+                        $counts['recordings']++;
+                    } else {
+                        $counts['kept']++;
+                    }
+                });
             });
 
         // 2. Transcrições, eventos, participantes e o link da reunião.
@@ -80,25 +84,32 @@ class PurgeMidaMeetings extends Command
                 ->orWhereExists(fn ($e) => $e->select(DB::raw(1))->from('mida_meeting_events')
                     ->whereColumn('mida_meeting_events.meeting_id', 'mida_meetings.id')))
             ->eachById(function (MidaMeeting $m) use ($artifacts, $dry, &$counts) {
-                $events = MidaMeetingEvent::where('meeting_id', $m->id);
-                if ($dry) {
-                    $counts['transcripts'] += $m->transcript_path ? 1 : 0;
-                    $counts['events'] += $events->count();
+                MeetingLock::run($m->id, function () use ($m, $artifacts, $dry, &$counts) {
+                    $m->refresh();
+                    $events = MidaMeetingEvent::where('meeting_id', $m->id);
+                    if ($dry) {
+                        $counts['transcripts'] += $m->transcript_path ? 1 : 0;
+                        $counts['events'] += $events->count();
 
-                    return;
-                }
-                $counts['events'] += $events->delete();
-                // Os nomes dos participantes são da reunião como a transcrição.
-                $fill = ['join_url' => null, 'participants' => null];
-                if ($m->transcript_path) {
-                    if ($artifacts->deleteFile($m->transcript_path)) {
-                        $fill['transcript_path'] = null;
-                        $counts['transcripts']++;
-                    } else {
-                        $counts['kept']++;
+                        return;
                     }
-                }
-                $m->forceFill($fill)->save();
+                    // Mark while holding the same mutex used by callbacks/copying;
+                    // late callbacks cannot repopulate data once purge starts.
+                    $m->forceFill(['data_purged_at' => now()])->save();
+                    $counts['events'] += $events->delete();
+                    // Os nomes dos participantes são da reunião como a transcrição.
+                    $fill = ['join_url' => null, 'participants' => null];
+                    if ($m->transcript_path) {
+                        if ($artifacts->deleteFile($m->transcript_path)) {
+                            $fill['transcript_path'] = null;
+                            $counts['transcripts']++;
+                        } else {
+                            $counts['kept']++;
+                        }
+                    }
+                    $m->forceFill($fill)->save();
+                    $m->forceFill(['data_purged_at' => now()])->save();
+                });
             });
 
         $this->info(sprintf(
