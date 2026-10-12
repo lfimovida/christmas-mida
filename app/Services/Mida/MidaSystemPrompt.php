@@ -260,6 +260,10 @@ class MidaSystemPrompt
             $lines[] = 'Documentos → /documentos. Calendário → /calendario.';
         }
         $lines[] = 'Notificações → /notificacoes.';
+        // LF-100512 — só a quem a definição «Quem abre as reuniões da Mida» dá o painel.
+        if (\App\Support\MidaMeetingAccess::allows($user)) {
+            $lines[] = 'Reuniões da Mida → /mida/reunioes (enviar a Mida a uma reunião Zoom, Meet ou Teams; estado, ata e gravação).';
+        }
         if ($dashboard('dashboard.payments')) {
             $lines[] = 'Pagamentos → /painel/pagamentos.';
         }

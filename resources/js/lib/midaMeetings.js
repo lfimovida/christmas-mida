@@ -1,0 +1,100 @@
+// LF-100512 — utilitários das páginas «Reuniões da Mida» (sem React, para
+// poderem ser testados em tests/js/midaMeetingsPages.test.mjs).
+
+const STATUS_CLASSES = {
+    scheduled: "bg-gray-100 text-gray-700",
+    joining: "bg-amber-100 text-amber-800",
+    live: "bg-green-100 text-green-800",
+    ended: "bg-blue-100 text-blue-800",
+    failed: "bg-red-100 text-red-700",
+};
+
+export function statusClass(status) {
+    return STATUS_CLASSES[status] ?? STATUS_CLASSES.scheduled;
+}
+
+export function meetingDate(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleString("pt-PT", {
+        timeZone: "Europe/Lisbon",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+    });
+}
+
+export function eventTime(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+// Junta os eventos novos aos que já estão no ecrã, sem repetir (o polling pode
+// devolver um evento que o primeiro render já trouxe) e por ordem de id.
+export function mergeEvents(current, incoming) {
+    const seen = new Set(current.map((e) => e.id));
+    const fresh = (incoming || []).filter((e) => !seen.has(e.id));
+    if (fresh.length === 0) return current;
+    return [...current, ...fresh].sort((a, b) => a.id - b.id);
+}
+
+// Polling de 3 s enquanto a reunião não terminou; depois do `ended`, de 30 em
+// 30 s até a ata chegar (chega minutos depois do fim); depois disso, nada.
+export const POLL_MS = 3000;
+export const SLOW_POLL_MS = 30000;
+
+export function pollInterval(meeting) {
+    if (!meeting) return null;
+    if (!meeting.is_finished) return POLL_MS;
+    if (meeting.status === "ended" && !meeting.has_minutes) return SLOW_POLL_MS;
+    return null;
+}
+
+export function shouldPoll(meeting) {
+    return pollInterval(meeting) !== null;
+}
+
+export const KIND_LABELS = {
+    transcript: "Transcrição",
+    mida_said: "Mida disse",
+    decision: "Decisão da Mida",
+    chat: "Chat",
+    state: "Estado",
+    error: "Erro",
+};
+
+// Consumo da reunião (usage do worker). `recall_seconds` é estimado (o worker
+// só vê as horas dos estados da Recall); STT, TTS e tokens são exatos. O worker
+// diz quais são estimativas em `usage.estimated`; sem essa lista, a Recall
+// conta como estimada na mesma.
+const USAGE_FIELDS = [
+    ["recall_seconds", "Tempo do bot na Recall", (v) => formatDuration(v)],
+    ["stt_seconds", "Áudio transcrito (Azure STT)", (v) => formatDuration(v)],
+    ["tts_chars", "Texto falado (Azure TTS)", (v) => `${Math.round(v).toLocaleString("pt-PT")} caracteres`],
+    ["llm_tokens", "Tokens do modelo (Azure OpenAI)", (v) => Math.round(v).toLocaleString("pt-PT")],
+];
+
+export function formatDuration(seconds) {
+    const s = Math.max(0, Math.round(Number(seconds) || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    return h > 0 ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min ${String(r).padStart(2, "0")} s`;
+}
+
+export function usageRows(usage) {
+    if (!usage || typeof usage !== "object") return [];
+    const estimated = new Set(Array.isArray(usage.estimated) ? usage.estimated : ["recall_seconds"]);
+    estimated.add("recall_seconds");
+    return USAGE_FIELDS.filter(([key]) => typeof usage[key] === "number").map(([key, label, format]) => ({
+        key,
+        label,
+        value: format(usage[key]),
+        estimated: estimated.has(key),
+    }));
+}

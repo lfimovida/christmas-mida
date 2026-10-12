@@ -37,6 +37,21 @@ class MidaRoleNavigationTest extends TestCase
         $this->assertNull($this->url('processes', $this->user('MarketingDirector')));
     }
 
+    /**
+     * LF-100512 — «Reuniões da Mida»: a Mida só oferece o painel a quem o menu
+     * o oferece (MidaMeetingAccess; por omissão só o CEO — nem o SuperAdmin).
+     * O alargamento pela definição está em MidaMeetingsTest.
+     */
+    public function test_mida_meetings_follow_the_access_setting(): void
+    {
+        $this->assertSame('/mida/reunioes', $this->url('mida_meetings', $this->user('CEO')));
+        foreach (['SuperAdmin', 'Consultant', 'CreditManager', 'MarketingDirector'] as $role) {
+            $this->assertNull($this->url('mida_meetings', $this->user($role)), $role);
+        }
+        $this->assertSame(['destination' => 'mida_meetings'],
+            app(MidaNavigation::class)->explicitCommand('Abre as reuniões da Mida'));
+    }
+
     public function test_leads_use_the_effective_homepage_role(): void
     {
         foreach (['CEO', 'SuperAdmin', 'Consultant', 'NationalCoordinator'] as $role) {

@@ -6,6 +6,7 @@ use App\Http\Controllers\HomepageController;
 use App\Models\User;
 use App\Support\DashboardObjectiveShortcuts;
 use App\Support\HomepageNavigationAccess;
+use App\Support\MidaMeetingAccess;
 use App\Support\ProcessManagementAccess;
 use App\Support\ReviewProposalsAccess;
 use App\Support\VisualDesignerAccess;
@@ -32,6 +33,8 @@ class MidaNavigation
         'documents' => ['documents', 'os documentos'],
         'notifications' => ['notifications.index', 'as notificações'],
         'calendar' => ['calendar', 'o calendário'],
+        // LF-100512 — o painel das reuniões da Mida (MidaMeetingAccess).
+        'mida_meetings' => ['mida-meetings.index', 'as reuniões da Mida'],
     ];
 
     /**
@@ -84,6 +87,7 @@ class MidaNavigation
         'leads' => '(?:centro de )?leads',
         'monthly_receipts' => 'recibos?(?: (?:do|deste) mes)?',
         'commissions' => 'comissoes',
+        'mida_meetings' => 'reunioes(?: da mida)?',
     ];
 
     /**
@@ -485,6 +489,11 @@ class MidaNavigation
             // /proposta/revisao, a rota /leads só exige sessão — quem colar o
             // URL na barra entra. O que não existe é o ecrã no perfil
             // dele, e é isso que a frase diz.
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
+        }
+        // LF-100512 — a mesma regra que desenha o item do menu e que a
+        // MidaMeetingPolicy aplica à rota (Definições Gerais, só CEO por omissão).
+        if ($destination === 'mida_meetings' && !MidaMeetingAccess::allows($user)) {
             return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
         // Sem verificação de email: o `verified` de /leads e /simulador-credito

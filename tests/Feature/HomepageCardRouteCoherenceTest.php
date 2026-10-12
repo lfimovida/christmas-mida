@@ -76,6 +76,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'paymentsConsultant' => 'payments.consultant',
         // LF-100372 — o envelope do topo (caixa inteligente do email dos processos).
         'processEmail' => 'process-email.inbox',
+        // LF-100512 — «Reuniões da Mida» no menu (só CEO por omissão).
+        'midaMeetings' => 'mida-meetings.index',
     ];
 
     /**
@@ -103,6 +105,7 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'paymentsInternal' => 'homepage',
         'paymentsConsultant' => 'homepage',
         'processEmail' => 404,
+        'midaMeetings' => 403,
     ];
 
     protected function setUp(): void

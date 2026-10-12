@@ -268,3 +268,35 @@ Schedule::command('fines:purge-abandoned')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
+
+// Reuniões da Mida (LF-100512): retenção do inventário RGPD — gravação 30 dias,
+// transcrição, eventos, participantes e link 90 dias; a ata não tem prazo (fica
+// enquanto a reunião existir, apagada só à mão). Corre sempre, com ou sem worker configurado: o que já está no disco tem de
+// sair na data. Ver PurgeMidaMeetings e RgpdRetentionInventoryTest.
+Schedule::command('mida-meetings:purge')
+    ->dailyAt('06:40')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
+// Reuniões da Mida (LF-100512): o worker responde 202 enquanto a Recall cria o
+// bot (até ~5 min) — a plataforma volta a pedir com o mesmo uuid a cada minuto;
+// e, terminadas, copia gravação/transcrição e liberta o worker (a cada 15 min,
+// enquanto faltar). Sem worker configurado o comando não faz nada.
+Schedule::command('mida-meetings:sync --creates')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground();
+Schedule::command('mida-meetings:sync --copies')
+    ->everyFifteenMinutes()
+    ->onOneServer()
+    ->withoutOverlapping(60)
+    ->runInBackground();
+// Reconciliação: reuniões em joining/live sem callback há 30 min → a plataforma
+// pergunta ao worker o estado (404 ou 24 h sem resposta → falhada).
+Schedule::command('mida-meetings:sync --reconcile')
+    ->everyFiveMinutes()
+    ->onOneServer()
+    ->withoutOverlapping(30)
+    ->runInBackground();

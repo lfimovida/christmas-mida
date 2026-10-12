@@ -34,6 +34,11 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
         mida_visible_roles: Array.isArray(settings?.mida_visible_roles?.value)
             ? settings.mida_visible_roles.value
             : ['CEO', 'SuperAdmin', 'MarketingDirector'],
+        // LF-100512 — quem abre «Reuniões da Mida». Vazia = ninguém; o default
+        // do servidor (MidaMeetingAccess::DEFAULT_ROLES) é só o CEO.
+        mida_meetings_access_roles: Array.isArray(settings?.mida_meetings_access_roles?.value)
+            ? settings.mida_meetings_access_roles.value
+            : ['CEO'],
         // LF-100309 — âmbito de visibilidade por cargo (papel => valor). O
         // servidor manda o que está em vigor, já com os valores por omissão.
         visibility_scope: { ...(visibilityScope?.current ?? {}) },
@@ -63,6 +68,15 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
             process_email_access_roles: prev.process_email_access_roles.includes(name)
                 ? prev.process_email_access_roles.filter((r) => r !== name)
                 : [...prev.process_email_access_roles, name],
+        }));
+    };
+
+    const toggleMeetingRole = (name) => {
+        setData((prev) => ({
+            ...prev,
+            mida_meetings_access_roles: prev.mida_meetings_access_roles.includes(name)
+                ? prev.mida_meetings_access_roles.filter((r) => r !== name)
+                : [...prev.mida_meetings_access_roles, name],
         }));
     };
 
@@ -472,6 +486,39 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                         )}
                                     </div>
                                 )}
+                                {/* LF-100512 — Quem abre «Reuniões da Mida» */}
+                                <div className="border border-gray-200 rounded-lg p-4">
+                                    <h3 className="text-lg font-semibold text-primary mb-1">Quem abre as reuniões da Mida</h3>
+                                    <p className="text-xs text-gray-500 mb-4">
+                                        Os cargos escolhidos veem «Reuniões da Mida» no menu e podem enviar a Mida a
+                                        uma reunião (Zoom, Meet ou Teams). Cada pessoa vê as reuniões que pediu; o CEO
+                                        vê todas. É independente de «Quem vê a Mida».
+                                        <br />
+                                        <strong>Sem nenhum cargo escolhido, ninguém abre as reuniões.</strong>
+                                    </p>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                                        {roles.map((role) => (
+                                            <label key={role.name} className="flex items-center gap-2 text-sm text-primary cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={data.mida_meetings_access_roles.includes(role.name)}
+                                                    onChange={() => toggleMeetingRole(role.name)}
+                                                />
+                                                {role.label}
+                                            </label>
+                                        ))}
+                                    </div>
+
+                                    {data.mida_meetings_access_roles.length === 0 && (
+                                        <p className="text-xs text-amber-600 mt-3">
+                                            Nenhum cargo escolhido: as reuniões da Mida estão fechadas a todos.
+                                        </p>
+                                    )}
+                                    {errors?.mida_meetings_access_roles && (
+                                        <p className="text-xs text-red-600 mt-1">{errors.mida_meetings_access_roles}</p>
+                                    )}
+                                </div>
 
                                 {/* Voz da Mida */}
                                 <div className="border border-gray-200 rounded-lg p-4">

@@ -1,0 +1,355 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Jobs\CreateMidaMeetingBot;
+use App\Models\MidaMeeting;
+use App\Models\MidaMeetingEvent;
+use App\Policies\MidaMeetingPolicy;
+use App\Services\MidaMeet\MeetingArtifacts;
+use App\Services\MidaMeet\WorkerClient;
+use App\Services\MidaMeet\WorkerUnavailable;
+use App\Support\ReleaseClientEarly;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
+use Inertia\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+/**
+ * LF-100512 (P1) — «Reuniões da Mida»: enviar a Mida a uma reunião, ver e
+ * comandar cada reunião, ler a ata e descarregar os artefactos.
+ *
+ * Toda a rota passa por authorizeMeeting(), que pergunta à MidaMeetingPolicy
+ * diretamente (não ao Gate — ver a policy). O tempo real vive no worker
+ * (WorkerClient); aqui só há o que a plataforma guarda.
+ */
+class MidaMeetingController extends Controller
+{
+    /**
+     * Eventos por página: o primeiro render traz os 300 mais antigos; o
+     * polling (reunião em curso) e o «Mostrar mais» (reunião terminada) pedem
+     * os seguintes com ?after=<id>. `has_more` diz se ficou algo para trás.
+     */
+    public const EVENTS_PER_PAGE = 300;
+
+    /** O worker corta o Dizer/Simular aos 600 caracteres. */
+    public const SAY_MAX = 600;
+
+    public function __construct(private WorkerClient $worker)
+    {
+    }
+
+    public function index(Request $request): Response
+    {
+        $user = $request->user();
+        $this->authorizeMeeting('viewAny');
+
+        $query = MidaMeeting::query()->with('requester:id,name')->latest('id');
+        if ($user->getRoleNames()->intersect(MidaMeetingPolicy::SEES_ALL_ROLES)->isEmpty()) {
+            $query->where('requested_by', $user->id);
+        }
+        $meetings = $query->limit(200)->get();
+
+        $group = fn (array $statuses) => $meetings->whereIn('status', $statuses)->values()->map(fn ($m) => $this->row($m));
+
+        return Inertia::render('Mida/Reunioes/Index', [
+            'live' => $group([MidaMeeting::STATUS_JOINING, MidaMeeting::STATUS_LIVE]),
+            'scheduled' => $group([MidaMeeting::STATUS_SCHEDULED]),
+            'finished' => $group([MidaMeeting::STATUS_ENDED, MidaMeeting::STATUS_FAILED]),
+            'workerConfigured' => $this->worker->configured(),
+            'platforms' => collect(MidaMeeting::PLATFORMS)->map(fn ($label, $value) => compact('value', 'label'))->values(),
+            'variants' => collect(MidaMeeting::VARIANTS)->map(fn ($label, $value) => compact('value', 'label'))->values(),
+        ]);
+    }
+
+    public function store(Request $request): RedirectResponse
+    {
+        $this->authorizeMeeting('create');
+
+        if (! $this->worker->configured()) {
+            throw ValidationException::withMessages([
+                'join_url' => 'Worker não configurado: não é possível enviar a Mida a uma reunião neste ambiente.',
+            ]);
+        }
+
+        $validated = $request->validate([
+            'title' => 'required|string|max:200',
+            'platform' => ['required', Rule::in(array_keys(MidaMeeting::PLATFORMS))],
+            'join_url' => 'required|string|max:2000|url:https',
+            'variant' => ['required', Rule::in(array_keys(MidaMeeting::VARIANTS))],
+            'suggestions_enabled' => 'boolean',
+        ], [], [
+            'title' => 'título',
+            'platform' => 'plataforma',
+            'join_url' => 'link da reunião',
+            'variant' => 'variante',
+        ]);
+
+        if (! self::hostMatchesPlatform($validated['join_url'], $validated['platform'])) {
+            throw ValidationException::withMessages([
+                'join_url' => 'O link não é de uma reunião ' . MidaMeeting::PLATFORMS[$validated['platform']] . '.',
+            ]);
+        }
+
+        $meeting = new MidaMeeting([
+            'uuid' => (string) Str::uuid(),
+            'title' => $validated['title'],
+            'platform' => $validated['platform'],
+            'join_url' => $validated['join_url'],
+            'variant' => $validated['variant'],
+            'requested_by' => $request->user()->id,
+            // Sem `join_at` no formulário: a Mida entra já. `scheduled` fica para
+            // as reuniões com hora marcada (convites, P3).
+            'status' => MidaMeeting::STATUS_JOINING,
+            'muted' => false,
+            'suggestions_enabled' => (bool) ($validated['suggestions_enabled'] ?? true),
+        ]);
+        $meeting->issueCallbackToken();
+        $meeting->save();
+
+        // O POST ao worker pode demorar minutos (Recall sem capacidade): corre
+        // depois de a resposta sair (ReleaseClientEarly — o Apache mod_php não
+        // liberta o cliente com defer()), num job que repete com o mesmo uuid.
+        $id = $meeting->id;
+        ReleaseClientEarly::afterResponse(function () use ($id) {
+            try {
+                CreateMidaMeetingBot::dispatch($id);
+            } catch (\Throwable $e) {
+                Log::error("Reunião da Mida #{$id}: criação no worker não agendada — {$e->getMessage()}");
+            }
+        });
+
+        return redirect()->route('mida-meetings.show', $meeting->uuid)
+            ->with('success', 'A Mida está a entrar na reunião.');
+    }
+
+    public function show(Request $request, string $uuid): Response
+    {
+        $meeting = $this->find($uuid);
+        $this->authorizeMeeting('view', $meeting);
+
+        return Inertia::render('Mida/Reunioes/Show', [
+            'meeting' => $this->detail($meeting),
+            ...$this->eventsPage($meeting, 0),
+            'workerConfigured' => $this->worker->configured(),
+            'sayMax' => self::SAY_MAX,
+        ]);
+    }
+
+    /** GET …/estado?after=<id> — o que o ecrã pede de 3 em 3 s. */
+    public function state(Request $request, string $uuid): JsonResponse
+    {
+        $meeting = $this->find($uuid);
+        $this->authorizeMeeting('view', $meeting);
+
+        $after = max(0, (int) $request->query('after', 0));
+
+        return response()->json([
+            'meeting' => $this->detail($meeting),
+            ...$this->eventsPage($meeting, $after),
+        ]);
+    }
+
+    /** POST …/acoes — Silenciar, Sugestões, Tirar da reunião, Dizer, Simular. */
+    public function action(Request $request, string $uuid): RedirectResponse
+    {
+        $meeting = $this->find($uuid);
+        $this->authorizeMeeting('control', $meeting);
+
+        $validated = $request->validate([
+            'action' => ['required', Rule::in(WorkerClient::ACTIONS)],
+            'text' => 'nullable|string|max:' . self::SAY_MAX . '|required_if:action,say,simulate',
+        ], [
+            'text.required_if' => 'Escreva o texto.',
+        ]);
+
+        if ($meeting->isFinished()) {
+            return back()->with('error', 'Esta reunião já terminou.');
+        }
+
+        $action = $validated['action'];
+        $text = in_array($action, ['say', 'simulate'], true) ? trim((string) $validated['text']) : null;
+
+        try {
+            $this->worker->action($meeting, $action, $text);
+        } catch (WorkerUnavailable $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        $flags = [
+            'mute' => ['muted' => true],
+            'unmute' => ['muted' => false],
+            'suggestions_on' => ['suggestions_enabled' => true],
+            'suggestions_off' => ['suggestions_enabled' => false],
+        ];
+        if (isset($flags[$action])) {
+            $meeting->forceFill($flags[$action])->save();
+        }
+
+        $messages = [
+            'mute' => 'Mida silenciada.',
+            'unmute' => 'A Mida voltou a ter som.',
+            'suggestions_on' => 'Sugestões ligadas.',
+            'suggestions_off' => 'Sugestões desligadas.',
+            'leave' => 'A Mida vai sair da reunião.',
+            'say' => 'A Mida vai dizer o texto.',
+            'simulate' => 'Pergunta simulada enviada.',
+        ];
+
+        return back()->with('success', $messages[$action]);
+    }
+
+    /** GET …/artefactos/{kind} — a cópia da plataforma, senão o worker. */
+    public function artifact(Request $request, string $uuid, string $kind, MeetingArtifacts $artifacts): StreamedResponse|\Symfony\Component\HttpFoundation\Response
+    {
+        $meeting = $this->find($uuid);
+        $this->authorizeMeeting('artifacts', $meeting);
+
+        abort_unless(in_array($kind, MidaMeeting::ARTIFACTS, true), 404);
+
+        $base = Str::slug($meeting->title) ?: 'reuniao';
+
+        if ($kind === 'minutes' && $meeting->minutes !== null) {
+            return response()->streamDownload(fn () => print($meeting->minutes), "{$base}-ata.txt", [
+                'Content-Type' => 'text/plain; charset=UTF-8',
+            ]);
+        }
+
+        $column = $kind === 'recording' ? 'recording_path' : ($kind === 'transcript' ? 'transcript_path' : null);
+        $disk = Storage::disk(MeetingArtifacts::DISK);
+        if ($column && $meeting->{$column} && $disk->exists($meeting->{$column})) {
+            $ext = pathinfo($meeting->{$column}, PATHINFO_EXTENSION);
+
+            return $disk->download($meeting->{$column}, "{$base}-{$kind}.{$ext}");
+        }
+
+        if (! $this->worker->configured()) {
+            abort(404);
+        }
+
+        try {
+            $upstream = $this->worker->artifact($meeting, $kind);
+        } catch (WorkerUnavailable $e) {
+            Log::warning("Reunião da Mida {$meeting->uuid}: artefacto {$kind} indisponível — {$e->getMessage()}");
+            abort(502, 'O worker das reuniões não respondeu.');
+        }
+        abort_if($upstream === null, 404);
+
+        $type = (string) ($upstream->header('Content-Type') ?: 'application/octet-stream');
+        $ext = $kind === 'recording' ? 'mp4' : (str_contains($type, 'json') ? 'json' : 'txt');
+        $body = $upstream->toPsrResponse()->getBody();
+
+        return response()->streamDownload(function () use ($body) {
+            while (! $body->eof()) {
+                echo $body->read(1024 * 256);
+                flush();
+            }
+        }, "{$base}-{$kind}.{$ext}", ['Content-Type' => $type]);
+    }
+
+    /**
+     * A guarda de todas as rotas (WriteRouteAuthorizationTest procura esta
+     * chamada): a MidaMeetingPolicy, perguntada diretamente — o Gate::before
+     * daria tudo ao SuperAdmin.
+     */
+    private function authorizeMeeting(string $ability, ?MidaMeeting $meeting = null): void
+    {
+        $policy = app(MidaMeetingPolicy::class);
+        $user = request()->user();
+
+        $response = $meeting ? $policy->{$ability}($user, $meeting) : $policy->{$ability}($user);
+        $response->authorize();
+    }
+
+    private function find(string $uuid): MidaMeeting
+    {
+        abort_unless(Str::isUuid($uuid), 404);
+
+        return MidaMeeting::with('requester:id,name')->where('uuid', $uuid)->firstOrFail();
+    }
+
+    public static function hostMatchesPlatform(string $url, string $platform): bool
+    {
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        if ($host === '' || strtolower((string) parse_url($url, PHP_URL_SCHEME)) !== 'https') {
+            return false;
+        }
+
+        foreach (MidaMeeting::PLATFORM_HOSTS[$platform] ?? [] as $allowed) {
+            if ($host === $allowed || str_ends_with($host, '.' . $allowed)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function row(MidaMeeting $m): array
+    {
+        return [
+            'uuid' => $m->uuid,
+            'title' => $m->title,
+            'platform' => $m->platform,
+            'platform_label' => MidaMeeting::PLATFORMS[$m->platform] ?? $m->platform,
+            'status' => $m->status,
+            'status_label' => MidaMeeting::STATUSES[$m->status] ?? $m->status,
+            'variant_label' => MidaMeeting::VARIANTS[$m->variant] ?? $m->variant,
+            'requested_by' => $m->requester?->name,
+            'created_at' => $m->created_at?->toIso8601String(),
+            'started_at' => $m->started_at?->toIso8601String(),
+            'ended_at' => $m->ended_at?->toIso8601String(),
+            'has_minutes' => $m->minutes !== null,
+        ];
+    }
+
+    private function detail(MidaMeeting $m): array
+    {
+        return $this->row($m) + [
+            'muted' => (bool) $m->muted,
+            'suggestions_enabled' => (bool) $m->suggestions_enabled,
+            'participants' => array_values((array) ($m->participants ?? [])),
+            'usage' => $m->usage,
+            'minutes' => $m->minutes,
+            'is_finished' => $m->isFinished(),
+            'previous_minutes' => $m->previous_minutes,
+            'artifacts' => [
+                'recording' => (bool) $m->recording_path,
+                'transcript' => (bool) $m->transcript_path,
+                'minutes' => $m->minutes !== null,
+            ],
+        ];
+    }
+
+    /** @return array{events: array, has_more: bool} */
+    private function eventsPage(MidaMeeting $m, int $afterId): array
+    {
+        $events = $this->eventsAfter($m, $afterId, self::EVENTS_PER_PAGE + 1);
+        $hasMore = count($events) > self::EVENTS_PER_PAGE;
+
+        return ['events' => array_slice($events, 0, self::EVENTS_PER_PAGE), 'has_more' => $hasMore];
+    }
+
+    private function eventsAfter(MidaMeeting $m, int $afterId, int $limit): array
+    {
+        return MidaMeetingEvent::where('meeting_id', $m->id)
+            ->where('id', '>', $afterId)
+            ->orderBy('id')
+            ->limit($limit)
+            ->get(['id', 'at', 'kind', 'speaker', 'text', 'confidence'])
+            ->map(fn (MidaMeetingEvent $e) => [
+                'id' => $e->id,
+                'at' => $e->at?->toIso8601String(),
+                'kind' => $e->kind,
+                'speaker' => $e->speaker,
+                'text' => $e->text,
+                'confidence' => $e->confidence,
+            ])->all();
+    }
+}

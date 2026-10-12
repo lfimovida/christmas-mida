@@ -103,6 +103,9 @@ class GeneralSettingsController extends Controller
             // LF-100454 — quem vê a caixa de email (lista de cargos).
             'process_email_access_roles' => 'nullable|array',
             'process_email_access_roles.*' => 'string|max:120',
+            // LF-100512 — quem abre «Reuniões da Mida».
+            'mida_meetings_access_roles' => 'nullable|array',
+            'mida_meetings_access_roles.*' => 'string|max:120',
             // LF-100309 — papel => propria_estrutura | rede_inteira.
             'visibility_scope' => 'nullable|array',
             'visibility_scope.*' => ['string', Rule::in(array_keys(VisibilityScope::VALUES))],
@@ -176,6 +179,19 @@ class GeneralSettingsController extends Controller
             GeneralSetting::updateOrCreate(
                 ['key' => ProcessEmailAccess::SETTING_KEY],
                 ['value' => json_encode($emailRoles), 'type' => 'json']
+            );
+        }
+
+        // LF-100512 — quem abre «Reuniões da Mida»: a mesma regra (cargos que
+        // existem; lista vazia = ninguém). Só gravada quando o pedido a traz —
+        // um formulário anterior a este campo não pode tirar o acesso ao CEO.
+        // O JSON do Inertia manda `[]` quando se desmarca tudo, por isso a
+        // lista vazia continua a chegar e a gravar-se.
+        if ($request->exists('mida_meetings_access_roles')) {
+            $meetingRoles = array_values(array_intersect((array) ($validated['mida_meetings_access_roles'] ?? []), $known));
+            GeneralSetting::updateOrCreate(
+                ['key' => \App\Support\MidaMeetingAccess::SETTING_KEY],
+                ['value' => json_encode($meetingRoles), 'type' => 'json']
             );
         }
 

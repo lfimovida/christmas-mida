@@ -113,6 +113,9 @@ services:
       # unset/empty falls back to CEO,MarketingDirector; `none` = nobody.
       MIDA_AVATAR_ROLES: ${MIDA_AVATAR_ROLES}
       MIDA_VOICE_ROLES: ${MIDA_VOICE_ROLES}
+      # LF-100512 — worker das reuniões da Mida. Empty URL = feature off.
+      MIDA_MEET_WORKER_URL: ${MIDA_MEET_WORKER_URL}
+      MIDA_MEET_WORKER_TOKEN: ${MIDA_MEET_WORKER_TOKEN}
       # Mida voice (Azure Speech, separate resource). Key never reaches the browser.
       MIDA_SPEECH_KEY: ${MIDA_SPEECH_KEY}
       MIDA_SPEECH_REGION: ${MIDA_SPEECH_REGION}

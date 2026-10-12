@@ -297,6 +297,16 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(600)->by('cs-results-ip:'.$request->ip()),
         ]);
 
+        // LF-100512 — callbacks do worker das reuniões da Mida (sem sessão). O
+        // balde é por TOKEN apresentado (o worker manda lotes de poucos em
+        // poucos segundos; 120/min chega com folga), não por uuid: quem conhece
+        // um uuid mas não o token não esgota o balde do worker verdadeiro. Por
+        // IP, um teto para quem tente adivinhar tokens.
+        RateLimiter::for('mida-meet-callback', fn (Request $request) => [
+            Limit::perMinute(120)->by('mida-meet-token:'.hash('sha256', (string) $request->bearerToken())),
+            Limit::perMinute(600)->by('mida-meet-ip:'.$request->ip()),
+        ]);
+
         // M-5 — o simulador interno também cota o seguro (SOAP de 12 s por
         // cenário). Aqui há utilizador autenticado, portanto o balde é mesmo
         // por pessoa.
@@ -327,6 +337,9 @@ class AppServiceProvider extends ServiceProvider
             'academy-video-progress' => 40,
             'email-verification-verify' => 6,
             'email-verification-send' => 6,
+            // LF-100512 — enviar a Mida a uma reunião e os botões do painel.
+            'mida-meetings-store' => 10,
+            'mida-meetings-action' => 30,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));
