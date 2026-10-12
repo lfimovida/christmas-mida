@@ -1,0 +1,39 @@
+// mida-meet worker (LF-100512): the real-time half of «Mida nas reuniões». The platform (lf-seguros-web)
+// creates and drives meetings through /api/* and receives events/state/minutes callbacks; this process
+// owns only what needs a long-lived process: Recall's audio websocket, Azure STT, wake word, TTS and the
+// avatar page. Routes are in lib/app.js; every setting is an env variable (README.md).
+import { config, assertConfig } from './lib/config.js';
+import * as store from './lib/store.js';
+import { createWorker } from './lib/app.js';
+import { kbSize, reloadKb } from './lib/kb.js';
+
+assertConfig();
+const worker = createWorker();
+
+// IMAP auto-join (prototype feature), off unless MIDA_MEET_INVITES=1. In P3 invites create the meeting
+// through the platform API instead of launching a bot here.
+if (config.invites) {
+    const { InvitePoller } = await import('./lib/invites.js');
+    const invites = new InvitePoller({ launch: worker.launchMeeting, cancel: worker.cancelMeeting, settings: store.loadSettings });
+    worker.invites = invites;
+    if (invites.enabled()) {
+        setTimeout(() => invites.tick().catch((e) => console.error('invites', e.message)), 5000);
+        setInterval(() => invites.tick().catch((e) => console.error('invites', e.message)), 60000);
+    }
+}
+
+const port = await worker.listen(config.port);
+console.log(`mida-meet worker listening on ${port}; ${worker.meetings.size} meetings; kb ${kbSize()} chunks; legacy admin ${config.legacyAdmin ? 'on' : 'off'}; invites ${config.invites ? 'on' : 'off'}`);
+
+// Knowledge base: copy a new DATA_DIR/kb.json in place, then `kill -HUP <pid>` (or POST /api/kb/reload).
+process.on('SIGHUP', () => {
+    try { console.log(`SIGHUP: knowledge base reloaded, ${reloadKb()} chunks`); } catch (e) { console.error('SIGHUP: kb reload failed: ' + e.message); }
+});
+
+for (const sig of ['SIGTERM', 'SIGINT']) {
+    process.on(sig, () => {
+        console.log(`${sig}: closing (state and outboxes stay on disk)`);
+        worker.close().finally(() => process.exit(0));
+        setTimeout(() => process.exit(0), 5000).unref();
+    });
+}
