@@ -31,7 +31,9 @@ return new class extends Migration
             $table->text('join_url')->nullable();
             $table->string('status', 20)->default('scheduled'); // scheduled|joining|live|ended|failed
             $table->string('variant', 20); // web_gpu (3D) | web_4_core (2D)
-            $table->foreignId('requested_by')->nullable()->constrained('users')->nullOnDelete();
+            // MyISAM is used by mida_* in DEV; retain the application relation
+            // without a database foreign key.
+            $table->unsignedBigInteger('requested_by')->nullable();
             $table->string('bot_id', 120)->nullable();
             // sha256 do token por reunião com que o worker chama de volta; o
             // token em claro só existe no pedido ao worker.
@@ -73,7 +75,7 @@ return new class extends Migration
             $table->id();
             // cascadeOnDelete é um no-op nas tabelas MyISAM do dev: o expurgo
             // apaga os eventos explicitamente antes da reunião.
-            $table->foreignId('meeting_id')->constrained('mida_meetings')->cascadeOnDelete();
+            $table->unsignedBigInteger('meeting_id');
             // Número do evento na reunião, dado pelo worker, sem buracos: um
             // lote repetido (retry do worker) não duplica linhas.
             $table->unsignedInteger('seq')->nullable();
